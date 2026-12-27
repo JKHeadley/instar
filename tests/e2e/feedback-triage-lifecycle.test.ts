@@ -204,6 +204,13 @@ describe('feedback triage — production lifecycle (live on a development agent)
     const digest = tracker.digest(new Date(Date.now() + 8 * 24 * 60 * 60_000));
     expect(digest.items.filter((i) => i.reason === 'feedback-summary')).toHaveLength(1);
     expect(digest.items.filter((i) => initiatives.some((x) => x.id === i.initiativeId))).toHaveLength(0);
+
+    // Finished work leaves the queue and its count on both routes; reopened, it is back.
+    const both = async () => [(await request(app).get('/feedback-factory/triage/queue').set(H)).body.items.length, (await request(app).get('/feedback-factory/triage/summary').set(H)).body];
+    await tracker.update(work.id, { status: 'completed' });
+    expect(await both()).toMatchObject([0, { queueDepth: 0, closedWork: 1, counts: { work: 0, hold: 1 } }]);
+    await tracker.update(work.id, { status: 'active' });
+    expect(await both()).toMatchObject([1, { queueDepth: 1, closedWork: 0, counts: { work: 1, hold: 1 } }]);
   });
 });
 

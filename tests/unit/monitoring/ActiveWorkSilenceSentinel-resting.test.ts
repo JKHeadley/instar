@@ -189,6 +189,38 @@ describe('ActiveWorkSilenceSentinel: a resting Codex session', () => {
   });
 });
 
+describe('ActiveWorkSilenceSentinel: after a notice', () => {
+  it('reports a second hang when the session worked on in between', async () => {
+    const w = codex(() => DRAFT);
+    await w.tick(2);
+    expect(w.notices).toHaveLength(1);
+    w.printsThenGoesQuiet(); // unseen by a tick in between
+    await w.tick(2);
+    expect(w.notices).toHaveLength(2);
+    w.session.lastOutputAt += 31 * MIN; // and once with ticks while it works
+    await w.tick(40);
+    expect(w.notices).toHaveLength(3);
+  });
+
+  it('sends no second notice when the session worked on and then rests', async () => {
+    let frame = DRAFT;
+    const w = codex(() => frame);
+    await w.tick(2);
+    frame = codexFrame();
+    w.printsThenGoesQuiet();
+    await w.tick(3);
+    expect(w.notices).toHaveLength(1);
+    expect(w.status()).toEqual([`${NAME} resting`]);
+  });
+
+  it('never reports the same hang twice, however long it lasts', async () => {
+    const w = codex(() => DRAFT);
+    await w.tick(300);
+    expect(w.notices).toHaveLength(1);
+    expect(w.seen.keys).toEqual([NAME]);
+  });
+});
+
 describe('ActiveWorkSilenceSentinel: a Claude session is treated as before', () => {
   it('still gets its Enter for a text that waits in the input line, and no Codex screen is read for it', async () => {
     const w = codex(() => codexFrame(), { captureFrame: () => CLAUDE_DRAFT, frameworkForSession: () => 'claude-code' });

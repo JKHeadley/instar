@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MAX_REVERIFY_AFTER_RESTART } from '../../../src/feedback-factory/execute/FeedbackExecutorService.js';
 import { BASE_SHA, HEAD_SHA, createExecHarness, defaultRun, finishSessions, isBaseState, type ExecHarness } from '../../fixtures/feedbackExecuteHarness.js';
 import { DrainConflictError } from '../../../src/feedback-factory/drain/FeedbackDrainStore.js';
@@ -1704,6 +1704,19 @@ describe('verify after merge', () => {
     expect(h.store.get(initiativeId)!.lastRequeuedAt).toBeNull();
   });
 
+  it('finished work is not sorted again after 30 days and its Initiative stays finished; open work is', async () => {
+    h = await createExecHarness();
+    const finished = await h.workItem('c1');
+    await h.tracker.update(finished, { status: 'completed' });
+    await h.exec.tick(); // notes the closing; from here on the executor is available, so the 30 days run
+    const open = await h.workItem('c2');
+    h.now.value += 40 * DAY;
+    await h.service.tick();
+    expect(h.store.get(finished)).toMatchObject({ state: 'work', lastRequeuedAt: null });
+    expect(h.tracker.get(finished)!.status).toBe('completed');
+    expect(h.store.get(open)!.lastRequeuedAt).not.toBeNull();
+  });
+
   it('an undeterminable release keeps verify pending', async () => {
     h = await createExecHarness();
     const id = await merged();
@@ -1723,6 +1736,83 @@ describe('verify after merge', () => {
     h.reports.get('c1')!.push({ feedbackId: 'fb-late', title: 't', description: 'still broken', type: 'bug', receivedAt: new Date(h.now.value).toISOString(), clusterId: 'c1' });
     await h.exec.tick();
     expect(h.store.get(id)).toMatchObject({ state: 'queued', requeueReason: 'regressed-after-release' });
+  });
+
+  it('a closing is noted by the tick of the fixer, also with a limit of zero starts: nothing is started or sorted, nothing else moves', async () => {
+    h = await createExecHarness();
+    const done = await h.workItem('c1');
+    const open = await h.workItem('c2');
+    const ids = () => h.exec.candidates().map((c) => c.initiativeId).sort();
+    const report = (id: string) => {
+      h.now.value += 60_000;
+      h.reports.get(id)!.push({ feedbackId: `${id}-${h.now.value}`, title: 't', description: 'again', type: 'bug', receivedAt: new Date(h.now.value).toISOString(), clusterId: id });
+      h.clusters.set(id, { ...h.clusters.get(id)!, reportCount: h.reports.get(id)!.length });
+    };
+    report('c1');
+    h.now.value += 60_000;
+    await h.tracker.update(done, { status: 'completed' });
+    // Reported again after it was sorted: nobody can tell yet whether that was before the closing, so it stays.
+    expect(ids()).toEqual([done, open].sort());
+    const other = h.store.get(open);
+    const sorted = h.calls.length;
+    h.cfg.maxStartsPerDay = 0;
+    await h.exec.tick();
+    expect(h.store.get(done)).toMatchObject({ state: 'work', operatorOverride: expect.stringMatching(/^operator changed status active -> completed, closed at \S+$/), expectedInitiativeStatus: null });
+    expect(ids()).toEqual([open]);
+    const noted = h.store.get(done);
+    h.now.value += 60_000;
+    await h.exec.tick();
+    expect([h.store.get(done), h.store.get(open), h.calls.length, h.sessions.spawned, h.review.calls, h.execStore.all()]).toEqual([noted, other, sorted, [], [], []]);
+    report('c1');
+    expect(ids()).toEqual([done, open].sort());
+  });
+
+  it('finished work is not started again; a merged repair that regressed is, once it is sorted as work again', async () => {
+    h = await createExecHarness();
+    const id = await merged();
+    const ids = () => h.exec.candidates().map((c) => c.initiativeId);
+    const closed = await h.workItem('c2');
+    expect(ids()).toEqual([closed]);
+    await h.tracker.update(closed, { status: 'completed' });
+    await h.tracker.update(id, { status: 'completed' });
+    expect(ids()).toEqual([]);
+    h.release.value = { tag: 'v1.3.2000', taggedAt: h.now.value };
+    await h.exec.tick();
+    h.now.value += 5 * DAY;
+    h.reports.get('c1')!.push({ feedbackId: 'fb-late', title: 't', description: 'still broken', type: 'bug', receivedAt: new Date(h.now.value).toISOString(), clusterId: 'c1' });
+    await h.exec.tick();
+    expect(h.store.get(id)).toMatchObject({ state: 'queued', requeueReason: 'regressed-after-release' });
+    await h.service.tick();
+    expect(h.store.get(id)).toMatchObject({ state: 'work' });
+    expect(h.tracker.get(id)!.status).toBe('active');
+    expect(ids()).toEqual([id]);
+    expect(h.service.summary()).toMatchObject({ counts: { work: 1 }, queueDepth: 1, closedWork: 1 });
+  });
+
+  it('a fault that is sorted as work again stays in the list when reopening its finished Initiative fails', async () => {
+    h = await createExecHarness();
+    const id = await merged({ userFacing: true });
+    const finished = await h.workItem('c2');
+    await h.tracker.update(id, { status: 'completed' });
+    await h.tracker.update(finished, { status: 'completed' });
+    h.release.value = { tag: 'v1.3.2000', taggedAt: h.now.value };
+    h.now.value += 31 * DAY;
+    await h.exec.tick();
+    const ids = () => h.exec.candidates().map((c) => c.initiativeId);
+    expect(ids()).toEqual([]);
+    // The proof on the real surface fails, without any new report.
+    const live = h.sessions.spawned.find((s) => s.trusted && s.name.startsWith('feedback-liveproof-'))!;
+    fs.writeFileSync(/write (\S+\.json) as JSON/.exec(live.prompt)![1], JSON.stringify({ result: 'FAIL' }));
+    h.sessions.alive.clear();
+    await h.exec.tick();
+    const write = vi.spyOn(h.tracker, 'update').mockRejectedValue(new Error('not written'));
+    h.now.value += 60_000;
+    await h.service.tick();
+    write.mockRestore();
+    expect(h.store.get(id)).toMatchObject({ state: 'work', expectedInitiativeStatus: null });
+    expect(h.tracker.get(id)!.status).toBe('completed');
+    expect(ids()).toEqual([id]);
+    expect(h.service.summary()).toMatchObject({ queueDepth: 1, closedWork: 1 });
   });
 
   it('a user-facing fix also needs the live-channel harness: PASS completes, FAIL reopens', async () => {
