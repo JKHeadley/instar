@@ -118,7 +118,8 @@ describe('the shadow fold runner on the production trigger path', () => {
     const raw = { id: SESSION.instarSessionId, tmuxSession: SESSION.tmuxSession, telegramTopicId: Number(T), claudeSessionId: 'c-1', framework: 'claude-code', model: 'opus' };
     const d = h.d as ShadowRunnerDeps;
     const transcript = path.join(h.stateDir, 'live-transcript.jsonl');
-    fs.writeFileSync(transcript, `${JSON.stringify({ type: 'assistant', uuid: 'e-last', message: { content: [] } })}\n`);
+    // A large conversation with a steady pace, as its transcript tells it, while the token ledger is behind.
+    for (let i = 0; i < 20; i++) fs.appendFileSync(transcript, `${JSON.stringify({ type: 'assistant', uuid: i === 19 ? 'e-last' : `e-${i}`, requestId: `r-${i}`, timestamp: new Date(Date.now() - (20 - i) * 60_000).toISOString(), message: { content: [], usage: { input_tokens: 5, cache_read_input_tokens: 399_000, cache_creation_input_tokens: 995 } } })}\n`);
     const runner = startShadowFoldRunner({
       stateDir: h.stateDir, enabled: () => true, sessions: () => [raw], transcriptPath: () => transcript, restMs: 0,
       onStop: (cb) => { hooks.on('Stop', cb); return () => { hooks.off('Stop', cb); }; },
@@ -131,10 +132,10 @@ describe('the shadow fold runner on the production trigger path', () => {
           hooks.emit('Stop', projectNativeHookEvent({ hook_event_name: 'Stop', session_id: 'c-1', last_assistant_message: HANDOFF_REPLY }, { instarSessionId: SESSION.instarSessionId }).event);
         }, 5); return true; } },
         archive: { spansForMessage: () => ['span-a'], readSpan: () => [{ entryId: 'e1', messageIds: [3], fields: { text: 'Never cut an operator quote.' }, meta: { kind: 'user-message' } }] },
-        ledger: { liveContextTokens: () => 400_000, lagging: () => false, turnsLastHour: () => 40 },
+        ledger: { liveContextTokens: () => null, lagging: () => true, turnsLastHour: () => null },
         packetTokens: () => 2_000,
         answerer: d.answerer,
-      } as ShadowRunnerBootDeps['base'],
+      } as unknown as ShadowRunnerBootDeps['base'],
     });
     // Turn ends until the 1-in-3 sample asks; the handoff turn's own Stop is the reply.
     for (let i = 0; i < 12 && readShadowFolds(h.stateDir).length === 0; i++) {

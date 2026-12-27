@@ -34,7 +34,7 @@ export const RUNNER_TRANSCRIPT_TAIL_BYTES = 4 * 1024 * 1024;
 
 /**
  * How long a conversation rests before the runner looks at it. In the second a turn ends its closing
- * hooks still run (it reads as mid-turn) and the token ledger, polled once a minute, is behind.
+ * hooks still run (it reads as mid-turn).
  */
 export const RUNNER_REST_MS = 75_000;
 /** One second look for an answer the transcript does not hold yet when the turn end is reported. */
@@ -62,8 +62,8 @@ export interface ShadowRunnerBootDeps {
       inject(tmux: string, text: string): boolean;
     };
     archive: Parameters<typeof foldedSpansFromArchive>[0];
-    /** Live context size, its lag, and the trailing turn rate, from the token ledger; null when there is no ledger. */
-    ledger: { liveContextTokens(claudeSessionId: string): number | null; lagging(claudeSessionId: string): boolean; turnsLastHour(claudeSessionId: string): number | null } | null;
+    /** Not read any more: size and pace come from the transcript (`sizeAndPace`). server.ts still passes it; it goes with the next change there. */
+    ledger?: unknown;
     /** Estimated packet size in tokens (the standing packet's full size is the floor of a fold packet). */
     packetTokens(topicKey: string): number;
     answerer: AnswererDeps;
@@ -93,6 +93,31 @@ async function readTail(file: string, max: number): Promise<string | null> {
   } catch {
     return null; // @silent-fallback-ok — an unreadable transcript is `unknown` to the clean stop (not clean)
   }
+}
+
+/**
+ * The size of the conversation and its pace, from its own transcript, which holds every answer the
+ * moment it is given (the token ledger is polled, and a busy agent's ledger can be minutes behind).
+ * Size: what the newest main-line answer read, after the last compaction; null = not known. Pace:
+ * answers in the last hour; when the tail covers less than an hour this counts too few, never too many.
+ */
+export function sizeAndPace(jsonl: string, nowMs: number): { tokens: number | null; answersLastHour: number } {
+  let tokens: number | null = null;
+  const recent = new Set<string>();
+  for (const line of jsonl.split('\n')) {
+    if (!line.includes('"usage"') && !line.includes('compact_boundary')) continue;
+    let r: { type?: string; subtype?: string; isSidechain?: boolean; requestId?: string; timestamp?: string; message?: { id?: string; usage?: Record<string, unknown> } };
+    try { r = JSON.parse(line); } catch { continue; } // @silent-fallback-ok — a torn line
+    if (r?.type === 'system' && r.subtype === 'compact_boundary') { tokens = null; continue; }
+    if (r?.type !== 'assistant' || r.isSidechain || !r.message?.usage) continue;
+    const u = r.message.usage;
+    const read = [u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens].reduce<number>((a, n) => a + (typeof n === 'number' ? n : 0), 0);
+    if (read <= 0) continue; // a local notice, not an answer of the model
+    tokens = read;
+    const id = r.requestId ?? r.message.id; // one answer can stand in several rows
+    if (id && Date.parse(r.timestamp ?? '') > nowMs - 3_600_000) recent.add(id);
+  }
+  return { tokens, answersLastHour: recent.size };
 }
 
 function lastEntryId(jsonl: string): string | null {
@@ -136,14 +161,15 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
 
   const deps = (raw: RunnerSessionLike): ShadowRunnerDeps => {
     const b = d.base;
-    const estimate = (s: LiveTopicSession): BenefitEstimate => {
-      if (!b.ledger || !s.claudeSessionId) return { status: 'unknown', reason: 'no token ledger for this session' };
-      if (b.ledger.lagging(s.claudeSessionId)) return { status: 'unknown', reason: 'the live context size is behind the ledger poller' };
+    const estimate = (s: LiveTopicSession, jsonl: string | null): BenefitEstimate => {
+      if (jsonl === null) return { status: 'unknown', reason: 'no-transcript' };
+      const { tokens, answersLastHour } = sizeAndPace(jsonl, now());
+      if (tokens === null) return { status: 'unknown', reason: 'size-unknown' };
       return estimateFoldBenefit({
-        liveContextTokens: b.ledger.liveContextTokens(s.claudeSessionId), packetTokens: b.packetTokens(s.topicKey),
+        liveContextTokens: tokens, packetTokens: b.packetTokens(s.topicKey),
         cache: 'accounted', warm: true, // a turn just ended: the prompt cache is warm (§7.2 "written while the cache is warm")
         costs: { handoffOutputTokens: 4_000, sendBacks: 0, fixedTokens: 60_000 },
-        trailingTurnsPerHour: b.ledger.turnsLastHour(s.claudeSessionId), openThreads: 0,
+        trailingTurnsPerHour: answersLastHour, openThreads: 0,
       });
     };
     return {
