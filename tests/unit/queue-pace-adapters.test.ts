@@ -135,6 +135,16 @@ describe('commitments adapter', () => {
     const rec = reconcileInterval({ prevIds: new Set(['c2', 'c3', 'c4', 'c5']), events: r.events, snapshot: new Set(r.openIds) });
     expect(rec).toMatchObject({ ok: true, entered: 1, completed: 1, exitedOther: 2 });
   });
+  it('copies of orders taken over from another machine are not promises of this one', async () => {
+    const list = [
+      { id: 'own', status: 'pending', createdAt: iso(NOW - 30 * 60_000), userRequest: 'Order to telegram:7: tidy the shelf' },
+      { id: 'copy', status: 'pending', createdAt: iso(NOW - 30 * 60_000), originMachineId: 'self', userRequest: 'Order adopted from m_blue' },
+      { id: 'copyGone', status: 'withdrawn', createdAt: iso(NOW - 5 * HOUR_MS), resolvedAt: iso(NOW - 10 * 60_000), originMachineId: 'self', userRequest: 'Order adopted from m_blue, m_green' },
+    ];
+    const r = hourly(await commitmentsAdapter({ getAll: () => list }, 'self').read({ at: NOW - HOUR_MS }, NOW));
+    expect(r.openIds).toEqual(['own']);
+    expect(r.events.map((e) => `${e.kind}:${e.itemId}`)).toEqual(['entered:own']);
+  });
 });
 
 describe('evolution adapter', () => {
