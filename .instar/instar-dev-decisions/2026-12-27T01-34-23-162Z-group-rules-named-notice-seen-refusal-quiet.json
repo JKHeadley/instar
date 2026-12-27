@@ -1,0 +1,175 @@
+{
+  "ts": "2026-12-27T01:34:23.162Z",
+  "slug": "group-rules-named-notice-seen-refusal-quiet",
+  "headCommit": "d4d15017522a9e2d74eddaae8665ceb32a22730b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 12,
+  "loc": 331,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/OrgIntentIdentityLayer.ts",
+      "src/core/OrgIntentLines.ts",
+      "src/core/OrgIntentManager.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/monitoring/NoOnlineBackupReminder.ts",
+      "src/monitoring/OnlineBackupWatch.ts",
+      "src/server/routes.ts",
+      "src/threadline/ThreadlineEndpoints.ts",
+      "src/threadline/autoAck.ts",
+      "src/threadline/client/ThreadlineClient.ts",
+      "src/threadline/listener-daemon.ts"
+    ],
+    "addedLines": 230,
+    "deletedLines": 101
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4687483292b2af22894410515248799d074bb98fdef06de006c5c97f8cee690a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T01-33-45-993Z-group-rules-named-notice-seen-refusal-quiet-f6af449a.json",
+      "hash": "1ba225e5ee56a1a738d4fbb7b171618f102be6ec",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-rules-named-notice-seen-refusal-quiet.md",
+      "hash": "6d3d36da37e76c1849b91f46a14384112d098eda",
+      "stagedHash": "6d3d36da37e76c1849b91f46a14384112d098eda"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 104
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "1278ece425c7e1ab74e9162d83c36c8e83e13ddf",
+        "stagedBlob": "cb0cdc861deeb334b075b43d715bd509c6b143d6"
+      },
+      {
+        "path": "src/core/OrgIntentIdentityLayer.ts",
+        "added": 30,
+        "deleted": 34,
+        "baseBlob": "6098fcd193f6d6e5448d25c87349f776a62d39b3",
+        "stagedBlob": "479e02c0ad5fa47188bdf9f0dbde7d2401869284"
+      },
+      {
+        "path": "src/core/OrgIntentLines.ts",
+        "added": 33,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e25efb3801fb2d85a6e030f7449ca0485aa67446"
+      },
+      {
+        "path": "src/core/OrgIntentManager.ts",
+        "added": 64,
+        "deleted": 36,
+        "baseBlob": "454b56f6b36248538f310b0a75e164b14ba88016",
+        "stagedBlob": "f39aa3672147a681999276e298d9d80238028dc8"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 16,
+        "deleted": 2,
+        "baseBlob": "25a8508ae1f593e549eae24e53a156d61926d7fc",
+        "stagedBlob": "87302fac99a5ce7d271eeb034d6d22f4c0bdb099"
+      },
+      {
+        "path": "src/monitoring/NoOnlineBackupReminder.ts",
+        "added": 15,
+        "deleted": 10,
+        "baseBlob": "af4a9a2a253dbee26712424d0c40873ca9bb058c",
+        "stagedBlob": "58c250186a2234f67c17be2fc0b9062a88b3baad"
+      },
+      {
+        "path": "src/monitoring/OnlineBackupWatch.ts",
+        "added": 17,
+        "deleted": 11,
+        "baseBlob": "440e46f455d55348be9ae0c964defe25f0a5a2af",
+        "stagedBlob": "5b2c0af51342290ab0ee889a137cfdc149610407"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 14,
+        "deleted": 4,
+        "baseBlob": "4b21659ce0e06b9728e85922fec444f11594b3a6",
+        "stagedBlob": "9ccb3d5d8384cada076936065e456b7be559d83e"
+      },
+      {
+        "path": "src/threadline/ThreadlineEndpoints.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "3c9671207db599e208ac38698e27564a7a1dc4f0",
+        "stagedBlob": "9c18a37d7ab1b11bde8f999e834415fedc929109"
+      },
+      {
+        "path": "src/threadline/autoAck.ts",
+        "added": 26,
+        "deleted": 0,
+        "baseBlob": "6df4bf87755f1828b42f6814214e3a77f7ed058a",
+        "stagedBlob": "e1ff79d8d159ddd21349d5be278df1e5f8909e54"
+      },
+      {
+        "path": "src/threadline/client/ThreadlineClient.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "70ac308bf0a32a5c6e47a88cecbaa49132f357e5",
+        "stagedBlob": "7b4caa5ad505079c3cc6cae06642db12b37b16ff"
+      },
+      {
+        "path": "src/threadline/listener-daemon.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "8f50ae81bc4463c56ac7883b01f4c1f1fa8237bc",
+        "stagedBlob": "cab32a65ea384ecb31c1dc50d5c489f11ee70988"
+      }
+    ]
+  }
+}

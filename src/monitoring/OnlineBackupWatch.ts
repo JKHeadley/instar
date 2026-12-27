@@ -7,8 +7,8 @@
  *     backup of the agent's own after the other side confirmed the copy.
  *  2. Without that file, git: a commit of the agent's state that no remote has yet.
  *     An agent with nothing new to send is therefore never reported.
- * It repairs, retries and sends nothing else. An agent that never had an online copy is
- * NoOnlineBackupReminder's, asked on the same hourly tick.
+ * It repairs, retries and sends nothing else. An agent whose online copy never arrived is
+ * NoOnlineBackupReminder's, asked first on the same hourly tick.
  */
 import path from 'node:path';
 import fs from 'node:fs';
@@ -16,7 +16,7 @@ import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 import { isInstarSourceTree } from '../core/SourceTreeGuard.js';
 import { NoOnlineBackupReminder } from './NoOnlineBackupReminder.js';
-import type { OutboundEnvelope } from '../messaging/NotificationSelectivityGate.js';
+import { requireTelegramDelivery, type OutboundEnvelope } from '../messaging/NotificationSelectivityGate.js';
 
 export const ONLINE_BACKUP_CHECK_MS = 60 * 60 * 1000;
 export const ONLINE_BACKUP_STALE_MS = 24 * 60 * 60 * 1000;
@@ -28,8 +28,11 @@ export interface OnlineBackupWatchDeps {
   gitBackup: { enabled?: boolean; autoPush?: boolean } | undefined;
   /** Only the machine that speaks for the agent reports. */
   speaks: () => boolean;
-  /** Rejects when the message did not reach the conversation; it is then tried again an hour later. */
-  send: (text: string, episode: string) => Promise<unknown>;
+  /**
+   * Rejects when the message did not reach the conversation; it is then tried again an hour later. After a failed send
+   * the quiet rules only keep the next try: an answer without a message number is no delivery (requireTelegramDelivery).
+   */
+  send: (text: string, episode: string) => Promise<{ messageId?: number; recorded?: boolean }>;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -67,10 +70,10 @@ export class OnlineBackupWatch {
     }
     const { gitBackup, projectDir, stateDir } = this.deps;
     // The built-in backup never runs in a source checkout, and an owner who wants no pushes gets no report.
-    if (gitBackup?.enabled !== true || gitBackup.autoPush === false || isInstarSourceTree(projectDir)) return null;
+    if (gitBackup?.enabled !== true || gitBackup.autoPush === false || isInstarSourceTree(projectDir)) return undefined;
     try {
       const read = (args: string[]) => SafeGitExecutor.read(args, { cwd: projectDir, operation: `${OP}:unsent`, timeout: 20_000 });
-      if (!(await read(['remote'])).trim()) return null;
+      if (!(await read(['remote'])).trim()) return undefined;
       const unsent = (await read(['log', 'HEAD', '--not', '--remotes', '--format=%ct', '--', path.relative(projectDir, stateDir) || '.'])).trim();
       if (!unsent) return null;
       const oldest = Math.min(...unsent.split('\n').map((s) => Number(s) * 1000));
@@ -82,21 +85,24 @@ export class OnlineBackupWatch {
     if (this.busy) return;
     this.busy = true;
     try {
-      await this.reminder.look().catch((err) => this.deps.log?.(`[online-backup] reminder: ${err instanceof Error ? err.message : String(err)}`));
-      if (!this.deps.speaks()) { this.staleLooks = 0; return; }
+      const never = await this.reminder.look().catch((err) => {
+        this.deps.log?.(`[online-backup] reminder: ${err instanceof Error ? err.message : String(err)}`);
+        return true; // it had something to say and tries again in an hour
+      });
+      if (never || !this.deps.speaks()) { this.staleLooks = 0; return; }
       const since = await this.staleSince();
       if (since === undefined) return;
       if (since === null) {
         this.staleLooks = 0;
         if (!this.told) return;
-        await this.deps.send('My online backup works again.', 'works');
+        requireTelegramDelivery(await this.deps.send('My online backup works again.', 'works'));
         this.told = false;
         if (fs.existsSync(this.noticeFile)) SafeFsExecutor.safeUnlinkSync(this.noticeFile, { operation: OP });
         return;
       }
       // Two looks an hour apart: right after a start or a wake-up the copy is old only because the computer was off.
       if (this.told || ++this.staleLooks < 2) return;
-      await this.deps.send(`My online backup has not worked since ${day(since)}. The data is still on this computer; only the online copy is old. There is nothing you need to do. I will write here when it works again.`, String(since));
+      requireTelegramDelivery(await this.deps.send(`My online backup has not worked since ${day(since)}. The data is still on this computer; only the online copy is old. There is nothing you need to do. I will write here when it works again.`, String(since)));
       this.told = true;
       SafeFsExecutor.atomicWriteJsonSync(this.noticeFile, { toldAt: new Date((this.deps.now ?? Date.now)()).toISOString(), since: new Date(since).toISOString() }, { operation: OP });
     } catch (err) {

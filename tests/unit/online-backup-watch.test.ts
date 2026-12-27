@@ -8,7 +8,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
-import { NotificationSelectivityGate } from '../../src/messaging/NotificationSelectivityGate.js';
+import { NotificationSelectivityGate, notificationContext } from '../../src/messaging/NotificationSelectivityGate.js';
+import { withNotificationEnvelope } from '../../src/messaging/notificationStampers.js';
 import { OnlineBackupWatch, onlineBackupEnvelope, type OnlineBackupWatchDeps } from '../../src/monitoring/OnlineBackupWatch.js';
 
 const OP = 'tests/unit/online-backup-watch.test.ts';
@@ -31,7 +32,7 @@ function setup(over: Partial<OnlineBackupWatchDeps> = {}) {
   const t = { now: Date.now(), speaks: true, fail: false };
   const deps: OnlineBackupWatchDeps = {
     projectDir, stateDir, gitBackup: { enabled: true }, speaks: () => t.speaks, now: () => t.now,
-    send: async (text) => { if (t.fail) throw new Error('not delivered'); sent.push(text); }, ...over,
+    send: async (text) => { if (t.fail) throw new Error('not delivered'); return { messageId: sent.push(text) }; }, ...over,
   };
   const arrived = (hoursAgo: number) => fs.writeFileSync(path.join(stateDir, 'state', 'online-backup.json'),
     JSON.stringify({ lastArrivedAt: new Date(t.now - hoursAgo * HOUR).toISOString(), destination: 'test' }));
@@ -147,7 +148,7 @@ describe('a backup that keeps its own arrival file', () => {
 describe('the built-in git backup (real repositories)', () => {
   it('state that is on no remote for more than a day is told, and the push ends it', async () => {
     const { watch, sent, t, repo, commit, remote, git } = setup();
-    repo(); remote(); commit('.instar/a.json');
+    repo(); remote(); commit('.instar/a.json'); git(['push', '-u', 'origin', 'main']); commit('.instar/b.json');
     await watch.tick(); await watch.tick();
     expect(sent).toEqual([]); // the commit is fresh
     t.now += 25 * HOUR;
@@ -187,6 +188,14 @@ describe('the built-in git backup (real repositories)', () => {
     expect(sent).toEqual([]);
   });
 
+  it('an owner who says no after the message is not told that the backup works again', async () => {
+    const { deps, sent, repo, commit, remote, notice } = setup({ gitBackup: { enabled: false } });
+    repo(); remote(); commit('.instar/a.json');
+    fs.writeFileSync(notice, '{}');
+    await new OnlineBackupWatch(deps).tick();
+    expect(sent).toEqual([]);
+  });
+
   it('says nothing in a source checkout, where the built-in backup never runs', async () => {
     const { watch, deps, sent, t, repo, commit, remote } = setup();
     repo(); remote(); commit('.instar/a.json');
@@ -206,12 +215,43 @@ describe('the message reaches a person (real delivery gate)', () => {
     expect(gate.decide(7, { origin: 'automated', category: 'uncategorized', sourceContext: 'src/commands/server.ts' }).decision).toBe('record');
   });
 
+  it.each(['a stopped backup', 'a backup that never was'])('after a failed send the quiet rules only keep the next try, and that is not taken for told: %s', async (which) => {
+    const { deps, t, arrived, notice } = setup();
+    fs.writeFileSync(path.join(deps.stateDir, 'config.json'), '{}');
+    const gate = new NotificationSelectivityGate(tempDir(), 'test-machine', () => ({ enabled: true, dryRun: false }), () => t.now);
+    cleanup.unshift(() => gate.close());
+    const tries: string[] = [];
+    const telegram = async (text: string) => {
+      const routed = await gate.route(7, text, notificationContext.getStore());
+      tries.push(routed.receipt ? 'kept' : t.fail ? 'failed' : 'arrived');
+      if (routed.receipt) return routed.receipt;
+      if (t.fail) throw new Error('no connection');
+      return { messageId: tries.length };
+    };
+    const watch = new OnlineBackupWatch({ ...deps, send: (text, episode) => withNotificationEnvelope(onlineBackupEnvelope(episode), () => telegram(text)) });
+    const never = which === 'a backup that never was';
+    if (never) t.now = Date.parse('2026-12-24T01:00:00Z'); else arrived(30);
+    await watch.tick(); // the first look only remembers
+    t.now += never ? 73 * HOUR : HOUR;
+    const told = () => (never ? 'toldAt' in JSON.parse(fs.readFileSync(path.join(deps.stateDir, 'state', 'no-online-backup.json'), 'utf-8')) : fs.existsSync(notice));
+    t.fail = true;
+    await watch.tick();
+    t.fail = false;
+    for (let i = 0; i < 5; i++) { t.now += HOUR; await watch.tick(); expect(told()).toBe(false); }
+    t.now += HOUR;
+    await watch.tick();
+    expect(tries).toEqual(['failed', 'kept', 'kept', 'kept', 'kept', 'kept', 'arrived']);
+    expect(told()).toBe(true);
+    await watch.tick();
+    expect(tries).toHaveLength(7);
+  });
+
   it('the server starts the watch with that envelope, the live role and the owner conversation', () => {
     const source = fs.readFileSync(path.resolve('src/commands/server.ts'), 'utf-8');
     const block = source.slice(source.indexOf('new OnlineBackupWatch({'), source.indexOf('ONLINE_BACKUP_CHECK_MS).unref()'));
     expect(block).toContain('coordinator.isAwake');
-    expect(block).toContain('_cosTopicId() ?? telegram?.getLifelineTopicId()');
-    expect(block).toContain('withNotificationEnvelope(onlineBackupEnvelope(episode)');
+    expect(block).toContain('_cosTopicId() ?? telegram?.newestOwnerTopicId() ?? telegram?.getLifelineTopicId()');
+    expect(block).toContain('return withNotificationEnvelope(onlineBackupEnvelope(episode), async () => telegram.sendToTopic(topic, text))');
     expect(block).toContain('onlineBackupWatch.tick()');
   });
 });

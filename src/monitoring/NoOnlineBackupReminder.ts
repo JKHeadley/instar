@@ -1,10 +1,12 @@
 /**
  * Tells the owner once a week that the agent has no online backup at all, until there is one
  * or the owner says no. OnlineBackupWatch speaks when a backup has STOPPED; an agent that never
- * had one was not covered: its setting could say "on" with no place to send to.
+ * had one was not covered: its setting could say "on" with no place to send to, or with a place
+ * where nothing ever arrived.
  *
  * "None" means: no `online-backup.json`, and the folder of the agent's state is in no git
- * repository, or in one without a remote, or in one that holds nothing of it. The owner's no is
+ * repository, or in one without a remote, or in one that holds nothing of it, or no branch of the
+ * remote ever held a commit of it (what arrived counts, not that a push was tried). The owner's no is
  * `gitBackup.enabled: false` (or `autoPush: false`), read fresh at every look. A test agent and a
  * source checkout are not asked, nor an agent on several computers: the copy or the no can lie on
  * another one, and this one cannot see that. It only reminds; it sets nothing up.
@@ -15,6 +17,7 @@ import { MachineIdentityManager, isRegistryEntryActive } from '../core/MachineId
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 import { isInstarSourceTree } from '../core/SourceTreeGuard.js';
+import { requireTelegramDelivery } from '../messaging/NotificationSelectivityGate.js';
 import type { OnlineBackupWatchDeps } from './OnlineBackupWatch.js';
 
 /** A new agent is left alone for its first days; a machine that leads only for a while never gets this far. */
@@ -43,7 +46,7 @@ export class NoOnlineBackupReminder {
       if (Object.values(new MachineIdentityManager(stateDir).loadRegistry().machines).filter(isRegistryEntryActive).length > 1) return false;
       if (!this.insideRepository()) return true;
       const read = async (args: string[]) => (await SafeGitExecutor.read(args, { cwd: stateDir, operation: `${OP}:look`, timeout: 20_000 })).trim();
-      return !(await read(['remote'])) || !(await read(['ls-files', '--', '.']));
+      return !(await read(['remote'])) || !(await read(['ls-files', '--', '.'])) || !(await read(['log', '-1', '--remotes', '--format=%h', '--', '.']));
     } catch { /* @silent-fallback-ok: without the settings or git's answer nothing may be claimed; the next look asks again */ return undefined; }
   }
 
@@ -66,18 +69,20 @@ export class NoOnlineBackupReminder {
     } catch { /* @silent-fallback-ok: no note, or one that cannot be read: the first days start again */ return null; }
   }
 
-  async look(): Promise<void> {
+  /** True when this reminder speaks for the agent's backup, so nobody else does. */
+  async look(): Promise<boolean> {
     const note = this.readNote();
-    if (!this.deps.speaks()) { if (note && !note.toldAt) this.write(null); return; }
+    if (!this.deps.speaks()) { if (note && !note.toldAt) this.write(null); return false; }
     const none = await this.none();
-    if (none === undefined) return;
-    if (!none) { this.write(null); return; }
+    if (none === undefined) return false;
+    if (!none) { this.write(null); return false; }
     const now = (this.deps.now ?? Date.now)();
     const iso = new Date(now).toISOString();
-    if (!note) { this.write({ since: iso }); return; }
-    if (now - Date.parse(note.since) < NO_BACKUP_FIRST_MS || (note.toldAt && now - Date.parse(note.toldAt) < NO_BACKUP_REPEAT_MS)) return;
+    if (!note) { this.write({ since: iso }); return true; }
+    if (now - Date.parse(note.since) < NO_BACKUP_FIRST_MS || (note.toldAt && now - Date.parse(note.toldAt) < NO_BACKUP_REPEAT_MS)) return true;
     // Written first: a note that cannot be written must not become a message every hour.
     this.write({ ...note, toldAt: iso });
-    try { await this.deps.send(NO_BACKUP_TEXT, `none:${iso.slice(0, 10)}`); } catch (err) { this.write(note); throw err; }
+    try { requireTelegramDelivery(await this.deps.send(NO_BACKUP_TEXT, `none:${iso.slice(0, 10)}`)); } catch (err) { this.write(note); throw err; }
+    return true;
   }
 }

@@ -147,6 +147,31 @@ describe('Org Intent Routes (integration)', () => {
 
   // ── GET /intent/validate ───────────────────────────────────────
 
+  describe('what the file says and no session gets', () => {
+    const write = (...lines: string[]) => fs.writeFileSync(path.join(stateDir, 'ORG-INTENT.md'), lines.join('\n'));
+    const context = async () => (await request(app).get('/intent/org/session-context').expect(200)).body as { present: boolean; block?: string };
+
+    it('is named by section and line, and as one line at the end of the start text', async () => {
+      write('# Organizational Intent: Corner Bakery', '## Constraints', 'Ovens are checked twice.', '- Never sell old bread');
+      const org = (await request(app).get('/intent/org').expect(200)).body;
+      expect(org.constraints).toHaveLength(1);
+      expect(org.notPassedOn).toEqual({ lines: [{ section: 'Constraints', line: 3 }], identityLines: [] });
+      const { block } = await context();
+      expect(block).toContain('- Never sell old bread');
+      expect(block!.split('\n').pop()).toBe('1 line of ORG-INTENT.md is not passed on: line 3.');
+      expect(block).not.toContain('Ovens');
+    });
+
+    it('is told when nothing in the file is understood, and not for a clean file', async () => {
+      write('# Organizational Intent: Corner Bakery', '## House Rules', '- Never sell old bread');
+      expect(await context()).toMatchObject({ present: true, block: '1 line of ORG-INTENT.md is not passed on: line 3.' });
+      expect((await request(app).get('/intent/org')).body).toMatchObject({ name: null, constraints: [], notPassedOn: { lines: [{ section: 'House Rules', line: 3 }] } });
+      write('# Organizational Intent: Corner Bakery', '## Constraints', '- Never sell old bread');
+      expect((await request(app).get('/intent/org')).body).not.toHaveProperty('notPassedOn');
+      expect((await context()).block).not.toContain('not passed on');
+    });
+  });
+
   describe('GET /intent/validate', () => {
     it('returns valid with warning when no ORG-INTENT.md', async () => {
       const res = await request(app).get('/intent/validate');

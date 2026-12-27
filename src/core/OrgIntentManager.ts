@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseIdentityLayer, type OrgIdentity } from './OrgIntentIdentityLayer.js';
+import { listItems, numbered, withoutComments, type NumberedLine } from './OrgIntentLines.js';
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -44,6 +45,14 @@ export interface ParsedOrgIntent {
   raw: string;
 }
 
+/** What stands in the file and reaches no session. Places only, never the text. */
+export interface OrgIntentNotPassedOn {
+  /** Lines no part of the program reads. */
+  lines: Array<{ section: string; line: number }>;
+  /** Lines of `## Identity`: read when an action is checked, but not shown at a session start. */
+  identityLines: number[];
+}
+
 export interface IntentConflict {
   orgConstraint: string;
   agentStatement: string;
@@ -61,39 +70,28 @@ export interface IntentValidationResult {
 
 /**
  * Extract list items from a markdown section.
- * Recognizes lines starting with `- ` or `* `.
+ * Recognizes lines starting with `- ` or `* `, with the lines right below that belong to them.
  * Skips HTML comments.
  */
-function extractListItems(sectionContent: string): string[] {
-  const items: string[] = [];
-  const withoutComments = sectionContent.replace(/<!--[\s\S]*?-->/g, '');
-  for (const line of withoutComments.split('\n')) {
-    const trimmed = line.trim();
-    const match = trimmed.match(/^[-*]\s+(.+)/);
-    if (match) {
-      items.push(match[1].trim());
-    }
-  }
-  return items;
-}
+const extractListItems = (section: NumberedLine[], taken: Set<number>): string[] => listItems(withoutComments(section), taken);
 
 /**
  * Extract text between a specific ## heading and the next ## heading.
- * Returns the raw text of the section (excluding the heading line itself).
+ * Returns the lines of the section (excluding the heading line itself). A second section of the same
+ * name is read along when it follows directly; further down, behind another section, it is not read.
  */
-function extractSection(content: string, sectionName: string): string | null {
-  const lines = content.split('\n');
+function extractSection(content: string, sectionName: string): NumberedLine[] | null {
   let inSection = false;
-  const sectionLines: string[] = [];
+  const sectionLines: NumberedLine[] = [];
   const sectionRe = new RegExp(`^##\\s+${escapeRegex(sectionName)}\\b`, 'i');
 
-  for (const line of lines) {
-    if (sectionRe.test(line)) {
+  for (const line of numbered(content)) {
+    if (sectionRe.test(line.text)) {
       inSection = true;
       continue;
     }
     // Another ## heading (but not ###) ends the section
-    if (inSection && /^##\s+/.test(line) && !/^###/.test(line)) {
+    if (inSection && /^##\s+/.test(line.text) && !/^###/.test(line.text)) {
       break;
     }
     if (inSection) {
@@ -101,8 +99,7 @@ function extractSection(content: string, sectionName: string): string | null {
     }
   }
 
-  if (sectionLines.length === 0) return null;
-  return sectionLines.join('\n');
+  return sectionLines.length === 0 ? null : sectionLines;
 }
 
 function escapeRegex(str: string): string {
@@ -253,6 +250,19 @@ export function formatOrgIntentForSessionStart(intent: ParsedOrgIntent, opts: { 
   return lines.join('\n');
 }
 
+/** The one sentence of the file's own template. It says nothing about an organization. */
+const TEMPLATE_SENTENCE = '> Shared purpose that all agents in this organization inherit.';
+
+/** One line for a session start about what the file says and no session gets, or null when there is nothing to say. */
+export function formatNotPassedOn(left: OrgIntentNotPassedOn): string | null {
+  const list = (ns: number[]) => `${ns.length === 1 ? 'line' : 'lines'} ${ns.slice(0, 10).join(', ')}${ns.length > 10 ? ` and ${ns.length - 10} more` : ''}`;
+  const parts: string[] = [];
+  const n = left.lines.length;
+  if (n) parts.push(`${n} ${n === 1 ? 'line' : 'lines'} of ORG-INTENT.md ${n === 1 ? 'is' : 'are'} not passed on: ${list(left.lines.map((l) => l.line))}.`);
+  if (left.identityLines.length) parts.push(`Section Identity of ORG-INTENT.md is checked, but not shown at a session start: ${list(left.identityLines)}.`);
+  return parts.length ? parts.join(' ') : null;
+}
+
 // ── Main Class ───────────────────────────────────────────────────────
 
 export class OrgIntentManager {
@@ -278,9 +288,28 @@ export class OrgIntentManager {
     }
   }
 
-  /** Parse ORG-INTENT.md into structured data */
-  parse(): ParsedOrgIntent | null {
+  /** What the file says and no session gets. Empty for a missing file, a clean one and an unfilled template. */
+  notPassedOn(): OrgIntentNotPassedOn {
+    const left: OrgIntentNotPassedOn = { lines: [], identityLines: [] };
     const raw = this.readRaw();
+    if (!raw) return left;
+    const taken = new Set<number>();
+    this.parse(taken, raw);
+    const identity = new Set<number>();
+    parseIdentityLayer(raw, identity);
+    let section = '';
+    for (const { n, text } of withoutComments(numbered(raw))) {
+      const heading = text.match(/^#{1,6}\s+(.*)/);
+      if (heading) { if (!text.startsWith('###')) section = heading[1].trim(); continue; }
+      if (!text.trim() || text.trim() === TEMPLATE_SENTENCE || taken.has(n)) continue;
+      if (identity.has(n)) left.identityLines.push(n);
+      else left.lines.push({ section, line: n });
+    }
+    return left;
+  }
+
+  /** Parse ORG-INTENT.md into structured data. `taken` collects the numbers of the lines a session gets. */
+  parse(taken: Set<number> = new Set(), raw = this.readRaw()): ParsedOrgIntent | null {
     if (!raw) return null;
 
     // Check if the file is template-only (all comments, no real content)
@@ -297,36 +326,35 @@ export class OrgIntentManager {
     const tradeoffSection = extractSection(raw, 'Tradeoff Hierarchy');
 
     const constraints: OrgConstraint[] = constraintsSection
-      ? extractListItems(constraintsSection).map(text => ({ text, source: 'org-intent' as const }))
+      ? extractListItems(constraintsSection, taken).map(text => ({ text, source: 'org-intent' as const }))
       : [];
 
     const goals: OrgGoal[] = goalsSection
-      ? extractListItems(goalsSection).map(text => ({ text, source: 'org-intent' as const, specializable: true }))
+      ? extractListItems(goalsSection, taken).map(text => ({ text, source: 'org-intent' as const, specializable: true }))
       : [];
 
-    const values = valuesSection ? extractListItems(valuesSection) : [];
-    let tradeoffHierarchy = tradeoffSection ? extractListItems(tradeoffSection) : [];
+    const values = valuesSection ? extractListItems(valuesSection, taken) : [];
+    let tradeoffHierarchy = tradeoffSection ? extractListItems(tradeoffSection, taken) : [];
     // The Tradeoff Hierarchy is documented (and scaffolded by `instar intent org-init`)
     // as a single chained line — "Safety > Operator trust > Correctness > ..." — not a
     // bulleted list, so extractListItems returns []. Accept the chained form too so the
     // resolver actually sees the order. (exo3-harness mtp-tradeoff: was "no hierarchy".)
     if (tradeoffHierarchy.length === 0 && tradeoffSection) {
-      const chain = tradeoffSection
-        .replace(/<!--[\s\S]*?-->/g, '')
-        .split('\n').map(l => l.trim()).filter(Boolean)
-        .find(l => /[>›»]/.test(l));
+      const chain = withoutComments(tradeoffSection).find(l => /[>›»]/.test(l.text));
       if (chain) {
-        tradeoffHierarchy = chain.split(/\s*[>›»]\s*/).map(s => s.trim()).filter(Boolean);
+        taken.add(chain.n);
+        tradeoffHierarchy = chain.text.trim().split(/\s*[>›»]\s*/).map(s => s.trim()).filter(Boolean);
       }
     }
     const identity = parseIdentityLayer(raw) ?? undefined;
-    const plain = (sec: string | null): string | undefined => {
-      const t = sec?.replace(/<!--[\s\S]*?-->/g, '').trim();
+    const plain = (sec: NumberedLine[] | null): string | undefined => {
+      const t = sec?.map(l => l.text).join('\n').replace(/<!--[\s\S]*?-->/g, '').trim();
+      if (t) for (const l of sec!) taken.add(l.n);
       return t ? t : undefined;
     };
     const purpose = plain(extractSection(raw, 'Purpose'));
     const askFirstSection = extractSection(raw, 'Ask First');
-    const askFirst = askFirstSection ? extractListItems(askFirstSection) : [];
+    const askFirst = askFirstSection ? extractListItems(askFirstSection, taken) : [];
     const otherText = plain(extractSection(raw, 'Also In This Policy'));
 
     // If all sections are empty after parsing, treat as template-only

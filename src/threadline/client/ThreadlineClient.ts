@@ -13,7 +13,7 @@ import type { AgentFingerprint, RelayClientConfig, MessageEnvelope } from '../re
 import { RELAY_ERROR_CODES } from '../relay/types.js';
 import { IdentityManager, type IdentityInfo } from './IdentityManager.js';
 import { MessageEncryptor, type PlaintextMessage } from './MessageEncryptor.js';
-import { AUTO_ACK_TYPE, encodePlaintextPayload, decodePlaintextPayload } from '../autoAck.js';
+import { AUTO_ACK_TYPE, dropRefusalNotice, dropRefusalNoticePayload, encodePlaintextPayload, decodePlaintextPayload } from '../autoAck.js';
 import { ACK_KINDS_VERSION, type KindedAckWire } from '../requiredAck.js';
 import { RelayClient } from './RelayClient.js';
 import { RelayWithheldByPolicyError, createPolicyRelayPredicate } from './relayPolicyGate.js';
@@ -1568,6 +1568,8 @@ export class ThreadlineClient extends EventEmitter {
     // `payload` are text and every other envelope field is text or absent, so no listener downstream
     // can be made to throw by a field that only pretends to be text.
     if (!isWellFormedEnvelope(envelope)) { reportUnheardRelayError({ code: 'malformed-envelope' }, this.nowFn()); return; }
+    // A refusal notice stops here, before the sender's keys decide which way it takes.
+    if (dropRefusalNoticePayload(envelope.payload)) return;
 
     // The sender's identity key: the cached one, or else the key pinned by a verified
     // pairing. The in-memory cache is empty after a restart, so the pinned key in the
@@ -1608,6 +1610,7 @@ export class ThreadlineClient extends EventEmitter {
         return;
       }
     }
+    if (dropRefusalNotice(plaintext)) return;
 
     try {
       const received: ReceivedMessage = {
