@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-published-changes-are-seen",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T16:40:13.812Z",
+  "artifactPath": "upgrades/side-effects/group-published-changes-are-seen.md",
+  "artifactSha256": "7b89f4e67b3830be2a19d22c2e083ba02b4653a641b366113b54468c88d4ce3d",
+  "coveredFiles": [
+    "src/intentAlignment/IntentJudges.ts",
+    "src/intentAlignment/IntentReads.ts",
+    "src/intentAlignment/IntentRecords.ts",
+    "src/intentAlignment/IntentReview.ts",
+    "src/intentAlignment/types.ts",
+    "src/monitoring/quotaPacing.ts",
+    "src/server/AgentServer.ts",
+    "tests/e2e/intent-alignment-alive.test.ts",
+    "tests/unit/intent-alignment-review.test.ts",
+    "tests/unit/old-screen-phrases-migration.test.ts",
+    "tests/unit/quota-pacing.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections and one test file; the daily check gets two readers the server already has, and one function of the forecast counts fewer readings; no new route, store, setting or model call is added.",
+  "eli16Path": "upgrades/side-effects/published-changes-are-seen.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-published-changes-are-seen.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a346a3dca7a3ce86fcdf1bcc1cb734a71e34fb6b2cd1632e3fbcd8a0618a886d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T16:40:14.484Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

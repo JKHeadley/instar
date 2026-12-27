@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-27T16:40:36.317Z",
+  "slug": "group-published-changes-are-seen",
+  "headCommit": "ae2b3ad434c6ba3d5c66714fc8260a87ae87eb45",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 61,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/intentAlignment/IntentJudges.ts",
+      "src/intentAlignment/IntentReads.ts",
+      "src/intentAlignment/IntentRecords.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/intentAlignment/types.ts",
+      "src/monitoring/quotaPacing.ts",
+      "src/server/AgentServer.ts"
+    ],
+    "addedLines": 46,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a346a3dca7a3ce86fcdf1bcc1cb734a71e34fb6b2cd1632e3fbcd8a0618a886d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections and one test file; the daily check gets two readers the server already has, and one function of the forecast counts fewer readings; no new route, store, setting or model call is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T16-40-13-812Z-group-published-changes-are-seen-3f8b9c9b.json",
+      "hash": "16f8d8b9adf10f115cb9cd430747de76932ca31e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-published-changes-are-seen.md",
+      "hash": "47c91fa1deb6ff9978c618d5b83de72b551f4b50",
+      "stagedHash": "47c91fa1deb6ff9978c618d5b83de72b551f4b50"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 154
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/intentAlignment/IntentJudges.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "ff6d0ff48c78229d4fb4ee7c123c6cd8910a6714",
+        "stagedBlob": "dfb73d40f846108b81af1e6b6c01d4d6fab6f19b"
+      },
+      {
+        "path": "src/intentAlignment/IntentReads.ts",
+        "added": 14,
+        "deleted": 6,
+        "baseBlob": "20f06795c532e49be0a60724ebeaa3836f2831d9",
+        "stagedBlob": "079900909e1004ef0f927862c3e1690fe9bd34af"
+      },
+      {
+        "path": "src/intentAlignment/IntentRecords.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "d548ecbd38e73b7d1cd8c0c04744c129ee2b6f0c",
+        "stagedBlob": "27638b72e0178a7169a2777d7ff343144a6b4e4d"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "d61bd4c9065a01dde330c2cdbaad5bb935bd9001",
+        "stagedBlob": "86eafe2284039b6c5d9636164e52e1e213566245"
+      },
+      {
+        "path": "src/intentAlignment/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "0b664c60e92081584a04c6fa9c253de1c1b5d9c2",
+        "stagedBlob": "b2fdd4ec5af5e5f234cbf93559f47f368c64cd36"
+      },
+      {
+        "path": "src/monitoring/quotaPacing.ts",
+        "added": 14,
+        "deleted": 6,
+        "baseBlob": "a30504ca5d0d94c1d98f3185fedd9f21aa421cf1",
+        "stagedBlob": "eeb690473ebdce98f34d7d317fdbf892c643e226"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "6d356efe98b3e09611e73fb59b733a24d9e99809",
+        "stagedBlob": "20acb871bc83448e348fc1a9c36cd58f168684fd"
+      }
+    ]
+  }
+}

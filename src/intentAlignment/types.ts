@@ -163,6 +163,8 @@ export interface PassRecord {
   summaryUrl: string | null;
   counts: Record<string, number>;
   metrics: Record<string, number | null>;
+  /** What this pass had no way to read, or failed to read: `releases`. */
+  couldNotCheck?: string[];
   error?: string;
 }
 

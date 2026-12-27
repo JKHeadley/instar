@@ -42,7 +42,12 @@ export interface PrState { number: number; state: 'open' | 'merged' | 'closed' |
 export class IntentReads {
   private releaseCache: { at: number; v: string | null } | null = null;
   private guardsCache: { at: number; body: unknown } | null = null;
+  /** A pull request or a release could not be read since the pass set this to false. */
+  releasesUnread = false;
   constructor(private readonly s: ReadSeams, private readonly now: () => number = Date.now) {}
+
+  /** False when this server has no way to read pull requests or releases at all. */
+  get canReadReleases(): boolean { return !!this.s.gh && !!this.s.latestRelease; }
 
   /** Movement: one batched GitHub query for every PR the pass needs (paged by 50). */
   async prStates(numbers: number[]): Promise<Map<number, PrState>> {
@@ -55,12 +60,13 @@ export class IntentReads {
       const q = `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${page.map((n) => `p${n}: pullRequest(number: ${n}) { number state title mergeCommit { oid } }`).join(' ')} } }`;
       try {
         const res = await this.s.gh(['api', 'graphql', '-f', `query=${q}`]) as { data?: { repository?: Record<string, { number: number; state: string; title: string; mergeCommit?: { oid: string } | null } | null> } };
-        const repo = res?.data?.repository ?? {};
+        const repo = res?.data?.repository;
+        if (!repo) throw new Error('no answer');
         for (const n of page) {
           const pr = repo[`p${n}`];
           out.set(n, pr ? { number: n, state: pr.state === 'MERGED' ? 'merged' : pr.state === 'OPEN' ? 'open' : pr.state === 'CLOSED' ? 'closed' : 'unknown', mergeSha: pr.mergeCommit?.oid ?? null, title: String(pr.title ?? '').slice(0, 200) } : { number: n, state: 'unknown', mergeSha: null, title: '' });
         }
-      } catch { for (const n of page) out.set(n, { number: n, state: 'unknown', mergeSha: null, title: '' }); /* @silent-fallback-ok — an unreachable GitHub is an unmeasured read, never a state */ }
+      } catch { this.releasesUnread = true; for (const n of page) out.set(n, { number: n, state: 'unknown', mergeSha: null, title: '' }); /* @silent-fallback-ok — an unreachable GitHub is an unmeasured read, never a state */ }
     }
     return out;
   }
@@ -74,12 +80,14 @@ export class IntentReads {
       if (!this.releaseCache || this.now() - this.releaseCache.at > 10 * 60_000) this.releaseCache = { at: this.now(), v: this.s.latestRelease ? await this.s.latestRelease() : null };
       version = this.releaseCache.v;
     } catch { version = null; /* @silent-fallback-ok — registry unreachable: unmeasured */ }
-    if (!version || !this.s.gh) return { readId, kind: 'outcome', measured: false, summary: `could not read the published release for PR ${pr.number}` };
+    if (!version || !this.s.gh) { this.releasesUnread = true; return { readId, kind: 'outcome', measured: false, summary: `could not read the published release for PR ${pr.number}` }; }
     try {
       const cmp = await this.s.gh(['api', `repos/${this.s.repo}/compare/${pr.mergeSha}...v${version}`]) as { status?: string };
-      const inside = cmp?.status === 'ahead' || cmp?.status === 'identical';
-      return { readId, kind: 'outcome', measured: true, summary: inside ? `PR ${pr.number} is in published release ${version}` : `PR ${pr.number} is merged but NOT in published release ${version}`, detail: `release=${version};in=${inside}` };
-    } catch { return { readId, kind: 'outcome', measured: false, summary: `could not compare PR ${pr.number} with release ${version}` }; }
+      // An error answer ("Not Found") is no comparison, so it never says that the change is missing.
+      if (!['ahead', 'identical', 'behind', 'diverged'].includes(cmp?.status ?? '')) throw new Error('no comparison');
+      const inside = cmp.status === 'ahead' || cmp.status === 'identical';
+      return { readId, kind: 'outcome', measured: true, summary: inside ? `PR ${pr.number} is in published release ${version}: ${pr.title}` : `PR ${pr.number} is merged but NOT in published release ${version}`, detail: `in=${inside}` }; // without the version: the next release alone is no news about this change
+    } catch { this.releasesUnread = true; return { readId, kind: 'outcome', measured: false, summary: `could not compare PR ${pr.number} with release ${version}` }; }
   }
 
   /** Outcome: the effective state of named switches on every machine (`GET /guards?scope=pool`). */

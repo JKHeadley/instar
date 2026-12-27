@@ -71,9 +71,11 @@ describe('the old list of screen phrases', () => {
   });
 
   it('is no longer what a config without a list means; a list that is there counts as written', () => {
-    write({ framework: 'claude-code' });
+    // A program that is there on every machine: without one, loadConfig stops on a machine that has no Claude Code.
+    const program = { framework: 'claude-code', claudePath: process.execPath };
+    write(program);
     expect(loadConfig(dir).sessions.completionPatterns).toEqual([]);
-    write({ framework: 'claude-code', completionPatterns: ['ALL FINISHED HERE'] });
+    write({ ...program, completionPatterns: ['ALL FINISHED HERE'] });
     expect(loadConfig(dir).sessions.completionPatterns).toEqual(['ALL FINISHED HERE']);
   });
 

@@ -311,13 +311,21 @@ export function forecastWindow(rows: readonly HistoryRow[], window: ForecastWind
   if (!Number.isFinite(reset) || reset <= now) return { ...base, reason: 'reset-passed' };
   const latest = seg.segment[seg.segment.length - 1];
   const hoursLeft = (reset - now) / HOUR_MS;
-  const inLast = (h: number) => seg.segment.filter((p) => p.t >= now - h * HOUR_MS && p.t <= now);
-  const p6 = inLast(PACING.SLOPE_6H.windowH);
+  // An early reset can move the next deadline by less than half a window.
+  // Apply the current window boundary even to the whole-segment fallback.
+  const start = reset - PACING.WINDOW_HOURS[window] * HOUR_MS;
+  const current = seg.segment.filter((p) => p.t >= start && p.t <= now);
+  const inLast = (h: number) => current.filter((p) => p.t >= now - h * HOUR_MS);
+  const paceFrom = (points: Point[], rule: { minRows: number; minSpanH: number }) => {
+    const slope = leastSquaresSlope(points, rule.minRows, rule.minSpanH);
+    // A downward correction is not a usable consumption rate.
+    return slope && slope.pctPerHour >= 0 ? slope : null;
+  };
   const p24 = inLast(PACING.SLOPE_24H.windowH);
-  const h6 = leastSquaresSlope(p6, PACING.SLOPE_6H.minRows, PACING.SLOPE_6H.minSpanH);
-  const h24 = leastSquaresSlope(p24, PACING.SLOPE_24H.minRows, PACING.SLOPE_24H.minSpanH);
-  const segment = leastSquaresSlope(seg.segment.filter((p) => p.t <= now), PACING.SLOPE_SEGMENT.minRows, PACING.SLOPE_SEGMENT.minSpanH);
-  const usesHourlyRows = (h24 !== null && p24.some((p) => p.hourly)) || (segment !== null && seg.segment.some((p) => p.hourly));
+  const h6 = paceFrom(inLast(PACING.SLOPE_6H.windowH), PACING.SLOPE_6H);
+  const h24 = paceFrom(p24, PACING.SLOPE_24H);
+  const segment = paceFrom(current, PACING.SLOPE_SEGMENT);
+  const usesHourlyRows = (h24 !== null && p24.some((p) => p.hourly)) || (segment !== null && current.some((p) => p.hourly));
   const out: WindowForecast = {
     ...base, used: latest.pct, resetsAt: new Date(reset).toISOString(), hoursLeft: round1(hoursLeft),
     slopes: { h6, h24, segment }, usesHourlyRows,
