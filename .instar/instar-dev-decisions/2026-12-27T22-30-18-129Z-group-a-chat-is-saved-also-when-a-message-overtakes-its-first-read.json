@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-27T22:30:18.129Z",
+  "slug": "group-a-chat-is-saved-also-when-a-message-overtakes-its-first-read",
+  "headCommit": "764aa86a0c162c7c60fd7c026c90770dfd310e5d",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 7,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats.js"
+    ],
+    "addedLines": 5,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "edef85c7b5bc43b7087a974c3150df06f2c9bef0395bafd6b318dfa2178285c0",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none. The same write that was skipped before, no new timer and no repeat"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One condition in one dashboard function and two test files; the stored format is unchanged. A revert stops new copies; those already written stay readable.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T22-29-50-795Z-group-a-chat-is-saved-also-when-a-message-overtakes-its-first-read-57f6d5c6.json",
+      "hash": "7fa925907fcb235ef67c1df77ccf3be6f21ed3a0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-chat-is-saved-also-when-a-message-overtakes-its-first-read.md",
+      "hash": "59887feab782a7fa79330b3f242583ddd11ed5f2",
+      "stagedHash": "59887feab782a7fa79330b3f242583ddd11ed5f2"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 113
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 123
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 94
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 107
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 78
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 168
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 111
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 185
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 192
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 199
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 214
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "453a5af128e156421f2a048092c07d417887e2d5",
+        "stagedBlob": "15172a8c959e1183d59bbfd44ee12ad8347fda5d"
+      }
+    ]
+  }
+}

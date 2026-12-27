@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-a-chat-is-saved-also-when-a-message-overtakes-its-first-read",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T22:29:50.795Z",
+  "artifactPath": "upgrades/side-effects/group-a-chat-is-saved-also-when-a-message-overtakes-its-first-read.md",
+  "artifactSha256": "dd62e5afc500558665fbf8a335478157638a563d75d441a291b2c1547956e7c5",
+  "coveredFiles": [
+    "dashboard/console/chats.js",
+    "tests/e2e/web-chat-durable-outbox-alive.test.ts",
+    "tests/unit/console-chats-page.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One condition in one dashboard function and two test files; the stored format is unchanged. A revert stops new copies; those already written stay readable.",
+  "eli16Path": "upgrades/side-effects/a-chat-is-saved-also-when-a-message-overtakes-its-first-read.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-chat-is-saved-also-when-a-message-overtakes-its-first-read.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "edef85c7b5bc43b7087a974c3150df06f2c9bef0395bafd6b318dfa2178285c0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T22:29:50.996Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none. The same write that was skipped before, no new timer and no repeat"
+  }
+}

@@ -2232,6 +2232,22 @@ describe('interactive chat history explanations', () => {
     expect(doc.body.textContent).not.toContain(row.text);
   });
 
+  it('saves a chat whose new message arrived while its first read was still under way', async () => {
+    const at = (n: number) => new Date(1_600_000_000_000 + n * 1000).toISOString();
+    const first = { eventId: 'first', role: 'agent', at: at(1), text: 'Read from history' };
+    let finish!: (value: { status: number; body: unknown }) => void;
+    const reading = new Promise<{ status: number; body: unknown }>(resolve => { finish = resolve; });
+    const { page, doc } = await openHistory(() => reading);
+    await vi.waitFor(() => expect(page.view).toBeTruthy());
+    page.applyResult({ mode: 'events', ref: 'app:' + UUID, data: { events: [{ kind: 'message', eventId: 'second', role: 'agent', at: at(2), text: 'Came meanwhile' }] } });
+    expect(page.view.historyReady).toBe(false);
+    finish({ status: 200, body: { messages: [first] } });
+    await vi.waitFor(() => expect(doc.body.textContent).toContain(first.text));
+    let copy: any;
+    await vi.waitFor(async () => { copy = await page.saved.read(page.device.record, 'app:' + UUID); expect(copy).toBeTruthy(); });
+    expect(copy.rows.map((row: any) => row.text)).toEqual(['Read from history', 'Came meanwhile']);
+  });
+
   it('a missing conversation clears only its own saved messages and the same visit can still save others', async () => {
     const row = { eventId: 'private', role: 'agent', at: new Date().toISOString(), text: 'Prior reply' };
     let missing = false;

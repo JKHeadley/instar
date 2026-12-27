@@ -1438,12 +1438,15 @@ class ChatsPage {
       this.savedList?.querySelectorAll('a').forEach(a => { if (a.hash === hashFor(v.ref)) a.remove(); });
       return r;
     }
-    if (!ticket || !r.ok || historyVersion !== (v.historyVersion || 0)) return r;
+    // Messages that arrived during the first read are in v.list but in no saved copy yet: save both together.
+    const overtaken = historyVersion !== (v.historyVersion || 0);
+    if (!ticket || !r.ok || (overtaken && v.historyReady)) return r;
     if (!ticket.latest()) return { ...r, stale: true, gone: true, ok: false };
     if (completeHistory(r.data)) {
       const data = path.includes('knownRows=') ? rebuildQuickPage(baseline, r.data).data : r.data;
       if (Array.isArray(data?.messages)) {
-        const rows = bubbles(v.ref.kind, data.messages, { own: this.ownCheck() });
+        const read = bubbles(v.ref.kind, data.messages, { own: this.ownCheck() });
+        const rows = overtaken ? mergeBubbles(v.list, read) : read;
         if (rows.length || !data.messages.length) this.saveSnapshot(v, ticket, rows);
       }
     }

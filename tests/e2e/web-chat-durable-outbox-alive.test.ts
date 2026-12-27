@@ -192,7 +192,7 @@ describe('durable web outbox — real Chrome and production native HTTP lifecycl
     const key = await conversation(browser);
     await admit(browser, key, 'Confirmed text from a signed read');
     expect((await settle(browser)).accepted).toBeTruthy();
-    const result = await browser.runInPage<any>(`(async()=>{
+    const result = await browser.runInPage<any>(`(async()=>{try{
       const ref=${JSON.stringify('app:' + key)};
       const query='c='+encodeURIComponent(ref);
       localStorage.setItem('instar_token',${JSON.stringify(TOKEN)});
@@ -208,7 +208,7 @@ describe('durable web outbox — real Chrome and production native HTTP lifecycl
           if(await predicate())return;
           await new Promise(resolve=>requestAnimationFrame(resolve));
         }
-        throw new Error('The expected chat state did not appear');
+        throw new Error('never came: '+predicate+' | the page showed: '+main.textContent.slice(0,300));
       }
       let page=visit(query);
       await until(async()=>page.saved && (await page.saved.read(device.record,ref))?.rows.some(r=>r.text==='Confirmed text from a signed read'));
@@ -239,7 +239,8 @@ describe('durable web outbox — real Chrome and production native HTTP lifecycl
       const hidden=!main.textContent.includes('Confirmed text from a signed read')&&!main.querySelector('.chat-row');
       page.dispose();window.fetch=realFetch;
       return {held,list,missing,navigated,direct,offline,hidden};
-    })()`);
+    }catch(error){return {failed:String(error?.stack||error)}}})()`);
+    if (result.failed) throw new Error(result.failed);
     expect(result).toMatchObject({ list: true, missing: true, navigated: true, direct: true, offline: true, hidden: true });
     expect(result.held).toBeGreaterThanOrEqual(2);
   }, 90_000);
