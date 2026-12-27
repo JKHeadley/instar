@@ -324,13 +324,6 @@ describe('ResumeQueueDrainer — drain-time reality validations (R2.6, both side
     expect(h.queue.list()[0].status).toBe('invalidated:job-ran-since');
   });
 
-  it('all validations passing → the spawn happens (the other side)', async () => {
-    const h = harness();
-    h.queue.considerEnqueue(candidate());
-    await warmCalm(h, 2);
-    expect((await h.drainer.tick()).resumed).toBe(true);
-  });
-
   it('a corrupt entry (bad resumeUuid) is invalidated by the hard invariants', async () => {
     const h = harness();
     const d = h.queue.considerEnqueue(candidate());

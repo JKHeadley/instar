@@ -112,31 +112,6 @@ describe('BranchManager', () => {
       expect(mgr.shouldBranch({ fileCount: 1, lineCount: 5 })).toBe(false);
     });
 
-    it('returns true when fileCount >= threshold (default 2)', () => {
-      const mgr = makeManager(tmpDir, stateDir);
-      expect(mgr.shouldBranch({ fileCount: 2 })).toBe(true);
-    });
-
-    it('returns true when fileCount exceeds threshold', () => {
-      const mgr = makeManager(tmpDir, stateDir);
-      expect(mgr.shouldBranch({ fileCount: 10 })).toBe(true);
-    });
-
-    it('returns true when lineCount >= threshold (default 10)', () => {
-      const mgr = makeManager(tmpDir, stateDir);
-      expect(mgr.shouldBranch({ lineCount: 10 })).toBe(true);
-    });
-
-    it('returns true when lineCount exceeds threshold', () => {
-      const mgr = makeManager(tmpDir, stateDir);
-      expect(mgr.shouldBranch({ lineCount: 100 })).toBe(true);
-    });
-
-    it('returns true when both exceed thresholds', () => {
-      const mgr = makeManager(tmpDir, stateDir);
-      expect(mgr.shouldBranch({ fileCount: 5, lineCount: 50 })).toBe(true);
-    });
-
     it('one count at or over its threshold is enough when the other is given and below', () => {
       const mgr = makeManager(tmpDir, stateDir);
       expect(mgr.shouldBranch({ fileCount: 2, lineCount: 0 })).toBe(true);
@@ -177,18 +152,6 @@ describe('BranchManager', () => {
       const mgr = makeManager(tmpDir, stateDir, { lineCountThreshold: 50 });
       expect(mgr.shouldBranch({ lineCount: 49 })).toBe(false);
       expect(mgr.shouldBranch({ lineCount: 50 })).toBe(true);
-    });
-
-    it('fileCount at exact threshold boundary returns true', () => {
-      const mgr = makeManager(tmpDir, stateDir, { fileCountThreshold: 3 });
-      expect(mgr.shouldBranch({ fileCount: 2 })).toBe(false);
-      expect(mgr.shouldBranch({ fileCount: 3 })).toBe(true);
-    });
-
-    it('lineCount at exact threshold boundary returns true', () => {
-      const mgr = makeManager(tmpDir, stateDir, { lineCountThreshold: 20 });
-      expect(mgr.shouldBranch({ lineCount: 19 })).toBe(false);
-      expect(mgr.shouldBranch({ lineCount: 20 })).toBe(true);
     });
   });
 
@@ -355,6 +318,7 @@ describe('BranchManager', () => {
       const updated = mgr.getAllBranches()[0];
       expect(new Date(updated.updatedAt).getTime())
         .toBeGreaterThanOrEqual(new Date(originalUpdatedAt).getTime());
+      expect(updated.task).toBe('Test'); // no changes object: the task stays
     });
 
     it('counts commits since base', () => {
@@ -379,21 +343,6 @@ describe('BranchManager', () => {
       const mgr = makeManager(tmpDir, stateDir);
       const result = mgr.updateBranch('task/nonexistent/branch', { task: 'New task' });
       expect(result).toBe(false);
-    });
-
-    it('updates without changes object still refreshes timestamp', () => {
-      const mgr = makeManager(tmpDir, stateDir);
-      const branch = mgr.createBranch({
-        sessionId: 'AUT-100',
-        task: 'Test',
-        slug: 'no-changes',
-      });
-
-      const result = mgr.updateBranch(branch.name);
-      expect(result).toBe(true);
-
-      const updated = mgr.getAllBranches()[0];
-      expect(updated.task).toBe('Test'); // unchanged
     });
   });
 

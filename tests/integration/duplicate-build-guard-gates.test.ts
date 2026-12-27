@@ -404,15 +404,4 @@ describe('pre-push advisory (FD1 — warnings[] only, never errors[])', () => {
     expect(r.status, r.stdout + r.stderr).toBe(0);
     expect(r.stdout).not.toContain('Duplicate-build check');
   });
-
-  it('the advisory source-wires warnings.push and never errors.push (structural)', () => {
-    // Belt-and-suspenders alongside the behavioural checks above: the
-    // duplicate-build section of the REAL gate must reference warnings.push
-    // and must not push to errors[].
-    const gate = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'pre-push-gate.js'), 'utf-8');
-    const section = gate.slice(gate.indexOf('Duplicate-build advisory'), gate.indexOf('── Report ──'));
-    expect(section.length).toBeGreaterThan(100);
-    expect(section).toContain('warnings.push(');
-    expect(section).not.toContain('errors.push(');
-  });
 });

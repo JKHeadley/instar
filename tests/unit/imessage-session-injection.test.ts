@@ -1,166 +1,85 @@
 /**
- * BDD tests for SessionManager.injectIMessageMessage().
+ * Tests for SessionManager.injectIMessageMessage() and clearIMessageInjectionTracker():
+ * tag construction, the file threshold, and stall tracking per sender.
  *
- * Tests tag construction, file threshold behavior, and stall tracking
- * without requiring a real tmux session. Uses a mock that captures
- * what would be injected.
- *
- * Tier 1: Module logic in isolation.
+ * Runs the real methods; only the last step, typing into tmux, is captured.
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { writePrivateInboundFile } from '../../src/messaging/shared/telegramInboundFiles.js';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { createTempProject } from '../helpers/setup.js';
-import type { TempProject } from '../helpers/setup.js';
+import { SessionManager } from '../../src/core/SessionManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
-// We can't easily import SessionManager without its full dependency tree,
-// so we test the injection logic patterns directly.
+const SESSION = 'im-test-session';
+const PHONE = '+15550001111';
+const EMAIL = 'sample@example.com';
 
-describe('Feature: iMessage injection into tmux sessions', () => {
-  let tmpDir: string;
+let projectDir: string;
+let typed: string[];
+let pendingInjections: Map<string, { topicId: number; injectedAt: number; text: string }>;
+let manager: SessionManager;
 
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'imsg-inject-test-'));
+beforeEach(() => {
+  projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'imsg-inject-test-'));
+  typed = [];
+  pendingInjections = new Map();
+  manager = Object.assign(Object.create(SessionManager.prototype) as object, {
+    config: { projectDir },
+    pendingInjections,
+    injectMessage: (_tmuxSession: string, text: string) => { typed.push(text); return true; },
+  }) as unknown as SessionManager;
+});
+afterEach(() => {
+  SafeFsExecutor.safeRmSync(projectDir, { recursive: true, force: true, operation: 'tests/unit/imessage-session-injection.test.ts' });
+});
+
+describe('iMessage injection into tmux sessions', () => {
+  it.each<[string, string, string | undefined, string]>([
+    ['a phone number with a name', PHONE, 'Sam Sample', '[imessage:+15550001111 from Sam Sample] hello'],
+    ['a phone number without a name', PHONE, undefined, '[imessage:+15550001111] hello'],
+    ['a name with brackets, which are stripped', PHONE, 'Sam [Admin]', '[imessage:+15550001111 from Sam Admin] hello'],
+    ['an email sender in full', EMAIL, undefined, '[imessage:sample@example.com] hello'],
+  ])('tags %s', (_name, sender, senderName, expected) => {
+    manager.injectIMessageMessage(SESSION, sender, 'hello', senderName);
+    expect(typed).toEqual([expected]);
   });
 
-  afterEach(() => {
-    SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/imessage-session-injection.test.ts:30' });
+  it('types a tagged message of 500 characters inline and saves one of 501 to a file', () => {
+    const tag = `[imessage:${PHONE} from Sam]`;
+    const fits = 'A'.repeat(500 - tag.length - 1);
+
+    manager.injectIMessageMessage(SESSION, PHONE, fits, 'Sam');
+    expect(typed).toEqual([`${tag} ${fits}`]);
+    expect(fs.readdirSync(projectDir)).toEqual([]);
+
+    manager.injectIMessageMessage(SESSION, PHONE, `${fits}A`, 'Sam');
+    const saved = typed[1].match(/^(\[imessage:.+?\]) \[Long message saved to (\S+) — read it to see the full message\]$/);
+    expect(saved?.[1]).toBe(tag);
+    const file = saved![2];
+    expect(file.startsWith(path.join(projectDir, '.instar', 'telegram-inbound'))).toBe(true);
+    expect(fs.readFileSync(file, 'utf-8')).toBe(`${tag} ${fits}A`);
   });
 
-  describe('Scenario: Tag construction', () => {
-    it('Given sender and senderName, Then tag is [imessage:+1408... from Justin]', () => {
-      const sender = '+14081234567';
-      const senderName = 'Justin';
-      const safeName = senderName.replace(/[\[\]]/g, '');
-      const tag = `[imessage:${sender} from ${safeName}]`;
-
-      expect(tag).toBe('[imessage:+14081234567 from Justin]');
-    });
-
-    it('Given sender without senderName, Then tag is [imessage:+1408...]', () => {
-      const sender = '+14081234567';
-      const senderName = undefined;
-      const nameTag = senderName ? ` from ${senderName.replace(/[\[\]]/g, '')}` : '';
-      const tag = `[imessage:${sender}${nameTag}]`;
-
-      expect(tag).toBe('[imessage:+14081234567]');
-    });
-
-    it('Given senderName with brackets, Then brackets are stripped', () => {
-      const senderName = 'Justin [Admin]';
-      const safeName = senderName.replace(/[\[\]]/g, '');
-      expect(safeName).toBe('Justin Admin');
-    });
-
-    it('Given email sender, Then tag includes full email', () => {
-      const sender = 'user@icloud.com';
-      const tag = `[imessage:${sender}]`;
-      expect(tag).toBe('[imessage:user@icloud.com]');
-    });
+  it('tracks each sender under its own stable positive number', () => {
+    const idOf = (sender: string): number => {
+      manager.injectIMessageMessage(SESSION, sender, 'hello');
+      return pendingInjections.get(SESSION)!.topicId;
+    };
+    const ids = [PHONE, '+15550002222', EMAIL].map(idOf);
+    expect(new Set(ids).size).toBe(3);
+    for (const id of ids) {
+      expect(Number.isInteger(id)).toBe(true);
+      expect(id).toBeGreaterThan(0);
+    }
+    expect(idOf(PHONE)).toBe(ids[0]);
   });
 
-  describe('Scenario: Short message stays inline', () => {
-    it('Given a 100-char message, Then tagged text is under 500 chars (inline threshold)', () => {
-      const sender = '+14081234567';
-      const text = 'Hello, how are you doing today?';
-      const tag = `[imessage:${sender} from Justin]`;
-      const taggedText = `${tag} ${text}`;
-
-      expect(taggedText.length).toBeLessThanOrEqual(500);
-    });
-  });
-
-  describe('Scenario: Long message uses temp file', () => {
-    it('Given a 600-char message, When written to temp file, Then file contains full tagged text', () => {
-      const sender = '+14081234567';
-      const text = 'A'.repeat(600);
-      const tag = `[imessage:${sender} from Justin]`;
-      const taggedText = `${tag} ${text}`;
-
-      expect(taggedText.length).toBeGreaterThan(500);
-
-      // Same helper injectIMessageMessage uses (SEC-138: project-local, owner-only).
-      const senderSlug = sender.replace(/[^a-zA-Z0-9]/g, '').slice(-8);
-      const filepath = writePrivateInboundFile(tmpDir, `im-${senderSlug}`, taggedText);
-      expect(filepath.startsWith(path.join(tmpDir, '.instar', 'telegram-inbound'))).toBe(true);
-
-      expect(fs.existsSync(filepath)).toBe(true);
-      expect(fs.readFileSync(filepath, 'utf-8')).toBe(taggedText);
-
-      // Reference message
-      const ref = `${tag} [Long message saved to ${filepath} — read it to see the full message]`;
-      expect(ref).toContain(filepath);
-      expect(ref.length).toBeLessThan(taggedText.length);
-    });
-  });
-
-  describe('Scenario: Stall tracking via synthetic topic ID', () => {
-    it('Given sender "+14081234567", Then hash produces a stable positive number', () => {
-      const sender = '+14081234567';
-      let hash = 0;
-      for (let i = 0; i < sender.length; i++) {
-        hash = ((hash << 5) - hash + sender.charCodeAt(i)) | 0;
-      }
-      const syntheticId = Math.abs(hash);
-
-      expect(typeof syntheticId).toBe('number');
-      expect(syntheticId).toBeGreaterThan(0);
-      expect(Number.isInteger(syntheticId)).toBe(true);
-
-      // Same input produces same hash
-      let hash2 = 0;
-      for (let i = 0; i < sender.length; i++) {
-        hash2 = ((hash2 << 5) - hash2 + sender.charCodeAt(i)) | 0;
-      }
-      expect(Math.abs(hash2)).toBe(syntheticId);
-    });
-
-    it('Given different senders, Then they produce different hashes', () => {
-      function hashSender(s: string): number {
-        let h = 0;
-        for (let i = 0; i < s.length; i++) {
-          h = ((h << 5) - h + s.charCodeAt(i)) | 0;
-        }
-        return Math.abs(h);
-      }
-
-      const h1 = hashSender('+14081234567');
-      const h2 = hashSender('+19995551234');
-      const h3 = hashSender('user@icloud.com');
-
-      expect(h1).not.toBe(h2);
-      expect(h1).not.toBe(h3);
-      expect(h2).not.toBe(h3);
-    });
-  });
-
-  describe('Scenario: clearIMessageInjectionTracker', () => {
-    it('Given a pendingInjections map with matching hash, When clear is called, Then entry is removed', () => {
-      // Simulate the pendingInjections map behavior
-      const pendingInjections = new Map<string, { topicId: number; injectedAt: number; text: string }>();
-
-      const sender = '+14081234567';
-      let senderHash = 0;
-      for (let i = 0; i < sender.length; i++) {
-        senderHash = ((senderHash << 5) - senderHash + sender.charCodeAt(i)) | 0;
-      }
-      const syntheticTopicId = Math.abs(senderHash);
-
-      pendingInjections.set('im-test-session', { topicId: syntheticTopicId, injectedAt: Date.now(), text: 'Hello' });
-      expect(pendingInjections.size).toBe(1);
-
-      // Clear (same logic as clearIMessageInjectionTracker)
-      for (const [session, info] of pendingInjections) {
-        if (info.topicId === syntheticTopicId) {
-          pendingInjections.delete(session);
-        }
-      }
-
-      expect(pendingInjections.size).toBe(0);
-    });
+  it('a reply to one sender clears that sender and keeps the others', () => {
+    manager.injectIMessageMessage('first-session', PHONE, 'hello');
+    manager.injectIMessageMessage('second-session', EMAIL, 'hello');
+    manager.clearIMessageInjectionTracker(PHONE);
+    expect([...pendingInjections.keys()]).toEqual(['second-session']);
   });
 });

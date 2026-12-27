@@ -1,140 +1,44 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { createHmac, createHash, randomBytes, randomUUID } from 'node:crypto';
+// @ts-expect-error: plain .js Cloudflare Worker script without type declarations
+import worker from '../../scripts/telemetry-worker/worker.js';
 
 /**
- * Tests for the Cloudflare Worker telemetry endpoint validation logic.
+ * Tests for the Cloudflare Worker telemetry endpoint.
  *
- * Since the worker runs in Cloudflare's runtime (not Node.js) and we don't
- * have miniflare configured, these tests reimplement the worker's validation
- * rules and verify that client-generated payloads would pass or fail correctly.
- *
- * This catches the most dangerous class of bugs: client/worker format mismatches
- * that would cause every real submission to silently fail.
+ * The worker only needs the web-standard Request/Response/crypto globals, which Node has, plus
+ * a KV binding. So these cases drive the real `fetch` handler against an in-memory KV.
  */
 
-// ── Worker constants (must match worker.js exactly) ──────────────────
+// ── In-memory stand-in for the Cloudflare KV binding ─────────────────
 
-const TIMESTAMP_DRIFT_SECONDS = 300; // ±5 minutes
-const PAYLOAD_MAX_BYTES = 100_000; // 100KB
-const COUNT_CAP = 10_000;
-const SLUG_REGEX = /^[a-z][a-z0-9-]{0,63}$/;
-const VALID_SKIP_REASONS = ['quota', 'priority', 'cooldown', 'disabled', 'error', 'stale-handoff'];
-const VALID_SESSION_BUCKETS = ['0', '1-5', '6-20', '20+'];
-
-// ── Worker validation reimplementation ───────────────────────────────
-
-function validateBaselinePayload(body: Record<string, any>): string | null {
-  const { agent, jobs } = body;
-
-  if (!agent || typeof agent !== 'object') return 'missing agent object';
-  if (typeof agent.version !== 'string') return 'invalid agent.version';
-  if (!VALID_SESSION_BUCKETS.includes(agent.sessionsBucket)) return 'invalid agent.sessionsBucket';
-  if (typeof agent.gateTriggersLast24h !== 'number' || agent.gateTriggersLast24h < 0 || agent.gateTriggersLast24h > COUNT_CAP) return 'agent.gateTriggersLast24h out of bounds';
-  if (typeof agent.blocksLast24h !== 'number' || agent.blocksLast24h < 0 || agent.blocksLast24h > COUNT_CAP) return 'agent.blocksLast24h out of bounds';
-  if (typeof agent.totalJobs !== 'number' || agent.totalJobs < 0 || agent.totalJobs > COUNT_CAP) return 'agent.totalJobs out of bounds';
-  if (typeof agent.enabledJobs !== 'number' || agent.enabledJobs < 0 || agent.enabledJobs > COUNT_CAP) return 'agent.enabledJobs out of bounds';
-  if (typeof agent.disabledJobs !== 'number' || agent.disabledJobs < 0 || agent.disabledJobs > COUNT_CAP) return 'agent.disabledJobs out of bounds';
-
-  if (agent.watchdog !== undefined) {
-    const wd = agent.watchdog;
-    if (typeof wd !== 'object' || wd === null) return 'invalid agent.watchdog';
-    if (typeof wd.interventions !== 'number' || wd.interventions < 0 || wd.interventions > COUNT_CAP) return 'agent.watchdog.interventions out of bounds';
-    if (typeof wd.recoveries !== 'number' || wd.recoveries < 0 || wd.recoveries > COUNT_CAP) return 'agent.watchdog.recoveries out of bounds';
-    if (typeof wd.deaths !== 'number' || wd.deaths < 0 || wd.deaths > COUNT_CAP) return 'agent.watchdog.deaths out of bounds';
-    if (typeof wd.llmGateOverrides !== 'number' || wd.llmGateOverrides < 0 || wd.llmGateOverrides > COUNT_CAP) return 'agent.watchdog.llmGateOverrides out of bounds';
+class MemoryKV {
+  readonly store = new Map<string, string>();
+  async get(key: string, type?: 'json'): Promise<unknown> {
+    const value = this.store.get(key);
+    if (value === undefined) return null;
+    return type === 'json' ? JSON.parse(value) : value;
   }
-
-  if (!jobs || typeof jobs !== 'object') return 'missing jobs object';
-
-  if (Array.isArray(jobs.skips)) {
-    for (const skip of jobs.skips) {
-      if (!skip.slug || !SLUG_REGEX.test(skip.slug)) return `invalid slug: ${skip.slug}`;
-      if (!VALID_SKIP_REASONS.includes(skip.reason)) return `invalid skip reason: ${skip.reason}`;
-      if (typeof skip.count !== 'number' || skip.count < 0 || skip.count > COUNT_CAP) return `skip count out of bounds for ${skip.slug}`;
-    }
+  async put(key: string, value: string): Promise<void> { this.store.set(key, value); }
+  async delete(key: string): Promise<void> { this.store.delete(key); }
+  async list({ prefix }: { prefix: string }): Promise<{ keys: Array<{ name: string }>; list_complete: boolean }> {
+    return { keys: this.keys(prefix).map(name => ({ name })), list_complete: true };
   }
-
-  if (Array.isArray(jobs.results)) {
-    for (const result of jobs.results) {
-      if (!result.slug || !SLUG_REGEX.test(result.slug)) return `invalid slug: ${result.slug}`;
-      for (const field of ['success', 'error', 'timeout']) {
-        if (typeof result[field] !== 'number' || result[field] < 0 || result[field] > COUNT_CAP) return `${field} out of bounds for ${result.slug}`;
-      }
-    }
-  }
-
-  if (Array.isArray(jobs.durations)) {
-    for (const dur of jobs.durations) {
-      if (!dur.slug || !SLUG_REGEX.test(dur.slug)) return `invalid slug: ${dur.slug}`;
-      if (typeof dur.meanMs !== 'number' || dur.meanMs < 0) return `invalid meanMs for ${dur.slug}`;
-      if (typeof dur.count !== 'number' || dur.count < 0 || dur.count > COUNT_CAP) return `duration count out of bounds for ${dur.slug}`;
-    }
-  }
-
-  if (Array.isArray(jobs.models)) {
-    for (const model of jobs.models) {
-      if (!model.slug || !SLUG_REGEX.test(model.slug)) return `invalid slug: ${model.slug}`;
-      if (typeof model.runCount !== 'number' || model.runCount < 0 || model.runCount > COUNT_CAP) return `runCount out of bounds for ${model.slug}`;
-    }
-  }
-
-  if (Array.isArray(jobs.adherence)) {
-    for (const adh of jobs.adherence) {
-      if (!adh.slug || !SLUG_REGEX.test(adh.slug)) return `invalid slug: ${adh.slug}`;
-      if (typeof adh.expectedRuns !== 'number' || adh.expectedRuns < 0 || adh.expectedRuns > COUNT_CAP) return `expectedRuns out of bounds for ${adh.slug}`;
-      if (typeof adh.actualRuns !== 'number' || adh.actualRuns < 0 || adh.actualRuns > COUNT_CAP) return `actualRuns out of bounds for ${adh.slug}`;
-    }
-  }
-
-  return null;
+  keys(prefix: string): string[] { return [...this.store.keys()].filter(k => k.startsWith(prefix)); }
 }
 
-function validateTopLevel(body: Record<string, any>): string | null {
-  if (body.v !== 1) return 'schema_version_unsupported';
-  if (!body.installationId || !body.version || !body.windowStart || !body.windowEnd || !body.agent || !body.jobs) {
-    return 'missing required fields';
-  }
-  if (typeof body.installationId !== 'string' || !/^[0-9a-f-]{36}$/.test(body.installationId)) {
-    return 'invalid installationId format';
-  }
+// ── Helpers ──────────────────────────────────────────────────────────
 
-  const windowStart = new Date(body.windowStart);
-  const windowEnd = new Date(body.windowEnd);
-  if (isNaN(windowStart.getTime()) || isNaN(windowEnd.getTime())) return 'invalid timestamps';
-  if (windowStart >= windowEnd) return 'windowStart >= windowEnd';
-  if (windowEnd.getTime() - windowStart.getTime() > 24 * 60 * 60 * 1000) return 'window > 24h';
+type Payload = Record<string, any>;
+type Headers = Record<string, string>;
+interface Answer { status: number; body: Record<string, any> }
 
-  const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
-  if (windowStart.getTime() < thirtyDaysAgo) return 'window too old (>30 days)';
+let kv: MemoryKV;
+beforeEach(() => { kv = new MemoryKV(); });
 
-  return null;
-}
+const nowSeconds = () => Math.floor(Date.now() / 1000);
 
-function validateSignature(headers: Record<string, string>): string | null {
-  const signatureHeader = headers['x-instar-signature'];
-  const timestampHeader = headers['x-instar-timestamp'];
-  const keyFingerprint = headers['x-instar-key-fingerprint'];
-
-  if (!signatureHeader || !timestampHeader) return 'missing signature or timestamp';
-
-  const timestamp = parseInt(timestampHeader, 10);
-  if (isNaN(timestamp)) return 'invalid timestamp';
-
-  const now = Math.floor(Date.now() / 1000);
-  if (Math.abs(now - timestamp) > TIMESTAMP_DRIFT_SECONDS) return 'timestamp expired';
-
-  if (!signatureHeader.startsWith('hmac-sha256=')) return 'invalid signature prefix';
-  const sig = signatureHeader.slice('hmac-sha256='.length);
-  if (!/^[0-9a-f]{64}$/.test(sig)) return 'invalid signature format';
-
-  if (!keyFingerprint || !/^[0-9a-f]{64}$/.test(keyFingerprint)) return 'invalid key fingerprint';
-
-  return null;
-}
-
-// ── Helper to build a valid payload ──────────────────────────────────
-
-function makeValidPayload(overrides: Record<string, any> = {}): Record<string, any> {
+function makeValidPayload(overrides: Payload = {}): Payload {
   const now = new Date();
   return {
     v: 1,
@@ -179,9 +83,9 @@ function makeValidPayload(overrides: Record<string, any> = {}): Record<string, a
   };
 }
 
-function makeValidHeaders(installationId: string, payload: string): Record<string, string> {
+function makeValidHeaders(installationId: string, payload: string): Headers {
   const secret = randomBytes(32).toString('hex');
-  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const timestamp = nowSeconds().toString();
   const payloadHash = createHash('sha256').update(Buffer.from(payload)).digest('hex');
   const message = `${installationId}:${timestamp}:${payloadHash}`;
   const signature = createHmac('sha256', Buffer.from(secret, 'hex')).update(message).digest('hex');
@@ -194,479 +98,239 @@ function makeValidHeaders(installationId: string, payload: string): Record<strin
   };
 }
 
+function without(headers: Headers, name: string): Headers {
+  const copy = { ...headers };
+  delete copy[name];
+  return copy;
+}
+
+async function call(method: string, pathname: string, headers: Headers, body?: string): Promise<Answer> {
+  const response: Response = await worker.fetch(
+    new Request(`https://telemetry.test${pathname}`, { method, headers, body }),
+    { TELEMETRY_KV: kv },
+  );
+  const text = await response.text();
+  return { status: response.status, body: text.startsWith('{') ? JSON.parse(text) : {} };
+}
+
+function submit(payload: Payload, headers?: Headers): Promise<Answer> {
+  const text = JSON.stringify(payload);
+  return call('POST', '/v1/telemetry', headers ?? makeValidHeaders(String(payload.installationId), text), text);
+}
+
+const submissions = () => kv.keys('bl:sub:');
+
+async function expectAccepted(payload: Payload, headers?: Headers): Promise<void> {
+  const answer = await submit(payload, headers);
+  expect(answer).toMatchObject({ status: 200, body: { accepted: true } });
+  expect(submissions()).toHaveLength(1);
+}
+
+async function expectRefused(answer: Promise<Answer>, status: number, error: string, detail?: string): Promise<void> {
+  const { status: actual, body } = await answer;
+  expect({ status: actual, accepted: body.accepted, error: body.error }).toEqual({ status, accepted: false, error });
+  if (detail === undefined) expect(body.detail).toBeUndefined();
+  else expect(body.detail).toContain(detail);
+  expect(submissions()).toHaveLength(0);
+}
+
 // ── Tests ────────────────────────────────────────────────────────────
 
 describe('Worker: Top-Level Validation', () => {
-  it('should accept a well-formed payload', () => {
+  it('should accept a well-formed payload and store it unchanged', async () => {
     const payload = makeValidPayload();
-    expect(validateTopLevel(payload)).toBeNull();
+    await expectAccepted(payload);
+    expect(JSON.parse(kv.store.get(submissions()[0])!)).toEqual(payload);
   });
 
-  it('should reject version != 1', () => {
-    expect(validateTopLevel(makeValidPayload({ v: 2 }))).toBe('schema_version_unsupported');
+  it('should reject version != 1', async () => {
+    await expectRefused(submit(makeValidPayload({ v: 2 })), 422, 'schema_version_unsupported');
   });
 
-  it('should reject missing required fields', () => {
-    const payload = makeValidPayload();
-    delete payload.windowStart;
-    expect(validateTopLevel(payload)).toBe('missing required fields');
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3600000).toISOString();
+  it.each<[string, () => Payload]>([
+    ['missing required fields', () => ({ windowStart: undefined })],
+    ['non-UUID installation IDs', () => ({ installationId: 'not-a-uuid' })],
+    ['uppercase UUID characters', () => ({ installationId: 'ABCDEF01-2345-6789-ABCD-EF0123456789' })],
+    ['windowStart >= windowEnd', () => ({ windowStart: hoursAgo(1), windowEnd: hoursAgo(2) })],
+    ['window > 24h', () => ({ windowStart: hoursAgo(48), windowEnd: hoursAgo(0) })],
+    ['windows older than 30 days', () => ({ windowStart: hoursAgo(35 * 24), windowEnd: hoursAgo(35 * 24 - 6) })],
+  ])('should reject %s', async (_name, overrides) => {
+    await expectRefused(submit(makeValidPayload(overrides())), 400, 'malformed');
   });
 
-  it('should reject non-UUID installation IDs', () => {
-    expect(validateTopLevel(makeValidPayload({ installationId: 'not-a-uuid' }))).toBe('invalid installationId format');
-  });
-
-  it('should reject uppercase UUID characters', () => {
-    expect(validateTopLevel(makeValidPayload({
-      installationId: 'ABCDEF01-2345-6789-ABCD-EF0123456789',
-    }))).toBe('invalid installationId format');
-  });
-
-  it('should reject windowStart >= windowEnd', () => {
-    const now = new Date();
-    expect(validateTopLevel(makeValidPayload({
-      windowStart: now.toISOString(),
-      windowEnd: new Date(now.getTime() - 1000).toISOString(),
-    }))).toBe('windowStart >= windowEnd');
-  });
-
-  it('should reject window > 24h', () => {
-    const now = new Date();
-    expect(validateTopLevel(makeValidPayload({
-      windowStart: new Date(now.getTime() - 48 * 3600000).toISOString(),
-      windowEnd: now.toISOString(),
-    }))).toBe('window > 24h');
-  });
-
-  it('should reject windows older than 30 days', () => {
-    const old = new Date(Date.now() - 35 * 24 * 3600000);
-    expect(validateTopLevel(makeValidPayload({
-      windowStart: old.toISOString(),
-      windowEnd: new Date(old.getTime() + 6 * 3600000).toISOString(),
-    }))).toBe('window too old (>30 days)');
-  });
-
-  it('should accept window exactly 24h', () => {
-    const now = new Date();
-    expect(validateTopLevel(makeValidPayload({
-      windowStart: new Date(now.getTime() - 24 * 3600000).toISOString(),
-      windowEnd: now.toISOString(),
-    }))).toBeNull();
+  it('should accept window exactly 24h', async () => {
+    const now = Date.now();
+    await expectAccepted(makeValidPayload({
+      windowStart: new Date(now - 24 * 3600000).toISOString(),
+      windowEnd: new Date(now).toISOString(),
+    }));
   });
 });
 
 describe('Worker: Payload Schema Validation', () => {
-  it('should accept a valid payload', () => {
+  const watchdog = { interventions: 5, byLevel: { 'ctrl-c': 3, sigterm: 2 }, recoveries: 4, deaths: 1, llmGateOverrides: 7 };
+  const slug = 'test-job';
+
+  it.each<[string, (p: Payload) => void, string]>([
+    ['an agent that is no object', p => { p.agent = 'text'; }, 'missing agent object'],
+    ['non-string version', p => { p.agent.version = 123; }, 'invalid agent.version'],
+    ['invalid session bucket', p => { p.agent.sessionsBucket = '50-100'; }, 'invalid agent.sessionsBucket'],
+    ['negative gate triggers', p => { p.agent.gateTriggersLast24h = -1; }, 'gateTriggersLast24h out of bounds'],
+    ['gate triggers > 10000', p => { p.agent.gateTriggersLast24h = 10001; }, 'gateTriggersLast24h out of bounds'],
+    ['negative totalJobs', p => { p.agent.totalJobs = -1; }, 'totalJobs out of bounds'],
+    ['watchdog interventions > 10000', p => { p.agent.watchdog = { ...watchdog, interventions: 10001 }; }, 'watchdog.interventions out of bounds'],
+    ['null watchdog', p => { p.agent.watchdog = null; }, 'invalid agent.watchdog'],
+    ['invalid skip reason', p => { p.jobs.skips = [{ slug, reason: 'unknown', count: 1 }]; }, 'invalid skip reason'],
+    ['skip count > 10000', p => { p.jobs.skips = [{ slug, reason: 'quota', count: 10001 }]; }, 'skip count out of bounds'],
+    ['negative skip count', p => { p.jobs.skips = [{ slug, reason: 'quota', count: -1 }]; }, 'skip count out of bounds'],
+    ['success > 10000', p => { p.jobs.results = [{ slug, success: 10001, error: 0, timeout: 0 }]; }, 'success out of bounds'],
+    ['negative error', p => { p.jobs.results = [{ slug, success: 0, error: -1, timeout: 0 }]; }, 'error out of bounds'],
+    ['non-number timeout', p => { p.jobs.results = [{ slug, success: 0, error: 0, timeout: 'none' }]; }, 'timeout out of bounds'],
+    ['negative meanMs', p => { p.jobs.durations = [{ slug, meanMs: -100, count: 1 }]; }, 'invalid meanMs'],
+    ['duration count > 10000', p => { p.jobs.durations = [{ slug, meanMs: 100, count: 10001 }]; }, 'duration count out of bounds'],
+    ['runCount > 10000', p => { p.jobs.models = [{ slug, model: 'haiku', runCount: 10001 }]; }, 'runCount out of bounds'],
+    ['expectedRuns > 10000', p => { p.jobs.adherence = [{ slug, expectedRuns: 10001, actualRuns: 0 }]; }, 'expectedRuns out of bounds'],
+  ])('should reject %s', async (_name, change, detail) => {
     const payload = makeValidPayload();
-    expect(validateBaselinePayload(payload)).toBeNull();
+    change(payload);
+    await expectRefused(submit(payload), 400, 'malformed', detail);
   });
 
-  describe('agent metrics', () => {
-    it('should reject missing agent object', () => {
-      const payload = makeValidPayload();
-      payload.agent = null;
-      expect(validateBaselinePayload(payload)).toBe('missing agent object');
-    });
-
-    it('should reject non-string version', () => {
-      const payload = makeValidPayload();
-      payload.agent.version = 123;
-      expect(validateBaselinePayload(payload)).toBe('invalid agent.version');
-    });
-
-    it('should reject invalid session bucket', () => {
-      const payload = makeValidPayload();
-      payload.agent.sessionsBucket = '50-100';
-      expect(validateBaselinePayload(payload)).toBe('invalid agent.sessionsBucket');
-    });
-
-    it('should reject negative gate triggers', () => {
-      const payload = makeValidPayload();
-      payload.agent.gateTriggersLast24h = -1;
-      expect(validateBaselinePayload(payload)).toContain('gateTriggersLast24h out of bounds');
-    });
-
-    it('should reject gate triggers > 10000', () => {
-      const payload = makeValidPayload();
-      payload.agent.gateTriggersLast24h = 10001;
-      expect(validateBaselinePayload(payload)).toContain('gateTriggersLast24h out of bounds');
-    });
-
-    it('should accept gate triggers at exactly 10000', () => {
-      const payload = makeValidPayload();
-      payload.agent.gateTriggersLast24h = 10000;
-      expect(validateBaselinePayload(payload)).toBeNull();
-    });
-
-    it('should reject negative totalJobs', () => {
-      const payload = makeValidPayload();
-      payload.agent.totalJobs = -1;
-      expect(validateBaselinePayload(payload)).toContain('totalJobs out of bounds');
-    });
+  it.each<[string, (p: Payload) => void]>([
+    ['gate triggers at exactly 10000', p => { p.agent.gateTriggersLast24h = 10000; }],
+    ['valid watchdog metrics', p => { p.agent.watchdog = watchdog; }],
+    ['all valid skip reasons', p => {
+      p.jobs.skips = ['quota', 'priority', 'cooldown', 'disabled', 'error', 'stale-handoff'].map(reason => ({ slug, reason, count: 1 }));
+    }],
+    ['zero meanMs', p => { p.jobs.durations = [{ slug, meanMs: 0, count: 1 }]; }],
+    ['zero expected and actual runs', p => { p.jobs.adherence = [{ slug, expectedRuns: 0, actualRuns: 0 }]; }],
+    ['valid slugs', p => {
+      p.jobs.skips = ['a', 'health-check', 'ci-monitor-v2', 'a1b2c3', 'a'.repeat(64)].map(s => ({ slug: s, reason: 'quota', count: 1 }));
+    }],
+  ])('should accept %s', async (_name, change) => {
+    const payload = makeValidPayload();
+    change(payload);
+    await expectAccepted(payload);
   });
 
-  describe('watchdog metrics', () => {
-    it('should accept payload without watchdog', () => {
+  it.each(['', '1invalid', 'UPPERCASE', 'has spaces', 'has.dots', '../traversal', 'a'.repeat(65)])(
+    'should reject invalid slug: "%s"', async (bad) => {
       const payload = makeValidPayload();
-      delete payload.agent.watchdog;
-      expect(validateBaselinePayload(payload)).toBeNull();
-    });
-
-    it('should accept valid watchdog metrics', () => {
-      const payload = makeValidPayload();
-      payload.agent.watchdog = {
-        interventions: 5,
-        byLevel: { 'ctrl-c': 3, sigterm: 2 },
-        recoveries: 4,
-        deaths: 1,
-        llmGateOverrides: 7,
-      };
-      expect(validateBaselinePayload(payload)).toBeNull();
-    });
-
-    it('should reject watchdog interventions > 10000', () => {
-      const payload = makeValidPayload();
-      payload.agent.watchdog = {
-        interventions: 10001,
-        byLevel: {},
-        recoveries: 0,
-        deaths: 0,
-        llmGateOverrides: 0,
-      };
-      expect(validateBaselinePayload(payload)).toContain('watchdog.interventions out of bounds');
-    });
-
-    it('should reject null watchdog', () => {
-      const payload = makeValidPayload();
-      payload.agent.watchdog = null;
-      expect(validateBaselinePayload(payload)).toBe('invalid agent.watchdog');
-    });
-  });
-
-  describe('skip metrics', () => {
-    it('should accept all valid skip reasons', () => {
-      for (const reason of VALID_SKIP_REASONS) {
-        const payload = makeValidPayload();
-        payload.jobs.skips = [{ slug: 'test-job', reason, count: 1 }];
-        expect(validateBaselinePayload(payload)).toBeNull();
-      }
-    });
-
-    it('should reject invalid skip reason', () => {
-      const payload = makeValidPayload();
-      payload.jobs.skips = [{ slug: 'test-job', reason: 'unknown', count: 1 }];
-      expect(validateBaselinePayload(payload)).toContain('invalid skip reason');
-    });
-
-    it('should reject skip count > 10000', () => {
-      const payload = makeValidPayload();
-      payload.jobs.skips = [{ slug: 'test-job', reason: 'quota', count: 10001 }];
-      expect(validateBaselinePayload(payload)).toContain('skip count out of bounds');
-    });
-
-    it('should reject negative skip count', () => {
-      const payload = makeValidPayload();
-      payload.jobs.skips = [{ slug: 'test-job', reason: 'quota', count: -1 }];
-      expect(validateBaselinePayload(payload)).toContain('skip count out of bounds');
-    });
-  });
-
-  describe('slug validation', () => {
-    const validSlugs = ['a', 'health-check', 'ci-monitor-v2', 'a1b2c3'];
-    const invalidSlugs = ['', '1invalid', 'UPPERCASE', 'has spaces', 'has.dots', '../traversal',
-      'a'.repeat(65)]; // > 64 chars
-
-    for (const slug of validSlugs) {
-      it(`should accept valid slug: "${slug}"`, () => {
-        const payload = makeValidPayload();
-        payload.jobs.skips = [{ slug, reason: 'quota', count: 1 }];
-        expect(validateBaselinePayload(payload)).toBeNull();
-      });
-    }
-
-    for (const slug of invalidSlugs) {
-      it(`should reject invalid slug: "${slug || '(empty)'}"`, () => {
-        const payload = makeValidPayload();
-        payload.jobs.skips = [{ slug, reason: 'quota', count: 1 }];
-        expect(validateBaselinePayload(payload)).toContain('invalid slug');
-      });
-    }
-  });
-
-  describe('result metrics', () => {
-    it('should accept valid results', () => {
-      const payload = makeValidPayload();
-      payload.jobs.results = [{ slug: 'test-job', success: 10, error: 2, timeout: 1 }];
-      expect(validateBaselinePayload(payload)).toBeNull();
-    });
-
-    it('should reject success > 10000', () => {
-      const payload = makeValidPayload();
-      payload.jobs.results = [{ slug: 'test-job', success: 10001, error: 0, timeout: 0 }];
-      expect(validateBaselinePayload(payload)).toContain('success out of bounds');
-    });
-
-    it('should reject negative error', () => {
-      const payload = makeValidPayload();
-      payload.jobs.results = [{ slug: 'test-job', success: 0, error: -1, timeout: 0 }];
-      expect(validateBaselinePayload(payload)).toContain('error out of bounds');
-    });
-
-    it('should reject non-number timeout', () => {
-      const payload = makeValidPayload();
-      payload.jobs.results = [{ slug: 'test-job', success: 0, error: 0, timeout: 'none' }];
-      expect(validateBaselinePayload(payload)).toContain('timeout out of bounds');
-    });
-  });
-
-  describe('duration metrics', () => {
-    it('should reject negative meanMs', () => {
-      const payload = makeValidPayload();
-      payload.jobs.durations = [{ slug: 'test-job', meanMs: -100, count: 1 }];
-      expect(validateBaselinePayload(payload)).toContain('invalid meanMs');
-    });
-
-    it('should accept zero meanMs', () => {
-      const payload = makeValidPayload();
-      payload.jobs.durations = [{ slug: 'test-job', meanMs: 0, count: 1 }];
-      expect(validateBaselinePayload(payload)).toBeNull();
-    });
-
-    it('should reject duration count > 10000', () => {
-      const payload = makeValidPayload();
-      payload.jobs.durations = [{ slug: 'test-job', meanMs: 100, count: 10001 }];
-      expect(validateBaselinePayload(payload)).toContain('duration count out of bounds');
-    });
-  });
-
-  describe('model metrics', () => {
-    it('should reject runCount > 10000', () => {
-      const payload = makeValidPayload();
-      payload.jobs.models = [{ slug: 'test-job', model: 'haiku', runCount: 10001 }];
-      expect(validateBaselinePayload(payload)).toContain('runCount out of bounds');
-    });
-  });
-
-  describe('adherence metrics', () => {
-    it('should reject expectedRuns > 10000', () => {
-      const payload = makeValidPayload();
-      payload.jobs.adherence = [{ slug: 'test-job', expectedRuns: 10001, actualRuns: 0 }];
-      expect(validateBaselinePayload(payload)).toContain('expectedRuns out of bounds');
-    });
-
-    it('should accept zero expected and actual runs', () => {
-      const payload = makeValidPayload();
-      payload.jobs.adherence = [{ slug: 'test-job', expectedRuns: 0, actualRuns: 0 }];
-      expect(validateBaselinePayload(payload)).toBeNull();
-    });
-  });
+      payload.jobs.skips = [{ slug: bad, reason: 'quota', count: 1 }];
+      await expectRefused(submit(payload), 400, 'malformed', 'invalid slug');
+    },
+  );
 });
 
 describe('Worker: Signature Validation', () => {
-  it('should accept valid headers', () => {
+  const SIGNATURE = 'x-instar-signature';
+  const TIMESTAMP = 'x-instar-timestamp';
+  const FINGERPRINT = 'x-instar-key-fingerprint';
+
+  it.each<[string, (h: Headers) => Headers, string]>([
+    ['missing signature header', h => without(h, SIGNATURE), 'signature_invalid'],
+    ['missing timestamp header', h => without(h, TIMESTAMP), 'signature_invalid'],
+    ['non-numeric timestamp', h => ({ ...h, [TIMESTAMP]: 'not-a-number' }), 'timestamp_expired'],
+    ['timestamp older than 5 minutes', h => ({ ...h, [TIMESTAMP]: String(nowSeconds() - 400) }), 'timestamp_expired'],
+    ['future timestamp beyond 5 minutes', h => ({ ...h, [TIMESTAMP]: String(nowSeconds() + 400) }), 'timestamp_expired'],
+    ['signature without hmac-sha256= prefix', h => ({ ...h, [SIGNATURE]: 'a'.repeat(64) }), 'signature_invalid'],
+    ['missing key fingerprint', h => without(h, FINGERPRINT), 'signature_invalid'],
+    ['key fingerprint with wrong length', h => ({ ...h, [FINGERPRINT]: 'a'.repeat(32) }), 'signature_invalid'],
+  ])('should reject %s', async (_name, change, error) => {
     const payload = makeValidPayload();
-    const payloadStr = JSON.stringify(payload);
-    const headers = makeValidHeaders(payload.installationId, payloadStr);
-    expect(validateSignature(headers)).toBeNull();
+    const headers = change(makeValidHeaders(payload.installationId, JSON.stringify(payload)));
+    await expectRefused(submit(payload, headers), 401, error);
   });
 
-  it('should reject missing signature header', () => {
-    const headers = {
-      'x-instar-timestamp': Math.floor(Date.now() / 1000).toString(),
-      'x-instar-key-fingerprint': 'a'.repeat(64),
-    };
-    expect(validateSignature(headers as any)).toBe('missing signature or timestamp');
-  });
-
-  it('should reject missing timestamp header', () => {
-    const headers = {
-      'x-instar-signature': 'hmac-sha256=' + 'a'.repeat(64),
-      'x-instar-key-fingerprint': 'a'.repeat(64),
-    };
-    expect(validateSignature(headers as any)).toBe('missing signature or timestamp');
-  });
-
-  it('should reject non-numeric timestamp', () => {
-    const headers = {
-      'x-instar-signature': 'hmac-sha256=' + 'a'.repeat(64),
-      'x-instar-timestamp': 'not-a-number',
-      'x-instar-key-fingerprint': 'a'.repeat(64),
-    };
-    expect(validateSignature(headers)).toBe('invalid timestamp');
-  });
-
-  it('should reject timestamp older than 5 minutes', () => {
-    const headers = {
-      'x-instar-signature': 'hmac-sha256=' + 'a'.repeat(64),
-      'x-instar-timestamp': (Math.floor(Date.now() / 1000) - 400).toString(), // 6+ min ago
-      'x-instar-key-fingerprint': 'a'.repeat(64),
-    };
-    expect(validateSignature(headers)).toBe('timestamp expired');
-  });
-
-  it('should reject future timestamp beyond 5 minutes', () => {
-    const headers = {
-      'x-instar-signature': 'hmac-sha256=' + 'a'.repeat(64),
-      'x-instar-timestamp': (Math.floor(Date.now() / 1000) + 400).toString(),
-      'x-instar-key-fingerprint': 'a'.repeat(64),
-    };
-    expect(validateSignature(headers)).toBe('timestamp expired');
-  });
-
-  it('should accept timestamp within 5 minute window', () => {
-    const headers = {
-      'x-instar-signature': 'hmac-sha256=' + 'a'.repeat(64),
-      'x-instar-timestamp': (Math.floor(Date.now() / 1000) - 200).toString(), // ~3 min ago
-      'x-instar-key-fingerprint': 'a'.repeat(64),
-    };
-    expect(validateSignature(headers)).toBeNull();
-  });
-
-  it('should reject signature without hmac-sha256= prefix', () => {
-    const headers = {
-      'x-instar-signature': 'a'.repeat(64), // Missing prefix
-      'x-instar-timestamp': Math.floor(Date.now() / 1000).toString(),
-      'x-instar-key-fingerprint': 'a'.repeat(64),
-    };
-    expect(validateSignature(headers)).toBe('invalid signature prefix');
-  });
-
-  it('should reject signature with wrong length', () => {
-    const headers = {
-      'x-instar-signature': 'hmac-sha256=' + 'a'.repeat(32), // Too short
-      'x-instar-timestamp': Math.floor(Date.now() / 1000).toString(),
-      'x-instar-key-fingerprint': 'a'.repeat(64),
-    };
-    expect(validateSignature(headers)).toBe('invalid signature format');
-  });
-
-  it('should reject signature with non-hex characters', () => {
-    const headers = {
-      'x-instar-signature': 'hmac-sha256=' + 'g'.repeat(64), // Not hex
-      'x-instar-timestamp': Math.floor(Date.now() / 1000).toString(),
-      'x-instar-key-fingerprint': 'a'.repeat(64),
-    };
-    expect(validateSignature(headers)).toBe('invalid signature format');
-  });
-
-  it('should reject missing key fingerprint', () => {
-    const headers = {
-      'x-instar-signature': 'hmac-sha256=' + 'a'.repeat(64),
-      'x-instar-timestamp': Math.floor(Date.now() / 1000).toString(),
-    };
-    expect(validateSignature(headers as any)).toBe('invalid key fingerprint');
-  });
-
-  it('should reject key fingerprint with wrong length', () => {
-    const headers = {
-      'x-instar-signature': 'hmac-sha256=' + 'a'.repeat(64),
-      'x-instar-timestamp': Math.floor(Date.now() / 1000).toString(),
-      'x-instar-key-fingerprint': 'a'.repeat(32), // Too short
-    };
-    expect(validateSignature(headers)).toBe('invalid key fingerprint');
+  it('should accept timestamp within 5 minute window', async () => {
+    const payload = makeValidPayload();
+    const headers = makeValidHeaders(payload.installationId, JSON.stringify(payload));
+    await expectAccepted(payload, { ...headers, [TIMESTAMP]: String(nowSeconds() - 200) });
   });
 });
 
 describe('Worker: Payload Size Enforcement', () => {
-  it('should accept payload under 100KB', () => {
+  it('should refuse a payload exceeding 100KB', async () => {
     const payload = makeValidPayload();
-    const bytes = Buffer.from(JSON.stringify(payload), 'utf-8');
-    expect(bytes.length).toBeLessThan(PAYLOAD_MAX_BYTES);
-  });
-
-  it('should flag payload exceeding 100KB', () => {
-    const payload = makeValidPayload();
-    // Add enough skip metrics to exceed 100KB
     payload.jobs.skips = Array.from({ length: 2000 }, (_, i) => ({
       slug: `job-${i}-with-a-longer-name-for-size`,
       reason: 'quota',
       count: 999,
     }));
-    const bytes = Buffer.from(JSON.stringify(payload), 'utf-8');
-    expect(bytes.length).toBeGreaterThan(PAYLOAD_MAX_BYTES);
+    await expectRefused(submit(payload), 413, 'payload_too_large');
   });
 });
 
 describe('Worker: DELETE Endpoint Validation', () => {
-  it('should accept valid UUID for deletion path', () => {
-    const uuid = randomUUID();
-    // Worker matches: /^\/v1\/telemetry\/([0-9a-f-]{36})$/
-    const regex = /^[0-9a-f-]{36}$/;
-    expect(regex.test(uuid)).toBe(true);
+  let installationId: string;
+  let headers: Headers;
+  const remove = (h: Headers, id = installationId) => call('DELETE', `/v1/telemetry/${id}`, h);
+
+  beforeEach(async () => {
+    const payload = makeValidPayload();
+    installationId = payload.installationId;
+    headers = makeValidHeaders(installationId, JSON.stringify(payload));
+    await expectAccepted(payload, headers);
   });
 
-  it('should reject invalid UUID in deletion path', () => {
-    const regex = /^[0-9a-f-]{36}$/;
-    expect(regex.test('not-a-uuid')).toBe(false);
-    expect(regex.test('ABCDEF01-2345-6789-ABCD-EF0123456789')).toBe(false);
-    expect(regex.test('')).toBe(false);
+  it('should not route an invalid UUID in the deletion path', async () => {
+    for (const id of ['not-a-uuid', 'ABCDEF01-2345-6789-ABCD-EF0123456789', '']) {
+      expect((await remove(headers, id)).status).toBe(404);
+    }
+    expect(submissions()).toHaveLength(1);
   });
 
-  it('authenticated delete requires signature + fingerprint + timestamp', () => {
-    // Simulating the worker's authenticated delete check
-    const hasSignature = true;
-    const hasFingerprint = true;
-    const hasTimestamp = true;
-    const fingerprintMatches = true;
-    const timestampFresh = true;
-    const sigFormatValid = true;
+  it('a signed delete erases this installation and leaves another one alone', async () => {
+    const other = makeValidPayload();
+    expect((await submit(other)).status).toBe(200);
 
-    const canDelete = hasSignature && hasFingerprint && hasTimestamp &&
-      fingerprintMatches && timestampFresh && sigFormatValid;
-    expect(canDelete).toBe(true);
+    expect(await remove(headers)).toEqual({ status: 200, body: { deleted: true } });
+
+    expect([...kv.store.keys()].filter(k => k.includes(installationId))).toEqual([]);
+    expect(submissions()).toHaveLength(1);
+    expect(submissions()[0]).toContain(other.installationId);
+    expect(kv.store.has(`bl:meta:${other.installationId}`)).toBe(true);
   });
 
-  it('unsigned delete requires X-Instar-Purge-Reason: secret-lost', () => {
-    // Without signature, worker checks for purge reason header
-    const hasSignature = false;
-    const purgeReason = 'secret-lost';
-    const canInitiateGracePeriod = !hasSignature && purgeReason === 'secret-lost';
-    expect(canInitiateGracePeriod).toBe(true);
+  it.each<[string, (h: Headers) => Headers]>([
+    ['no fingerprint', h => without(h, 'x-instar-key-fingerprint')],
+    ['a fingerprint of another secret', h => ({ ...h, 'x-instar-key-fingerprint': 'a'.repeat(64) })],
+    ['no timestamp', h => without(h, 'x-instar-timestamp')],
+    ['a stale timestamp', h => ({ ...h, 'x-instar-timestamp': String(nowSeconds() - 400) })],
+    ['a malformed signature', h => ({ ...h, 'x-instar-signature': 'hmac-sha256=' + 'a'.repeat(32) })],
+    ['a signature that is not hex', h => ({ ...h, 'x-instar-signature': 'hmac-sha256=' + 'g'.repeat(64) })],
+    ['neither signature nor purge reason', () => ({})],
+  ])('a delete with %s is refused and erases nothing', async (_name, change) => {
+    expect((await remove(change(headers))).status).toBe(401);
+    expect(submissions()).toHaveLength(1);
+    expect(await kv.get(`bl:meta:${installationId}`, 'json')).not.toHaveProperty('pendingDeletion');
   });
 
-  it('unsigned delete without purge reason should be rejected', () => {
-    const hasSignature = false;
-    const purgeReason = undefined;
-    const shouldReject = !hasSignature && purgeReason !== 'secret-lost';
-    expect(shouldReject).toBe(true);
+  it('an unsigned delete with X-Instar-Purge-Reason: secret-lost only starts the grace period', async () => {
+    const answer = await remove({ 'x-instar-purge-reason': 'secret-lost' });
+    expect(answer).toMatchObject({ status: 202, body: { deleted: false, pending: true, gracePeriodHours: 72 } });
+    expect(submissions()).toHaveLength(1);
+    expect(await kv.get(`bl:meta:${installationId}`, 'json')).toMatchObject({
+      pendingDeletion: { expiresAt: answer.body.expiresAt },
+    });
   });
 });
 
 describe('Worker: Aggregate Update Logic', () => {
-  it('should merge duration metrics correctly (sum + count for fleet mean)', () => {
-    // Worker computes: agg.durationSum += dur.meanMs * dur.count
-    // Later: fleetMean = agg.durationSum / agg.durationCount
+  it('merges durations, skips by reason and contributors per slug across installations', async () => {
+    const windows = { windowStart: new Date(Date.now() - 3600000).toISOString(), windowEnd: new Date().toISOString() };
+    const jobs = [
+      { skips: [{ slug: 'health-check', reason: 'quota', count: 5 }], durations: [{ slug: 'health-check', meanMs: 10000, count: 3 }] },
+      { skips: [{ slug: 'health-check', reason: 'quota', count: 3 }], durations: [{ slug: 'health-check', meanMs: 20000, count: 7 }] },
+      { skips: [{ slug: 'health-check', reason: 'disabled', count: 2 }] },
+    ];
+    for (const j of jobs) expect((await submit(makeValidPayload({ ...windows, jobs: j }))).status).toBe(200);
 
-    // Agent A: 3 runs averaging 10000ms
-    // Agent B: 7 runs averaging 20000ms
-    // Fleet mean should be: (3*10000 + 7*20000) / (3+7) = 170000/10 = 17000ms
-    const aggDurationSum = (10000 * 3) + (20000 * 7);
-    const aggDurationCount = 3 + 7;
-    const fleetMean = aggDurationSum / aggDurationCount;
-
-    expect(fleetMean).toBe(17000);
-  });
-
-  it('should merge skip metrics by reason', () => {
-    // Simulating aggregate merge
-    const agg: Record<string, number> = {};
-
-    // Agent A: health-check, 5 quota skips
-    agg['quota'] = (agg['quota'] || 0) + 5;
-    // Agent B: health-check, 3 quota skips
-    agg['quota'] = (agg['quota'] || 0) + 3;
-    // Agent C: health-check, 2 disabled skips
-    agg['disabled'] = (agg['disabled'] || 0) + 2;
-
-    expect(agg['quota']).toBe(8);
-    expect(agg['disabled']).toBe(2);
-  });
-
-  it('should track unique contributors per slug', () => {
-    let contributors = 0;
-    contributors++; // Agent A submits for slug
-    contributors++; // Agent B submits for slug
-    contributors++; // Agent C submits for slug
-    expect(contributors).toBe(3);
+    const agg = await kv.get(`bl:agg:health-check:${windows.windowStart.slice(0, 10)}`, 'json') as Payload;
+    expect(agg.skips).toEqual({ quota: 8, disabled: 2 });
+    expect(agg.contributors).toBe(3);
+    // Fleet mean: (3*10000 + 7*20000) / (3+7)
+    expect(agg.durationSum / agg.durationCount).toBe(17000);
   });
 });

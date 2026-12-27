@@ -8,24 +8,18 @@
  * `autonomousActive` verdict for each path variant in the D1 precedence
  * chain AND the no-silent-fallback unresolved-topic case (D2).
  *
- * Mirrors the production handler in src/server/routes.ts
- * (/internal/stop-gate/hot-path + resolveTopicForStopGate) WITHOUT spinning
- * up the full AgentServer — the harness pattern used by
- * tests/unit/routes-stopGate.test.ts, extended with the registry +
- * SessionManager stub the production callsite depends on.
+ * Mounts the REAL routes (createRoutes) without the full AgentServer; only
+ * the SessionManager's running-session list is a stub.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import express, { Router } from 'express';
+import express from 'express';
 import type { Server } from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {
-  getHotPathState,
-  resolveTopicForTmux,
-  _resetForTests,
-} from '../../src/server/stopGate.js';
+import { createRoutes } from '../../src/server/routes.js';
+import { _resetForTests } from '../../src/server/stopGate.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 interface FakeSession {
@@ -33,47 +27,23 @@ interface FakeSession {
   claudeSessionId?: string;
 }
 
-/**
- * Build an Express app whose /internal/stop-gate/hot-path handler is a
- * faithful copy of the production wiring: it resolves topic from the Claude
- * sessionId via a (stubbed) running-session list + the on-disk registry,
- * then asks getHotPathState to read the D1 precedence chain rooted at the
- * provided agent home.
- */
+/** The real routes over the given agent home, with a stubbed running-session list. */
 function buildApp(opts: {
   stateRoot: string; // agent home (contains .instar/ and .claude/)
   runningSessions: FakeSession[];
 }): { server: Server; port: number } {
   const stateDir = path.join(opts.stateRoot, '.instar');
-  const registryPath = path.join(stateDir, 'topic-session-registry.json');
-
-  const resolveTopicForStopGate = (sessionId: string): string | undefined => {
-    if (!sessionId) return undefined;
-    let tmuxSession: string | null = null;
-    try {
-      const match = opts.runningSessions.find((s) => s.claudeSessionId === sessionId);
-      tmuxSession = match?.tmuxSession ?? null;
-    } catch {
-      tmuxSession = null;
-    }
-    if (!tmuxSession) return undefined;
-    return resolveTopicForTmux(registryPath, tmuxSession) ?? undefined;
-  };
-
   const app = express();
   app.use(express.json());
-  const router = Router();
-  router.get('/internal/stop-gate/hot-path', (req, res) => {
-    const sessionId = typeof req.query.session === 'string' ? req.query.session : '';
-    const state = getHotPathState({
-      sessionId: sessionId || undefined,
-      topicId: resolveTopicForStopGate(sessionId),
-      stateRoot: opts.stateRoot,
-      recoveryScriptPath: '/no/such/path/for/test',
-    });
-    res.json(state);
-  });
-  app.use(router);
+  app.use(createRoutes({
+    config: { authToken: 'test-token', stateDir, projectDir: opts.stateRoot, projectName: 'echo', port: 0, developmentAgent: false, monitoring: {} },
+    stateDir,
+    startTime: new Date(),
+    sessionManager: {
+      listRunningSessions: () => opts.runningSessions,
+      getCachedRunningSessions: () => ({ sessions: opts.runningSessions }),
+    },
+  } as any));
   const server = app.listen(0);
   const port = (server.address() as { port: number }).port;
   return { server, port };

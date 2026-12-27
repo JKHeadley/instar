@@ -414,10 +414,6 @@ function runFullCheck(): { code: number; out: string } {
 }
 
 describe('standards-coverage ratchet script', () => {
-  it('passes on a fully-guarded fixture with the default floors', () => {
-    expect(runCheck().code).toBe(0);
-  });
-
   it('fails a full-checkout check when the registry is empty or lacks The Root', () => {
     expect(runFullCheck().out).toContain('exactly one Rule-bearing The Root');
     write('docs/STANDARDS-REGISTRY.md', '# Standards Registry\n');

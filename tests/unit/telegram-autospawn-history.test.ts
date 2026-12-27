@@ -1,209 +1,106 @@
 /**
- * Tests for thread history inclusion in auto-spawned sessions via HTTP forward.
- *
- * Bug: When dawn-server forwards a message to Instar's /sessions/tmux/:name/input
- * endpoint and the session is dead, the auto-spawn only included relay instructions
- * — no thread history. The inheriting session had no conversational context.
- *
- * Fix: The route now calls getTopicHistory() and includes history in the context file.
- *
- * Tests the routes.ts auto-spawn path by verifying:
- *   1. Context file includes thread history when available
- *   2. Bootstrap message references the context file
- *   3. History entries are formatted with sender/timestamp
- *   4. Empty history still produces valid context (relay instructions only)
+ * A Telegram message for a conversation without a live session starts one, and that session must be
+ * given the conversation so far. Run through the real route (POST /internal/telegram-forward): the
+ * start message names a context file, and that file holds the history.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import express from 'express';
 import fs from 'node:fs';
-import path from 'node:path';
 import os from 'node:os';
+import path from 'node:path';
+import request from 'supertest';
+import { LIFELINE_SECRET_HEADER, ensureLifelineIngressSecret } from '../../src/core/LifelineIngressSecret.js';
+import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 import { formatLocalTimestamp } from '../../src/utils/localTime.js';
 
-// ─── Extracted Logic Under Test ──────────────────────────────
+const TOKEN = 'test-token';
+const TOPIC = 42;
 
-interface LogEntry {
-  messageId: number;
-  topicId: number | null;
-  text: string;
-  fromUser: boolean;
-  timestamp: string;
-  sessionName: string | null;
-  senderName?: string;
-}
-
-/**
- * Mirrors the history formatting logic from routes.ts auto-spawn path.
- * Takes raw history entries and produces formatted context lines.
- */
-function buildAutoSpawnContext(
-  topicId: number,
-  history: LogEntry[],
-): string[] {
-  const historyLines: string[] = [];
-
-  if (history.length > 0) {
-    historyLines.push(`--- Thread History (last ${history.length} messages) ---`);
-    historyLines.push(`IMPORTANT: Read this history carefully before taking any action.`);
-    historyLines.push(`Your task is to continue THIS conversation, not start something new.`);
-    historyLines.push(``);
-    for (const m of history) {
-      const sender = m.fromUser
-        ? (m.senderName || 'User')
-        : 'Agent';
-      const ts = formatLocalTimestamp(m.timestamp); // local + tz label — mirrors routes.ts (2026-06-05 time-incoherency fix)
-      const histText = (m.text || '').slice(0, 300);
-      historyLines.push(`[${ts}] ${sender}: ${histText}`);
-    }
-    historyLines.push(``);
-    historyLines.push(`--- End Thread History ---`);
-  }
-
-  return [
-    ...historyLines,
-    ``,
-    `This session was auto-created for Telegram topic ${topicId}.`,
-    ``,
-    `CRITICAL: You MUST relay your response back to Telegram after responding.`,
-    `Use the relay script:`,
-    ``,
-    `cat <<'EOF' | .claude/scripts/telegram-reply.sh ${topicId}`,
-    `Your response text here`,
-    `EOF`,
-    ``,
-    `Strip the [telegram:${topicId}] prefix before interpreting the message.`,
-    `Only relay conversational text — not tool output or internal reasoning.`,
-  ];
-}
-
-// ─── Tests ───────────────────────────────────────────────────
+interface HistoryRow { text: string; fromUser: boolean; timestamp: string; senderName?: string }
 
 describe('Auto-spawn thread history (routes.ts HTTP forward)', () => {
-  let tmpDir: string;
+  let dir: string;
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-autospawn-test-'));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-autospawn-test-'));
+    ProcessIntegrity.reset();
+    ProcessIntegrity.initialize('1.2.36', null); // without a version the route answers that the server is still starting
   });
 
   afterEach(() => {
-    SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/telegram-autospawn-history.test.ts:89' });
+    ProcessIntegrity.reset();
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/telegram-autospawn-history.test.ts' });
   });
 
-  describe('buildAutoSpawnContext', () => {
-    it('includes thread history before relay instructions', () => {
-      const history: LogEntry[] = [
-        { messageId: 1, topicId: 42, text: 'Please analyze the email pipeline', fromUser: true, timestamp: '2026-03-01T10:00:00Z', sessionName: 's1', senderName: 'Justin' },
-        { messageId: 2, topicId: 42, text: 'The email pipeline uses three stages...', fromUser: false, timestamp: '2026-03-01T10:01:00Z', sessionName: 's1' },
-      ];
+  /** Forwards one message and returns the start message and the context file it names. */
+  async function spawnFor(history: HistoryRow[]): Promise<{ bootstrap: string; context: string }> {
+    const stateDir = path.join(dir, '.instar');
+    fs.mkdirSync(stateDir, { recursive: true });
+    const spawnInteractiveSession = vi.fn(async (_message: string, _name: string, _opts: unknown) => 'demo-garden-plan');
+    const app = express();
+    app.use(express.json());
+    app.use(createRoutes({
+      config: { projectName: 'demo', projectDir: dir, stateDir, port: 0, authToken: TOKEN, sessions: {}, scheduler: {} },
+      sessionManager: { listRunningSessions: () => [], isSessionAlive: () => false, spawnInteractiveSession },
+      state: { getJobState: () => null, getSession: () => null, queryEvents: () => [] },
+      // No onTopicMessage: the route itself delivers the message.
+      telegram: {
+        logInboundMessage: () => undefined, dispatchAgentMessageHook: async () => false, isAuthorizedSender: () => true,
+        getOwnerUserId: () => undefined, sendToTopic: async () => ({}), registerTopicSession: () => undefined,
+        getTopicName: () => 'Garden plan', getTopicHistory: () => history,
+      },
+      scheduler: null, startTime: new Date(),
+    } as unknown as RouteContext));
 
-      const lines = buildAutoSpawnContext(42, history);
-      const content = lines.join('\n');
+    const answer = await request(app).post('/internal/telegram-forward').set('Authorization', `Bearer ${TOKEN}`)
+      .set(LIFELINE_SECRET_HEADER, ensureLifelineIngressSecret(stateDir))
+      .send({ topicId: TOPIC, text: 'please go on', fromUserId: 1, fromFirstName: 'Person One', messageId: 9, timestamp: new Date().toISOString() });
+    expect(answer.body).toMatchObject({ ok: true, method: 'spawn', topicName: 'Garden plan' });
 
-      // History should be present
-      expect(content).toContain('--- Thread History (last 2 messages) ---');
-      expect(content).toContain('Justin: Please analyze the email pipeline');
-      expect(content).toContain('Agent: The email pipeline uses three stages...');
-      expect(content).toContain('--- End Thread History ---');
+    expect(spawnInteractiveSession).toHaveBeenCalledTimes(1);
+    const [bootstrap, name, opts] = spawnInteractiveSession.mock.calls[0];
+    expect(name).toBe('Garden plan');
+    expect(opts).toMatchObject({ telegramTopicId: TOPIC });
+    const file = /\(Thread history at (.+?) — read it before responding\.\)/.exec(bootstrap)?.[1];
+    expect(file).toBeDefined();
+    return { bootstrap, context: fs.readFileSync(file as string, 'utf-8') };
+  }
 
-      // History should come BEFORE relay instructions
-      const historyIdx = content.indexOf('Thread History');
-      const relayIdx = content.indexOf('CRITICAL: You MUST relay');
-      expect(historyIdx).toBeLessThan(relayIdx);
-    });
+  it('gives the new session the history in order, with sender and time, and the relay command', async () => {
+    const at = '2026-03-01T14:30:45Z';
+    const longest = 'L'.repeat(4096); // the longest message Telegram delivers stays whole
+    const { bootstrap, context } = await spawnFor([
+      { text: 'Which beds come first?', fromUser: true, timestamp: at, senderName: 'Person One' },
+      { text: 'The two by the fence.', fromUser: false, timestamp: at },
+      { text: longest, fromUser: true, timestamp: '' },
+      { text: 'M'.repeat(20_000), fromUser: true, timestamp: at, senderName: 'Person Two' },
+    ]);
 
-    it('still includes relay instructions when no history', () => {
-      const lines = buildAutoSpawnContext(42, []);
-      const content = lines.join('\n');
-
-      expect(content).not.toContain('Thread History');
-      expect(content).toContain('CRITICAL: You MUST relay');
-      expect(content).toContain('telegram-reply.sh 42');
-    });
-
-    it('uses senderName when available for multi-user topics', () => {
-      const history: LogEntry[] = [
-        { messageId: 1, topicId: 42, text: 'Hello agent', fromUser: true, timestamp: '2026-03-01T10:00:00Z', sessionName: 's1', senderName: 'Alice' },
-        { messageId: 2, topicId: 42, text: 'Also hello', fromUser: true, timestamp: '2026-03-01T10:01:00Z', sessionName: 's1', senderName: 'Bob' },
-      ];
-
-      const lines = buildAutoSpawnContext(42, history);
-      const content = lines.join('\n');
-
-      expect(content).toContain('Alice: Hello agent');
-      expect(content).toContain('Bob: Also hello');
-    });
-
-    it('falls back to "User" when senderName is absent', () => {
-      const history: LogEntry[] = [
-        { messageId: 1, topicId: 42, text: 'No name here', fromUser: true, timestamp: '2026-03-01T10:00:00Z', sessionName: 's1' },
-      ];
-
-      const lines = buildAutoSpawnContext(42, history);
-      expect(lines.some(l => l.includes('User: No name here'))).toBe(true);
-    });
-
-    it('truncates long messages to 300 chars', () => {
-      const longText = 'X'.repeat(500);
-      const history: LogEntry[] = [
-        { messageId: 1, topicId: 42, text: longText, fromUser: true, timestamp: '2026-03-01T10:00:00Z', sessionName: 's1' },
-      ];
-
-      const lines = buildAutoSpawnContext(42, history);
-      const messageLine = lines.find(l => l.includes('User:'))!;
-      // Should have at most 300 chars of the original text
-      const textPortion = messageLine.split('User: ')[1];
-      expect(textPortion.length).toBe(300);
-    });
-
-    it('formats timestamps correctly', () => {
-      const history: LogEntry[] = [
-        { messageId: 1, topicId: 42, text: 'test', fromUser: true, timestamp: '2026-03-01T14:30:45Z', sessionName: 's1' },
-      ];
-
-      const lines = buildAutoSpawnContext(42, history);
-      // Local-tz rendering (2026-06-05 time-incoherency fix)
-      expect(lines.some(l => l.includes(`[${formatLocalTimestamp('2026-03-01T14:30:45Z')}]`))).toBe(true);
-    });
-
-    it('handles missing timestamps', () => {
-      const history: LogEntry[] = [
-        { messageId: 1, topicId: 42, text: 'no ts', fromUser: true, timestamp: '', sessionName: 's1' },
-      ];
-
-      const lines = buildAutoSpawnContext(42, history);
-      expect(lines.some(l => l.includes('??:??'))).toBe(true);
-    });
+    const ts = formatLocalTimestamp(at);
+    expect(context).toContain([
+      '--- Thread History (last 4 messages) ---',
+      'IMPORTANT: Read this history carefully before taking any action.',
+      'Your task is to continue THIS conversation, not start something new.',
+      'Topic: Garden plan',
+      '',
+      `[${ts}] Person One: Which beds come first?`,
+      `[${ts}] Agent: The two by the fence.`,
+      `[??:??] User: ${longest}`,
+      `[${ts}] Person Two: MMMM`,
+    ].join('\n'));
+    expect(context).not.toContain('M'.repeat(5000));
+    expect(context).toContain('--- End Thread History ---');
+    expect(bootstrap).toContain(`[telegram:${TOPIC}] please go on`);
+    expect(bootstrap).toContain(`telegram-reply.sh ${TOPIC}`);
   });
 
-  describe('context file integration', () => {
-    it('writes context file with history and relay instructions', () => {
-      const history: LogEntry[] = [
-        { messageId: 1, topicId: 42, text: 'Prior context message', fromUser: false, timestamp: '2026-03-01T10:00:00Z', sessionName: 's1' },
-        { messageId: 2, topicId: 42, text: 'Please proceed', fromUser: true, timestamp: '2026-03-01T10:05:00Z', sessionName: null },
-      ];
-
-      const contextLines = buildAutoSpawnContext(42, history);
-      const ctxPath = path.join(tmpDir, `ctx-42-${Date.now()}.txt`);
-      fs.writeFileSync(ctxPath, contextLines.join('\n'));
-
-      const content = fs.readFileSync(ctxPath, 'utf-8');
-
-      // Should contain both history and relay instructions
-      expect(content).toContain('Prior context message');
-      expect(content).toContain('Please proceed');
-      expect(content).toContain('telegram-reply.sh 42');
-    });
-
-    it('bootstrap message references context file', () => {
-      const ctxPath = path.join(tmpDir, 'ctx-42-test.txt');
-      fs.writeFileSync(ctxPath, 'context content');
-
-      const bootstrapMessage = `[telegram:42] please proceed (IMPORTANT: Read ${ctxPath} for thread history and Telegram relay instructions — you MUST relay your response back.)`;
-
-      expect(bootstrapMessage).toContain('[telegram:42] please proceed');
-      expect(bootstrapMessage).toContain(ctxPath);
-      expect(bootstrapMessage).toContain('thread history');
-    });
+  it('starts the session without a history block when there is none', async () => {
+    const { bootstrap, context } = await spawnFor([]);
+    expect(context).not.toContain('Thread History');
+    expect(context).toContain('This session was auto-created for');
+    expect(bootstrap).toContain(`telegram-reply.sh ${TOPIC}`);
   });
 });

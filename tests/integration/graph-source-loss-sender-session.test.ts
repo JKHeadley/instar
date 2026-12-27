@@ -1,13 +1,6 @@
 /** Real Native/Source stores with synthetic signed owner component consent;
  * not a human/PIN admission proof and never a production fleet action. */
 import {describe,it,expect} from 'vitest';
-import {startGraphSyncMethodTiming} from '../helpers/graph-sync-method-timing.js';
-import {ConversationGraphReplication,GraphHeldSenderStage,GraphHeldSourceReader,GraphMemberLossSourceSnapshot} from '../../src/core/ConversationGraphReplication.js';
-import {ConversationGraphReplicationTransfer} from '../../src/core/ConversationGraphReplicationTransfer.js';
-import {ConversationGraphTransferCustody} from '../../src/core/ConversationGraphTransferCustody.js';
-import {GraphCustodyProfileAuthority} from '../../src/core/GraphCustodyProfileAuthority.js';
-import {GraphNativeMemberLossProgress} from '../../src/core/GraphNativeMemberLossStore.js';
-import {GraphPreparedTransferEnvelopes} from '../../src/core/GraphPreparedTransferEnvelopes.js';
 
 import {createGraphOwnerRecoveryEnvelope} from '../../src/core/GraphOwnerRecovery.js';
 import {GraphOwnerRecoveryStore} from '../../src/core/GraphOwnerRecoveryStore.js';
@@ -30,27 +23,8 @@ async function fixture(write=true){
 }
 // Each case takes 10 to 20 s on CI and WSL; the push lane's 10 s default would cut them off.
 describe('actual post-CAS Source sender private session',{timeout:120_000},()=>{
- it('diagnoses the real promoted sender consumer stage without claiming cold or bounded-scale acceptance',async()=>{
-  const start=Date.now(),mark=(phase:string)=>console.info('source-promoted-component-phase',phase,Date.now()-start),timing=startGraphSyncMethodTiming([
-   {label:'Source',prototype:ConversationGraphReplication.prototype,methods:['assertLocalCustodyContext','promoteHeldOriginalInput','readHeldOriginal','heldOriginalProof','finalizedHeldSenderProof']},
-   {label:'Stage',prototype:GraphHeldSenderStage.prototype,methods:['assertForSource','assertCurrent','assertPreparedAccess','promotePreparedRow','finalize']},
-   {label:'Reader',prototype:GraphHeldSourceReader.prototype,methods:['assertCurrent','assertFinalized','readRecord','finalize']},
-   {label:'Snapshot',prototype:GraphMemberLossSourceSnapshot.prototype,methods:['assertCurrent']},
-   {label:'Preflight',prototype:GraphMemberLossHeldPreflight.prototype,methods:['assertCurrent','assertSourceSnapshot']},
-   {label:'Core',prototype:GraphCustodyProfileAuthority.prototype,methods:['currentMembership','verifiedNegativeRoleLineage','assertMemberLossHeld']},
-   {label:'Progress',prototype:GraphNativeMemberLossProgress.prototype,methods:['assertCurrent','assertCurrentNativeContext']},
-   {label:'Prepared',prototype:GraphPreparedTransferEnvelopes.prototype,methods:['assertCurrent','readEnvelopeForSenderStage']},
-   {label:'Transfer',prototype:ConversationGraphReplicationTransfer.prototype,methods:['stagePromotedHeldSource','verifyStoredStream','verifyRecord']},
-   {label:'Custody',prototype:ConversationGraphTransferCustody.prototype,methods:['persistStream','persistStreamRow','redirectPromotedRow','openReader']},
-  ]),restore:Array<()=>void>=[];let f:Awaited<ReturnType<typeof fixture>>|undefined;
-  try{mark('fixture-start');f=await fixture();mark('fixture-done');console.info('source-promoted-component-sync-fixture',JSON.stringify(timing.snapshot()));
-   for(const [prototype,method,label]of [[GraphHeldSenderStage.prototype,'promotePreparedRow','promote'],[GraphHeldSenderStage.prototype,'finalize','finalize'],[ConversationGraphTransferCustody.prototype,'persistStreamRow','persist-row'],[ConversationGraphTransferCustody.prototype,'redirectPromotedRow','redirect'],[ConversationGraphTransferCustody.prototype,'openReader','open-reader']] as const){const descriptor=Object.getOwnPropertyDescriptor(prototype,method)!,original=descriptor.value as(...args:unknown[])=>unknown,wrapper=function(this:unknown,...args:unknown[]){mark(label+'-start');const result=Reflect.apply(original,this,args);if(result instanceof Promise)void result.then(()=>mark(label+'-done'),()=>mark(label+'-rejected'));else mark(label+'-done');return result;};Object.defineProperty(prototype,method,{...descriptor,value:wrapper});restore.push(()=>Object.defineProperty(prototype,method,descriptor));}
-   mark('transfer-start');const receipt=await f.runtime.transfer.stagePromotedHeldSource(f.metadata,f.sender!,f.held.reader,f.authority);mark('transfer-done');expect(receipt.machineId).toBe(f.runtime.machineId);expect(f.runtime.source.retainedOriginalSourceReceipt(f.knownRecord!.packet.eventId)).toBeNull();expect(f.runtime.source.recordsForRepair()).toEqual([]);
-  }finally{console.info('source-promoted-component-sync-final',JSON.stringify(timing.snapshot()));for(const undo of restore.reverse())undo();timing.restore();f?.sender?.close();f?.prepared.close();f?.held.reader.close();f?.preflight.close();}
- });
-
  it('cold rebinds a Source-only held original through the actual accepted LOSS ACT without minting an original ACK',async()=>{const started=Date.now(),mark=(phase:string)=>console.info('source-cold-loss-phase',phase,Date.now()-started);mark('fixture-start');const f=await fixture(),r=f.runtime,id=f.knownRecord!.packet.eventId;mark('fixture-done');let cold:ConversationGraphReplicationRuntime|undefined;try{
- mark('transfer-start');const transfer=await r.transfer.stagePromotedHeldSource(f.metadata,f.sender!,f.held.reader,f.authority);mark('transfer-done');const envelope=createGraphOwnerRecoveryEnvelope(f.f.owner.privateKey,f.context.newMembership),recovery=new GraphOwnerRecoveryStore({stateDir:f.survivor.baseDir,agentId:'echo',identity:f.survivor,identities:f.nativeOptions.identities}).put(envelope,f.context.newMembership,f.authority.ownerPublicKey);
+ mark('transfer-start');const transfer=await r.transfer.stagePromotedHeldSource(f.metadata,f.sender!,f.held.reader,f.authority);mark('transfer-done');expect(transfer.machineId).toBe(r.machineId);expect(r.source.retainedOriginalSourceReceipt(id)).toBeNull();expect(r.source.recordsForRepair()).toEqual([]);const envelope=createGraphOwnerRecoveryEnvelope(f.f.owner.privateKey,f.context.newMembership),recovery=new GraphOwnerRecoveryStore({stateDir:f.survivor.baseDir,agentId:'echo',identity:f.survivor,identities:f.nativeOptions.identities}).put(envelope,f.context.newMembership,f.authority.ownerPublicKey);
  const memberLoss={v:1 as const,kind:'owned-member-loss' as const,intent:f.intent,consent:f.consent,nativeIdentities:f.context.nativeIdentities,nativeReceipts:[f.nativeReceipt],nativeFloors:[f.nativeFloor],survivorHolds:[f.survivorHold],negativeAdvancements:[],sourceInventories:[{machineId:r.machineId,inventoryHash:f.preflight.inventoryHash,erasureInventoryHash:f.preflight.erasureInventoryHash}],ownerRecoveryHash:canonicalHash(envelope),ownerRecoveryReceipts:[recovery],currentLease:f.metadata.currentLease,originalLease:f.metadata.originalCurrentLease};
  mark('w-recover-start');const result=f.service.recoverPending('echo',{newMembership:f.context.newMembership,authorization:f.metadata.authorization,currentLease:f.metadata.currentLease,originalCurrentLease:f.metadata.originalCurrentLease,revalidations:f.metadata.revalidations.map(proof=>({proof,rewrap:null})),stateTransferReceipts:[transfer],sourceManifest:f.metadata.manifest,memberLoss,lossControls:[{packet:f.knownRecord!.packet,packetSignature:f.knownRecord!.packetSignature,controlCapsule:createGraphControlCapsule(f.knownRecord!.coreType,f.knownRecord!.core,f.knownRecord!.authorizationProof)}]},{lease:f.metadata.currentLease,originalLease:f.metadata.originalCurrentLease});
  mark('w-recover-done');f.authority.stageMemberLossActivation(result.activation);r.installNegativeCustodyRole(result.activation);mark('core-staged');const stageHash=f.sender!.stageHash,descriptor=f.held.reader.descriptor(id)!;f.sender!.close();f.prepared.close();f.held.reader.close();

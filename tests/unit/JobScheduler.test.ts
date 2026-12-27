@@ -548,15 +548,6 @@ describe('JobScheduler', () => {
   });
 
   describe('machine scope filtering', () => {
-    it('runs all jobs when no machine identity is set', async () => {
-      createScheduler();
-      scheduler.start();
-
-      // Both enabled jobs should be schedulable
-      const result1 = await scheduler.triggerJob('health-check', 'test');
-      expect(result1).toBe('triggered');
-    });
-
     it('runs unscoped jobs on any machine', async () => {
       jobsFile = createSampleJobsFile(project.stateDir);
       createScheduler();

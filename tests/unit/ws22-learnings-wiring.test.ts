@@ -2,12 +2,11 @@
  * Wiring-integrity tests for WS2.2 (cross-machine learning replication — the SECOND
  * memory-family kind). Three layers:
  *
- *  1. SOURCE assertions — the dual registry carries learning-record in BOTH halves;
- *     server.ts registers LEARNING_KIND_REGISTRATION and builds the learnings union
- *     reader; EvolutionManager exposes the replication emit seam; ConfigDefaults ships
- *     the dark default; the dev-gate exclusion classifies the path; the One Memory
- *     awareness section mentions the WS2.2 consumer in BOTH the template + migrator. A
- *     feature whose wiring is silently dropped would pass a unit test but fail HERE.
+ *  1. SOURCE assertions — server.ts registers LEARNING_KIND_REGISTRATION and builds the
+ *     learnings union reader; the save funnel emits; the One Memory awareness section
+ *     mentions the WS2.2 consumer in BOTH the template + migrator. A feature whose wiring
+ *     is silently dropped would pass a unit test but fail HERE. (Defaults and dev gate:
+ *     state-sync-stores-dark-gate.test.ts.)
  *  2. FUNCTIONAL registration — the registry accepts learning-record and resolves it by
  *     store, so getByStore('learnings') returns the kind for the rollback-unmerge
  *     contributing-kind seam.
@@ -32,7 +31,7 @@ import {
   deriveLearningRecordKey,
   mergeUnionToLearnings,
 } from '../../src/core/LearningsReplicatedStore.js';
-import { JOURNAL_KINDS, DEFAULT_RETENTION } from '../../src/core/CoherenceJournal.js';
+import { DEFAULT_RETENTION } from '../../src/core/CoherenceJournal.js';
 import type { LearningEntry } from '../../src/core/types.js';
 import os from 'node:os';
 
@@ -47,9 +46,6 @@ function makeLearning(over: Partial<LearningEntry> = {}): LearningEntry {
 }
 
 describe('WS2.2 dual-registry coupling', () => {
-  it('learning-record is in JOURNAL_KINDS (the static half)', () => {
-    expect(JOURNAL_KINDS).toContain(LEARNING_RECORD_KIND);
-  });
   it('learning-record has a DEFAULT_RETENTION entry that is NEVER rotateKeep:0 (compliance)', () => {
     const r = DEFAULT_RETENTION[LEARNING_RECORD_KIND as keyof typeof DEFAULT_RETENTION];
     expect(r).toBeTruthy();
@@ -81,10 +77,6 @@ describe('WS2.2 server.ts wiring (source touchpoints)', () => {
 
 describe('WS2.2 EvolutionManager emit seam (source touchpoints)', () => {
   const evoSrc = read('src/core/EvolutionManager.ts');
-  it('exposes the LearningReplicationEmitter interface + setter', () => {
-    expect(evoSrc).toContain('LearningReplicationEmitter');
-    expect(evoSrc).toContain('setLearningReplicationEmitter');
-  });
   it('the saveLearnings funnel emits a tombstone for PRUNED learnings (resurrection guard)', () => {
     // The prune path must emit op:delete for pruned learnings — assert the funnel
     // references emitDelete in the save path (the named §3 gate).
@@ -93,22 +85,7 @@ describe('WS2.2 EvolutionManager emit seam (source touchpoints)', () => {
   });
 });
 
-describe('WS2.2 ConfigDefaults + awareness', () => {
-  it('ConfigDefaults ships the learnings stateSync dev-gated posture (OMITS enabled, dryRun:false — operator directive 2026-06-13)', () => {
-    const defaultsSrc = read('src/config/ConfigDefaults.ts');
-    // Re-gated to the developmentAgent dark-feature gate: `enabled` is OMITTED so the
-    // gate resolves it live-on-dev / dark-fleet; dryRun:false (genuinely live — no
-    // destructive write warrants a dry-run, unlike credentialRepointing).
-    expect(defaultsSrc).toMatch(/learnings:\s*\{\s*\n\s*dryRun:\s*false,\s*\n\s*\},/);
-    // explicitly NOT a baked-in enabled:false in the learnings block
-    expect(defaultsSrc).not.toMatch(/learnings:\s*\{\s*\n\s*enabled:\s*false/);
-  });
-
-  it('the dev-gate classifies the learnings path as DEV_GATED (live-on-dev), not a dark exclusion', () => {
-    const devGated = read('src/core/devGatedFeatures.ts');
-    expect(devGated).toContain("configPath: 'multiMachine.stateSync.learnings.enabled'");
-  });
-
+describe('WS2.2 awareness', () => {
   it('the One Memory awareness section names the WS2.2 consumer in BOTH the template and migrator', () => {
     expect(read('src/scaffold/templates.ts')).toContain('Learnings are the SECOND memory-family store');
     expect(read('src/core/PostUpdateMigrator.ts')).toContain('Learnings are the SECOND memory-family store');

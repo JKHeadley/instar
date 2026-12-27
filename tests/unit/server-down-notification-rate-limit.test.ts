@@ -1,4 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 /**
  * Regression tests for server-down notification rate limiting.
@@ -8,148 +13,110 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
  * 2. Enforce a cross-outage cooldown (30 min) so flap cycles
  *    (down→up→down) during overnight Power Nap don't spam the user
  *
- * Bug: https://github.com/anthropics/instar — sleep/wake flap spam (2026-03-30)
+ * Drives the real TelegramLifeline through its supervisor's serverDown/serverUp events;
+ * only the Telegram send and the two server calls made on serverUp are replaced.
  */
 
-// Minimal stub types to isolate the rate-limiting logic without
-// importing TelegramLifeline's full dependency tree.
+const START = Date.parse('2026-03-30T01:00:00Z');
+const MINUTE = 60_000;
 
-class NotificationRateLimiter {
-  hasNotifiedServerDown = false;
-  suppressedServerDownCount = 0;
-  lastServerDownNotifyAt = 0;
-  static readonly COOLDOWN_MS = 30 * 60_000;
+describe('server-down notification rate limiting', () => {
+  let dir: string;
+  let savedHome: string | undefined;
+  let sent: string[];
 
-  private sent: string[] = [];
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'server-down-limit-'));
+    fs.mkdirSync(path.join(dir, '.instar'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.instar', 'config.json'), JSON.stringify({
+      agentName: 'test', port: 4999, authToken: 'tok',
+      messaging: [{ type: 'telegram', enabled: true, config: { token: '123:test-token', chatId: '-100123' } }],
+    }));
+    const cliDir = path.join(dir, 'home', '.claude', 'local');
+    fs.mkdirSync(cliDir, { recursive: true });
+    fs.writeFileSync(path.join(cliDir, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    savedHome = process.env['HOME'];
+    process.env['HOME'] = path.join(dir, 'home');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(START);
+    sent = [];
+  });
 
-  /** Load persisted state (simulates loadRateLimitState). */
-  load(state: { hasNotifiedServerDown?: boolean; suppressedServerDownCount?: number; lastServerDownNotifyAt?: number }) {
-    this.hasNotifiedServerDown = state.hasNotifiedServerDown ?? false;
-    this.suppressedServerDownCount = state.suppressedServerDownCount ?? 0;
-    this.lastServerDownNotifyAt = state.lastServerDownNotifyAt ?? 0;
-  }
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    if (savedHome === undefined) delete process.env['HOME']; else process.env['HOME'] = savedHome;
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/server-down-notification-rate-limit' });
+  });
 
-  /** Returns the serializable state (simulates saveRateLimitState). */
-  save() {
+  /** A lifeline process on this agent's state directory; a second call is a restart. */
+  async function startLifeline() {
+    const { _resetFrameworkBinaryCache } = await import('../../src/core/Config.js');
+    _resetFrameworkBinaryCache();
+    const { TelegramLifeline } = await import('../../src/lifeline/TelegramLifeline.js');
+    const lifeline = new TelegramLifeline(dir) as unknown as { supervisor: EventEmitter };
+    Object.assign(lifeline, {
+      sendToTopic: async (_topicId: number, text: string) => { sent.push(text); },
+      proveIngressSecret: async () => {},
+      replayQueue: async () => {},
+    });
     return {
-      hasNotifiedServerDown: this.hasNotifiedServerDown,
-      suppressedServerDownCount: this.suppressedServerDownCount,
-      lastServerDownNotifyAt: this.lastServerDownNotifyAt,
+      down: (minutes: number) => {
+        vi.setSystemTime(START + minutes * MINUTE);
+        lifeline.supervisor.emit('serverDown', 'Health check failed');
+      },
+      up: () => { lifeline.supervisor.emit('serverUp'); },
     };
   }
 
-  /** Mirrors TelegramLifeline.notifyServerDown logic exactly. */
-  notifyServerDown(reason: string, now: number): boolean {
-    if (this.hasNotifiedServerDown) {
-      this.suppressedServerDownCount++;
-      return false;
+  it('sends the first notification and suppresses a duplicate within the same outage', async () => {
+    const lifeline = await startLifeline();
+    lifeline.down(0);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('Server went down: Health check failed');
+
+    // Past the cooldown but still the same outage: only the per-outage rule can hold it back.
+    lifeline.down(31);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('suppresses notification after flap within cooldown window', async () => {
+    const lifeline = await startLifeline();
+    lifeline.down(0);
+    lifeline.up();
+    lifeline.down(15);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('allows notification after cooldown window expires', async () => {
+    const lifeline = await startLifeline();
+    lifeline.down(0);
+    lifeline.up();
+    lifeline.down(31);
+    expect(sent).toHaveLength(2);
+  });
+
+  it('handles rapid flap cycles (Power Nap pattern)', async () => {
+    const lifeline = await startLifeline();
+    // Overnight: the server goes down and up every 15 minutes for 3 hours.
+    for (let cycle = 0; cycle < 12; cycle++) {
+      lifeline.down(cycle * 15);
+      lifeline.up();
     }
-
-    // Cross-outage cooldown
-    if (this.lastServerDownNotifyAt > 0 &&
-        (now - this.lastServerDownNotifyAt) < NotificationRateLimiter.COOLDOWN_MS) {
-      this.hasNotifiedServerDown = true;
-      this.suppressedServerDownCount++;
-      return false;
-    }
-
-    this.hasNotifiedServerDown = true;
-    this.lastServerDownNotifyAt = now;
-    this.suppressedServerDownCount = 0;
-    this.sent.push(reason);
-    return true;
-  }
-
-  /** Mirrors serverUp handler — resets per-outage flag but NOT cooldown. */
-  onServerUp() {
-    this.hasNotifiedServerDown = false;
-    this.suppressedServerDownCount = 0;
-  }
-
-  get sentMessages() { return this.sent; }
-}
-
-describe('server-down notification rate limiting', () => {
-  let limiter: NotificationRateLimiter;
-  let now: number;
-
-  beforeEach(() => {
-    limiter = new NotificationRateLimiter();
-    now = Date.now();
+    // t=0 (send), t=15 (suppress), t=30 (send), ... = 6, not 12.
+    expect(sent).toHaveLength(6);
   });
 
-  it('sends first notification', () => {
-    expect(limiter.notifyServerDown('Health check failed', now)).toBe(true);
-    expect(limiter.sentMessages).toHaveLength(1);
-  });
+  it('persists and restores cooldown state across restarts', async () => {
+    (await startLifeline()).down(0);
 
-  it('suppresses duplicate within same outage', () => {
-    limiter.notifyServerDown('Health check failed', now);
-    expect(limiter.notifyServerDown('Health check failed', now + 5000)).toBe(false);
-    expect(limiter.sentMessages).toHaveLength(1);
-    expect(limiter.suppressedServerDownCount).toBe(1);
-  });
-
-  it('suppresses notification after flap within cooldown window', () => {
-    // First outage: notification sent
-    limiter.notifyServerDown('Health check failed', now);
-    expect(limiter.sentMessages).toHaveLength(1);
-
-    // Server recovers
-    limiter.onServerUp();
-
-    // Second outage 15 min later — within 30 min cooldown
-    const fifteenMinLater = now + 15 * 60_000;
-    expect(limiter.notifyServerDown('Health check failed', fifteenMinLater)).toBe(false);
-    expect(limiter.sentMessages).toHaveLength(1); // still just the first one
-  });
-
-  it('allows notification after cooldown window expires', () => {
-    // First outage
-    limiter.notifyServerDown('Health check failed', now);
-
-    // Server recovers
-    limiter.onServerUp();
-
-    // Second outage 31 min later — past cooldown
-    const thirtyOneMinLater = now + 31 * 60_000;
-    expect(limiter.notifyServerDown('Health check failed', thirtyOneMinLater)).toBe(true);
-    expect(limiter.sentMessages).toHaveLength(2);
-  });
-
-  it('handles rapid flap cycles (Power Nap pattern)', () => {
-    // Simulate overnight: server goes down/up every 15 minutes for 3 hours
-    const intervalMs = 15 * 60_000;
-    const cycles = 12; // 3 hours at 15 min intervals
-
-    for (let i = 0; i < cycles; i++) {
-      const cycleTime = now + i * intervalMs;
-      limiter.notifyServerDown('Health check failed', cycleTime);
-      limiter.onServerUp();
-    }
-
-    // Should have sent at most ceil(3 hours / 30 min) = 6 notifications
-    // Actually: first at t=0, next eligible at t=30min, then t=60min, etc.
-    // With 15-min cycles and 30-min cooldown: t=0 (send), t=15 (suppress),
-    // t=30 (send), t=45 (suppress), t=60 (send), ...
-    // = 6 notifications over 3 hours, not 12.
-    expect(limiter.sentMessages.length).toBeLessThanOrEqual(6);
-    // And definitely fewer than the 12 raw cycles
-    expect(limiter.sentMessages.length).toBeLessThan(cycles);
-  });
-
-  it('persists and restores cooldown state across restarts', () => {
-    limiter.notifyServerDown('Health check failed', now);
-    const saved = limiter.save();
-
-    // Simulate process restart
-    const restored = new NotificationRateLimiter();
-    restored.load(saved);
-
-    // Server recovers in new process
-    restored.onServerUp();
-
-    // Flap 10 minutes later — should still be in cooldown
-    expect(restored.notifyServerDown('Health check failed', now + 10 * 60_000)).toBe(false);
+    const restarted = await startLifeline();
+    restarted.up();
+    restarted.down(10);
+    expect(sent).toHaveLength(1);
+    restarted.up();
+    restarted.down(31);
+    expect(sent).toHaveLength(2);
   });
 });

@@ -2,11 +2,10 @@
  * Wiring-integrity tests for WS2.6 (cross-machine user-registry + topic-operator replication —
  * the SECOND + THIRD PII kinds, completing the WS2 memory family). Layers:
  *
- *  1. SOURCE assertions — the dual registry carries user-record + topic-operator-record in BOTH
- *     halves; server.ts registers both KIND_REGISTRATIONs and builds both union readers;
- *     UserManager + TopicOperatorStore expose their replication emit seams; ConfigDefaults ships
- *     the dark defaults; the dev-gate exclusions classify both paths; the One Memory awareness
- *     section names BOTH consumers in the template + migrator.
+ *  1. SOURCE assertions — server.ts registers both KIND_REGISTRATIONs and builds both union
+ *     readers; UserManager + TopicOperatorStore expose their replication emit seams; the One
+ *     Memory awareness section names BOTH consumers in the template + migrator. (Defaults and
+ *     dev gate: state-sync-stores-dark-gate.test.ts.)
  *  2. FUNCTIONAL registration — the registry accepts both kinds and resolves each by store.
  *  3. §12 union-reader-cannot-be-bypassed — the merged read routes THROUGH the union reader.
  *  4. THE BLOCKER (untrusted-replicated-operator-never-authoritative) — a peer-originated
@@ -40,7 +39,7 @@ import {
 } from '../../src/core/TopicOperatorReplicatedStore.js';
 import { TopicOperatorStore } from '../../src/users/TopicOperatorStore.js';
 import { UserManager } from '../../src/users/UserManager.js';
-import { JOURNAL_KINDS, DEFAULT_RETENTION } from '../../src/core/CoherenceJournal.js';
+import { DEFAULT_RETENTION } from '../../src/core/CoherenceJournal.js';
 import type { UserProfile } from '../../src/core/types.js';
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -54,10 +53,6 @@ function makeUser(over: Partial<UserProfile> = {}): UserProfile {
 }
 
 describe('WS2.6 dual-registry coupling', () => {
-  it('user-record + topic-operator-record are in JOURNAL_KINDS (the static half)', () => {
-    expect(JOURNAL_KINDS).toContain(USER_RECORD_KIND);
-    expect(JOURNAL_KINDS).toContain(TOPIC_OPERATOR_RECORD_KIND);
-  });
   it('both have DEFAULT_RETENTION entries that are NEVER rotateKeep:0 (compliance)', () => {
     for (const k of [USER_RECORD_KIND, TOPIC_OPERATOR_RECORD_KIND] as const) {
       const r = DEFAULT_RETENTION[k as keyof typeof DEFAULT_RETENTION];
@@ -107,19 +102,7 @@ describe('WS2.6 manager emit seams (source touchpoints)', () => {
   });
 });
 
-describe('WS2.6 ConfigDefaults + dev-gate + awareness', () => {
-  it('ConfigDefaults ships BOTH stateSync dev-gated postures (OMIT enabled, dryRun:false — operator directive 2026-06-13)', () => {
-    const defaultsSrc = read('src/config/ConfigDefaults.ts');
-    expect(defaultsSrc).toMatch(/userRegistry:\s*\{\s*\n\s*dryRun:\s*false,\s*\n\s*\},/);
-    expect(defaultsSrc).toMatch(/topicOperator:\s*\{\s*\n\s*dryRun:\s*false,\s*\n\s*\},/);
-    expect(defaultsSrc).not.toMatch(/userRegistry:\s*\{\s*\n\s*enabled:\s*false/);
-    expect(defaultsSrc).not.toMatch(/topicOperator:\s*\{\s*\n\s*enabled:\s*false/);
-  });
-  it('the dev-gate classifies BOTH paths as DEV_GATED (live-on-dev), not dark exclusions', () => {
-    const devGated = read('src/core/devGatedFeatures.ts');
-    expect(devGated).toContain("configPath: 'multiMachine.stateSync.userRegistry.enabled'");
-    expect(devGated).toContain("configPath: 'multiMachine.stateSync.topicOperator.enabled'");
-  });
+describe('WS2.6 awareness', () => {
   it('the One Memory awareness names BOTH consumers in the template AND migrator', () => {
     for (const f of ['src/scaffold/templates.ts', 'src/core/PostUpdateMigrator.ts']) {
       const src = read(f);

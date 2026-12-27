@@ -114,40 +114,20 @@ function createTestManager(options: {
   }
 
   /**
-   * Trigger one cycle of the streaming loop logic.
+   * Let the manager's own 500 ms streaming interval fire once. Needs fake timers
+   * installed before the manager is created (see useStreamingClock).
    */
   function tickStreaming() {
-    // Extract the streaming loop body by clearing and re-invoking.
-    // Instead, call the internal logic directly.
-    const subscribedSessions = new Set<string>();
-    for (const c of (manager as any).clients.values()) {
-      for (const session of c.subscriptions) {
-        subscribedSessions.add(session);
-      }
-    }
-
-    for (const session of subscribedSessions) {
-      const output = sessionManager.captureOutput(session, 2000);
-      for (const [, c] of (manager as any).clients) {
-        if (!c.subscriptions.has(session)) continue;
-        const cacheKey = `${(manager as any).clientId(c)}:${session}`;
-        const cached = (manager as any).sessionOutputCache.get(cacheKey);
-        if (output === null) {
-          if (cached !== undefined) {
-            (manager as any).send(c.ws, { type: 'session_ended', session });
-            (manager as any).sessionOutputCache.delete(cacheKey);
-          }
-          continue;
-        }
-        if (output !== cached) {
-          (manager as any).sessionOutputCache.set(cacheKey, output);
-          (manager as any).send(c.ws, { type: 'output', session, data: output });
-        }
-      }
-    }
+    vi.advanceTimersByTime(500);
   }
 
   return { manager, sessionManager, httpServer, connectClient, sendMessage, tickStreaming };
+}
+
+/** Fake timers for the cases that tick the real streaming loop. */
+function useStreamingClock() {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
 }
 
 // --- Tests ---
@@ -313,6 +293,8 @@ describe('WebSocketManager', () => {
   });
 
   describe('streaming efficiency', () => {
+    useStreamingClock();
+
     it('does not call captureOutput when no clients are connected', () => {
       const { tickStreaming, sessionManager } = createTestManager();
 
@@ -349,6 +331,8 @@ describe('WebSocketManager', () => {
   });
 
   describe('output diffing (cache)', () => {
+    useStreamingClock();
+
     it('does not re-send identical output to the same client', () => {
       const { connectClient, sendMessage, tickStreaming, sessionManager } = createTestManager();
       sessionManager.captureOutput.mockReturnValue('same output');
@@ -387,6 +371,8 @@ describe('WebSocketManager', () => {
   });
 
   describe('session ended detection', () => {
+    useStreamingClock();
+
     it('sends session_ended when captureOutput returns null for a subscribed session', () => {
       const { connectClient, sendMessage, tickStreaming, sessionManager } = createTestManager();
       sessionManager.captureOutput.mockReturnValue('alive output');

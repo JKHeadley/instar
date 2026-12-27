@@ -22,7 +22,6 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import crypto from 'node:crypto';
 import { NativeBackend } from '../../src/messaging/imessage/NativeBackend.js';
 import { IMessageAdapter } from '../../src/messaging/imessage/IMessageAdapter.js';
 import type { IMessageIncoming } from '../../src/messaging/imessage/types.js';
@@ -235,35 +234,6 @@ describe('Fix 2: temp file permissions and cleanup', () => {
 // ── Fix 3: Session Name Collision ──
 
 describe('Fix 3: session name collision resistance', () => {
-  it('two phone numbers with same last 6 digits produce different session names', () => {
-    // These would collide with the old slice(-6) approach
-    const sender1 = '+14081234567';
-    const sender2 = '+12341234567';
-
-    const hash1 = crypto.createHash('sha1').update(sender1.toLowerCase()).digest('hex').slice(0, 8);
-    const hash2 = crypto.createHash('sha1').update(sender2.toLowerCase()).digest('hex').slice(0, 8);
-
-    const name1 = `im-${hash1}`;
-    const name2 = `im-${hash2}`;
-
-    expect(name1).not.toBe(name2);
-  });
-
-  it('session names are deterministic for the same sender', () => {
-    const sender = '+14081234567';
-    const hash1 = crypto.createHash('sha1').update(sender.toLowerCase()).digest('hex').slice(0, 8);
-    const hash2 = crypto.createHash('sha1').update(sender.toLowerCase()).digest('hex').slice(0, 8);
-    expect(hash1).toBe(hash2);
-  });
-
-  it('email senders also produce unique names', () => {
-    const sender1 = 'alice@icloud.com';
-    const sender2 = 'malice@icloud.com'; // same last 6 chars
-    const hash1 = crypto.createHash('sha1').update(sender1.toLowerCase()).digest('hex').slice(0, 8);
-    const hash2 = crypto.createHash('sha1').update(sender2.toLowerCase()).digest('hex').slice(0, 8);
-    expect(`im-${hash1}`).not.toBe(`im-${hash2}`);
-  });
-
   it('source code uses sha1 hash, not slice', () => {
     const serverTs = fs.readFileSync(
       path.join(__dirname, '../../src/commands/server.ts'), 'utf-8'

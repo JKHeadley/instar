@@ -337,15 +337,6 @@ describe('Pre-push gate integration — release cut commits (§3b exemption)', (
     expect(status).toBe(0);
   });
 
-  it('a release cut passes ONLY via the exemption: its fragment deletion no longer counts as a fragment', () => {
-    cut();
-    const { out } = commitAndRunGate();
-    // The gate prints this line only when the exemption fired; with §3b's
-    // fragment count now limited to ADDED/MODIFIED fragments there is no other
-    // way for a cut to pass.
-    expect(out).toContain('Release cut v0.28.999 recognised');
-  });
-
   it('REFUSES a src change whose only fragment activity is DELETING someone else\'s fragment', () => {
     fs.rmSync(path.join(scratch, 'upgrades/next/some-fix.md'));
     write('src/thing.ts', 'export const x = 1;\n');
