@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-27T03:42:08.178Z",
+  "slug": "group-notes-and-lists-name-only-what-is-open",
+  "headCommit": "e023c5453ccb7fdf0bd92001c208623dd64967e8",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 77,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/intentAlignment/IntentJudges.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+      "src/orders/FollowThroughPass.ts",
+      "src/orders/orderModel.ts"
+    ],
+    "addedLines": 62,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "516ad644d8377286460e4ee252ace3c7cee8382049b151e9651156fa9fb7a47c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T03-41-38-619Z-group-notes-and-lists-name-only-what-is-open-e36663ab.json",
+      "hash": "912f681c0d219503c890c69f428529fc57d7472f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-notes-and-lists-name-only-what-is-open.md",
+      "hash": "1c570dba2d081b7da77d314cbf847cbb88c9a164",
+      "stagedHash": "1c570dba2d081b7da77d314cbf847cbb88c9a164"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 43
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 160
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/intentAlignment/IntentJudges.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "5ada0e89fc3e399b300065ae1dc21596780dad40",
+        "stagedBlob": "6073cd7d37fab423bea9859d6ad74ef216f1415a"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 26,
+        "deleted": 3,
+        "baseBlob": "5c0e8f28070de5226951b5c3b1ef9978c2a5f75c",
+        "stagedBlob": "19f46c9e7f461db511df39632383337fb7a1477f"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+        "added": 21,
+        "deleted": 4,
+        "baseBlob": "fcb5973c0437d3d999d246beaa97cf3c49b933fd",
+        "stagedBlob": "4121ac7347e0aacb366e38be35a3875213996424"
+      },
+      {
+        "path": "src/orders/FollowThroughPass.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1cd5bbf1ae469c26baf6f2e72b66242f44f10f38",
+        "stagedBlob": "7ccf87b39495069daea4fc580c42899681fc647b"
+      },
+      {
+        "path": "src/orders/orderModel.ts",
+        "added": 12,
+        "deleted": 7,
+        "baseBlob": "a15fef404798620a91296d47de75269ae65a7d62",
+        "stagedBlob": "46e6c915c3e5d39e70fcfb4dae869980621f5831"
+      }
+    ]
+  }
+}

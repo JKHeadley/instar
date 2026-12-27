@@ -188,7 +188,7 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
       const pass = await request(server.getApp()).post('/follow-through/pass').set(auth()).send({});
       expect(pass.status).toBe(200);
       expect(pass.body.skipped).toBeUndefined();
-      const lists = routed.filter((m) => m.subject.includes('morning list'));
+      const lists = routed.filter((m) => m.subject.includes('daily list'));
       expect(lists).toHaveLength(1);
       expect(lists[0].to.session).toBe('echo-cos');
       expect(lists[0].body).toContain(created.block.orderId);
@@ -209,7 +209,7 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
     server = await bootServer();
     try {
       await request(server.getApp()).post('/follow-through/pass').set(auth()).send({});
-      expect(routed.filter((m) => m.subject.includes('morning list'))).toHaveLength(1);
+      expect(routed.filter((m) => m.subject.includes('daily list'))).toHaveLength(1);
       expect(starts).toHaveLength(1);
     } finally {
       await server.stop();

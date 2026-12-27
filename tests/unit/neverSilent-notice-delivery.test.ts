@@ -162,9 +162,23 @@ describe('never-silent notice delivery', () => {
   it('a working-slow waiting notice never pushes: slow-not-routed', async () => {
     const h = harness({ send: throwing, verdict: { silenceClass: 'working-slow', confidence: 0.9 } });
     h.w.onInbound('telegram', '7', '1', 'hi');
-    t += 61_000; await h.w.tick(); t += 30_000; await h.w.tick(); t += 120_000; await h.w.tick();
+    t += 600_000; await h.w.tick(); t += 30_000; await h.w.tick(); t += 120_000; await h.w.tick();
     expect(h.pushes).toHaveLength(0);
     expect(h.rows.map((r) => r.reason)).toEqual(['notice-slow-not-routed']);
+  });
+
+  it('after a restart the ten minutes of a working session still count from the arrival of the message', async () => {
+    const verdict = { silenceClass: 'working-slow', confidence: 0.9 } as const;
+    const before = harness({ verdict });
+    before.w.onInbound('telegram', '7', '1', 'hi');
+    t += 8 * 60_000; await before.w.tick();
+    expect(before.sent).toEqual([]);
+    const after = harness({ verdict, dir: before.dir });
+    t += 60_000; await after.w.tick();
+    expect(after.sent).toEqual([]);
+    t += 60_000; await after.w.tick();
+    expect(after.sent).toHaveLength(1);
+    expect(after.sent[0]).toMatch(/still being worked on/);
   });
 
   it('a reply between sweeps drops the retry with no row', async () => {

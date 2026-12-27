@@ -404,7 +404,12 @@ same rule, not a dropped rule.
   answer, which can miss "said 'on it' and then died" but never sends a false "not answered".
 - **Notice deadline (§3.1).** `monitoring.neverSilent.noticeAfterSeconds`, default 120 — the
   PresenceProxy second-tier delay, its existing "a person has waited" point. A delivered standby
-  line still counts as the waiting notice.
+  line still counts as the waiting notice. **Changed 2026-12-26:** the look at the session still
+  happens at that deadline, but the notice "It's still being worked on" (`working-slow`) goes out
+  only ten minutes after the message arrived, because most answers of a working session come
+  before that. Until then nothing is marked as told. A working session that has been missing for a
+  minute counts as stopped without a new judgment, and is told then. Every other notice keeps the
+  deadline above; a session that runs on but got stuck is found at the next judgment.
 - **Never held quiet.** Notices go through a new `never-silent-notice` conversation category whose
   selectivity rule always delivers when the notice names its waiting inbound message (the producer
   is internal; the category comes from `categoryForProducer`, never from request metadata). The

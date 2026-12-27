@@ -157,8 +157,15 @@ export const JUDGE_BACKOFF_MAX_MS = 10 * 60_000;
 /** A new silence this soon after a move back asks instead of moving again (the repair did not hold). */
 export const RESTORE_FLAP_WINDOW_MS = 6 * 60 * 60_000;
 
+/** "It's still being worked on" is told only this long after the message arrived; every other notice keeps its own deadline. */
+export const WORKING_NOTICE_AFTER_MS = 10 * 60_000;
+/** A working session that is missing this long has stopped. A shorter gap is a restart or a move. */
+export const STOPPED_AFTER_MS = 60_000;
+
 export class NeverSilentWatcher {
   private readonly inflight = new Set<string>();
+  /** Since when a conversation's session has been missing (in memory: a restart only waits one minute more). */
+  private readonly missingSince = new Map<string, number>();
   /** One recovery at a time per conversation: the sweep and a tap queue behind each other. */
   private readonly locks = new Map<string, Promise<unknown>>();
   private withLock<T>(k: string, fn: () => Promise<T>): Promise<T> {
@@ -292,7 +299,7 @@ export class NeverSilentWatcher {
     }
     if (decision.action === 'wait') {
       // Still working: only the waiting notice, and only when no standby line already covered it.
-      await this.sendWaitingIfUncovered(platform, key, incident, open, 'working-slow');
+      if (session?.alive) await this.sendWaitingIfUncovered(platform, key, incident, open, 'working-slow');
       return;
     }
 
@@ -345,7 +352,14 @@ export class NeverSilentWatcher {
     // re-judged — but never sooner than the backoff allows, whatever changed on screen.
     const n = incident.judgeCount ?? 0;
     const wait = n === 0 ? 0 : Math.min(JUDGE_BACKOFF_BASE_MS * 2 ** (n - 1), JUDGE_BACKOFF_MAX_MS);
-    const inBackoff = incident.silenceClass !== 'outbound-review' && !!incident.silenceClass && incident.lastJudgedAt !== undefined && this.now() - incident.lastJudgedAt < wait;
+    // A session that was working and is missing now: no model is asked. After a minute it has stopped; until then it may be restarting.
+    const k = `${incident.platform}:${incident.conversationKey}`;
+    if (session?.alive) this.missingSince.delete(k);
+    else if (!this.missingSince.has(k)) this.missingSince.set(k, this.now());
+    const missing = incident.silenceClass === 'working-slow' && !session?.alive;
+    const stopped = missing && this.now() - this.missingSince.get(k)! >= STOPPED_AFTER_MS;
+    const inBackoff = missing ? !stopped
+      : incident.silenceClass !== 'outbound-review' && !!incident.silenceClass && incident.lastJudgedAt !== undefined && this.now() - incident.lastJudgedAt < wait;
     if (inBackoff || (incident.evidenceRevision === revision && incident.silenceClass && incident.silenceClass !== 'working-slow' && incident.silenceClass !== 'outbound-review')) {
       return { revision: incident.evidenceRevision ?? revision, v: {
         silenceClass: incident.silenceClass!, confidence: incident.confidence ?? 0, route: incident.judgeRoute ?? 'cached',
@@ -358,8 +372,8 @@ export class NeverSilentWatcher {
       this.recordVerdict(incident, v, revision);
       return { v, revision };
     }
-    if (!session) {
-      const v: SilenceVerdict = { silenceClass: 'crashed', confidence: 1, route: 'structural', evidence: 'no session for this conversation', truncated: false, actionsSinceMessage: 'unknown', calls: 0 };
+    if (!session || stopped) {
+      const v: SilenceVerdict = { silenceClass: 'crashed', confidence: 1, route: 'structural', evidence: session ? 'the session is no longer running' : 'no session for this conversation', truncated: false, actionsSinceMessage: 'unknown', calls: 0 };
       this.recordVerdict(incident, v, revision);
       return { v, revision };
     }
@@ -465,6 +479,9 @@ export class NeverSilentWatcher {
     // A waiting notice already in flight carries on through its record (its retry re-renders it).
     const fresh = this.d.store.getIncident(incident.id) ?? incident;
     if (fresh.pending?.waiting) { this.updatePendingRender(fresh, 'waiting', `waiting|${cls}`, render); return; }
+    // Most answers of a working session arrive within ten minutes. Nothing is marked as told here, so the next sweep looks
+    // again, and a session that stops before then is told about.
+    if (cls === 'working-slow' && uncovered.every((o) => this.now() - o.acceptedAt < WORKING_NOTICE_AFTER_MS)) return;
     await this.firstSend(platform, key, fresh, 'waiting', `waiting|${cls}`, render);
   }
 
