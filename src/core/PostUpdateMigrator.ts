@@ -23031,13 +23031,19 @@ exit 0
 `;
   }
 
-  /** The learned preferences, fetched and printed the same way by the start and the compaction script. */
+  /**
+   * The learned preferences, fetched and printed the same way by the start and the compaction script. No answer in time:
+   * the server's last answer for the same conversation of the operator's own session (`lastWishes.ts`), or one line that
+   * says they are missing. The note stands inside the list, so a shortened output keeps it.
+   */
   private learnedPreferencesFetch(tokenVar: 'TOKEN' | 'AUTH_TOKEN'): string {
     return `if [ -n "\$PORT" ] && [ -n "\$${tokenVar}" ]; then
-  PREFS_RESPONSE=\$(ir_curl "" "Authorization: Bearer \$${tokenVar}" "X-Instar-Memory-Scope: \${INSTAR_MEMORY_SCOPE:-}" "X-Instar-Topic: \${INSTAR_TELEGRAM_TOPIC:-}" -- -sf --max-time 4 --connect-timeout 1 \\
+  PREFS_RESPONSE=\$(ir_curl "" "Authorization: Bearer \$${tokenVar}" "X-Instar-Memory-Scope: \${INSTAR_MEMORY_SCOPE:-}" "X-Instar-Topic: \${INSTAR_TELEGRAM_TOPIC:-}" -- -s --max-time 4 --connect-timeout 1 -w '\\n%{http_code}' \\
     "http://localhost:\${PORT}/preferences/session-context" 2>/dev/null)
-  if [ -n "\$PREFS_RESPONSE" ]; then
-    PREFS_BLOCK=\$(echo "\$PREFS_RESPONSE" | python3 -c "
+  PREFS_STATUS=\$?
+  PREFS_BLOCK=""
+  if [ "\$PREFS_STATUS" = 0 ] && [ "\${PREFS_RESPONSE##*\$'\\n'}" = 200 ]; then
+    PREFS_BLOCK=\$(echo "\${PREFS_RESPONSE%\$'\\n'*}" | python3 -c "
 import sys, json
 try:
     d = json.load(sys.stdin)
@@ -23046,13 +23052,41 @@ try:
 except Exception:
     pass
 " 2>/dev/null)
-    if [ -n "\$PREFS_BLOCK" ]; then
-      # The same text apart, for the program that shortens the output: what stands in the text could be a quotation.
-      if [ -n "\$INSTAR_PREFS_OUT" ]; then printf '%s\\n' "\$PREFS_BLOCK" > "\$INSTAR_PREFS_OUT"; fi
-      echo ""
-      echo "\$PREFS_BLOCK"
-      echo ""
-    fi
+  elif ! printf '%s' "\$PREFS_RESPONSE" | grep -q 'correction-learning disabled'; then
+    # That one is an answer: switched off. A server that is still starting says 503 too, and that is none.
+    PREFS_BLOCK=\$(python3 -c "
+import json, os, sys, time
+home, scope, topic = sys.argv[1:4]
+def state(name):
+    try:
+        s = os.stat(os.path.join(home, name))
+        return '%d:%d' % (s.st_mtime_ns, s.st_size)
+    except OSError:
+        return None
+try:
+    if scope not in ('', 'open', 'owner') or not topic.isdigit():
+        raise ValueError
+    with open(os.path.join(home, 'state', 'last-wishes', (scope or 'open') + '-' + topic + '.json'), encoding='utf-8') as f:
+        kept = json.load(f)
+    if not 0 <= time.time() - kept['at'] < 86400 or not kept['sources'] or any(state(n) != was for n, was in kept['sources'].items()):
+        raise ValueError
+    lines = kept['block'].splitlines()
+    if lines:
+        lines.insert(1, 'The server did not answer in time. This is the list as it stood on ' + time.strftime('%Y-%m-%d at %H:%M', time.localtime(kept['at'])) + '.')
+        print(os.linesep.join(lines))
+except Exception:
+    if any(state(n) for n in ('preferences.json', 'state/own-sentences.json')):
+        print('<auto-learned-preference src=\\'correction-loop\\'>')
+        print('The wishes of the operator could not be loaded: the server did not answer in time. Read them before you decide something they may cover: GET /preferences/session-context')
+        print('</auto-learned-preference>')
+" "\$INSTAR_DIR" "\${INSTAR_MEMORY_SCOPE:-}" "\${INSTAR_TELEGRAM_TOPIC:-}" 2>/dev/null)
+  fi
+  if [ -n "\$PREFS_BLOCK" ]; then
+    # The same text apart, for the program that shortens the output: what stands in the text could be a quotation.
+    if [ -n "\$INSTAR_PREFS_OUT" ]; then printf '%s\\n' "\$PREFS_BLOCK" > "\$INSTAR_PREFS_OUT"; fi
+    echo ""
+    echo "\$PREFS_BLOCK"
+    echo ""
   fi
 fi`;
   }
@@ -23446,8 +23480,8 @@ fi
 # agent reasons with them from message one. SIGNAL-ONLY — these are preferences,
 # not authoritative instructions; the server wraps them in an
 # <auto-learned-preference src='correction-loop'> envelope so they cannot be
-# mistaken for commands. Fail-open: route 503 (feature off) / unreachable /
-# empty block → silent skip, session continues normally.
+# mistaken for commands. Fail-open: feature off / empty block → silent skip; no answer
+# → the kept list or one line. The session continues normally either way.
 ${this.learnedPreferencesFetch('TOKEN')}
 
 # ORDERS injection — Orders come back (docs/specs/orders-come-back.md). Fetches

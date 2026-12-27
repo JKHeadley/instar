@@ -145,9 +145,7 @@ describe('Security', () => {
     // GitStateManager.ts is exempted — it wraps execSync in a private git()
     // helper with proper argument escaping for shell-safe git command execution.
     // GitStateManager.ts: wraps execSync in a private git() helper with proper argument escaping
-    // AgentConnector.ts: uses execSync for git clone and git --version with validated/constant args
     // GitStateManager.ts: wraps execSync in a private git() helper with proper argument escaping
-    // AgentConnector.ts: uses execSync for git clone and git --version with validated/constant args
     // commands/server.ts: uses execSync for `npm root -g` and `npm rebuild better-sqlite3` with constant args
     // monitoring/probes/PlatformProbe.ts: uses execSync for system diagnostics (tmux, process checks) with constant args
     // commands/init.ts: uses execSync for port-in-use check with constant port number
@@ -159,7 +157,7 @@ describe('Security', () => {
     // core/PostUpdateMigrator.ts: `git remote get-url <name>` with validated remote name during update migration
     // moltbridge/ProfileCompiler.ts: read-only git inspection (`rev-list --count`, diff, remote get-url) with constant args
     // threadline/PipeSessionSpawner.ts: tmux session lifecycle (has-session, kill-session, list-panes) with sanitized session names
-    const EXEC_SYNC_EXEMPTIONS = new Set(['core/GitStateManager.ts', 'core/AgentConnector.ts', 'commands/server.ts', 'commands/init.ts', 'commands/setup.ts', 'core/AgentRegistry.ts', 'monitoring/probes/PlatformProbe.ts', 'core/SafeGitExecutor.ts', 'core/SafeFsExecutor.ts', 'commands/listener.ts', 'core/PostUpdateMigrator.ts', 'moltbridge/ProfileCompiler.ts', 'threadline/PipeSessionSpawner.ts']);
+    const EXEC_SYNC_EXEMPTIONS = new Set(['core/GitStateManager.ts', 'commands/server.ts', 'commands/init.ts', 'commands/setup.ts', 'core/AgentRegistry.ts', 'monitoring/probes/PlatformProbe.ts', 'core/SafeGitExecutor.ts', 'core/SafeFsExecutor.ts', 'commands/listener.ts', 'core/PostUpdateMigrator.ts', 'moltbridge/ProfileCompiler.ts', 'threadline/PipeSessionSpawner.ts']);
 
     it('zero execSync calls across all source files (except exempted)', () => {
       const srcDir = path.join(process.cwd(), 'src');

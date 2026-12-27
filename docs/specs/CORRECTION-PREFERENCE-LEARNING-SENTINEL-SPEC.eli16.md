@@ -66,6 +66,8 @@ At the start of a session the newest wish now stands first. Before, an old wish 
 
 Some wishes lose their sense when the agent words them shorter. For those, your own sentence can stand above the list, word for word. The agent first checks that you wrote it and that nothing was changed. It is shown only in your own sessions, never in one that serves somebody else, and it approves nothing.
 
+When the machine is very busy, the server may not answer a starting session in time. Your own session in the same conversation then gets the list from the last time, at most a day old, and says from when it is. If you took a wish back since, that old list is not used. A session without such a list says that your wishes could not be loaded, instead of going on in silence.
+
 ## Why this is the natural next step
 
 We just built the version of this for *code that breaks* (the failure-watcher). This is the exact same idea pointed at *conversations* instead of code — learn from the moment something went wrong, figure out whether it's a tool problem or a you-and-me problem, and make sure the lesson actually sticks instead of evaporating. The force-push nag you flagged today is literally the first thing it should catch.

@@ -29,6 +29,7 @@
  * Signal-only: this backstop never ends a session. It only observes and asks.
  */
 
+import type { TelegramAdapter } from '../messaging/TelegramAdapter.js';
 import type { Session } from '../core/types.js';
 import type { AttentionPoster } from './sentinelWiring.js';
 import { mergeDefaults } from '../core/mergeDefaults.js';
@@ -72,6 +73,7 @@ export interface StaleBackstopDeps {
   probeLiveness: (tmuxSessions: string[]) => Promise<LivenessBatch> | LivenessBatch;
   snapshot: (session: Session) => ProgressSnapshot;
   raiseAttention: AttentionPoster;
+  attention?: Pick<TelegramAdapter, 'getAttentionItems' | 'clearAttentionCondition'>;
   /** Existing recovery authority owns diagnosis/treatment; at most once per stale episode. */
   selfHeal?: (session: Session) => Promise<{ resolved: boolean; evidence: string }>;
   /** Flag/unflag a session as long-`indeterminate` for the spawn absolute-cap exclusion. */
@@ -193,12 +195,39 @@ export class StaleSessionBackstop {
     this.globalUnreachable = false;
 
     const liveIds = new Set(running.map((s) => s.id));
+    // Reconcile persisted episodes even on the first reachable pass after a restart.
+    // Match both identifiers so other stale notices (including tmux itself) stay open.
+    const attention = this.deps.attention;
+    const open = new Map<string, string[]>();
+    for (const item of attention?.getAttentionItems('OPEN') ?? []) {
+      if (item.lane !== 'agent-health') continue;
+      const match = /^stale-(.+)-([1-9]\d*)$/.exec(item.id);
+      if (!match || item.healthKey !== 'stale-' + match[1]) continue;
+      const id = match[1];
+      if (liveIds.has(id)) {
+        const obs = this.obsFor(id);
+        obs.episodeSeq = Math.max(obs.episodeSeq, Number(match[2]));
+        obs.episodeActive = true;
+      }
+      const ids = open.get(id) ?? [];
+      ids.push(item.id);
+      open.set(id, ids);
+    }
+    const close = (id: string, reason: string) => {
+      for (const itemId of open.get(id) ?? []) {
+        attention?.clearAttentionCondition({ id: itemId }, reason, { reconcile: true });
+      }
+    };
+    for (const id of open.keys()) {
+      if (!liveIds.has(id)) close(id, 'The session ended.');
+    }
     for (const session of running) {
       const v = batch.liveness.get(session.tmuxSession) ?? 'indeterminate';
       const o = this.obsFor(session.id);
 
       if (v === 'dead') {
         // A dead session is the reapers' business; clear our state for it.
+        close(session.id, 'The session ended.');
         this.clear(session.id);
         continue;
       }
@@ -231,6 +260,7 @@ export class StaleSessionBackstop {
       }
       if (this.hasForwardProgress(prev, cur)) {
         o.lastProgressAt = this.now();
+        close(session.id, 'The session made progress again.');
         o.episodeActive = false; // recovered — a future stall is a new episode
         continue;
       }

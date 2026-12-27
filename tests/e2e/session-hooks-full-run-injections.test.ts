@@ -12,15 +12,18 @@
  * token in its Authorization header, so a pass also shows the token still
  * reaches the server by the header path.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import express from 'express';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { PreferencesManager } from '../../src/core/PreferencesManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 
 // Dummy token: distinctive, never a real value.
 const TOKEN = 'full-hook-e2e-token';
@@ -31,6 +34,11 @@ const PYTHON_DIR = path.dirname(execFileSync('/bin/sh', ['-c', 'command -v pytho
 
 /** Another answer for one case, by what the script says about its session. */
 let answerFor: ((scope: string) => string) | null = null;
+/** The agent's own routes for the wishes, and how long they take. */
+let real: { app: express.Express; delayMs: number } | null = null;
+/** Questions about the wishes that the routes have not answered yet, also when the script no longer waits for them. */
+let unanswered = 0;
+const allAnswered = () => vi.waitFor(() => expect(unanswered).toBe(0), { timeout: 15_000 });
 let server: http.Server;
 let port = 0;
 let tmpDir = '';
@@ -49,7 +57,7 @@ function generate(name: 'session-start' | 'compaction-recovery'): string {
   return migrator.getHookContent(name);
 }
 
-function runHook(name: 'session-start' | 'compaction-recovery', input: string, file: string = name, scope?: string): Promise<{ stdout: string; code: number | null }> {
+function runHook(name: 'session-start' | 'compaction-recovery', input: string, file: string = name, scope?: string, topic: string = TOPIC): Promise<{ stdout: string; code: number | null }> {
   const hookPath = path.join(tmpDir, `${file}.sh`);
   fs.writeFileSync(hookPath, generate(name), { mode: 0o755 });
   const home = path.join(tmpDir, 'home');
@@ -63,7 +71,7 @@ function runHook(name: 'session-start' | 'compaction-recovery', input: string, f
     INSTAR_AUTH_TOKEN: TOKEN,
     INSTAR_AGENT_ID: 'full-hook-e2e',
     INSTAR_PORT: String(port),
-    INSTAR_TELEGRAM_TOPIC: TOPIC,
+    INSTAR_TELEGRAM_TOPIC: topic,
     ...(scope ? { INSTAR_MEMORY_SCOPE: scope } : {}),
   };
   return new Promise((resolve, reject) => {
@@ -89,6 +97,14 @@ beforeAll(async () => {
     if (url.pathname === '/health') { res.end('{"status":"ok"}'); return; }
     if (authed && url.pathname === '/preferences/session-context') {
       askedFor.push(String(req.headers['x-instar-topic'] ?? ''));
+      if (real) {
+        const { app, delayMs } = real;
+        unanswered++;
+        const end = res.end.bind(res) as (...a: unknown[]) => http.ServerResponse;
+        res.end = ((...a: unknown[]) => { unanswered--; return end(...a); }) as typeof res.end;
+        setTimeout(() => app(req, res), delayMs);
+        return;
+      }
       res.end(JSON.stringify({ present: true, block: answerFor?.(String(req.headers['x-instar-memory-scope'] ?? '')) ?? prefBlock }));
       return;
     }
@@ -166,5 +182,58 @@ describe('whole generated session hooks print their injections (ir_curl)', () =>
       expect(none).not.toMatch(/First 0|Second 0|QUOTED/);
       expect(files()).toEqual(before);
     } finally { prefBlock = learned; answerFor = null; }
+  }, 60_000);
+
+  it.each(['session-start', 'compaction-recovery'] as const)('%s: a server that answers after five seconds costs the operator no wish, nobody else gets them, and a wish taken back stays away', async (name) => {
+    const stateDir = path.join(tmpDir, '.instar');
+    const prefs = path.join(stateDir, 'preferences.json');
+    const ask = (scope: string, topic: string = TOPIC) => runHook(name, '{"source":"startup"}', `${name}-${scope}-${topic}`, scope, topic).then((r) => r.stdout);
+    const missing = 'The wishes of the operator could not be loaded';
+    new PreferencesManager(stateDir).recordPreference({ learning: 'Label every bag.', dedupeKey: 'user-preference:label', confidence: 0.9 });
+    const app = express();
+    app.use('/', createRoutes({
+      config: { projectName: 'full-hook-e2e', projectDir: tmpDir, stateDir, port, authToken: TOKEN, monitoring: { correctionLearning: { enabled: true } }, sessions: {}, scheduler: {} },
+      sessionManager: { listRunningSessions: () => [], memoryPrivacyStatus: () => ({ enabled: true, multiPerson: true }) },
+      state: { getJobState: () => null, getSession: () => null, get: () => null },
+      telegram: { getLearningOwner: () => 42 },
+      startTime: new Date(),
+    } as unknown as RouteContext));
+    try {
+      real = { app, delayMs: 0 };
+      const inTime = await ask('owner');
+      expect(inTime).toContain('Label every bag.');
+      expect(inTime).not.toContain('did not answer in time');
+
+      real.delayMs = 5_000;
+      const [owner, person, elsewhere] = await Promise.all([ask('owner'), ask('person-fern'), ask('owner', '4343')]);
+      expect(owner).toContain('Label every bag.');
+      expect(owner).toMatch(/did not answer in time\. This is the list as it stood on \d{4}-\d\d-\d\d at \d\d:\d\d\./);
+      for (const other of [person, elsewhere]) {
+        expect(other).toContain(missing);
+        expect(other).not.toContain('Label every bag.');
+      }
+
+      // A server that is still starting answers 503 at once. That is no answer about the wishes; "switched off" is one.
+      const working = real.app;
+      const says = (body: object) => { const small = express(); small.use((_req, res) => { res.status(503).json(body); }); return small; };
+      real = { app: says({ status: 'starting' }), delayMs: 0 };
+      expect(await ask('owner')).toContain('Label every bag.');
+      real = { app: says({ error: 'correction-learning disabled' }), delayMs: 0 };
+      const off = await ask('owner');
+      expect(off).not.toContain('Label every bag.');
+      expect(off).not.toContain(missing);
+      real = { app: working, delayMs: 5_000 };
+
+      // Taken back while the server is slow: the kept answer is older than the list.
+      await allAnswered(); // an answer that comes late is still kept, so it must be out before the wish is taken back
+      fs.writeFileSync(prefs, JSON.stringify({ ...JSON.parse(fs.readFileSync(prefs, 'utf8')), preferences: [] }));
+      const after = await ask('owner');
+      expect(after).toContain(missing);
+      expect(after).not.toContain('Label every bag.');
+    } finally {
+      real = null;
+      await allAnswered();
+      SafeFsExecutor.safeRmSync(prefs, { force: true, operation: 'session-hooks-full-run-injections:wishes' });
+    }
   }, 60_000);
 });

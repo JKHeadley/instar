@@ -73,7 +73,6 @@
           "commands/init.ts",
           "commands/setup.ts",
           "server/routes.ts",
-          "core/AgentConnector.ts",
           "core/BlockerLearningLoop.ts",
           "core/PostUpdateMigrator.ts",
           "commands/jobMigrate.ts",

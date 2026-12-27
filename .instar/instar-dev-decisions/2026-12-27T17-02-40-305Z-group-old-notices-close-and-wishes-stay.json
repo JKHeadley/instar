@@ -1,0 +1,136 @@
+{
+  "ts": "2026-12-27T17:02:40.305Z",
+  "slug": "group-old-notices-close-and-wishes-stay",
+  "headCommit": "ae2b3ad434c6ba3d5c66714fc8260a87ae87eb45",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 556,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/lastWishes.ts",
+      "src/data/state-coherence-registry.json",
+      "src/monitoring/StaleSessionBackstop.ts",
+      "src/server/routes.ts",
+      "src/core/AgentConnector.ts"
+    ],
+    "addedLines": 151,
+    "deletedLines": 405
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3b92e015210230562af41c5257425b681f93dddd7cd2c4286151551b5cc71f6e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections, one that lets the watcher of stalled sessions close its own notices and one that keeps the last list of wishes, and the removal of an unused helper; no new route, setting, timer or model call is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T17-02-19-192Z-group-old-notices-close-and-wishes-stay-45c58ec7.json",
+      "hash": "23e4d00db7622fcb2b715c87fc3199f349d2b88d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-old-notices-close-and-wishes-stay.md",
+      "hash": "49cbad747fb852fac48cd6dd031e0f5e607f5b5b",
+      "stagedHash": "49cbad747fb852fac48cd6dd031e0f5e607f5b5b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 142
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "06ee4569cf9317aca5b7ca65947b2caa426c132b",
+        "stagedBlob": "7456c206ab95942d272a66b0bb08832f26e646da"
+      },
+      {
+        "path": "src/core/AgentConnector.ts",
+        "added": 0,
+        "deleted": 390,
+        "baseBlob": "01e2c5002a444c5fa3fc841e0b65feb2da484865",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 47,
+        "deleted": 13,
+        "baseBlob": "203db19c504b0b20fafa041ffed98de2e555c812",
+        "stagedBlob": "ee09f6e15b005a0f81b7a80cedf0c56df5a26c51"
+      },
+      {
+        "path": "src/core/lastWishes.ts",
+        "added": 60,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6c481e7d64eb950bf6f4e8feed944e7e903ebe0d"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "eb79b9345adf4513880b79dc3bbf873a39404ed4",
+        "stagedBlob": "53aa6c4b010eb82e7d89e21b3af4f5403bea83f6"
+      },
+      {
+        "path": "src/monitoring/StaleSessionBackstop.ts",
+        "added": 30,
+        "deleted": 0,
+        "baseBlob": "9352a44bd3342ee148b1ea01f84beba8cafdc323",
+        "stagedBlob": "8d71bdc2c089e35d7e144a50f89dc2ba25941539"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "2ea67950e62bbb962c320b49ec3fe8cfeff099bf",
+        "stagedBlob": "7610aa4bedd1d86107e97d2d1c08771552e9ffd6"
+      }
+    ]
+  }
+}

@@ -14,6 +14,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { StaleSessionBackstop, type Liveness } from '../../src/monitoring/StaleSessionBackstop.js';
+import type { Session } from '../../src/core/types.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -59,6 +61,74 @@ describe('Agent-Health lane (integration with real TelegramAdapter)', () => {
     await adapter.stop();
     vi.restoreAllMocks();
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'agent-health-lane cleanup' });
+  });
+
+  function monitor() {
+    const rec = installApiStub(adapter);
+    const session = { id: 'session-a', name: 'work', tmuxSession: 'pane' } as Session;
+    const state = { running: true, reachable: true, live: 'alive' as Liveness, frame: 'idle', now: 0 };
+    const start = () => new StaleSessionBackstop({
+      attention: adapter,
+      now: () => state.now,
+      listRunningSessions: () => state.running ? [session] : [],
+      probeLiveness: () => ({ reachable: state.reachable, liveness: new Map([['pane', state.live]]) }),
+      snapshot: () => ({
+        transcriptResolved: false, transcriptSize: 0, transcriptTailHash: null, mainProcessActive: false,
+        idleStateToken: state.frame, descendantCpuSeconds: 0, isJobSession: false,
+      }),
+      raiseAttention: async item => {
+        await adapter.createAttentionItem({ ...item, category: 'degradation', priority: 'NORMAL' });
+        return true;
+      },
+    });
+    const backstop = start();
+    const stall = async () => {
+      await backstop.tick();
+      state.now += 181 * 60_000;
+      await backstop.tick();
+      expect(adapter.getAttentionItem('stale-session-a-1')?.status).toBe('OPEN');
+    };
+    return { rec, state, start, backstop, stall };
+  }
+
+  it('keeps a stalled notice open until progress and closes it without sending', async () => {
+    const { rec, state, backstop, stall } = monitor();
+    await stall();
+    await backstop.tick();
+    expect(adapter.getAttentionItem('stale-session-a-1')?.status).toBe('OPEN');
+    state.frame = 'working';
+    await backstop.tick();
+    expect(adapter.getAttentionItem('stale-session-a-1')?.status).toBe('DONE');
+    expect(rec.messagesByThread.size).toBe(0);
+  });
+
+  it('closes an ended session notice silently after a fresh monitor starts', async () => {
+    const { rec, state, start, stall } = monitor();
+    await stall();
+    state.running = false;
+    const restarted = start();
+    state.reachable = false;
+    await restarted.tick();
+    expect(adapter.getAttentionItem('stale-session-a-1')?.status).toBe('OPEN');
+    const beforeClose = [...rec.messagesByThread];
+    state.reachable = true;
+    await restarted.tick();
+    expect(adapter.getAttentionItem('stale-session-a-1')?.status).toBe('DONE');
+    expect(adapter.getAttentionItem('stale-tmux-unreachable-1')?.status).toBe('OPEN');
+    expect([...rec.messagesByThread]).toEqual(beforeClose);
+  });
+
+  it('keeps an indeterminate session open and closes it on confirmed death', async () => {
+    const { state, start, stall } = monitor();
+    await stall();
+    const restarted = start();
+    await restarted.tick();
+    state.live = 'indeterminate';
+    await restarted.tick();
+    expect(adapter.getAttentionItem('stale-session-a-1')?.status).toBe('OPEN');
+    state.live = 'dead';
+    await restarted.tick();
+    expect(adapter.getAttentionItem('stale-session-a-1')?.status).toBe('DONE');
   });
 
   it('records N routine self-health notices without a Telegram topic or message', async () => {

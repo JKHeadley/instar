@@ -135,8 +135,16 @@ describe('GET /preferences/session-context (integration, real createRoutes + aut
       (ctx.sessionManager as unknown as Record<string, unknown>).memoryPrivacyStatus = () => status;
       for (const scope of ['', 'open']) expect((await block(scope)).block.includes(sentence)).toBe(shown);
     }
+    // The last answer is kept for a slow server: for the operator's own session in one conversation, readable for the agent only.
+    const kept = path.join(stateDir, 'state', 'last-wishes');
+    const ask = (scope: string, topic: string) => request(app).get('/preferences/session-context').set({ ...auth(), 'X-Instar-Memory-Scope': scope, 'X-Instar-Topic': topic });
+    for (const [scope, topic] of [['owner', '7'], ['system', '7'], ['person-fern', '7'], ['', '7'], ['owner', 'x']]) await ask(scope, topic);
+    expect(fs.readdirSync(kept)).toEqual(['owner-7.json']);
+    expect(fs.statSync(path.join(kept, 'owner-7.json')).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(fs.readFileSync(path.join(kept, 'owner-7.json'), 'utf8')).block).toContain(sentence);
     owner = 43;
     expect((await block()).block).not.toContain('garden');
+    expect(fs.readdirSync(kept)).toEqual([]);
     owner = 42;
     fs.writeFileSync(rows, '[]');
     expect((await block()).block).not.toContain('operator-own-sentences');
