@@ -20,6 +20,9 @@ import { IntentReview, type CommitmentView, type ProjectView } from './IntentRev
 import { IntentReads } from './IntentReads.js';
 import { IntentCatchUp, fromTelegram, fromSlack, fromApp, appConversationKey } from './IntentCatchUp.js';
 import { SourceKeyExchange } from './SourceKeyExchange.js';
+import { TakeoverQuestions, type PoolMachine } from './takeoverQuestions.js';
+import type { SessionOwnershipRecord } from '../core/SessionOwnership.js';
+import type { ReceiptRecord } from './types.js';
 import type { IdentifyDeps } from './identifySource.js';
 import type { Tier } from './IntentJudges.js';
 import type { IntelligenceProvider } from '../core/types.js';
@@ -62,6 +65,10 @@ export interface IntentServerSeams {
   machines?: () => string[];
   ownPrivateKey?: () => crypto.KeyObject | null;
   publicKeyOf?: (machineId: string) => string | null;
+  /** After a takeover: the pool, who runs a conversation, and who tells the person about a question without an answer. */
+  poolMachines?: () => PoolMachine[];
+  ownerOf?: (conversationKey: string) => SessionOwnershipRecord | null;
+  noteUnanswered?: (conversationKey: string, questions: ReceiptRecord[]) => void;
   emit?: (store: string, recordKey: string, build: (hlc: never, origin: string, observed?: never) => Record<string, unknown> | null) => { outcome: string };
 }
 let serverSeams: IntentServerSeams | null = null;
@@ -334,9 +341,12 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
   /** Apply replicated revokes: every machine destroys a tombstoned source's key. */
   const applyRevokes = () => { for (const sk of store.fold(true).tombstones) if (!keys.isRevoked(sk)) keys.revoke(sk); };
 
+  const takeover = seams?.poolMachines && seams.noteUnanswered
+    ? new TakeoverQuestions({ store, holdsLease: seams.holdsLease, machines: seams.poolMachines, ownerOf: seams.ownerOf ?? (() => null), note: seams.noteUnanswered, now }) : null;
+
   const timers: NodeJS.Timeout[] = [];
   if (d.timers !== false) {
-    timers.push(setInterval(() => { if (!enabled()) return; try { catchUp.step(); applyRevokes(); } catch (e) { console.warn(`[intent] catch-up step failed: ${(e as Error)?.message}`); } void exchange?.flush(); }, 30_000));
+    timers.push(setInterval(() => { if (!enabled()) return; try { catchUp.step(); applyRevokes(); takeover?.step(); } catch (e) { console.warn(`[intent] catch-up step failed: ${(e as Error)?.message}`); } void exchange?.flush(); }, 30_000));
     timers.push(setInterval(() => { if (!enabled()) return; void refresh().then(() => review.tick()).catch((e) => console.warn(`[intent] review tick failed: ${(e as Error)?.message}`)); }, 10 * 60_000));
     for (const t of timers) t.unref?.();
   }
