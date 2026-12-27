@@ -35,6 +35,7 @@ describe('a message starts a conversation that was not closed on purpose', () =>
   let startPath: boolean, comesUp: boolean, held: Promise<void> | undefined, stops: OperatorStopTimes;
   const wakes = () => path.join(dir, 'state', 'wakes.json');
   const stopFile = () => path.join(dir, 'state', 'stops.json');
+  let keys: 'typed' | 'refused' | 'unknown' = 'typed';
   const iso = (ms: number) => new Date(ms).toISOString();
 
   /** A new waker over the same files: what a server restart leaves. */
@@ -60,9 +61,9 @@ describe('a message starts a conversation that was not closed on purpose', () =>
   const running = (topic: number | undefined, tmuxSession: string, startedAt = clock) => sessions.push({
     id: `id-${tmuxSession}`, name: tmuxSession, tmuxSession, telegramTopicId: topic, status: 'running', startedAt: iso(startedAt),
   });
-  const send = (session: string, over: { from?: string; report?: boolean; type?: 'handoff' | 'delivery-notice' } = {}) => router.send(
+  const send = (session: string, over: { from?: string; report?: boolean; type?: 'handoff' | 'delivery-notice' | 'alert' | 'response'; priority?: 'medium' | 'critical'; text?: string } = {}) => router.send(
     { agent: 'demo', session: over.from ?? 'demo-sender', machine: 'here' }, { agent: 'demo', session, machine: 'local' },
-    over.type ?? 'handoff', 'medium', 'A made-up question', `Made-up text for ${session}`, over.report ? { report: true } : undefined);
+    over.type ?? 'handoff', over.priority ?? 'medium', 'A made-up question', over.text ?? `Made-up text for ${session}`, over.report ? { report: true } : undefined);
 
   beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wake-'));
@@ -75,7 +76,8 @@ describe('a message starts a conversation that was not closed on purpose', () =>
     const delivery = new MessageDelivery(new MessageFormatter(), {
       getForegroundProcess: () => 'bash', isSessionAlive: isUp, hasActiveHumanInput: () => false,
       isSessionGeneration: (name, id) => sessions.some((s) => s.tmuxSession === name && s.id === id && s.status === 'running'),
-      sendKeys: (to, text) => { typed.push({ to, text }); return true; },
+      sendKeys: (to, text) => { if (keys !== 'typed') return false; typed.push({ to, text }); return true; },
+      consumeRefusedBeforeTyping: () => keys === 'refused',
     });
     serverStarts();
     router = new MessageRouter(store, delivery, {
@@ -135,6 +137,119 @@ describe('a message starts a conversation that was not closed on purpose', () =>
     expect(sent.notice ?? '').not.toContain('Reports do not request');
     expect(typed.map((t) => t.to)).toEqual(['demo-part-503']);
     expect(starts).toHaveLength(0);
+  });
+
+  describe('a report to a running session waits for its next letter', () => {
+    const TO = 'demo-part-601';
+    const phase = async (id: string) => (await store.get(id))?.delivery.phase;
+    const later = (minutes: number) => { vi.setSystemTime(Date.now() + minutes * MINUTE); clock = Date.now(); };
+    let holdMinutes: number, failed: string[];
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      holdMinutes = 60; failed = [];
+      Object.assign((router as any).config, { reportHoldMinutes: () => holdMinutes, onDeliveryFailure: (e: { message: { id: string } }) => { failed.push(e.message.id); } });
+      running(601, TO, clock - HOUR);
+    });
+    afterEach(() => { vi.useRealTimers(); keys = 'typed'; });
+
+    it('the letter brings all that wait in one text, oldest first, and the next letter comes alone', async () => {
+      const first = await send(TO, { report: true, text: 'Made-up report one.' });
+      expect(typed).toEqual([]);
+      expect(first).toMatchObject({ phase: 'received', heldUntil: new Date(Date.now() + HOUR).toISOString() });
+      expect(first.notice).toMatch(/^This report waits and arrives with the next letter to that session, at the latest at \d\d:\d\d\. Do not send it again\.$/);
+      later(1);
+      const second = await send(TO, { report: true, text: 'Made-up report two.' });
+      running(602, 'demo-part-602', clock - HOUR);
+      const elsewhere = await send('demo-part-602', { report: true, text: 'For somebody else.' });
+      later(1);
+      const letter = await send(TO, { text: 'A made-up task.' });
+      expect(typed.map((t) => t.to)).toEqual([TO]);
+      const places = ['Made-up report one.', 'Made-up report two.', 'A made-up task.', 'Reply: '].map((part) => typed[0].text.indexOf(part));
+      expect(places.every((at, i) => at > (places[i - 1] ?? 0))).toBe(true);
+      expect(typed[0].text.split('Reply: ')).toHaveLength(2);
+      expect(typed[0].text).toContain(first.messageId);
+      expect(typed[0].text).not.toContain('For somebody else.');
+      for (const sent of [first, second, letter]) expect(await phase(sent.messageId)).toBe('delivered');
+      expect(await phase(elsewhere.messageId)).toBe('received');
+      await send(TO, { text: 'One more task.' });
+      expect(typed[1].text).not.toContain('Made-up report');
+    });
+
+    it('without a letter all come once the oldest has waited an hour, also after a server restart', async () => {
+      await send(TO, { report: true, text: 'Made-up report one.' });
+      later(20);
+      await send(TO, { report: true, text: 'Made-up report two.' });
+      await store.destroy();
+      store = new MessageStore(path.join(dir, 'messages')); await store.initialize();
+      router = new MessageRouter(store, (router as any).delivery, (router as any).config);
+      retry = new DeliveryRetryManager(store, (retry as any).delivery, (retry as any).config);
+      later(39);
+      await retry.runRecoveryCycle();
+      expect(typed).toEqual([]);
+      later(2);
+      await retry.runRecoveryCycle();
+      expect(typed).toHaveLength(1);
+      expect(typed[0].text).toMatch(/Made-up report one\.[\s\S]*Made-up report two\./);
+      later(60);
+      await retry.runRecoveryCycle();
+      expect(typed).toHaveLength(1);
+    });
+
+    it('a great many characters arrive as several texts in one go, none left out', async () => {
+      for (const word of ['one', 'two', 'three']) { await send(TO, { report: true, text: `Made-up report ${word}.${'x'.repeat(15_000)}` }); later(1); }
+      await send(TO, { text: 'A made-up task.' });
+      expect(typed.map((t) => t.text.match(/Made-up report \w+|A made-up task/g))).toEqual([['Made-up report one', 'Made-up report two'], ['Made-up report three', 'A made-up task']]);
+    });
+
+    it('a report whose own time is shorter arrives before it ends', async () => {
+      const sent = await send(TO, { report: true, type: 'response' });
+      expect(await phase(sent.messageId)).toBe('received');
+      later(11);
+      await retry.runRecoveryCycle();
+      expect(await phase(sent.messageId)).toBe('delivered');
+      expect(failed).toEqual([]);
+    });
+
+    it('it goes on to the next session of a conversation that restarted meanwhile', async () => {
+      const sent = await send(TO, { report: true, text: 'Made-up report one.' });
+      sessions.find((s) => s.tmuxSession === TO)!.status = 'completed';
+      later(1);
+      running(601, 'demo-part-601-again');
+      later(1);
+      await send(TO, { text: 'A made-up task.' });
+      expect(typed.map((t) => t.to)).toEqual(['demo-part-601-again']);
+      expect(typed[0].text).toContain('Made-up report one.');
+      expect(await phase(sent.messageId)).toBe('delivered');
+    });
+
+    it.each([
+      ['no report', {}, 60], ['critical', { report: true, priority: 'critical' }, 60], ['an alert', { report: true, type: 'alert' }, 60],
+      ['a delivery notice', { report: true, type: 'delivery-notice' }, 60], ['the setting at 0', { report: true }, 0],
+    ] as const)('is typed at once: %s', async (_kind, over, minutes) => {
+      holdMinutes = minutes;
+      expect((await send(TO, over)).phase).toBe('delivered');
+      expect(typed).toHaveLength(1);
+    });
+
+    it('a refused text leaves the report waiting; an uncertain one is told to its sender and never typed again', async () => {
+      const sent = await send(TO, { report: true, text: 'Made-up report one.' });
+      keys = 'refused';
+      expect((await send(TO)).phase).toBe('failed');
+      expect(await phase(sent.messageId)).toBe('received');
+      keys = 'typed';
+      await send(TO);
+      expect(typed[0].text).toContain('Made-up report one.');
+      expect(await phase(sent.messageId)).toBe('delivered');
+      failed = [];
+      const other = await send(TO, { report: true, text: 'Made-up report two.' });
+      keys = 'unknown';
+      const letter = await send(TO);
+      keys = 'typed';
+      await send(TO);
+      expect(typed[1].text).not.toContain('Made-up report two.');
+      expect(await phase(other.messageId)).toBe('failed');
+      expect(failed.sort()).toEqual([other.messageId, letter.messageId].sort());
+    });
   });
 
   it('keeps the too-new-holder refusal alongside the factual report explanation', async () => {

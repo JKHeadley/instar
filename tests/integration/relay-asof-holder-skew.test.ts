@@ -184,6 +184,21 @@ describe('relay-asof-holder-skew: relay → refuse → retry → deliver / notic
   };
 
 
+  it('a report from another machine waits here, where its receiver runs, and comes with the next letter from there', async () => {
+    (routerB as any).config.reportHoldMinutes = () => 60;
+    sessionsB = [{ id: 'chosen', name: 'topic-144319', tmuxSession: 'echo-topic-144319', status: 'running', startedAt: iso(-60_000), telegramTopicId: 144319 }];
+    const report = await routerA.send({ agent: 'echo', session: 'echo-lead', machine: A }, { agent: 'echo', session: 'echo-topic-144319', machine: B },
+      'handoff', 'medium', 'Made-up report', 'Nothing is asked.', { report: true });
+    expect(report.delivered).toBe(true);
+    await until(async () => !!(await storeB.get(report.messageId))?.delivery.holderRetryState || typedB.length > 0);
+    expect(typedB).toEqual([]);
+    const letter = await send();
+    await until(async () => (await storeB.get(letter.messageId))?.delivery.phase === 'delivered');
+    expect(typedB).toHaveLength(1);
+    expect(typedB[0].t).toMatch(/Nothing is asked\.[\s\S]*Body/);
+    await until(async () => (await storeB.get(report.messageId))?.delivery.phase === 'delivered');
+  });
+
   it('the generation endpoint requires machine authentication and rejects request replay', async () => {
     sessionsB = [{ id: 'chosen', name: 'topic-144319', tmuxSession: 'echo-topic-144319', status: 'running', startedAt: iso(-60_000), telegramTopicId: 144319 }];
     const body = { target: 'echo-topic-144319' };
