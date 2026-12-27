@@ -281,7 +281,10 @@ describe('console routing lifecycle (jsdom)', () => {
   const storeCalls: string[] = [];
   const fakeStore = () => {
     storeCalls.length = 0;
-    vi.doMock('../../dashboard/console/chat-outbox.js', () => ({ getChatOutbox: () => ({
+    vi.doMock('../../dashboard/console/chat-outbox.js', () => ({
+      HISTORY_FENCE: 'instar_chat_history_fence',
+      retireHistory: async () => {}, recoverHistory: async () => {},
+      getChatOutbox: () => ({
       bindSession: async () => ({ epoch: 1 }), clearAll: async () => { storeCalls.push('clearAll'); }, clearScope: async () => { storeCalls.push('clearScope'); },
     }) }));
   };

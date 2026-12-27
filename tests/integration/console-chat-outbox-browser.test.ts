@@ -25,7 +25,7 @@ describe.skipIf(!HAS_CHROME)('browser pending-send IndexedDB — real isolated C
     server = http.createServer((req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       if (req.url === '/chat-outbox.js') { res.setHeader('Content-Type', 'text/javascript'); res.end(moduleSource); }
-      else { res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><title>Isolated pending-send fixture</title>'); }
+      else { res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><title>Isolated pending-send fixture</title><script type="module">import * as sibling from "/chat-outbox.js"; window.sibling=sibling;</script>'); }
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     origin = `http://localhost:${(server.address() as AddressInfo).port}`;
@@ -35,7 +35,7 @@ describe.skipIf(!HAS_CHROME)('browser pending-send IndexedDB — real isolated C
     for (const browser of browsers.splice(0)) await browser.close().catch(() => {});
     for (const dir of dirs.splice(0)) await SafeFsExecutor.safeRm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100, operation: 'console-chat-outbox-browser fixture cleanup' });
   });
-  async function open(profile?: string) {
+  async function open(profile?: string, prepare = setup) {
     const dir = profile || fs.mkdtempSync(path.join(os.tmpdir(), 'instar-chat-outbox-'));
     if (!profile) dirs.push(dir);
     // Chrome started right after a close of the same profile has once not answered its first question.
@@ -44,9 +44,141 @@ describe.skipIf(!HAS_CHROME)('browser pending-send IndexedDB — real isolated C
       browsers.push(made);
       return made;
     }, (failed) => failed.close(), (ms) => console.info('[chat-outbox] Chrome started a second time after ms', ms));
-    const browser = await start(origin); await browser.runInPage(`(async()=>{${setup};return true})()`);
+    const browser = await start(origin); await browser.runInPage(`(async()=>{${prepare};return true})()`);
     return { browser, dir };
   }
+
+  it('allows an older version-one writer to send after a history save and retains its encrypted pending message', async () => {
+    const { browser } = await open(undefined, setup.split('window.session =')[0]);
+    const result = await browser.runInPage<any>(`(async()=>{
+      const db=await new Promise((resolve,reject)=>{
+        const r=indexedDB.open(mod.CHAT_OUTBOX_DB,1);
+        r.onupgradeneeded=()=>{
+          const d=r.result;
+          d.createObjectStore('epochs',{keyPath:'id'});
+          d.createObjectStore('keys',{keyPath:'scope'});
+          const entries=d.createObjectStore('entries',{keyPath:['scope','requestId']});
+          entries.createIndex('scope','scope');
+          entries.createIndex('order',['scope','conversation','sequence']);
+          const parts=d.createObjectStore('parts',{keyPath:['scope','requestId','admissionId','file','part']});
+          parts.createIndex('scope','scope');parts.createIndex('entry',['scope','requestId']);
+        };
+        r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);
+      });
+      const scope=await o.identityScope(actor);
+      const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+      const indexKey=await crypto.subtle.generateKey({name:'HMAC',hash:'SHA-256'},false,['sign']);
+      const requestId='previous',admissionId='first';
+      const bytes=s=>new TextEncoder().encode(JSON.stringify(s));
+      const sealed=await mod.sealOutboxBytes(crypto,key,bytes([1,scope,requestId,admissionId,'entry',null,null]),bytes({text:'Before upgrade',requestId,sequence:1}));
+      await new Promise((resolve,reject)=>{
+        const t=db.transaction(['epochs','keys','entries'],'readwrite');
+        t.objectStore('epochs').put({id:'global',epoch:7});
+        t.objectStore('keys').put({scope,key,indexKey});
+        t.objectStore('entries').put({scope,requestId,admissionId,epoch:7,scopeEpoch:1,sealed});
+        t.oncomplete=resolve;t.onabort=()=>reject(t.error);
+      });
+      let closed=false;
+      db.onversionchange=()=>{db.close();closed=true};
+      const session=await o.bindSession();
+      const entries=await o.list(session,actor);
+      const history=await o.history(session,actor,['test'],()=>true);
+      const ref='telegram:41';
+      await history.commit(await history.begin(ref),{ref,title:'Garden',rows:[{text:'Received'}],at:new Date().toISOString()});
+      // The old open path is pinned, including across an agent downgrade.
+      const legacy=mod.createChatOutbox({indexedDB:{open:name=>indexedDB.open(name,1)}});
+      const oldSession=await legacy.bindSession();
+      const sent=await legacy.admit(oldSession,actor,{requestId:Date.now()+'-'+crypto.randomUUID(),ref,text:'Still sending'});
+      const readable=(await o.list(session,actor)).find(r=>r.requestId===sent.requestId);
+      db.close();
+      return {closed,epoch:session.epoch,text:entries[0].text,sent:readable.text};
+    })()`);
+    expect(result).toEqual({ closed: false, epoch: 7, text: 'Before upgrade', sent: 'Still sending' });
+  }, 60_000);
+
+  // Sign-out erases the saved history and its index even when the queue and its key survive. Persist the history invalidation first and retry interrupted erasure on next open. Test this with an old tab, a late write and the same identity signing back in. Known expiry also hides an already visible offline chat. Remote Forget takes effect when learned.
+  it('separates encrypted history and its index from the surviving queue across logout and interrupted erasure', async () => {
+    const { browser } = await open();
+    const result = await browser.runInPage<any>(`(async()=>{
+      const ref='telegram:7192', login=['test-sign-in'];
+      const copy={ref,title:'Secret label',at:new Date().toISOString(),rows:[{text:'Private history'}]};
+      await o.admit(session,actor,{requestId:Date.now()+'-'+crypto.randomUUID(),ref,text:'Unsent'});
+      const openHistory=(record=actor,identity=login)=>o.history(session,record,identity,()=>true);
+      const old=await openHistory();
+      const inspect=async()=> {
+        const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(mod.CHAT_OUTBOX_DB,1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+        try {
+          return await new Promise((resolve,reject)=>{
+            const t=db.transaction(['epochs','keys']);
+            const rows=t.objectStore('epochs').getAll(),keys=t.objectStore('keys').count();
+            t.oncomplete=()=>resolve({rows:rows.result.filter(r=>r.id.startsWith('history:')),keys:keys.result,
+              global:rows.result.some(r=>r.id==='global'),scope:rows.result.some(r=>r.id.startsWith('scope:'))});
+            t.onabort=()=>reject(t.error);
+          });
+        } finally {db.close()}
+      };
+      const slow=await old.begin(ref);
+      await old.commit(await old.begin(ref),copy);
+      const raw=JSON.stringify(await inspect());
+      const roundTrip=(await old.read(ref)).rows[0].text;
+      const title=(await old.list())[0].title;
+      const other=await openHistory({...actor,deviceId:'browser-2'});
+      const next=await openHistory(actor,['different-login']);
+      const isolated=!(await other.read(ref)) && !(await next.read(ref)) && !(await next.list()).length;
+      await old.commit(await old.begin(ref),null);
+      const empty=!(await old.commit(slow,copy)) && !(await old.read(ref)) && !(await old.list()).length;
+      await old.commit(await old.begin(ref),copy);
+      const late=await old.begin(ref);
+      // A sibling browsing context has its own module instance and shares this origin's IDB.
+      const sibling=document.createElement('iframe');
+      const ready=new Promise(resolve=>{sibling.onload=resolve});
+      sibling.src='/';document.body.append(sibling);await ready;
+      const siblingMod=sibling.contentWindow.sibling;
+      await siblingMod.retireHistory();sibling.remove();
+      const blocked=await old.commit(late,copy).then(()=>false,()=>true);
+      const fresh=await openHistory();
+      const clean=!(await fresh.read(ref)) && !(await fresh.list()).length && !(await inspect()).rows.length;
+      await fresh.commit(await fresh.begin(ref),copy);
+      localStorage.setItem(mod.HISTORY_FENCE,'erase:interrupted');
+      await mod.recoverHistory();
+      const after=await inspect(),queue=(await o.list(session,actor))[0].text;
+      const recovered=await openHistory();
+      await recovered.commit(await recovered.begin(ref),copy);
+      localStorage.setItem('instar_console_logout_fence',crypto.randomUUID());
+      const oldLogout=await recovered.read(ref).then(()=>false,()=>true);
+      await mod.recoverHistory();
+      const scrubbed=!(await inspect()).rows.length;
+      const again=await openHistory();
+      await again.commit(await again.begin(ref),copy);
+      const originalDelete=IDBObjectStore.prototype.delete;
+      let queueBound=false,blockedHistory=false;
+      try{
+        IDBObjectStore.prototype.delete=function(key){
+          if(this.name==='epochs' && key instanceof IDBKeyRange)throw new Error('interrupted erase');
+          return originalDelete.call(this,key);
+        };
+        await mod.retireHistory().catch(()=>{});
+        queueBound=(await o.list(await o.bindSession(),actor))[0]?.text==='Unsent';
+        blockedHistory=await openHistory().then(()=>false,()=>true);
+      }finally{IDBObjectStore.prototype.delete=originalDelete}
+      await mod.recoverHistory();
+      const retry=await inspect();
+      const kept=retry.global && retry.scope && !retry.rows.length;
+      const beforeRemoval=await openHistory();
+      await beforeRemoval.commit(await beforeRemoval.begin(ref),copy);
+      await o.clearScope(actor);
+      const retired=(await inspect()).rows.length===0 && await beforeRemoval.read(ref).then(()=>false,()=>true);
+      const otherStore=await openHistory({...actor,deviceId:'browser-2'});
+      await otherStore.commit(await otherStore.begin(ref),copy);
+      await o.clearAll();
+      const wiped=!(await inspect()).rows.length;
+      return {roundTrip,title,isolated,empty,blocked,clean,opaque:![ref,login[0],copy.title,roundTrip].some(t=>raw.includes(t)),
+        oldLogout,scrubbed,queueBound,blockedHistory,kept,retired,wiped,queue,keys:after.keys,remaining:after.rows.length};
+    })()`);
+    expect(result).toEqual({ roundTrip: 'Private history', title: 'Secret label', isolated: true, empty: true,
+      blocked: true, clean: true, opaque: true, oldLogout: true, scrubbed: true, queueBound: true, blockedHistory: true, kept: true,
+      retired: true, wiped: true, queue: 'Unsent', keys: 2, remaining: 0 });
+  }, 60_000);
 
   it('retains encrypted text and file parts plus a nonextractable key across closing and relaunching the same profile', async () => {
     const { browser, dir } = await open();

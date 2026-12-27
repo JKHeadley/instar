@@ -115,7 +115,10 @@ describe('browser durable outbox support and upgrade defaults', () => {
     for (const content of [fresh, migrated, migrator.buildCanonicalClaudeMd()]) {
       expect(content).toContain('Pending web chat sends survive closing the tab');
       expect(content).toContain('Queued means saved locally, not delivered.');
-      expect(content).toContain('does not cache received conversation history');
+      expect(content).toContain('already loaded dashboard');
+      expect(content).toContain('50 confirmed text messages per opened chat');
+      expect(content).toContain('Signing out erases saved history even if pending sends remain.');
+      expect(content).not.toContain('does not cache received conversation history');
       expect(content.split('Pending web chat sends survive closing the tab')).toHaveLength(2);
     }
     expect((migrator as any).patchClaudeMdContent(migrated, result).content).toBe(migrated);

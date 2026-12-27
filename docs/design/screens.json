@@ -473,6 +473,7 @@
         "dashboard/console/chat-message-actions.js",
         "dashboard/console/chats-model.js",
         "dashboard/console/chats.js",
+        "dashboard/console/saved-chats.js",
         "dashboard/console/owner-send.js",
         "dashboard/console/context-model.js",
         "dashboard/console/conversations-model.js",

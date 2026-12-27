@@ -1,3 +1,4 @@
+import { retireHistory } from '../console/chat-outbox.js';
 // Standalone maturation board (docs/specs/maturation-board.md §7). Shares the
 // console's token (one PIN unlock covers both) and renders the same module.
 import { el, signInRefused } from '../console/ui.js';
@@ -56,6 +57,7 @@ function signOut() {
     // Another tab may have unlocked again already, even with the same key: then only this page locks.
     if (stored(TOKEN_KEY) === token && stored(LOGOUT_FENCE_KEY) === fence) {
       localStorage.setItem(LOGOUT_FENCE_KEY, globalThis.crypto?.randomUUID?.() || `${Date.now()}:${Math.random()}`);
+      void retireHistory().catch(() => { /* Retry on next open. */ });
       localStorage.removeItem(TOKEN_KEY);
     }
   } catch { /* storage blocked */ }
@@ -79,14 +81,14 @@ function renderUnlock(message) {
       const r = await fetch('/dashboard/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: input.value }) });
       const data = await r.json().catch(() => ({}));
       if ((r.status === 404 || r.status === 503) && await validToken(input.value)) {
-        try { localStorage.setItem(TOKEN_KEY, input.value); } catch { /* storage blocked */ }
+        try { localStorage.removeItem('instar_chat_session_end'); localStorage.setItem(TOKEN_KEY, input.value); } catch { /* storage blocked */ }
         token = input.value; start(); return;
       }
       if (!r.ok || typeof data.token !== 'string') {
         err.textContent = data.error ? `${data.error}${typeof data.attemptsRemaining === 'number' ? ` · ${data.attemptsRemaining} tries left` : ''}` : 'That did not work. Try again.';
         btn.disabled = false; input.select(); return;
       }
-      try { localStorage.setItem(TOKEN_KEY, data.token); } catch { /* storage blocked */ }
+      try { localStorage.setItem('instar_chat_session_end', data.sessionExpiresAt || ''); localStorage.setItem(TOKEN_KEY, data.token); } catch { /* storage blocked */ }
       token = data.token;
       start();
     } catch { err.textContent = 'The server could not be reached.'; btn.disabled = false; }

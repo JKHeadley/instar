@@ -4537,7 +4537,7 @@
         const d = await r.json();
         if (!d.token) { handleSessionLost(); return; }
         token = d.token; sessionExpiresAt = d.sessionExpiresAt || '';
-        try { localStorage.setItem('instar_token', token); } catch (_) {}
+        try { localStorage.setItem('instar_chat_session_end', sessionExpiresAt || ''); localStorage.setItem('instar_token', token); } catch (_) {}
         scheduleSessionRefresh();
       } catch (_) { scheduleSessionRefresh(); } // transient network error: retry on schedule
     }
@@ -4567,7 +4567,11 @@
     // clear it and show the PIN screen. The master-token path never calls this.
     function handleSessionLost() {
       if (sessionRefreshTimer) { clearTimeout(sessionRefreshTimer); sessionRefreshTimer = null; }
+      try {
+        localStorage.setItem('instar_chat_history_fence', 'erase:' + (globalThis.crypto?.randomUUID?.() || Date.now()));
+      } catch (_) { /* The dashboard still locks. */ }
       try { localStorage.removeItem('instar_token'); } catch (_) {}
+      void import('/dashboard/console/chat-outbox.js').then(m => m.recoverHistory()).catch(() => { /* Retry on next open. */ });
       token = ''; sessionExpiresAt = '';
       const overlay = document.getElementById('authOverlay');
       if (overlay) overlay.style.display = 'flex';
@@ -4645,6 +4649,7 @@
         })
         .then(r => {
           if (r.ok) {
+            localStorage.setItem('instar_chat_session_end', sessionExpiresAt || '');
             localStorage.setItem('instar_token', token);
             scheduleSessionRefresh(); // SEC-002b: keep a scoped session alive; no-op for the master token
             openDashboard();

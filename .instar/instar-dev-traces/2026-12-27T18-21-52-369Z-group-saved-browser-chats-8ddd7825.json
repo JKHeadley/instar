@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-saved-browser-chats",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T18:21:52.369Z",
+  "artifactPath": "upgrades/side-effects/group-saved-browser-chats.md",
+  "artifactSha256": "37d2396642c0e2bb527fd6240da15b0ecad0c27b06c9997db192003a9dc8763e",
+  "coveredFiles": [
+    "dashboard/console/chat-outbox.js",
+    "dashboard/console/chats.js",
+    "dashboard/console/console.css",
+    "dashboard/console/console.js",
+    "dashboard/console/files.js",
+    "dashboard/console/outbox-runner.js",
+    "dashboard/console/saved-chats.js",
+    "dashboard/docs/doc-page.js",
+    "dashboard/index.html",
+    "dashboard/maturation/app.js",
+    "docs/design/screens.json",
+    "src/data/awareness/web-chat-durable-outbox.md",
+    "tests/e2e/web-chat-durable-outbox-alive.test.ts",
+    "tests/integration/console-chat-outbox-browser.test.ts",
+    "tests/unit/console-chats-page.test.ts",
+    "tests/unit/console-lifecycle.test.ts",
+    "tests/unit/web-chat-outbox-server.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Messages are private. A reader checked identity isolation and the order of invalidation and erasure, and another reader checked compatibility with older tabs.",
+  "eli16Path": "upgrades/side-effects/saved-browser-chats.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-saved-browser-chats.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "adb8fb7fb8d76793b132554984d880a9cec92606a43786897bc199bf76ce7ea5",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-27T18:21:53.616Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

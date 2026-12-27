@@ -1,3 +1,4 @@
+import { retireHistory } from './chat-outbox.js';
 // Files (docs/specs/console-features/people-settings.md, "Files", legacy tab id `files`).
 // Find a file by name, Recent and Pinned, then Browse folders; a full-screen viewer with
 // rendered markdown (Rendered / Source), code with line numbers and a wrap toggle, and a
@@ -366,7 +367,7 @@ function imagePreview(f) {
   return box;
 }
 
-function signInAgain() { try { localStorage.removeItem('instar_token'); } catch { /* storage blocked */ } location.reload(); }
+function signInAgain() { try { void retireHistory().catch(() => { /* Retry on next open. */ }); localStorage.removeItem('instar_token'); } catch { /* storage blocked */ } location.reload(); }
 
 function markdownView(f) {
   const wrap = el('div', { class: 'files-content' });
