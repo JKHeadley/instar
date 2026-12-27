@@ -13,6 +13,7 @@
  *     POST /work-board/cards                create (person-written)
  *     POST /work-board/cards/:id/records    edited (person-written)
  *     POST /work-board/cards/:id/tap        every tap
+ *     POST /work-board/cards/:id/ask-phone  bring the card to the owner's phone (a notice; decides nothing)
  *     POST /work-board/settings             limits and the `policy` record
  *   Phone (device principal; tap = active owner phone + presence signature):
  *     GET  /mobile/work-board
@@ -33,7 +34,8 @@ import { sourceCardQuery, sourceCardsJson } from '../core/workSourceCards.js';
 import type { WorkBoardPickupController } from '../core/WorkBoardPickupController.js';
 import { isAgentInternalCard, isCardId, isRestrictingTap, type WorkRecordType } from '../core/WorkCardStore.js';
 import { boardPolicyRaises, raiseRefusal } from '../core/TrustRaiseGuard.js';
-import { createPinReason, editPinReason, tapPinReason, type PageProof, type PinReason } from './everydayCards.js';
+import type { CardAskResult } from '../core/MobilePush.js';
+import { createPinReason, editPinReason, missingForPhone, MISSING_FOR_PHONE_WORDS, tapPinReason, type PageProof, type PinReason } from './everydayCards.js';
 // agent-work-cards-default: POST /work-board/cards/:id/notes (agent / scoped session bound to the card or its source);
 // POST /work-board/not-started/approve and /approve-and-widen (the team owner's aggregated-row controls, PIN).
 
@@ -71,6 +73,8 @@ export interface WorkBoardRouteDeps {
   requirePin: (req: Request, res: Response, message: string) => boolean;
   /** The sign-in the dashboard page holds, sent along as a header (everydayCards.ts). Absent: only the PIN counts. */
   pageProof?: (req: Request) => PageProof;
+  /** Brings one card to the owner's phone. `ready`: a phone here can decide. Absent: only the PIN is offered. */
+  phoneAsk?: { ready: () => boolean; send: (cardId: string) => Promise<CardAskResult> };
   displayName: (personKey: string) => string;
   /** Append one server-written `Work board:` line (role agent + systemSource) to the card's conversation. */
   appendLine: (conversationKey: string, lineId: string, text: string) => Promise<void>;
@@ -150,6 +154,9 @@ export function cardTextForSpecJudge(fields: Record<string, unknown>): string {
   }
   return parts.join('\n');
 }
+
+/** The taps the owner's phone offers, by the state of the card (the app's own list of taps). */
+const PHONE_TAPS: Record<string, string> = { 'needs-approval': 'approve', 'waiting-on-person': 'answer', 'claims-done': 'confirm-done' };
 
 function disabled(res: Response): void { res.status(503).json({ error: 'work-board-disabled' }); }
 
@@ -309,10 +316,10 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
   // ── writes ─────────────────────────────────────────────────────────────────
 
   /** What an act without a PIN rests on: the page's sign-in, when the act is an everyday one. Writes the refusal otherwise. */
-  const proofFromPage = (req: Request, res: Response, why: PinReason | null): 'pin' | 'presence' | null => {
+  const proofFromPage = (req: Request, res: Response, why: PinReason | null, phone = false): 'pin' | 'presence' | null => {
     const proof = why ? null : deps.pageProof?.(req) ?? null;
-    if (proof === 'expired') { res.status(401).json({ error: 'operator-session-expired', message: 'The sign-in of this page ran out. Enter your PIN once more.' }); return null; }
-    if (!proof) res.status(403).json({ error: 'person-required', message: 'A tap is a person\'s: it needs the dashboard PIN (console) or Face ID (phone). The agent cannot tap.', proof: why ? 'pin' : 'sign-in', ...(why ? { why } : {}) });
+    if (proof === 'expired') { res.status(401).json({ error: 'operator-session-expired', message: 'The sign-in of this page ran out. Enter your PIN once more.', ...(phone ? { phone } : {}) }); return null; }
+    if (!proof) res.status(403).json({ error: 'person-required', message: 'A tap is a person\'s: it needs the dashboard PIN (console) or Face ID (phone). The agent cannot tap.', proof: why ? 'pin' : 'sign-in', ...(why ? { why } : {}), ...(phone ? { phone } : {}) });
     return proof;
   };
 
@@ -355,7 +362,7 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
     const v = svc.view(r.cardId)!;
     // The agent sees the owner's recent "Not important" reasons at the moment it raises a card (work-front-doors §6).
     const lessons = p.kind === 'agent' ? { lessons: lessonsJson(svc, deps.displayName, 10), stopAsking: stopAskingJson(svc, deps.displayName, 10) } : {};
-    res.status(201).json({ cardId: r.cardId, conversationKey: r.conversationKey, card: cardJson(svc, v, viewerFor(deps.caller(req))!, deps.displayName), ...(r.overSoftBudget ? { overSoftBudget: r.overSoftBudget } : {}), ...lessons });
+    res.status(201).json({ cardId: r.cardId, conversationKey: r.conversationKey, card: cardJson(svc, v, viewerFor(deps.caller(req))!, deps.displayName), ...(p.kind === 'agent' && missingForPhone(v.card) ? { missingForPhone: MISSING_FOR_PHONE_WORDS } : {}), ...(r.overSoftBudget ? { overSoftBudget: r.overSoftBudget } : {}), ...lessons });
   });
 
   router.post('/work-board/cards/:id/records', async (req, res) => {
@@ -523,6 +530,38 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
     res.status(r.status).json(r.body);
   };
 
+  // "Approve on your phone": one notice that opens this card in the app, where the owner decides it with Face ID.
+  // It gives no right and decides nothing, so it needs no proof; the limits (MobilePush.askCard) hold for every caller
+  // together, because every session of the agent could ask too.
+  router.post('/work-board/cards/:id/ask-phone', async (req, res) => {
+    const svc = gate(res); if (!svc) return;
+    if (deps.caller(req).kind !== 'bearer') { res.status(403).json({ error: 'person-required' }); return; }
+    const id = String(req.params.id);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const v = isCardId(id) ? svc.view(id) : null;
+    if (!v || !v.card.created) { res.status(404).json({ error: 'not-found' }); return; }
+    if (!phoneTakes(svc, id, body)) { res.status(409).json({ error: 'phone-cannot-take-it' }); return; }
+    // The page asks for the card it shows; a card that changed meanwhile is read again first.
+    const c = v.card;
+    if (body.action === 'answer' ? body.questionId !== c.openQuestion?.id : body.materialHash !== c.materialHash || (body.action === 'confirm-done' && body.claimId !== c.currentClaim?.id)) {
+      res.status(409).json({ error: 'stale-card' }); return;
+    }
+    const r = await deps.phoneAsk!.send(id);
+    if (r === 'sent' || r === 'already') { res.json({ asked: r }); return; }
+    if (r === 'too-often') { res.status(429).json({ error: 'phone-asked-too-often' }); return; }
+    res.status(503).json({ error: r === 'no-phone' ? 'no-phone' : 'phone-not-reached' });
+  });
+
+  /** May the owner decide this on the phone instead? Only a card that waits on the owner, with the one tap the phone offers for it. */
+  const phoneTakes = (svc: WorkBoardService, id: string, body: Record<string, unknown>): boolean => {
+    const v = isCardId(id) ? svc.view(id) : null;
+    if (!v || !deps.phoneAsk || body.stopAskingAbout !== undefined || body.askKindShown !== undefined) return false;
+    // A sign-off allows nothing new. A card only the phone may decide has no other way, so there only spending needs its details.
+    const missing = body.action === 'confirm-done' ? null : missingForPhone(v.card);
+    if (missing === 'spending' || (missing && !(deps.phoneOnlyCard?.(id) || hasOpenDecision(svc, id)))) return false;
+    return PHONE_TAPS[v.status] === body.action && svc.lane(v, { isOwner: true, personKey: deps.ownerPersonKey() }) === 'waiting-on-you' && deps.phoneAsk.ready();
+  };
+
   router.post('/work-board/cards/:id/tap', async (req, res) => {
     const svc = gate(res); if (!svc) return;
     const c = deps.caller(req);
@@ -533,7 +572,7 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
     // A decision card (its open question carries a bound act) is refused the same way (shared card contract §2).
     if ((deps.phoneOnlyCard?.(String(req.params.id)) || hasOpenDecision(svc, String(req.params.id))) && (req.body as { action?: unknown } | undefined)?.action !== 'withdraw-approval') {
       // E2E-PAIRING: EXEMPT — refusal copy only; the HTTP integration file checks this response.
-      res.status(403).json({ error: 'phone-only-card', message: 'In the Instar iPhone app, go to Work, then Waiting on you. Open this card, tap Approve, and confirm with Face ID or passcode' });
+      res.status(403).json({ error: 'phone-only-card', message: 'In the Instar iPhone app, go to Work, then Waiting on you. Open this card, tap Approve, and confirm with Face ID or passcode', ...(phoneTakes(svc, String(req.params.id), (req.body ?? {}) as Record<string, unknown>) ? { phone: true } : {}) });
       return;
     }
     // Without a PIN only an everyday tap goes through, on the sign-in the page holds; the stored card decides, not the page.
@@ -541,7 +580,7 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
     let proof: 'pin' | 'presence' = 'pin';
     if (body.pin === undefined) {
       const card = isCardId(id) ? svc.view(id)?.card : undefined;
-      const given = proofFromPage(req, res, card ? tapPinReason(card, deps.phoneOnlyCard?.(id) === true || hasOpenDecision(svc, id), body) : null); if (!given) return;
+      const given = proofFromPage(req, res, card ? tapPinReason(card, deps.phoneOnlyCard?.(id) === true || hasOpenDecision(svc, id), body) : null, phoneTakes(svc, id, body)); if (!given) return;
       proof = given;
     } else if (!deps.requirePin(req, res, 'Enter your dashboard PIN to confirm')) return;
     const owner = deps.ownerPersonKey();
@@ -663,6 +702,11 @@ export async function performOwnerTap(deps: Pick<WorkBoardRouteDeps, 'displayNam
   // (stage 2, CMT-1882). The phone and the console both arrive here.
   if (body.action === 'approve' && deps.phoneOnlyCard?.(cardId) && svc.isStoppedAppCard(cardId)) {
     return { status: 409, body: { error: 'app-stopped', message: 'You stopped this app. Approving this card does not turn it back on; turning it back on comes in a later update.' } };
+  }
+  // Also for a sheet that was open before: no phone approves spending that does not name its sum and its recipient.
+  const spends = (body.action === 'approve' || body.action === 'answer') && p.kind === 'person' && p.proof !== 'pin' ? svc.view(cardId)?.card : null;
+  if (spends && missingForPhone(spends) === 'spending') {
+    return { status: 409, body: { error: 'details-missing', message: 'This card spends money but does not name the action, the amount and the recipient. The agent has to add them before you can approve it here.' } };
   }
   const r = svc.tap(p, cardId, body);
   if (!r.ok) return { status: r.status, body: { error: r.error, ...(r.detail ?? {}) } };

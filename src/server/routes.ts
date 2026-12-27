@@ -3659,6 +3659,13 @@ export function createRoutes(ctx: RouteContext): Router {
       unlock: (token) => ctx.verifyDashboardOperatorSession?.(token) === true,
       phone: (token, bearer) => ctx.verifyEverydayCardProof?.(token, bearer) === true,
     }),
+    phoneAsk: {
+      ready: () => {
+        const mp = ctx.mobilePairingService;
+        return mp?.push?.reachesDecider() === true;
+      },
+      send: async (cardId) => ctx.mobilePairingService?.push?.askCard(cardId) ?? 'failed',
+    },
     displayName: workBoardName,
     appendLine: async (conversationKey, lineId, text) => { ctx.workBoard?.()?.appendLine(conversationKey, lineId, text); },
     ensureConversation: async (cardId) => { ctx.workBoard?.()?.ensureConversation(cardId); },

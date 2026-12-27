@@ -226,3 +226,122 @@ describe('the page', () => {
     expect(posts[0].body).toEqual({ action: 'ask-again', titleHash: H('a'), names: 'rt_kind1', pin: '123456' });
   });
 });
+
+describe('a card that needs more than this page has, with a phone that can decide it', () => {
+  const COSTS = { outward: true, outwardWords: 'This sends something outside your team or spends money', need: 'Action: Pay the deposit\nAmount: USD 10.00\nTo: The example venue' };
+  let onServer; let asks; let get;
+  beforeEach(() => {
+    // The page reads itself again a moment after every decision. A read left over from the case before belongs to that
+    // case's own page, so this one gets the page's modules anew.
+    vi.resetModules();
+    installDom(); posts = []; asks = [];
+    (globalThis as any).fetch = vi.fn(async (url: string, opts: any = {}) => {
+      const u = String(url).replace('http://localhost', ''); const body = opts.body ? JSON.parse(opts.body) : {};
+      const say = (status, data) => ({ ok: status === 200, status, json: async () => data });
+      if (u.endsWith('/ask-phone')) { asks.push(body); return say(200, { asked: 'sent' }); }
+      if (u.endsWith('/tap') && !body.pin) return say(403, { error: 'person-required', proof: 'pin', why: 'outward', phone: true });
+      if (u.endsWith('/tap')) { posts.push(body); return say(200, { recordId: 'rt1', card: onServer }); }
+      return say(404, {});
+    });
+  });
+  /** Waits for what is expected to be on the page, not for a number of turns. */
+  const shows = async (seen: () => unknown) => { for (const end = Date.now() + 5000; !seen() && Date.now() < end;) await tick(); };
+  /** Opens the card, presses Approve and Continue, and leaves the sheet that offers the phone. */
+  async function toPhoneSheet(over = {}, act = async (sheet) => { button(sheet, 'Approve').click(); }, way = 'Approve on your phone') {
+    onServer = waitingCard({ ...COSTS, askKind: null, ...over });
+    const main = mainNode();
+    const { renderWork } = await import(path.join(CONSOLE, 'work.js'));
+    const b = boardOf({ waiting: [onServer] });
+    get = vi.fn(async (p: string) => (p === '/work-board' ? ok(b) : p === '/work/projects' ? ok({ projects: [] }) : p === `/work-board/cards/${onServer.id}` ? ok({ card: onServer }) : { ok: false, reason: 'no' }));
+    await renderWork(main, { get });
+    button(main, 'Pick a venue').click();
+    await act(document.querySelector('.sheet'));
+    button(document.querySelector('.sheet'), 'Continue').click();
+    await shows(() => { const sheet = document.querySelector('.sheet'); return sheet && button(sheet, way); });
+    expect(button(document.querySelector('.sheet'), way)).toBeTruthy();
+    return document.querySelector('.sheet');
+  }
+  const later = async (ms) => { await vi.advanceTimersByTimeAsync(ms); };
+  /** The same with the page's clock: a tenth of a second at a time until it is there, eight seconds at most. */
+  const comes = async (seen: () => unknown) => { for (let i = 0; i < 80 && !seen(); i++) await later(100); };
+
+  it('offers the phone first, asks for exactly this card, sends no decision itself and says what the phone decided', async () => {
+    const s = await toPhoneSheet();
+    expect(s.querySelector('.story').textContent).toContain('Amount: USD 10.00\nTo: The example venue');
+    expect(s.querySelector('.story').textContent).toContain('spends money');
+    expect(button(s, 'Use your PIN instead')).toBeTruthy();
+    vi.useFakeTimers();
+    try {
+      button(s, 'Approve on your phone').click();
+      await comes(() => asks.length && document.querySelector('.sheet')?.textContent.includes('Waiting for your phone'));
+      expect(asks).toEqual([{ action: 'approve', materialHash: H('b') }]);
+      expect(document.querySelector('.sheet').textContent).toContain('Waiting for your phone. Tap the notice, check the card and confirm there.');
+      onServer = { ...onServer, status: 'with-agent', approved: true, taps: [{ id: 'rt_new', action: 'approve', materialHash: H('b') }] };
+      await comes(() => document.querySelector('.toast')?.textContent === 'Decided on your phone.');
+      expect(document.querySelector('.sheet')).toBeNull();
+      expect(document.querySelector('.toast').textContent).toBe('Decided on your phone.');
+      expect(posts).toEqual([]);
+      const reads = (globalThis as any).fetch.mock.calls.length;
+      await later(9000);
+      expect((globalThis as any).fetch.mock.calls.length).toBe(reads);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('the PIN stays: it opens the PIN sheet and the page sends the decision as before', async () => {
+    button(await toPhoneSheet(), 'Use your PIN instead').click();
+    await enterPin();
+    expect(posts).toEqual([{ action: 'approve', titleHash: H('a'), materialHash: H('b'), pin: '123456' }]);
+    expect(asks).toEqual([]);
+  });
+
+  it.each([
+    ['changed', { materialHash: H('c') }, 'This card changed. Read it again before you decide.'],
+    ['given another recipient and then approved', { status: 'with-agent', approved: true, need: COSTS.need.replace('The example venue', 'Another venue'), materialHash: H('c'), taps: [{ id: 'rt_new', action: 'approve', materialHash: H('c') }] }, 'This card changed. Read it again before you decide.'],
+    ['approved without a word on what the yes covered', { status: 'with-agent', approved: true, taps: [{ id: 'rt_new', action: 'approve' }] }, 'This page cannot tell what was decided. Look at the card again.'],
+    ['settled in another way', { status: 'archived', taps: [{ id: 'rt_new', action: 'archive' }] }, 'This card was settled another way.'],
+  ])('a card that was %s meanwhile is never shown as decided', async (_n, over, words) => {
+    const s = await toPhoneSheet();
+    vi.useFakeTimers();
+    try {
+      button(s, 'Approve on your phone').click();
+      await comes(() => asks.length);
+      onServer = { ...onServer, ...over };
+      await comes(() => document.querySelector('.toast')?.textContent === words);
+      expect(document.querySelector('.toast').textContent).toBe(words);
+      expect(posts).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([
+    ['answered', { question: null, questions: [{ id: 'q_old', state: 'answered' }], status: 'with-agent', taps: [{ id: 'rt_new', action: 'answer', questionId: 'q_old' }] }, 'Decided on your phone.', false],
+    ['replaced and the new one answered', { question: null, questions: [{ id: 'q_old', state: 'superseded' }, { id: 'q_new', state: 'answered' }], status: 'with-agent', taps: [{ id: 'rt_new', action: 'answer', questionId: 'q_new' }] }, 'This card changed. Read it again before you decide.', true],
+  ])('a question that was %s meanwhile: the page says so, and the typed answer stays unless it was this question', async (_n, over, words, kept) => {
+    const s = await toPhoneSheet({ status: 'waiting-on-person', question: { id: 'q_old', text: 'Which hall?', options: null } }, async (sheet) => {
+      const box = sheet.querySelector('input[placeholder="Your answer"]'); box.value = 'The one by the lake'; button(sheet, 'Send answer').click();
+    }, 'Answer on your phone');
+    vi.useFakeTimers();
+    try {
+      button(s, 'Answer on your phone').click();
+      await comes(() => asks.length);
+      onServer = { ...onServer, ...over };
+      await comes(() => document.querySelector('.toast')?.textContent === words);
+      expect(document.querySelector('.toast').textContent).toBe(words);
+      expect(posts).toEqual([]);
+      const { draftFor } = await import(path.join(CONSOLE, 'ui.js'));
+      expect(!!draftFor(`${onServer.id}:answer`)).toBe(kept);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('after ten minutes the page stops reading and leaves the PIN', async () => {
+    const s = await toPhoneSheet();
+    vi.useFakeTimers();
+    try {
+      button(s, 'Approve on your phone').click();
+      await comes(() => asks.length);
+      await later(10 * 60_000 + 6000);
+      await comes(() => document.querySelector('.sheet')?.textContent.includes('No answer yet'));
+      expect(document.querySelector('.sheet').textContent).toContain('No answer yet. The card stays open for you in the app.');
+      expect(button(document.querySelector('.sheet'), 'Use your PIN instead')).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
+});

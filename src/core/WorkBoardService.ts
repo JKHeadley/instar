@@ -1138,9 +1138,13 @@ export class WorkBoardService {
     if (card.redacted && action === 'redact') return { ok: true, recordId: '' };
     const fields: Record<string, unknown> = { action };
     const stale = (detail?: Record<string, unknown>) => refuse(409, 'stale-card', detail);
+    // Two surfaces can be open at the same card with two valid proofs: the first decision counts, the second is told so.
+    const decided = () => refuse(409, 'already-decided', { message: 'This card is decided already. Nothing was recorded a second time.' });
     switch (action) {
       case 'approve':
         if (input.materialHash !== card.materialHash) return stale({ materialHash: card.materialHash });
+        // An app's version starts only on a yes with Face ID (ProjectAppCustomFold), so an earlier yes of another kind does not stand in its way.
+        if (card.done || (card.approvalValid && !(p.proof === 'presence' && (card.approvedBy?.by as { proof?: string } | undefined)?.proof !== 'presence' && this.isPhoneOnlyCard(cardId)))) return decided();
         if (input.stopAskingAbout !== undefined || input.askKindShown !== undefined) {
           if (p.proof !== 'pin') return refuse(400, 'ask-kind-console-only', { message: 'Asking not to be asked again works on the Work page, with the dashboard PIN. Nothing was recorded.' });
           const offered = this.askKindOffer(v);
@@ -1168,6 +1172,7 @@ export class WorkBoardService {
       }
       case 'confirm-done':
         if (!card.currentClaim || card.currentClaim.id !== input.claimId || input.materialHash !== card.materialHash) return stale();
+        if (card.done) return decided();
         fields.claimId = card.currentClaim.id; fields.materialHash = card.materialHash; fields.reopens = card.reopens; break;
       case 'unhold':
         if (askAgain) {

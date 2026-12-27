@@ -171,7 +171,8 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
     requestedApproval: c.requestApprovedAtCreation && c.requester ? {
       at: c.createdAt, by: byJson({ kind: 'person', personKey: c.requester.personKey, proof: 'message' }, name),
     } : null,
-    taps: c.taps.map((t) => ({ id: t.id, action: t.action, at: t.at, by: byJson(t.by, name), ...(t.action === 'unhold' && c.taps.some((a) => a.id === t.names && a.stopAskingAbout) ? { endsAskKind: true } : {}) })),
+    // What a tap covered rides along, so a page can tell a decision on what it showed from one on a changed card.
+    taps: c.taps.map((t) => ({ id: t.id, action: t.action, at: t.at, by: byJson(t.by, name), materialHash: t.materialHash, questionId: t.questionId, claimId: t.claimId, ...(t.action === 'unhold' && c.taps.some((a) => a.id === t.names && a.stopAskingAbout) ? { endsAskKind: true } : {}) })),
     unreadable: c.unknown.length ? c.unknown : null,
     workable: c.workable,
     mayHaveBeenHandedOver: v.mayHaveBeenHandedOver,
