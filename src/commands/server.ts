@@ -318,7 +318,6 @@ import { MultiMachineCoordinator } from '../core/MultiMachineCoordinator.js';
 import { MachineIdentityManager } from '../core/MachineIdentity.js';
 import { isRemotelyHandled } from '../core/SessionRouter.js';
 import { confirmLocalPlacementAfterDelivery } from '../core/SessionPoolLocalClaim.js';
-import { decideLeaseGatedSpawn, sharedG3SoakLedger, applyBindingCleanupOnKill } from '../core/leaseGatedSpawn.js';
 import { isSlackSessionKey, isSlackConversationKey, reconstructSlackMessage } from '../core/SlackForwardBridge.js';
 import { tokenMayWriteConversation } from '../core/conversationKeys.js';
 import { createConversationPorts, conversationResumeViews } from '../core/conversationPorts.js';
@@ -629,6 +628,17 @@ export interface FixCommandDeps {
  * help list that even advertised "restart sessions" as valid. Scoping the gate
  * to the attention topic closes that hole.
  */
+
+/** The owner's Face ID evidence for a phone's pairing key (everydayPhoneTap.ts); set once records can reach every machine. */
+let _endorsements: import('../server/everydayPhoneTap.js').EndorsementPort | null = null;
+async function endorsementsOf(d: Omit<Parameters<typeof import('../server/level1EndorsementReader.js').createEndorsementPort>[0], 'agentId' | 'ledgerRows'> & { stateDir: string }): Promise<import('../server/everydayPhoneTap.js').EndorsementPort> {
+  const [{ createEndorsementPort }, { readLinkIdentity }] = await Promise.all([import('../server/level1EndorsementReader.js'), import('../core/AgentLinks.js')]);
+  return createEndorsementPort({
+    ...d,
+    agentId: () => { const id = readLinkIdentity(d.stateDir); return id.ok ? id.canonicalId : null; },
+    ledgerRows: () => { const l = _agentServerRef?.mobilePairing?.keyLedger; if (!l) throw new Error('no device-key ledger'); return l.rows(); },
+  });
+}
 
 /** mobile-operator-chat: an app message keeps its "via the app" mark when routed or queued. */
 /** Team access checks that need the running server: delivery, and what a session may be given (Step 2b). */
@@ -1154,46 +1164,14 @@ function chiefOfStaffActiveGate(
 }
 /** Resource-aware placement: the pool registry, late-bound for consumers built before it (the scheduler). */
 let _resourcePoolRegistryRef: import('../core/MachinePoolRegistry.js').MachinePoolRegistry | undefined;
-/** G3 lease-gated spawn (MESH-SELF-HEAL-SPEC §3.3). "Do I hold the fenced
- *  awake-lease?" — null = single-machine / no lease coordinator → the gate is a
- *  strict no-op (always spawn locally, byte-for-byte legacy). Set in startServer's
- *  mesh block from the lease coordinator. */
+/** "Do I hold the fenced awake-lease?" — null = single-machine / no lease coordinator.
+ *  Set in startServer's mesh block from the lease coordinator. */
 let _holdsLeaseForSpawn: (() => boolean) | null = null;
 /** silent-loss-refusal-conservation §2.C — the unified sender-rejection loss
  *  noticer. Constructed in startServer (needs messageLedger + notify + userManager);
  *  referenced module-wide (incl. wireTelegramRouting's live consumer) via this ref.
  *  null = not yet wired → the consumer falls back to the deterministic adapter send. */
 let _senderRejectionNoticer: import('../core/senderRejectionNotice.js').SenderRejectionNoticer | null = null;
-/** G3: the ownershipCheckedSpawn flag accessor (multiMachine.sessionPool.
- *  ownershipCheckedSpawn). Defaults dark (no-op). Set in startServer. */
-let _ownershipCheckedSpawn: () => { enabled: boolean; dryRun: boolean } = () => ({ enabled: false, dryRun: true });
-/** G3: the soak-evidence ledger — records evaluable counterfactual evidence
- *  (would-have-prevented-duplicate) + drives a promotion recommendation
- *  (operator directive: observe-mode must be able to graduate). Always present;
- *  read via the /mesh-selfheal/g3 route (the shared process-wide singleton). */
-const _g3SoakLedger = sharedG3SoakLedger;
-/**
- * G3 — decide spawn-vs-forward for an inbound topic message, RECORD the soak
- * evidence, and return whether to spawn locally. Centralizes the gate so every
- * spawn callsite shares one decision + one ledger. Single-machine / flag-off =
- * always spawn (the gate no-ops). When the decision is 'forward', the caller
- * must NOT spawn and should route via _sessionRouter instead.
- */
-function g3ShouldSpawnLocally(topicId: number): { spawnLocally: boolean; action: string; reason: string } {
-  const cfg = _ownershipCheckedSpawn();
-  const decision = decideLeaseGatedSpawn({
-    holdsLease: _holdsLeaseForSpawn ? _holdsLeaseForSpawn() : true,
-    flagEnabled: cfg.enabled,
-    dryRun: cfg.dryRun,
-    singleMachine: _holdsLeaseForSpawn === null,
-    forwardAvailable: _sessionRouter !== null,
-  });
-  _g3SoakLedger.record(decision, new Date().toISOString());
-  if (decision.action !== 'spawn') {
-    console.log(`[g3-spawn-gate] topic ${topicId}: action=${decision.action} reason=${decision.reason} spawnLocally=${decision.spawnLocally}`);
-  }
-  return { spawnLocally: decision.spawnLocally, action: decision.action, reason: decision.reason };
-}
 /** WS1.2: the owner-side drain runner (null = pool dark / deps unavailable).
  *  Presence IS the heartbeat-advertised ws12DrainReceive capability — a
  *  machine only advertises what it can actually execute. */
@@ -4245,22 +4223,6 @@ export function wireTelegramRouting(
         return;
       }
 
-      // G3 — lease-gated spawn (MESH-SELF-HEAL-SPEC §3.3): spawn iff I hold the
-      // fenced awake-lease; if not, forward to the holder instead of spawning a
-      // duplicate. Single-machine / flag-off = byte-for-byte legacy (no-op).
-      const _g3 = g3ShouldSpawnLocally(topicId);
-      if (!_g3.spawnLocally) {
-        // action === 'forward': do NOT spawn locally. Hand the inbound to the
-        // lease holder via the existing WS1.1 SessionRouter seam (reuse, not
-        // reinvent). _sessionRouter is non-null here (forwardAvailable gated it).
-        if (_sessionRouter) {
-          _sessionRouter
-            .route({ sessionKey: String(topicId), messageId: String(msg.id), payload: text, ...(inboundMedia ? { media: inboundMedia } : {}) })
-            .catch((err) => console.error(`[g3-spawn-gate] forward route failed for topic ${topicId}:`, err));
-        }
-        return;
-      }
-
       // The binding-verdict seam (ownership-gated-spawn §3.1) — the cold-spawn
       // callsite is THE incident's fall-through (2026-07-10: verdict computed,
       // then discarded 6ms later by this path's legacy reflex).
@@ -4540,8 +4502,8 @@ export function wireTelegramRouting(
   // ── ACT-091: topic-bound Threadline reply into a dead/reaped topic session ──
   // The decision lives in createThreadlineTopicRespawn (testable); this binds
   // it to the REAL primitives the Telegram dead-session path uses: ownership,
-  // the G3 lease gate, the death classification, SpawnAdmission (its own
-  // journal-only callsite), the spawningTopics guard, respawnSessionForTopic
+  // the death classification, SpawnAdmission (its own journal-only callsite),
+  // the spawningTopics guard, respawnSessionForTopic
   // (--resume) / spawnSessionForTopic, each awaited through the initial
   // injection. A spawn already in flight is WAITED for, then the reply is typed
   // into the live session — a second reply inside one respawn is never lost.
@@ -4558,7 +4520,6 @@ export function wireTelegramRouting(
       isSessionAlive: (name) => sessionManager.isSessionAlive(name),
       isOneShotRun: (name) => runningOneShotId(sessionManager, name) !== null,
       injectConfirmed: async (name, text) => liveInjectOutcomeFromObservation(await sessionManager.injectPasteNotificationObserved(name, text)),
-      leaseGate: (topicId) => g3ShouldSpawnLocally(topicId),
       classifyDeath: (name) => {
         try {
           const output = sessionManager.captureOutput(name, 100);
@@ -7310,6 +7271,10 @@ export async function startServer(options: StartOptions): Promise<void> {
     });
     if (replicatedRecordEmitter && replicatedPeerStreamReader) {
       const _emitter = replicatedRecordEmitter, _streams = replicatedPeerStreamReader;
+      _endorsements = await endorsementsOf({
+        registry: replicatedKindRegistry, stores: () => _stateSyncStoresResolved, streams: _streams, emitter: _emitter,
+        droppedOrigins: droppedOriginRegistry, conflictStore, stateDir: config.stateDir,
+      });
       void announceWithdrawnPreferences({
         readFile: () => fs.readFileSync(path.join(config.stateDir, 'preferences.json'), 'utf-8'),
         loadOwn: () => _streams.loadOwnOriginRecordsAsync(PREF_STORE_KEY),
@@ -8094,15 +8059,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             latchRecord: () => readHandbackLatchRecord(config.stateDir),
           };
         }
-        // G3 — lease-gated spawn: wire the "do I hold the lease?" accessor so the
-        // spawn gate can fire. Setting this non-null also flips the gate out of its
-        // single-machine no-op (it now consults the real lease). The flag accessor
-        // reads the live config each spawn (no restart needed to flip the soak).
         _holdsLeaseForSpawn = () => coordinator.holdsLease();
-        _ownershipCheckedSpawn = () => {
-          const o = (config as any)?.multiMachine?.sessionPool?.ownershipCheckedSpawn ?? {};
-          return { enabled: o.enabled === true, dryRun: o.dryRun !== false };
-        };
         await coordinator.initializeLease().catch(error => { releaseOriginLeaseRenewal(); throw error; });
         bootRoleAwakeForLease = coordinator.isAwake; // awake-boot-ingress: lease-boot-role
         console.log(pc.dim(`  Fenced lease active (epoch ${leaseCoordinator.currentEpoch()}, holder=${leaseCoordinator.currentHolder() ?? 'none'})`));
@@ -15783,50 +15740,6 @@ export async function startServer(options: StartOptions): Promise<void> {
     sessionManager.on('idleZombieVetoCleared', (e: { sessionId: string; topicId: number | null }) => {
       try { telegram?.clearAttentionCondition({ conditionKey: `idle-zombie-veto:${e.topicId ?? 'none'}` }, 'cleared: the vetoed session was killed or is gone'); }
       catch (err) { console.error('[idleZombieVetoCleared] attention clear failed:', err instanceof Error ? err.message : String(err)); }
-    });
-
-    // G3.4 — Single-writer binding lifecycle: clear a killed session's stale
-    // topic→session binding so a dead session can't silently resurrect (the
-    // invariant "a binding exists IFF a live session exists for it"). Registered
-    // AFTER the resume-UUID-save listener above so the UUID (kept in
-    // TopicResumeMap, keyed by topicId) is saved BEFORE the binding is cleared —
-    // clearing the binding never loses the resume UUID. Gated behind
-    // ownershipCheckedSpawn (dark + dryRun by default ⇒ strict no-op until the
-    // operator opts in); the next inbound for the topic re-spawns fresh (with
-    // --resume) and re-registers a new binding.
-    sessionManager.on('beforeSessionKill', (session: import('../core/types.js').Session) => {
-      if (!telegram) return;
-      try {
-        const cfg = _ownershipCheckedSpawn();
-        applyBindingCleanupOnKill({
-          // A context-exhaustion / recovery kill is immediately followed by a
-          // SAME-TOPIC respawn (respawnSession / respawnSessionFresh), which
-          // resolves its target via getSessionForTopic. Clearing the binding
-          // first would make that lookup return null and the recovery silently
-          // abort. Mirror the resume-UUID-save listener's contextExhaustionKills
-          // guard so the two beforeSessionKill siblings keep identical
-          // skip-on-respawn semantics. (G3 side-effects second-pass review.)
-          respawnImminent: contextExhaustionKills.has(session.tmuxSession),
-          registry: telegram,
-          sessionName: session.tmuxSession,
-          flagEnabled: cfg.enabled,
-          dryRun: cfg.dryRun,
-          ledger: _g3SoakLedger,
-          nowIso: new Date().toISOString(),
-          log: (msg) => console.log(msg),
-          // Durable audit (spec §6) — one mesh-selfheal.jsonl line per binding
-          // transition. Best-effort: a write failure never blocks the kill path.
-          audit: (entry) => {
-            try {
-              const logsDir = path.join(config.stateDir, '..', 'logs');
-              fs.mkdirSync(logsDir, { recursive: true });
-              fs.appendFileSync(path.join(logsDir, 'mesh-selfheal.jsonl'), JSON.stringify(entry) + '\n');
-            } catch { /* @silent-fallback-ok — audit jsonl is observability only */ }
-          },
-        });
-      } catch (err) {
-        console.error('[g3-binding-cleanup] Failed to clear stale binding on kill:', err);
-      }
     });
 
     sessionManager.on('injectionReplyDetected', (info: { topicId: number; sessionName: string; text: string; injectedAt: number }) => {
@@ -40946,6 +40859,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     sessionManager.startMonitoring();
     bootReadiness().mark('sessions');
     wireTeamChecks(server);
+    if (server.mobilePairing) server.mobilePairing.endorsements = _endorsements;
     _trustNoticePush?.bind(server.mobilePairing); // CMT-2662: a notice raised during boot (the load check) gets its push now
     await server.start();
     // Peer addresses are wired only late in boot. Prime the snapshot once they are usable.

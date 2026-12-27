@@ -29738,17 +29738,28 @@ ${HOOK_TOKEN_REFRESH_JS}// Unjustified Stop Gate router.
   // do the work, OR send the user one honest message that you are stopping and
   // why. The promise and its "now" must stand in the SAME one of the last two sentences:
   // searched anywhere in the message, two unrelated words stopped finished turns.
+  // An honest wait passes: "I'm waiting" or "I'm stopping", or a condition in front of the promise
+  // ("when the run ends, I'll check it"). A condition behind it does not count ("I'll build that now.
+  // When it is done, I'll report"), and one in the sentence before counts only for "then I'll".
   (function statedContinuationGuard() {
     const lc = String(input.last_assistant_message || '').toLowerCase().replace(/\\u2019/g, "'");
     if (lc.length < 8) return;
     const commit = /\\b(i'm going to|i am going to|i'll|i will|about to|gonna|kicking off|getting started)\\b/;
-    const imminent = /\\b(now|immediately|this turn|this session|then i|next phase|next step|next round)\\b/;
-    const lastTwo = (t) => t.split(/[.!?]+(?:[ "')*_]+|$)|[\\r\\n]+/).map((s) => s.replace(/^[ *_>#-]+/, '').trim()).filter(Boolean).slice(-2);
-    // Read a second time without list lines: "I'll fix these now:" stands above its list.
-    const said = [...lastTwo(lc), ...lastTwo(lc.replace(/^[ \\t]*(?:[-*\u2022]|\\d+[.)])[ \\t].*$/gm, ''))].find((s) => {
+    const imminent = /\\b(now|immediately|this turn|this session|next phase|next step|next round)\\b/;
+    const waits = /\\b(i'm|i am) (still |now |back to )*(waiting|stopping)\\b/;
+    const condition = /\\b(when|if|until|after|\\d{1,2}:\\d\\d)\\b/;
+    const lastTwo = (t) => t.replace(/\\b(from now on|for now|until now|by now)\\b/g, '').split(/[.!?]+(?:[ "')*_]+|$)|[\\r\\n]+/).map((s) => s.replace(/^[ *_>#-]+/, '').trim()).filter(Boolean).slice(-2);
+    const promised = (pair) => waits.test(pair.join('. ')) ? undefined : pair.find((s, i) => {
       if (/^(next (phase|step|steps|up|round)( is)?:|starting now|on it(,| —| -|$))/.test(s)) return true;
-      return commit.test(s) && imminent.test(s.replace(/\\b(from now on|for now|until now|by now)\\b/g, ''));
+      const at = s.search(commit);
+      if (at < 0) return false;
+      const leadIn = s.slice(0, at);
+      const lead = pair.slice(0, i).join('. ') + '. ' + leadIn;
+      if (/\\bthen $/.test(leadIn)) return !condition.test(lead);
+      return (/\\bnow,? $/.test(leadIn) || imminent.test(s.slice(at))) && !condition.test(leadIn);
     });
+    // Read a second time without list lines: "I'll fix these now:" stands above its list.
+    const said = promised(lastTwo(lc)) || promised(lastTwo(lc.replace(/^[ \\t]*(?:[-*\u2022]|\\d+[.)])[ \\t].*$/gm, '')));
     if (!said) return;
     process.stdout.write(JSON.stringify({
       decision: 'block',

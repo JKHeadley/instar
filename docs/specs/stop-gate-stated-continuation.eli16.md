@@ -47,5 +47,10 @@ never again be left guessing whether work is still happening.
 ## What it does NOT do
 
 It does not catch "I'll check back tomorrow" or "I'll report later" — those are
-real, scheduled follow-ups handled by a different system. It only catches "I'm
+real, dated plans handled by a different system. It only catches "I'm
 doing it **now**" followed by silence.
+
+It also lets an honest wait pass. "I'm waiting for the test run, then I'll write
+the result" or "When the run ends, I'll check it" already says why the agent
+stops, so there is nothing to ask. "I'll build that now and report when it is
+done" is still sent back: the "when" comes after the promise and explains nothing.

@@ -11,8 +11,8 @@
  *     now-live session — the second reply inside one respawn is neither lost
  *     nor duplicated;
  *  3. a live session → type the reply in (`live-inject`);
- *  4. the G3 lease gate; the death classification (no respawn after a quota
- *     death; a fresh start after a context-exhausted one); SpawnAdmission;
+ *  4. the death classification (no respawn after a quota death; a fresh start
+ *     after a context-exhausted one); SpawnAdmission;
  *  5. respawn (resume) or cold-spawn with the reply as the first message,
  *     awaited through the initial injection (`respawn-inject`).
  *
@@ -43,8 +43,6 @@ export interface TopicRespawnDeps {
    * consumed; `queued-busy` when the session was mid-turn (provisional).
    */
   injectConfirmed: (sessionName: string, text: string) => Promise<LiveInjectOutcome>;
-  /** The G3 lease-gated spawn decision. */
-  leaseGate: (topicId: number) => { spawnLocally: boolean; reason: string };
   /** Why the registered session died, from its dead pane. `null` = unknown. */
   classifyDeath: (sessionName: string) => 'quota' | 'context-exhausted' | 'other' | null;
   /** SpawnAdmission; absent = no seam constructed (always allow). */
@@ -98,9 +96,6 @@ export function createThreadlineTopicRespawn(deps: TopicRespawnDeps) {
 
     const registered = deps.registeredSession(topicId);
     if (registered && deps.isSessionAlive(registered)) return injectLive(registered, text);
-
-    const g3 = deps.leaseGate(topicId);
-    if (!g3.spawnLocally) return { delivered: false, reason: `lease-gate: ${g3.reason}` };
 
     let fresh = false;
     if (registered) {

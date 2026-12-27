@@ -31,6 +31,7 @@
  * in for the dashboard PIN the console asks for, and the action itself runs the console's own code
  * (injected by routes.ts), so the phone can never do more than the PIN-confirmed console.
  */
+import { deviceTapMessage, deviceTapSigned, keepEndorsement, tapProof, type EverydayPhoneDeps } from './everydayPhoneTap.js';
 import { APPROVER_REQUIRED, approverPresenceKey, approverSigRefusal, mayApprove, proveCandidatePresenceKey, verifyApproverPresence } from './mobileApprover.js';
 import { tapActionLine, isCardId, isRecordId, TAP_ACTIONS, CLOSE_AS, SCHEMA_MAX } from '../core/WorkCardStore.js';
 import { parsePhoneCardDraft, phoneCardDraftHash, phoneCardCreateLine, PHONE_CARD_REQUEST_ID, PHONE_CARD_SHAPE_WORDS, type PhoneCardDraft } from './phoneWorkCards.js';
@@ -484,8 +485,8 @@ export class ActionChallengeStore {
 
 // ── audit ─────────────────────────────────────────────────────────────────────
 
-export type PermissionAuditEvent = 'github-approval' | 'project-tap' | 'trust-approved' | 'trust-acceptance' | 'trust-withdrawn' | 'work-card-tap' | 'work-card-created' | 'work-card-replayed' | 'group-project-confirmed' | 'account-sign-in' | 'account-add' | 'team-changed' | 'challenge' | 'approved' | 'declined' | 'feature-set' | 'secret-requested' | 'secret-cancelled' | 'session-action' | 'refused';
-export interface PermissionAuditRow { at: string; event: PermissionAuditEvent; deviceId: string | null; route?: string; personId?: string | null; action?: string; target?: string; requestKey?: string; value?: string; reason?: string; status?: number }
+export type PermissionAuditEvent = 'github-approval' | 'project-tap' | 'trust-approved' | 'trust-acceptance' | 'trust-withdrawn' | 'work-card-tap' | 'work-card-created' | 'work-card-replayed' | 'group-project-confirmed' | 'account-sign-in' | 'account-add' | 'team-changed' | 'challenge' | 'approved' | 'declined' | 'feature-set' | 'secret-requested' | 'secret-cancelled' | 'session-action' | 'endorsed' | 'endorsement-refused' | 'refused';
+export interface PermissionAuditRow { at: string; event: PermissionAuditEvent; deviceId: string | null; route?: string; personId?: string | null; action?: string; target?: string; requestKey?: string; value?: string; reason?: string; status?: number; proof?: 'device' }
 
 /** Metadata-only trail of every phone permission write (never a decline text, never a secret). A record, not a gate. */
 export class PermissionActionAudit {
@@ -797,7 +798,9 @@ export interface MobilePermissionsDeps {
    */
   addAccount?: (input: { kind: NewAccountKind; nickname: string | null; email: string }) => Promise<ActionResult>;
   /** Apply the owner's tap to a work card (work-board-asks §4); absent ⇒ the work board is off here. */
-  workCardTap?: (cardId: string, tap: WorkCardTapFields) => Promise<ActionResult>;
+  workCardTap?: (cardId: string, tap: WorkCardTapFields, proof: 'presence' | 'device') => Promise<ActionResult>;
+  /** What decides whether an everyday act may do without Face ID (everydayPhoneTap.ts); absent ⇒ Face ID for every act. */
+  everyday?: EverydayPhoneDeps;
   /** Approve a code-owner PR on GitHub (docs/specs/github-approval-from-the-app.md); absent ⇒ 503 here. */
   githubApproval?: GithubApprovalPort;
   /**
@@ -977,6 +980,12 @@ export function mountMobilePermissionsRoutes(router: Router, deps: MobilePermiss
     return { deviceId, personId: person.userId ?? null, host, presenceKey: approverKey, svc };
   };
 
+  /** What the challenge says about the proof: the phone never sees the key itself. */
+  const offered = (g: { deviceId: string; svc: MobilePairingService }, action: PermissionAction): Record<string, unknown> => {
+    const p = tapProof(g.svc, g.deviceId, action, deps.everyday);
+    return p.proof === 'device' ? { proof: 'device' } : { proof: 'presence', ...(p.endorse ? { endorse: p.endorse } : {}) };
+  };
+
   router.post('/mobile/permissions/challenge', async (req: Request, res: Response) => {
     const b = rec(req.body);
     const g = writeGate(req, res, b.action === 'approve-widening' || b.action === 'accept-device' ? 'trust'
@@ -1017,7 +1026,7 @@ export function mountMobilePermissionsRoutes(router: Router, deps: MobilePermiss
     const c = challenges.issue(g.deviceId, g.host, line);
     if (githubHead) { githubHeads.set(c.ref, { headSha: githubHead, expiresAt: c.expiresAt }); pruneGithubHeads(); }
     audit.record({ event: 'challenge', deviceId: g.deviceId, personId: g.personId, action: built.action.kind, target: built.action.target, ...(built.action.kind === 'set-feature' ? { value: built.action.value } : {}) });
-    res.json({ challenge: c.secret, expiresAt: new Date(c.expiresAt).toISOString() });
+    res.json({ challenge: c.secret, expiresAt: new Date(c.expiresAt).toISOString(), ...offered(g, built.action) });
   });
 
   /**
@@ -1025,15 +1034,28 @@ export function mountMobilePermissionsRoutes(router: Router, deps: MobilePermiss
    * challenge's expiry and reference. `presenceKey` overrides the enrolled key only for the local
    * override, which proves possession of the key it installs.
    */
-  const provenDetail = (req: Request, res: Response, g: { deviceId: string; personId: string | null; host: string; presenceKey: string; svc?: MobilePairingService }, action: PermissionAction, presenceKey?: string): { expiresAt: number; ref: string } | null => {
+  const provenDetail = (req: Request, res: Response, g: { deviceId: string; personId: string | null; host: string; presenceKey: string; svc?: MobilePairingService }, action: PermissionAction, presenceKey?: string): { expiresAt: number; ref: string; by: 'presence' | 'device' } | null => {
     const b = rec(req.body);
     const line = actionLine(action);
     const base = { deviceId: g.deviceId, personId: g.personId, action: action.kind, target: action.target, ...(action.kind === 'set-feature' ? { value: action.value } : {}) };
+    const refused = (reason: string, status: number, detail?: string): null => {
+      audit.record({ event: 'refused', ...base, reason, status });
+      res.status(status).json({ error: reason, ...(detail ? { detail } : {}) });
+      return null;
+    };
+    if (b.deviceSig !== undefined && b.presenceSig !== undefined) return refused('bad-proof', 400);
     const c = challenges.take(b.challenge, g.deviceId, g.host, line);
     if (!c) {
       audit.record({ event: 'refused', ...base, reason: 'challenge-invalid', status: 401 });
       res.status(401).json({ error: 'challenge-invalid' });
       return null;
+    }
+    if (b.deviceSig !== undefined) {
+      // Asked again now, not remembered from the challenge: a machine or the card may have changed since.
+      const p = g.svc && presenceKey === undefined ? tapProof(g.svc, g.deviceId, action, deps.everyday) : null;
+      if (p?.proof !== 'device') return refused('presence-required', 409, 'This needs Face ID. Nothing was recorded.');
+      if (!deviceTapSigned(p.key, deviceTapMessage(g.deviceId, g.host, b.challenge as string, line), b.deviceSig)) return refused('device-proof-invalid', 401);
+      return { ...c, by: 'device' };
     }
     const message = permissionPresenceMessage(g.deviceId, g.host, b.challenge as string, line);
     // identity-security piece 3a: the approver's own key goes through the one reader (which records the approval);
@@ -1047,17 +1069,22 @@ export function mountMobilePermissionsRoutes(router: Router, deps: MobilePermiss
       res.status(presenceRefusal.status).json(presenceRefusal.body);
       return null;
     }
-    return c;
+    // Sent along once per phone: from then on its pairing key may sign everyday acts. A bad one never stops this tap.
+    if (b.endorsement !== undefined && g.svc && presenceKey === undefined) {
+      const why = keepEndorsement(g.svc, g.deviceId, b.endorsement);
+      audit.record({ event: why ? 'endorsement-refused' : 'endorsed', deviceId: g.deviceId, personId: g.personId, ...(why ? { reason: why } : {}) });
+    }
+    return { ...c, by: 'presence' };
   };
   const proven = (req: Request, res: Response, g: { deviceId: string; personId: string | null; host: string; presenceKey: string; svc?: MobilePairingService }, action: PermissionAction): boolean => provenDetail(req, res, g, action) !== null;
 
-  const finish = (res: Response, event: PermissionAuditEvent, action: PermissionAction, g: { deviceId: string; personId: string | null }, r: ActionResult): void => {
+  const finish = (res: Response, event: PermissionAuditEvent, action: PermissionAction, g: { deviceId: string; personId: string | null }, r: ActionResult, by: 'presence' | 'device' = 'presence'): void => {
     const ok = r.status >= 200 && r.status < 300;
     // A request's signed target is `new`; its one-way key ties the row to the request it made.
     const madeKey = rec(r.body).key;
     // The action kind only: a target can name a secret path.
     if (ok) featureEvidence.record('mobilePairing.permissionActions', { kind: 'fired', reason: event, context: { action: action.kind } });
-    audit.record({ event: ok ? event : 'refused', deviceId: g.deviceId, personId: g.personId, action: action.kind, target: action.target, ...(action.kind === 'request-secret' && typeof madeKey === 'string' ? { requestKey: madeKey } : {}), ...(action.kind === 'set-feature' ? { value: action.value } : {}), status: r.status, ...(ok ? {} : { reason: errorCode(r.body) }) });
+    audit.record({ event: ok ? event : 'refused', deviceId: g.deviceId, personId: g.personId, action: action.kind, target: action.target, ...(by === 'device' ? { proof: by } : {}), ...(action.kind === 'request-secret' && typeof madeKey === 'string' ? { requestKey: madeKey } : {}), ...(action.kind === 'set-feature' ? { value: action.value } : {}), status: r.status, ...(ok ? {} : { reason: errorCode(r.body) }) });
     res.status(r.status).json(r.body);
   };
 
@@ -1075,14 +1102,15 @@ export function mountMobilePermissionsRoutes(router: Router, deps: MobilePermiss
     }
     const built = buildAction('work-card-tap', String(req.params.id), { ...actionExtras(b), tapAction: b.action });
     if (!built.ok) { audit.record({ event: 'refused', deviceId: g.deviceId, personId: g.personId, route: auditRoute(req), reason: built.error, status: 400 }); res.status(400).json({ error: built.error }); return; }
-    if (!proven(req, res, g, built.action)) return;
+    const proof = provenDetail(req, res, g, built.action);
+    if (!proof) return;
     const a = built.action as Extract<PermissionAction, { kind: 'work-card-tap' }>;
     let r: ActionResult;
-    try { r = await deps.workCardTap(a.target, a.tap); } catch (err) { // @silent-fallback-ok: not silent — reported just below, and the phone is told the tap failed
+    try { r = await deps.workCardTap(a.target, a.tap, proof.by); } catch (err) { // @silent-fallback-ok: not silent — reported just below, and the phone is told the tap failed
       report('MobilePermissions.workCardTap', 'the tap is applied to the card', 'the phone is told to try again', err);
       r = { status: 500, body: { error: 'tap-failed' } };
     }
-    finish(res, 'work-card-tap', a, g, r);
+    finish(res, 'work-card-tap', a, g, r, proof.by);
   });
 
   // "Make this group a project" (conversation-groups-phone §3): the owner's phone, Face ID over the draft line.
@@ -1160,13 +1188,14 @@ export function mountMobilePermissionsRoutes(router: Router, deps: MobilePermiss
     const a = built.action as ProjectAction;
     const early = port.precheck(a);
     if (early) { audit.record({ event: 'refused', deviceId: g.deviceId, personId: g.personId, route: auditRoute(req), reason: errorCode(early.body), status: early.status }); res.status(early.status).json(early.body); return; }
-    if (!proven(req, res, g, a)) return;
+    const proof = provenDetail(req, res, g, a);
+    if (!proof) return;
     let r: ActionResult;
     try { r = await port.apply(a, { deviceId: g.deviceId, personId: g.personId, note, tapId: `app-${crypto.randomBytes(8).toString('hex')}`, req }); } catch (err) { // @silent-fallback-ok: not silent — reported just below, and the phone is told it did not happen
       report('MobilePermissions.projectTap', 'the owner\'s project tap is recorded', 'the phone is told to try again', err);
       r = { status: 500, body: { error: 'not-recorded', detail: "That couldn't be saved. Try again in a minute." } };
     }
-    finish(res, 'project-tap', a, g, r);
+    finish(res, 'project-tap', a, g, r, proof.by);
   };
   router.post('/mobile/work/projects/pause', (req: Request, res: Response) => { void projectTap(req, res, 'project-pause'); });
   router.post('/mobile/work/projects/done-item', (req: Request, res: Response) => { void projectTap(req, res, 'project-item-check'); });

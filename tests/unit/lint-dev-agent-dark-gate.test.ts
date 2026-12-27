@@ -350,7 +350,6 @@ describe('lint-dev-agent-dark-gate', () => {
       'multiMachine.leaseSelfHeal.soloCaptainHold.enabled',
       'multiMachine.leaseSelfHeal.preferredCaptainHandback.enabled',
       'multiMachine.sessionPool.enabled',
-      'multiMachine.sessionPool.ownershipCheckedSpawn.enabled',
       'multiMachine.sessionPool.inboundQueue.enabled',
       'multiMachine.sessionPool.holdForStability.enabled',
       'multiMachine.stateSync.sessionTranscripts.enabled',

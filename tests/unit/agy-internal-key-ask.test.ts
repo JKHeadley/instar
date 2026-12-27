@@ -454,7 +454,11 @@ describe('D31 — exactly the approval records Face ID and the owner topic write
 
   it('the source values match what the app and the console actually write', () => {
     const routesSrc = fs.readFileSync(path.join(process.cwd(), 'src/server/routes.ts'), 'utf8');
-    expect(routesSrc).toMatch(/workCardTap:[\s\S]{0,600}proof: 'presence', isOwner: true/);
+    // The routes hand on the proof of the tap; the phone's own check calls it 'presence' only after the Face ID signature.
+    expect(routesSrc).toMatch(/workCardTap: async \(cardId, tap, proof\) =>[\s\S]{0,600}personKey: owner, proof, isOwner: true/);
+    const phoneSrc = fs.readFileSync(path.join(process.cwd(), 'src/server/mobilePermissionsRoutes.ts'), 'utf8');
+    expect(phoneSrc).toMatch(/verifyApproverPresence\([^\n]*b\.presenceSig[\s\S]{0,1400}return \{ \.\.\.c, by: 'presence' \};/);
+    expect(phoneSrc).toContain('deps.workCardTap(a.target, a.tap, proof.by)');
     const store = fs.readFileSync(path.join(process.cwd(), 'src/core/WorkCardStore.ts'), 'utf8');
     expect(store).toMatch(/source: 'tap' \| 'requester-message'/);
     expect(store).toMatch(/proof: 'pin' \| 'presence'/);

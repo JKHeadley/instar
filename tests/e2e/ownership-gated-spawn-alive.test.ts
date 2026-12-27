@@ -215,6 +215,20 @@ describe('ownership-gated spawn E2E lifecycle (feature is alive)', () => {
     expect(row.contextRedacted).toContain('telegram-cold-spawn');
   });
 
+  it('the old lease check is gone with its report, and settings that still carry its key start as before', async () => {
+    const stateDir = mkStateDir(tmpDir, 'old-key');
+    const settings = { ...baseConfig(stateDir, tmpDir), multiMachine: { sessionPool: { ownershipCheckedSpawn: { enabled: true, dryRun: false } } } } as unknown as InstarConfig;
+    const server = new AgentServer({ config: settings, sessionManager: createMockSessionManager() as never, state: new StateManager(stateDir) });
+    await server.start();
+    try {
+      const get = (route: string) => request(server.getApp()).get(route).set('Authorization', `Bearer ${AUTH}`);
+      expect((await get('/mesh-selfheal/g3')).status).toBe(404);
+      expect((await get('/mesh-selfheal/g2')).status).toBe(200);
+    } finally {
+      await server.stop();
+    }
+  });
+
   // ── (c) real auth middleware ───────────────────────────────────────────
 
   it('the REAL auth middleware guards all three routes (401 bare, 403 wrong token)', async () => {

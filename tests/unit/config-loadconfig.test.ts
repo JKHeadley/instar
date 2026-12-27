@@ -161,6 +161,18 @@ describe('Config module', () => {
     });
   });
 
+  it('a settings file that still carries a removed switch loads as before', () => {
+    const projectDir = path.join(tmpDir, 'old-switch');
+    fs.mkdirSync(path.join(projectDir, '.instar'), { recursive: true });
+    fs.writeFileSync(path.join(projectDir, 'CLAUDE.md'), '# Test');
+    fs.writeFileSync(path.join(projectDir, '.instar', 'config.json'), JSON.stringify({
+      projectName: 'demo-garden',
+      multiMachine: { sessionPool: { ownershipCheckedSpawn: { enabled: true, dryRun: true } } },
+      sessions: { tmuxPath: '/usr/bin/tmux', claudePath: '/usr/bin/claude' },
+    }));
+    expect(loadConfig(projectDir).projectName).toBe('demo-garden');
+  });
+
   describe('loadConfig maxSessions nullish coalescing', () => {
     // This tests the fix: maxSessions should use ?? not ||
     // so that 0 is a valid (falsy but intentional) value

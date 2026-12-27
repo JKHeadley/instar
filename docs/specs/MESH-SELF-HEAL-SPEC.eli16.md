@@ -40,4 +40,4 @@ Safest-first: the duplicate-prevention piece first (most visible, lowest risk), 
 
 ## Build status
 
-**G3 (duplicate-prevention) is built and shipping dark** — the lease-gated spawn ("serve only if I genuinely hold the badge, else forward") and the single-writer binding lifecycle ("a binding exists only while a live session does") are in, behind an off-by-default flag with a dry-run soak that records exactly how many duplicates it *would* have prevented (so it can earn promotion instead of rotting silent). It changes nothing until deliberately turned on and live-verified on the real two-machine pair. G2 (nobody-serving alarm) and G1 (badge↔job binding) follow.
+**G3 (duplicate-prevention) was built and has been taken out again** (26 December 2026). It let only the machine with the badge open a session. Since then a conversation can live on any of your machines, and a newer check asks who owns the conversation. That newer check is on for development agents and not yet for everyone. G2 (nobody-serving alarm) and G1 (badge↔job binding) follow.

@@ -32,6 +32,15 @@ import { permissionPresenceMessage } from '../../src/server/mobilePermissionsRou
 import { phoneCardDraftHash, parsePhoneCardDraft } from '../../src/server/phoneWorkCards.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
+import { MobileDeviceKeyLedger } from '../../src/core/MobileDeviceKeyLedger.js';
+import { signerKeyHashOf } from '../../src/core/AppRecordSignatures.js';
+import { generateSigningKeyPair, sign as edSign } from '../../src/core/MachineIdentity.js';
+import { ConflictStore } from '../../src/core/ConflictStore.js';
+import { DroppedOriginRegistry } from '../../src/core/RollbackUnmerge.js';
+import { LEVEL1_ENDORSEMENT_KIND_REGISTRATION, LEVEL1_ENDORSEMENT_STORE_KEY, endorsementMessage } from '../../src/core/Level1EndorsementReplicatedStore.js';
+import { createEndorsementPort } from '../../src/server/level1EndorsementReader.js';
+import { deviceTapMessage } from '../../src/server/everydayPhoneTap.js';
+import { tapActionLine } from '../../src/core/WorkCardStore.js';
 
 const AUTH = 'test-e2e-phone-work-cards';
 const PIN = '482913';
@@ -156,5 +165,106 @@ describe('Work cards from the owner phone E2E (feature is alive)', () => {
       const back = await send(app, owner, 'GET', `/mobile/work-board/cards/${made.body.cardId}`);
       expect(back.status).toBe(200); expect(back.body.card.title).toBe('Book the venue');
     } finally { await server.stop(); rig.runtime.stop?.(); }
+  });
+
+  it('after one Face ID tap the phone settles an everyday card with one touch, unless another machine could not read it', async () => {
+    const { config, stateDir } = mkConfig();
+    const rig = mkRuntime(stateDir);
+    rig.runtime.start();
+    let other: string | null = '1.3.2216';
+    const machines = () => [{ machineId: 'm1' }, { machineId: 'm2', ...(other ? { hardware: { instarVersion: other } } : {}) }];
+    const machinePoolRegistry = { getCapacities: machines, getCapacity: (id: string) => machines().find((m) => m.machineId === id) ?? null };
+    const server = new AgentServer({
+      config, sessionManager: sm(), state: new StateManager(stateDir), workBoard: () => rig.runtime, workBoardLate: { ledgerNote: null, ownerPersonKey: null, displayName: null },
+      meshSelfId: 'm1', machinePoolRegistry: machinePoolRegistry as never,
+    });
+    await server.start();
+    const app = server.getApp();
+    const reg = new ReplicatedKindRegistry(); reg.register(LEVEL1_ENDORSEMENT_KIND_REGISTRATION);
+    const dir = path.join(stateDir, 'endorsements'); fs.mkdirSync(path.join(dir, 'state'), { recursive: true });
+    const journal = new CoherenceJournal({ stateDir: dir, machineId: 'm1', flushIntervalMs: 1_000_000 }); journal.open(); journal.setReplicatedKindRegistry(reg);
+    try {
+      const pairing = (server as unknown as { mobilePairing: MobilePairingService }).mobilePairing;
+      const dev = makeDevice(); const presence = makeDevice();
+      const created = pairing.devices.createPending({ deviceName: 'iPhone', label: null, publicKey: dev.publicKey, host: HOST });
+      if (!created.ok) throw new Error('pair');
+      pairing.devices.applyConfirm(created.device.id, { ok: true });
+      markApproverForTest(pairing, created.device.id, presence.publicKey);
+      const owner: Phone = { dev, presence, id: created.device.id };
+      // What server.ts wires at boot: the ledger that names the phone's key, and the replicated evidence.
+      const kp = generateSigningKeyPair(); const signerKeyHash = signerKeyHashOf(kp.publicKey);
+      pairing.keyLedger = new MobileDeviceKeyLedger({
+        stateDir: dir, keyLookup: () => ({ status: 'ok', publicKeyPem: kp.publicKey }),
+        signer: { machineId: () => 'm1', signerKeyHash: () => signerKeyHash, sign: (p) => ({ machineId: 'm1', signerKeyHash, sig: edSign(p, kp.privateKey) }) },
+      });
+      pairing.keyLedger.recordActivation(pairing.devices.get(owner.id)!, 'telegram-dm', '2026-12-01T10:00:00.000Z');
+      const stores = () => ({ [LEVEL1_ENDORSEMENT_STORE_KEY]: { enabled: true } });
+      const streams = new ReplicatedPeerStreamReader({ stateDir: dir, registry: reg, selfMachineId: 'm1', autoRebuild: true });
+      const emitter = new ReplicatedRecordEmitter({ journal, clock: new HybridLogicalClock({ node: 'm1', now: () => Date.now() }), registry: reg, origin: 'm1', stores, loadWitness: (a, b) => streams.loadWitness(a, b) });
+      pairing.endorsements = createEndorsementPort({
+        registry: reg, stores, streams, droppedOrigins: new DroppedOriginRegistry({ stateDir: dir }), conflictStore: new ConflictStore({ stateDir: dir, now: () => new Date() }),
+        agentId: () => 'a'.repeat(64), ledgerRows: () => pairing.keyLedger!.rows(),
+        emitter: { emit: (...a: Parameters<typeof emitter.emit>) => { const r = emitter.emit(...a); journal.flush(); return r; } },
+      });
+
+      const newCard = async (over: Record<string, unknown> = {}) => {
+        const r = await request(app).post('/work-board/cards').set(auth()).send({ title: `Card ${tick++}`, need: 'Choose one', doneWhen: [{ id: 'd1', text: 'Done' }], outward: false, recommendation: 'The first: closest to everybody', whyYou: 'Only you know who is coming.', ...over });
+        expect(r.status, JSON.stringify(r.body)).toBe(201);
+        return (await send(app, owner, 'GET', `/mobile/work-board/cards/${r.body.cardId}`)).body.card as { id: string; materialHash: string; titleHash: string };
+      };
+      const bind = (c: { materialHash: string; titleHash: string }) => ({ materialHash: c.materialHash, titleHash: c.titleHash });
+      const offer = async (c: { id: string; materialHash: string; titleHash: string }, tapAction = 'approve') => {
+        const r = await send(app, owner, 'POST', '/mobile/permissions/challenge', { action: 'work-card-tap', target: c.id, tapAction, ...bind(c) });
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+        return { ...r.body, line: tapActionLine({ cardId: c.id, action: tapAction, ...bind(c) }) } as { challenge: string; proof: string; endorse?: { agentId: string; activationRowId: string; keyFingerprint: string }; line: string };
+      };
+      const faceId = (o: { challenge: string; line: string }) => ({ challenge: o.challenge, presenceSig: presence.sign(permissionPresenceMessage(owner.id, HOST, o.challenge, o.line)) });
+      const oneTouch = (o: { challenge: string; line: string }) => ({ challenge: o.challenge, deviceSig: dev.sign(deviceTapMessage(owner.id, HOST, o.challenge, o.line)) });
+      const tap = (c: { id: string; materialHash: string; titleHash: string }, proof: Record<string, unknown>) => send(app, owner, 'POST', `/mobile/work-board/cards/${c.id}/tap`, { action: 'approve', ...bind(c), ...proof });
+      const approvedBy = (id: string) => rig.runtime.svc.view(id)!.card.approvedBy?.by ?? null;
+
+      // Before the owner confirmed this phone's key: one touch is not offered, and refused when it is tried.
+      const first = await newCard();
+      const asked = await offer(first);
+      expect(asked.proof).toBe('presence');
+      const early = await tap(first, oneTouch(asked));
+      expect(early.status).toBe(409); expect(early.body.error).toBe('presence-required'); expect(approvedBy(first.id)).toBeNull();
+
+      // One Face ID tap that brings the confirmation along.
+      const again = await offer(first);
+      const endorsedAt = new Date().toISOString();
+      const endorsementSignature = presence.sign(endorsementMessage({ ...again.endorse!, deviceId: owner.id, endorsedAt }));
+      const yes = await tap(first, { ...faceId(again), endorsement: { endorsedAt, endorsementSignature } });
+      expect(yes.status, JSON.stringify(yes.body)).toBe(200); expect(approvedBy(first.id)).toMatchObject({ proof: 'presence' });
+
+      // From now on one touch does, and the card says how it was proven.
+      const second = await newCard();
+      const offered = await offer(second);
+      expect(offered.proof).toBe('device'); expect(offered.endorse).toBeUndefined();
+      const touched = await tap(second, oneTouch(offered));
+      expect(touched.status, JSON.stringify(touched.body)).toBe(200); expect(approvedBy(second.id)).toMatchObject({ kind: 'person', proof: 'device', isOwner: true });
+
+      // An app that does not know the new answer signs with Face ID, and that goes on working.
+      const third = await newCard();
+      const known = await offer(third);
+      expect(known.proof).toBe('device');
+      expect((await tap(third, faceId(known))).status).toBe(200); expect(approvedBy(third.id)).toMatchObject({ proof: 'presence' });
+
+      // Another machine that is too old, or says nothing: no offer, and no record even after an offer.
+      const fourth = await newCard();
+      const before = await offer(fourth);
+      expect(before.proof).toBe('device');
+      for (const version of ['1.3.2215', null]) {
+        other = version;
+        expect((await offer(fourth)).proof, String(version)).toBe('presence');
+      }
+      const late = await tap(fourth, oneTouch(before));
+      expect(late.status).toBe(409); expect(late.body.error).toBe('presence-required'); expect(approvedBy(fourth.id)).toBeNull();
+      other = '1.3.2216';
+
+      // What leaves the team, and what stops or closes, keeps Face ID.
+      expect((await offer(await newCard({ outward: true }))).proof).toBe('presence');
+      for (const action of ['hold', 'archive']) expect((await offer(fourth, action)).proof, action).toBe('presence');
+    } finally { journal.close(); await server.stop(); rig.runtime.stop?.(); }
   });
 });

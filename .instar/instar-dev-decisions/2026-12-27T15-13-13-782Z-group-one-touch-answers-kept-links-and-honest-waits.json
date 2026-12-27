@@ -1,0 +1,256 @@
+{
+  "ts": "2026-12-27T15:13:13.782Z",
+  "slug": "group-one-touch-answers-kept-links-and-honest-waits",
+  "headCommit": "554ccad3638437dbcf204757c7dedeffaedb3a79",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 22,
+  "loc": 872,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-standard-code-backreference.mjs",
+      "src/commands/server.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/ChiefOfStaffWaitCards.ts",
+      "src/core/Level1EndorsementReplicatedStore.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionManager.ts",
+      "src/core/WorkBoardService.ts",
+      "src/core/WorkCardStore.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/machineCoherenceManifest.ts",
+      "src/core/nobodyPollingRecovery.ts",
+      "src/data/awareness/phone-work-cards.md",
+      "src/data/feature-ladders.json",
+      "src/server/CapabilityIndex.ts",
+      "src/server/everydayPhoneTap.ts",
+      "src/server/level1EndorsementReader.ts",
+      "src/server/mobilePairingRoutes.ts",
+      "src/server/mobilePermissionsRoutes.ts",
+      "src/server/routes.ts",
+      "src/threadline/topicRespawnHook.ts",
+      "src/core/leaseGatedSpawn.ts"
+    ],
+    "addedLines": 234,
+    "deletedLines": 638
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3c426436bd80fcde4bb20dd007a045dd4b3311a03c54a7616aa58fe3c54eb6f5",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One new module of the server for an approved design, which changes the proof for listed everyday acts only and was read by the security side; one change removes code and one narrows a check; no new route, timer or setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T15-12-47-990Z-group-one-touch-answers-kept-links-and-honest-waits-55ae9315.json",
+      "hash": "c8a10fcf076adf3b67a2c75bd5cff6e7c7fa73a0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-touch-answers-kept-links-and-honest-waits.md",
+      "hash": "04c35f6b88ec02571dc327321a97782de1b2e048",
+      "stagedHash": "04c35f6b88ec02571dc327321a97782de1b2e048"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 278
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-standard-code-backreference.mjs",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "59259bc134f55f6f355a775a7c8766288662de79",
+        "stagedBlob": "285caa237dc5c7e51d9fa655a465f85fceaacefe"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 20,
+        "deleted": 106,
+        "baseBlob": "507bfc1dcd6af88635275e8cf819afa85f6f54a5",
+        "stagedBlob": "b5308829411ea3be0fa143aa6ec7f54769cfeed8"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 0,
+        "deleted": 11,
+        "baseBlob": "254c17f4d256db140f702b7530902cbe7d06ea95",
+        "stagedBlob": "3cde4b53039647b7a9742ca1d1db764f49ffbe3f"
+      },
+      {
+        "path": "src/core/ChiefOfStaffWaitCards.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "634fc9296c2b81a1a9894a75d0297a6b9e74a91b",
+        "stagedBlob": "eb38a0069d911079109a9ea4cffd642d0b4e12d6"
+      },
+      {
+        "path": "src/core/Level1EndorsementReplicatedStore.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "857582264c44bdc366f1eabc5b57daa2914eee25",
+        "stagedBlob": "64734cd56240445349e70e95bee4cca7bbfbbace"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 16,
+        "deleted": 5,
+        "baseBlob": "e0c3a983dce4c6923f367c3a3a45c64010e70b73",
+        "stagedBlob": "2fd33f14f489dff23e287f801061e88453b47d6e"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 2,
+        "deleted": 7,
+        "baseBlob": "c2de95ccc8d239100d0b210f761a24072aa0e713",
+        "stagedBlob": "6845b5c133c2e806da20efc4403c8a8c1658bb44"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "11befa2d754c75291ed2400300bc9e7cd1be3e9b",
+        "stagedBlob": "5d75577d9b070f04644abb1e1e4facf094b3fa5b"
+      },
+      {
+        "path": "src/core/WorkCardStore.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "eda00cbdc71b3d091ed207ce44f39c18ddc8498f",
+        "stagedBlob": "b17416c10f572381d1890ac04d4891538346a51c"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 5,
+        "baseBlob": "0134f46a2eeda4e38b8aeae6b296f4d8f7174cb6",
+        "stagedBlob": "b16b3acf12c50525cdab5395cf2b2c2f7ff00b70"
+      },
+      {
+        "path": "src/core/leaseGatedSpawn.ts",
+        "added": 0,
+        "deleted": 416,
+        "baseBlob": "04cab775e470279eb1717b033c7ed0f1e3a7f23c",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/core/machineCoherenceManifest.ts",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "02827a88a57acfa7449e83a721856a5c6a41c8c4",
+        "stagedBlob": "0224ad0eba0dd8692a04e500ac8f47b8c06dab2d"
+      },
+      {
+        "path": "src/core/nobodyPollingRecovery.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "88b14d8d3531069380451386872220f91a8e7a37",
+        "stagedBlob": "27d49b4aeed8f1d5c32bbc4ef5c459233e148410"
+      },
+      {
+        "path": "src/data/awareness/phone-work-cards.md",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "6a6d3f86c379856bb54d662d4f528620b1ca6816",
+        "stagedBlob": "2e703f5576757e867be9c9bba537b269ce316d0a"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "8534f2288589c5e573c2873ed30faf3710204560",
+        "stagedBlob": "32dd231e13ae27e3ed6cad17b42da9f2d11e0015"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "34269f9ba41703862eb6594a307ba0216c4fdb1a",
+        "stagedBlob": "5f7a627e73c4e44dc21af5fe1e81d3a8863dfb27"
+      },
+      {
+        "path": "src/server/everydayPhoneTap.ts",
+        "added": 105,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "95387535c8a5edd9041c4a018719909deedcd3b4"
+      },
+      {
+        "path": "src/server/level1EndorsementReader.ts",
+        "added": 15,
+        "deleted": 4,
+        "baseBlob": "3f34ab668ae2e4cd9559014d955281b734ce281c",
+        "stagedBlob": "812859097b6ecf94dcd991bf54dcfc161add2332"
+      },
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "742a35c86b9108a1f2ab5225c46014eaa96c1b72",
+        "stagedBlob": "3392a05e75da7ef7cba83ce971a561f67d41006e"
+      },
+      {
+        "path": "src/server/mobilePermissionsRoutes.ts",
+        "added": 42,
+        "deleted": 13,
+        "baseBlob": "0ac02491301f575cd7da3af3d238c8d36358d6fa",
+        "stagedBlob": "e18595bdcad76b46a80a64fef4d48f2f4268ae4c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 14,
+        "deleted": 48,
+        "baseBlob": "194ce14448d06224fe2e5bab70468d73c3ce740c",
+        "stagedBlob": "87caa8711cb89aa7256342d1edf00970855afc7b"
+      },
+      {
+        "path": "src/threadline/topicRespawnHook.ts",
+        "added": 2,
+        "deleted": 7,
+        "baseBlob": "305aba89aaeb37b9c379b8345987d5ea9cb41d46",
+        "stagedBlob": "c526dd9ebf0881bc1fc50497de4ab050421aa9eb"
+      }
+    ]
+  }
+}
