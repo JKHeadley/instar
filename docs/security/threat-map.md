@@ -115,7 +115,7 @@ Blast radius is what a successful bypass yields:
   encryption where keys are known) and over a direct HTTP peer protocol on the tunnel
   (`/threadline/handshake/*`, `/threadline/messages/receive`, backfill). A message can become a session.
   Trust levels (`untrusted` → `autonomous`) live in `AgentTrustManager`; gates include
-  `InboundMessageGate`, `CredentialShareGate`, `AutonomyGate`, `OperatorConfirmGate`, verified and invite
+  `InboundMessageGate`, `CredentialShareGate`, `OperatorConfirmGate`, verified and invite
   pairing, and the grounding preamble that frames peer text as untrusted (`src/threadline/`).
 - **Existing controls.** Signed requests with timestamp and nonce windows, the inbound-id ledger, anti-hijack
   thread ownership, per-name handshake rate limits, trust-tier message limits, credential shares only

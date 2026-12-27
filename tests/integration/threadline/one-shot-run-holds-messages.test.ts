@@ -106,7 +106,7 @@ describe('messages for a conversation, by the kind of its session', () => {
       {
         get: (id: string) => entries.get(id) ?? null, save: (id: string, e: Record<string, unknown>) => { entries.set(id, e); },
         getBySessionName: () => [], getBySessionUuid: () => [], listActive: () => [],
-      } as never, {} as never, { localAgent: 'local', localMachine: 'here' }, null, delivery,
+      } as never, {} as never, { localAgent: 'local', localMachine: 'here' }, delivery,
     );
     (router as { keepHeldMessages?: (o: { stateDir: string }) => void }).keepHeldMessages?.({ stateDir: dir });
     manager.on('sessionComplete', (s: Session) => router.onSessionComplete(s.tmuxSession, s.claudeSessionId));

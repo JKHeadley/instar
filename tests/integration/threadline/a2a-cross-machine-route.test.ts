@@ -275,7 +275,7 @@ describe('A2A cross-machine route — two servers of one agent, a real relay, a 
     const hRouter = new ThreadlineRouter(
       { getThread: vi.fn().mockResolvedValue(null) } as never, hSpawn as never, hResume,
       { getThread: vi.fn().mockResolvedValue(null), exists: vi.fn(), save: vi.fn() } as never,
-      { localAgent: AGENT, localMachine: 'm_holder' }, null as never, null as never,
+      { localAgent: AGENT, localMachine: 'm_holder' }, null as never,
     );
     hRouter.setTopicLinkageHandler(hLinkage);
     // The same hand-off server.ts makes for a gate-passed relay message.

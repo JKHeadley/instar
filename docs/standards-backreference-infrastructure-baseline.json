@@ -248,7 +248,6 @@
     "src/server/stopGate.ts",
     "src/tasks/RateLimiter.ts",
     "src/threadline/A2AGateway.ts",
-    "src/threadline/AutonomyGate.ts",
     "src/threadline/CircuitBreaker.ts",
     "src/threadline/CredentialShareGate.ts",
     "src/threadline/DNSVerifier.ts",

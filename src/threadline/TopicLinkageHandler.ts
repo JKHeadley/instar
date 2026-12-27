@@ -427,6 +427,12 @@ export class TopicLinkageHandler {
     };
   }
 
+  /** The topic's registered session, if that is a one-shot run which still works. */
+  oneShotRunOf(topicId: number | undefined): string | null {
+    const name = topicId === undefined ? null : this.deps.getSessionForTopic?.(topicId);
+    return name && this.deps.isOneShotRun?.(name) === true && this.deps.isSessionAlive(name) ? name : null;
+  }
+
   /**
    * Inbound dispatch (§5.3 of the spec). Returns null when the thread has no
    * topic linkage (caller falls back to thread-worker path).
@@ -544,10 +550,10 @@ export class TopicLinkageHandler {
         remoteAgent: message.from.agent,
       });
 
-    // The remembered name may belong to a one-shot run. Nothing is typed into that; the topic's own
+    // Either name may belong to a one-shot run. Nothing is typed into that; the topic's own
     // session is woken instead, as for a session that has ended.
-    const originName = threadEntry.originSessionName ?? null;
-    const sessionName = liveSessionName ?? (originName && this.deps.isOneShotRun?.(originName) === true ? null : originName);
+    const named = liveSessionName ?? threadEntry.originSessionName ?? null;
+    const sessionName = named && this.deps.isOneShotRun?.(named) === true ? null : named;
     let deliveryMode: TopicDeliveryMode = 'failure-visible';
     let pendingSettled: Promise<LiveInjectSettlement> | null = null;
     // a2a-required-acknowledgment D5: the session that actually has it. A respawn

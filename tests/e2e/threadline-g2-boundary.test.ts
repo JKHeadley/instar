@@ -60,7 +60,6 @@ describe('G2 positive authorization boundary (D-C)', () => {
     const GATES = [
       'src/core/ExternalOperationGate.ts',
       'src/feedback-factory/cutoverReadiness.ts',
-      'src/threadline/ApprovalQueue.ts',
       'src/threadline/AuthorizationPolicy.ts',
       'src/threadline/OperatorConfirmGate.ts',
     ];

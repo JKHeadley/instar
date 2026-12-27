@@ -88,7 +88,7 @@ describe('relay ack waits for delivery on a non-topic-bound thread (ACT-091)', (
     const spawn = { evaluate, handleDenial: vi.fn(), getStatus: vi.fn().mockReturnValue({ cooldowns: [], pendingRetries: 0 }), reset: vi.fn() };
     const store = { getThread: vi.fn().mockResolvedValue(null), exists: vi.fn(), save: vi.fn() };
     return new ThreadlineRouter({ getThread: vi.fn().mockResolvedValue(null) } as never, spawn as never, new ThreadResumeMap(stateDir, dir), store as never,
-      { localAgent: 'echo', localMachine: 'local' }, null as never, null as never);
+      { localAgent: 'echo', localMachine: 'local' }, null as never);
   }
 
   /** The handler's ack stage for a first, non-topic-bound message. */
@@ -258,7 +258,7 @@ describe('relay ack waits for delivery on a non-topic-bound thread (ACT-091)', (
     });
     const store = { getThread: vi.fn().mockResolvedValue(null), exists: vi.fn(), save: vi.fn() };
     const r = new ThreadlineRouter({ getThread: vi.fn().mockResolvedValue(null) } as never, spawns as never, new ThreadResumeMap(stateDir, dir), store as never,
-      { localAgent: 'echo', localMachine: 'local' }, null as never, null as never);
+      { localAgent: 'echo', localMachine: 'local' }, null as never);
     return { router: r, spawns, spawnSession };
   }
 

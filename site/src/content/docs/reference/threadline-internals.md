@@ -477,28 +477,6 @@ token.
 The modules below are complete and unit-tested, but nothing in the server's boot path
 constructs them. Treat them as available building blocks, not as running behaviour.
 
-### AutonomyGate
-
-`src/threadline/AutonomyGate.ts` decides how an inbound agent message is shown to the
-user, by autonomy profile: cautious (queue for approval), supervised (deliver and
-notify), collaborative (deliver silently and add to a digest), autonomous (deliver and
-log). `evaluate` returns the decision; `blockAgent`, `pauseAgent`, `resumeAgent`,
-`approveMessage` and `rejectMessage` are the controls. `ThreadlineRouter` accepts one,
-but `src/commands/server.ts` passes `null` for it.
-
-### ApprovalQueue
-
-`src/threadline/ApprovalQueue.ts` holds messages waiting for the user's approval in
-`threadline/approval-queue.json`. `enqueue`, `approve`, `reject`, `pendingCount` and
-`pruneExpired` are its methods. It is owned by `AutonomyGate`.
-
-### DigestCollector
-
-`src/threadline/DigestCollector.ts` accumulates silently delivered messages in
-`threadline/digest.json` for a periodic summary. `addEntry` records one,
-`shouldSendDigest` checks the interval, `generateDigest` builds the text and
-`markDigestSent` resets it. It is owned by `AutonomyGate`.
-
 ### A2AGateway
 
 `src/threadline/A2AGateway.ts` translates between the open A2A JSON-RPC protocol and

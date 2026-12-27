@@ -442,7 +442,7 @@ describe('through a REAL ThreadlineRouter — a topic-bound reply never spawns o
     const store = { getThread: vi.fn().mockResolvedValue(null), exists: vi.fn(), save: vi.fn() };
     const msgRouter = { getThread: vi.fn().mockResolvedValue(null) };
     const router = new ThreadlineRouter(msgRouter as never, spawn as never, r.deps.threadResumeMap, store as never,
-      { localAgent: 'echo', localMachine: SELF }, null as never, null as never);
+      { localAgent: 'echo', localMachine: SELF }, null as never);
     router.setTopicLinkageHandler(r.handler);
     return { r, router };
   }

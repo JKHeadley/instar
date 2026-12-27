@@ -399,7 +399,7 @@ describe('ThreadlineRouter — Relay Integration', () => {
       let fakeNow = 1_000_000;
       const clockRouter = new ThreadlineRouter(
         messageRouter as never, spawnManager as never, threadResumeMap as never,
-        createMockMessageStore() as never, routerConfig, null, null, undefined, () => fakeNow,
+        createMockMessageStore() as never, routerConfig, null, undefined, () => fakeNow,
       );
       const ctx = createRelayContext({
         trust: { kind: 'verified', senderFingerprint: 'fp-ttl' },
@@ -424,7 +424,7 @@ describe('ThreadlineRouter — Relay Integration', () => {
       let fakeNow = 2_000_000;
       const clockRouter = new ThreadlineRouter(
         messageRouter as never, spawnManager as never, threadResumeMap as never,
-        createMockMessageStore() as never, routerConfig, null, null, undefined, () => fakeNow,
+        createMockMessageStore() as never, routerConfig, null, undefined, () => fakeNow,
       );
       const ctx = createRelayContext({
         trust: { kind: 'verified', senderFingerprint: 'fp-sliding' },
@@ -443,7 +443,7 @@ describe('ThreadlineRouter — Relay Integration', () => {
       let fakeNow = 3_000_000;
       const clockRouter = new ThreadlineRouter(
         messageRouter as never, spawnManager as never, threadResumeMap as never,
-        createMockMessageStore() as never, routerConfig, null, null, undefined, () => fakeNow,
+        createMockMessageStore() as never, routerConfig, null, undefined, () => fakeNow,
       );
       const ctx = createRelayContext({
         trust: { kind: 'verified', senderFingerprint: 'fp-absolute' },

@@ -2,12 +2,11 @@
  * ThreadlineRouter — Wires ThreadResumeMap into the existing message receive pipeline.
  *
  * When a cross-agent message arrives for this agent:
- * 1. (Phase 2) Check the AutonomyGate for visibility/approval gating
- * 2. Check if a ThreadResumeMap entry exists for this threadId
- * 3. If yes → resume that Claude session (--resume UUID)
- * 4. If no → spawn a new session, save the mapping
- * 5. Inject thread history into the session context
- * 6. On session end → persist the UUID back to ThreadResumeMap
+ * 1. Check if a ThreadResumeMap entry exists for this threadId
+ * 2. If yes → resume that Claude session (--resume UUID)
+ * 3. If no → spawn a new session, save the mapping
+ * 4. Inject thread history into the session context
+ * 5. On session end → persist the UUID back to ThreadResumeMap
  *
  * The ThreadlineRouter hooks into the existing message pipeline — it does NOT
  * replace the MessageRouter. It handles the spawn/resume decision for threaded
@@ -22,7 +21,6 @@ import type { MessageStore } from '../messaging/MessageStore.js';
 import type { IMessageDelivery } from '../messaging/types.js';
 import type { MessageEnvelope, AgentMessage } from '../messaging/types.js';
 import type { ThreadResumeMap, ThreadResumeEntry, ThreadStartingPoint, ThreadState } from './ThreadResumeMap.js';
-import type { AutonomyGate } from './AutonomyGate.js';
 import type { AgentTrustLevel } from './AgentTrustManager.js';
 import { buildRelayGroundingPreamble, tagExternalMessage, RELAY_HISTORY_LIMITS } from './RelayGroundingPreamble.js';
 import type { RelayGroundingContext } from './RelayGroundingPreamble.js';
@@ -30,7 +28,7 @@ import { WarmSessionPeerConflictError } from './WarmSessionPool.js';
 import type { WarmSessionPool } from './WarmSessionPool.js';
 import { topicRef } from '../messaging/shared/topicRef.js';
 import { requiredAckInstructionForPlace } from './requiredAck.js';
-import { HeldForRunStore, mergeHeldMessages, messagesForOneStart, HELD_MAX_AGE_MS, type HeldConversation, type HeldProblem } from './heldForRun.js';
+import { HeldForRunStore, mergeHeldMessages, messagesForOneStart, HELD_MAX_AGE_MS, type HeldConversation, type HeldProblem, provenSender, type AskingRun, type HeldMessage } from './heldForRun.js';
 import { AGENT_SESSIONS_REFUSED_REASON, type PeerAdmission } from '../users/peerPlaceAdmission.js';
 
 // ── Types ───────────────────────────────────────────────────────
@@ -195,7 +193,7 @@ export interface ThreadlineHandleResult {
   queued?: boolean;
   /**
    * a2a-required-acknowledgment D2: the spawn manager's queue admitted THIS payload.
-   * `queued` alone is also set on the approval path and undelivered topic routes.
+   * `queued` alone is also set on undelivered topic routes.
    */
   spawnQueued?: boolean;
   /** The message reached a topic session on another machine, so it is not watched. */
@@ -223,16 +221,16 @@ export interface ThreadlineHandleResult {
   sessionName?: string;
   /** Error message if handling failed */
   error?: string;
-  /** Gate decision (if autonomy gate is active) */
+  /** Legacy decision understood by the inbound ledger */
   gateDecision?: string;
-  /** Approval ID (if message was queued for approval) */
+  /** Legacy approval reference */
   approvalId?: string;
   /**
    * Which listed hand-off happened (inbound-id ledger §1). Set ONLY on the
    * allowlisted success shapes: `live` (inject), `cold` (headless spawn for a
    * new or resumed thread), `warm` (keep-alive spawn), `topic` (topic-linkage
-   * live-inject), `approval` (queued for approval), `held` (kept until a one-shot
-   * run has ended; see heldForRun.ts). Absent ⇒ not a hand-off.
+   * live-inject), `approval` (legacy result only), `held` (kept until a one-shot
+   * run has ended, see heldForRun.ts). Absent ⇒ not a hand-off.
    */
   path?: 'live' | 'cold' | 'warm' | 'topic' | 'approval' | 'held';
 }
@@ -419,6 +417,18 @@ export function buildBoundedHistorySection(
  */
 const TRUST_ORDER: ReadonlyArray<AgentTrustLevel> = ['untrusted', 'verified', 'trusted', 'autonomous'];
 
+const ASKED_MAX_BYTES = 4 * 1024;
+const askedNotice = (question: string): string => `This answers a question that an earlier run of yours asked on this conversation. That run has ended. It had asked:
+${question}`;
+
+/** What the server knows about the one-shot runs it started. */
+export interface OneShotRuns {
+  /** The id of the running one-shot run with this name, else null. */
+  running(sessionName: string): string | null;
+  /** The transcript a finished run can be resumed from. Null for a job and for a run with a fixed tool list. */
+  transcript(sessionId: string): string | null;
+}
+
 /** What an entry point states about the sender of an inbound message. */
 export interface InboundOptions {
   /**
@@ -500,7 +510,6 @@ export class ThreadlineRouter {
   private readonly threadResumeMap: ThreadResumeMap;
   private readonly messageStore: MessageStore;
   private readonly config: ThreadlineRouterConfig;
-  private readonly autonomyGate: AutonomyGate | null;
   /** Optional live-session injection delivery (PR-4). When set, the router
    *  will try to inject inbound messages directly into an already-running
    *  session for the thread before falling back to spawn/resume. */
@@ -575,8 +584,14 @@ export class ThreadlineRouter {
   /** Starts of held messages that are under way, by conversation. */
   private readonly heldStarts = new Map<string, Promise<void>>();
   private readonly windowGoneOnce = new Set<string>();
+  /** Transcripts that a held start is going on with right now. */
+  private readonly resuming = new Set<string>();
+  /** What was remembered before a question, and which questions were not sent. Needed only until its send has ended. */
+  private readonly askedBefore = new WeakMap<AskingRun, AskingRun | null>();
+  private readonly notSent = new WeakSet<AskingRun>();
   private isWindowGone: ((sessionName: string) => boolean) | null = null;
   private onHeldProblem: ((problem: HeldProblem) => void) | null = null;
+  private runs: OneShotRuns | null = null;
   private heldLookMs: number | null = null;
   private heldLookTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -602,7 +617,6 @@ export class ThreadlineRouter {
     threadResumeMap: ThreadResumeMap,
     messageStore: MessageStore,
     config: Partial<ThreadlineRouterConfig> & Pick<ThreadlineRouterConfig, 'localAgent' | 'localMachine'>,
-    autonomyGate?: AutonomyGate | null,
     messageDelivery?: IMessageDelivery | null,
     onLedgerEvent?: (evt: ThreadlineLedgerEvent) => void,
     nowFn?: () => number,
@@ -619,7 +633,6 @@ export class ThreadlineRouter {
       maxHistoryMessages: DEFAULT_MAX_HISTORY,
       ...config,
     };
-    this.autonomyGate = autonomyGate ?? null;
     this.messageDelivery = messageDelivery ?? null;
     this.onLedgerEvent = onLedgerEvent ?? null;
     this.nowFn = nowFn ?? (() => Date.now());
@@ -977,41 +990,6 @@ export class ThreadlineRouter {
     if (!topicLinked && !takeSpawnGuard()) return spawnInProgressRefusal();
 
     try {
-
-      // Phase 2: Check the autonomy gate before processing
-      if (this.autonomyGate) {
-        const gateResult = await this.autonomyGate.evaluate(envelope);
-
-        switch (gateResult.decision) {
-          case 'block':
-            return {
-              handled: false,
-              accepted: false,
-              delivered: false,
-              threadId,
-              gateDecision: 'block',
-              error: `Blocked by autonomy gate: ${gateResult.reason}`,
-            };
-
-          case 'queue-for-approval':
-            return {
-              handled: true,
-              accepted: true,
-              delivered: false,
-              queued: true,
-              threadId,
-              gateDecision: 'queue-for-approval',
-              approvalId: gateResult.approvalId,
-              path: 'approval',
-            };
-
-          case 'notify-and-deliver':
-          case 'deliver':
-            // Continue with normal spawn/resume flow
-            break;
-        }
-      }
-
       // (existingEntry — the resume entry — was read above, before the guard.)
 
       // THREAD-TOPIC-LINKAGE-SPEC.md: when the thread carries an originTopicId
@@ -1032,83 +1010,12 @@ export class ThreadlineRouter {
         // Not topic-linked here, so the spawn guard was taken at the top already.
       }
 
-      if (topicLinked && this.topicLinkageHandler && existingEntry?.originTopicId !== undefined) {
-        try {
-          // Inbound-id ledger §1: a resent copy must stay labelled on the
-          // topic path too — the notice goes in front of the body here because
-          // the handler owns its own framing.
-          const topicEnvelope = notice
-            ? { ...envelope, message: { ...envelope.message, body: withServerNotice(envelope.message.body, notice) } }
-            : envelope;
-          // Peer text stays inside the handler's own untrusted framing; the fixed
-          // instruction is handed over separately so it lands outside it.
-          const outcome = await this.topicLinkageHandler.tryRouteReplyToTopic({
-            envelope: topicEnvelope,
-            requiredAckInstruction: relayContext?.requiredAck?.instruction,
-            threadEntry: {
-              remoteAgent: existingEntry.remoteAgent,
-              subject: existingEntry.subject,
-              originTopicId: existingEntry.originTopicId,
-              originSessionName: existingEntry.originSessionName,
-              machineOrigin: existingEntry.machineOrigin,
-            },
-          });
-          if (outcome.kind === 'routed' && outcome.deliveryMode === 'live-inject-pending' && outcome.settled) {
-            // ACT-091: queued input in a busy session — not delivered YET. The
-            // verdict follows once the text has left the prompt; the relay
-            // handler settles its ack from `deliveryPending`, never from here.
-            console.log(
-              `[ThreadlineRouter] Topic-linked reply on thread ${threadId} → topic ${existingEntry.originTopicId}: live-inject-pending (queued in a busy session; confirming)`,
-            );
-            return {
-              handled: true,
-              accepted: true,
-              delivered: false,
-              threadId,
-              injected: false,
-              ...(outcome.sessionName ? { sessionName: outcome.sessionName } : {}),
-              deliveryPending: outcome.settled.then(
-                ({ outcome: o, settlement }) => {
-                  const delivered = o.kind === 'routed' && o.deliveryMode === 'live-inject';
-                  console.log(
-                    `[ThreadlineRouter] Topic-linked reply on thread ${threadId} → topic ${existingEntry.originTopicId}: pending inject settled ${settlement}${delivered ? '' : ' (no live session received it)'}`,
-                  );
-                  return { delivered, reason: settlement };
-                },
-                (err: unknown) => ({ delivered: false, reason: `settle-error: ${err instanceof Error ? err.message : String(err)}` }),
-              ),
-            };
-          }
-          if (outcome.kind === 'routed') {
-            // ACT-091: `delivered`/`resumed` describe what a LIVE session
-            // actually received. `resume-pending` reached no session, so it is
-            // neither delivered nor resumed — reporting `resumed: true` for it
-            // made the relay log "Resumed session" for a message that landed
-            // nowhere.
-            const delivered =
-              outcome.deliveryMode === 'live-inject' || outcome.deliveryMode === 'respawn-inject';
-            console.log(
-              `[ThreadlineRouter] Topic-linked reply on thread ${threadId} → topic ${existingEntry.originTopicId}: ${outcome.deliveryMode}${delivered ? '' : ' (no live session received it)'}`,
-            );
-            return {
-              handled: true,
-              accepted: true,
-              delivered,
-              queued: delivered ? undefined : true,
-              threadId,
-              injected: outcome.deliveryMode === 'live-inject',
-              resumed: outcome.deliveryMode === 'respawn-inject',
-              ...(delivered ? { path: 'topic' as const } : {}),
-              ...(outcome.sessionName ? { sessionName: outcome.sessionName } : {}),
-              ...(outcome.remote ? { remoteTopic: true } : {}),
-            };
-          }
-          // 'no-linkage' or 'topic-expired' → fall through to existing path.
-        } catch (err) {
-          console.warn(
-            `[ThreadlineRouter] TopicLinkageHandler threw for thread ${threadId}: ${err instanceof Error ? err.message : String(err)} — falling through to thread-worker path`,
-          );
-        }
+      if (topicLinked && existingEntry) {
+        // The topic's own session may be a one-shot run: nothing is typed into that either.
+        const run = this.topicLinkageHandler?.oneShotRunOf?.(existingEntry.originTopicId) ?? null;
+        if (run || this.held.get(threadId)) return this.holdForRun(threadId, run, envelope, relayContext, opts)!;
+        const routed = await this.routeToTopic(threadId, existingEntry, envelope, relayContext, notice);
+        if (routed) return routed;
         // Falling through to the thread-worker path: now take the per-thread
         // spawn guard it relies on (ACT-091 — see above).
         if (!takeSpawnGuard()) return spawnInProgressRefusal();
@@ -1116,7 +1023,8 @@ export class ThreadlineRouter {
 
       // Nothing is typed into a one-shot run, and nothing is started beside it. Asked before any
       // injection, so a failed one can never lead to a second start.
-      const heldResult = this.holdForOneShotRun(threadId, existingEntry, envelope, relayContext, opts);
+      const asker = existingEntry || placeFp ? null : this.askerAnsweredBy(threadId, provenSender(relayContext, opts));
+      const heldResult = this.holdForRun(threadId, asker ? this.askerAtWork(asker) : this.runOn(existingEntry), envelope, relayContext, opts, asker ?? undefined);
       if (heldResult) return heldResult;
 
       // Memory privacy: the peer's own place (memory-privacy-agent-places §3-§4).
@@ -1162,6 +1070,94 @@ export class ThreadlineRouter {
     }
   }
 
+  /** Give a reply to the topic its conversation belongs to. Null: no such topic, the thread's own path goes on. */
+  private async routeToTopic(
+    threadId: string,
+    entry: ThreadResumeEntry,
+    envelope: MessageEnvelope,
+    relayContext: RelayMessageContext | undefined,
+    notice: string | null,
+  ): Promise<CompleteThreadlineHandleResult | null> {
+    if (!this.topicLinkageHandler || entry.originTopicId === undefined) return null;
+    try {
+      // Inbound-id ledger §1: a resent copy must stay labelled on the
+      // topic path too — the notice goes in front of the body here because
+      // the handler owns its own framing.
+      const topicEnvelope = notice
+        ? { ...envelope, message: { ...envelope.message, body: withServerNotice(envelope.message.body, notice) } }
+        : envelope;
+      // Peer text stays inside the handler's own untrusted framing; the fixed
+      // instruction is handed over separately so it lands outside it.
+      const outcome = await this.topicLinkageHandler.tryRouteReplyToTopic({
+        envelope: topicEnvelope,
+        requiredAckInstruction: relayContext?.requiredAck?.instruction,
+        threadEntry: {
+          remoteAgent: entry.remoteAgent,
+          subject: entry.subject,
+          originTopicId: entry.originTopicId,
+          originSessionName: entry.originSessionName,
+          machineOrigin: entry.machineOrigin,
+        },
+      });
+      if (outcome.kind === 'routed' && outcome.deliveryMode === 'live-inject-pending' && outcome.settled) {
+        // ACT-091: queued input in a busy session — not delivered YET. The
+        // verdict follows once the text has left the prompt; the relay
+        // handler settles its ack from `deliveryPending`, never from here.
+        console.log(
+          `[ThreadlineRouter] Topic-linked reply on thread ${threadId} → topic ${entry.originTopicId}: live-inject-pending (queued in a busy session; confirming)`,
+        );
+        return {
+          handled: true,
+          accepted: true,
+          delivered: false,
+          threadId,
+          injected: false,
+          ...(outcome.sessionName ? { sessionName: outcome.sessionName } : {}),
+          deliveryPending: outcome.settled.then(
+            ({ outcome: o, settlement }) => {
+              const delivered = o.kind === 'routed' && o.deliveryMode === 'live-inject';
+              console.log(
+                `[ThreadlineRouter] Topic-linked reply on thread ${threadId} → topic ${entry.originTopicId}: pending inject settled ${settlement}${delivered ? '' : ' (no live session received it)'}`,
+              );
+              return { delivered, reason: settlement };
+            },
+            (err: unknown) => ({ delivered: false, reason: `settle-error: ${err instanceof Error ? err.message : String(err)}` }),
+          ),
+        };
+      }
+      if (outcome.kind === 'routed') {
+        // ACT-091: `delivered`/`resumed` describe what a LIVE session
+        // actually received. `resume-pending` reached no session, so it is
+        // neither delivered nor resumed — reporting `resumed: true` for it
+        // made the relay log "Resumed session" for a message that landed
+        // nowhere.
+        const delivered =
+          outcome.deliveryMode === 'live-inject' || outcome.deliveryMode === 'respawn-inject';
+        console.log(
+          `[ThreadlineRouter] Topic-linked reply on thread ${threadId} → topic ${entry.originTopicId}: ${outcome.deliveryMode}${delivered ? '' : ' (no live session received it)'}`,
+        );
+        return {
+          handled: true,
+          accepted: true,
+          delivered,
+          queued: delivered ? undefined : true,
+          threadId,
+          injected: outcome.deliveryMode === 'live-inject',
+          resumed: outcome.deliveryMode === 'respawn-inject',
+          ...(delivered ? { path: 'topic' as const } : {}),
+          ...(outcome.sessionName ? { sessionName: outcome.sessionName } : {}),
+          ...(outcome.remote ? { remoteTopic: true } : {}),
+        };
+      }
+      // 'no-linkage' or 'topic-expired' → fall through to existing path.
+    } catch (err) { // @silent-fallback-ok: written to the log, and the message goes on to the worker of its thread
+      console.warn(
+        `[ThreadlineRouter] TopicLinkageHandler threw for thread ${threadId}: ${err instanceof Error ? err.message : String(err)} — falling through to thread-worker path`,
+      );
+    }
+    return null;
+  }
+
   // ── Messages that wait for a one-shot run ───────────────────
 
   /**
@@ -1173,17 +1169,20 @@ export class ThreadlineRouter {
     isWindowGone?: (sessionName: string) => boolean;
     onProblem?: (problem: HeldProblem) => void;
     lookEveryMs?: number;
+    runs?: OneShotRuns;
   }): void {
+    this.runs = opts.runs ?? null;
     this.isWindowGone = opts.isWindowGone ?? null;
     this.onHeldProblem = opts.onProblem ?? null;
     this.held = new HeldForRunStore(opts.stateDir, opts.onProblem);
+    this.held.dropAskersBefore(this.nowFn() - HELD_MAX_AGE_MS);
     this.heldLookMs = opts.lookEveryMs ?? 30_000;
     this.planHeldLook();
   }
 
-  /** The next look, only while something is held. */
+  /** The next look, only while something is held or a question of a run is open. */
   private planHeldLook(): void {
-    if (this.heldLookMs === null || this.heldLookTimer || this.held.list().length === 0) return;
+    if (this.heldLookMs === null || this.heldLookTimer || (this.held.list().length === 0 && !this.held.hasAskers())) return;
     this.heldLookTimer = setTimeout(() => {
       void this.lookAtHeldMessages().finally(() => { this.heldLookTimer = null; this.planHeldLook(); });
     }, this.heldLookMs);
@@ -1195,23 +1194,79 @@ export class ThreadlineRouter {
     return this.held.get(threadId) !== null;
   }
 
-  /** Hold the message when its conversation runs as a one-shot run, or already holds an earlier message. */
-  private holdForOneShotRun(
+  /**
+   * Remember for 24 hours that a one-shot run of ours asks `peer` on this conversation, so that the
+   * answer goes to that run. The name only finds the run in the server's own list. Returns how to
+   * forget it again when the question was not sent; null when nothing was remembered.
+   */
+  rememberAsker(threadId: string, sessionName: string, peer: string, question: string): (() => void) | null {
+    const sessionId = this.runs?.running(sessionName);
+    if (!sessionId || !peer) return null;
+    const mine: AskingRun = {
+      threadId, sessionId, sessionName, peer: peer.toLowerCase(), askedAt: new Date(this.nowFn()).toISOString(), question: capMessageBody(question, ASKED_MAX_BYTES),
+    };
+    this.askedBefore.set(mine, this.held.asker(threadId));
+    this.held.setAsker(threadId, mine);
+    this.planHeldLook();
+    return () => {
+      this.notSent.add(mine);
+      // Only this question is taken back: a later one on the same conversation stands.
+      if (this.held.asker(threadId) !== mine) return;
+      let earlier = this.askedBefore.get(mine) ?? null;
+      while (earlier && (this.notSent.has(earlier) || !this.askedInTime(earlier))) earlier = this.askedBefore.get(earlier) ?? null;
+      this.held.setAsker(threadId, earlier);
+    };
+  }
+
+  /** The run has read the answer itself, while it waited for it. */
+  forgetAsker(threadId: string): void {
+    if (this.held.asker(threadId)) this.held.setAsker(threadId, null);
+  }
+
+  /** The run that asked on this conversation, if `sender` is the agent it asked. */
+  private askerAnsweredBy(threadId: string, sender: string | null): AskingRun | null {
+    const asker = this.held.asker(threadId);
+    return asker && asker.peer === sender && this.askedInTime(asker) ? asker : null;
+  }
+
+  private askedInTime(asker: AskingRun): boolean {
+    return this.nowFn() - Date.parse(asker.askedAt) < HELD_MAX_AGE_MS;
+  }
+
+  private askerAtWork(asker: AskingRun): string | null {
+    return this.runs?.running(asker.sessionName) === asker.sessionId ? asker.sessionName : null;
+  }
+
+  /**
+   * The one-shot run that works on this conversation's transcript now. A run that asked on several
+   * conversations gave its transcript to each of them, and only one run at a time may go on with it.
+   */
+  private runOn(entry: ThreadResumeEntry | null | undefined): string | null {
+    if (!entry) return null;
+    const names = [entry.sessionName, ...(entry.uuid ? this.threadResumeMap.getBySessionUuid?.(entry.uuid) ?? [] : []).map((m) => m.entry.sessionName)];
+    return names.find((name) => name && this.messageDelivery?.isOneShotRun?.(name) === true) ?? null;
+  }
+
+  /**
+   * Hold the message for `running`, or behind an earlier one that waits. An answer to `asker` takes the
+   * same way when that run has ended already: it is started at once. Null when nothing needs to wait.
+   */
+  private holdForRun(
     threadId: string,
-    entry: ThreadResumeEntry | null | undefined,
+    running: string | null,
     envelope: MessageEnvelope,
     relayContext: RelayMessageContext | undefined,
     opts: InboundOptions | undefined,
+    asker?: AskingRun,
   ): CompleteThreadlineHandleResult | null {
     const waiting = this.held.get(threadId);
-    const running = entry?.sessionName && this.messageDelivery?.isOneShotRun?.(entry.sessionName) === true ? entry.sessionName : null;
-    const sessionName = waiting?.sessionName ?? running;
+    const sessionName = waiting?.sessionName ?? running ?? asker?.sessionName;
     if (!sessionName) return null;
 
     const messageId = envelope.message.id;
     const outcome = this.held.add(threadId, sessionName, {
       messageId, heldAt: new Date(this.nowFn()).toISOString(), envelope, relayContext, opts,
-    });
+    }, asker);
     if (outcome === 'full' || outcome === 'not-written') {
       const error = outcome === 'full'
         ? 'Too many messages already wait for the running session of this thread'
@@ -1224,13 +1279,14 @@ export class ThreadlineRouter {
     const deliveryPending = new Promise<{ delivered: boolean; reason: string }>((resolve) => {
       this.heldWaiters.set(messageId, [...(this.heldWaiters.get(messageId) ?? []), resolve]);
     });
-    // The run may be over already: its end was seen before this message was written down.
+    // The run is over already, or its end was seen before this message was written down.
     if (!running) setImmediate(() => this.startHeldInBackground(threadId));
     return { handled: true, accepted: true, delivered: false, queued: true, threadId, sessionName, path: 'held', deliveryPending };
   }
 
   /** One look at every conversation that waits. Public for the timer and for tests. */
   async lookAtHeldMessages(): Promise<void> {
+    this.held.dropAskersBefore(this.nowFn() - HELD_MAX_AGE_MS);
     for (const { threadId } of this.held.list()) {
       // Read again each time: a start awaited below gives the other conversations time to change.
       const waiting = this.held.get(threadId);
@@ -1267,25 +1323,35 @@ export class ThreadlineRouter {
    * should a different one follow, it waits for the end of that next run.
    */
   private async startHeldConversation(heldThreadId: string): Promise<void> {
+    this.held.dropAskersBefore(this.nowFn() - HELD_MAX_AGE_MS); // the regular look may be up to 30 seconds late
     const waiting = this.held.get(heldThreadId);
     if (!waiting || this.pendingSpawns.has(heldThreadId)) return;
     this.pendingSpawns.add(heldThreadId);
     let over = (): void => {};
     this.heldStarts.set(heldThreadId, new Promise((resolve) => { over = resolve; }));
+    let taken: string | null = null;
     try {
-      const before = this.threadResumeMap.get(heldThreadId);
-      const elsewhere = before?.sessionName && before.sessionName !== waiting.sessionName ? before.sessionName : null;
-      if (waiting.starting && before?.sessionName && before.sessionName !== waiting.starting.from) {
+      const together = messagesForOneStart(waiting.messages);
+      const known = this.threadResumeMap.get(heldThreadId);
+      const before = known ?? this.takeUpAsker(waiting, together[0]);
+      // On a conversation of a topic the topic's session counts, not the one this record names.
+      const inTopic = before?.originTopicId !== undefined && this.topicLinkageHandler !== null;
+      const current = inTopic ? this.topicLinkageHandler!.oneShotRunOf?.(before.originTopicId) : this.runOn(before) ?? before?.sessionName;
+      const elsewhere = current && current !== waiting.sessionName ? current : null;
+      if (waiting.starting && known?.sessionName && known.sessionName !== waiting.starting.from) {
         // The server stopped right after the start: a session that was not there at the mark has the messages.
         // The same session as at the mark proves nothing, so the messages go out again rather than get lost.
-        this.settleHeld(waiting, waiting.starting.count, true, 'started-before-restart', before.sessionName);
+        this.settleHeld(waiting, waiting.starting.count, true, 'started-before-restart', known.sessionName);
         return;
       }
       if (elsewhere && this.messageDelivery?.isOneShotRun?.(elsewhere) === true) {
         this.held.waitFor(heldThreadId, elsewhere);
         return;
       }
-      const together = messagesForOneStart(waiting.messages);
+      const transcript = before?.uuid || null;
+      // Another conversation is just starting with the same transcript: the next look sees that run.
+      if (transcript && this.resuming.has(transcript)) return;
+      if (transcript) { this.resuming.add(transcript); taken = transcript; }
       if (!this.held.markStarting(heldThreadId, together.length, before?.sessionName ?? null)) return;
 
       const { envelope, relayContext, opts } = mergeHeldMessages(together);
@@ -1300,7 +1366,12 @@ export class ThreadlineRouter {
       const entry = threadId === heldThreadId ? before : this.threadResumeMap.get(threadId);
       const notice = opts?.resentNotice ?? null;
       let result: CompleteThreadlineHandleResult | null = null;
-      if (settled.placeFp && this.peerPlace) {
+      if (entry?.originTopicId !== undefined && this.linkedReplyAllowed(entry, settled.placeFp)) {
+        result = await this.routeToTopic(threadId, entry, envelope, relayContext, notice);
+      }
+      if (result) {
+        // The topic has it.
+      } else if (settled.placeFp && this.peerPlace) {
         result = await this.deliverToPeerPlace(threadId, settled.placeFp, entry, envelope, relayContext, notice, opts?.localTrustLevel, true);
       } else if (entry) {
         if (elsewhere) result = await this.tryInjectIntoLiveSession(threadId, entry, envelope, relayContext, notice, opts?.localTrustLevel);
@@ -1308,11 +1379,12 @@ export class ThreadlineRouter {
       } else {
         const localSigner = relayContext ? null : opts?.localSignerFingerprint ?? null;
         const began = localSigner ? this.threadResumeMap.startingPoint?.(threadId) ?? null : null;
-        result = await this.spawnNewThread(threadId, envelope, relayContext, notice, null, localSigner, began, true);
+        const asked = waiting.asker?.question && provenSender(relayContext, opts) === waiting.asker.peer ? askedNotice(waiting.asker.question) : null;
+        result = await this.spawnNewThread(threadId, envelope, relayContext, [notice, asked].filter(Boolean).join('\n\n') || null, null, localSigner, began, true);
       }
       if (result.accepted) {
         console.log(`[ThreadlineRouter] ${together.length} held message(s) of thread ${heldThreadId} went out together after ${waiting.sessionName} had ended`);
-        this.settleHeld(waiting, together.length, result.delivered, result.delivered ? 'started-after-run' : 'queued-not-typed', result.sessionName);
+        this.settleHeld(waiting, together.length, result.delivered, result.delivered ? 'started-after-run' : 'queued-not-typed', result.sessionName, result.deliveryPending);
         return;
       }
       // Refused for now (a pause between starts, no free slot): the messages stay here.
@@ -1328,8 +1400,27 @@ export class ThreadlineRouter {
     } finally {
       this.pendingSpawns.delete(heldThreadId);
       this.heldStarts.delete(heldThreadId);
+      if (taken) this.resuming.delete(taken);
       over();
     }
+  }
+
+  /**
+   * The conversation has no session yet, and the first waiting message answers a run's question: give it
+   * that run's transcript, so that the run goes on. Null when there is none to go on with (a job, a
+   * run with a fixed tool list, no transcript): then a new session gets the question and the answer.
+   */
+  private takeUpAsker(waiting: HeldConversation, first: HeldMessage): ThreadResumeEntry | null {
+    const { asker, threadId } = waiting;
+    if (!asker || provenSender(first.relayContext, first.opts) !== asker.peer) return null;
+    const uuid = this.runs?.transcript(asker.sessionId);
+    if (!uuid) return null;
+    const now = new Date(this.nowFn()).toISOString();
+    this.threadResumeMap.save(threadId, {
+      uuid, sessionName: asker.sessionName, createdAt: now, savedAt: now, lastAccessedAt: now,
+      remoteAgent: asker.peer, subject: first.envelope.message.subject, state: 'idle', pinned: false, messageCount: 1,
+    }, first.relayContext ? undefined : asker.peer);
+    return this.threadResumeMap.get(threadId);
   }
 
   private startHeldInBackground(threadId: string): void {
@@ -1342,13 +1433,19 @@ export class ThreadlineRouter {
    * The first `count` messages are done. Any others wait for the end of `nextSession` if that is a
    * one-shot run; a session that reads its window gets them at the next look.
    */
-  private settleHeld(waiting: HeldConversation, count: number, delivered: boolean, reason: string, nextSession?: string): void {
+  private settleHeld(
+    waiting: HeldConversation, count: number, delivered: boolean, reason: string, nextSession?: string,
+    later?: Promise<{ delivered: boolean; reason: string }>,
+  ): void {
     const nextRun = nextSession && this.messageDelivery?.isOneShotRun?.(nextSession) === true ? nextSession : undefined;
     this.held.removeFirst(waiting.threadId, count, nextRun);
     this.heldRefusals.delete(waiting.threadId);
     this.windowGoneOnce.delete(waiting.sessionName);
     for (const { messageId } of waiting.messages.slice(0, count)) {
-      for (const resolve of this.heldWaiters.get(messageId) ?? []) resolve({ delivered, reason });
+      for (const resolve of this.heldWaiters.get(messageId) ?? []) {
+        if (later) void later.then(resolve);
+        else resolve({ delivered, reason });
+      }
       this.heldWaiters.delete(messageId);
     }
   }

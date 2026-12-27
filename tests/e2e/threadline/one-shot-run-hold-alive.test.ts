@@ -47,7 +47,7 @@ describe('across a server restart, with the real recovery', () => {
         {
           get: (id: string) => entries.get(id) ?? null, save: (id: string, e: Record<string, unknown>) => { entries.set(id, e); },
           getBySessionName: () => [], getBySessionUuid: () => [], listActive: () => [],
-        } as never, {} as never, { localAgent: 'self', localMachine: 'here' }, null,
+        } as never, {} as never, { localAgent: 'self', localMachine: 'here' },
         { deliverToSession, isOneShotRun: (n: string) => oneShot.has(n) } as never,
       ) as ThreadlineRouter & { keepHeldMessages?(o: { stateDir: string }): void; lookAtHeldMessages?(): Promise<void> };
       r.keepHeldMessages?.({ stateDir: dir });

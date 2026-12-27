@@ -92,7 +92,7 @@ describe('ThreadlineRouter — another agent\'s place', () => {
       postLinkedReplyToTopic: vi.fn(async () => {}),
     } as any;
     topicHandler = { tryRouteReplyToTopic: vi.fn().mockResolvedValue({ kind: 'routed', deliveryMode: 'live-inject' }) };
-    router = new ThreadlineRouter(messageRouter as any, spawnManager as any, resumeMap as any, {} as any, config, null, delivery as any);
+    router = new ThreadlineRouter(messageRouter as any, spawnManager as any, resumeMap as any, {} as any, config, delivery as any);
     router.setPeerPlacePolicy(policy);
   });
 
@@ -346,7 +346,7 @@ describe('ThreadlineRouter — a refused peer message is reported, never silent 
       postLinkedReplyToTopic: vi.fn(async () => {}),
       endPlace: vi.fn(),
     } as any;
-    router = new ThreadlineRouter({ getThread: vi.fn().mockResolvedValue({ messages: [] }) } as any, spawnManager as any, fakeResumeMap() as any, {} as any, config, null, { deliverToSession: vi.fn().mockResolvedValue({ success: true }) } as any, undefined, () => Date.parse('2026-12-14T23:35:04.000Z'));
+    router = new ThreadlineRouter({ getThread: vi.fn().mockResolvedValue({ messages: [] }) } as any, spawnManager as any, fakeResumeMap() as any, {} as any, config, { deliverToSession: vi.fn().mockResolvedValue({ success: true }) } as any, undefined, () => Date.parse('2026-12-14T23:35:04.000Z'));
     router.setPeerPlacePolicy(policy);
     router.setPeerRefusedNotice((info) => { noticed.push(info); });
   });

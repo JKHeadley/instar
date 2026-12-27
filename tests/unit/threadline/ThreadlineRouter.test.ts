@@ -250,7 +250,6 @@ describe('ThreadlineRouter', () => {
         threadResumeMap,
         mockStore as any,
         { localAgent: 'local-agent', localMachine: 'local-machine' },
-        null,
         mockDelivery as any,
       );
 
@@ -288,7 +287,7 @@ describe('ThreadlineRouter', () => {
         const delivery = mk();
         const r = new ThreadlineRouter(
           mockRouter as any, mockSpawnManager as any, threadResumeMap, mockStore as any,
-          { localAgent: 'local-agent', localMachine: 'local-machine' }, null, delivery as any,
+          { localAgent: 'local-agent', localMachine: 'local-machine' }, delivery as any,
         );
         const result = await r.handleInboundMessage(makeEnvelope({ threadId }), undefined, level ? { localTrustLevel: level } : undefined);
         expect(result.injected).toBe(true);
@@ -317,7 +316,6 @@ describe('ThreadlineRouter', () => {
         threadResumeMap,
         mockStore as any,
         { localAgent: 'local-agent', localMachine: 'local-machine' },
-        null,
         mockDelivery as any,
       );
 
@@ -347,7 +345,6 @@ describe('ThreadlineRouter', () => {
         threadResumeMap,
         mockStore as any,
         { localAgent: 'local-agent', localMachine: 'local-machine' },
-        null,
         mockDelivery as any,
       );
 

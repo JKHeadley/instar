@@ -172,7 +172,7 @@ describe('delivered verdict per route (ACT-091)', () => {
     });
     const store = { getThread: vi.fn().mockResolvedValue(null), exists: vi.fn(), save: vi.fn() };
     const router = new ThreadlineRouter({ getThread: vi.fn().mockResolvedValue(null) } as never, spawn as never, threadResumeMap, store as never,
-      { localAgent: 'echo', localMachine: 'local' }, null as never, null as never);
+      { localAgent: 'echo', localMachine: 'local' }, null as never);
     router.setTopicLinkageHandler(handler);
     const threadId = crypto.randomUUID();
     handler.captureOriginOnSend({ threadId, remoteAgent: PEER, originTopicId: TOPIC });
@@ -293,7 +293,7 @@ describe('delivered verdict per route (ACT-091)', () => {
   function plainRouter(messageDelivery: unknown = null, pool: WarmSessionPool | null = null, warm = false, map: ThreadResumeMap = threadResumeMap) {
     const store = { getThread: vi.fn().mockResolvedValue(null), exists: vi.fn(), save: vi.fn() };
     return new ThreadlineRouter({ getThread: vi.fn().mockResolvedValue(null) } as never, spawn as never, map, store as never,
-      { localAgent: 'echo', localMachine: 'local' }, null as never, messageDelivery as never, undefined, undefined, pool, warm, 'verified', null);
+      { localAgent: 'echo', localMachine: 'local' }, messageDelivery as never, undefined, undefined, pool, warm, 'verified', null);
   }
 
   it('cold spawn (first message on a new thread) → delivered true, spawned, path cold', async () => {

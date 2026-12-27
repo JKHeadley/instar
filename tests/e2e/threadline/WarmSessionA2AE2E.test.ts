@@ -162,7 +162,6 @@ describe('Warm-Session A2A — E2E lifecycle', () => {
       resumeMap,
       {} as any,
       { localAgent: 'LocalAgent', localMachine: 'local' },
-      null,
       messageDelivery as any,
       undefined,
       () => clock.t,
