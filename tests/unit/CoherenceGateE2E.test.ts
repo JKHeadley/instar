@@ -7,7 +7,7 @@
  *
  * Tests the integration of:
  * - PolicyEnforcementLayer (deterministic hard blocks)
- * - CoherenceReviewer base class + all 9 specialist reviewers
+ * - CoherenceReviewer base class + all built-in specialist reviewers
  * - RecipientResolver (relationship and trust context)
  * - CustomReviewerLoader (user-defined reviewers)
  * - CoherenceGate orchestrator (decision matrix, retry, feedback)
@@ -57,7 +57,6 @@ function createFullConfig(overrides?: Partial<ResponseReviewConfig>): ResponseRe
     enabled: true,
     reviewers: {
       'conversational-tone': { enabled: true, mode: 'block' },
-      'claim-provenance': { enabled: true, mode: 'block' },
       'settling-detection': { enabled: true, mode: 'warn' },
       'context-completeness': { enabled: true, mode: 'warn' },
       'capability-accuracy': { enabled: true, mode: 'block' },
@@ -213,7 +212,6 @@ Build and stress-test instar as a dogfooding agent.
       const gate = createGate({
         reviewers: {
           'conversational-tone': { enabled: true, mode: 'block' },
-          'claim-provenance': { enabled: false, mode: 'block' },
           'settling-detection': { enabled: false, mode: 'warn' },
           'context-completeness': { enabled: false, mode: 'warn' },
           'capability-accuracy': { enabled: false, mode: 'block' },
@@ -260,7 +258,6 @@ Build and stress-test instar as a dogfooding agent.
         maxRetries: 1,
         reviewers: {
           'conversational-tone': { enabled: true, mode: 'block' },
-          'claim-provenance': { enabled: false, mode: 'block' },
           'settling-detection': { enabled: false, mode: 'warn' },
           'context-completeness': { enabled: false, mode: 'warn' },
           'capability-accuracy': { enabled: false, mode: 'block' },
@@ -376,7 +373,6 @@ Build and stress-test instar as a dogfooding agent.
           'conversational-tone': { enabled: true, mode: 'block' },
           'settling-detection': { enabled: true, mode: 'warn' },
           // Disable others for deterministic test
-          'claim-provenance': { enabled: false, mode: 'block' },
           'context-completeness': { enabled: false, mode: 'warn' },
           'capability-accuracy': { enabled: false, mode: 'block' },
           'url-validity': { enabled: false, mode: 'block' },

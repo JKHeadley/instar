@@ -1367,7 +1367,7 @@ At startup, Instar checks whether git can actually carry \`.instar/machines/regi
 export function CONTEXT_AWARE_REVIEW_CLAUDEMD_SECTION(port: number): string {
   return `\n### Context-Aware Outbound Review (why was my message flagged / would my reply have been blocked?)
 
-Beyond the tone gate, a response-review pipeline (nine specialist reviewers driven by a Stop hook) evaluates each finished conversational turn. On most installs it is OFF BY CONFIG — \`GET /review/history\` returns 501 there; say so honestly rather than guessing. Where it runs, it is always in WATCH MODE: verdicts are recorded, and the LLM reviewers block nothing (only the deterministic policy layer can hold a message). The context-aware layer (⚗️ experimental, dev-gated dark: \`responseReview.conversationalContext\`) feeds the opted-in reviewer a bounded, untrusted-data-enveloped slice of recent conversation so "the operator asked for this technical detail" is an input it can actually judge — a one-way carve-out (it can only move a would-block toward PASS, never license credentials/PII, never touch the deterministic policy layer).
+When response review is enabled, specialist reviewers check each finished conversational turn. On most installs it is OFF BY CONFIG — \`GET /review/history\` returns 501 there; say so honestly rather than guessing. Where it runs, it is always in WATCH MODE: verdicts are recorded, and the LLM reviewers block nothing (only the deterministic policy layer can hold a message). The context-aware layer (⚗️ experimental, dev-gated dark: \`responseReview.conversationalContext\`) feeds the opted-in reviewer a bounded, untrusted-data-enveloped slice of recent conversation so "the operator asked for this technical detail" is an input it can actually judge — a one-way carve-out (it can only move a would-block toward PASS, never license credentials/PII, never touch the deterministic policy layer).
 - Recent verdicts: \`curl -H "Authorization: Bearer $AUTH" "http://localhost:${port}/review/history?limit=20"\` (501 when the pipeline is off). The durable would-block audit is \`logs/response-review-decisions.jsonl\` — one line per reviewed turn (\`llmVerdict: "BLOCK"\` + \`observeOnly: true\` = a would-block), plus counterfactual/canary soak rows.
 - **When to use** (PROACTIVE — this is the trigger): user asks "why was my technical reply flagged although I asked for it?" → check the decision row's \`contextMeta\` FIRST — whether conversation context was even available (and under which \`askLicenseMode\`) — before assuming the reviewer erred. No \`contextMeta\` on the row means the reviewer judged the message in isolation.
 - There is no enforcement flip: the LLM reviewers' enforcing mode was deleted (2026-12-08) because it would hold ordinary messages with no named real harm. Spec: \`docs/specs/context-aware-outbound-review.md\`.\n`;
@@ -12423,6 +12423,14 @@ setTimeout(() => process.exit(0), 2000);
     // and the house dark-feature honesty phrasing (round-1 m5: the pipeline is
     // off by config on most installs and /review/history returns 501 there).
     // Content-sniffed on the heading; idempotent.
+    // Only replace the exact shipped paragraph. Preserve any local edits.
+    content = content.replace(/^Beyond the tone gate, a response-review pipeline .*$/gm, line => {
+      if (crypto.createHash('sha256').update(line).digest('hex') !==
+          'd2b73d636bbe4ab219aeed0595799085566644bd35c8e280aa48bb3e7108c3e4') return line;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: updated the description of response review');
+      return line.replace(/^.*?conversational turn\./, 'When response review is enabled, specialist reviewers check each finished conversational turn.');
+    });
     if (!content.includes('Context-Aware Outbound Review')) {
       content += CONTEXT_AWARE_REVIEW_CLAUDEMD_SECTION(port);
       patched = true;
@@ -25698,19 +25706,16 @@ echo "=== END IDENTITY RECOVERY ==="
 // SIGNAL ONLY — this hook never blocks. The authority that can hold an
 // outbound message is MessagingToneGate (B17_FALSE_BLOCKER).
 
-// Best-effort, NON-BLOCKING auto-open of a candidate Blocker Ledger entry
-// (Structure > Willpower — the agent does not have to remember to log a blocker).
-// Fires a fire-and-forget POST /blockers when false-blocker/inability framing is
-// detected. Wrapped so a failure (e.g. 503 when the ledger ships dark, no auth, no
-// server) can NEVER alter the hook's existing stdout checklist behavior. Auth
-// mirrors hook-event-reporter.js (INSTAR_AUTH_TOKEN / INSTAR_SERVER_URL env).
+// A word match is a hint, not a blocker: this hook stores nothing. For inability
+// framing the checklist ends with ONE ready command that records a real obstacle in
+// the Blocker Ledger; an entry exists only once somebody runs it.
 // The ledger entry is the MESSAGE, not the shell command that sent it: a reply is sent
 // as \`cat <<'EOF' | <reply script> N\` + text + \`EOF\`, and recording the whole command
 // put shell wrapping and signed links on the dashboard (2026-11-02). Take the heredoc
 // body when there is one and mask credential-looking query values.
 function blockerTextOf(command, isComm) {
   const s = String(command || '');
-  const re = /^([^\\n]*<<-?\\s*['"]?(\\w+)['"]?[^\\n]*)\\n([\\s\\S]*?)(?:\\n[ \\t]*\\2[ \\t]*(?=\\n|$)|$)/gm;
+  const re = /^([^\\n]*<<-?\\s*['"]?(\\w+)['"]?[^\\n]*)\\n([\\s\\S]*?)(?:\\n[ \\t]*\\2[ \\t]*(?=\\n|$)|(?![\\s\\S]))/gm;
   let pick = null; let first = null; let m;
   while ((m = re.exec(s))) {
     if (first === null) first = m[3];
@@ -25727,38 +25732,12 @@ function withoutHeredocBodies(command) {
   return String(command || '').replace(/(<<-?\\s*['"]?(\\w+)['"]?[^\\n]*)\\n[\\s\\S]*?\\n[ \\t]*\\2[ \\t]*(?=\\n|$)/g, '$1');
 }
 
-function autoOpenBlocker(detectedText, origin) {
-  try {
-    const authToken = process.env.INSTAR_AUTH_TOKEN || '';
-    if (!authToken) return; // no auth → nothing to call; never blocks the checklist.
-    const serverUrl = process.env.INSTAR_SERVER_URL || 'http://localhost:4042';
-    void (async () => {
-      try {
-        const { request } = await import('node:http');
-        const payload = JSON.stringify({
-          detectedText: String(detectedText || '').slice(0, 4000),
-          origin: String(origin || 'deferral-detector'),
-        });
-        const url = new URL(serverUrl + '/blockers');
-        const req = request({
-          hostname: url.hostname,
-          port: url.port,
-          path: url.pathname,
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ' + authToken,
-            'X-Instar-Request': '1',
-          },
-          timeout: 1500,
-        }, (res) => { res.resume(); });
-        req.on('error', () => {});
-        req.on('timeout', () => { try { req.destroy(); } catch (e) {} });
-        req.write(payload);
-        req.end();
-      } catch (e) { /* best-effort — never break the hook */ }
-    })();
-  } catch (e) { /* best-effort — never break the hook */ }
+// The words travel as JSON inside single quotes: an apostrophe is written as \\u0027,
+// so no text can end the quotes and nothing in it is run by the shell.
+function recordCommand(text) {
+  const body = JSON.stringify({ detectedText: Array.from(text).slice(0, 600).join(''), origin: 'agent' }).replace(/'/g, '\\\\u0027');
+  return 'curl -sS -X POST "$INSTAR_SERVER_URL/blockers" -H "Authorization: Bearer $INSTAR_AUTH_TOKEN"'
+    + " -H 'X-Instar-Request: 1' -H 'Content-Type: application/json' -d '" + body + "'";
 }
 
 let data = '';
@@ -25928,6 +25907,7 @@ process.stdin.on('end', () => {
         '',
         'If ANY check might work — try it first, naming what you actually tried and what happened.',
         'The pattern: You are DESCRIBING work instead of DOING work. "Needs a human / a second opinion / reverse-engineering" is almost never true when you have computer use and a terminal.',
+        'A real obstacle after all that? Record it on purpose, nothing is stored until you run this (503 = no blocker list on this agent): ' + recordCommand(blockerTextOf(command, isComm)),
       );
     }
 
@@ -25994,21 +25974,11 @@ process.stdin.on('end', () => {
     checklist.push('', 'Detected: ' + allMatches.map(m => m.type).join(', '));
 
     process.stdout.write(JSON.stringify({ decision: 'approve', additionalContext: checklist.join('\\n') }));
-
-    // Auto-open a candidate Blocker Ledger entry for the false-blocker/inability
-    // framing (the B17 shape). Best-effort + non-blocking; the checklist above has
-    // already been written. We hold the process open just long enough to flush the
-    // fire-and-forget POST, then exit. A failure (503 dark / no server) is silent.
-    if (inabilityMatches.length > 0) {
-      autoOpenBlocker(blockerTextOf(command, isComm), 'deferral-detector');
-      setTimeout(() => process.exit(0), 200);
-      return;
-    }
   } catch { /* don't break on errors */ }
   process.exit(0);
 });
 
-// Safety net — never let the process hang open beyond the fire-and-forget window.
+// Safety net — never let the process hang open when the input does not end.
 setTimeout(() => process.exit(0), 2000);
 `;
   }

@@ -46,7 +46,6 @@ function testConfig(overrides?: Partial<ResponseReviewConfig>): ResponseReviewCo
     enabled: true,
     reviewers: {
       'conversational-tone': { enabled: true, mode: 'block' },
-      'claim-provenance': { enabled: true, mode: 'block' },
       'information-leakage': { enabled: true, mode: 'block' },
     },
     maxRetries: 2,
@@ -266,7 +265,7 @@ describe('boundaries 4 + 14 — reviewer opt-in + structural availability', () =
     await dark.gate.evaluate({ message: 'm', sessionId: 'b4d', stopHookActive: false, context: evaluateCtx() });
 
     expect(on.intel.prompts.length).toBe(dark.intel.prompts.length);
-    expect(on.intel.prompts.length).toBeGreaterThanOrEqual(3); // tone + provenance + leakage
+    expect(on.intel.prompts.length).toBeGreaterThanOrEqual(3); // tone + settling + leakage
     for (let i = 0; i < on.intel.prompts.length; i++) {
       const p = on.intel.prompts[i];
       if (isTonePrompt(p)) {
@@ -297,11 +296,11 @@ describe('boundaries 4 + 14 — reviewer opt-in + structural availability', () =
     // Primary-user: opted-in gets the augmented copy; others get base ctx.
     await gate.evaluate({ message: 'm', sessionId: 'b14', stopHookActive: false, context: evaluateCtx() });
     const toneCtx = seen['conversational-tone'][0] as Record<string, unknown>;
-    const provCtx = seen['claim-provenance'][0] as Record<string, unknown>;
+    const settlingCtx = seen['settling-detection'][0] as Record<string, unknown>;
     expect(toneCtx.recentConversation).toBeTruthy();
     expect(toneCtx.conversationContextMeta).toBeTruthy();
-    expect(provCtx.recentConversation).toBeUndefined();
-    expect(provCtx.conversationContextMeta).toBeUndefined();
+    expect(settlingCtx.recentConversation).toBeUndefined();
+    expect(settlingCtx.conversationContextMeta).toBeUndefined();
 
     // Non-primary recipient: even the opted-in reviewer gets base ctx.
     for (const k of Object.keys(seen)) seen[k] = [];

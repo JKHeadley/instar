@@ -1,9 +1,9 @@
 /**
  * Shared boot harness for the two telegram-origin notice e2e files.
  *
- * Why two files: every case boots the real origin runtime and then waits out its first
- * five-second config refresh (TelegramOriginBoot refreshConfig), so the cases cost about six
- * seconds each, serially. Split across two files the local test line can run them in parallel
+ * Why two files: every case boots the real origin runtime and then waits for one real read of its
+ * settings after the start (every 0.25 s here, sourceReadIntervalMs; every 5 s in production).
+ * Split across two files the local test line can run them in parallel
  * parts. The boot, its checks and the cleanup are moved here unchanged.
  */
 import { afterEach, beforeAll, expect, vi } from 'vitest';
@@ -49,6 +49,7 @@ export function originNoticeHarness() {
     const noticeStates: OutageNoticeState[] = [];
     const current = await bootTelegramOrigin({ config: config as never, token: '123:notice-fixture', noticeOwner: true,
       workerUrl: worker, configWorkerUrl: configWorker, holdsLease: () => ownsLease, diagnoseUnknown: async () => undefined,
+      sourceReadIntervalMs: 250, // the cases below wait for one real read after boot, not for the length of the pause
       // Append-only: `noticeMark()` is an index into this history, so nothing is ever dropped from it.
       onNoticeState: state => { noticeStates.push(state); },
       ...(withAuthority ? { readAlertDestinationPolicy: () => policy } : {}) });

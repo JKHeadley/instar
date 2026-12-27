@@ -1,0 +1,160 @@
+{
+  "ts": "2026-12-27T21:43:32.486Z",
+  "slug": "group-fewer-false-findings-and-whats-new",
+  "headCommit": "ae61861386efb2ddb0ab33c47ec753af04683905",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 10,
+  "loc": 235,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js",
+      "src/core/CoherenceGate.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/data/feature-ladders.json",
+      "src/messaging/telegram-origin/OriginNoticePolicyObserver.ts",
+      "src/messaging/telegram-origin/TelegramOriginBoot.ts",
+      "src/monitoring/BlockerLedger.ts",
+      "src/scaffold/templates.ts",
+      "src/core/reviewers/claim-provenance.ts"
+    ],
+    "addedLines": 99,
+    "deletedLines": 136
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "47aa58dd30dfba0de207e7051e3ddaede33127cf0a5f99c2f848495f222428a0",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Two members remove something that acted by itself; one tap on the jump loads at most five earlier pages and then stops."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reviewer and one automatic entry are removed, a page gets one line and one button, and tests get one option for a pause; no route, setting or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T21-43-01-968Z-group-fewer-false-findings-and-whats-new-ad294756.json",
+      "hash": "e696da1835791948e83ccea2d4192e530f2855a8",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-fewer-false-findings-and-whats-new.md",
+      "hash": "b58e5a405102686e92da60a2da31e0f9e52148a7",
+      "stagedHash": "b58e5a405102686e92da60a2da31e0f9e52148a7"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 174
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1044
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1190
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "523dad3568dc5fdfe43e5f9df598a6af35c99b6c",
+        "stagedBlob": "73063a62f90ff01b36e3ad1e9002030e6fef2c1e"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 59,
+        "deleted": 1,
+        "baseBlob": "2ef94e8327e9ceb73b12d4817eda69855d777b9e",
+        "stagedBlob": "80f630534299c63e8bcba92386c63c82d5ddf6ab"
+      },
+      {
+        "path": "src/core/CoherenceGate.ts",
+        "added": 1,
+        "deleted": 6,
+        "baseBlob": "11c59b6a81ce807d1d217091b5fce34364ca9608",
+        "stagedBlob": "395f427f8fa5e44a053c45d68dc6b3cef200fba9"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 21,
+        "deleted": 51,
+        "baseBlob": "da1663526050d44a658b8ce1fae2bbcd6c1635ee",
+        "stagedBlob": "7b2ea04238b511a41b0da8812518255bba092bf2"
+      },
+      {
+        "path": "src/core/reviewers/claim-provenance.ts",
+        "added": 0,
+        "deleted": 66,
+        "baseBlob": "a50de47eb1123898a67d0f3cc6f690b1fbed675b",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "e1cb5c7a8e283ed9b238ad00a6cd5339ba4b476c",
+        "stagedBlob": "578d04101e6b09d14d3e70e41901da2365631881"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginNoticePolicyObserver.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "53e89c403fac579394c4e279296ae3e9f1e28ee5",
+        "stagedBlob": "4ba44f879d0bde00e24c1d4cfd717ebac40b8887"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginBoot.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "a5a1d8ef3ae8726f85320eff430d98d8fe4dceae",
+        "stagedBlob": "0d6a67d06ab25ffa80d7a7773da0fdd5d0d530a1"
+      },
+      {
+        "path": "src/monitoring/BlockerLedger.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "009bdd603db6f9fe970e55fe1e2699e2cc92fc17",
+        "stagedBlob": "1fa6f716319e53676051323876a0314d4208b1ee"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "7486baf66df340a6aa8daae73f738c94cd99e3e8",
+        "stagedBlob": "483892f8d7076a6251a592af9888e65445017757"
+      }
+    ]
+  }
+}

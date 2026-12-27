@@ -39,6 +39,8 @@ describe('CLAUDE.md reference layout — full migrate() on a legacy agent', () =
     fs.writeFileSync(path.join(stateDir, 'AGENT.md'), '# Legacy\n\n## Who I Am\n\nI am Legacy.\n');
     // A legacy agent: the old full template plus an operator's own section.
     legacy = generateClaudeMd('legacy', 'Legacy', 4043, false)
+      .replace('When response review is enabled, specialist reviewers check each finished conversational turn.', 'Beyond the tone gate, a response-review pipeline (nine specialist reviewers driven by a Stop hook) evaluates each finished conversational turn.')
+      .replace(/^Beyond the tone gate, .*$/m, line => line + ' Keep this local edit.\n' + line)
       .replaceAll('| Where did we discuss this before? | `GET /mobile/conversations/search?q=...&scope=pool` (app, Telegram, and Slack history) |',
         '| Something I wrote before | `GET /memory/search?q=...` |') + '\n## Shop Rules\n\nNever ship on Fridays.\n';
     fs.writeFileSync(path.join(projectDir, 'CLAUDE.md'), legacy);
@@ -59,13 +61,19 @@ describe('CLAUDE.md reference layout — full migrate() on a legacy agent', () =
     expect(claudeMd).toContain('Never ship on Fridays.');
     expect(claudeMd).toContain('I am Legacy,');
     expect(claudeMd).toContain(AGENT_SPEED_DEADLINES_SECTION);
-    expect(fs.readFileSync(path.join(projectDir, CLAUDE_MD_LEGACY_BACKUP_REL), 'utf-8').length).toBeGreaterThanOrEqual(legacy.length);
+    const backup = fs.readFileSync(path.join(projectDir, CLAUDE_MD_LEGACY_BACKUP_REL), 'utf-8');
+    expect(backup.length).toBeGreaterThanOrEqual(legacy.length);
+    // The full guide is patched before conversion. Local changes survive there,
+    // while the reference pages below are regenerated from the current template.
+    expect(backup).toMatch(/^Beyond the tone gate, .* Keep this local edit\.$/m);
+    expect(backup).toContain('When response review is enabled, specialist reviewers check each finished conversational turn.');
     const refDir = path.join(projectDir, REFERENCE_DIR_REL);
     const files = fs.readdirSync(refDir);
     expect(files).toContain('INDEX.md');
     expect(files.length).toBeGreaterThan(8);
     // Migration-appended sections (not in the template) reach the reference files.
     const allRef = files.map(f => fs.readFileSync(path.join(refDir, f), 'utf-8')).join('\n');
+    expect(allRef).toContain('When response review is enabled, specialist reviewers check each finished conversational turn.');
     expect(allRef).toContain('### Quota-enforcement scheduler pause');
     expect(claudeMd).toContain('| Where did we discuss this before? | `GET /mobile/conversations/search?q=...&scope=pool`');
     expect(allRef).toContain('http://localhost:4043/mobile/conversations/search?scope=pool&limit=10');

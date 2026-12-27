@@ -99,7 +99,6 @@ describe('ORG-INTENT runtime gate E2E lifecycle', () => {
       reviewers: {
         // Keep only value-alignment + the gate reviewer enabled for a clean test.
         'conversational-tone': { enabled: false, mode: 'block' },
-        'claim-provenance': { enabled: false, mode: 'block' },
         'settling-detection': { enabled: false, mode: 'block' },
         'context-completeness': { enabled: false, mode: 'block' },
         'capability-accuracy': { enabled: false, mode: 'block' },

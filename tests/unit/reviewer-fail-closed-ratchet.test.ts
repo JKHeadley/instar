@@ -16,7 +16,6 @@ import { describe, it, expect } from 'vitest';
 import type { IntelligenceProvider, ReviewContext } from '../../src/core/CoherenceReviewer.js';
 import { CoherenceReviewer } from '../../src/core/CoherenceReviewer.js';
 import { ConversationalToneReviewer } from '../../src/core/reviewers/conversational-tone.js';
-import { ClaimProvenanceReviewer } from '../../src/core/reviewers/claim-provenance.js';
 import { SettlingDetectionReviewer } from '../../src/core/reviewers/settling-detection.js';
 import { ContextCompletenessReviewer } from '../../src/core/reviewers/context-completeness.js';
 import { CapabilityAccuracyReviewer } from '../../src/core/reviewers/capability-accuracy.js';
@@ -35,7 +34,6 @@ const throwingProvider: IntelligenceProvider = {
 
 const REVIEWER_CLASSES: Array<{ name: string; cls: new (o?: any) => CoherenceReviewer }> = [
   { name: 'conversational-tone', cls: ConversationalToneReviewer },
-  { name: 'claim-provenance', cls: ClaimProvenanceReviewer },
   { name: 'settling-detection', cls: SettlingDetectionReviewer },
   { name: 'context-completeness', cls: ContextCompletenessReviewer },
   { name: 'capability-accuracy', cls: CapabilityAccuracyReviewer },

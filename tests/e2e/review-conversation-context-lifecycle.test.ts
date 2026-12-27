@@ -59,7 +59,6 @@ const reviewConfig = (): ResponseReviewConfig => ({
   combineObserveOnlyReviewers: false,
   reviewers: {
     'conversational-tone': { enabled: true, mode: 'block' },
-    'claim-provenance': { enabled: true, mode: 'block' },
     'settling-detection': { enabled: false, mode: 'block' },
     'context-completeness': { enabled: false, mode: 'block' },
     'capability-accuracy': { enabled: false, mode: 'block' },

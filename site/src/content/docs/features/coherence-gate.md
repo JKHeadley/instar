@@ -27,21 +27,20 @@ When it detects something worth examining -- a long response, technical claims, 
 
 ### Layer 3: Specialist Reviewers
 
-Nine reviewers run in parallel, each focused on a specific failure mode. They only activate when the Gate Reviewer flags a message, so the cost stays low. A message that triggers full review gets checked by all nine simultaneously, adding minimal latency despite the thoroughness.
+The enabled specialists review the message in parallel. Each checks for a different problem.
 
-## The 9 Specialist Reviewers
+## Specialist Reviewers
 
 | Reviewer | What It Catches |
 |----------|----------------|
 | **Tone** | Wrong register for the channel -- too formal for Telegram, too casual for email, robotic phrasing |
-| **Accuracy** | Claims not grounded in tool output from the current session, hallucinated data points |
 | **Leakage** | Sensitive information that slipped past the PEL -- internal paths, config details, architecture specifics the user shouldn't see |
 | **Alignment** | Responses that drift from the agent's stated identity, principles, or mission |
 | **URL Verification** | Fabricated URLs, domains that don't match tool output, plausible-looking links that were never returned by any tool |
 | **Capability Claims** | "I can't do X" when the agent actually can, or "I'll do X" when no such capability exists |
 | **Context Coherence** | Responses that ignore or contradict the conversation history, non-sequiturs, topic drift |
 | **Settling Detection** | Premature conclusions, accepting empty results at face value, "not possible" without sufficient investigation |
-| **Custom** | Your own review dimensions (see Custom Reviewers below) |
+| **Escalation** | Requests for help that the agent could resolve on its own |
 
 Each reviewer returns a pass/fail with an explanation. If any reviewer fails, the message is held for revision.
 
@@ -68,7 +67,7 @@ Different channels have different quality bars. A quick Telegram reply doesn't n
 }
 ```
 
-Setting `fullReview: true` bypasses the Gate Reviewer and always runs all nine specialists. Useful for high-stakes channels where every message matters. Setting `pelOnly: true` runs only the deterministic layer -- fast and free, but no LLM review.
+Setting `fullReview: true` bypasses the Gate Reviewer and always runs all enabled specialists. Useful for high-stakes channels where every message matters. Setting `pelOnly: true` runs only the deterministic layer -- fast and free, but no LLM review.
 
 ## Observe-Only Mode
 
@@ -87,7 +86,7 @@ Review the logs, build confidence in the gate's decisions, then switch to `"mode
 
 ## Custom Reviewers
 
-The nine built-in reviewers cover the most common failure modes, but every agent has unique needs. Drop a reviewer definition into `.instar/reviewers/` and the gate picks it up automatically.
+The built-in reviewers cover the most common failure modes, but every agent has unique needs. Drop a reviewer definition into `.instar/reviewers/` and the gate picks it up automatically.
 
 A custom reviewer is a JSON file that defines what to check and how to evaluate it:
 
@@ -100,7 +99,7 @@ A custom reviewer is a JSON file that defines what to check and how to evaluate 
 }
 ```
 
-Custom reviewers run alongside the built-in nine during Layer 3. Set `severity` to `"block"` to hold messages that fail, or `"warn"` to log without blocking.
+Custom reviewers run alongside the built-in reviewers during Layer 3. Set `severity` to `"block"` to hold messages that fail, or `"warn"` to log without blocking.
 
 ## Retry and Advancement
 

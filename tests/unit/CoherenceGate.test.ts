@@ -62,7 +62,6 @@ function createTestConfig(overrides?: Partial<ResponseReviewConfig>): ResponseRe
     enabled: true,
     reviewers: {
       'conversational-tone': { enabled: true, mode: 'block' },
-      'claim-provenance': { enabled: true, mode: 'block' },
       'settling-detection': { enabled: true, mode: 'warn' },
       'context-completeness': { enabled: true, mode: 'warn' },
       'capability-accuracy': { enabled: true, mode: 'block' },
@@ -282,7 +281,6 @@ describe('CoherenceGate', () => {
         maxRetries: 1,
         reviewers: {
           'conversational-tone': { enabled: true, mode: 'block' },
-          'claim-provenance': { enabled: false, mode: 'block' },
           'settling-detection': { enabled: false, mode: 'warn' },
           'context-completeness': { enabled: false, mode: 'warn' },
           'capability-accuracy': { enabled: false, mode: 'block' },
@@ -323,7 +321,6 @@ describe('CoherenceGate', () => {
         reviewers: {
           'settling-detection': { enabled: true, mode: 'warn' },
           'conversational-tone': { enabled: false, mode: 'block' },
-          'claim-provenance': { enabled: false, mode: 'block' },
           'context-completeness': { enabled: false, mode: 'warn' },
           'capability-accuracy': { enabled: false, mode: 'block' },
           'url-validity': { enabled: false, mode: 'block' },
@@ -501,8 +498,12 @@ describe('CoherenceGate', () => {
       expect(historyA[0].sessionId).toBe('session-a');
     });
 
-    it('returns reviewer stats', async () => {
-      const gate = createGate();
+    it('reports active reviewers with an older agent configuration', async () => {
+      const gate = createGate({ reviewers: {
+        'claim-provenance': { enabled: true, mode: 'block' },
+        'conversational-tone': { enabled: true, mode: 'warn' },
+        'settling-detection': { enabled: false, mode: 'warn' },
+      } });
       await gate.evaluate({
         message: 'Hello',
         sessionId: 'test-17',
@@ -511,8 +512,10 @@ describe('CoherenceGate', () => {
       });
 
       const stats = gate.getReviewerStats();
-      // Should have stats for at least some reviewers
-      expect(Object.keys(stats).length).toBeGreaterThan(0);
+      expect(stats.reviewers['conversational-tone']).toBeDefined();
+      expect(stats.reviewers['value-alignment']).toBeDefined();
+      expect(stats.reviewers['settling-detection']).toBeUndefined();
+      expect(stats.reviewers['claim-provenance']).toBeUndefined();
     });
   });
 
@@ -571,7 +574,7 @@ This should not be included.
 
       // Capture the prompt sent to the value-alignment reviewer.
       // Reviewer order from CoherenceGate.initializeReviewers():
-      //   gate, conversational-tone, claim-provenance, settling-detection,
+      //   gate, conversational-tone, settling-detection,
       //   context-completeness, capability-accuracy, url-validity,
       //   value-alignment, information-leakage, escalation-resolution
       // information-leakage skips for primary-user so the value-alignment call
