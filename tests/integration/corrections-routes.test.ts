@@ -21,6 +21,8 @@ import { createRoutes } from '../../src/server/routes.js';
 import type { RouteContext } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
 import { CorrectionLedger } from '../../src/monitoring/CorrectionLedger.js';
+import { TopicMemory } from '../../src/memory/TopicMemory.js';
+import { createConversationBindAuth } from '../../src/core/conversationBindToken.js';
 import { CorrectionCaptureBacklog } from '../../src/monitoring/CorrectionCaptureBacklog.js';
 import { drainBacklog } from '../../src/monitoring/CorrectionCaptureLoop.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -153,6 +155,82 @@ describe('/corrections routes (integration)', () => {
     expect(found.body.scrubbedSummary).toBe('force push nag');
     const missing = await request(app).get('/corrections/CORR-nope-999').set(auth());
     expect(missing.status).toBe(404);
+  });
+
+  describe('the owner\'s own words of a correction', () => {
+    const OWNER = 4242, words = 'No.\nThe list still shows   yesterday!';
+    let memory: TopicMemory;
+    afterEach(() => memory.close());
+
+    /** Two conversations: 12 is the owner's alone, 13 is shared with other people. */
+    async function told(session: Record<string, unknown> = {}) {
+      memory = new TopicMemory(stateDir); await memory.open();
+      const row = { topicId: 12, fromUser: true, timestamp: '2026-05-02T10:00:00.000Z', sessionName: null, telegramUserId: OWNER, forwarded: false };
+      memory.insertMessage({ ...row, messageId: 34, text: words });
+      memory.insertMessage({ ...row, messageId: 35, text: 'Somebody else wrote this.', forwarded: true });
+      memory.insertMessage({ ...row, messageId: 36, text: 'Another person wrote this.', telegramUserId: 777 });
+      memory.insertMessage({ ...row, topicId: 13, messageId: 40, text: 'Said among others.' });
+      ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 't' });
+      let id = '';
+      for (const [topicId, messageId] of [[12, 34], [12, 35], [12, 36], [12, 99], [13, 40], [12, null]] as const) {
+        id = ledger.record({ kind: 'user-preference', learning: 'newest list', scrubbedSummary: 'wants the newest list', deterministicWeight: 3, topicId, messageId })!.id;
+      }
+      const ctx = ctxFor(stateDir, ledger), app = appWith(ctx);
+      const running = { id: 's', name: 'review', tmuxSession: 'review', status: 'running', startedAt: new Date().toISOString(), memoryAudience: 'owner:one', ...session };
+      ctx.sessionManager = { listRunningSessions: () => [running], memoryPrivacyStatus: () => ({ enabled: true, multiPerson: true }) } as any;
+      ctx.topicMemory = memory;
+      ctx.telegram = { getLearningOwner: () => OWNER } as any;
+      ctx.verifyDashboardOperatorSession = (t) => t === 'unlocked';
+      ctx.verifyEverydayCardProof = (t, bearer) => t === 'phone' && bearer === AUTH;
+      ctx.conversationBindAuth = createConversationBindAuth(stateDir);
+      const token = ctx.conversationBindAuth.mint('review', [12]);
+      const { TEAM_ACCESS_DIR } = await import('../../src/core/TeamAccessLog.js');
+      fs.mkdirSync(path.join(stateDir, TEAM_ACCESS_DIR), { recursive: true });
+      fs.writeFileSync(path.join(stateDir, TEAM_ACCESS_DIR, 'confined.json'), JSON.stringify({ entries: [{ ref: 'telegram:13' }] }));
+      return { token, get: (headers: Record<string, string>, p = `/corrections/${id}`) => request(app).get(p).set(auth()).set(headers) };
+    }
+
+    it('are read exactly from the message store for the owner at the unlocked page, newest first', async () => {
+      const { get } = await told();
+      const res = await get({ 'X-Instar-Operator-Session': 'unlocked' });
+      expect((res.body.said ?? []).map((s: any) => [s.topicId, s.messageId, s.text])).toEqual([
+        [13, 40, 'Said among others.'], [12, 99, null], [12, 36, null], [12, 35, null], [12, 34, words],
+      ]);
+      expect(res.body.said.at(-1).at).toBe('2026-05-02T10:00:00.000Z');
+      expect(res.headers['cache-control']).toBe('no-store');
+      const list = await get({ 'X-Instar-Operator-Session': 'unlocked' }, '/corrections');
+      expect(list.body.records[0].said).toBeUndefined();
+      expect(JSON.stringify(list.body)).not.toContain('yesterday');
+    });
+
+    it('are read with the sign-in from the owner\'s phone as well, and not once it has ended', async () => {
+      const { get } = await told();
+      expect((await get({ 'X-Instar-Everyday-Proof': 'phone' })).body.said?.at(-1)).toMatchObject({ messageId: 34, text: words });
+      expect((await get({ 'X-Instar-Everyday-Proof': 'ended' })).body).not.toHaveProperty('said');
+    });
+
+    it('reach one of our own sessions that proves itself, but not from a conversation shared with others', async () => {
+      const { token, get } = await told();
+      const said = (await get({ 'X-Instar-Bind-Token': token })).body.said ?? [];
+      expect(said.at(-1)).toMatchObject({ topicId: 12, messageId: 34, text: words });
+      expect(said.some((s: any) => s.topicId === 13)).toBe(false);
+    });
+
+    it.each([
+      ['the agent token alone', {}, () => ({})],
+      ['a session name and id without the proof', {}, () => ({ 'X-Instar-Session': 'review', 'X-Instar-Session-Id': 's' })],
+      ['a changed proof', {}, (t: string) => ({ 'X-Instar-Bind-Token': `${t}x` })],
+      ['a page that is not unlocked', {}, () => ({ 'X-Instar-Operator-Session': 'locked' })],
+      ['a session that works for a team', { memoryAudience: 'place:telegram:topic:13' }, (t: string) => ({ 'X-Instar-Bind-Token': t })],
+      ['a session kept to its own folder', { memoryScopeDir: '/scope' }, (t: string) => ({ 'X-Instar-Bind-Token': t })],
+      ['a proof from an earlier session of that name', { startedAt: '2099-01-01T00:00:00.000Z' }, (t: string) => ({ 'X-Instar-Bind-Token': t })],
+    ] as Array<[string, Record<string, unknown>, (t: string) => Record<string, string>]>)('stay out for %s', async (_who, session, headers) => {
+      const { token, get } = await told(session);
+      const res = await get(headers(token));
+      expect(res.status).toBe(200);
+      expect(res.body.scrubbedSummary).toBe('wants the newest list');
+      expect(res.body.said).toBeUndefined();
+    });
   });
 
   it('POST /corrections requires X-Instar-Request: 1', async () => {

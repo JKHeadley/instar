@@ -16,10 +16,10 @@
 import {
   buildPreferences, buildPreferenceEntries, isMissingRoute, dateWords, buildCorrections, buildConflicts, machineNames, learnedHeadline, learnedFacts,
   correctionsUrl, kindWords, confidenceWords, correctionStatusWords, ADVISORY_LINE,
-  buildLearnedSkillsView, DISAGREE_REASONS, buildPending, buildRetired, buildLocked, retireAllWords,
+  buildOwnWords, buildLearnedSkillsView, DISAGREE_REASONS, buildPending, buildRetired, buildLocked, retireAllWords,
 } from './learned-model.js';
-import { el, setKids, pageHead, section, sheet, story, details, note, cantTell, firstPaint, askLink, askPin, markNeed } from './ui.js';
-import { sendPageAct } from './owner-send.js';
+import { el, setKids, pageHead, section, sheet, story, details, note, cantTell, firstPaint, askLink, askPin, markNeed, cardProofHeaders, forgetCardProof } from './ui.js';
+import { sendPageAct, signInWithPhone, PAGE_SIGNED_IN_WORDS } from './owner-send.js';
 
 const PAGE = 20;
 // The last good preferences build, so a failed refresh shows it with its age (stale) instead of nothing.
@@ -338,8 +338,8 @@ function correctionsBlocks(corrections, deps) {
     return [el('section', { class: 'list-section', id: 'sec-watching' }, head, corrections.off ? el('p', { class: 'empty-line', text: corrections.reason }) : cantTell(corrections.reason))];
   }
   const out = [];
-  out.push(section({ id: 'watching', title: 'Things I’m still watching', rows: corrections.watching, empty: 'Nothing being watched. When you correct me, I note it here until I see it again on other days.', onRow: openCorrection }));
-  const earlier = section({ id: 'earlier', title: 'Earlier corrections', rows: corrections.earlier, collapsed: true, empty: 'No earlier corrections.', onRow: openCorrection });
+  out.push(section({ id: 'watching', title: 'Things I’m still watching', rows: corrections.watching, empty: 'Nothing being watched. When you correct me, I note it here until I see it again on other days.', onRow: (r) => openCorrection(r) }));
+  const earlier = section({ id: 'earlier', title: 'Earlier corrections', rows: corrections.earlier, collapsed: true, empty: 'No earlier corrections.', onRow: (r) => openCorrection(r) });
   const body = earlier.querySelector('.list-rows');
   if (corrections.countWords) body.append(note(corrections.countWords));
   if (corrections.moreFailed) body.append(note(corrections.moreFailed));
@@ -358,8 +358,44 @@ function correctionsBlocks(corrections, deps) {
   return out;
 }
 
-function openCorrection(r) {
+/** One correction with the page's sign-in. Never saved on the device. */
+async function readOwnWords(id, proof) {
+  try {
+    const r = await fetch(`/corrections/${encodeURIComponent(id)}`, { cache: 'no-store', signal: AbortSignal.timeout(20000),
+      headers: { Authorization: `Bearer ${localStorage.getItem('instar_token') || ''}`, ...proof } });
+    return r.ok ? { ok: true, data: await r.json() } : { ok: false, reason: `the server answered ${r.status}` };
+  } catch { return { ok: false, reason: 'the server could not be reached' }; } // @silent-fallback-ok: said in the sheet in these words
+}
+
+/** "Your words" in the sheet of a correction: read on the tap, for the signed-in owner only. */
+async function showOwnWords(r, box, justSignedIn) {
+  const head = el('h3', { class: 'eyebrow', text: 'Your words' });
+  const proof = cardProofHeaders();
+  if (proof) {
+    setKids(box, head, note('Loading…'));
+    const words = buildOwnWords(await readOwnWords(r.id, proof));
+    if (!box.isConnected) return;
+    // Right after a sign-in the missing words are the answer; before that, the sign-in may simply have ended.
+    if (!words.unproven || justSignedIn) {
+      setKids(box, head, words.line ? note(words.line) : words.quotes.map((q) => el('figure', { class: 'own-words-item' },
+        q.text ? el('blockquote', { class: 'own-words-quote', text: q.text }) : note('Not available'), el('figcaption', { class: 'need-sub', text: q.when }))));
+      return;
+    }
+  }
+  const show = el('button', { class: 'btn-quiet', type: 'button', text: 'Show my words', 'data-own-words': r.id });
+  show.addEventListener('click', async () => {
+    show.disabled = true;
+    if (proof) forgetCardProof();
+    const at = location.hash, here = () => location.hash === at;
+    const signedIn = (await signInWithPhone()) || (box.isConnected && await askPin({ title: 'Show your words?', explain: `They come from your message history and are only for you. ${PAGE_SIGNED_IN_WORDS}`, adapter: 'session', isCurrent: here }));
+    if (signedIn && here()) openCorrection(r, true);
+  });
+  setKids(box, head, show);
+}
+
+function openCorrection(r, justSignedIn = false) {
   const c = r.record;
+  const words = el('section', { class: 'own-words', 'aria-live': 'polite' });
   sheet({ title: 'A correction I noted' },
     story([
       { label: 'What I noticed', text: r.main },
@@ -367,8 +403,10 @@ function openCorrection(r) {
       { label: 'Where it stands', text: correctionStatusWords(c) },
       { label: 'First noticed', text: c.detectedAt ? new Date(c.detectedAt).toLocaleString() : 'unknown' },
     ]),
+    words,
     note('I only keep a preference after a correction shows up on different days, so a one-off never hardens.'),
     details(c, CORRECTION_KEYS));
+  void showOwnWords(r, words, justSignedIn);
 }
 
 /** Test seam: forget the remembered pages between tests. */
