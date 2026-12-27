@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-test-line-setting-red-at-github-and-together",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T10:17:41.002Z",
+  "artifactPath": "upgrades/side-effects/group-test-line-setting-red-at-github-and-together.md",
+  "artifactSha256": "5056b3b7386c11e140ebcb881295d3ac545954b21e2ce97dfd54f45aa981b54c",
+  "coveredFiles": [
+    "src/data/awareness/local-verify-open-survivors.md",
+    "src/data/awareness/main-red-at-github.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/hostMain.ts",
+    "src/localVerify/landingApart.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/mainHealth.ts",
+    "src/localVerify/peerTrust.ts",
+    "src/localVerify/serviceSeams.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/landingApart.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/serviceSeams-listOpenPrs.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It touches what may land beside an untested landing, so the specification is changed with it; the installed number is the one of today, it is bounded and read live. A run of main may now start without being asked, once for each head. No route is added.",
+  "eli16Path": "upgrades/side-effects/test-line-setting-red-at-github-and-together.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-test-line-setting-red-at-github-and-together.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "334656ddec0b6e7dc119150a9eff4980b6e3fdd1f2cd59de2562ee0ff4c3b1a4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T10:17:41.965Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

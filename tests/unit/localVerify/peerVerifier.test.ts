@@ -3442,6 +3442,103 @@ describe('a main verify on whichever host is free', () => {
       expect(JSON.parse(fs.readFileSync(c.spawned[0]!.inputPath, 'utf-8'))).toMatchObject({ kind: 'main', headSha: HEAD });
     });
 
+    describe('a landing no complete run has seen together with the one before it', () => {
+      const MIN = 60_000;
+      /** Main is green, nothing waits, and the landing of #7 is on it, handed over just now. */
+      async function landed() {
+        const { c } = await peerGreen();
+        c.peer.setResult(() => ({ state: 'running' })); // its green was for that one run; the next ones are under way until a case says so
+        c.views[7] = view({ headRefOid: sha('7') });
+        c.seams.landingOf = async () => ({ state: 'merged', sha: HEAD });
+        c.seams.mergedPrOnMain = async (pr, main) => pr === 7 && main === HEAD;
+        const trust = (c.svc as unknown as { trust(): { openSurvivors?: number[] | null; survivorLandings?: Record<string, { at: number; mainSha: string | null }> } }).trust();
+        const land = (at = c.now(), mainSha: string | null = HEAD) => { trust.openSurvivors = [7]; trust.survivorLandings = { 7: { at, mainSha } }; };
+        land();
+        const wait = async (minutes: number) => { c.advance(minutes * MIN); await c.svc.tick(); await c.runTimers(); };
+        const mainRuns = () => auditsOf(c.stateDir).filter((e) => e.event === 'main-landing-proof').length;
+        return { c, trust, land, wait, mainRuns };
+      }
+
+      it('gets one run of main after ten minutes, on the other machine too, and a green one takes it off the list', async () => {
+        const { c, trust, wait, mainRuns } = await landed();
+        await wait(9);
+        expect(mainRuns()).toBe(0);
+        await wait(1);
+        await wait(1);
+        expect(mainRuns()).toBe(1);
+        const sent = c.peer.runs().filter((r) => r.kind === 'main');
+        expect(sent.map((r) => r.headSha)).toEqual([HEAD, HEAD]); // the first one is the green before the landing
+        const lanes = LANES.filter((l) => l.gating).map((l) => ({ ...record().lanes[0]!, name: l.name }));
+        const at = (minutes: number) => new Date(c.now() + minutes * MIN).toISOString();
+        const done = mainRecord(sent[1]!, { lanes, startedAt: at(0), finishedAt: at(1) });
+        c.peer.setResult((id) => (id === sent[1]!.attemptId ? { state: 'done', record: done } : { state: 'running' }));
+        await wait(2);
+        expect(trust.openSurvivors).toEqual([]);
+        await wait(60);
+        expect(mainRuns()).toBe(1);
+      });
+
+      it.each([['answers', false], ['is away', true]] as const)('goes to the machine changes are kept for although both are free, also with main\'s own check two hours old; that machine %s', async (_what, away) => {
+        const { c, trust, wait, mainRuns } = await landed();
+        c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: true }));
+        Object.assign(trust, { notLocallyVerifiedAt: c.now() - 120 * MIN });
+        c.setForeignHolders([]);
+        if (away) c.peer.setStatus(null);
+        const before = [c.peer.runs().length, c.spawned.length];
+        const started = () => [c.peer.runs().length - before[0]!, c.spawned.length - before[1]!];
+        await wait(10);
+        await wait(1);
+        expect(mainRuns()).toBe(1);
+        expect(started()).toEqual(away ? [0, 0] : [1, 0]);
+        await wait(18);
+        expect(started()).toEqual(away ? [0, 0] : [1, 0]);
+        await wait(2); // twenty minutes in the line: this machine takes it, once
+        await wait(1);
+        expect(started()).toEqual(away ? [0, 1] : [1, 0]);
+        expect(mainRuns()).toBe(1);
+      });
+
+      it('waits for a complete run that began after the landing, and not for one that began before it', async () => {
+        const { c, land, wait, mainRuns } = await landed();
+        await wait(1);
+        await c.svc.request(1);
+        await c.runTimers(); // it goes to the other machine now, one minute after the landing
+        expect(c.peer.runs().at(-1)).toMatchObject({ pr: 1 });
+        await wait(24);
+        expect(mainRuns()).toBe(0);
+        land(c.now());
+        await wait(10);
+        expect(mainRuns()).toBe(1);
+      });
+
+      it.each([
+        ['ten minutes more for a change that waits', 'src/other.ts', 0],
+        ['not at all for a change of documents only, whose run is short', 'docs/other.md', 1],
+      ] as const)('waits %s', async (_what, file, atTen) => {
+        const { c, wait, mainRuns } = await landed();
+        c.svc.setShortRunTestsDocs(() => 'on');
+        c.views[1] = { ...c.views[1]!, files: [{ path: file }] };
+        c.peer.setStatus({ inFlight: null, verifierVersion: '1.0.0', policyHash: POLICY, slotBusy: true, signerKeyHash: PEER_KEY_HASH });
+        await c.svc.request(1); // both machines are busy: it stays in the line
+        await wait(10);
+        expect(mainRuns()).toBe(atTen);
+        await wait(10);
+        expect(mainRuns()).toBe(1);
+      });
+
+      it('starts nothing while the landing\'s commit is not named or the list cannot be read, and writes the second down once', async () => {
+        const { c, trust, land, wait, mainRuns } = await landed();
+        land(c.now(), null);
+        c.seams.landingOf = async () => null;
+        await wait(30);
+        trust.openSurvivors = null;
+        await wait(30);
+        await wait(1);
+        expect(mainRuns()).toBe(0);
+        expect(auditsOf(c.stateDir).filter((e) => e.event === 'main-landing-proof-unreadable')).toHaveLength(1);
+      });
+    });
+
     it('this machine\'s own red on the head a peer called green quarantines that peer and, with no third machine, tells the owner', async () => {
       const { c } = await peerGreen();
       c.advance(4 * H + 60_000);

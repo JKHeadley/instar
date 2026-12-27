@@ -5,6 +5,7 @@
  * (its own process group) and unref'd.
  */
 
+import { HOST_MAIN, isTestJob, newestHostMainRun, testFileOf } from './hostMain.js';
 import { SQUASH_AUDIT_INPUTS } from '../../scripts/local-verify-floor.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { PEER_LIMITS } from './peer.js';
@@ -321,6 +322,45 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
         return proof?.base === row.merge && proof.ancestor === row.merge && proof.status === 'ahead'
           && proof.behind_by === 0 && Number.isSafeInteger(proof.ahead_by) && proof.ahead_by > 0;
       } catch { return false; } // @silent-fallback-ok: no proven landing, no dependency clearance
+    },
+    async landingOf(pr) {
+      const raw = await readRepositoryResource(`pulls/${pr}`, '{number, state, merged, merge: .merge_commit_sha, base: .base.ref}');
+      if (!raw) return null;
+      try {
+        const row = JSON.parse(raw) as { number?: unknown; state?: unknown; merged?: unknown; merge?: unknown; base?: unknown };
+        if (row?.number !== pr) return null;
+        if (row.merged === true) return row.base === 'main' && typeof row.merge === 'string' && /^[0-9a-f]{40}$/.test(row.merge) ? { state: 'merged', sha: row.merge } : null;
+        return row.merged === false && (row.state === 'open' || row.state === 'closed') ? { state: row.state } : null;
+      } catch { return null; } // @silent-fallback-ok: an unreadable pull request stays an open survivor
+    },
+    async hostMainRun() {
+      const raw = await readRepositoryResource(`actions/workflows/${HOST_MAIN.workflow}/runs?branch=main&event=push&status=completed&per_page=100`,
+        '[.workflow_runs[] | {id, sha: .head_sha, conclusion}]');
+      try { return raw ? newestHostMainRun(JSON.parse(raw)) : null; } catch { return null; } // @silent-fallback-ok: unreadable is no answer
+    },
+    async hostRunFailures(id) {
+      const raw = await readRepositoryResource(`actions/runs/${id}/jobs?per_page=100&filter=latest`,
+        '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | {id, name}]');
+      if (!raw) return null;
+      try {
+        const files = new Set<string>();
+        const rest: string[] = [];
+        for (const [i, job] of (JSON.parse(raw) as Array<{ id: number; name: string }>).entries()) {
+          let named = false;
+          if (i < HOST_MAIN.maxJobs && isTestJob(job.name)) {
+            const notes = await readRepositoryResource(`check-runs/${job.id}/annotations?per_page=100`, '[.[] | select(.annotation_level == "failure") | {path, title}]');
+            if (!notes) return null;
+            for (const note of JSON.parse(notes) as Array<{ path?: unknown; title?: unknown }>) {
+              const file = testFileOf(note);
+              if (file) { files.add(file); named = true; }
+            }
+          }
+          if (!named) rest.push(job.name);
+        }
+        const all = [...files].sort();
+        if (all.length > HOST_MAIN.maxFiles) rest.push(`${all.length - HOST_MAIN.maxFiles} more test files`);
+        return { files: all.slice(0, HOST_MAIN.maxFiles), rest: rest.sort() };
+      } catch { return null; } // @silent-fallback-ok: unreadable is no answer; the caller asks again
     },
     completionOpen(pr) {
       return this.isPrOpen(pr, 'completion');

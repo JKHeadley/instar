@@ -108,6 +108,32 @@ describe('listOpenPrs default seam', () => {
       }
     });
 
+    it('says what became of a pull request, and nothing when the answer is not clear', async () => {
+      const of = (over: Record<string, unknown>) => wired(later, { ...row, state: 'closed', ...over }).landingOf!(41);
+      expect(await of({})).toEqual({ state: 'merged', sha: landing });
+      expect(await of({ merged: false })).toEqual({ state: 'closed' });
+      expect(await of({ merged: false, state: 'open' })).toEqual({ state: 'open' });
+      for (const unclear of [{ number: 7 }, { merge: null }, { base: 'release' }, { merged: null }, { merged: false, state: 'x' }]) expect(await of(unclear)).toBeNull();
+      expect(await seamsWithGh('exit 1').landingOf!(41)).toBeNull();
+    });
+
+    it('reads how the run of main itself ended: the newest one with an answer, and the test files its failed jobs name', async () => {
+      const at = (conclusion: unknown, id = 1) => ({ id, sha: landing, conclusion });
+      const run = (rows: unknown) => seamsWithGh(`echo '${JSON.stringify(rows)}'`).hostMainRun!();
+      expect(await run([at('cancelled', 9), at('skipped', 8), at('failure', 7), at('success', 6)])).toEqual({ id: 7, sha: landing, red: true });
+      expect(await run([at('success', 7), at('failure', 6)])).toEqual({ id: 7, sha: landing, red: false });
+      expect(await run([at('cancelled')])).toBe('none');
+      expect(await seamsWithGh('exit 1').hostMainRun!()).toBeNull();
+      const notes = [{ path: 'src/a.ts', title: 'tests/unit/a.test.ts > a case' }, { path: 'tests/unit/b.test.ts', title: 'Unhandled error' }, { path: '.github', title: null }];
+      const jobs = [{ id: 1, name: 'Unit Tests (part 2)' }, { id: 2, name: 'Type Check' }];
+      const failures = (annotations: string) => seamsWithGh(`case "$*" in */jobs*) echo '${JSON.stringify(jobs)}';; */annotations*) ${annotations};; *) exit 1;; esac`).hostRunFailures!(7);
+      expect(await failures(`echo '${JSON.stringify(notes)}'`)).toEqual({ files: ['tests/unit/a.test.ts', 'tests/unit/b.test.ts'], rest: ['Type Check'] });
+      const many = Array.from({ length: 31 }, (_, i) => ({ path: `tests/unit/f${String(i).padStart(2, '0')}.test.ts`, title: null }));
+      const cut = await failures(`echo '${JSON.stringify(many)}'`);
+      expect([cut!.files.length, cut!.rest]).toEqual([30, ['1 more test files', 'Type Check']]);
+      expect(await failures('exit 1')).toBeNull();
+    });
+
     it('holds on a different ancestor, divergence, or unreadable comparison', async () => {
       for (const evidence of [{ ...proof, base: parent }, { ...proof, ancestor: parent }, { ...proof, status: 'diverged' },
         { ...proof, behind_by: 1 }, { ...proof, ahead_by: 0 }, null, {}]) {

@@ -6,11 +6,11 @@ tier: 2
 parent-principle: "Notice + Solve Inefficiencies — Efficiency Is a Standing Search"
 eli16-overview: "upgrades/eli16/local-pr-stale-base-retire.md"
 approved: true
-approved-by: "Echo Chief of Staff (session echo-chief-of-staff), 2026-12-21 23:29:27 PT, for the text with body digest 30dafb88; the first version was approved 2026-12-12 17:21 PT"
+approved-by: "Ladder Operations (session echo-ladder-operations), 2026-12-26, for the text with body digest 16e54119, on the design ordered by the Chief of Staff; earlier versions approved by the Chief of Staff"
 review-convergence: "2026-12-22T07:29:06Z"
 review-iterations: 2
 review-report: "docs/specs/reports/local-verify-stale-run-retire-convergence.md"
-related-work-review-sha256: 30dafb88186ec2f67abf922f5649309a1c4018220e605a6f0455881e96c34823
+related-work-review-sha256: 16e5411944b33585c9a1f612179ab9902981dcc93701cb67cf940b6676d71b0f
 ---
 
 # Retire stale local pull request runs and let the owner cancel an exact run
@@ -39,9 +39,21 @@ Observed since December 19: all sixteen peer runs that met a landing were lost, 
 
 The verifier's own source under `src/localVerify` is on the harness list but is an ordinary file here: the installed verifier carries out a run, and no vitest configuration or setup file loads the copy in the checkout; a test keeps that true. The harness list itself is unchanged for its other uses.
 
-This is not a proof that the two changes work together. At most one such combination may therefore be on main without a complete pass over it. The pull request is saved as an open survivor before the hand-off. An unsaved survivor is refused, and so is every survivor when the saved state cannot be read. It is cleared only when the newest complete pass ran on a main that holds its landing commit, as GitHub records it; that may be the check of main or the next change's own run. Until then a second survivor is refused. The next full run tests the combination, because its main holds it, but it can miss a fault as any run can. Releases, and changes to tests and documents that qualify for the short run, can land before that.
+This is not a proof that the two changes work together. Only so many such combinations as the bound allows may therefore be on main without a complete pass over them. The pull request is saved as an open survivor before the hand-off. An unsaved survivor is refused, and so is every survivor when the saved state cannot be read. It is cleared only when the newest complete pass ran on a main that holds its landing commit, as GitHub records it; that may be the check of main or the next change's own run. Until then a survivor beyond the bound is refused. The next full run tests the combination, because its main holds it, but it can miss a fault as any run can. Releases, and changes to tests and documents that qualify for the short run, can land before that.
 
-The bound of one is a named constant. It rests on a count: 39 repeated runs after such landings, 37 passed, none shown to fail through the other change, one unexplained. The bound is raised only on a larger count.
+The bound is one unless it is set. It rests on a count: 39 repeated runs after such landings, 37 passed, none shown to fail through the other change, one unexplained. The bound is raised only on a larger count.
+
+## The bound is a setting, and the open survivors can be read (December 26)
+
+Between December 22 and 26 the merger's log shows ten changes let through beside a landing and one finished pass refused only because an earlier one was still open. The number was a constant, so another number, and the way back, each needed an installation.
+
+`monitoring.localVerify.openSurvivorsMax` holds the bound: a whole number from 1 to 5, read at each decision. Absent or anything else is 1. It is no part of the policy hash, so a finished pass is not lost when it changes. Every decision writes the bound and the number of open survivors into its log line. Before it is raised, main's own run must be read every few minutes and a red main must have a tried way back; that is a condition for the person who sets it, not a check in the code.
+
+Another reader, such as a program that installs new versions, must be able to see what is not tested yet. `main-health.json` therefore carries `untestedLandings`, one entry per open survivor: the pull request, the landing's own commit on main (null until GitHub names it) and the time of the hand-off. An empty list means none. Null means the list could not be read, and a reader treats it as untested. The hand-off is refused when either file cannot be written.
+
+An entry leaves the list when a complete pass ran on a main that holds it, when the pull request was closed without a merge, or when the hand-off ended with a plain no and the pull request is still open. An answer that leaves the outcome open keeps the entry for as long as a hand-off may take. What GitHub does not answer stays. A list that could not be read starts anew once a complete pass ran on the very main that is live and no hand-off is under way. Until now an entry left only when another change asked to land.
+
+Many changes add to the same few files: the updater and the templates, the release files, and the lists over the whole code. Two changes that both add to the same kind no longer leave each other alone, also when the files differ. One alone still does: of six readable cases from that week, a rule for one side would have refused all six and the rule for both sides refuses one. Notes that each change brings as its own file do not count. What this leaves open, a change to such a list beside code the list should name, is found by the joined run before the landing, where there is one, or by the next complete pass.
 
 ## Related work
 

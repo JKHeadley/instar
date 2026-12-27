@@ -7,7 +7,7 @@
  * GitHub may have cut short, is not apart: the run stops as before.
  *
  * This is not a proof that the two work together. Two changes in separate files can still break
- * each other, so at most OPEN_SURVIVORS_MAX such combinations may be on main before a complete
+ * each other, so only so many such combinations (openSurvivorsMax) may be on main before a complete
  * later pass has tested them.
  *
  * Pure. Never throws.
@@ -16,8 +16,15 @@
 import { matchesAny, normalizePath } from './glob.js';
 import { HARNESS_GLOBS } from './harnessClassifier.js';
 
-/** Survivors on main that no complete run has tested together with main yet. Raised only on a count of cases. */
-export const OPEN_SURVIVORS_MAX = 1;
+/**
+ * How many survivors may be on main that no complete run has tested together with main yet:
+ * `monitoring.localVerify.openSurvivorsMax`, a whole number from 1 to 5. Anything else is 1.
+ */
+export const openSurvivorsMax = (value: unknown): number =>
+  (Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 5 ? value as number : 1);
+
+/** When main itself is run to prove a landing no complete run has seen yet: this long after it, and this long when only a waiting change is in the way. The second is also how long that run waits for the preferred machine. */
+export const APART_PROOF = Object.freeze({ afterMs: 10 * 60_000, pastWaitingMs: 20 * 60_000 });
 
 /**
  * The verifier's own harness list, plus dependencies, scripts, workflows and test support files. Without
@@ -34,6 +41,18 @@ export const SHARED_GROUND: readonly string[] = Object.freeze([
   '.husky/**',
 ]);
 
+/**
+ * Files many changes add to. One change that touches such a kind leaves another's run alone; two that
+ * touch the same kind do not, also in different files. Notes a change brings as its own file
+ * (src/data/awareness, upgrades/next) are ordinary files.
+ */
+const GATHERING_KINDS: readonly (readonly string[])[] = [
+  ['src/core/PostUpdateMigrator.ts', 'src/scaffold/**', 'src/templates/**'],
+  ['CHANGELOG.md', 'upgrades/NEXT.md'],
+  ['docs/*.json', 'docs/STANDARDS-REGISTRY.md', 'src/data/**'],
+];
+const gathers = (p: string, kind: readonly string[]): boolean => matchesAny(p, kind) && !p.startsWith('src/data/awareness/');
+
 /** Under tests/, only a test file belongs to one change; a helper, fixture or setup file serves many. */
 const isShared = (p: string): boolean => matchesAny(p, SHARED_GROUND) || (p.startsWith('tests/') && !p.endsWith('.test.ts'));
 
@@ -42,5 +61,6 @@ export function landingLeavesRunAlone(own: readonly string[] | null | undefined,
   if (!own || !landing || own.length === 0 || landing.length === 0) return false;
   const mine = new Set(own.map(normalizePath));
   const theirs = landing.map(normalizePath);
-  return !theirs.some((p) => mine.has(p) || isShared(p)) && ![...mine].some(isShared);
+  if (theirs.some((p) => mine.has(p) || isShared(p)) || [...mine].some(isShared)) return false;
+  return !GATHERING_KINDS.some((kind) => theirs.some((p) => gathers(p, kind)) && [...mine].some((p) => gathers(p, kind)));
 }

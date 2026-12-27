@@ -3017,8 +3017,9 @@ describe('protected main equal-tree verification credit', () => {
           p.mergeHold = hold;
           return p.prepareMainBaseHandoff(rec, hold, false);
         };
-        const reason = () => h.events('merge-handoff-landing-apart').at(-1)?.reason;
-        return { p, offer, reason, end: () => h.r.s.svc.shutdown() };
+        const last = () => h.events('merge-handoff-landing-apart').at(-1);
+        const reason = () => last()?.reason;
+        return { p, advance: h.r.s.advance, offer, last, reason, end: () => h.r.s.svc.shutdown() };
       }
       const accepted = { currentBaseProof: { expectedBaseSha: L } };
 
@@ -3106,6 +3107,132 @@ describe('protected main equal-tree verification credit', () => {
           expect(await s.offer()).toBeNull();
           expect(s.reason()).toBe('changed-while-asking');
         } finally { s.end(); }
+      });
+
+      describe('several at once, and the list others read (main-health.json)', () => {
+        const M = sha('8'); // the landing's own commit on main
+        type Landing = Awaited<ReturnType<NonNullable<LocalVerifyServiceSeams['landingOf']>>>;
+        function several(max: unknown = 1) {
+          const s = survive();
+          const p = s.p as typeof s.p & { setOpenSurvivorsMax(fn: () => unknown): void; settleSurvivors(): Promise<void>; settlingSurvivors: boolean; pump(): void; mergeHandoff: unknown;
+            startMergeHandoff(r: LocalVerifyRecord, c: null, main: string, hold: unknown, proof: unknown): void; health: { watermarkPath: string; noteUntestedLandings(): boolean } };
+          const setting = { max };
+          const github: { landing: Landing; onMain: boolean } = { landing: { state: 'open' }, onMain: false };
+          p.setOpenSurvivorsMax(() => setting.max);
+          p.seams.landingOf = async () => github.landing;
+          p.seams.mergedPrOnMain = async () => github.onMain;
+          p.seams.setTimer = () => {};
+          p.pump = () => {};
+          const list = () => (JSON.parse(fs.readFileSync(p.health.watermarkPath, 'utf8')) as { untestedLandings: Array<{ pr: number; mainSha: string | null; at: string }> | null }).untestedLandings;
+          /** The hand-off itself, with the merger's answer. */
+          const handOver = async (answer: { acted: boolean; reason: string }) => {
+            const { currentBaseProof } = await s.offer() as { currentBaseProof: unknown };
+            const merger = vi.fn(async () => answer);
+            p.mergeHandoff = merger;
+            p.startMergeHandoff(gated(), null, L, p.mergeHold, currentBaseProof);
+            await vi.waitFor(() => expect([p.mergeHold, p.settlingSurvivors]).toEqual([null, false]));
+            expect(merger).toHaveBeenCalledTimes(1);
+            await p.settleSurvivors();
+          };
+          const completePass = (baseSha: string) => p.index.set('complete', { ...gated(), pr: 9, baseSha, finishedAt: '2099-01-01T00:01:00.000Z' });
+          return { ...s, p, setting, github, list, handOver, completePass };
+        }
+
+        it('lets as many through as the setting says at that moment, and writes the number with each decision', async () => {
+          const s = several(3);
+          try {
+            for (const pr of [1, 2, 3]) expect(await s.offer({ pr })).toMatchObject(accepted);
+            expect(s.list()!.map((l) => [l.pr, l.mainSha])).toEqual([[1, null], [2, null], [3, null]]);
+            expect(await s.offer({ pr: 4 })).toBeNull();
+            expect(s.last()).toMatchObject({ reason: 'earlier-survivor-untested', open: 3, limit: 3 });
+            s.setting.max = 1; // back without an installation
+            s.p.trust().openSurvivors = [1];
+            expect(await s.offer({ pr: 2 })).toBeNull();
+            expect(s.last()).toMatchObject({ open: 1, limit: 1 });
+          } finally { s.end(); }
+        });
+
+        it('names the landing once it is on main and takes it out after the complete pass that holds it, also over a restart', async () => {
+          const s = several();
+          try {
+            s.github.landing = { state: 'merged', sha: M };
+            await s.handOver({ acted: true, reason: 'merged' });
+            expect(s.list()).toEqual([{ pr: 1, mainSha: M, at: expect.stringMatching(/^\d{4}-.*Z$/) }]);
+            s.p.trustState = null;
+            s.completePass(L);
+            await s.p.settleSurvivors();
+            expect(s.list()).toHaveLength(1); // that pass did not hold it
+            s.github.onMain = true;
+            await s.p.settleSurvivors();
+            expect(s.list()).toEqual([]);
+          } finally { s.end(); }
+        });
+
+        it('takes out a change that was refused, at once, and takes it in again when it comes back', async () => {
+          const s = several();
+          try {
+            await s.handOver({ acted: false, reason: 'refused:checks-not-green' });
+            expect(s.list()).toEqual([]);
+            expect(await s.offer()).toMatchObject(accepted);
+            await s.p.settleSurvivors(); // under way again: it stays
+            expect(s.list()!.map((l) => l.pr)).toEqual([1]);
+          } finally { s.end(); }
+        });
+
+        it('keeps a change whose hand-off ended without a clear answer until it is closed; unreadable stays', async () => {
+          const s = several();
+          try {
+            await s.handOver({ acted: false, reason: 'error:merge-unconfirmed' });
+            expect(s.list()!.map((l) => l.pr)).toEqual([1]);
+            s.github.landing = null;
+            await s.p.settleSurvivors();
+            expect(s.list()).toHaveLength(1);
+            s.github.landing = { state: 'closed' };
+            await s.p.settleSurvivors();
+            expect(s.list()).toEqual([]);
+          } finally { s.end(); }
+        });
+
+        it('an entry of an earlier version has no time: still open, it leaves once a hand-off would be over', async () => {
+          const s = several();
+          try {
+            s.p.trust().openSurvivors = [1];
+            await s.p.settleSurvivors();
+            expect(s.p.trust().openSurvivors).toEqual([1]);
+            s.advance(31 * 60_000);
+            await s.p.settleSurvivors();
+            expect(s.list()).toEqual([]);
+          } finally { s.end(); }
+        });
+
+        it('an unreadable list reads as null, and starts anew only after a complete pass on the main that is live', async () => {
+          const s = several(3);
+          try {
+            fs.mkdirSync(path.dirname(s.p.peerTrustPath), { recursive: true });
+            fs.writeFileSync(s.p.peerTrustPath, '{ damaged');
+            s.p.trustState = null;
+            expect(await s.offer()).toBeNull();
+            s.p.mergeHold = null;
+            s.completePass(T); // not the live main
+            await s.p.settleSurvivors();
+            s.p.health.noteUntestedLandings();
+            expect(s.list()).toBeNull();
+            s.completePass(L);
+            await s.p.settleSurvivors();
+            expect(s.list()).toEqual([]);
+            expect(await s.offer()).toMatchObject(accepted);
+          } finally { s.end(); }
+        });
+
+        it('refuses when the list others read cannot be written', async () => {
+          const s = several();
+          try {
+            const file = s.p.health.watermarkPath;
+            fs.mkdirSync(`${file}.tmp`, { recursive: true }); // the write of the file fails
+            expect(await s.offer()).toBeNull();
+            expect(s.reason()).toBe('not-saved');
+          } finally { s.end(); }
+        });
       });
     });
 
@@ -9761,6 +9888,121 @@ describe('failed files on green main', () => {
       expect(s.svc.snapshot().queue).toHaveLength(1);
       expect(s.svc.snapshot().queue[0]).not.toHaveProperty('mainFailureFiles');
     } finally { s.svc.shutdown(); }
+  });
+
+  describe('a red run of main at GitHub (hostMain.ts)', () => {
+    const failing = sha('c'); // the commit GitHub ran
+    async function atGithub(proven = sha('9')) {
+      const s = setup({ watermark: { lastGreenHead: proven } });
+      wireMainLine(s.svc, proven, head);
+      await s.svc.boot();
+      s.svc.noteMainHead(head, false);
+      const p = s.svc as unknown as { localMainBaselineAt: number; hostRed: unknown; trustState: unknown; checkHostMain(): Promise<void>; seams: LocalVerifyServiceSeams };
+      p.localMainBaselineAt = s.now();
+      const github: { run: Awaited<ReturnType<NonNullable<LocalVerifyServiceSeams['hostMainRun']>>>; failures: { files: string[]; rest: string[] } | null; reads: number } = {
+        run: { id: 1, sha: failing, red: true }, failures: { files, rest: [] }, reads: 0 };
+      p.seams.hostMainRun = async () => { github.reads++; return github.run; };
+      p.seams.hostRunFailures = async () => github.failures;
+      p.seams.changedPaths = async () => ['src/other.ts', files[1]];
+      const told: Array<{ subject: string; body: string }> = [];
+      s.svc.setOperatorNotifier(async (m) => { told.push(m); return { sent: true }; });
+      /** The next reading, five minutes later. */
+      const read = async () => { s.advance(5 * 60_000); await p.checkHostMain(); await s.flush(); };
+      const events = () => fs.readFileSync(s.svc.auditPath, 'utf8').trim().split('\n').map((l) => (JSON.parse(l) as { event: string }).event);
+      return { s, p, github, told, read, events };
+    }
+
+    it.each(['passed', 'failed', 'inconclusive'] as const)('runs just its files on the newest main; %s here decides what follows', async (outcome) => {
+      const { s, told, read } = await atGithub();
+      try {
+        await read();
+        expect(s.spawned).toHaveLength(1);
+        expect(s.spawned[0].inputAtSpawn).toMatchObject({ kind: 'main', headSha: head, mainFailureFiles: files });
+        expect(told).toEqual([]);
+        await s.finish(0, { kind: 'main-focus', files, headSha: head, outcome });
+        await s.flush();
+        // Only a red here goes on to the full check that can hold the line.
+        expect(s.spawned).toHaveLength(outcome === 'failed' ? 2 : 1);
+        if (outcome === 'failed') expect(s.spawned[1].inputAtSpawn).not.toHaveProperty('mainFailureFiles');
+        expect(told).toHaveLength(outcome === 'failed' ? 0 : 1);
+        if (outcome === 'passed') expect(told[0].subject).toContain('passes here');
+        if (outcome === 'inconclusive') expect(told[0].body).toContain('That is no green.');
+        if (told[0]) expect(told[0].body).toContain(`Changed on main since that commit: ${files[1]}.`);
+        expect(s.svc.mainHealth().state).toBe('healthy');
+        if (outcome === 'failed') { // the full check passes after all: not this machine's red, and GitHub still is red
+          const lanes = (['unit', 'integration', 'e2e'] as const).map((name) => ({ ...record().lanes[0], name }));
+          await s.finish(1, ok(record({ kind: 'main', pr: 0, headSha: head, baseSha: head, finishedAt: new Date(s.now()).toISOString(), lanes })));
+          await s.svc.settle();
+          await s.flush();
+          expect(s.svc.mainHealth().lastGreenHead).toBe(head);
+          await read();
+          expect(told.map((m) => m.subject)).toEqual([expect.stringContaining('passes here')]);
+        }
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('asks for no run when the newest main already passed whole here, and tells one set of files once a day, also after a restart and on later commits', async () => {
+      const { s, p, github, told, read } = await atGithub(head);
+      try {
+        await read();
+        await read();
+        p.hostRed = null; // what a restart forgets
+        p.trustState = null;
+        await read();
+        github.run = { id: 2, sha: sha('d'), red: true };
+        await read();
+        expect([s.spawned.length, told.length]).toEqual([0, 1]);
+        github.failures = { files: [files[0]], rest: ['Build'] };
+        github.run = { id: 3, sha: sha('d'), red: true };
+        await read();
+        expect(told).toHaveLength(2);
+        expect(told[1].body).toContain('Failed there too and not checked here: Build.');
+        s.advance(24 * 60 * 60_000); // still red a day later: said again
+        p.localMainBaselineAt = s.now();
+        github.run = { id: 5, sha: sha('d'), red: true };
+        await read();
+        expect(told).toHaveLength(3);
+        github.run = { id: 6, sha: sha('d'), red: false };
+        await read();
+        await read();
+        expect(told.map((m) => m.subject).slice(3)).toEqual([expect.stringContaining('Main is green again at GitHub')]);
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('no answer changes nothing: unreadable is not green, and a red without files is only told', async () => {
+      const { s, github, told, read, events } = await atGithub();
+      try {
+        for (const run of [null, null, 'none' as const]) { github.run = run; await read(); }
+        github.run = { id: 1, sha: failing, red: true };
+        github.failures = null;
+        for (let i = 0; i < 3; i++) await read();
+        expect([s.spawned.length, told.length, events().filter((e) => e === 'host-main-unreadable').length]).toEqual([0, 0, 1]);
+        github.failures = { files: [], rest: ['Type Check'] };
+        await read();
+        await read();
+        expect([s.spawned.length, told.length]).toEqual([0, 1]);
+        expect(told[0].subject).toContain('Type Check');
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('waits behind what runs, once in the line, says after fifteen minutes that nothing is known, and still takes the answer', async () => {
+      const { s, p, github, told, read } = await atGithub();
+      try {
+        s.setHolders([999]);
+        for (let i = 0; i < 5; i++) await read();
+        expect(github.reads).toBe(5);
+        expect(s.svc.snapshot().queue.filter((e) => e.kind === 'main')).toHaveLength(1);
+        expect(told.map((m) => m.subject)).toEqual([expect.stringContaining('not answered here yet')]);
+        s.setHolders([]);
+        await s.svc.tick();
+        await s.flush();
+        await s.finish(0, { kind: 'main-focus', files, headSha: head, outcome: 'passed' });
+        await s.flush();
+        expect(told[1].subject).toContain('passes here');
+        await p.checkHostMain(); // within five minutes GitHub is not asked again
+        expect(github.reads).toBe(5);
+      } finally { s.svc.shutdown(); }
+    });
   });
 });
 

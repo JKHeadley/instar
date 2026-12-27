@@ -36,6 +36,9 @@ export interface MainHealthSnapshot {
   since: number;
 }
 
+/** `mainSha`: the landing's own commit on main; null until GitHub names it. `at`: when it was handed over; null = not known. */
+export interface UntestedLanding { pr: number; mainSha: string | null; at: string | null }
+
 interface Watermark {
   v: 1;
   machineId: string;
@@ -46,6 +49,8 @@ interface Watermark {
   updatedAt: string;
   /** The serving-lease epoch this machine held when it last wrote (null = unknown / single machine). */
   leaseEpoch?: number | null;
+  /** Landings on main that no complete run has tested together with it yet. Empty = none; null = the list could not be read. */
+  untestedLandings?: UntestedLanding[] | null;
   /** The machine that held the lease at that epoch (this machine — the watermark is machine-local). */
   holderMachineId?: string;
   /**
@@ -89,6 +94,8 @@ export interface MainHealthSeams {
   signal?(key: string, detail: Record<string, unknown>): void;
   /** Called synchronously after every state change (the event-driven withdrawal hooks in here). */
   onChange?(snap: MainHealthSnapshot, prev: MainHealthSnapshot): void;
+  /** Read at every write of the watermark, for readers outside this process. */
+  untestedLandings?(): UntestedLanding[] | null;
   audit(event: Record<string, unknown>): void;
 }
 
@@ -588,19 +595,24 @@ export class MainHealth {
     return null;
   }
 
-  private writeWatermark(): void {
+  /** Writes the watermark again with the untested landings of now. False: it could not be written. */
+  noteUntestedLandings(): boolean { return this.writeWatermark(); }
+
+  private writeWatermark(): boolean {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
       const w: Watermark = {
         v: 1, machineId: this.machineId, state: this.snap.state, redHead: this.snap.redHead,
         lastGreenHead: this.snap.lastGreenHead, reason: this.snap.reason, updatedAt: new Date(this.seams.now()).toISOString(),
         leaseEpoch: this.leaseEpoch, holderMachineId: this.machineId,
+        ...(this.seams.untestedLandings ? { untestedLandings: this.seams.untestedLandings() } : {}),
         ...(this.unknownSince !== null ? { unknownSince: this.unknownSince } : this.oldestUnverifiedAt !== null ? { oldestUnverifiedAt: this.oldestUnverifiedAt } : {}),
       };
       const tmp = `${this.file}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(w)); /* state-registry: local-verify-main-health */
       fs.renameSync(tmp, this.file);
-    } catch (e) {
+      return true;
+    } catch (e) { // @silent-fallback-ok: audited; false tells the caller that nothing was written
       const detail = e instanceof Error ? e.message : String(e);
       this.seams.audit({ event: 'main-health-write-failed', state: this.snap.state, detail });
       // A stricter state that cannot be recorded must not leave an older, looser
@@ -609,10 +621,11 @@ export class MainHealth {
         try {
           SafeFsExecutor.safeRmSync(this.file, { force: true, operation: 'local-verify:main-health-unwritable' });
           this.seams.audit({ event: 'main-health-watermark-removed', state: this.snap.state });
-        } catch (e2) {
+        } catch (e2) { // @silent-fallback-ok: audited; false tells the caller that the old file may still stand
           this.seams.audit({ event: 'main-health-watermark-remove-failed', detail: e2 instanceof Error ? e2.message : String(e2) });
         }
       }
+      return false;
     }
   }
 }

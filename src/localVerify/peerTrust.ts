@@ -69,6 +69,10 @@ export interface PeerTrustState {
    * one may be forgotten and no other is let through. Kept when the holding is broken: main keeps them too.
    */
   openSurvivors?: number[] | null;
+  /** Per open survivor: when it was handed over (ms), and its own commit on main once GitHub names it. */
+  survivorLandings?: Record<string, { at: number; mainSha: string | null }>;
+  /** The last red of GitHub's run of main that was told (hostMain.ts, hostRedKey); absent once that run is green. */
+  hostRedTold?: { key: string; at: number };
 }
 
 /** The saved survivors, or null when the saved value cannot be trusted. */
@@ -157,7 +161,7 @@ export function emptyPeerTrust(): PeerTrustState {
 
 /** The lease-holder state that is reset when holding is broken (everything but the measured durations and the open survivors). A new holding starts at its own epoch. */
 export function resetHoldingState(s: PeerTrustState, holding: PeerTrustState['holding']): PeerTrustState {
-  return { ...emptyPeerTrust(), durations: s.durations, ...(s.openSurvivors !== undefined ? { openSurvivors: s.openSurvivors } : {}), holding: holding ? { ...holding, since: holding.epoch } : null };
+  return { ...emptyPeerTrust(), durations: s.durations, ...(s.openSurvivors !== undefined ? { openSurvivors: s.openSurvivors } : {}), ...(s.survivorLandings ? { survivorLandings: s.survivorLandings } : {}), ...(s.hostRedTold ? { hostRedTold: s.hostRedTold } : {}), holding: holding ? { ...holding, since: holding.epoch } : null };
 }
 
 /** Is `since` a usable holding start (a safe integer)? */
