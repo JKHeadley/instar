@@ -28789,6 +28789,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       const hash = (s: string): string => _crypto.createHash('sha1').update(s).digest('hex').slice(0, 16);
       const backstop = new StaleSessionBackstop(
         {
+          attention: telegram ?? undefined,
           listRunningSessions: () => sessionManager.listRunningSessions(),
           probeLiveness: (names) => sessionManager.probeLivenessBatch(names),
           snapshot: (session) => {

@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-old-notices-close-and-wishes-stay",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T17:02:19.192Z",
+  "artifactPath": "upgrades/side-effects/group-old-notices-close-and-wishes-stay.md",
+  "artifactSha256": "90f2a68f1f7a9ae8b930dcabb199adc92e7e1ff1e82b34cc2a1efb44620a182b",
+  "coveredFiles": [
+    "site/src/content/docs/architecture/under-the-hood.md",
+    "src/commands/server.ts",
+    "src/core/AgentConnector.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/lastWishes.ts",
+    "src/data/state-coherence-registry.json",
+    "src/monitoring/StaleSessionBackstop.ts",
+    "src/server/routes.ts",
+    "tests/e2e/session-hooks-full-run-injections.test.ts",
+    "tests/integration/agent-health-lane.test.ts",
+    "tests/integration/preferences-routes.test.ts",
+    "tests/unit/agent-connector.test.ts",
+    "tests/unit/security.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections, one that lets the watcher of stalled sessions close its own notices and one that keeps the last list of wishes, and the removal of an unused helper; no new route, setting, timer or model call is added.",
+  "eli16Path": "upgrades/side-effects/old-notices-close-and-wishes-stay.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-old-notices-close-and-wishes-stay.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3b92e015210230562af41c5257425b681f93dddd7cd2c4286151551b5cc71f6e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T17:02:19.908Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

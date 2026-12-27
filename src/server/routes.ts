@@ -38072,17 +38072,29 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   router.get('/preferences/session-context', async (req, res) => {
     // A start that says its conversation gets the wishes said there, those said to the Chief of Staff and those of no
     // known conversation first. Without it the order is by date only.
+    const { dropForeignWishes, keepWishes, wishSources } = await import('../core/lastWishes.js');
+    const sources = wishSources(ctx.config.stateDir);
     const here = Number(req.get('X-Instar-Topic'));
     const cos = ctx.state?.get?.<number>('chief-of-staff-topic');
     const r = await preferencesSessionContext(Number.isSafeInteger(here) && here > 0 ? new Set([here, ...(typeof cos === 'number' ? [cos] : [])]) : undefined);
     const { mayShowOwnSentences, ownSentencesBlock, proveOwnSentences } = await import('../core/ownSentences.js');
-    if (r.status === 200 && mayShowOwnSentences(req.get('X-Instar-Memory-Scope') ?? '', ctx.sessionManager?.memoryPrivacyStatus?.())) {
+    const scope = req.get('X-Instar-Memory-Scope') ?? '';
+    const privacy = ctx.sessionManager?.memoryPrivacyStatus?.();
+    if (r.status === 200 && mayShowOwnSentences(scope, privacy)) {
       // Above the learned ones, and only here: sentences the operator wrote. A sentence that is new in its file is
       // looked for in the message log meanwhile and stands in the next start.
       const owner = ctx.telegram?.getLearningOwner?.();
       const own = ownSentencesBlock(ctx.config.stateDir, owner);
       if (own) r.body = { ...r.body, present: true, block: [own, r.body.block].filter(Boolean).join('\n') };
       void proveOwnSentences(ctx.config.stateDir, owner);
+    }
+    // Kept for a session that starts while the server is too slow to answer. Switched off: nothing stays behind.
+    try {
+      const owner = ctx.telegram?.getLearningOwner?.();
+      if (r.status === 200) keepWishes(ctx.config.stateDir, { scope, topic: here, owner, privacy, sources, block: String(r.body.block ?? '') });
+      else if (r.status === 503) dropForeignWishes(ctx.config.stateDir, undefined, privacy);
+    } catch (err) {
+      console.warn(`[wishes] the last answer was not kept: ${err instanceof Error ? err.message : String(err)}`);
     }
     res.status(r.status).json(r.body);
   });
