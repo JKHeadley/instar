@@ -23020,6 +23020,14 @@ export async function startServer(options: StartOptions): Promise<void> {
     const messageStore = new MessageStore(path.join(config.stateDir, 'messages'));
     messageStoreForResume = messageStore;
     await messageStore.initialize();
+    // Letters closed before the message router exists are kept here; it tells their senders below.
+    const closedEarly: Array<[import('../messaging/types.js').MessageEnvelope, string]> = [];
+    let tellSenderOfClose = (envelope: import('../messaging/types.js').MessageEnvelope, reason: string): void => { closedEarly.push([envelope, reason]); };
+    const closeoutStore: import('../messaging/earlierSessionCloseout.js').CloseoutStore = {
+      get: (id) => messageStore.get(id),
+      updateEnvelope: (envelope) => messageStore.updateEnvelope(envelope),
+      tellSender: (envelope, reason) => tellSenderOfClose(envelope, reason),
+    };
     // CMT-2795: a queued message closed (never typed) because it was queued for an earlier session
     // is reported to its sender. An agent message whose envelope was queued for that session is
     // marked failed with the reason; any other close goes to the inbound-loss router (originating
@@ -23053,14 +23061,14 @@ export async function startServer(options: StartOptions): Promise<void> {
         flush.unref?.();
       };
       sessionManager.on('codexEarlierSessionRowClosed', (closed: import('../messaging/earlierSessionCloseout.js').EarlierSessionCloseout) => {
-        void attributeEarlierSessionCloseout(messageStore, closed)
+        void attributeEarlierSessionCloseout(closeoutStore, closed)
           .then((outcome) => { if (outcome === 'not-ours' && !closed.agentOnly) queueNotice(closed); })
           .catch((err) => {
             console.error(`[codex-lifecycle] Recording the earlier-session close of ${closed.messageId ?? closed.deliveryId} failed: ${err instanceof Error ? err.message : String(err)}`);
             queueNotice(closed);
           });
       });
-      void replayEarlierSessionCloseouts(config.stateDir, messageStore, rowState)
+      void replayEarlierSessionCloseouts(config.stateDir, closeoutStore, rowState)
         .then(({ recorded, notices, unattributed }) => {
           if (recorded > 0) console.log(`[codex-lifecycle] Marked ${recorded} closed queued message(s) failed from the close log`);
           sendNotices(notices);
@@ -23488,6 +23496,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       },
     });
     retryManager.start();
+    tellSenderOfClose = (envelope, reason) => messageRouter.reportTerminalFailure(envelope, reason);
+    for (const [envelope, reason] of closedEarly.splice(0)) tellSenderOfClose(envelope, reason);
     // §C: notices a restart left pending inside their 60s group are sent now.
     void messageStore.queryUnfinishedInbox(config.projectName)
       .then((envs) => senderNotifier.recover(envs.filter((e) => e.delivery.noticePending && !e.delivery.noticeSentAt)))
