@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-27T22:51:36.881Z",
+  "slug": "group-agents-learn-what-became-of-a-message",
+  "headCommit": "764aa86a0c162c7c60fd7c026c90770dfd310e5d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 114,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/messaging/SenderNotifier.ts",
+      "src/messaging/earlierSessionCloseout.ts",
+      "src/server/routes.ts",
+      "src/threadline/InboundIdLedger.ts",
+      "src/threadline/ThreadlineRouter.ts",
+      "src/users/peerPlaceAdmission.ts"
+    ],
+    "addedLines": 89,
+    "deletedLines": 25
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5f798e16819413bd090fb28c9a837d2af2ff32223bb68129e96fbc5a07b2e96d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A waiting notice ends after eight hours, and each letter is taken up once per run of the server."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One answer says what the server already knew, one record follows the proof, and one more place calls a notice that exists; no route, setting, store or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T22-51-11-832Z-group-agents-learn-what-became-of-a-message-0c2d3ccf.json",
+      "hash": "b226455c34418974165bd76c57a53ab60fdee6bb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-agents-learn-what-became-of-a-message.md",
+      "hash": "76d326bd6d758158c964a53f8233f7f8d4699e8a",
+      "stagedHash": "76d326bd6d758158c964a53f8233f7f8d4699e8a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 107
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "ea731b3dff760c02658eb404bf0a8c0535a8c363",
+        "stagedBlob": "a54eccb8f7443ebe16374045b619c292003d5048"
+      },
+      {
+        "path": "src/messaging/SenderNotifier.ts",
+        "added": 47,
+        "deleted": 17,
+        "baseBlob": "71e8e5f9bf8614a2ab4f282c23204deb21cd2db1",
+        "stagedBlob": "ba212690a484f6c434f16e969383574154287651"
+      },
+      {
+        "path": "src/messaging/earlierSessionCloseout.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "cfac3d566b7c5a22cdb484de498effe8c46cda4d",
+        "stagedBlob": "c0bddb08116f16240fa9aef812cde8ae94c81b21"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 9,
+        "deleted": 4,
+        "baseBlob": "e2d8f92f73225d8e84e1488d5ea5ffb42005b5f1",
+        "stagedBlob": "75a155a6d1c15c0081299675e60ba5316f7f0aa5"
+      },
+      {
+        "path": "src/threadline/InboundIdLedger.ts",
+        "added": 10,
+        "deleted": 1,
+        "baseBlob": "8c70f9596aee327336e957738d2b89badd059ef1",
+        "stagedBlob": "f6843adaa4867cfa8586366bd7cb9df50ed2c2c2"
+      },
+      {
+        "path": "src/threadline/ThreadlineRouter.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "89f049d105e64b994d989ffc40cede706f9f4fa7",
+        "stagedBlob": "a7672ad11baf8da8a17584f3a6f7c8bfb2c2e32e"
+      },
+      {
+        "path": "src/users/peerPlaceAdmission.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "a4727dbfe66d23d33c74439b2b2d555bd8c48058",
+        "stagedBlob": "cda2395ddd09022e92b10599096299311f256e55"
+      }
+    ]
+  }
+}

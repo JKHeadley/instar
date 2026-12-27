@@ -10,15 +10,19 @@
  *     grouped into one follow-up listing each target and reason;
  *   - `noticePending` / `noticeSentAt` live on the failed envelope (single-file writes),
  *     and pending notices are flushed at boot;
+ *   - a sender that does not run right now is told when it runs again, up to the eight
+ *     hours a letter to it would wait (27 Dec 2026: senders around a restart were never told);
  *   - a notice that cannot be typed is recorded and dropped, never retried.
- * Senders that are not sessions (scripts, helpers) get the HTTP phase and the
- * `undelivered` counter instead.
+ * A sender that is not running is also counted in `undelivered`, because scripts and
+ * helpers never run as a session: they have the HTTP phase and that counter.
  */
 
-import type { MessageEnvelope } from './types.js';
+import { DEFAULT_TTL, type MessageEnvelope } from './types.js';
 import { NO_HOLDER_REASON, heldElsewhereReason } from './holderElsewhere.js';
 
 export const NOTICE_GROUP_WINDOW_MS = 60_000;
+/** How long a notice waits for a sender that is not running, counted from the failure. */
+export const NOTICE_WAIT_MS = DEFAULT_TTL.handoff * 60_000;
 const FIELD_CAP = 120;
 const KEEP_HEAD = 80;
 const KEEP_TAIL = 30;
@@ -44,7 +48,11 @@ export interface SenderNotifierDeps {
   holderElsewhere?: (name: string) => Promise<string | null>;
 }
 
-interface Pending { items: Array<{ id: string; target: string; reason: string; subject: string }>; }
+interface Pending {
+  items: Array<{ id: string; target: string; reason: string; subject: string; since: number }>;
+  /** The sender did not run at the last look; it is told at the second look that finds it running, past its start. */
+  asleep?: boolean;
+}
 
 export function sanitizeField(text: string, messageId: string, tail = KEEP_TAIL): string {
   // eslint-disable-next-line no-control-regex
@@ -57,6 +65,8 @@ export class SenderNotifier {
   private readonly now: () => number;
   private readonly lastSentAt = new Map<string, number>();
   private readonly pending = new Map<string, Pending>();
+  /** Letters already taken up in this run: a start may find a mark whose notice is on its way. */
+  private readonly taken = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
   /** Counter of failures that had no session to tell, by `target|reason`. */
   readonly undelivered = new Map<string, number>();
@@ -65,16 +75,20 @@ export class SenderNotifier {
     this.now = deps.now ?? Date.now;
   }
 
-  /** The sender a notice may be typed into, or null (then only the counter). */
+  /** The sender a notice may be typed into now, or null (then the counter). */
   provenSender(envelope: MessageEnvelope): string | null {
+    const session = this.senderHere(envelope);
+    return session && this.deps.isRunningExact(session) ? session : null;
+  }
+
+  /** The session name of a sender of this agent on this machine, running or not. */
+  private senderHere(envelope: MessageEnvelope): string | null {
     if (envelope.message.type === 'delivery-notice') return null;
     const from = envelope.message.from;
     if (this.deps.localAgent && from?.agent !== this.deps.localAgent) return null;
     const machine = from?.machine;
     if (machine && machine !== this.deps.localMachine && machine !== 'local') return null;
-    const session = from?.session;
-    if (!session || !this.deps.isRunningExact(session)) return null;
-    return session;
+    return from?.session || null;
   }
 
   /** A same-agent message reached a terminal failure. Never throws. */
@@ -82,9 +96,12 @@ export class SenderNotifier {
     try {
       if (envelope.message.type === 'delivery-notice') return;
       const id = envelope.message.id;
+      if (this.taken.has(id)) return;
+      this.taken.add(id);
       const target = envelope.message.to?.session ?? '(no session)';
-      const sender = this.provenSender(envelope);
-      if (!sender) {
+      const sender = this.senderHere(envelope);
+      const asleep = this.provenSender(envelope) === null;
+      if (asleep) {
         // Remote notices retain full prose for people; collapse the signed generation
         // mismatch template for this observability-only counter as well.
         const stableReason = envelope.delivery.failureReason?.startsWith('target-session-generation-')
@@ -93,17 +110,22 @@ export class SenderNotifier {
             ? 'target-session-generation-changed' : reason;
         const key = `${target}|${stableReason}`;
         this.undelivered.set(key, (this.undelivered.get(key) ?? 0) + 1);
+      }
+      if (!sender) {
+        if (envelope.delivery.noticePending) await this.deps.markNotice(id, { noticePending: false });
         return;
       }
       const told = await this.withHolderElsewhere(envelope, target, reason);
-      const item = { id, target, reason: told, subject: envelope.message.subject ?? '' };
+      const failedAt = Date.parse(envelope.delivery.transitions.at(-1)?.at ?? '');
+      const item = { id, target, reason: told, subject: envelope.message.subject ?? '', since: Number.isFinite(failedAt) ? failedAt : this.now() };
       const last = this.lastSentAt.get(sender) ?? 0;
-      if (this.now() - last >= NOTICE_GROUP_WINDOW_MS && !this.pending.has(sender)) {
+      if (!asleep && this.now() - last >= NOTICE_GROUP_WINDOW_MS && !this.pending.has(sender)) {
         await this.send(sender, [item]);
         return;
       }
-      const group = this.pending.get(sender) ?? { items: [] };
+      const group: Pending = this.pending.get(sender) ?? { items: [] };
       group.items.push(item);
+      if (asleep) group.asleep = true;
       this.pending.set(sender, group);
       await this.deps.markNotice(id, { noticePending: true });
       this.arm();
@@ -130,14 +152,22 @@ export class SenderNotifier {
     }
   }
 
-  /** Flush every group whose window has passed (one timer serves all groups). */
+  /** Flush every group whose window has passed; one for a sleeping sender stays (one timer serves all groups). */
   async flushDue(force = false): Promise<void> {
     for (const [sender, group] of [...this.pending]) {
       const last = this.lastSentAt.get(sender) ?? 0;
       if (!force && this.now() - last < NOTICE_GROUP_WINDOW_MS) continue;
-      this.pending.delete(sender);
-      if (this.deps.isRunningExact(sender)) await this.send(sender, group.items);
-      else for (const it of group.items) await this.deps.markNotice(it.id, { noticePending: false });
+      const running = this.deps.isRunningExact(sender);
+      if (running && (!group.asleep || force)) {
+        this.pending.delete(sender);
+        await this.send(sender, group.items);
+        continue;
+      }
+      group.asleep = !running;
+      const over = group.items.filter((it) => this.now() - it.since >= NOTICE_WAIT_MS);
+      group.items = group.items.filter((it) => !over.includes(it));
+      if (group.items.length === 0) this.pending.delete(sender);
+      for (const it of over) await this.deps.markNotice(it.id, { noticePending: false });
     }
     if (this.pending.size === 0 && this.timer) { clearTimeout(this.timer); this.timer = null; }
     else if (this.pending.size > 0) this.arm();

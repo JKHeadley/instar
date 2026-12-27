@@ -208,6 +208,28 @@ describe('InboundIdLedger — commit point and attempts', () => {
     expect(l.isInFlight(FP, 'm1')).toBe(false);
   });
 
+  it('a message that waited in a busy session is handed off once it is typed, and never before or without proof', async () => {
+    const waiting = (id: string, pending: Promise<{ delivered: boolean; reason: string }>) => {
+      const { ticket } = admitted(l, FP, id);
+      ticket.recordRouterResult({ handled: true, accepted: true, delivered: false, deliveryPending: pending });
+      ticket.finish();
+    };
+    let typed!: (v: { delivered: boolean; reason: string }) => void;
+    waiting('typed-later', new Promise((r) => { typed = r; }));
+    waiting('never-typed', Promise.resolve({ delivered: false, reason: 'stuck' }));
+    waiting('unknown', Promise.reject(new Error('made-up')));
+    const superseded = new Promise<{ delivered: boolean; reason: string }>((r) => setImmediate(() => r({ delivered: true, reason: 'left-prompt' })));
+    waiting('sent-again', superseded);
+    const again = admitted(l, FP, 'sent-again');
+    await superseded;
+    expect(l.getRow(FP, 'typed-later')).toMatchObject({ disposition: 'handoff-failed', path: null });
+    typed({ delivered: true, reason: 'left-prompt' });
+    await vi.waitFor(() => expect(l.getRow(FP, 'typed-later')).toMatchObject({ disposition: 'handed-off', path: 'topic' }));
+    for (const id of ['never-typed', 'unknown']) expect(l.getRow(FP, id)!.disposition).toBe('handoff-failed');
+    expect(l.getRow(FP, 'sent-again')!.disposition).toBe('admitted'); // the newer attempt keeps its own record
+    again.ticket.finish();
+  });
+
   it('records the outcome once (first recorded wins)', () => {
     const r = admitted(l, FP, 'm1');
     r.ticket.recordHandoff('pipe');

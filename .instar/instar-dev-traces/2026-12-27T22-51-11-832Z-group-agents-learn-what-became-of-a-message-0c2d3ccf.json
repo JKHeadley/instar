@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-agents-learn-what-became-of-a-message",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T22:51:11.832Z",
+  "artifactPath": "upgrades/side-effects/group-agents-learn-what-became-of-a-message.md",
+  "artifactSha256": "628572c9e0754ee19cd46893267601db322d58dec80c94518849665b9a038f31",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/messaging/SenderNotifier.ts",
+    "src/messaging/earlierSessionCloseout.ts",
+    "src/server/routes.ts",
+    "src/threadline/InboundIdLedger.ts",
+    "src/threadline/ThreadlineRouter.ts",
+    "src/users/peerPlaceAdmission.ts",
+    "tests/e2e/codex-never-started-alive-cmt2795.test.ts",
+    "tests/e2e/threadline/local-handoff-receipt-alive.test.ts",
+    "tests/integration/threadline/local-message-has-one-thread.test.ts",
+    "tests/unit/a2a-inbound-id-ledger.test.ts",
+    "tests/unit/earlier-session-closeout-cmt2795.test.ts",
+    "tests/unit/messages-reach-renamed-sessions.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One answer says what the server already knew, one record follows the proof, and one more place calls a notice that exists; no route, setting, store or right is added.",
+  "eli16Path": "upgrades/side-effects/agents-learn-what-became-of-a-message.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-agents-learn-what-became-of-a-message.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5f798e16819413bd090fb28c9a837d2af2ff32223bb68129e96fbc5a07b2e96d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T22:51:12.517Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A waiting notice ends after eight hours, and each letter is taken up once per run of the server."
+  }
+}
