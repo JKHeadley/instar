@@ -1070,7 +1070,7 @@ exec /bin/cat "$@"`);
       expect(fs.existsSync(path.join(stubDir, 'registration.txt'))).toBe(false);
       expect(logRows().pop()).toMatchObject({ via: 'bridge', exit: 2, swept: 0 });
       // The direct route (an operator terminal, session 1) is held by the same guard.
-      const direct = nd(['target'], { STUB_SESSION: '1', STUB_SWEPT_TASKS: 'running=1\n', ND_LOCK_WAIT: '1' });
+      const direct = nd(['target'], { STUB_SESSION: '1', STUB_SWEPT_TASKS: 'running=1\n', ND_LOCK_WAIT: '0' });
       expect(direct.status).toBe(2);
       expect(direct.stderr).toContain('ERR busy');
       expect(direct.stdout).not.toContain('DIRECT');
@@ -1105,7 +1105,7 @@ exec /bin/cat "$@"`);
       expect(fs.existsSync(path.join(lockDir, `pid.${process.pid}`))).toBe(true); // untouched
       // A live owner's lock beside a dead owner's leftover file: the dead file goes, the live lock stays (rmdir refuses a non-empty dir).
       fs.writeFileSync(path.join(lockDir, 'pid.999998'), '');
-      const busy2 = nd(['target'], { ND_LOCK_WAIT: '1' });
+      const busy2 = nd(['target'], { ND_LOCK_WAIT: '0' });
       expect(busy2.status).toBe(2);
       expect(fs.existsSync(path.join(lockDir, `pid.${process.pid}`))).toBe(true);
       expect(fs.existsSync(lockDir)).toBe(true);
