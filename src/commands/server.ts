@@ -1547,6 +1547,7 @@ function appendTopicProfileAudit(stateDir: string, event: Record<string, unknown
 }
 
 let _projectDir: string = process.cwd();
+let _completeNewCodexFile: () => unknown = () => false;
 let _sharedIntelligence: import('../core/types.js').IntelligenceProvider | null = null;
 let _selfKnowledgeTree: SelfKnowledgeTree | null = null;
 let _slackAdapter: import('../messaging/slack/SlackAdapter.js').SlackAdapter | null = null;
@@ -2262,10 +2263,13 @@ export async function spawnSessionForTopic(
     // proxy for "Telegram is configured" since spawnSessionForTopic only runs
     // in that path. Codex CLI needs the appendix to remember the relay
     // convention past turn 1 (no SessionStart hook coverage).
-    ensureFrameworkIdentityFile(_projectDir, framework, {
+    const written = ensureFrameworkIdentityFile(_projectDir, framework, {
       stateDir: path.join(_projectDir, '.instar'),
       appendTelegramRelayBlock: true,
     });
+    // The renderer writes identity and relay only; without this the first Codex
+    // conversation starts without the rules every turn needs.
+    if (written && path.basename(written) === 'AGENTS.md') _completeNewCodexFile();
   } catch (err) {
     console.warn(`[spawnSessionForTopic] ensureFrameworkIdentityFile failed (non-fatal):`, err instanceof Error ? err.message : err);
   }
@@ -8794,6 +8798,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     _codexResumeMap = new CodexResumeMap(path.join(config.stateDir, 'state'));
     _topicResumeMap = new TopicResumeMap(config.stateDir, config.sessions.projectDir, config.sessions.tmuxPath);
     _projectDir = config.sessions.projectDir;
+    _completeNewCodexFile = () => new PostUpdateMigrator({
+      projectDir: config.sessions.projectDir, stateDir: config.stateDir, port: config.port, hasTelegram: true, projectName: config.projectName,
+    }).completeNewCodexFile();
 
     // TopicIntentStore (Layer 1 of the Topic Intent Layer): per-topic
     // confidence tracker. File-backed, framework-agnostic — works under

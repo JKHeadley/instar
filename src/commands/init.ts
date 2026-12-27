@@ -606,6 +606,7 @@ async function initFreshProject(projectName: string, options: InitOptions): Prom
   // claude-code is intentionally skipped — its rich CLAUDE.md above owns
   // that filename.
   const shadows = renderNonClaudeIdentityShadows(projectDir, { stateDir });
+  completeNewCodexFile(projectDir, stateDir, port, projectName);
   for (const s of shadows) {
     console.log(`  ${pc.green('✓')} Created ${path.relative(projectDir, s)}`);
   }
@@ -1256,6 +1257,7 @@ async function initStandaloneAgent(agentName: string, options: InitOptions): Pro
   for (const s of renderNonClaudeIdentityShadows(projectDir, { stateDir })) {
     console.log(`  ${pc.green('✓')} Created ${path.relative(projectDir, s)}`);
   }
+  completeNewCodexFile(projectDir, stateDir, port, agentName);
 
   // Create .claude/ structure (gated)
   if (claudeEnabled) {
@@ -4345,6 +4347,16 @@ function applyClaudeMdReferenceLayout(projectDir: string, stateDir: string, port
   } catch (err) {
     // @silent-fallback-ok: reported on the console; the full CLAUDE.md stays and the next update converts it.
     console.log(`  ${pc.yellow('!')} CLAUDE.md reference layout skipped: ${err instanceof Error ? err.message : String(err)} (the next update converts it)`);
+  }
+}
+
+/** Adds the rules every turn needs to a new AGENTS.md. Never fails init: the next update adds them too. */
+function completeNewCodexFile(projectDir: string, stateDir: string, port: number, projectName: string): void {
+  try {
+    new PostUpdateMigrator({ projectDir, stateDir, port, hasTelegram: false, projectName }).completeNewCodexFile();
+  } catch (err) {
+    // @silent-fallback-ok: reported on the console; the file keeps its identity part and the next update adds the rules.
+    console.log(`  ${pc.yellow('!')} AGENTS.md rules skipped: ${err instanceof Error ? err.message : String(err)} (the next update adds them)`);
   }
 }
 
