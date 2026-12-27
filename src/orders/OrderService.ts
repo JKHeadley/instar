@@ -186,6 +186,20 @@ export class OrderService {
     this.d.triggerPass?.();
   }
 
+  /**
+   * A letter that names the order it answers closes it, with the letter as the evidence. It is the ordinary `deliver`;
+   * only here the sender must owe the order and the receiver must have given it, because nobody looks at it again.
+   */
+  async closeByLetter(orderId: string, letter: { messageId: string; phase: string; receiverKey: string | null }, caller: OrderCaller): Promise<void> {
+    const current = await this.read(orderId);
+    if (!current) throw new OrderError('order-not-found', `no order ${orderId}`, 404);
+    const { block, view } = current;
+    if (!caller.conversationKey || caller.conversationKey !== view.assigneeKey) throw new OrderError('order-not-yours', `order ${orderId} is owed by another conversation than the one that sent the letter`, 409);
+    if (letter.receiverKey !== block.issuer.conversationKey) throw new OrderError('order-other-issuer', `the letter did not go to the conversation that gave order ${orderId}`, 409);
+    if (letter.phase !== 'delivered' && letter.phase !== 'read') throw new OrderError('order-letter-waiting', `the letter still waits for its reader. Close the order with POST /orders/${orderId}/deliver {"evidence":"letter ${letter.messageId}"}`, 409);
+    await this.act(orderId, 'deliver', { evidence: `the result came with letter ${letter.messageId}`, eventId: `letter:${letter.messageId}` }, caller);
+  }
+
   /** Apply an order-write arriving from another machine. Never forwards again. */
   async applyForwarded(p: OrderWritePayload): Promise<ForwardOutcome> {
     try {
