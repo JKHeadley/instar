@@ -27,7 +27,6 @@ import { normalizeCreationParentRef, type AppCreationContext } from '../core/App
 
 import { CONVERSATION_PEER_DEADLINE_MS, withConversationPeerDeadline } from './conversationPeerDeadline.js';
 import { parseMarker } from '../messaging/AgentTelegramComms.js';
-import { projectTitlesByTopic } from './conversationFallbackTitle.js';
 import { signedInPinSource } from './ownerPinSource.js';
 import { OrgPackStore } from '../core/OrgPackStore.js';
 import { PROFILE_DEFAULTS as ORG_PROFILE_DEFAULTS } from '../core/AutonomyProfileManager.js';
@@ -3797,7 +3796,9 @@ export function createRoutes(ctx: RouteContext): Router {
     machineId: () => ctx.meshSelfId ?? null,
   });
   // Projects on the Work door (work-front-doors stage 2a): the Chief of Staff's projects with their cards.
+  const projectTopicName = (id: number) => ctx.telegram?.getTopicName(id) ?? null;
   const _projectsRoute = mountProjectsRoutes(router, {
+    topicName: projectTopicName,
     projects: () => {
       if (!ctx.chiefOfStaffLoop) return null;
       return ctx.chiefOfStaffLoop.projectsOverview() ?? 'failed';
@@ -3806,7 +3807,7 @@ export function createRoutes(ctx: RouteContext): Router {
     registryTopics: () => {
       const cosTopic = ctx.state.get<number>('chief-of-staff-topic');
       return readRegistryTopics({
-        tracker: ctx.initiativeTracker, topicName: (id) => ctx.telegram?.getTopicName(id) ?? null,
+        tracker: ctx.initiativeTracker, topicName: projectTopicName,
         // This computer's log is the whole conversation only while no other computer serves it.
         lastMessageAt: (id) => {
           const owner = ctx.sessionOwnershipRegistry?.ownerOf(String(id)) ?? null;
@@ -24551,15 +24552,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
     }
     const unresolved = [...knownIds].filter(id => !named.has(id)).sort((a, b) => a - b);
-    // A topic no machine can name shows its bound project's title instead (kept apart from verified names,
-    // which `topics` alone carries). 2026-11-20: ~60 names were lost on every machine in the Studio rebuild.
-    let projectTitles = new Map<number, string>();
-    // Only when a topic is unnamed: projectsSummary reads the journal and folds every project on the main thread.
-    try { if (unresolved.length) projectTitles = projectTitlesByTopic(ctx.chiefOfStaffLoop?.projectsSummary() ?? []); } catch { /* @silent-fallback-ok — a fallback title is optional */ }
-    const fallbacks = unresolved.filter((id) => projectTitles.has(id)).map((id) => ({ topicId: id, title: projectTitles.get(id)!, source: 'project' as const }));
     res.json({
       topics: filterTopicsForTeam(ctx.mobilePairingService, req, [...named.values()].sort((a, b) => a.topicId - b.topicId), (t) => t.topicId),
-      fallbacks: filterTopicsForTeam(ctx.mobilePairingService, req, fallbacks, (t) => t.topicId),
       pool: { failed, unresolved },
     });
   });
