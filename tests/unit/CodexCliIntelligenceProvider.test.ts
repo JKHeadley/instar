@@ -356,14 +356,15 @@ describe('CodexCliIntelligenceProvider — clean-call (no identity, no hooks)', 
     return i >= 0 ? args[i + 1] : undefined;
   }
 
-  it('runs in the instar scratch dir, NOT the passed workingDirectory', async () => {
-    const provider = new CodexCliIntelligenceProvider({
-      codexPath: fakeCodexPath,
-      workingDirectory: nonGitDir,
-    });
+  /** The arguments of one default call, shared by the cases that only look at what it did. */
+  let defaultCall: Promise<string[]> | undefined;
+  const defaultArgs = (): Promise<string[]> => (defaultCall ??= new CodexCliIntelligenceProvider({
+    codexPath: fakeCodexPath,
+    workingDirectory: nonGitDir,
+  }).evaluate('classify: hello').then(parseArgs));
 
-    const args = parseArgs(await provider.evaluate('classify: hello'));
-    const cd = cdValue(args);
+  it('runs in the instar scratch dir, NOT the passed workingDirectory', async () => {
+    const cd = cdValue(await defaultArgs());
 
     expect(cd).toBeDefined();
     expect(cd).not.toBe(nonGitDir);
@@ -371,10 +372,7 @@ describe('CodexCliIntelligenceProvider — clean-call (no identity, no hooks)', 
   });
 
   it('the scratch dir exists and is empty — no AGENTS.md, no .codex hooks dir', async () => {
-    const provider = new CodexCliIntelligenceProvider({ codexPath: fakeCodexPath });
-
-    const args = parseArgs(await provider.evaluate('hi'));
-    const cd = cdValue(args)!;
+    const cd = cdValue(await defaultArgs())!;
 
     expect(fs.existsSync(cd)).toBe(true);
     const entries = fs.readdirSync(cd);
@@ -383,9 +381,7 @@ describe('CodexCliIntelligenceProvider — clean-call (no identity, no hooks)', 
   });
 
   it('hard-disables project-doc loading via -c project_doc_max_bytes=0', async () => {
-    const provider = new CodexCliIntelligenceProvider({ codexPath: fakeCodexPath });
-
-    const args = parseArgs(await provider.evaluate('hi'));
+    const args = await defaultArgs();
     const ci = args.indexOf('-c');
 
     expect(ci).toBeGreaterThanOrEqual(0);
@@ -405,8 +401,7 @@ describe('CodexCliIntelligenceProvider — clean-call (no identity, no hooks)', 
     // Security: a world-accessible scratch dir under /tmp could let another
     // local user plant a .codex/hooks.json that codex would then fire. mkdtemp
     // creates 0700; assert it stays that way.
-    const provider = new CodexCliIntelligenceProvider({ codexPath: fakeCodexPath });
-    const cd = cdValue(parseArgs(await provider.evaluate('hi')))!;
+    const cd = cdValue(await defaultArgs())!;
 
     const mode = fs.statSync(cd).mode & 0o777;
     expect(mode).toBe(0o700);
@@ -415,8 +410,7 @@ describe('CodexCliIntelligenceProvider — clean-call (no identity, no hooks)', 
   it('uses an unguessable (random-suffixed) dir name, not a fixed path', async () => {
     // A fixed name under world-writable /tmp could be pre-created/symlinked by
     // an attacker. The mkdtemp suffix makes the path unpredictable.
-    const provider = new CodexCliIntelligenceProvider({ codexPath: fakeCodexPath });
-    const cd = cdValue(parseArgs(await provider.evaluate('hi')))!;
+    const cd = cdValue(await defaultArgs())!;
 
     expect(path.basename(cd)).toMatch(/^instar-codex-intel-scratch-.+/);
     expect(cd).not.toBe(path.join(os.tmpdir(), 'instar-codex-intel-scratch'));

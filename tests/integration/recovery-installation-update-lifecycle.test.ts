@@ -91,6 +91,9 @@ describe('production recovery enrollment and persistent installation lifecycle',
  const root=recoveryKeyPair(),foreignRoot=recoveryKeyPair(),signer=recoveryKeyPair(),machine=recoveryKeyPair(),peerMachine=recoveryKeyPair(),peerSsh=recoveryKeyPair(),peerRelay=recoveryKeyPair();
  const agentId='installation-fixture',machineId='target',serviceId=recoveryServiceId(agentId,machineId),sidecar=`com.instar.recovery-sidecar.${serviceId}`,restorer=`com.instar.recovery-restore.${serviceId}`;
  let task:{meta:object}={meta:{}};
+ // One name for the next build in every case: the name is written into the entrypoint, so equal names
+ // give equal bytes and recoverySlotReuse runs the real build for them once.
+ const NEXT_BUILD='updated';
  const stageRuntimeFiles=(name:string)=>{
   const root=path.join(directory,name),file=path.join(root,'scripts','recovery-entrypoint.mjs');
   fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});
@@ -138,7 +141,7 @@ describe('production recovery enrollment and persistent installation lifecycle',
   expect(grantLines()).toContain(operatorLine);expect(grantLines()).toContain('instar-recovery-access');expect(grantLines()).toContain('command=');expect(fs.existsSync(path.join(enrollment.directory,'runtime.json'))).toBe(true);
   for(const label of [sidecar,restorer]){expect(host.loaded.has(label)).toBe(true);expect(fs.statSync(planFile(label)).mode&0o077).toBe(0);expect(fs.readFileSync(planFile(label),'utf8')).toContain(loadRecoveryConfig(configFile).runtimeSlot!.entrypoint);}
   const before=host.calls.filter(c=>c.args[0]==='bootstrap').length;await installRecoveryServices(loadRecoveryConfig(configFile),configFile,entrypoint);expect(host.calls.filter(c=>c.args[0]==='bootstrap')).toHaveLength(before);
-  const next=stageRuntime('updated');await prepareNext(next);await installRecoveryServices(config,configFile,next);
+  const next=stageRuntime(NEXT_BUILD);await prepareNext(next);await installRecoveryServices(config,configFile,next);
   for(const label of [sidecar,restorer])expect(host.loaded.get(label)!.content).toContain(config.runtimeSlot!.entrypoint);
   expect(host.calls.filter(c=>c.args[0]==='bootout')).toHaveLength(2);expect(grantLines()).toContain(operatorLine);
  });
@@ -155,7 +158,7 @@ describe('production recovery enrollment and persistent installation lifecycle',
  });
  it('rolls the exact previous owned plan back when launchctl rejects a changed executable',async()=>{
   await enrollment.install(certificate,checkpoint,[advert]);const old=fs.readFileSync(planFile(sidecar),'utf8'),other=fs.readFileSync(planFile(restorer),'utf8');host.failBootstrap=sidecar;
-  const next=stageRuntime('broken-update');await prepareNext(next);await expect(installRecoveryServices(config,configFile,next)).rejects.toThrow('injected launchctl');
+  const next=stageRuntime(NEXT_BUILD);await prepareNext(next);await expect(installRecoveryServices(config,configFile,next)).rejects.toThrow('injected launchctl');
   expect(fs.readFileSync(planFile(sidecar),'utf8')).toBe(old);expect(host.loaded.get(sidecar)!.content).toBe(old);expect(fs.readFileSync(planFile(restorer),'utf8')).toBe(other);expect(host.loaded.get(restorer)!.content).toBe(other);expect(grantLines()).toContain(operatorLine);
  });
 });

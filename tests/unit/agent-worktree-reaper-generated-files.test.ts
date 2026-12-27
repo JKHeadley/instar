@@ -9,7 +9,7 @@
  *   - the report carries the archive size and the dry-run projections.
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -54,6 +54,9 @@ const GITIGNORE = [
 const REGISTRY = '# Standards registry\n\nRule one.\n';
 
 describe('reaper generated files (reaper-generated-files-regenerable)', () => {
+  let template: string;
+  let templateHome: string;
+  let templateHusky: string;
   let root: string;
   let repo: string;
   let worktreesDir: string;
@@ -70,6 +73,11 @@ describe('reaper generated files (reaper-generated-files-regenerable)', () => {
     delete env.HUSKY;
     execFileSync(process.execPath, ['--input-type=module', '-e', `import h from ${JSON.stringify(HUSKY_INDEX)}; const r = h(); if (r) { console.error(r); process.exit(1); }`], { cwd, env, stdio: 'pipe' });
   };
+  /** What `huskyInstall` leaves behind (its files and the hooks path), copied from the one install in beforeAll. */
+  const copyHuskyInstall = () => {
+    fs.cpSync(templateHusky, path.join(wt, '.husky', '_'), { recursive: true });
+    fs.appendFileSync(path.join(repo, '.git', 'config'), '[core]\n\thooksPath = .husky/_\n');
+  };
   /** Every generated file the spec lists, as a build + prepare + audit would leave them. */
   const generateAll = () => {
     fs.copyFileSync(path.join(wt, 'docs', 'STANDARDS-REGISTRY.md'), path.join(wt, 'src', 'data', 'standards-registry.md'));
@@ -77,32 +85,55 @@ describe('reaper generated files (reaper-generated-files-regenerable)', () => {
     write('.instar/audit/destructive-ops.jsonl', '{"op":"unlink"}\n');
     write('.instar/audit/destructive-ops.jsonl.1', '{"op":"older"}\n');
     write('.instar/audit/credential-resolution.jsonl', '{"kind":"resolution"}\n');
-    huskyInstall(wt);
+    copyHuskyInstall();
   };
   const noProcs = { cwdRoots: () => new Set<string>(), commandLines: () => [] as string[] };
   const mkDeps = (over: Partial<Parameters<typeof makeAgentWorktreeReaperDeps>[0]> = {}) =>
     makeAgentWorktreeReaperDeps({ instarRepo: repo, worktreesDir, gateRecordArchiveDir: archive, githubMergeCheck: false, readGit, ...noProcs, ...over });
 
+  // The fixture takes 8 git processes, so real git builds it once and every case gets its own full copy.
+  beforeAll(() => {
+    template = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'awr-gen-template-')));
+    templateHome = path.join(template, 'home');
+    fs.mkdirSync(templateHome);
+    g(templateHome, ['init', '-q', '-b', 'main']);
+    g(templateHome, ['config', 'user.email', 't@t.l']);
+    g(templateHome, ['config', 'user.name', 'T']);
+    g(templateHome, ['config', 'commit.gpgsign', 'false']);
+    g(templateHome, ['config', 'gc.auto', '0']); // no background process while the folder is copied
+    write('.gitignore', GITIGNORE, templateHome);
+    write('docs/STANDARDS-REGISTRY.md', REGISTRY, templateHome);
+    // Tracked siblings, as in the real repo, so these folders are never wholly ignored.
+    write('src/data/README.md', 'data', templateHome);
+    write('.instar/README.md', 'state', templateHome);
+    write('.husky/pre-commit', 'exit 0\n', templateHome);
+    g(templateHome, ['add', '-A']);
+    g(templateHome, ['commit', '-qm', 'init']);
+    const templateWt = path.join(templateHome, '.worktrees', 'merged');
+    fs.mkdirSync(path.dirname(templateWt));
+    g(templateHome, ['worktree', 'add', '-q', templateWt, '-b', 'feat-merged', 'HEAD']);
+    // One real husky install, kept beside the repo and taken back out of it: a case that needs one gets a copy.
+    const configPath = path.join(templateHome, '.git', 'config');
+    const configBefore = fs.readFileSync(configPath, 'utf-8');
+    huskyInstall(templateWt);
+    templateHusky = path.join(template, 'husky-install');
+    fs.renameSync(path.join(templateWt, '.husky', '_'), templateHusky);
+    fs.writeFileSync(configPath, configBefore);
+  });
+
+  afterAll(() => {
+    SafeFsExecutor.safeRmSync(template, { recursive: true, force: true, operation: OP });
+  });
+
   beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'awr-gen-')));
     repo = path.join(root, 'home');
-    fs.mkdirSync(repo);
-    g(repo, ['init', '-q', '-b', 'main']);
-    g(repo, ['config', 'user.email', 't@t.l']);
-    g(repo, ['config', 'user.name', 'T']);
-    g(repo, ['config', 'commit.gpgsign', 'false']);
-    write('.gitignore', GITIGNORE, repo);
-    write('docs/STANDARDS-REGISTRY.md', REGISTRY, repo);
-    // Tracked siblings, as in the real repo, so these folders are never wholly ignored.
-    write('src/data/README.md', 'data', repo);
-    write('.instar/README.md', 'state', repo);
-    write('.husky/pre-commit', 'exit 0\n', repo);
-    g(repo, ['add', '-A']);
-    g(repo, ['commit', '-qm', 'init']);
+    fs.cpSync(templateHome, repo, { recursive: true, preserveTimestamps: true });
     worktreesDir = path.join(repo, '.worktrees');
-    fs.mkdirSync(worktreesDir);
     wt = path.join(worktreesDir, 'merged');
-    g(repo, ['worktree', 'add', '-q', wt, '-b', 'feat-merged', 'HEAD']);
+    // git links a repo and its worktree by absolute path, in one file on each side: point both at this copy.
+    fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${repo}/.git/worktrees/merged\n`);
+    fs.writeFileSync(path.join(repo, '.git', 'worktrees', 'merged', 'gitdir'), `${wt}/.git\n`);
     archive = path.join(repo, '.instar', 'instar-dev-decisions-archive');
   });
 
@@ -195,7 +226,7 @@ describe('reaper generated files (reaper-generated-files-regenerable)', () => {
     });
 
     it('a subfolder inside .husky/_/ → work', () => {
-      huskyInstall(wt);
+      copyHuskyInstall();
       write('.husky/_/extra/notes.md', 'mine');
       expect(classifyIgnoredEntry('.husky/_/', wt, readGit)).toBe('work');
       expect(mkDeps().isClean(wt)).toBe(false);

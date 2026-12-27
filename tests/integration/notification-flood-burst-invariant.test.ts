@@ -77,6 +77,8 @@ describe('Notification-flood burst invariant (production-default budgets)', () =
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'burst-invariant cleanup' });
   });
 
+  // Every item rewrites the whole attention file, so the cost grows with the square of the burst.
+  // The fix-born cases keep the 1,000 of the standard; the others use fewer, far above every topic bound (1 to 12).
   it('SHIPPED DEFAULT (single-topic routing): 1,000 attention items of every priority create ≤ 1 topic — the hub', async () => {
     const rec = installApiStub(adapter);
 
@@ -160,7 +162,7 @@ describe('Notification-flood burst invariant (production-default budgets)', () =
     );
     const rec = installApiStub(adapter);
 
-    const N = 500;
+    const N = 150;
     for (let i = 0; i < N; i++) {
       await adapter.createAttentionItem({
         id: `nofence-${i}`,
@@ -395,7 +397,7 @@ describe('Standard C — topic-less notice routing default (contract, adapter bo
 
   it('topic-less routine housekeeping burst stays in the record without Telegram egress', async () => {
     const rec = installApiStub(adapter);
-    const N = 200;
+    const N = 100;
     for (let i = 0; i < N; i++) {
       // A topic-less housekeeping notice: no owning conversation, opted into the
       // agent-health hub lane, each with a UNIQUE key (so none is dedup-suppressed).

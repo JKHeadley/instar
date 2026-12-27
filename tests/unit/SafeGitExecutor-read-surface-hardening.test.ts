@@ -62,6 +62,7 @@ function thrown(fn: () => unknown): string | null {
 }
 
 let auditDir: string;
+let template: string;
 let repo: string;
 let bare: string;
 const opts = () => ({ cwd: repo, operation: 'test-evo029' });
@@ -72,22 +73,28 @@ const exists = (name: string) => fs.existsSync(path.join(repo, name));
 beforeAll(() => {
   auditDir = mkdtemp('evo029-audit-');
   process.env.INSTAR_AUDIT_LOG_DIR = auditDir;
+  // Real git builds the repository once; every case gets its own full copy. The
+  // bare remote is only ever read by the cases, so they share it.
+  template = mkdtemp('evo029-template-');
+  initRepo(template);
+  git(template, 'config', 'gc.auto', '0'); // no background process while the folder is copied
+  bare = mkdtemp('evo029-bare-');
+  git(bare, 'init', '-q', '--bare', '--initial-branch=main');
+  git(template, 'remote', 'add', 'origin', bare);
+  git(template, 'push', '-q', 'origin', 'main', '--tags');
 });
 afterAll(() => {
   delete process.env.INSTAR_AUDIT_LOG_DIR;
   rmrf(auditDir);
+  rmrf(template);
+  rmrf(bare);
 });
 beforeEach(() => {
   repo = mkdtemp('evo029-repo-');
-  initRepo(repo);
-  bare = mkdtemp('evo029-bare-');
-  git(bare, 'init', '-q', '--bare', '--initial-branch=main');
-  git(repo, 'remote', 'add', 'origin', bare);
-  git(repo, 'push', '-q', 'origin', 'main', '--tags');
+  fs.cpSync(template, repo, { recursive: true });
 });
 afterEach(() => {
   rmrf(repo);
-  rmrf(bare);
 });
 
 describe('EVO-029 disconfirmation set: read forms that wrote or ran a program on main', () => {
@@ -364,6 +371,10 @@ describe('EVO-029 canary: git-version drift on the parse-options read verbs', ()
 describe('EVO-029: the never-run update-index call is gone', () => {
   it('still counts a file modified in the same second as the last commit', () => {
     // GitStateManager runs git in its state dir; the sandbox repo stands in for one.
+    // Built here, not copied: the point is an index written in this same second.
+    rmrf(repo);
+    fs.mkdirSync(repo);
+    initRepo(repo);
     fs.writeFileSync(path.join(repo, 'f.txt'), 'z\n'); // same length as "y\n", same second
     const mgr = new GitStateManager(repo);
     const status = mgr.status();

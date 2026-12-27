@@ -56,6 +56,10 @@ function boot(withLedger: boolean, extra: Record<string, unknown> = {}, prep?: (
   return { server, makeLedger };
 }
 
+/** One fleet-agent server for the cases that only read or are refused; a case that records an answer or a hold boots its own. */
+let sharedUnanswered: ReturnType<typeof boot> | undefined;
+const unanswered = () => (sharedUnanswered ??= boot(true));
+
 afterAll(async () => {
   for (const s of servers) await s.stop();
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/recommended-services-alive.test.ts' });
@@ -113,7 +117,7 @@ describe('recommended services: production wiring', () => {
   });
 
   it('the key route stores nothing on a fleet agent without a yes', async () => {
-    const { server } = boot(true);
+    const { server } = unanswered();
     const res = await request(server.getApp()).post('/recommended-services/jev/key')
       .set('Authorization', `Bearer ${AUTH}`).set('X-Instar-Request', '1').type('text/plain').send('a-key');
     expect(res.status).toBe(409);
@@ -135,7 +139,7 @@ describe('recommended services: production wiring', () => {
   });
 
   it('the Bitwarden recipe is live on every agent: the copy route stops at the missing yes, a service without a copy has no such route', async () => {
-    const { server } = boot(true);
+    const { server } = unanswered();
     const app = server.getApp();
     const list = await request(app).get('/recommended-services').set('Authorization', `Bearer ${AUTH}`);
     expect(list.body.services.find((row: { service: string }) => row.service === 'bitwarden').available).toBe(true);
@@ -152,7 +156,7 @@ describe('recommended services: production wiring', () => {
   });
 
   it('the GitHub backup recipe is available on a fleet agent through the real wiring, and its push stops at the missing yes', async () => {
-    const { server } = boot(true);
+    const { server } = unanswered();
     const app = server.getApp();
     const list = await request(app).get('/recommended-services').set('Authorization', `Bearer ${AUTH}`);
     expect(list.body.services.find((row: { service: string }) => row.service === 'github-state-backup')).toMatchObject({ available: true, choice: 'unset' });
@@ -168,7 +172,7 @@ describe('recommended services: production wiring', () => {
   });
 
   it('the voice transcription recipe is available on a fleet agent through the real wiring, and its key route stops at the missing yes', async () => {
-    const { server } = boot(true);
+    const { server } = unanswered();
     const app = server.getApp();
     const list = await request(app).get('/recommended-services').set('Authorization', `Bearer ${AUTH}`);
     expect(list.body.services.find((row: { service: string }) => row.service === 'voice-transcription')).toMatchObject({ available: true, choice: 'unset' });
@@ -179,7 +183,7 @@ describe('recommended services: production wiring', () => {
   });
 
   it('the second AI subscription recipe is available through the real wiring, and its server step stops at the missing yes', async () => {
-    const { server } = boot(true);
+    const { server } = unanswered();
     const app = server.getApp();
     const list = await request(app).get('/recommended-services').set('Authorization', `Bearer ${AUTH}`);
     expect(list.body.services.find((row: { service: string }) => row.service === 'second-ai-door')).toMatchObject({ available: true, choice: 'unset' });
@@ -189,7 +193,7 @@ describe('recommended services: production wiring', () => {
   });
 
   it('the Telegram recipe, proven live 2026-11-09, is available on a fleet agent through the real wiring', async () => {
-    const { server } = boot(true);
+    const { server } = unanswered();
     const app = server.getApp();
     const list = await request(app).get('/recommended-services').set('Authorization', `Bearer ${AUTH}`);
     expect(list.body.services.find((row: { service: string }) => row.service === 'telegram').available).toBe(true);
@@ -200,7 +204,7 @@ describe('recommended services: production wiring', () => {
   });
 
   it('the Cloudflare recipe, proven live 2026-11-16, is available on a fleet agent through the real wiring', async () => {
-    const { server } = boot(true);
+    const { server } = unanswered();
     const app = server.getApp();
     const list = await request(app).get('/recommended-services').set('Authorization', `Bearer ${AUTH}`);
     expect(list.body.services.find((row: { service: string }) => row.service === 'cloudflare-domain').available).toBe(true);
@@ -300,7 +304,7 @@ describe('recommended services: production wiring', () => {
   });
 
   it('refuses to surface a retired offer', async () => {
-    const { server } = boot(true);
+    const { server } = unanswered();
     const res = await request(server.getApp()).post('/features/git-backup/surface').set('Authorization', `Bearer ${AUTH}`).send({ trigger: 't' });
     expect(res.status).toBe(409);
   });

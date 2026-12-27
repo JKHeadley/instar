@@ -86,6 +86,9 @@ describe('production recovery enrollment and persistent installation lifecycle',
  const root=recoveryKeyPair(),foreignRoot=recoveryKeyPair(),signer=recoveryKeyPair(),machine=recoveryKeyPair(),peerMachine=recoveryKeyPair(),peerSsh=recoveryKeyPair(),peerRelay=recoveryKeyPair();
  const agentId='installation-fixture',machineId='target',serviceId=recoveryServiceId(agentId,machineId),sidecar=`com.instar.recovery-sidecar.${serviceId}`,restorer=`com.instar.recovery-restore.${serviceId}`;
  let task:{meta:object}={meta:{}};
+ // One name for the next build in every case: the name is written into the entrypoint, so equal names
+ // give equal bytes and recoverySlotReuse runs the real build for them once.
+ const NEXT_BUILD='updated';
  const stageRuntimeFiles=(name:string)=>{
   const root=path.join(directory,name),file=path.join(root,'scripts','recovery-entrypoint.mjs');
   fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});
@@ -129,14 +132,14 @@ describe('production recovery enrollment and persistent installation lifecycle',
   fs.writeFileSync(host.holdFile,JSON.stringify({version:1,label:config.serviceLabel,scriptDigest:config.watchdog!.scriptDigest,plistDigest:config.watchdog!.ownershipDigest,deadline:hold.deadline,monotonicDeadline:hold.monotonicDeadline,bootId:hold.bootId}),{mode:0o600});
  };
  it('retries only the exact own bootstrap when launchd is still removing that job',async()=>{
-  await enrollment.install(certificate,checkpoint,[advert]);const next=stageRuntime('launchd-removal-race');await prepareNext(next);host.calls=[];host.eioBootstrap=sidecar;
+  await enrollment.install(certificate,checkpoint,[advert]);const next=stageRuntime(NEXT_BUILD);await prepareNext(next);host.calls=[];host.eioBootstrap=sidecar;
   await installRecoveryServices(config,configFile,next);
   expect(host.calls.filter(c=>c.args[0]==='bootstrap'&&c.args[2]===planFile(sidecar))).toHaveLength(2);
   expect(host.loaded.get(sidecar)!.content).toContain(config.runtimeSlot!.entrypoint);
  });
  it('restores a durable owned hold before reloading either service and completes uninstall without touching operator keys',async()=>{
   await enrollment.install(certificate,checkpoint,[advert]);activeHold();host.calls=[];
-  const next=stageRuntime('updated-entry');await prepareNext(next);await installRecoveryServices(config,configFile,next);expect(fs.existsSync(host.holdFile)).toBe(false);expect(host.calls.filter(c=>c.args[0]==='bootout').every(c=>!c.holdPresent)).toBe(true);
+  const next=stageRuntime(NEXT_BUILD);await prepareNext(next);await installRecoveryServices(config,configFile,next);expect(fs.existsSync(host.holdFile)).toBe(false);expect(host.calls.filter(c=>c.args[0]==='bootout').every(c=>!c.holdPresent)).toBe(true);
   const store=admission();try{expect(store.hold()).toBe(null);}finally{store.close();}
   activeHold();await stopRecoveryServices(agentId,machineId,{configFile});
   expect(host.loaded.has(sidecar)).toBe(false);expect(host.loaded.has(restorer)).toBe(false);expect(fs.existsSync(planFile(sidecar))).toBe(false);expect(fs.existsSync(planFile(restorer))).toBe(false);expect(fs.existsSync(path.join(enrollment.directory,'runtime.json'))).toBe(false);expect(fs.existsSync(host.holdFile)).toBe(false);expect(grantLines()).toBe(operatorLine+'\n');expect(fs.existsSync(configFile)).toBe(true);expect(fs.existsSync(path.join(config.stateDir,'recovery-admission.db'))).toBe(true);

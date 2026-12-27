@@ -159,11 +159,14 @@ describe('Project Momentum — production wiring', () => {
     expect(await read(proof)).toEqual([200, 'neutral', undefined, undefined]);
   });
 
-  it('off: the read route is 503, the enrolled list is empty, and the wake request is 503', async () => {
-    const { app } = boot(false);
+  it('off: the read route is 503, the enrolled list is empty, the wake request is 503, and the write route is 503 and writes nothing', async () => {
+    const { app, entries, bindToken } = boot(false);
     expect((await request(app).get(`/work/projects/${KEY}/momentum`).set(auth)).status).toBe(503);
     expect((await request(app).get('/work/projects/momentum/enrolled').set(auth)).body).toEqual({ enabled: false, keys: [] });
     expect((await request(app).post(`/work/projects/${KEY}/momentum/wake-request`).set(auth).send({ idleStartMs: Date.now() })).status).toBe(503);
+    const before = entries.length;
+    expect((await request(app).post(`/work/projects/${KEY}/momentum/nodes`).set(auth).set('X-Instar-Bind-Token', bindToken).send({ nodeId: 'x' })).status).toBe(503);
+    expect(entries.length).toBe(before);
   });
 
   it('on: the bound session writes a node through the real write route, and it reads back; a forged caller writes nothing', async () => {
@@ -177,13 +180,6 @@ describe('Project Momentum — production wiring', () => {
     expect(entries.at(-1)!.data).toMatchObject({ recordType: 'milestone-node', writerRole: 'project-session', conversationKey: KEY });
     const view = await request(app).get(`/work/projects/${KEY}/momentum`).set(auth);
     expect(view.body.momentum.nodes.map((n: { nodeId: string }) => n.nodeId)).toContain('n2');
-  });
-
-  it('off: the write route is 503 and writes nothing', async () => {
-    const { app, entries, bindToken } = boot(false);
-    const before = entries.length;
-    expect((await request(app).post(`/work/projects/${KEY}/momentum/nodes`).set(auth).set('X-Instar-Bind-Token', bindToken).send({ nodeId: 'x' })).status).toBe(503);
-    expect(entries.length).toBe(before);
   });
 
   it('S12b on: the Chief of Staff\'s acknowledgement route is alive and idempotent; the read carries the fix view', async () => {
@@ -208,14 +204,10 @@ describe('Project Momentum — production wiring', () => {
     expect(view.body.fixes).toEqual([]);
   });
 
-  it('S12b not built: the acknowledgement route is 503 and the read carries no fix view (S12a exactly)', async () => {
+  it('S12b not built: the acknowledgement route is 503 and the read carries no fix view (S12a exactly); a caller without the bearer token is refused', async () => {
     const { app } = boot(true);
     expect((await request(app).post('/work/projects/momentum/requests/req.e2e/ack').set(auth)).status).toBe(503);
     expect((await request(app).get(`/work/projects/${KEY}/momentum`).set(auth)).body).not.toHaveProperty('fixes');
-  });
-
-  it('refuses a caller without the bearer token', async () => {
-    const { app } = boot(true);
     expect((await request(app).get('/work/projects/momentum/enrolled')).status).toBe(401);
   });
 });

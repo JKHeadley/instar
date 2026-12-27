@@ -317,8 +317,11 @@ describe('Phase 2: WhatsApp Adapter — E2E', () => {
       const adapter = createTestAdapter({ rateLimitPerMinute: 999999 });
       adapter.onMessage(async () => {});
 
-      // Send more than DEDUP_MAX_SIZE messages
-      for (let i = 0; i < 10100; i++) {
+      // The set already holds its maximum of 10,000 ids; every new message must push out the oldest one.
+      const { processedMessageIds: ids } = adapter as unknown as { processedMessageIds: Set<string> };
+      for (let i = 0; i < 10_000; i++) ids.add(`earlier-${i}`);
+
+      for (let i = 0; i < 20; i++) {
         await adapter.handleIncomingMessage(
           '14155552671@s.whatsapp.net',
           `overflow-${i}`,
@@ -328,8 +331,11 @@ describe('Phase 2: WhatsApp Adapter — E2E', () => {
       }
 
       // Should not throw or leak memory
-      const status = adapter.getStatus();
-      expect(status.totalMessagesLogged).toBe(10100);
+      expect(adapter.getStatus().totalMessagesLogged).toBe(20);
+      expect(ids.size).toBe(10_000);
+      expect(ids.has('earlier-19')).toBe(false);
+      expect(ids.has('earlier-20')).toBe(true);
+      expect(ids.has('overflow-19')).toBe(true);
     });
   });
 

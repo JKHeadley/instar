@@ -26,11 +26,16 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/never-silent-routes.test.ts' });
 });
 
-function setup(referee: IntelligenceProvider | null, over: Partial<NeverSilentWiringInput> = {}) {
+function tempState() {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'ns-int-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
   for (const d of ['state/sessions', 'state/jobs', 'logs', 'server-data']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
+  return { dir, stateDir };
+}
+
+function bootServer(): AgentServer {
+  const { dir, stateDir } = tempState();
   const config = {
     projectName: 'ns-int', projectDir: dir, stateDir, port: 0, developmentAgent: true,
     sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
@@ -40,6 +45,15 @@ function setup(referee: IntelligenceProvider | null, over: Partial<NeverSilentWi
   sm.on = () => undefined;
   const server = new AgentServer({ config, sessionManager: sm as never, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), commitmentTracker: new CommitmentTracker({ stateDir }) } as never);
   servers.push(server);
+  return server;
+}
+
+// One server for the file: the route reads the instance set below, and every case sets its own over its own folder.
+let sharedServer: AgentServer | undefined;
+
+function setup(referee: IntelligenceProvider | null, over: Partial<NeverSilentWiringInput> = {}) {
+  const server = (sharedServer ??= bootServer());
+  const { dir, stateDir } = tempState();
   let t = 5_000_000;
   const sent: string[] = [];
   const ns = buildNeverSilent({

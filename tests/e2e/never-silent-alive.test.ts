@@ -28,12 +28,18 @@ const said = (a: TapAnswer): string => (typeof a === 'string' ? a : a.text);
 const servers: AgentServer[] = [];
 const dirs: string[] = [];
 
-async function boot() {
+/** An agent home on disk without a server: enough for the cases that drive only the wiring. */
+function agentHome() {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'ns-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
   for (const d of ['state/sessions', 'state/jobs', 'logs', 'server-data']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
   fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ developmentAgent: true }));
+  return { dir, stateDir };
+}
+
+async function boot() {
+  const { dir, stateDir } = agentHome();
   const config = {
     projectName: 'ns-e2e', projectDir: dir, stateDir, port: 0, developmentAgent: true,
     sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
@@ -43,7 +49,7 @@ async function boot() {
   sm.on = () => undefined;
   const server = new AgentServer({ config, sessionManager: sm as never, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), commitmentTracker: new CommitmentTracker({ stateDir }) } as never);
   servers.push(server);
-  return { server, stateDir, dir };
+  return { server, stateDir };
 }
 
 afterAll(async () => {
@@ -148,7 +154,7 @@ describe('never-silent conversations — production wiring', () => {
   });
 
   it('a newer user message can still be diagnosed when an older answer was held', async () => {
-    const { stateDir } = await boot();
+    const { stateDir } = agentHome();
     const w = wiring(stateDir);
     setNeverSilentInstance({ store: w.ns.store, enabled: () => true, noticeAfterMs: () => 120_000 });
     w.ns.observeLogged('telegram', '42', { messageId: '101', text: 'Please check the payment.', fromUser: true });
@@ -188,7 +194,7 @@ describe('never-silent conversations — production wiring', () => {
   });
 
   it('a conversation the operator set to Claude gets one notice with a one-tap ask, and the tap moves it', async () => {
-    const { stateDir } = await boot();
+    const { stateDir } = agentHome();
     const w = wiring(stateDir);
     w.profiles.set(6648, { framework: 'claude-code', updatedBy: 'telegram:justin' });
     w.ns.observeLogged('telegram', '6648', { messageId: '1', text: 'hello?', fromUser: true });
@@ -206,7 +212,7 @@ describe('never-silent conversations — production wiring', () => {
   });
 
   it('a failed restart undoes the move and keeps the operator\'s choice', async () => {
-    const { stateDir } = await boot();
+    const { stateDir } = agentHome();
     const w = wiring(stateDir, { respawnTopic: async () => { throw new Error('spawn failed'); } });
     w.profiles.set(6649, { framework: 'claude-code', updatedBy: 'telegram:justin' });
     w.ns.observeLogged('telegram', '6649', { messageId: '1', text: 'hello?', fromUser: true });
@@ -220,7 +226,7 @@ describe('never-silent conversations — production wiring', () => {
   });
 
   it('the move back restores an operator pin under the restored-pin label, and it still counts as a pin', async () => {
-    const { stateDir } = await boot();
+    const { stateDir } = agentHome();
     let healthy = false;
     const w = wiring(stateDir, { loginCheck: (id) => (id === 'claude-monroe' ? (healthy ? 'ok' : 'signed-out') : 'ok'),
       poolAccounts: () => [
@@ -247,7 +253,7 @@ describe('never-silent conversations — production wiring', () => {
   });
 
   it('a referee that is down still ends in a delivered notice (never "nothing")', async () => {
-    const { stateDir } = await boot();
+    const { stateDir } = agentHome();
     const down = { evaluate: async () => { throw new Error('signed out'); } } as unknown as IntelligenceProvider;
     const w = wiring(stateDir, { refereeFor: (fw) => (fw === 'codex-cli' ? down : null) });
     w.ns.observeLogged('telegram', '10375', { messageId: '1', text: 'are you there?', fromUser: true });
@@ -259,7 +265,7 @@ describe('never-silent conversations — production wiring', () => {
   });
 
   it('a notice that cannot be posted reaches the owner push through the production wiring, measured once (never-silent-notice-delivery)', async () => {
-    const { stateDir } = await boot();
+    const { stateDir } = agentHome();
     const pushes: unknown[] = [];
     const rows: Array<{ kind: string; reason: string; subject?: string }> = [];
     const w = wiring(stateDir, {

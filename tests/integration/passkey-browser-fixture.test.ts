@@ -26,6 +26,8 @@ const LAUNCH = { headless: true, launchTimeoutMs: 30_000, operationTimeoutMs: sc
 
 describe.skipIf(!HAS_CHROME)('ChromeCdpReloginBrowser — passkey mode against the local WebAuthn fixture', () => {
   let fixture: PasskeyFixture;
+  /** One credential for every case that only needs a valid one; addCredential copies it into its browser. */
+  let cred: WebAuthnCredential;
   const dirs: string[] = [];
   const browsers: ChromeCdpReloginBrowser[] = [];
 
@@ -72,7 +74,8 @@ describe.skipIf(!HAS_CHROME)('ChromeCdpReloginBrowser — passkey mode against t
     const warm = new ChromeCdpReloginBrowser({ userDataDir: profile(), passkeyMode: true, originPolicy: fixture.policy, ...LAUNCH });
     try { await warm.open('about:blank'); } catch { /* @silent-fallback-ok — warm-up only; real failures surface in the cases */ }
     await warm.close().catch(() => {});
-  }, 90_000);
+    cred = await mint();
+  }, 90_000 + 60_000 + RETRY_BUDGET_MS);
   afterAll(async () => {
     recordPasskeyStarts(browserLaneLockPath(), retryMs);
     await fixture.close();
@@ -105,7 +108,7 @@ describe.skipIf(!HAS_CHROME)('ChromeCdpReloginBrowser — passkey mode against t
   }, 60_000 + RETRY_BUDGET_MS);
 
   it('mints a resident credential, exports it, re-injects it in a FRESH browser and asserts with it (portability)', async () => {
-    const cred: WebAuthnCredential = await mint();
+    const cred = await mint();
     expect(cred.isResidentCredential).toBe(true);
     expect(cred.rpId).toBe('localhost');
 
@@ -121,14 +124,12 @@ describe.skipIf(!HAS_CHROME)('ChromeCdpReloginBrowser — passkey mode against t
   }, 90_000 + RETRY_BUDGET_MS);
 
   it('refuses to add the credential while the top-level frame is not on the holder origin', async () => {
-    const cred = await mint();
     const b = await open(`${fixture.otherOrigin}/other`);
     await expect(b.addCredential(cred)).rejects.toThrow('passkey-origin-not-allowed');
     expect(b.hasCredential()).toBe(false);
   }, scaled(60_000) + RETRY_BUDGET_MS);
 
   it('removes the credential BEFORE a top-level navigation to another RP-family origin', async () => {
-    const cred = await mint();
     const b = await open(`${fixture.holderOrigin}/`);
     await b.addCredential(cred);
     await b.runInPage(`location.assign(${JSON.stringify(`${fixture.otherOrigin}/other`)})`);
@@ -140,7 +141,6 @@ describe.skipIf(!HAS_CHROME)('ChromeCdpReloginBrowser — passkey mode against t
   }, 60_000 + RETRY_BUDGET_MS);
 
   it('removes the credential on a 302 redirect hop to another RP-family origin', async () => {
-    const cred = await mint();
     const b = await open(`${fixture.holderOrigin}/`);
     await b.addCredential(cred);
     await b.runInPage(`location.assign(${JSON.stringify(`${fixture.holderOrigin}/redirect`)})`);
@@ -151,7 +151,6 @@ describe.skipIf(!HAS_CHROME)('ChromeCdpReloginBrowser — passkey mode against t
   }, 60_000 + RETRY_BUDGET_MS);
 
   it('removes the credential when an IFRAME navigates to another RP-family origin', async () => {
-    const cred = await mint();
     const b = await open(`${fixture.holderOrigin}/`);
     await b.addCredential(cred);
     await b.runInPage(`location.assign(${JSON.stringify(`${fixture.holderOrigin}/with-frame`)})`);
@@ -161,7 +160,6 @@ describe.skipIf(!HAS_CHROME)('ChromeCdpReloginBrowser — passkey mode against t
   }, 60_000 + RETRY_BUDGET_MS);
 
   it('keeps the credential when an iframe is on an UNRELATED origin (it cannot claim the RP)', async () => {
-    const cred = await mint();
     const b = await open(`${fixture.holderOrigin}/with-unrelated-frame`);
     await b.wait(1000);
     await b.addCredential(cred);
@@ -172,7 +170,6 @@ describe.skipIf(!HAS_CHROME)('ChromeCdpReloginBrowser — passkey mode against t
   }, 60_000 + RETRY_BUDGET_MS);
 
   it('auto-attaches a popup and gives it an authenticator BEFORE it navigates (holder-origin popup keeps the credential)', async () => {
-    const cred = await mint();
     const b = await open(`${fixture.holderOrigin}/popup-opener`);
     await b.addCredential(cred);
     await b.clickSelector('#open');
@@ -188,7 +185,6 @@ describe.skipIf(!HAS_CHROME)('ChromeCdpReloginBrowser — passkey mode against t
   }, 60_000 + RETRY_BUDGET_MS);
 
   it('a popup that moved to another RP-family origin vetoes a re-add on the main page until it returns', async () => {
-    const cred = await mint();
     const b = await open(`${fixture.holderOrigin}/popup-opener`);
     await b.addCredential(cred);
     await b.clickSelector('#open');

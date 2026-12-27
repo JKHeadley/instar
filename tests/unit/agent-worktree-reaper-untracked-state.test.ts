@@ -13,7 +13,7 @@
  *   - a new untracked state file after the archive → kept by the final re-check.
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import os from 'node:os';
@@ -41,6 +41,8 @@ const readGit: ReadGit = (args, cwd) => SafeGitExecutor.readSync(args, {
 });
 
 describe('reaper archives untracked state-folder files (reaper-archive-untracked-state-files)', () => {
+  let template: string;
+  let templateHome: string;
   let root: string;
   let repo: string;
   let worktreesDir: string;
@@ -77,26 +79,42 @@ describe('reaper archives untracked state-folder files (reaper-archive-untracked
   const SKEW_MS = 3600_000;
   const realNow = Date.now.bind(Date);
 
+  // The fixture takes 8 git processes, so real git builds it once and every case gets its own full copy.
+  beforeAll(() => {
+    template = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'awr-state-template-')));
+    templateHome = path.join(template, 'home');
+    fs.mkdirSync(templateHome);
+    g(templateHome, ['init', '-q', '-b', 'main']);
+    g(templateHome, ['config', 'user.email', 't@t.l']);
+    g(templateHome, ['config', 'user.name', 'T']);
+    g(templateHome, ['config', 'commit.gpgsign', 'false']);
+    g(templateHome, ['config', 'gc.auto', '0']); // no background process while the folder is copied
+    write('.gitignore', 'node_modules\n.instar/dup-build-cache.json\n', templateHome);
+    write('.instar/README.md', 'state', templateHome);
+    write('.instar/hooks/instar/guard.sh', 'exit 0\n', templateHome);
+    write('.instar/instar-dev-decisions/2026-10-23T19-33-42-871Z-old.json', '{}', templateHome);
+    write('src/index.ts', 'export {};\n', templateHome);
+    g(templateHome, ['add', '-A']);
+    g(templateHome, ['commit', '-qm', 'init']);
+    const templateWt = path.join(templateHome, '.worktrees', 'merged');
+    fs.mkdirSync(path.dirname(templateWt));
+    g(templateHome, ['worktree', 'add', '-q', templateWt, '-b', 'feat-merged', 'HEAD']);
+  });
+
+  afterAll(() => {
+    SafeFsExecutor.safeRmSync(template, { recursive: true, force: true, operation: OP });
+  });
+
   beforeEach(() => {
     vi.spyOn(Date, 'now').mockImplementation(() => realNow() + SKEW_MS);
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'awr-state-')));
     repo = path.join(root, 'home');
-    fs.mkdirSync(repo);
-    g(repo, ['init', '-q', '-b', 'main']);
-    g(repo, ['config', 'user.email', 't@t.l']);
-    g(repo, ['config', 'user.name', 'T']);
-    g(repo, ['config', 'commit.gpgsign', 'false']);
-    write('.gitignore', 'node_modules\n.instar/dup-build-cache.json\n', repo);
-    write('.instar/README.md', 'state', repo);
-    write('.instar/hooks/instar/guard.sh', 'exit 0\n', repo);
-    write('.instar/instar-dev-decisions/2026-10-23T19-33-42-871Z-old.json', '{}', repo);
-    write('src/index.ts', 'export {};\n', repo);
-    g(repo, ['add', '-A']);
-    g(repo, ['commit', '-qm', 'init']);
+    fs.cpSync(templateHome, repo, { recursive: true, preserveTimestamps: true });
     worktreesDir = path.join(repo, '.worktrees');
-    fs.mkdirSync(worktreesDir);
     wt = path.join(worktreesDir, 'merged');
-    g(repo, ['worktree', 'add', '-q', wt, '-b', 'feat-merged', 'HEAD']);
+    // git links a repo and its worktree by absolute path, in one file on each side: point both at this copy.
+    fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${repo}/.git/worktrees/merged\n`);
+    fs.writeFileSync(path.join(repo, '.git', 'worktrees', 'merged', 'gitdir'), `${wt}/.git\n`);
     archive = path.join(repo, '.instar', 'instar-dev-decisions-archive');
   });
 
