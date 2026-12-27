@@ -14,7 +14,7 @@
  * Agent names are display labels only — NOT unique.
  */
 
-import { execSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import type { PathLike } from 'node:fs';
 import path from 'node:path';
@@ -24,6 +24,7 @@ import type { AgentRegistry, AgentRegistryEntry, AgentType, AgentStatus } from '
 import { getInstarVersion } from './Config.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { measureSyncFs } from '../monitoring/timedSync.js';
+import { withSyncOp } from './InFlightSyncOpMarker.js';
 import { agentRegistryDir, agentRegistryPath } from './AgentRegistryPaths.js';
 
 // Resolve lazily so explicit trial isolation is inherited by each process.
@@ -112,7 +113,9 @@ export function loadRegistry(): AgentRegistry {
   return readRegistry(fs.existsSync);
 }
 
-function readRegistry(exists: (file: string) => boolean): AgentRegistry {
+type Allocations = AgentRegistry & { reservations?: Array<{ key: string; port: number; until: number }> };
+
+function readRegistry(exists: (file: string) => boolean): Allocations {
   ensureRegistryDir();
 
   // If registry.json doesn't exist, try migrating from legacy
@@ -128,6 +131,8 @@ function readRegistry(exists: (file: string) => boolean): AgentRegistry {
     return {
       version: data.version ?? 1,
       entries: Array.isArray(data.entries) ? data.entries : [],
+      ...(Array.isArray(data.reservations) ? { reservations: data.reservations.filter((r: { until?: number }) =>
+        r && typeof r.until === 'number' && r.until > Date.now()) } : {}),
     };
   } catch {
     return { version: 1, entries: [] };
@@ -153,14 +158,11 @@ export function saveRegistry(registry: AgentRegistry): void {
  * Synchronous read-modify-write (for use in sync contexts like CLI commands).
  * Uses lockfileSync variant.
  */
-function withLockSync<T>(fn: (registry: AgentRegistry) => T, exists = fs.existsSync): T {
+function withLockSync<T>(fn: (registry: Allocations) => T, exists = fs.existsSync, allocating = false): T {
   ensureRegistryDir();
 
-  // Ensure the registry file exists
-  if (!exists(registryPath())) {
-    const initial = readRegistry(exists);
-    saveRegistry(initial);
-  }
+  // Serialize the first read too. A second installer must not overwrite a new registry.
+  const lockOptions = { ...LOCK_OPTIONS_SYNC, realpath: exists(registryPath()) };
 
   let release: (() => void) | undefined;
   let lastErr: unknown;
@@ -168,7 +170,7 @@ function withLockSync<T>(fn: (registry: AgentRegistry) => T, exists = fs.existsS
   // Manual retry loop since lockSync doesn't support retries natively
   for (let attempt = 0; attempt <= SYNC_LOCK_RETRIES; attempt++) {
     try {
-      release = lockfile.lockSync(registryPath(), LOCK_OPTIONS_SYNC);
+      release = lockfile.lockSync(registryPath(), lockOptions);
       const registry = readRegistry(exists);
       const result = fn(registry);
       saveRegistry(registry);
@@ -179,7 +181,7 @@ function withLockSync<T>(fn: (registry: AgentRegistry) => T, exists = fs.existsS
         try { release(); } catch { /* ignore */ }
         release = undefined;
       }
-      if (err instanceof Error && err.message.includes('ELOCKED') && attempt < SYNC_LOCK_RETRIES) {
+      if (err instanceof Error && allocating && ((err as NodeJS.ErrnoException).code === 'ELOCKED' || err.message.includes('ELOCKED')) && attempt < SYNC_LOCK_RETRIES) {
         // Exponential backoff: 100ms, 200ms, 400ms, 800ms, 1600ms
         const delay = SYNC_LOCK_BASE_DELAY_MS * Math.pow(2, attempt);
         const end = Date.now() + delay;
@@ -197,11 +199,11 @@ function withLockSync<T>(fn: (registry: AgentRegistry) => T, exists = fs.existsS
   // Last resort: if lock is stuck after all retries, try force-removing it and retry once.
   // This handles crash-induced stale locks where proper-lockfile's stale detection
   // didn't trigger (e.g., clock skew, NFS, or the locking process died mid-write).
-  if (lastErr instanceof Error && lastErr.message.includes('ELOCKED')) {
+  if (allocating && lastErr instanceof Error && lastErr.message.includes('ELOCKED')) {
     console.warn('[AgentRegistry] Lock stuck after retries — attempting force recovery');
     forceRemoveRegistryLock(exists);
     try {
-      release = lockfile.lockSync(registryPath(), LOCK_OPTIONS_SYNC);
+      release = lockfile.lockSync(registryPath(), lockOptions);
       const registry = readRegistry(exists);
       const result = fn(registry);
       saveRegistry(registry);
@@ -323,6 +325,10 @@ export function registerAgent(
     cleanStaleEntries(registry);
 
     const canonicalPath = path.resolve(agentPath);
+
+    if (registry.reservations) {
+      registry.reservations = registry.reservations.filter(r => r.key !== 'path:' + canonicalPath && r.key !== 'name:' + name);
+    }
 
     // Check for port conflicts with other RUNNING agents (stale entries can't own ports)
     const conflict = registry.entries.find(
@@ -546,19 +552,74 @@ export function getAgent(agentPath: string): AgentRegistryEntry | null {
   return registry.entries.find(e => e.path === canonicalPath) ?? null;
 }
 
-/**
- * Synchronously check if a TCP port is free by probing for listeners.
- * Uses lsof on macOS/Linux to detect if any process is bound to the port.
- * Returns true if the port is available, false if it's in use.
- */
-function isPortFreeSync(port: number): boolean {
-  try {
-    // lsof exits 0 if a listener is found, 1 if not
-    execSync(`lsof -iTCP:${port} -sTCP:LISTEN -P -n`, { stdio: 'ignore' });
-    return false; // lsof found a listener → port is in use
-  } catch {
-    return true; // lsof found nothing → port is free
+// Match resolveMeshBindHost for a new single-machine agent. One child keeps
+// allocation synchronous. Only a successful bind counts, even across accounts.
+const BIND_FIRST = `const net = require('node:net');
+const ports = JSON.parse(process.argv[1]);
+const { spawnSync } = require('node:child_process');
+function isPortFreeSync(port) {
+  // Other interfaces (including the mesh listener) may not answer on loopback.
+  // lint-allow-sync-spawn: runs inside this short-lived child, never on a server event loop.
+  const lookup = spawnSync('lsof', ['-iTCP:' + port, '-sTCP:LISTEN', '-P', '-n'], { stdio: 'ignore', timeout: 1000 });
+  return lookup.status !== 0;
+}
+function next() {
+  if (!ports.length) return;
+  const port = ports.shift();
+  // macOS can bind loopback while another account listens on all addresses.
+  const client = net.connect({ host: '127.0.0.1', port });
+  client.setTimeout(300, () => client.destroy());
+  client.once('connect', () => client.destroy());
+  client.once('error', err => {
+    if (err.code === 'ECONNREFUSED') client.refused = true;
+  });
+  client.once('close', () => {
+    if (!client.refused || !isPortFreeSync(port)) return next();
+    bind(port);
+  });
+}
+function bind(port) {
+  const socket = net.createServer(c => c.destroy());
+  socket.once('error', next);
+  socket.listen({ host: '127.0.0.1', port, exclusive: true }, () => {
+    socket.close(() => process.stdout.write(String(port)));
+  });
+}
+next();`;
+
+function firstAvailable(start: number, end: number, used: ReadonlySet<number>): number {
+  const ports: number[] = [];
+  for (let port = Math.max(1, start); port <= Math.min(end, 65535); port++) {
+    if (!used.has(port) && !isFetchBlockedPort(port)) ports.push(port);
   }
+  if (ports.length) {
+    const probe = withSyncOp(() => spawnSync(process.execPath, ['--input-type=commonjs', '-e', BIND_FIRST, JSON.stringify(ports)], {
+      encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'],
+    }));
+    const port = Number(probe.stdout);
+    if (probe.status === 0 && ports.includes(port)) return port;
+  }
+  throw new Error('No free ports available in range ' + start + '-' + end + '.');
+}
+
+export function findFreePortFallback(start = DEFAULT_PORT_RANGE_START, end = DEFAULT_PORT_RANGE_END): number {
+  const used = new Set<number>();
+  try {
+    const registry = readRegistry(fs.existsSync);
+    for (const entry of registry.entries) used.add(entry.port);
+    for (const pending of registry.reservations ?? []) used.add(pending.port);
+  } catch { /* @silent-fallback-ok: no readable registry, require a successful local bind */ }
+  return firstAvailable(start, end, used);
+}
+
+function reserve(registry: Allocations, key: string, start: number, end: number): number {
+  const used = new Set(registry.entries.map(e => e.port));
+  const other = (registry.reservations ?? []).filter(r => r.key !== key);
+  for (const r of other) used.add(r.port);
+  const port = firstAvailable(start, end, used);
+  // Registration replaces this hold. Abandoned installations expire automatically.
+  registry.reservations = [...other, { key, port, until: Date.now() + 5 * 60_000 }];
+  return port;
 }
 
 /**
@@ -580,20 +641,8 @@ export function allocatePort(
       return existing.port;
     }
 
-    // Collect ALL registered ports (any status) to avoid conflicts with
-    // agents that may still be running but have stale registry entries
-    const usedPorts = new Set(registry.entries.map(e => e.port));
-    for (let port = rangeStart; port <= rangeEnd; port++) {
-      if (!usedPorts.has(port) && !FETCH_BLOCKED_PORTS.has(port) && isPortFreeSync(port)) {
-        return port;
-      }
-    }
-
-    throw new Error(
-      `No free ports available in range ${rangeStart}-${rangeEnd}. ` +
-      `${registry.entries.length} Instar instances are registered.`
-    );
-  });
+    return reserve(registry, 'path:' + canonicalPath, rangeStart, rangeEnd);
+  }, fs.existsSync, true);
 }
 
 // ── Backward Compatibility Wrappers ───────────────────────────────
@@ -685,18 +734,6 @@ export function allocatePortByName(
       return existing.port;
     }
 
-    // Collect ALL registered ports (any status) to avoid conflicts with
-    // agents that may still be running but have stale registry entries
-    const usedPorts = new Set(registry.entries.map(e => e.port));
-    for (let port = rangeStart; port <= rangeEnd; port++) {
-      if (!usedPorts.has(port) && !FETCH_BLOCKED_PORTS.has(port) && isPortFreeSync(port)) {
-        return port;
-      }
-    }
-
-    throw new Error(
-      `No free ports available in range ${rangeStart}-${rangeEnd}. ` +
-      `${registry.entries.length} Instar instances are registered.`
-    );
-  });
+    return reserve(registry, 'name:' + projectName, rangeStart, rangeEnd);
+  }, fs.existsSync, true);
 }

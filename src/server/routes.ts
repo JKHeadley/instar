@@ -62,6 +62,7 @@ import { notificationStamper, withNotificationEnvelope } from '../messaging/noti
 const stampNotification = notificationStamper('src/server/routes.ts');
 const stampPromiseNotice = notificationStamper('src/server/routes.ts', 'promise-notice');
 const stampProfileConfirmation = notificationStamper('src/server/routes.ts', 'profile-confirmation');
+const stampReportsStopped = notificationStamper('src/server/routes.ts', 'reports-stopped');
 import { mountNotificationRoutes } from './notificationRoutes.js';
 import { mountDiskStewardRoutes, type DiskStewardRouteDeps } from './diskStewardRoutes.js';
 import { mountHeldCopyRoutes, type HeldCopyRouteDeps } from './heldCopyRoutes.js';
@@ -88,6 +89,7 @@ import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { ISSUES_TOPIC_OFFSET } from '../messaging/telegramTopicSpace.js';
 import { SlackOriginLedger, SlackOriginRecordingError } from '../messaging/slack/SlackOriginLedger.js';
 import { slackOriginFooter, currentAgentDisplay, deviceOriginRow, effectiveDisplay, originEvidenceFromProducer, validateDeviceOriginRow, validateMessageOriginEvidence, type DeviceOriginRow } from '../messaging/messageOrigin.js';
+import { REPORTS_STOPPED_TEXT, reportsStoppedNotice } from '../core/reportsStoppedNotice.js';
 import type { OriginDisplaySettings, TelegramOriginProducer } from '../messaging/telegram-origin/types.js';
 import { resolveReplyOrigin, boundSessionName, localMachineIdentity, type ReplyOriginDeps } from './replyOrigin.js';
 import { consolePageUrl, createOperatorLinkOriginResolver, originOrNull } from './dashboardPaths.js';
@@ -297,7 +299,7 @@ function defaultSubscriptionIdentityOracle(): CompositeCredentialIdentityOracle 
 import fs from 'node:fs';
 import { findSessionTranscriptFile, sessionConversations, readTranscriptAnswer, parseTranscriptQuery, SESSION_TRANSCRIPT_PULL_MAX_BYTES, SESSION_TRANSCRIPT_PULL_TIMEOUT_MS } from '../core/sessionTranscriptPull.js';
 import { resolveTranscriptAudience, TRANSCRIPT_AUDIENCE_SENTENCES, type TranscriptAudienceVerdict } from '../core/transcriptAudience.js';
-import { SignedReadCapability, signedThenBearer, BearerReadRefused, PeerVersionFloor } from '../core/poolSignedReads.js';
+import { SignedReadCapability, signedThenBearer, BearerReadRefused, PeerVersionFloor, versionAtLeast } from '../core/poolSignedReads.js';
 import { TOPIC_HISTORY_POOL_MAX_MESSAGES, TOPIC_HISTORY_POOL_TIMEOUT_MS, poolRowId } from '../core/topicHistoryPull.js';
 import { resolveFrameworkTranscriptPath } from '../core/FrameworkSessionStore.js';
 import { boundedHead, BOUNDED_INPUT_MIN_CHARS } from '../core/boundedInput.js';
@@ -5451,6 +5453,35 @@ export function createRoutes(ctx: RouteContext): Router {
   // send, so nothing here can change or fail a reply. Standing notices and templates don't count.
   let firstResultNoted = false;
   let firstResultFailureReported = false;
+  const tellReportsStopped = reportsStoppedNotice(() => {
+    const topicId = ctx.telegram?.getLifelineTopicId?.();
+    return {
+      stateDir: ctx.config.stateDir,
+      // Asked of the sender itself: both of its ways out, the first try and every retry, go through canForward.
+      sentAndStopped: () => {
+        const probe = { id: 'fb-00000000-000', submittedAt: new Date().toISOString() } as import('../core/types.js').FeedbackItem;
+        // Only a missing answer means "never asked": after a yes that was taken back the line would be false.
+        if (fs.existsSync(path.join(ctx.config.stateDir, 'state', 'feedback-consent.json'))) return false;
+        return !!ctx.feedback && !ctx.feedback.canForward(probe) && ctx.feedback.list().some((item) => item.forwarded === true);
+      },
+      stoppedEverywhere: () => {
+        const here = ProcessIntegrity.getInstance()?.runningVersion || ctx.config.version || '0.0.0';
+        return (ctx.listPoolMachines?.() ?? []).every((m) => m.machineId === ctx.meshSelfId
+          || ctx.machinePoolRegistry?.getCapacity(m.machineId)?.online !== true || versionAtLeast(peerVersionOf(m.machineId), here));
+      },
+      send: topicId === undefined ? null : async () => {
+        try {
+          // The owner's own matter, so it is delivered like a decision and not only kept in the quiet list.
+          const sent = await withNotificationEnvelope(stampReportsStopped(), async () => ctx.telegram!.sendToTopic(topicId, REPORTS_STOPPED_TEXT, { provenance: 'automation' }));
+          return isQuietReceipt(sent) ? 'not-sent' : 'sent';
+        } catch (err) {
+          // Telegram refused it for good. Everything else, a rate limit too, may still arrive.
+          if (err instanceof TelegramOriginHoldError && err.outcome === 'known-failed' && /^telegram-4\d\d$/.test(err.reason) && err.reason !== 'telegram-429') return 'not-sent';
+          throw err;
+        }
+      },
+    };
+  });
   const noteDeliveredFirstResult = (carrier: 'telegram' | 'slack', messageId: string | number | null | undefined): void => {
     if (firstResultNoted) return;
     try {
@@ -25417,7 +25448,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // belongs to this topic, so its pairing notices come back here, and the owner is offered
       // "It's one of my agents" (§11.6). After the send, never blocking or changing it.
       if (pairingInviteTelegram && PairingInviteTelegram.carriesInvite(text)) void pairingInviteTelegram.noteOutboundInvite(text, topicId);
-      if (!isProxy && !isSystemTemplate && !isInboundStatus) noteDeliveredFirstResult('telegram', sendResult?.messageId);
+      if (!isProxy && !isSystemTemplate && !isInboundStatus) {
+        noteDeliveredFirstResult('telegram', sendResult?.messageId);
+        // A job's report may come at night and is no answer to a person.
+        if (sendResult?.messageId && messageKind !== 'automated' && !metadataJobSlug) void tellReportsStopped();
+      }
       // waiting-on-you-links §2: the link to the message just sent, so a later reminder can carry it.
       const messageLink = askTelegramLink(topicId, sendResult?.messageId);
       // S11 §5: the server stamps purposeReplyOf on the stored record of this outgoing reply (metadata only; after the send).

@@ -132,4 +132,13 @@ describe('listen early: boot beacon → real server handoff (alive on the produc
     const flag = JSON.parse(fs.readFileSync(path.join(stateDir, 'state', 'restart-requested.json'), 'utf8'));
     expect(flag).toMatchObject({ requestedBy: 'listen-early-e2e', plannedRestart: true });
   });
+
+  it('matches the actual listener to its own folder and refuses the same boot at service handover', async () => {
+    const { installedServerHealthy } = await import('../../src/commands/install.js');
+    const row = JSON.parse(fs.readFileSync(path.join(stateDir, 'state', 'boot-readiness.json'), 'utf8'));
+    expect(await installedServerHealthy(port, stateDir)).toBe(true);
+    expect(await installedServerHealthy(port, stateDir, row.readyAt)).toBe(false);
+    expect(await installedServerHealthy(port, stateDir, new Date(0).toISOString())).toBe(true);
+    expect(await installedServerHealthy(port, path.join(tmpDir, 'another-agent'))).toBe(false);
+  });
 });

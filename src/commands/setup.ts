@@ -21,7 +21,7 @@ import { BOOT_POLICY_HOLD_MESSAGE, BOOT_POLICY_HOLD_SLEEP_SEC, bootPairingPolicy
  */
 
 import { isBlankAgentHome, markNewAgent } from '../recommended/offerPrerequisites.js';
-import { execFileSync, execSync, spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { telegramFetch } from '../messaging/telegram-egress.js';
 import fs from 'node:fs';
@@ -50,7 +50,7 @@ import { AGY_ONLY_SETUP_LINE, antigravityOnlyFromCensus } from '../providers/ada
 import { takeEngineCensus } from './setup-wizard/engineCensus.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
 import { ensurePrerequisites } from '../core/Prerequisites.js';
-import { allocatePort } from '../core/AgentRegistry.js';
+import { allocatePort, findFreePortFallback } from '../core/AgentRegistry.js';
 import type { SecretBackend } from '../core/SecretManager.js';
 import {
   runDiscovery,
@@ -73,15 +73,7 @@ function allocatePortSafe(agentDir: string): number {
   try {
     return allocatePort(agentDir);
   } catch {
-    // Registry unavailable — scan for a free port directly
-    for (let port = 4040; port <= 4099; port++) {
-      try {
-        execSync(`lsof -iTCP:${port} -sTCP:LISTEN -P -n`, { stdio: 'ignore' });
-      } catch {
-        return port; // lsof found nothing — port is free
-      }
-    }
-    return 4040;
+    return findFreePortFallback();
   }
 }
 

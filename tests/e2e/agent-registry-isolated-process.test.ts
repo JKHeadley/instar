@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
+import net from 'node:net';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -33,4 +34,24 @@ it('inherits an isolated registry into actual Node startup and cleanup calls wit
   expect(result.entry.pid).not.toBe(process.pid);
   expect(JSON.parse(fs.readFileSync(path.join(registry, 'registry.json'), 'utf8')).entries).toEqual([]);
   expect(fs.existsSync(path.join(registry, 'agent-tokens', 'isolated-process-agent.token'))).toBe(true);
+});
+
+it('gives simultaneous fresh setups different ports before either registers', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'two-fresh-setups-')); roots.push(root);
+  const server = net.createServer();
+  await new Promise<void>((ok, fail) => server.once('error', fail).listen(0, '127.0.0.1', ok));
+  const start = (server.address() as net.AddressInfo).port;
+  await new Promise<void>(ok => server.close(() => ok()));
+  const code = `
+    import { allocatePort } from './dist/core/AgentRegistry.js';
+    const start = Number(process.argv[2]);
+    console.log(allocatePort(process.argv[1], start, Math.min(start + 12, 65535)));
+  `;
+  const run = async (name: string) => Number((await promisify(execFile)(process.execPath,
+    ['--input-type=module', '-e', code, path.join(root, name), String(start)], {
+      env: { ...process.env, INSTAR_TEST_REGISTRY_DIR: path.join(root, 'registry') }, timeout: 15000,
+    })).stdout.trim());
+  const ports = await Promise.all([run('first'), run('second')]);
+  expect(ports.every(p => p >= start && p <= start + 12)).toBe(true);
+  expect(new Set(ports).size).toBe(2);
 });

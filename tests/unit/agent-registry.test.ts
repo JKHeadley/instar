@@ -22,8 +22,10 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import os from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 // We need to mock the home directory to isolate tests
@@ -267,6 +269,76 @@ describe('AgentRegistry', () => {
   describe('port allocation', () => {
     // Use high port range (15000+) to avoid conflicts with macOS services
     // (e.g. ControlCenter binds port 5000, AirPlay binds 7000)
+    it.each(['127.0.0.1', '0.0.0.0'])('skips a listener on %s invisible to the process lookup on every allocation path', async host => {
+      const registry = await getRegistry();
+      const listener = net.createServer();
+      await new Promise<void>((ok, fail) => listener.once('error', fail).listen(0, host, ok));
+      const port = (listener.address() as net.AddressInfo).port;
+      const original = process.env.PATH;
+      try {
+        process.env.PATH = tmpHome;
+        expect(() => registry.allocatePort(tmpHome, port, port)).toThrow(/No free ports/);
+        expect(() => registry.allocatePortByName('example', port, port)).toThrow(/No free ports/);
+        expect(() => registry.findFreePortFallback(port, port)).toThrow(/No free ports/);
+      } finally {
+        if (original === undefined) delete process.env.PATH;
+        else process.env.PATH = original;
+        await new Promise<void>(ok => listener.close(() => ok()));
+      }
+    });
+
+    it('still checks the socket when the listener lookup fails', async () => {
+      const registry = await getRegistry();
+      const listener = net.createServer(client => client.destroy());
+      await new Promise<void>((ok, fail) => listener.once('error', fail).listen(0, '127.0.0.1', ok));
+      const port = (listener.address() as net.AddressInfo).port;
+      const original = process.env.PATH;
+      try {
+        fs.writeFileSync(path.join(tmpHome, 'lsof'), '#!/bin/sh\nexit 2\n', { mode: 0o700 });
+        process.env.PATH = tmpHome;
+        expect(() => registry.allocatePort(tmpHome, port, port)).toThrow(/No free ports/);
+        await new Promise<void>(ok => setImmediate(ok));
+        await new Promise<void>(ok => listener.close(() => ok()));
+        expect(registry.allocatePort(tmpHome, port, port)).toBe(port);
+      } finally {
+        if (listener.listening) listener.close();
+        if (original === undefined) delete process.env.PATH;
+        else process.env.PATH = original;
+      }
+    });
+
+    const otherAddress = Object.values(os.networkInterfaces()).flat()
+      .find(row => row?.family === 'IPv4' && !row.internal)?.address;
+    it.skipIf(!otherAddress || spawnSync('lsof', ['-v'], { stdio: 'ignore' }).error !== undefined)(
+      'keeps the lookup for a listener on a separate network interface', async () => {
+        const registry = await getRegistry();
+        const listener = net.createServer(client => client.destroy());
+        await new Promise<void>((ok, fail) => listener.once('error', fail).listen(0, otherAddress!, ok));
+        try {
+          const port = (listener.address() as net.AddressInfo).port;
+          expect(() => registry.allocatePortByName('other', port, port)).toThrow(/No free ports/);
+        } finally {
+          await new Promise<void>(ok => listener.close(() => ok()));
+        }
+      });
+
+    it('keeps an allocation until registration and expires an abandoned setup', async () => {
+      const registry = await getRegistry();
+      const listener = net.createServer();
+      await new Promise<void>((ok, fail) => listener.once('error', fail).listen(0, '127.0.0.1', ok));
+      const port = (listener.address() as net.AddressInfo).port;
+      await new Promise<void>(ok => listener.close(() => ok()));
+      const first = path.join(tmpHome, 'first');
+      expect(registry.allocatePort(first, port, port)).toBe(port);
+      expect(() => registry.allocatePortByName('second', port, port)).toThrow(/No free ports/);
+      expect(() => registry.findFreePortFallback(port, port)).toThrow(/No free ports/);
+      const later = Date.now() + 301_000;
+      vi.spyOn(Date, 'now').mockReturnValue(later);
+      expect(registry.allocatePortByName('second', port, port)).toBe(port);
+      registry.registerAgent(path.join(tmpHome, 'second'), 'second', port, 'standalone', process.pid);
+      expect(JSON.parse(fs.readFileSync(registryPath, 'utf8')).reservations).toEqual([]);
+    });
+
     it('allocates from range', async () => {
       const { allocatePort } = await getRegistry();
       const port = allocatePort('/tmp/new-project', 15000, 15010);

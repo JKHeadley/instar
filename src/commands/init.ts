@@ -64,7 +64,7 @@ import { SUPPORTED_FRAMEWORKS } from '../core/TopicFrameworksStore.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
 import { ensureInstarUserPromptSubmitHooks, INSTAR_BASH_PRETOOLUSE_HOOKS, INSTAR_MCP_PRETOOLUSE_HOOKS, INSTAR_WILDCARD_PRETOOLUSE_HOOKS, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, INSTAR_WRITE_PRETOOLUSE_HOOKS, INSTAR_WRITE_PRETOOLUSE_MATCHER, removeRegistrationsBehindLook, type SettingsMatcherEntry } from '../core/instarSettingsHooks.js';
 import { PRETOOL_LOOK_FILENAME } from '../core/PreToolLook.js';
-import { allocatePort, registerAgent, validateAgentName } from '../core/AgentRegistry.js';
+import { allocatePort, findFreePortFallback, registerAgent, validateAgentName } from '../core/AgentRegistry.js';
 import { defaultIdentity } from '../scaffold/bootstrap.js';
 import { MachineIdentityManager, ensureGitignore } from '../core/MachineIdentity.js';
 import { KEY_MATERIAL_GITIGNORE_STATE } from '../core/keyMaterialPaths.js';
@@ -100,24 +100,6 @@ import { verifyBundledStageBReleaseEvidence } from '../core/StageBActivationGate
 import { ANTIGRAVITY_CLI_FRAMEWORK, CLAUDE_CODE_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { writeConfigJsonOwnerOnly } from '../config/LiveConfig.js';
-
-/**
- * Find a free port in the default range (4040-4099) by checking if anything
- * is listening. Used as fallback when allocatePort() fails (e.g., registry
- * is corrupted or locked).
- */
-function findFreePortFallback(): number {
-  for (let port = 4040; port <= 4099; port++) {
-    try {
-      execSync(`lsof -iTCP:${port} -sTCP:LISTEN -P -n`, { stdio: 'ignore' });
-      // lsof found a listener — port is in use
-    } catch {
-      // lsof found nothing — port is free
-      return port;
-    }
-  }
-  return 4040; // All ports in range are busy — return default and let server fail with a clear error
-}
 
 interface InitOptions {
   dir?: string;
@@ -606,6 +588,7 @@ async function initFreshProject(projectName: string, options: InitOptions): Prom
   // claude-code is intentionally skipped — its rich CLAUDE.md above owns
   // that filename.
   const shadows = renderNonClaudeIdentityShadows(projectDir, { stateDir });
+  completeNewCodexFile(projectDir, stateDir, port, projectName);
   for (const s of shadows) {
     console.log(`  ${pc.green('✓')} Created ${path.relative(projectDir, s)}`);
   }
@@ -1256,6 +1239,7 @@ async function initStandaloneAgent(agentName: string, options: InitOptions): Pro
   for (const s of renderNonClaudeIdentityShadows(projectDir, { stateDir })) {
     console.log(`  ${pc.green('✓')} Created ${path.relative(projectDir, s)}`);
   }
+  completeNewCodexFile(projectDir, stateDir, port, agentName);
 
   // Create .claude/ structure (gated)
   if (claudeEnabled) {
@@ -4345,6 +4329,16 @@ function applyClaudeMdReferenceLayout(projectDir: string, stateDir: string, port
   } catch (err) {
     // @silent-fallback-ok: reported on the console; the full CLAUDE.md stays and the next update converts it.
     console.log(`  ${pc.yellow('!')} CLAUDE.md reference layout skipped: ${err instanceof Error ? err.message : String(err)} (the next update converts it)`);
+  }
+}
+
+/** Adds the rules every turn needs to a new AGENTS.md. Never fails init: the next update adds them too. */
+function completeNewCodexFile(projectDir: string, stateDir: string, port: number, projectName: string): void {
+  try {
+    new PostUpdateMigrator({ projectDir, stateDir, port, hasTelegram: false, projectName }).completeNewCodexFile();
+  } catch (err) {
+    // @silent-fallback-ok: reported on the console; the file keeps its identity part and the next update adds the rules.
+    console.log(`  ${pc.yellow('!')} AGENTS.md rules skipped: ${err instanceof Error ? err.message : String(err)} (the next update adds them)`);
   }
 }
 

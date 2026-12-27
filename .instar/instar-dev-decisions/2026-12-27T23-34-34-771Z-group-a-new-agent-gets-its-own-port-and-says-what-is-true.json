@@ -1,0 +1,200 @@
+{
+  "ts": "2026-12-27T23:34:34.771Z",
+  "slug": "group-a-new-agent-gets-its-own-port-and-says-what-is-true",
+  "headCommit": "ef17e8e77514cc1944db68f55d09d8c6575690a4",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 15,
+  "loc": 511,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-notification-selectivity.mjs",
+      "src/commands/init.ts",
+      "src/commands/install.ts",
+      "src/commands/server.ts",
+      "src/commands/setup.ts",
+      "src/core/AgentRegistry.ts",
+      "src/core/ChiefOfStaffActionProtocol.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/codexFirstRules.ts",
+      "src/core/reportsStoppedNotice.ts",
+      "src/messaging/NotificationSelectivityGate.ts",
+      "src/messaging/notificationStampers.ts",
+      "src/scaffold/agentSpeedDeadlines.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 388,
+    "deletedLines": 123
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "49bc6a4b9f27d73ab3dd032566661e192c6ad24f236933deeba7f90125c8f160",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One check before a port is given out, one sentence told once, the order of sections in one file, and one wider reading of project records; no route, setting or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T23-34-07-784Z-group-a-new-agent-gets-its-own-port-and-says-what-is-true-9d8fd865.json",
+      "hash": "1639864a4483af16675f979c0870625fed2a4455",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-new-agent-gets-its-own-port-and-says-what-is-true.md",
+      "hash": "04093b71df6628806003c80c2fcab091db02d272",
+      "stagedHash": "04093b71df6628806003c80c2fcab091db02d272"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 163
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-notification-selectivity.mjs",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8dc4ff8978d064dbc958e2a4e34ae4eb8c7a758f",
+        "stagedBlob": "445b612af7a072dcae431613e8dc90213e3307bb"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 13,
+        "deleted": 19,
+        "baseBlob": "69b93487d8d0f2889119f9b40ec756ce973d3a52",
+        "stagedBlob": "62d12201be1608a76b5ddf6e6b98903ed80a4a03"
+      },
+      {
+        "path": "src/commands/install.ts",
+        "added": 41,
+        "deleted": 13,
+        "baseBlob": "dc92e63ffed0b0c18061f36abedaec54806e8c9b",
+        "stagedBlob": "70bb37833b4cb7b45b374819d0f0f10c2566a0d2"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "892d17204a5f1463c600b9382912dfefa8a77a89",
+        "stagedBlob": "894547cd968ae8d5755eca0eeddef8cc39338a9f"
+      },
+      {
+        "path": "src/commands/setup.ts",
+        "added": 3,
+        "deleted": 11,
+        "baseBlob": "09e4035ba53bc2e1b7c8711b395e2dfee08bb710",
+        "stagedBlob": "48ab1d4d2d054c4d977509f60270a6d64fc16739"
+      },
+      {
+        "path": "src/core/AgentRegistry.ts",
+        "added": 89,
+        "deleted": 52,
+        "baseBlob": "39cb0f1c3ea40d15b26f8361c4156f06c69c69cb",
+        "stagedBlob": "f897d2c942dfc5319684256e9e47805e4af5660a"
+      },
+      {
+        "path": "src/core/ChiefOfStaffActionProtocol.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "29e071481ba8c65c4a793354bd56f351de85f3fc",
+        "stagedBlob": "193ed5e3960f8e831ccae63311945ed12cb07496"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 20,
+        "deleted": 17,
+        "baseBlob": "258956e0775e0ddcb0959effb2a50901a4c64745",
+        "stagedBlob": "5bc7568e6a8550e1c6d64211695223570bcd4485"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 28,
+        "deleted": 0,
+        "baseBlob": "21c99dc203f7175c84085979698423f21e1ad2a6",
+        "stagedBlob": "dda9809c3c8bb92f2ee9153ee71c29735315c53e"
+      },
+      {
+        "path": "src/core/codexFirstRules.ts",
+        "added": 77,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3f5cdf9cb093ee43b317c79e3f74486a08cb39a2"
+      },
+      {
+        "path": "src/core/reportsStoppedNotice.ts",
+        "added": 59,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "71ad12f10a436417046a68344815ae54c663c7f8"
+      },
+      {
+        "path": "src/messaging/NotificationSelectivityGate.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "7933478f0da4e8bd95627440fcbc30742e946fb6",
+        "stagedBlob": "1ff81d86508fd3b6ce7c69cb1480d59c26cfb0c8"
+      },
+      {
+        "path": "src/messaging/notificationStampers.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "068013d1f5b9d290aa42c5e98f140a071a981d94",
+        "stagedBlob": "32604590da6c4af656d5943b28904702a7cb0815"
+      },
+      {
+        "path": "src/scaffold/agentSpeedDeadlines.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "1e62a36b11d6d15702bb05c40a12c0c2d6390c46",
+        "stagedBlob": "6b1469fde5cb3faa5849cdf99e54cb19c10d6297"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 37,
+        "deleted": 2,
+        "baseBlob": "988e2232288afdd11b27aa8db68322bbc32d2b3c",
+        "stagedBlob": "fca7c4dcb02dbc2320d5fb6d899078afd8bc70e7"
+      }
+    ]
+  }
+}

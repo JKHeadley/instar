@@ -81,7 +81,15 @@ describe('fresh init writes the small CLAUDE.md + reference files', () => {
     await initProject({ name, standalone: true, port: 4098, framework: 'codex-cli', skipPrereqs: true });
     const agentDir = path.join(tmpHome, '.instar', 'agents', name);
     expect(fs.existsSync(path.join(agentDir, 'CLAUDE.md'))).toBe(false);
-    expect(fs.readFileSync(path.join(agentDir, 'AGENTS.md'), 'utf8')).toContain(AGENT_SPEED_DEADLINES_SECTION);
+    const agentsMd = fs.readFileSync(path.join(agentDir, 'AGENTS.md'), 'utf8');
+    expect(agentsMd).toContain(AGENT_SPEED_DEADLINES_SECTION);
+    // The other rules every turn needs are there before any update has run.
+    for (const heading of [
+      '## Operator handoff: minimum effort, verified authority',
+      '### Outbound Message Gate',
+      '### External Operation Safety (Structural Guardrails)',
+      '## Worktree Convention',
+    ]) expect(agentsMd).toContain(`\n${heading}\n`);
   }, 300_000);
 
   // Awareness entry registry (docs/specs/awareness-entry-registry.md): on the production

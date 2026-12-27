@@ -233,6 +233,7 @@ export class NotificationSelectivityGate {
     // Owner decision (cos-owner-decision-delivery): an offer or armed exact-change confirmation
     // needs a human answer, not a quiet report. Only trusted in-process sends stamp this category
     // (sendOfferList or the profile-confirmation producer); request metadata cannot mint it.
+    // Also one notice that asks nothing and is told once: reports are no longer sent (reports-stopped).
     // A per-topic budget keeps a looping sender from flooding the owner.
     if (category === 'owner-decision') {
       return this.budget(`owner-decision:${topicId}`, 10) ? result('deliver', 'owner-decision') : result('record', 'owner-decision-budget');
