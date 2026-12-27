@@ -1089,6 +1089,27 @@ describe('runVerify — independent review of a flagged record (directive 2026-1
 });
 
 describe('runVerify — the end of a run', () => {
+  it('hands a green result out after leftover programs are ended and before anything is deleted; a failed deletion changes nothing', async () => {
+    const f = fake({});
+    const order: string[] = [];
+    const removeTree = f.seams.fs.removeTree;
+    let ended = false;
+    f.seams.reapLeftovers = async () => { order.push('leftovers'); ended = true; return { matched: 0, killed: 0, sample: [] }; };
+    f.seams.fs.removeTree = async (dir) => {
+      if (ended) order.push(dir === P.runDir ? 'checkout' : 'folder');
+      await removeTree(dir);
+      if (ended && dir === P.runDir) throw new Error('EBUSY');
+    };
+    const out: unknown[] = [];
+    const r = await runVerify(input(), f.seams, (x) => { order.push('result'); out.push(structuredClone(x)); });
+    expect(order.slice(0, 2)).toEqual(['leftovers', 'result']);
+    expect(order.slice(2)).toContain('checkout');
+    expect(out).toEqual([r]);
+    expect(r).toMatchObject({ kind: 'record', record: { outcome: 'success' }, keptWorktree: null });
+    expect(f.logs.some((e) => e.event === 'cleanup-failed' && e.detail === 'EBUSY')).toBe(true);
+    expect(f.dirs.has(P.runDir)).toBe(false); // the promise ends only after the deletion
+  });
+
   it('removes the checkout and the temp folders at the same time, and git drops its entry last', async () => {
     const f = fake({});
     const removeTree = f.seams.fs.removeTree;

@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-a-green-result-before-its-cleanup",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T15:46:29.111Z",
+  "artifactPath": "upgrades/side-effects/group-a-green-result-before-its-cleanup.md",
+  "artifactSha256": "cd07c2d3fd6d641cd4084ad8affb4d8e539d382e06dd4fa7e4e80f0211031144",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/runVerifyMain.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The order of three steps in one program changes, and the service answers one question sooner. No setting, no stored data and no screen changes.",
+  "eli16Path": "upgrades/side-effects/a-green-result-before-its-cleanup.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-green-result-before-its-cleanup.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8beec816931b27fd68a826e33a04b922c6ce6a1357752f268d85ab052f95ee94",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T15:46:29.672Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

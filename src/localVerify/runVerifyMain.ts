@@ -53,6 +53,11 @@ export async function main(argv: readonly string[], ownDir?: string): Promise<nu
   };
   // Degradations the run noticed ride the result (a crash result too) to the server, whose reporter records them.
   const degradations: RunDegradation[] = [];
+  let written = false;
+  const handOut = (result: VerifyRunResult): void => {
+    writeResult(args.result, degradations.length > 0 ? { ...result, degradations } : result);
+    written = true;
+  };
   try {
     const input = JSON.parse(fs.readFileSync(args.input, 'utf-8')) as VerifyRunInput;
     // The code on disk must be the code the server labels records with: an npm-replaced
@@ -63,12 +68,13 @@ export async function main(argv: readonly string[], ownDir?: string): Promise<nu
       writeResult(args.result, { kind: 'crash', detail: v.detail });
       return 1;
     }
-    const result = await runVerify(input, realSeams(log, verifyPaths(input.agentHome, input.headSha).verifyRoot, { onDegrade: (e) => { degradations.push(e); }, attemptToken: args.attemptToken }));
-    writeResult(args.result, degradations.length > 0 ? { ...result, degradations } : result);
+    const result = await runVerify(input, realSeams(log, verifyPaths(input.agentHome, input.headSha).verifyRoot, { onDegrade: (e) => { degradations.push(e); }, attemptToken: args.attemptToken }), handOut);
+    if (!written) handOut(result);
     return 0;
   } catch (e) {
     const detail = e instanceof Error ? e.message : String(e);
     log({ event: 'crash', detail });
+    if (written) return 0; // the result is out; what came after it was only the deletion
     try { writeResult(args.result, { kind: 'crash', detail: detail.slice(0, 500), ...(degradations.length > 0 ? { degradations } : {}) }); } catch { /* @silent-fallback-ok: the service treats a missing result as a crash */ }
     return 1;
   }

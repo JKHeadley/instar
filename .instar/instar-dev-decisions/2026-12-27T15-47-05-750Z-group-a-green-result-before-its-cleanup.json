@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-27T15:47:05.750Z",
+  "slug": "group-a-green-result-before-its-cleanup",
+  "headCommit": "554ccad3638437dbcf204757c7dedeffaedb3a79",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 71,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/runVerifyMain.ts"
+    ],
+    "addedLines": 57,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8beec816931b27fd68a826e33a04b922c6ce6a1357752f268d85ab052f95ee94",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The order of three steps in one program changes, and the service answers one question sooner. No setting, no stored data and no screen changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T15-46-29-111Z-group-a-green-result-before-its-cleanup-b2e9ee12.json",
+      "hash": "e72047500a180a36f85925a5dfde79b02935ab3e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-green-result-before-its-cleanup.md",
+      "hash": "9dd2d388cd0c1673a9b6c6999358c9680ef6839a",
+      "stagedHash": "9dd2d388cd0c1673a9b6c6999358c9680ef6839a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 47
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 133
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 178
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 249
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 90
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 384
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 60
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 689
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 17,
+        "deleted": 1,
+        "baseBlob": "1e25af2dd59b3d02757a83d539baf612a01b57b6",
+        "stagedBlob": "76b7d95a9a41333e86a72336f76d559c836c0d51"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 32,
+        "deleted": 11,
+        "baseBlob": "6c05ff64d9c0fd86ee31cc5adcf415ed7a5210f1",
+        "stagedBlob": "dfc6608f71ff6bb171073092a4ade7be590bf2e5"
+      },
+      {
+        "path": "src/localVerify/runVerifyMain.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "c0a2b479a960a3ce1469432a844da5cae8e255e2",
+        "stagedBlob": "3251366dc1686d3167bb367e0314df594b29a622"
+      }
+    ]
+  }
+}

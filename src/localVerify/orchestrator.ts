@@ -654,8 +654,9 @@ export const PAIRED_FIXTURES = Object.freeze({
   'tests/setup/browserLane.ts': '5c6541bb61c8e0339ac38cb5eebea2e15cab7bcb26230c02fc543eb48f56e1fa',
 });
 
-export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams): Promise<VerifyRunResult> {
-  if (input.slotId === undefined) return runInWorkspace(input, seams);
+/** `handOut` receives a green result before the run's folders are deleted; the promise still ends only after the deletion. */
+export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams, handOut?: (result: VerifyRunResult) => void): Promise<VerifyRunResult> {
+  if (input.slotId === undefined) return runInWorkspace(input, seams, handOut);
   if ((input.slotId !== 0 && input.slotId !== 1)
     || typeof input.attemptId !== 'string' || !ATTEMPT_ID_RE.test(input.attemptId)
     || (input.attempt && input.attempt.id !== input.attemptId)) {
@@ -671,13 +672,13 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     return { kind: 'requeue', reason: 'foreign-suite-at-start', overlaps: [] };
   }
   try {
-    return await runInWorkspace(input, seams);
+    return await runInWorkspace(input, seams, handOut);
   } finally {
     release();
   }
 }
 
-async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): Promise<VerifyRunResult> {
+async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, handOut?: (result: VerifyRunResult) => void): Promise<VerifyRunResult> {
   const d = input.deadlines ?? LOCAL_VERIFY_DEADLINES;
   const p = verifyPaths(input.agentHome, input.headSha, input.attemptId !== undefined ? { attemptId: input.attemptId } : undefined);
   // Claimed before anything is created, sampled or cleaned: a refused claim (a reused id, an
@@ -2115,12 +2116,24 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
     endedInFirstPart: outcome === 'failure' && [...firstPartNotes.values()].some((x) => x.endedHere),
   } : null;
   if (firstPartSummary) seams.log({ event: 'first-part-summary', pr: input.pr, ...firstPartSummary, outcome });
-  const kept = await cleanup(outcome !== 'success');
+  // A green result does not wait for the deletion of the run's folders. A red one does: what is kept belongs to it.
+  const green = outcome === 'success';
+  if (green) await endLeftovers();
+  const kept = green ? null : await cleanup(true);
+  const end = async (result: VerifyRunResult): Promise<VerifyRunResult> => {
+    if (!green) return result;
+    try {
+      if (result.kind === 'record') handOut?.(result);
+    } finally {
+      await removeFolders(false); // each failed removal is a log line; the next run's sweep removes what is left
+    }
+    return result;
+  };
   if (record.rental && (!train || !input.rental
     || !validateRentalAggregate(record, input.rental.childDigest, train, input.rental)
-    || !rentalCurrent?.())) return { kind: 'invalid', errors: ['rental-stale'] };
+    || !rentalCurrent?.())) return end({ kind: 'invalid', errors: ['rental-stale'] });
   const v = validateRecord(record);
-  if (!v.ok) return { kind: 'invalid', errors: v.errors };
+  if (!v.ok) return end({ kind: 'invalid', errors: v.errors });
   seams.log({ event: 'run-finished', pr: input.pr, headSha: input.headSha, outcome, errorStep, failureReason, reasons: evaluationReasons.slice(0, 20) });
   const cap = IMPORT_RELATED_RERUN.auditRefusals;
   const of = (...reasons: string[]) => importRelatedRefusals.filter((x) => reasons.includes(x.reason));
@@ -2130,7 +2143,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
     noMainEvidenceForTest: of('noMainEvidenceForTest').slice(0, cap), noMainEvidenceForTestCount: of('noMainEvidenceForTest').length,
     importRelatedRefused: others.slice(0, cap), importRelatedRefusedCount: others.length,
   };
-  return {
+  return end({
     kind: 'record', record, reasons: evaluationReasons, overlaps, keptWorktree: kept, failures, ...(flakyRetried.length ? { flakyRetried } : {}),
     ...(isolationRefusals ? { isolationRefusals } : {}),
     ...(rescueNotAttempted.length > 0 ? { flakyRescueNotAttempted: { count: rescueNotAttempted.length, files: rescueNotAttempted.slice(0, 10) } } : {}),
@@ -2141,7 +2154,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
     ...(firstPartSummary ? { firstPart: firstPartSummary } : {}),
     ...(input.kind !== 'main' ? { observation: detail } : {}),
     ...(borrowedResult ? { borrowed: borrowedResult } : {}),
-  };
+  });
 
   // ── helpers (closures over the run) ──
 
@@ -2665,7 +2678,11 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
   }
 
   async function cleanup(failed: boolean): Promise<string | null> {
-    let kept: string | null = null;
+    await endLeftovers();
+    return removeFolders(failed);
+  }
+
+  async function endLeftovers(): Promise<void> {
     runLoadSample.finish();
     // First, end whatever the run's tests left running (a detached tmux server, a stopped
     // helper): every lane is over, so a process still pointing into this run's own folders
@@ -2676,9 +2693,13 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
         const r = await seams.reapLeftovers(runLeftoverPrefixes(p.runDir, paths), { startedBeforeMs: seams.now() });
         if (r.matched > 0) seams.log({ event: 'leftovers-reaped', where: 'run-end', matched: r.matched, killed: r.killed, sample: r.sample });
       } catch (e) {
-        seams.log({ event: 'leftovers-reap-failed', where: 'run-end', detail: e instanceof Error ? e.message : String(e) });
+        seams.log({ event: 'leftovers-reap-failed', where: 'run-end', detail: e instanceof Error ? e.message : String(e) }); // @silent-fallback-ok: logged; the folders go all the same
       }
     }
+  }
+
+  async function removeFolders(failed: boolean): Promise<string | null> {
+    let kept: string | null = null;
     if (failed && unitTranscripts.length > 0 && seams.keepUnitTranscripts) {
       try {
         const transcriptPath = await seams.keepUnitTranscripts({

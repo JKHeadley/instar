@@ -1246,6 +1246,8 @@ interface InFlight {
   pgid: number;
   inputPath: string;
   resultPath: string;
+  /** Peer side: the result went into the answers while the program was still deleting its folders. */
+  handedOut?: true;
   cancelled: boolean;
   /** Latched once the child itself holds a suite slot; frees spare slots when cap > 1. */
   suiteSlotAcquired?: boolean;
@@ -6718,9 +6720,23 @@ export class LocalVerifyService {
     }
   }
 
+  /**
+   * A green run writes its result first and deletes its folders afterwards. The coordinator gets the result as soon as it
+   * asks; the run stays in flight, so this machine takes the next one only when the program has ended.
+   */
+  private takeWrittenGreen(attemptId: string): void {
+    const f = this.inFlight;
+    if (!f || f.settled || f.cancelled || f.entry.smallPeerTrial || f.entry.peerAttempt?.id !== attemptId) return;
+    const result = this.readResult(f.resultPath);
+    if (result?.kind !== 'record' || result.record?.outcome !== 'success' || !validateRecord(result.record).ok) return;
+    f.handedOut = true;
+    this.finishPeerAttempt(f, result);
+  }
+
   /** Peer side: `GET /local-verify/peer-result`. */
   peerResult(attemptId: string, slotId?: 0 | 1): PeerResult {
     const cur = this.peerState[slotId === 1 ? 'second' : 'current'];
+    if (slotId === undefined && cur?.state === 'running' && cur.attemptId === attemptId) this.takeWrittenGreen(attemptId);
     if (cur && cur.attemptId === attemptId && cur.slotId === slotId && this.peerState.tombstones[attemptId] === undefined) {
       if (cur.state === 'done' && cur.record) return this.signedPeerAnswer(cur.record, cur.run, cur.requestDigest, slotId);
       // docs/specs/local-verify-peer-works-through-restart.md E: with the setting on, a running answer
@@ -13953,7 +13969,7 @@ export class LocalVerifyService {
     }
     if (f.entry.peerAttempt) {
       this.publishSuitePriority(!this.stopped && this.flights().some(x => !x.cancelled && !x.suiteSlotAcquired));
-      this.finishPeerAttempt(f, result);
+      if (!f.handedOut || f.cancelled) this.finishPeerAttempt(f, result);
       tellBorrowed(result?.kind === 'record' ? result.record.outcome : 'error', result?.kind === 'record');
       if (this.flights().length) return;
       const waiters = this.idleWaiters;
