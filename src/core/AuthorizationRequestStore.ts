@@ -296,10 +296,10 @@ export class AuthorizationRequestStore {
     return { ok: true, request: r };
   }
 
-  /** Operator declines — reason REQUIRED (FD-10). */
-  deny(id: string, denyReason: string): ApproveResult {
-    if (typeof denyReason !== 'string' || !denyReason.trim()) {
-      return { ok: false, status: 400, error: 'denyReason is required' };
+  /** The operator may decline without an explanation (FD-10). */
+  deny(id: string, denyReason: string = ''): ApproveResult {
+    if (typeof denyReason !== 'string') {
+      return { ok: false, status: 400, error: 'denyReason must be a string' };
     }
     const { list } = this.ageExpired(this.readAll());
     const idx = list.findIndex((r) => r.id === id);
@@ -307,7 +307,9 @@ export class AuthorizationRequestStore {
     const r = list[idx];
     if (r.status === 'denied') { this.writeAll(list); return { ok: true, request: r }; }
     if (r.status !== 'pending') { this.writeAll(list); return { ok: false, status: 409, error: `request is ${r.status}` }; }
-    r.status = 'denied'; r.resolvedAt = this.nowIso(); r.resolvedBy = 'operator'; r.denyReason = denyReason.trim();
+    r.status = 'denied'; r.resolvedAt = this.nowIso(); r.resolvedBy = 'operator';
+    const reason = denyReason.trim();
+    if (reason) r.denyReason = reason;
     list[idx] = r; this.writeAll(list);
     return { ok: true, request: r };
   }

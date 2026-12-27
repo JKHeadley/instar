@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-26T23:25:53.479Z",
+  "slug": "group-no-reason-needed-sections-close-steady-test",
+  "headCommit": "4aed1c0c7346397697ea78d032a11c6a1776b759",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 161,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css",
+      "dashboard/console/mandates-model.js",
+      "dashboard/console/mandates.js",
+      "dashboard/mandates.js",
+      "src/core/AuthorizationRequestStore.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/mobilePermissionsRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 113,
+    "deletedLines": 48
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "97bb062df844ea5b52909303549c1c11cff55d4ba676db3ace8a457685b8ebb8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T23-25-14-506Z-group-no-reason-needed-sections-close-steady-test-863b8be7.json",
+      "hash": "6d8299595e6905ef658031bc412a9ee2784d4c6d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-no-reason-needed-sections-close-steady-test.md",
+      "hash": "ac44fd9564f2386468c0ead90c2f4a7d3b9dd4dd",
+      "stagedHash": "ac44fd9564f2386468c0ead90c2f4a7d3b9dd4dd"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 527
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 2890
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1724
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 82,
+        "deleted": 22,
+        "baseBlob": "094a09c5085ac47eb357c6b8520296bb43303aa6",
+        "stagedBlob": "1fcabb367aa68a790f2b2cf46052bcb0fb62f1d4"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "9222faa39df18558bc2a3edc582ecf779df0df3c",
+        "stagedBlob": "427b47e5f41fdefa8442941de1b1dd47b13953d7"
+      },
+      {
+        "path": "dashboard/console/mandates-model.js",
+        "added": 3,
+        "deleted": 5,
+        "baseBlob": "b2a3793e9e727991e6d2d2e0e442027a1268edcf",
+        "stagedBlob": "2ca51466e7e2292a7612adb4f7ebf757444a3ef0"
+      },
+      {
+        "path": "dashboard/console/mandates.js",
+        "added": 2,
+        "deleted": 5,
+        "baseBlob": "7e8e6dfe4441f5ccfa52c3fdd47ed5b24acd0bc3",
+        "stagedBlob": "16ed42e4841d3b046bfde4296108314b70ee5ade"
+      },
+      {
+        "path": "dashboard/mandates.js",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "fe5e41a59eb42f520e7625e038d67d486955f717",
+        "stagedBlob": "382a805a72a76b5d3cd82d74fd678a1566fed3ab"
+      },
+      {
+        "path": "src/core/AuthorizationRequestStore.ts",
+        "added": 7,
+        "deleted": 5,
+        "baseBlob": "9660794d8078860eb3cd8348c40e2950089d815c",
+        "stagedBlob": "4a4ca57ee7616d2063fd1c3e81ae8499b11fd25c"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5a852bb0fbeb716d7a22b4c366ef3cc4d88a16ae",
+        "stagedBlob": "c71d354e861511f489efc5fc35171bea23ea0e50"
+      },
+      {
+        "path": "src/server/mobilePermissionsRoutes.ts",
+        "added": 6,
+        "deleted": 4,
+        "baseBlob": "516595f7430aeff37e8cad2a5d220ef960572a1c",
+        "stagedBlob": "549c4545c16b7eb01ebfb55c1c52d2fdc15d07e4"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "c2e740b5253c1c91e996527e2611ea377ddf05d1",
+        "stagedBlob": "c8b6d95ad6842f5891df9530f0a29c68de679bb8"
+      }
+    ]
+  }
+}

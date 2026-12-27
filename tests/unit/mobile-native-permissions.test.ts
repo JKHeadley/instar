@@ -36,13 +36,24 @@ describe('the action line and the signed bytes', () => {
     expect(PERMISSION_ACTION_VERSION).not.toBe(PRESENCE_MESSAGE_VERSION);
     expect(PERMISSION_ACTION_VERSION).not.toBe(PRESENCE_ENROLL_VERSION);
   });
+  it('binds an omitted explanation as empty and preserves supplied spaces exactly', () => {
+    const kind = 'decline-request';
+    const target = 'authreq-1';
+    const empty = buildAction(kind, target, {});
+    expect(empty).toEqual({ ok: true, action: { kind, target, reason: '' } });
+    expect(buildAction(kind, target, { reason: '' })).toEqual(empty);
+    expect(buildAction(kind, target, { reason: '  ' })).toEqual({ ok: true, action: { kind, target, reason: '  ' } });
+  });
   it('builds only well-formed actions', () => {
     expect(buildAction('approve-request', 'authreq-1', { proposalHash: HASH }).ok).toBe(true);
     expect(buildAction('approve-request', 'authreq-1', {})).toEqual({ ok: false, error: 'bad-proposal-hash' });
     expect(buildAction('approve-request', 'authreq-1', { proposalHash: 'A'.repeat(64) })).toEqual({ ok: false, error: 'bad-proposal-hash' });
     expect(buildAction('approve-request', 'a/b', { proposalHash: HASH })).toEqual({ ok: false, error: 'bad-target' });
     expect(buildAction('approve-request', 'x'.repeat(129), { proposalHash: HASH })).toEqual({ ok: false, error: 'bad-target' });
-    expect(buildAction('decline-request', 'authreq-1', { reason: '   ' })).toEqual({ ok: false, error: 'reason-required' });
+    for (const reason of [null, false, 1, {}]) {
+      expect(buildAction('decline-request', 'authreq-1', { reason }).ok).toBe(false);
+    }
+    expect(buildAction('decline-request', 'authreq-1', { reason: ' '.repeat(501) }).ok).toBe(false);
     expect(buildAction('decline-request', 'authreq-1', { reason: 'x'.repeat(501) })).toEqual({ ok: false, error: 'reason-too-long' });
     expect(buildAction('decline-request', 'authreq-1', { reason: 'x'.repeat(500) }).ok).toBe(true);
     expect(buildAction('set-feature', 'git-backup', { value: 'on' })).toEqual({ ok: false, error: 'bad-value' });

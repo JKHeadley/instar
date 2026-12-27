@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-no-reason-needed-sections-close-steady-test",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-26T23:25:14.506Z",
+  "artifactPath": "upgrades/side-effects/group-no-reason-needed-sections-close-steady-test.md",
+  "artifactSha256": "ebddcc5b97365da1b5c7dcd7610ea9bbcff2951320ba8ada38b47ce9d33fa98c",
+  "coveredFiles": [
+    "dashboard/console/chats.js",
+    "dashboard/console/console.css",
+    "dashboard/console/mandates-model.js",
+    "dashboard/console/mandates.js",
+    "dashboard/mandates.js",
+    "site/src/content/docs/reference/api.md",
+    "site/src/content/docs/reference/ledger-and-request-routes.md",
+    "src/core/AuthorizationRequestStore.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/mobilePermissionsRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/authorization-request-lifecycle.test.ts",
+    "tests/integration/authorization-request-routes.test.ts",
+    "tests/integration/mobile-native-permissions.test.ts",
+    "tests/unit/AuthorizationRequestStore.test.ts",
+    "tests/unit/console-chats-page.test.ts",
+    "tests/unit/console-mandates.test.ts",
+    "tests/unit/dashboard-mandatesTab.test.ts",
+    "tests/unit/mobile-native-permissions.test.ts",
+    "tests/unit/release-local-steps.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/no-reason-needed-sections-close-steady-test.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-no-reason-needed-sections-close-steady-test.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "97bb062df844ea5b52909303549c1c11cff55d4ba676db3ace8a457685b8ebb8",
+    "excludedPaths": [],
+    "withheldPathCount": 17,
+    "checkedAt": "2026-12-26T23:25:16.883Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

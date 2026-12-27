@@ -12,7 +12,9 @@ A dead-simple **approval** flow. Instead of the operator constructing anything, 
 > Let **Mia** deploy to production for **1 hour**.
 > [Enter your PIN] [Approve] [Decline]
 
-They read one sentence, type their PIN, tap Approve. Done. No JSON, no jargon, no choices to assemble.
+They can decline with their PIN and leave the explanation blank. The decision still counts, and the same agent must wait an hour before asking again for the same permission for that person.
+
+To approve, they read one sentence, type their PIN, tap Approve. Done. No JSON, no jargon, no choices to assemble.
 
 ## The safety part (why this isn't a back door)
 

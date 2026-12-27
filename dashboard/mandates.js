@@ -15,6 +15,7 @@
 const REFRESH_MS = 30_000;
 
 // The A/A/B first-mandate shape, prefilled so the operator edits rather than authors.
+/* operator-surface-power-user: the pre-existing hand-written slip form is under Advanced; the default path approves a server-authored request. */
 const AUTHORITIES_TEMPLATE = JSON.stringify([
   { action: 'exchange-read-credential', bounds: { credentialScope: 'read-only', onMachine: true } },
   { action: 'sign-code-review', bounds: { artifact: 'migration-port', mutual: true } },
@@ -482,12 +483,13 @@ export function createController({ doc, els, fetchImpl }) {
         const pinEl = els.approvals.querySelector(`[data-approve-pin="${id}"]`);
         const pin = pinEl?.value ?? '';
         if (!pin) { note('Type your dashboard PIN to decline — declining is a human action.', true); return; }
-        const denyReason = (typeof window !== 'undefined' && window.prompt) ? window.prompt('Why are you declining? (a short reason is required)') : 'declined';
-        if (!denyReason || !denyReason.trim()) { note('A short reason is required to decline.', true); return; }
+        const answer = window.prompt('Why are you declining? (optional)');
+        if (answer === null) return;
+        const denyReason = answer.trim();
         btn.disabled = true;
         try {
           const { status, body } = await fetchJson(`/authorization-requests/${encodeURIComponent(id)}/deny`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin, denyReason: denyReason.trim() }),
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(denyReason ? { pin, denyReason } : { pin }),
           });
           if (pinEl) pinEl.value = '';
           if (status === 200) { note('Declined.', 'success'); await refresh(); }

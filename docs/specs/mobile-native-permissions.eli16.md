@@ -4,7 +4,7 @@
 
 The Instar iPhone app already shows most of the console without opening a web page: chats, the schedule, promises, machines, accounts, plans, phones and more. All of those are read-only. This change adds the first two screens where you can **change** something from the phone:
 
-- **Permission slips.** When an agent asks for permission to do something risky ("Let Sam deploy to production for 1 hour"), the request waits for you. You can now approve it or decline it (with a reason) from the phone. The phone also lists the slips that are active right now.
+- **Permission slips.** When an agent asks for permission to do something risky ("Let Sam deploy to production for 1 hour"), the request waits for you. You can now approve it or decline it from the phone. When both the app and the server support it, you can leave the reason blank. You still confirm the decision. If the server refuses, the request remains unanswered. The phone also lists the slips that are active right now.
 - **What I'm allowed to do.** The agent's feature switches. You can now turn a switch on or off from the phone.
 
 ## What already exists
