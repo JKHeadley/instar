@@ -980,7 +980,7 @@
       "paths": [
         "state/jobs/",
         "state/active-job.json",
-        "state/job-runs.jsonl"
+        "ledger/job-runs.jsonl"
       ],
       "grandfathered": false
     },
@@ -1334,15 +1334,14 @@
       "conflictShape": "append-only",
       "transport": "none",
       "paths": [
-        "state/job-runs.jsonl",
-        "logs/job-runs.jsonl"
+        "ledger/job-runs.jsonl"
       ],
       "grandfathered": false,
       "retention": {
-        "class": "A",
+        "class": "C",
         "access": "streamed",
-        "maxBytes": 33554432,
-        "keepSegments": 4
+        "complianceHold": true,
+        "note": "permanent: no row is ever dropped, so no size limit; the server loads only the recent part"
       }
     },
     {

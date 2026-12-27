@@ -402,6 +402,33 @@ describeMaybe('E2E: Job Run History lifecycle', () => {
     }
   });
 
+  it('a large history answers for the last 14 days and says so, and still finds the only run of a rare job', async () => {
+    const ledgerFile = path.join(stateDir, 'ledger', 'job-runs.jsonl');
+    const get = (url: string) => request(app).get(url).set('Authorization', `Bearer ${AUTH_TOKEN}`).set('Connection', 'close');
+    const now = fs.readFileSync(ledgerFile, 'utf-8');
+    const row = (slug: string, daysOld: number) => JSON.stringify({
+      runId: `${slug}-${daysOld}`, slug, sessionId: 's', trigger: 'scheduled', result: 'success', outputSummary: 'x'.repeat(900),
+      startedAt: new Date(Date.now() - daysOld * 86_400_000).toISOString(),
+    }) + '\n';
+    let old = row('hist-rare', 50);
+    for (let i = 0; i < 5000; i++) old += row('hist-often', 49 - i / 200);
+    // The server looks for the recent part whenever it has to read the file anew, as here after it became shorter.
+    fs.writeFileSync(ledgerFile, old + row('hist-often', 20) + now);
+    await get('/jobs/history');
+    fs.writeFileSync(ledgerFile, old + now);
+
+    const all = await get('/jobs/history?limit=500');
+    expect(all.status).toBe(200);
+    expect(Date.now() - Date.parse(all.body.since)).toBeGreaterThan(13.9 * 86_400_000);
+    expect(all.body.runs.some((r: { slug: string }) => r.slug === 'hist-test-job')).toBe(true);
+    expect(all.body.runs.some((r: { slug: string }) => r.slug === 'hist-often')).toBe(false);
+
+    const rare = await get('/jobs/hist-rare/history');
+    expect(rare.body.runs.map((r: { runId: string }) => r.runId)).toEqual(['hist-rare-50']);
+    expect(rare.body.stats.lastRun.runId).toBe('hist-rare-50');
+    expect((await get('/jobs/history?sinceHours=1200&limit=1')).body.total).toBeGreaterThanOrEqual(5000);
+  });
+
   // ── Spawn error scenario ────────────────────────────────────────
 
   it('records spawn errors visible via API when session limit is hit', async () => {

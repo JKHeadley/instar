@@ -72,11 +72,12 @@ describe('JobRunHistory de-duplicated view is built once per change', () => {
     // All rows, and only the newest ones: job order is by last run, newest first.
     const expected = [undefined, 10].map(since => ['a', 'b', 'c'].map(slug => history.stats(slug, since)));
 
-    const query = vi.spyOn(history, 'query');
+    // Every reader gets its rows here, whichever way it asks: one call per job would show as three.
+    const read = vi.spyOn(history as unknown as { getDeduplicatedRuns(): JobRun[] }, 'getDeduplicatedRuns');
     expect(history.allStats()).toEqual(expected[0]);
-    expect(query).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(1);
     expect(history.allStats(10)).toEqual(expected[1]);
-    expect(query).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it('shows a run completed between two reads', () => {
