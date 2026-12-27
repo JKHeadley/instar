@@ -46,6 +46,22 @@ describe('A2ARedeliverySentinel', () => {
     expect(e.nextRetryAt).not.toBeNull();
   });
 
+  it('a message that a live session has is not sent again; its warning and every other message stay as before', async () => {
+    tracker = A2ADeliveryTracker.openMemory();
+    tracker.recordSent({ messageId: 'older', peerFp: FP, threadId: 't1', sentAt: '2026-06-05T00:00:00Z' });
+    tracker.recordSent({ messageId: 'taken', peerFp: FP, threadId: 't1', transport: 'local', sentAt: OLD });
+    expect(tracker.recordHandoffReceipt({ peer: FP, messageId: 'taken', thread: 't2' })).toBe(false);
+    expect(tracker.recordHandoffReceipt({ peer: FP, messageId: 'taken', thread: 't1' })).toBe(true);
+    expect(tracker.recordHandoffReceipt({ peer: FP, messageId: 'taken', thread: 't1' })).toBe(false);
+    const seen: string[] = [];
+    let now = NOW;
+    const s = new A2ARedeliverySentinel({ tracker, redeliver: (e) => { seen.push(e.messageId); return true; }, now: () => now }, cfg);
+    for (let i = 0; i < 3; i++) { await s.tick(); now += 24 * 60 * 60 * 1000; }
+    expect(seen).toEqual(['older', 'older']);
+    expect(tracker.get('older')!.state).toBe('escalated');
+    expect(tracker.get('taken')!.state).toBe('escalated');
+  });
+
   it('escalates at the attempt cap and raises ONE aggregated attention item per peer', async () => {
     tracker = A2ADeliveryTracker.openMemory();
     // Two messages to the same peer, both already at maxAttempts (3).

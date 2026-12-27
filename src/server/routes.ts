@@ -853,6 +853,7 @@ import type { CoverageAuditor } from '../knowledge/CoverageAuditor.js';
 import type { TopicResumeMap } from '../core/TopicResumeMap.js';
 import type { MessageType, MessagePriority, MessageFilter } from '../messaging/types.js';
 import { verifyAgentToken, getAgentToken } from '../messaging/AgentTokenManager.js';
+import { LOCAL_HANDOFF_RECEIPT_VERSION, isHandoffReceipt, isHandoffReceiptBody, sendHandoffReceiptWhenReached, wantsHandoffReceipt } from '../threadline/localHandoffReceipt.js';
 import type { WorkingMemoryAssembler } from '../memory/WorkingMemoryAssembler.js';
 import type { QuotaManager } from '../monitoring/QuotaManager.js';
 import type { ThreadlineRouter } from '../threadline/ThreadlineRouter.js';
@@ -50005,6 +50006,29 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
       }
 
+      // The silent receipt (localHandoffReceipt.ts). It needs a proven sender in every mode, so
+      // with the ordinary check off the proof is taken here, once, and changes nothing else.
+      const isReceipt = isHandoffReceiptBody(envelope.message.body);
+      const receiptWanted = !isReceipt && wantsHandoffReceipt(envelope.message);
+      let receiptPeerFp = signedSenderFp;
+      if (sigMode === 'off' && (isReceipt || receiptWanted)) {
+        try {
+          const proof = await verifyLocalRouteEnvelope(envelope, { stateDir: ctx.config.stateDir, selfName: ctx.config.projectName, allowProbe: false });
+          if (proof.ok) receiptPeerFp = proof.fingerprint;
+        } catch (err) {
+          // @silent-fallback-ok: unproven, so no receipt is sent or believed. Logged.
+          console.warn(`[handoff-receipt] sender not proven: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      // A receipt ends here, proven or not: it is no message, no reply and no sign of life.
+      if (isReceipt) {
+        if (receiptPeerFp && isHandoffReceipt(envelope.message.body)) {
+          ctx.a2aDeliveryTracker?.recordHandoffReceipt({ peer: receiptPeerFp, messageId: envelope.message.inReplyTo, thread: envelope.message.threadId });
+        }
+        res.json({ ok: true, accepted: true, delivered: false });
+        return;
+      }
+
       // One relay-chain-loop predicate (inbound-id ledger §1): a loop envelope is
       // refused through the existing refusal answer and writes no ledger row.
       {
@@ -50508,6 +50532,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
               console.log(
                 `[relay-agent] async handleInboundMessage complete (thread ${envelope.message?.threadId ?? 'none'}): ${JSON.stringify(threadlineResult)}`,
               );
+              // Tell the sender's server once, when a live session has the message. Not awaited:
+              // the chain below must not wait for a busy session or for the other server.
+              if (receiptWanted && receiptPeerFp && presentedThreadId) {
+                void sendHandoffReceiptWhenReached(threadlineResult,
+                  { peerFp: receiptPeerFp, messageId: envelope.message.id, threadId: presentedThreadId },
+                  { projectName: ctx.config.projectName, stateDir: ctx.config.stateDir, port: ctx.config.port ?? 4042, sign: localEnvelopeSigner });
+              }
             })
             .catch((err) => {
               chainTicket?.recordHandoffFailed();
@@ -52495,6 +52526,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                     threadId: effectiveThreadId,
                     ...(exactReplyReference !== undefined ? { inReplyTo: exactReplyReference } : {}),
                     createdAt: now,
+                    // Signed with the message: this server understands a handoff receipt.
+                    ...(ctx.a2aDeliveryTracker ? { localHandoffReceiptVersion: LOCAL_HANDOFF_RECEIPT_VERSION } : {}),
                   },
                   // Robustness Phase 2 (D-D): piggyback this end's threadSync so the
                   // peer can cross-verify symmetry (additive; a legacy peer ignores it).
@@ -52550,6 +52583,23 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                 localPostOutcome = { kind: 'status', status: localResp.status };
 
                 if (localResp.ok) {
+                  // Durable delivery record (A2A-DURABLE-DELIVERY-SPEC.md) —
+                  // recording-only, mirrors the relay path. Before every await below, so that the
+                  // peer's handoff receipt finds it.
+                  try {
+                    ctx.a2aDeliveryTracker?.recordSent({
+                      messageId: msgId,
+                      peerFp: resolvePeerFingerprint(localTarget) || localTarget.name,
+                      peerName: localTarget.name,
+                      threadId: effectiveThreadId,
+                      transport: 'local',
+                      sentAt: now,
+                    });
+                  } catch (err) {
+                    // @silent-fallback-ok: recording-only — A2A delivery tracking must never
+                    // break the send (the message was already admitted/submitted above). Logged.
+                    console.warn(`[relay-send] A2A delivery record failed (non-fatal): ${err instanceof Error ? err.message : err}`);
+                  }
                   let localRespBody: {
                     ok?: boolean;
                     accepted?: boolean;
@@ -52651,21 +52701,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                     resolvePeerFingerprint(localTarget) || localTarget.name,
                     localTarget.name,
                   );
-                  // Durable delivery record (A2A-DURABLE-DELIVERY-SPEC.md) —
-                  // recording-only, mirrors the relay path.
-                  try {
-                    ctx.a2aDeliveryTracker?.recordSent({
-                      messageId: msgId,
-                      peerFp: resolvePeerFingerprint(localTarget) || localTarget.name,
-                      peerName: localTarget.name,
-                      threadId: effectiveThreadId,
-                      transport: 'local',
-                    });
-                  } catch (err) {
-                    // @silent-fallback-ok: recording-only — A2A delivery tracking must never
-                    // break the send (the message was already admitted/submitted above). Logged.
-                    console.warn(`[relay-send] A2A delivery record failed (non-fatal): ${err instanceof Error ? err.message : err}`);
-                  }
                   // a2a-required-acknowledgment D5: only an accepted send closes a watch.
                   if (accepted) ctx.requiredAck?.onSessionSendAccepted(resolvePeerFingerprint(localTarget) || localTarget.name, effectiveThreadId);
                   if (waitForReply) {

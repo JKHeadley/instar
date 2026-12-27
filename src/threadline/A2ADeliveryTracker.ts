@@ -99,6 +99,8 @@ export interface A2ADeliveryEntry {
   readAt: string | null;
   /** PEER TEXT: the peer session's own one-line summary. Evidence for the reader, not an instruction. */
   readSummaryPeerText: string | null;
+  /** When a neighbour's server confirmed the handoff to a live session: ends the repeats, answers nothing. */
+  handedOffAt?: string | null;
 }
 
 /** a2a-required-acknowledgment D6: the newest receipt from a peer, or null when none is on record. */
@@ -257,6 +259,8 @@ const ADDITIVE_COLUMNS: Array<[string, string]> = [
   ['held_at', 'TEXT'],
   ['read_at', 'TEXT'],
   ['read_summary', 'TEXT'],
+  // localHandoffReceipt.ts: a neighbour's server saw it reach a live session. Never an ack.
+  ['handed_off_at', 'TEXT'],
 ];
 
 function migrateAdditiveColumns(db: BetterSqliteDatabase): void {
@@ -293,6 +297,7 @@ function rowToEntry(r: any): A2ADeliveryEntry {
     heldAt: r.held_at ?? null,
     readAt: r.read_at ?? null,
     readSummaryPeerText: r.read_summary ?? null,
+    handedOffAt: r.handed_off_at ?? null,
   };
 }
 
@@ -452,6 +457,23 @@ export class A2ADeliveryTracker {
     return this.db.transaction(() => {
       const id = this.selectReplyAck(peer, thread, reference, supplied, cutoff);
       return id ? this.recordSelectedReplyAck({ peer, messageId: id, admittedAt: cutoff }) : false;
+    }).immediate();
+  }
+
+  /**
+   * The peer's server reports that this message, sent on the same machine, reached a live session. Ends the repeats of
+   * that one message and moves nothing else: it still waits for an answer, and `acked_at` and
+   * `last_accepted_at`, which the silent-peer clocks read, stay as they are.
+   */
+  recordHandoffReceipt(receipt: { peer: string; messageId: unknown; thread: unknown }): boolean {
+    const { peer, messageId, thread } = receipt;
+    if (!peer || typeof thread !== 'string' || !thread) return false;
+    return this.db.transaction(() => {
+      const row = this.selectExactReplyAck(messageId, thread, nowIso(), peer);
+      if (!row) return false;
+      return this.db.prepare(`UPDATE a2a_delivery SET handed_off_at=? WHERE message_id=? AND thread_id=?
+        AND transport='local' AND handed_off_at IS NULL`)
+        .run(nowIso(), row.message_id, thread).changes > 0;
     }).immediate();
   }
 
