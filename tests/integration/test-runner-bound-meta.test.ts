@@ -802,6 +802,29 @@ describe('test-runner-bound meta-verification (spec §5)', () => {
     240_000,
   );
 
+  it('(i) the workers of a counted lane keep their name from the system; a run by hand still shows it', async () => {
+    const scenario = makeScenarioDir('worker-name');
+    const run = async (key: string, progressFile: string) => {
+      const out = path.join(scenario, `${key}.json`);
+      const res = await spawnRoot({
+        universe: makeUniverse(path.join(scenario, key)),
+        config: FIXTURE_SMALLPOOL_CONFIG,
+        args: [QUICK],
+        env: { FIXTURE_NAME_OUT: out, LOCAL_VERIFY_PROGRESS_FILE: progressFile },
+      }).done;
+      expect(res.code, `${key} stderr tail:\n${res.stderr}`).toBe(0);
+      return JSON.parse(fs.readFileSync(out, 'utf-8')) as { shown: string; title: string; execArgv: string[] };
+    };
+    const [counted, byHand] = await Promise.all([run('counted', path.join(scenario, 'progress.json')), run('by-hand', '')]);
+
+    expect(byHand.shown).toMatch(/^node \(vitest \d+\)$/);
+    expect(counted.shown).toContain(path.join(REPO_ROOT, 'tests', 'setup', 'plain-worker-title.cjs'));
+    expect(counted.shown).not.toContain('(vitest');
+    // The worker itself still reads the name, and hands nothing on to a program it forks.
+    expect(counted.title).toMatch(/^node \(vitest \d+\)$/);
+    expect(counted.execArgv).toEqual(byHand.execArgv);
+  }, 240_000);
+
   describe('(g) hung-holder fixture (§2.4 default = capacity-reclaim-ONLY)', () => {
     let sleepPid = -1;
 

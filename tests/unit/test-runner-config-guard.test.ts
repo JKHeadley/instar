@@ -23,10 +23,13 @@
  *      `npx vitest --config …` is the documented out-of-scope residual.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { withTestRunnerBound } from '../setup/test-runner-bound.config-eval.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -132,6 +135,43 @@ describe('test-runner-bound config-list guard (§2.2/§5)', () => {
           `held through any later globalSetup like the integration dist build, §2.2)`,
       ).toBe(GLOBAL_SETUP_ENTRY);
     }
+  });
+
+  it('only a counted Local Verify lane loads the plain worker name, beside the options a config already has', () => {
+    const saved = process.env['LOCAL_VERIFY_PROGRESS_FILE'];
+    const own = () => (withTestRunnerBound('unit', {
+      test: { poolOptions: { forks: { maxForks: 3, execArgv: ['--expose-gc'] }, threads: { maxThreads: 2 } } } as Record<string, unknown>,
+    }) as { test: Record<string, unknown> }).test.poolOptions;
+    try {
+      delete process.env['LOCAL_VERIFY_PROGRESS_FILE'];
+      expect(own()).toEqual({ forks: { maxForks: 3, execArgv: ['--expose-gc'] }, threads: { maxThreads: 2 } });
+      expect((withTestRunnerBound('e2e', {}) as { test?: unknown }).test).not.toHaveProperty('poolOptions');
+
+      process.env['LOCAL_VERIFY_PROGRESS_FILE'] = path.join(tmpBase, 'progress.json');
+      const preload = path.join(REPO_ROOT, 'tests', 'setup', 'plain-worker-title.cjs');
+      expect(own()).toEqual({ forks: { maxForks: 3, execArgv: ['--expose-gc', '--require', preload] }, threads: { maxThreads: 2 } });
+      for (const name of ['unit', 'integration', 'e2e', 'contract', 'push'] as const) {
+        const config: { test?: Record<string, unknown> } = withTestRunnerBound(name, {});
+        expect(config.test?.poolOptions, name).toEqual({ forks: { execArgv: ['--require', preload] } });
+      }
+      expect(fs.existsSync(preload)).toBe(true);
+    } finally {
+      if (saved === undefined) delete process.env['LOCAL_VERIFY_PROGRESS_FILE'];
+      else process.env['LOCAL_VERIFY_PROGRESS_FILE'] = saved;
+    }
+  });
+
+  it('a program starts and is named as before when the plain worker name cannot be set up', () => {
+    const preload = path.join(REPO_ROOT, 'tests', 'setup', 'plain-worker-title.cjs');
+    const locked = path.join(tmpBase, 'locked-title.cjs');
+    fs.writeFileSync(locked, "Object.defineProperty(process, 'title', { get: () => 'as before', set() {}, configurable: false });");
+    const start = (...first: string[]) => spawnSync(
+      process.execPath,
+      [...first, '--require', preload, '-e', "process.title = 'node (vitest 7)'; console.log(process.title)"],
+      { encoding: 'utf-8' },
+    );
+    expect(start()).toMatchObject({ status: 0, stdout: 'node (vitest 7)\n', stderr: '' });
+    expect(start('--require', locked)).toMatchObject({ status: 0, stdout: 'as before\n', stderr: '' });
   });
 
   it('FAILS on the introduction of any vitest.workspace.* file (unreviewed against the bound)', () => {

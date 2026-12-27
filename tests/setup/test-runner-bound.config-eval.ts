@@ -22,6 +22,7 @@
  */
 
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 import {
   HostTestRunnerSemaphore,
@@ -45,6 +46,8 @@ import {
 export type TestRunnerConfigName = 'unit' | 'integration' | 'e2e' | 'contract' | 'push';
 
 export const GLOBAL_SETUP_ENTRY = 'tests/setup/test-runner-semaphore.globalSetup.ts';
+/** Loaded before each worker of a counted lane; see the file. */
+export const PLAIN_WORKER_TITLE = fileURLToPath(new URL('./plain-worker-title.cjs', import.meta.url));
 /** The nested/targeted worker-pool clamp ceiling (§2.3/§2.5 — pinned). */
 export const POOL_CLAMP_MAX = 4;
 
@@ -95,6 +98,17 @@ export function withTestRunnerBound<T extends MinimalVitestConfig>(
       ...((test.env as Record<string, string>) ?? {}),
       INSTAR_TEST_SEMAPHORE_HELD: `${process.pid}:cfg`,
     };
+
+    // A counted Local Verify lane (its progress file is named): its workers keep their name to
+    // themselves. A run by hand keeps the names, which the session watchdog knows a test run by.
+    if (process.env['LOCAL_VERIFY_PROGRESS_FILE']) {
+      const pools = (test.poolOptions ?? {}) as Record<string, Record<string, unknown>>;
+      const forks = pools.forks ?? {};
+      test.poolOptions = {
+        ...pools,
+        forks: { ...forks, execArgv: [...((forks.execArgv as string[]) ?? []), '--require', PLAIN_WORKER_TITLE] },
+      };
+    }
 
     // Stash the config name for the globalSetup (same process).
     process.env['__INSTAR_TRB_CONFIG'] = name;
