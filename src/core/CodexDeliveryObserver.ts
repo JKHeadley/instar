@@ -36,6 +36,12 @@ export interface CodexDeliveryObserverOptions {
   bindImportedSuccessor?: (delivery: DeliveryEvidence) => boolean;
   bindLocalBootstrap?: (delivery: DeliveryEvidence) => boolean;
   onSustainedFailure?: (episode: { episodeId: string; nextAttemptAt: number }) => void;
+  /**
+   * Called once per distinct reason. `stalled`: a rollout could not be read past
+   * its cursor, so its deliveries went to unknown. `stepped-over`: Codex wrote a
+   * record kind this reader does not know; reading went on.
+   */
+  onRolloutProblem?: (problem: { kind: 'stalled' | 'stepped-over'; rolloutId: string; reason: string }) => void;
   /** Test seam for deterministic operational-failure/backoff coverage. */
   scanRolloutWorkForTesting?: typeof scanSharedRollout;
   now?: () => number;
@@ -55,6 +61,11 @@ export interface CodexDeliveryObserverStatus {
   lastSweepAt: number | null;
   lastSweepRows: number;
   lastSweepBytes: number;
+  /** Times a rollout could not be read past its cursor, since start. */
+  stalledRollouts: number;
+  lastStallReason: string | null;
+  /** Records of unknown kinds that were stepped over, since start, by kind. */
+  steppedOver: Record<string, number>;
   worker: { consecutiveFailures: number; nextAttemptAt: number; episodeId: string | null; notified: boolean };
 }
 
@@ -69,9 +80,11 @@ export class CodexDeliveryObserver {
   private sweeping = false;
   private sweepPromise: Promise<void> | null = null;
   private captureCursor = 0;
+  private readonly reportedProblems = new Set<string>();
   private metrics: CodexDeliveryObserverStatus = {
     backlogBytes: 0, oldestLagMs: 0, budgetExhaustionCount: 0,
     lastSweepAt: null, lastSweepRows: 0, lastSweepBytes: 0,
+    stalledRollouts: 0, lastStallReason: null, steppedOver: {},
     worker: { consecutiveFailures: 0, nextAttemptAt: 0, episodeId: null, notified: false },
   };
 
@@ -133,8 +146,17 @@ export class CodexDeliveryObserver {
         const scan = (this.opts.scanRolloutWorkForTesting ?? scanSharedRollout)(work, this.opts.hmacKey, perRolloutBudget);
         scannedWork += 1;
         bytesRead += scan.bytesRead;
-        if (scan.kind === 'unknown') this.opts.store.markRolloutUnknown(work.rolloutId, work.rolloutPath);
-        else this.opts.store.applyRolloutEvents(work, scan.events, scan.observedThrough);
+        if (scan.kind === 'unknown') {
+          this.opts.store.markRolloutUnknown(work.rolloutId, work.rolloutPath);
+          this.metrics = { ...this.metrics, stalledRollouts: this.metrics.stalledRollouts + 1, lastStallReason: scan.reason };
+          this.reportOnce('stalled', work.rolloutId, scan.reason);
+        } else if (this.opts.store.applyRolloutEvents(work, scan.events, scan.observedThrough)) {
+          for (const kind of scan.steppedOver) {
+            const seen = this.metrics.steppedOver;
+            this.metrics = { ...this.metrics, steppedOver: { ...seen, [kind]: (seen[kind] ?? 0) + 1 } };
+            this.reportOnce('stepped-over', work.rolloutId, kind);
+          }
+        }
       }
       const candidates = this.opts.store.observableDeliveries(this.maxRows);
       const captureCount = Math.min(4, candidates.length);
@@ -157,6 +179,7 @@ export class CodexDeliveryObserver {
       const exhausted = scannedWork < allWork.length
         || candidates.length > captureCount || bytesRead >= this.maxAggregateBytes;
       this.metrics = {
+        ...this.metrics,
         backlogBytes,
         oldestLagMs: oldestDeadline === null ? 0 : Math.max(0, this.now() - (oldestDeadline - 15 * 60_000)),
         budgetExhaustionCount: this.metrics.budgetExhaustionCount + (exhausted ? 1 : 0),
@@ -177,6 +200,15 @@ export class CodexDeliveryObserver {
         this.opts.store.observerSelfHeal();
         this.emitPendingFailureNotices();
       }
+    }
+  }
+
+  private reportOnce(kind: 'stalled' | 'stepped-over', rolloutId: string, reason: string): void {
+    const key = `${kind}\0${reason}`;
+    if (this.reportedProblems.has(key)) return;
+    this.reportedProblems.add(key);
+    try { this.opts.onRolloutProblem?.({ kind, rolloutId, reason }); } catch { // @silent-fallback-ok: a failing report must not stop the sweep; status() still carries the count
+      /* counted in metrics */
     }
   }
 
@@ -291,37 +323,54 @@ type RolloutScan =
   | { kind: 'responded'; turnId: string; consumedThrough: number; observedThrough: number; bytesRead: number };
 
 type SharedRolloutScan =
-  | { kind: 'events'; events: RolloutEvent[]; observedThrough: number; bytesRead: number }
-  | { kind: 'unknown'; bytesRead: number };
+  | { kind: 'events'; events: RolloutEvent[]; steppedOver: string[]; observedThrough: number; bytesRead: number }
+  | { kind: 'unknown'; bytesRead: number; reason: string };
+
+/** Far above the largest record seen (5.8 MB in 142 conversations, December 2026). */
+const MAX_RECORD_BYTES = 32 * 1024 * 1024;
 
 export function scanSharedRollout(work: RolloutWork, hmacKey: string, maxBytes = 256 * 1024): SharedRolloutScan {
-  if (!rolloutIdentityMatches(work.rolloutPath, work.rolloutId)) return { kind: 'unknown', bytesRead: 0 };
+  const stop = (reason: string, bytesRead: number): SharedRolloutScan => ({ kind: 'unknown', bytesRead, reason });
+  if (!rolloutIdentityMatches(work.rolloutPath, work.rolloutId)) return stop('the transcript is not the bound conversation', 0);
   let stat: fs.Stats;
   try { stat = fs.statSync(work.rolloutPath); } catch {
-    return { kind: 'events', events: [], observedThrough: work.observedOffset, bytesRead: 0 };
+    return { kind: 'events', events: [], steppedOver: [], observedThrough: work.observedOffset, bytesRead: 0 };
   }
-  if (stat.size < work.observedOffset) return { kind: 'unknown', bytesRead: 0 };
-  if (stat.size === work.observedOffset) return { kind: 'events', events: [], observedThrough: work.observedOffset, bytesRead: 0 };
-  const bytes = Math.min(maxBytes, stat.size - work.observedOffset);
-  const fd = fs.openSync(work.rolloutPath, 'r');
+  if (stat.size < work.observedOffset) return stop('the transcript became shorter', 0);
+  if (stat.size === work.observedOffset) return { kind: 'events', events: [], steppedOver: [], observedThrough: work.observedOffset, bytesRead: 0 };
+  const pending = stat.size - work.observedOffset;
+  let bytes = Math.min(maxBytes, pending);
   let buffer: Buffer;
+  let lastNl: number;
+  const fd = fs.openSync(work.rolloutPath, 'r');
   try {
-    buffer = Buffer.alloc(bytes);
-    fs.readSync(fd, buffer, 0, bytes, work.observedOffset);
+    // One record can be larger than the read budget (5.8 MB seen: compaction
+    // summaries, tool output). Read on until that one record is complete.
+    for (;;) {
+      buffer = Buffer.alloc(bytes);
+      fs.readSync(fd, buffer, 0, bytes, work.observedOffset);
+      lastNl = buffer.lastIndexOf(0x0a);
+      if (lastNl >= 0 || bytes === pending || bytes >= MAX_RECORD_BYTES) break;
+      bytes = Math.min(bytes * 4, pending, MAX_RECORD_BYTES);
+    }
   } finally { fs.closeSync(fd); }
-  const lastNl = buffer.lastIndexOf(0x0a);
-  if (lastNl < 0) return stat.size - work.observedOffset >= maxBytes
-    ? { kind: 'unknown', bytesRead: bytes }
-    : { kind: 'events', events: [], observedThrough: work.observedOffset, bytesRead: bytes };
+  if (lastNl < 0) return bytes >= MAX_RECORD_BYTES
+    ? stop('one record is larger than the read limit', bytes)
+    : { kind: 'events', events: [], steppedOver: [], observedThrough: work.observedOffset, bytesRead: bytes };
   // A budget ending exactly on a newline is a complete, safely-advancable
   // prefix, but exact alignment is not required. When a bounded read ends in
   // the middle of the next JSONL record, advance only through `lastNl`; the
-  // partial tail is re-read from its beginning on the next sweep. Only a full
-  // budget with no newline is terminal uncertainty (one record itself exceeds
-  // the supported bound). This distinction matters on busy sessions whose
-  // otherwise-valid rollout grows by >maxBytes between sweeps.
+  // partial tail is re-read from its beginning on the next sweep. Only one
+  // record beyond MAX_RECORD_BYTES is terminal uncertainty. This distinction
+  // matters on busy sessions whose otherwise-valid rollout grows by >maxBytes between sweeps.
   const events: RolloutEvent[] = [];
+  // Kinds this reader does not know. Stepping over one can never confirm a
+  // delivery: that takes the exact envelope of the message inside its own turn.
+  const steppedOver: string[] = [];
   let activeTurn = work.activeTurnId;
+  // No turn boundary read yet: the first tracked message may have arrived while
+  // Codex was busy, so the start of the running turn lies before the cursor.
+  const beganInsideTurn = (): boolean => activeTurn === null && work.eventSequence === 0 && events.length === 0;
   let cursor = 0;
   while (cursor <= lastNl) {
     const nl = buffer.indexOf(0x0a, cursor);
@@ -332,65 +381,84 @@ export function scanSharedRollout(work: RolloutWork, hmacKey: string, maxBytes =
     if (!line) continue;
     let event: Record<string, unknown>;
     try { event = JSON.parse(line) as Record<string, unknown>; } catch { // @silent-fallback-ok: malformed complete JSONL is typed terminal uncertainty
-      return { kind: 'unknown', bytesRead: bytes };
+      return stop('a line is not valid JSON', bytes);
     }
     if (KNOWN_TOP_LEVEL.has(String(event.type))) continue;
+    if (event.type !== 'event_msg' && event.type !== 'response_item') {
+      steppedOver.push(String(event.type));
+      continue;
+    }
     const payload = event.payload as Record<string, unknown> | undefined;
-    if (!payload || typeof payload.type !== 'string') return { kind: 'unknown', bytesRead: bytes };
+    if (!payload || typeof payload.type !== 'string') return stop(`${event.type} without a payload type`, bytes);
     if (event.type === 'event_msg') {
       if (payload.type === 'task_started' || payload.type === 'task_complete') {
         const turnId = typeof payload.turn_id === 'string' ? payload.turn_id : null;
-        if (!turnId) return { kind: 'unknown', bytesRead: bytes };
+        if (!turnId) return stop(`${payload.type} without a turn id`, bytes);
         if (payload.type === 'task_started') {
-          if (activeTurn !== null) return { kind: 'unknown', bytesRead: bytes };
+          // Codex can stop inside a turn without writing its end (usage limit,
+          // killed and resumed). The next start proves the open turn is over.
+          if (activeTurn !== null) events.push({ kind: 'turn-aborted', turnId: activeTurn, through });
           activeTurn = turnId;
         } else {
-          if (activeTurn !== turnId) return { kind: 'unknown', bytesRead: bytes };
+          if (beganInsideTurn()) continue;
+          if (activeTurn !== turnId) return stop('a turn completed that was not open', bytes);
           activeTurn = null;
         }
         events.push({ kind: payload.type === 'task_started' ? 'task-started' : 'task-complete', turnId, through });
-      } else if (!KNOWN_EVENT_MESSAGES.has(payload.type)) return { kind: 'unknown', bytesRead: bytes };
+      } else if (payload.type === 'turn_aborted') {
+        // An interrupted turn has no task_complete. Codex may also write the
+        // abort after the turn already ended; that one changes nothing.
+        if (activeTurn === null) continue;
+        if (payload.turn_id !== activeTurn) return stop('a turn was aborted that was not open', bytes);
+        events.push({ kind: 'turn-aborted', turnId: activeTurn, through });
+        activeTurn = null;
+      } else if (!KNOWN_EVENT_MESSAGES.has(payload.type)) steppedOver.push(`event_msg ${payload.type}`);
       continue;
     }
-    if (event.type === 'response_item') {
-      if (payload.type !== 'message') {
-        if (!KNOWN_RESPONSE_ITEMS.has(payload.type)) return { kind: 'unknown', bytesRead: bytes };
-        continue;
-      }
-      const metadataResult = responseItemTurnMetadata(payload);
-      if (!activeTurn || metadataResult.kind === 'malformed'
-        || (metadataResult.kind === 'present' && metadataResult.turnId !== activeTurn)) {
-        return { kind: 'unknown', bytesRead: bytes };
-      }
-      // Codex 0.149 stopped repeating turn_id on each response_item. The
-      // generation-bound task_started/task_complete envelope remains the
-      // authority; when legacy metadata is present it must still agree.
-      const turnId = activeTurn;
-      if (payload.role === 'user') {
-        const text = extractInputText(payload.content);
-        if (text === null) return { kind: 'unknown', bytesRead: bytes };
-        events.push({ kind: 'user-message', turnId, envelopeHmac: hmacEnvelope(text, hmacKey), through });
-      } else if (payload.role === 'assistant') events.push({ kind: 'assistant-message', turnId, through });
-      else if (payload.role !== 'developer' && payload.role !== 'system') return { kind: 'unknown', bytesRead: bytes };
+    if (payload.type !== 'message') {
+      if (!KNOWN_RESPONSE_ITEMS.has(payload.type)) steppedOver.push(`response_item ${payload.type}`);
       continue;
     }
-    if (!KNOWN_TOP_LEVEL.has(String(event.type))) return { kind: 'unknown', bytesRead: bytes };
+    // Codex writes its own setup messages between turns, for example right after
+    // an interrupted one. They are neither a delivery nor an answer.
+    if (payload.role === 'developer' || payload.role === 'system') continue;
+    if (payload.role !== 'user' && payload.role !== 'assistant') return stop('a message with an unknown role', bytes);
+    const metadataResult = responseItemTurnMetadata(payload);
+    // The record names the running turn itself; its task_complete must agree.
+    if (beganInsideTurn() && metadataResult.kind === 'present') {
+      activeTurn = metadataResult.turnId;
+      events.push({ kind: 'task-started', turnId: activeTurn, through });
+    }
+    if (!activeTurn || metadataResult.kind === 'malformed'
+      || (metadataResult.kind === 'present' && metadataResult.turnId !== activeTurn)) {
+      return stop(activeTurn ? 'a message belongs to another turn' : 'a message outside any turn', bytes);
+    }
+    // Codex 0.149 stopped repeating turn_id on each response_item. The
+    // generation-bound task_started/task_complete envelope remains the
+    // authority; when legacy metadata is present it must still agree.
+    const turnId = activeTurn;
+    if (payload.role === 'user') {
+      const text = extractInputText(payload.content);
+      if (text === null) return stop('a user message without readable text', bytes);
+      events.push({ kind: 'user-message', turnId, envelopeHmac: hmacEnvelope(text, hmacKey), through });
+    } else events.push({ kind: 'assistant-message', turnId, through });
   }
-  return { kind: 'events', events, observedThrough: work.observedOffset + lastNl + 1, bytesRead: bytes };
+  return { kind: 'events', events, steppedOver, observedThrough: work.observedOffset + lastNl + 1, bytesRead: bytes };
 }
 
 const KNOWN_EVENT_MESSAGES = new Set([
-  'agent_message', 'agent_reasoning', 'token_count', 'turn_aborted', 'stream_error',
+  'agent_message', 'agent_reasoning', 'token_count', 'stream_error',
   'context_compacted', 'mcp_startup_update', 'mcp_startup_complete',
   'thread_settings_applied', 'item_completed',
 ]);
 const KNOWN_RESPONSE_ITEMS = new Set([
   'reasoning', 'function_call', 'function_call_output', 'custom_tool_call',
   'custom_tool_call_output', 'web_search_call', 'computer_tool_call', 'computer_tool_call_output',
-  'agent_message', 'tool_search_call', 'tool_search_output',
+  'agent_message', 'tool_search_call', 'tool_search_output', 'additional_tools',
 ]);
 const KNOWN_TOP_LEVEL = new Set([
   'session_meta', 'turn_context', 'compacted', 'world_state', 'inter_agent_communication_metadata',
+  'token_usage_record',
 ]);
 
 function responseItemTurnMetadata(payload: Record<string, unknown>):

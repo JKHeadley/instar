@@ -19,3 +19,13 @@ The practical outcome is that “Codex stalled” becomes diagnosable: framework
 For each message, the server can leave a small record that tells an older version not to send it again. On a busy machine the same records were being written thousands of times even when nothing had changed. The server now checks the ones already on disk and reuses the copies it can verify. It still repairs missing records, retries failed writes, and keeps the existing protection against an unsafe rollback.
 
 During compaction recovery, the server checks the pending message for the one session it is helping. When the folder changes, the server checks the file details and rereads delivery records that may have changed. This reduces work on busy machines while keeping the checks that prevent a duplicate message.
+
+## Reading on when Codex writes something new
+
+To know whether Codex took a message, the server reads the record Codex writes about each conversation. That record holds many kinds of lines, and new Codex versions add new kinds. Until now one unknown kind stopped the reading for the rest of the conversation. In December this had happened in all 142 conversations we looked at, so the reading was switched off.
+
+Now an unknown line is stepped over, counted, and reported once. That is safe, because such a line can never prove a delivery: the proof is still the exact message inside its own turn. Three more things changed. A very long line is read to its end. A turn that somebody interrupts counts as "taken in", never as "answered". And a message that waits behind long work gets its full time again when it is typed.
+
+The reading still stops where the order of the turns, the identity of the conversation or the file itself no longer fits. It starts again with the next message, without a restart. One gap is known: a message sent just before Codex shortens its own history can still end as "unknown". This was so in 3 of the 142 conversations.
+
+Before the reading may be switched on again, it had to pass a two-hour trial with real Codex on two machines. All 67 messages arrived, once each, also during two server restarts and a move to the other machine. The trial proves the way in. It does not prove that every answer comes back.

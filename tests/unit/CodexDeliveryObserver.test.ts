@@ -58,6 +58,21 @@ function currentMessage(role: 'user' | 'assistant' | 'developer' | 'system', tex
   });
 }
 
+function sweeper(f: ReturnType<typeof fixture>, problems: unknown[] = []): CodexDeliveryObserver {
+  return new CodexDeliveryObserver({
+    store: f.store, hmacKey: KEY, resolveRolloutPath: () => f.rollout, resolveRolloutId: () => 'thread-1',
+    capturePane: () => null, now: () => 1_000, onRolloutProblem: (problem) => problems.push(problem),
+  });
+}
+
+function sendNext(f: ReturnType<typeof fixture>, envelope: string): void {
+  f.store.prepare({ conversationId: '59199', deliveryId: 'd2', incarnation: 'tmux-1', framework: 'codex-cli', envelope, hmacKey: KEY });
+  expect(f.store.bindRolloutBaseline('59199', 'd2', f.rollout, 'thread-1', fs.statSync(f.rollout).size)).toBe(true);
+  f.store.transition('59199', 'd2', 'prepared', 'dispatch-armed');
+  f.store.transition('59199', 'd2', 'dispatch-armed', 'dispatch-started');
+  f.store.transition('59199', 'd2', 'dispatch-started', 'dispatched');
+}
+
 describe('CodexDeliveryObserver', () => {
   it('requires the exact post-baseline envelope and same task turn, then records responded', async () => {
     const f = fixture();
@@ -345,13 +360,136 @@ describe('CodexDeliveryObserver', () => {
     expect(afterFirst).toBeGreaterThan(baseline);
   });
 
-  it('terminalizes all actionable rows on unsupported rollout schema drift', async () => {
+  // Turned round on 2026-12-25: an unknown kind used to end every open row.
+  it('steps over a record of an unknown kind, counts it, reports it once and still confirms the message', async () => {
     const f = fixture();
+    const problems: unknown[] = [];
+    const observer = sweeper(f, problems);
     fs.appendFileSync(f.rollout, event('event_msg', { type: 'unrecognized_future_shape' }));
-    await new CodexDeliveryObserver({
-      store: f.store, hmacKey: KEY, resolveRolloutPath: () => f.rollout,
-      resolveRolloutId: () => 'thread-1', capturePane: () => null,
-    }).sweep();
+    await observer.sweep();
+    expect(f.store.get('59199', 'd1')).toMatchObject({ transcriptState: 'unseen', eligibilityState: 'open' });
+    fs.appendFileSync(f.rollout,
+      event('event_msg', { type: 'unrecognized_future_shape' })
+      + event('future_top_level', { any: 'thing' })
+      + event('event_msg', { type: 'task_started', turn_id: 'n1' })
+      + event('response_item', { type: 'future_item' })
+      + user('n1', f.envelope) + assistant('n1') + complete('n1'));
+    await observer.sweep();
+    expect(f.store.get('59199', 'd1')).toMatchObject({ transportState: 'consumed', transcriptState: 'responded' });
+    expect(observer.status().steppedOver).toEqual({
+      'event_msg unrecognized_future_shape': 2, future_top_level: 1, 'response_item future_item': 1,
+    });
+    expect(problems).toEqual([
+      { kind: 'stepped-over', rolloutId: 'thread-1', reason: 'event_msg unrecognized_future_shape' },
+      { kind: 'stepped-over', rolloutId: 'thread-1', reason: 'future_top_level' },
+      { kind: 'stepped-over', rolloutId: 'thread-1', reason: 'response_item future_item' },
+    ]);
+  });
+
+  it('never confirms a message from an unknown record that carries its text', async () => {
+    const f = fixture();
+    fs.appendFileSync(f.rollout,
+      event('event_msg', { type: 'task_started', turn_id: 'n2' })
+      + event('response_item', { type: 'future_message', role: 'user', content: [{ type: 'input_text', text: f.envelope }] })
+      + assistant('n2') + complete('n2'));
+    await sweeper(f).sweep();
+    expect(f.store.get('59199', 'd1')).toMatchObject({ transportState: 'dispatched', transcriptState: 'unseen' });
+  });
+
+  it('reads a December 2026 turn without a report', async () => {
+    const f = fixture();
+    const problems: unknown[] = [];
+    fs.appendFileSync(f.rollout,
+      event('event_msg', { type: 'task_started', turn_id: 'dec' })
+      + event('response_item', { type: 'additional_tools', id: 'at_1', role: 'developer', tools: [] })
+      + currentMessage('developer', 'instructions') + currentMessage('user', f.envelope) + currentMessage('assistant', 'ok')
+      + event('token_usage_record', { turn_id: 'dec', usage: { input_tokens: 100 } }) + complete('dec'));
+    await sweeper(f, problems).sweep();
+    expect(f.store.get('59199', 'd1')).toMatchObject({ transportState: 'consumed', transcriptState: 'responded' });
+    expect(problems).toEqual([]);
+  });
+
+  it('still ends the row on a broken line, and reports the stall once', async () => {
+    const f = fixture();
+    const problems: unknown[] = [];
+    const observer = sweeper(f, problems);
+    fs.appendFileSync(f.rollout, '{"type":"event_msg",\n');
+    await observer.sweep();
+    expect(f.store.get('59199', 'd1')).toMatchObject({ transportState: 'effect-unknown', transcriptState: 'unknown' });
+    expect(observer.status()).toMatchObject({ stalledRollouts: 1, lastStallReason: 'a line is not valid JSON' });
+    expect(problems).toEqual([{ kind: 'stalled', rolloutId: 'thread-1', reason: 'a line is not valid JSON' }]);
+  });
+
+  it.each([
+    ['an interrupted turn', event('event_msg', { type: 'turn_aborted', turn_id: 'i1', reason: 'interrupted' })
+      + event('response_item', {
+        type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'setup' }],
+        internal_chat_message_metadata_passthrough: { content_item_kinds: [] },
+      })],
+    ['a turn that stopped without an end record', ''],
+  ])('%s closes its message as consumed, not responded, and frees the next one', async (_name, end) => {
+    const f = fixture();
+    const observer = sweeper(f);
+    fs.appendFileSync(f.rollout, event('event_msg', { type: 'task_started', turn_id: 'i1' })
+      + user('i1', f.envelope) + assistant('i1') + end);
+    if (!end) fs.appendFileSync(f.rollout, event('event_msg', { type: 'task_started', turn_id: 'i1b' }) + complete('i1b'));
+    await observer.sweep();
+    expect(f.store.get('59199', 'd1')).toMatchObject({ transportState: 'consumed', transcriptState: 'consumed', respondedAt: null });
+    expect(f.store.hasOtherActiveDispatch('59199', 'd2')).toBe(false);
+    expect(f.store.rolloutWork()).toHaveLength(0);
+    expect(f.store.observableDeliveries()).toHaveLength(0);
+    sendNext(f, 'the next one');
+    fs.appendFileSync(f.rollout, event('event_msg', { type: 'task_started', turn_id: 'i2' })
+      + user('i2', 'the next one') + assistant('i2') + complete('i2'));
+    await observer.sweep();
+    expect(f.store.get('59199', 'd2')).toMatchObject({ transportState: 'consumed', transcriptState: 'responded', turnId: 'i2' });
+    expect(f.store.get('59199', 'd1')?.transcriptState).toBe('consumed');
+  });
+
+  it('reads a record that is larger than the read budget to its end', async () => {
+    const f = fixture();
+    fs.appendFileSync(f.rollout,
+      event('compacted', { message: 'x'.repeat(700 * 1024) })
+      + event('event_msg', { type: 'task_started', turn_id: 'b1' }) + user('b1', f.envelope) + assistant('b1') + complete('b1'));
+    const observer = sweeper(f);
+    await observer.sweep();
+    await observer.sweep();
+    expect(f.store.get('59199', 'd1')?.transcriptState).toBe('responded');
+  });
+
+  it('confirms a first tracked message that arrives inside a running turn', async () => {
+    const f = fixture();
+    fs.appendFileSync(f.rollout, assistant('running') + user('running', f.envelope) + assistant('running') + complete('running'));
+    await sweeper(f).sweep();
+    expect(f.store.get('59199', 'd1')).toMatchObject({ transcriptState: 'responded', turnId: 'running' });
+  });
+
+  it('is not stopped by the end of a turn that began before reading did', async () => {
+    const f = fixture();
+    fs.appendFileSync(f.rollout, event('event_msg', { type: 'token_count' }) + complete('earlier')
+      + event('event_msg', { type: 'task_started', turn_id: 'own' }) + user('own', f.envelope) + assistant('own') + complete('own'));
+    await sweeper(f).sweep();
+    expect(f.store.get('59199', 'd1')).toMatchObject({ transcriptState: 'responded', turnId: 'own' });
+  });
+
+  it('reads on from the next message after a stall', async () => {
+    const f = fixture();
+    const observer = sweeper(f);
+    fs.appendFileSync(f.rollout, 'broken line\n');
+    await observer.sweep();
+    expect(f.store.get('59199', 'd1')?.transcriptState).toBe('unknown');
+    sendNext(f, 'after the stall');
+    fs.appendFileSync(f.rollout, event('event_msg', { type: 'task_started', turn_id: 's2' })
+      + user('s2', 'after the stall') + assistant('s2') + complete('s2'));
+    await observer.sweep();
+    expect(f.store.get('59199', 'd2')).toMatchObject({ transportState: 'consumed', transcriptState: 'responded' });
+    expect(f.store.get('59199', 'd1')?.transcriptState).toBe('unknown');
+  });
+
+  it('does not accept a message outside any turn that names no turn', async () => {
+    const f = fixture();
+    fs.appendFileSync(f.rollout, currentMessage('user', f.envelope));
+    await sweeper(f).sweep();
     expect(f.store.get('59199', 'd1')).toMatchObject({ transcriptState: 'unknown', eligibilityState: 'unknown' });
   });
 
@@ -426,12 +564,15 @@ describe('CodexDeliveryObserver', () => {
     expect(f.store.get('59199', 'd1')?.transcriptState).toBe('responded');
   });
 
-  it('fails closed at exact cap equality only when there is no complete boundary', () => {
+  // Turned round on 2026-12-25: a full budget without a newline used to end the row.
+  it('waits for a record that is still being written, also at exact cap equality', () => {
     const cap = 4_096;
     const noNewline = fixture();
     fs.appendFileSync(noNewline.rollout, 'x'.repeat(cap));
     expect(scanSharedRollout(noNewline.store.rolloutWork()[0], KEY, cap))
-      .toMatchObject({ kind: 'unknown', bytesRead: cap });
+      .toMatchObject({ kind: 'events', events: [], observedThrough: noNewline.row.baselineOffset, bytesRead: cap });
+    fs.appendFileSync(noNewline.rollout, '\n');
+    expect(scanSharedRollout(noNewline.store.rolloutWork()[0], KEY, cap)).toMatchObject({ kind: 'unknown' });
 
     const partialTail = fixture();
     const prefix = event('turn_context', { type: 'turn_context' });
@@ -524,11 +665,53 @@ describe('CodexDeliveryObserver', () => {
       scanRolloutWorkForTesting: (work) => {
         scans += 1;
         clock += 30;
-        return { kind: 'events', events: [], observedThrough: work.observedOffset, bytesRead: 1 };
+        return { kind: 'events', events: [], steppedOver: [], observedThrough: work.observedOffset, bytesRead: 1 };
       },
     });
     await observer.sweep();
     expect(scans).toBe(1);
     expect(observer.status().budgetExhaustionCount).toBe(1);
+  });
+});
+
+describe('the time to see a message runs from its typing', () => {
+  // Seen on 25 Dec 2026: a message waited over 15 minutes, was then typed, and stood as "unknown" within seconds.
+  function typedAfterWaiting(waitMs: number) {
+    const clock = { now: 1_000 };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-observer-'));
+    dirs.push(dir);
+    const rollout = path.join(dir, 'rollout.jsonl');
+    fs.writeFileSync(rollout, event('session_meta', { id: 'thread-1' }));
+    const store = InboundDeliveryStore.openMemory({ now: () => clock.now });
+    store.prepare({ conversationId: 'c', deliveryId: 'late', incarnation: 'tmux-1', framework: 'codex-cli', envelope: 'waited long', hmacKey: KEY });
+    clock.now += waitMs;
+    expect(store.bindRolloutBaseline('c', 'late', rollout, 'thread-1', fs.statSync(rollout).size)).toBe(true);
+    for (const [from, to] of [['prepared', 'dispatch-armed'], ['dispatch-armed', 'dispatch-started'], ['dispatch-started', 'dispatched']] as const) {
+      expect(store.transition('c', 'late', from, to)).toBe(true);
+    }
+    const observer = new CodexDeliveryObserver({
+      store, hmacKey: KEY, resolveRolloutPath: () => rollout, resolveRolloutId: () => 'thread-1', capturePane: () => null, now: () => clock.now,
+    });
+    return { clock, rollout, store, observer, row: () => store.get('c', 'late')! };
+  }
+
+  it('a message that waited over 15 minutes is written as delivered once Codex takes it', async () => {
+    const f = typedAfterWaiting(20 * 60_000);
+    await f.observer.sweep();
+    expect(f.row()).toMatchObject({ transportState: 'dispatched', transcriptState: 'unseen' });
+    f.clock.now += 14 * 60_000;
+    fs.appendFileSync(f.rollout, user('t1', 'waited long') + assistant('t1') + complete('t1'));
+    await f.observer.sweep();
+    expect(f.row()).toMatchObject({ transportState: 'consumed', transcriptState: 'responded' });
+  });
+
+  it('one that Codex never took still becomes unknown, 15 minutes after its typing', async () => {
+    const f = typedAfterWaiting(20 * 60_000);
+    f.clock.now += 15 * 60_000 - 1;
+    await f.observer.sweep();
+    expect(f.row().transportState).toBe('dispatched');
+    f.clock.now += 1;
+    await f.observer.sweep();
+    expect(f.row()).toMatchObject({ transportState: 'effect-unknown', transcriptState: 'unknown' });
   });
 });

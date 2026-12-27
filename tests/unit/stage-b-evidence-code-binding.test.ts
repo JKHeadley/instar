@@ -103,10 +103,9 @@ describe('resolveStageBProductionActivation — fleet path is version-independen
     ...over,
   });
 
-  it('no longer switches the reader on from the September 2026 evidence, which is withdrawn', () => {
-    // That trial never saw the record kinds Codex writes today: the reader gave up on nearly every
-    // message (Studio: 16,584 of 16,667 rows, 21 Nov to 5 Dec 2026) while the sender was told it arrived.
-    expect(resolveStageBProductionActivation(input() as never)).toMatchObject({ active: false, reason: 'evidence-withdrawn' });
+  it('switches the reader on from the December 2026 evidence, on a LATER release', () => {
+    // The evidence of September 2026 is withdrawn: that trial never saw the record kinds Codex writes today.
+    expect(resolveStageBProductionActivation(input() as never)).toMatchObject({ active: true, reason: 'active' });
   });
   it('still switches it on from evidence that is not withdrawn, on a LATER release (the frozen-dark bug)', () => {
     // The override seam carries the same signed artifact past the bundled-only checks.

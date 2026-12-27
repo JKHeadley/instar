@@ -83,6 +83,8 @@ export class InboundDeliveryBackpressureError extends Error {
   }
 }
 
+const OBSERVATION_WINDOW_MS = 15 * 60_000;
+
 export class InboundDeliveryStoreUnavailableError extends Error {
   readonly code = 'INBOUND_DELIVERY_STORE_UNAVAILABLE';
   constructor(readonly reason: 'startup-schema-failed' | 'startup-full-failed', detail: string) {
@@ -120,7 +122,8 @@ export type RolloutEvent =
   | { kind: 'task-started'; turnId: string; through: number }
   | { kind: 'user-message'; turnId: string; envelopeHmac: string; through: number }
   | { kind: 'assistant-message'; turnId: string; through: number }
-  | { kind: 'task-complete'; turnId: string; through: number };
+  | { kind: 'task-complete'; turnId: string; through: number }
+  | { kind: 'turn-aborted'; turnId: string; through: number };
 
 export interface InboundDeliveryNotice {
   conversationId: string;
@@ -388,7 +391,7 @@ export class InboundDeliveryStore {
         VALUES (2, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local', 'prepared', 'unobserved', 'unseen', 'open', ?, ?, ?)`)
         .run(input.conversationId, deliveryId, next.ordinal, input.incarnation,
           input.framework, hmac, incomingBytes, sealEnvelope(normalized, input.hmacKey),
-          input.ownerMachineId ?? 'local', normalizeOwnerEpoch(input.ownerEpoch), now + 15 * 60_000, now, now);
+          input.ownerMachineId ?? 'local', normalizeOwnerEpoch(input.ownerEpoch), now + OBSERVATION_WINDOW_MS, now, now);
     });
     tx.immediate();
     if (refusal) throw new InboundDeliveryBackpressureError(refusal);
@@ -406,9 +409,11 @@ export class InboundDeliveryStore {
     if (!allowed[from].includes(to)) return false;
     const now = this.options.now();
     const tx = this.db.transaction(() => {
-      const changed = this.db.prepare(`UPDATE inbound_delivery SET transport_state = ?, updated_at = ?
+      // The time to see a message in Codex runs from its typing: one that waited behind long work must not be overdue already.
+      const changed = this.db.prepare(`UPDATE inbound_delivery SET transport_state = ?, updated_at = ?,
+        observation_deadline = CASE WHEN ? = 'dispatched' THEN ? ELSE observation_deadline END
         WHERE conversation_id = ? AND delivery_id = ? AND transport_state = ?`)
-        .run(to, now, conversationId, deliveryId, from).changes === 1;
+        .run(to, now, to, now + OBSERVATION_WINDOW_MS, conversationId, deliveryId, from).changes === 1;
       if (!changed || to !== 'dispatched') return changed;
       const current = this.db.prepare(`SELECT ordinal FROM inbound_delivery
         WHERE conversation_id = ? AND delivery_id = ?`).get(conversationId, deliveryId) as { ordinal: number } | undefined;
@@ -636,6 +641,7 @@ export class InboundDeliveryStore {
     const rows = this.db.prepare(`SELECT conversation_id, delivery_id FROM inbound_delivery
       WHERE transport_state IN ('dispatched','consumed') AND eligibility_state = 'open'
         AND transcript_state NOT IN ('responded','unknown')
+        AND NOT (transport_state = 'consumed' AND transcript_state = 'consumed')
       ORDER BY observation_deadline ASC, ordinal ASC LIMIT ?`).all(safeLimit) as Array<{ conversation_id: string; delivery_id: string }>;
     return rows.map((row) => this.get(row.conversation_id, row.delivery_id)).filter((row): row is DeliveryEvidence => row !== null);
   }
@@ -648,6 +654,7 @@ export class InboundDeliveryStore {
         ON d.rollout_id = c.rollout_id AND d.rollout_path = c.rollout_path
       WHERE d.transport_state IN ('dispatched','consumed') AND d.eligibility_state = 'open'
         AND d.transcript_state NOT IN ('responded','unknown')
+        AND NOT (d.transport_state = 'consumed' AND d.transcript_state = 'consumed')
       GROUP BY c.rollout_id, c.rollout_path
       ORDER BY oldest_deadline ASC, c.rollout_id ASC LIMIT ?`).all(safeLimit) as Array<Record<string, unknown>>)
       .map((row) => ({
@@ -688,6 +695,16 @@ export class InboundDeliveryStore {
           this.db.prepare(`UPDATE inbound_delivery SET assistant_seen = 1, updated_at = ?
             WHERE rollout_id = ? AND rollout_path = ? AND transcript_state = 'consumed' AND turn_id = ?`)
             .run(now, work.rolloutId, work.rolloutPath, event.turnId);
+        } else if (event.kind === 'turn-aborted') {
+          if (activeTurn !== event.turnId) return false;
+          // The message was taken in, but its turn was interrupted: no answer
+          // will follow. Close the row as consumed, never as responded, so the
+          // next message of the conversation is not held behind it.
+          this.db.prepare(`UPDATE inbound_delivery SET transport_state = 'consumed', observed_offset = ?, updated_at = ?
+            WHERE rollout_id = ? AND rollout_path = ? AND transport_state = 'dispatched'
+              AND transcript_state = 'consumed' AND turn_id = ?`)
+            .run(event.through, now, work.rolloutId, work.rolloutPath, event.turnId);
+          activeTurn = null;
         } else {
           if (activeTurn !== event.turnId) return false;
           this.db.prepare(`UPDATE inbound_delivery SET transcript_state = 'responded', transport_state = 'consumed',
@@ -708,12 +725,20 @@ export class InboundDeliveryStore {
   }
 
   markRolloutUnknown(rolloutId: string, rolloutPath: string): number {
-    return this.db.prepare(`UPDATE inbound_delivery SET transport_state = 'effect-unknown',
+    const ended = this.db.prepare(`UPDATE inbound_delivery SET transport_state = 'effect-unknown',
         transcript_state = 'unknown', eligibility_state = 'unknown',
         composer_state = CASE WHEN composer_state = 'cleared' THEN composer_state ELSE 'unknown' END, updated_at = ?
       WHERE rollout_id = ? AND rollout_path = ? AND transport_state = 'dispatched'
         AND transcript_state IN ('unseen','consumed') AND eligibility_state = 'open'`)
       .run(this.options.now(), rolloutId, rolloutPath).changes;
+    // Forget the position that could not be passed, so the next message of this
+    // conversation starts reading at its own baseline. Kept, it would end every
+    // later message too, also after a restart. A row on its way still needs it.
+    this.db.prepare(`DELETE FROM inbound_rollout_cursor WHERE rollout_id = ? AND rollout_path = ?
+      AND NOT EXISTS (SELECT 1 FROM inbound_delivery d WHERE d.rollout_id = inbound_rollout_cursor.rollout_id
+        AND d.rollout_path = inbound_rollout_cursor.rollout_path
+        AND d.transport_state IN ('prepared','dispatch-armed','dispatch-started'))`).run(rolloutId, rolloutPath);
+    return ended;
   }
 
   observerSweepAllowed(now = this.options.now()): boolean {
@@ -921,6 +946,7 @@ export class InboundDeliveryStore {
       // started but not durably completed remains source-side uncertainty and
       // is never made replayable on the target.
       const now = this.options.now();
+      this.adoptEarlyRows(input.conversationId, input.sourceMachineId, input.sourceEpoch);
       this.db.prepare(`UPDATE inbound_attempt SET state = 'effect-unknown', updated_at = ?
         WHERE conversation_id = ? AND state = 'attempt-started'
           AND delivery_id IN (SELECT delivery_id FROM inbound_delivery
@@ -1022,16 +1048,24 @@ export class InboundDeliveryStore {
       );
       for (const row of snapshot.rows) {
         const existing = this.get(snapshot.conversationId, row.deliveryId);
+        const localHmac = crypto.createHmac('sha256', input.localHmacKey).update(row.envelope).digest('hex');
         if (existing) {
           if (existing.ownerMachineId === snapshot.targetMachineId
-            && existing.ownerEpoch === snapshot.activeEpoch
-            && existing.envelopeHmac === crypto.createHmac('sha256', input.localHmacKey).update(row.envelope).digest('hex')) {
+            && existing.ownerEpoch === snapshot.activeEpoch && existing.envelopeHmac === localHmac) {
             duplicate += 1;
             continue;
           }
-          throw new Error(`conflicting imported delivery ${row.deliveryId}`);
+          // The same message left here by an earlier move (one that was called off, or one away from this
+          // machine): the sender has owned it since, so its present state replaces the old copy.
+          if (existing.transferState === 'local' || existing.ownerEpoch >= snapshot.activeEpoch
+            || existing.envelopeHmac !== localHmac) {
+            throw new Error(`conflicting imported delivery ${row.deliveryId}`);
+          }
+          for (const table of ['inbound_attempt', 'inbound_rollout_successor_authority', 'inbound_delivery']) {
+            this.db.prepare(`DELETE FROM ${table} WHERE conversation_id = ? AND delivery_id = ?`)
+              .run(snapshot.conversationId, row.deliveryId);
+          }
         }
-        const localHmac = crypto.createHmac('sha256', input.localHmacKey).update(row.envelope).digest('hex');
         const ordinal = ordinalTaken.get(snapshot.conversationId, row.ordinal) ? nextOrdinal++ : row.ordinal;
         if (ordinal >= nextOrdinal) nextOrdinal = ordinal + 1;
         this.db.prepare(`INSERT INTO inbound_delivery
@@ -1082,6 +1116,14 @@ export class InboundDeliveryStore {
         AND transfer_state = 'exported'
         AND transport_state NOT IN ('consumed','dispatch-failed','effect-unknown')`)
       .run(activeEpoch, this.options.now(), conversationId, machineId, transferEpoch).changes;
+  }
+
+  /** Messages filed before this machine's record named it as owner carry number 0. They get its number, so they are typed. */
+  adoptEarlyRows(conversationId: string, machineId: string, ownerEpoch: number): number {
+    return this.db.prepare(`UPDATE inbound_delivery SET owner_epoch = ?, updated_at = ?
+      WHERE conversation_id = ? AND owner_machine_id = ? AND owner_epoch = 0
+        AND transfer_state = 'local' AND transport_state = 'prepared'`)
+      .run(ownerEpoch, this.options.now(), conversationId, machineId).changes;
   }
 
   /** Action-time owner fence. Every physical effect must pass this immediately before arming. */

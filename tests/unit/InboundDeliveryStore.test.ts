@@ -162,6 +162,60 @@ describe('InboundDeliveryStore', () => {
     })).toEqual({ imported: 0, duplicate: 1, activeEpoch: 9 });
   });
 
+  // 2026-12-25: a move was called off after the copy had been made; the next move of the same waiting message was
+  // refused because of that old copy. The same happened to a message moved away and back.
+  it('a copy left by an earlier move gives way to the owner\'s present state, there and back', () => {
+    const keys = { studio: crypto.generateKeyPairSync('x25519'), mini: crypto.generateKeyPairSync('x25519') };
+    const stores = { studio: InboundDeliveryStore.openMemory(), mini: InboundDeliveryStore.openMemory() };
+    type M = keyof typeof stores;
+    const exportFrom = (from: M, to: M, epoch: number) => stores[from].exportLiveRows({
+      conversationId: 'c', sourceMachineId: from, sourceEpoch: epoch, targetMachineId: to, transferEpoch: epoch + 1, activeEpoch: epoch + 2,
+      localHmacKey: from, targetEncryptionPublicKey: (keys[to].publicKey.export({ type: 'spki', format: 'der' }) as Buffer).toString('base64'),
+    });
+    const importAt = (from: M, to: M, epoch: number, transfer: ReturnType<typeof exportFrom>) => stores[to].importLiveRows({
+      transfer, ownEncryptionPrivateKey: keys[to].privateKey, localHmacKey: to, authenticatedSourceMachineId: from,
+      expectedTargetMachineId: to, expectedConversationId: 'c', expectedTransferEpoch: epoch + 1,
+    });
+    const prepare = (store: InboundDeliveryStore, deliveryId: string, envelope: string, owner: M, ownerEpoch: number) => store.prepare({
+      conversationId: 'c', deliveryId, incarnation: 'inc', framework: 'codex-cli', envelope, hmacKey: owner, ownerMachineId: owner, ownerEpoch,
+    });
+    prepare(stores.studio, 'd', 'waiting text', 'studio', 1);
+    const calledOff = exportFrom('studio', 'mini', 1);
+    expect(importAt('studio', 'mini', 1, calledOff)).toMatchObject({ imported: 1 });
+    expect(stores.studio.restoreAbortedTransfer('c', 'studio', 2, 3)).toBe(1);
+    for (const [from, to] of [['prepared', 'dispatch-armed'], ['dispatch-armed', 'dispatch-started'], ['dispatch-started', 'dispatched']] as const) {
+      expect(stores.studio.transition('c', 'd', from, to)).toBe(true);
+    }
+    // the next try succeeds and brings what happened meanwhile; the late copy of the first try changes nothing
+    expect(importAt('studio', 'mini', 3, exportFrom('studio', 'mini', 3))).toEqual({ imported: 1, duplicate: 0, activeEpoch: 5 });
+    expect(stores.mini.get('c', 'd')).toMatchObject({ transportState: 'dispatched', ownerMachineId: 'mini', ownerEpoch: 5, ordinal: 1 });
+    expect(() => importAt('studio', 'mini', 1, calledOff)).toThrow('conflicting imported delivery d');
+    // and back to the machine it came from
+    expect(importAt('mini', 'studio', 5, exportFrom('mini', 'studio', 5))).toMatchObject({ imported: 1 });
+    expect(stores.studio.ownsLiveDelivery('c', 'd', 'studio', 7)).toBe(true);
+    expect(stores.mini.ownsLiveDelivery('c', 'd', 'mini', 5)).toBe(false);
+  });
+
+  it('a message of this machine, or another text under the same name, is never replaced by a move', () => {
+    const targetKeys = crypto.generateKeyPairSync('x25519');
+    const send = (envelope: string, epoch: number) => {
+      const source = InboundDeliveryStore.openMemory();
+      source.prepare({ conversationId: 'c', deliveryId: 'd', incarnation: 'inc', framework: 'codex-cli', envelope, hmacKey: 's', ownerMachineId: 'studio', ownerEpoch: epoch });
+      return { transfer: source.exportLiveRows({
+        conversationId: 'c', sourceMachineId: 'studio', sourceEpoch: epoch, targetMachineId: 'mini', transferEpoch: epoch + 1, activeEpoch: epoch + 2,
+        localHmacKey: 's', targetEncryptionPublicKey: (targetKeys.publicKey.export({ type: 'spki', format: 'der' }) as Buffer).toString('base64'),
+      }), ownEncryptionPrivateKey: targetKeys.privateKey, localHmacKey: 't', authenticatedSourceMachineId: 'studio',
+      expectedTargetMachineId: 'mini', expectedConversationId: 'c', expectedTransferEpoch: epoch + 1 };
+    };
+    const own = InboundDeliveryStore.openMemory();
+    own.prepare({ conversationId: 'c', deliveryId: 'd', incarnation: 'inc', framework: 'codex-cli', envelope: 'text', hmacKey: 't', ownerMachineId: 'mini', ownerEpoch: 1 });
+    expect(() => own.importLiveRows(send('text', 3))).toThrow('conflicting imported delivery d');
+    const copy = InboundDeliveryStore.openMemory();
+    expect(copy.importLiveRows(send('text', 1))).toMatchObject({ imported: 1 });
+    expect(() => copy.importLiveRows(send('other text', 3))).toThrow('conflicting imported delivery d');
+    expect(copy.get('c', 'd')).toMatchObject({ ownerEpoch: 3 });
+  });
+
   it('keeps a consumed-but-unanswered delivery live and transferable until response evidence arrives', () => {
     const source = InboundDeliveryStore.openMemory({ now: () => 2_000 });
     const target = InboundDeliveryStore.openMemory({ now: () => 2_000 });

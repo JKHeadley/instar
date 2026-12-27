@@ -13,8 +13,9 @@ review-completed-at: "2026-12-04T16:15:10.802Z"
 approved: true
 approved-by: "Echo (Scaling the Test Line), after reviewing the December 4 amendment report and the exact R5 source concurrence."
 approved-date: "2026-12-04"
+amendment-scope: "December 26: the transcript reader steps over unknown record kinds, reads long records to their end, closes interrupted turns and renews the deadline at typing. Allowed by the Chief of Staff, read by one non-author reviewer. The earlier review rounds cover the design before it."
 review-report: "docs/specs/reports/codex-session-lifecycle-reliability-convergence.md"
-related-work-review-sha256: 9467e9466fa623fced4bae24c1b6c1c6892e968f50703fd945a173fec58992e7
+related-work-review-sha256: 87d69e0214d4f62522440c91ba752ea9ed6a6051adbb833346f8adb73c19c668
 cross-model-review: "codex-cli:gpt-6.2-astra"
 single-run-completable: true
 frontloaded-decisions: 14
@@ -90,7 +91,7 @@ Process discovery walks the descendant tree once from the framework PID, retaini
 
 Add a bounded `InboundDeliveryStore`, keyed by `(conversationId, deliveryId)`, with a bounded ordered set of live records plus the newest 20 terminal records per conversation and a 24-hour terminal TTL. Live rows are never evicted: their count and encrypted-byte ceiling equal the configured inbound queue maximum; preparation refuses with typed backpressure when either bound is reached. The 20-row/24-hour policy applies only after terminalization. It uses SQLite transactions/CAS (the project already depends on SQLite) and is the sole actuation-state store; JSONL remains audit-only and rotated. The record includes schema version, random delivery ID, session incarnation, framework, owner machine/epoch, transcript byte offset/event sequence baseline, deadlines, attempts, and state. It stores no message prefix: durable transcript correlation uses an agent-secret keyed HMAC of the normalized full envelope plus length/version; files retain mode `0600`.
 
-Normally, backpressure never injects into an epistemically unknown composer. Every live row has a persisted observation deadline; expiry terminalizes its ledger state `unknown` but does not assert the physical composer is empty. At most one tracked delivery may be in `dispatched` or `composer-cleared` without transcript consumption per conversation/session; later prepared ordinals remain in the existing durable inbound queue behind it. Identical tracked messages therefore cannot overlap at the rollout boundary.
+Normally, backpressure never injects into an epistemically unknown composer. Every live row has a persisted observation deadline, set on arrival and set once more when the message is typed (a message may wait longer than that behind long work); expiry terminalizes its ledger state `unknown` but does not assert the physical composer is empty. At most one tracked delivery may be in `dispatched` or `composer-cleared` without transcript consumption per conversation/session; later prepared ordinals remain in the existing durable inbound queue behind it. Identical tracked messages therefore cannot overlap at the rollout boundary.
 
 The operator channel nevertheless fails toward delivery without concatenating unknown drafts. If the lifecycle store is unavailable or saturated, `PendingInjectStore` retains each stable upstream message ID. Fallback uses a monotonic effect record, never a pre-send “delivered” tombstone: `queued -> armed -> effect-started -> sent-unverified | send-failed | effect-unknown -> reconciled-consumed | continuity-lost`. `armed` durably commits the safety fence and preserves body/ID; synchronous failure returns `send-failed` to queued. Immediately before tmux mutation, `effect-started` is fsynced. Successful return records `sent-unverified`, not delivered. Crash while `effect-started` becomes `effect-unknown`; it never dedups away the pending body or claims delivery. Only authenticated transcript/new-incarnation ordered-boundary evidence resolves consumed; otherwise the bounded operator-visible continuity-loss policy applies.
 
@@ -306,7 +307,7 @@ Metrics expose deliveries by terminal state/framework; dispatch-to-clear, dispat
 
 Each attempted/denied CAS, ownership-unknown observation, supervisor input/verdict, and terminalization must commit a durable transition/audit row in the same transaction; actuation refuses if required audit cannot commit. Best-effort JSONL is projection only. Conversation-owned exhaustion notices stay in that conversation; ownerless/corrupt/global failures aggregate into the single alerts topic. Durable dedupe suppresses after recovery, stop, or transfer, and burst tests prove N failures create bounded notices and no topics.
 
-Bounds are workload-derived from `multiMachine.sessionPool.inboundQueue` (`InboundQueueConfig`). Per-conversation live count is `maxPerSession`; global live count is `min(maxTotal, hardMaxTotal)`; total encrypted bytes are `globalCount × (maxPayloadBytes + 512-byte AEAD/schema overhead)`. If queue settings are absent/dark, conservative defaults are 10 per conversation, 100 global, and 256 KiB payload. Only one row per conversation may be unconsumed/dispatched; others are durable prepared queue rows. Twenty terminal rows retain 2× ordinary diagnostic history; 24 hours exceeds the longest 12-hour autonomous window plus delayed response/rollback observation. Each rollout has one persisted monotonic `observedThroughOffset`/complete-event sequence. A shared scanner parses each complete byte once, CAS-advances past unmatched complete events, and fans events out to all live deliveries on that rollout. Each sweep has defaults of 1 MiB/50 ms aggregate, prioritizes nearest observation deadline then round-robins ties, and resumes fairly; status reports backlog bytes, oldest lag, and budget exhaustion count. Max expected observation lag is two sweep intervals below capacity; exceeding it is a typed degradation. Per-rollout chunks remain capped at 256 KiB; reaching the cap mid-event yields explicit `unknown`, never a truncated judgment.
+Bounds are workload-derived from `multiMachine.sessionPool.inboundQueue` (`InboundQueueConfig`). Per-conversation live count is `maxPerSession`; global live count is `min(maxTotal, hardMaxTotal)`; total encrypted bytes are `globalCount × (maxPayloadBytes + 512-byte AEAD/schema overhead)`. If queue settings are absent/dark, conservative defaults are 10 per conversation, 100 global, and 256 KiB payload. Only one row per conversation may be unconsumed/dispatched; others are durable prepared queue rows. Twenty terminal rows retain 2× ordinary diagnostic history; 24 hours exceeds the longest 12-hour autonomous window plus delayed response/rollback observation. Each rollout has one persisted monotonic `observedThroughOffset`/complete-event sequence. A shared scanner parses each complete byte once, CAS-advances past unmatched complete events, and fans events out to all live deliveries on that rollout. Each sweep has defaults of 1 MiB/50 ms aggregate, prioritizes nearest observation deadline then round-robins ties, and resumes fairly; status reports backlog bytes, oldest lag, and budget exhaustion count. Max expected observation lag is two sweep intervals below capacity; exceeding it is a typed degradation. Per-rollout chunks remain capped at 256 KiB, except that a record which has begun is read to its end, up to 32 MiB; beyond that it yields explicit `unknown`, never a truncated judgment. (Changed 2026-12-25: records up to 5.8 MB are ordinary, and one above 256 KiB stopped the reader for the rest of the conversation.) When reading begins inside a running turn, the first message names its turn through its own metadata.
 
 Auxiliary persistence is independently bounded. Active leases/capabilities and unreconciled safety records are never evicted. Dedup records retain at least seven days; transfer watermarks retain through validity+seven days. Terminal episodes/capabilities/notices/audits retain 24h then compact to 30-day counters. The first reached of 100,000 logical rows or 256 MiB SQLite main+WAL bytes opens a recovery-storage breaker. A reserved-capacity control row stores a monotonic breaker epoch; capabilities bind it and effect-time mismatch refuses. If disk-full/read-only prevents even that write, direct size/write-health observation itself fails effects closed—no additional DB write is required—and owning-platform status remains available. Background terminalization batches later. GC deletes ≤500 rows/25 ms and never live evidence.
 
@@ -314,7 +315,7 @@ An append-only/replicated log alone was rejected because actuation requires loca
 
 `CodexRolloutAdapter` owns the upstream-private transcript boundary. Official Codex CLI documentation exposes no supported delivery/turn event hook suitable for this correlation, so the adapter is the explicit compatibility seam rather than a claimed public contract. It exposes versioned internal events; no other component parses raw JSONL. Codex package upgrade is blocked from promotion until captured fixtures/live canary pass. Forced drift makes Stage B use its safety-latched fallback/status policy and keeps Stage C dark; it never blocks the owning platform indefinitely or fabricates consumption.
 
-There is no degraded mode that fabricates consumption from weaker evidence: adapter drift terminalizes affected rows `unknown`, disables automated recovery for them, and keeps later inbound in the durable queue until a safe fresh-session readiness check can drain it. Status and one bounded notice name `rollout-schema-unsupported`; updating the adapter/fixtures is owned by the Instar Codex integration and is a release gate for newly supported Codex versions.
+There is no degraded mode that fabricates consumption from weaker evidence. A record of an unknown kind is stepped over, counted by kind and reported once: it cannot confirm a delivery, because that takes the exact envelope inside its own turn. (Changed 2026-12-25: before, one unknown kind ended every open row, and each new Codex release stopped the reader in every conversation.) An interrupted turn closes its row as consumed, never as responded. Drift that breaks the turn order, the identity or the JSON still terminalizes affected rows `unknown`, disables automated recovery for them, and keeps later inbound in the durable queue until a safe fresh-session readiness check can drain it. Reading starts again at the baseline of the conversation's next message, without a restart. Known gap: a tracked message just before an automatic compaction can still end `unknown`, because Codex writes those messages under a turn of their own (3 of 142 interactive conversations, December 2026). Status and one bounded notice name `rollout-schema-unsupported`; updating the adapter/fixtures is owned by the Instar Codex integration and is a release gate for newly supported Codex versions.
 
 Adapter drift triggers bounded repair for at most 120 seconds, then delivery falls toward the safety-latched legacy path rather than holding normal inbound indefinitely; refresh/replay remains dark until adapter conformance returns. Tier-1 example: process enums say idle while a bounded pane excerpt says “uploading release artifact 72%,” so the closed-enum result `veto-active-work` prevents a capability. Empty, slow, truncated, inconsistent, or prompt-injected output yields `veto-uncertain`. No supervisor output can bypass a deterministic floor or establish transcript success; fixtures prove this under unavailable/delayed/inconsistent results.
 
@@ -490,92 +491,96 @@ replacements, and name normalization collisions.
 
 ```related-work-json
 {
-  "observedAt": "2026-12-04T15:48:23Z",
+  "observedAt": "2026-12-27T05:05:30Z",
   "paths": [
-    "src/core/PendingInjectStore.ts",
-    "src/monitoring/compactionFallbackStore.ts"
+    "src/core/CodexDeliveryObserver.ts",
+    "src/core/InboundDeliveryStore.ts",
+    "src/core/SessionManager.ts",
+    "src/data/stageBCertifiedSet.ts"
   ],
   "keywords": [
-    "pending inject",
-    "compaction fallback",
-    "tombstone",
-    "downgrade floor"
+    "CodexDeliveryObserver",
+    "InboundDeliveryStore",
+    "codex delivery",
+    "rollout transcript",
+    "stage b"
   ],
-  "semanticScope": "Avoid synchronous full-directory reads when matching an initial inject for one session or refreshing unchanged compatibility evidence.",
-  "mergedLookbackHours": 72,
+  "mergedLookbackHours": 12,
   "sources": {
     "open-projects": {
       "coverage": "partial",
-      "evidence": "Read the native projects catalog and the incident handoff. No project title matched the exact keywords.",
-      "locator": "evidence:studio-stalls/second-cause-ruling-0732",
-      "limit": "Title search across the 31 native projects. The active incident uses a handoff rather than a catalog row.",
+      "locator": "evidence:projects-20261227-0505",
+      "evidence": "Searched titles and descriptions of the project records for the delivery and the transcript of Codex sessions.",
       "matchCount": 0,
-      "matches": []
+      "matches": [],
+      "limit": "Titles and descriptions cannot show unpublished work."
     },
     "open-specs": {
-      "coverage": "partial",
-      "evidence": "Read the compaction fallback section and the signed lifecycle compatibility projector design.",
-      "locator": "repo:docs/specs/codex-session-lifecycle-reliability.md",
-      "limit": "Scanned exact code paths and related titles. This was a focused incident search.",
-      "matchCount": 2,
+      "coverage": "checked",
+      "locator": "repo:docs/specs/",
+      "evidence": "Searched docs/specs for the observer and the delivery store by name. Three designs touch their behaviour; the others only point to a pattern or a file name.",
+      "matchCount": 3,
       "matches": [
         {
-          "ref": "repo:docs/specs/context-budget-layered-summaries.md",
+          "ref": "docs/specs/stage-b-evidence-code-binding.md",
           "decision": "reuse",
-          "reason": "Retains the compaction readiness and startup recovery contract."
+          "reason": "It binds the signed trial to the certified files. This change carries a new trial and a new binding by that rule."
         },
         {
-          "ref": "repo:docs/specs/codex-session-lifecycle-reliability.md",
-          "decision": "extend",
-          "reason": "Refines file readback for existing compatibility projection while retaining its floor and eligible ledger window."
+          "ref": "docs/specs/async-injection-submit.md",
+          "decision": "set-aside",
+          "reason": "It decides how a message is typed and submitted. The reader only reads what happened afterwards."
+        },
+        {
+          "ref": "docs/specs/codex-never-started-ledger-honesty.md",
+          "decision": "set-aside",
+          "reason": "It covers sessions that never began a conversation, so there is no transcript to read."
         }
       ]
     },
     "open-prs": {
-      "coverage": "partial",
-      "evidence": "Separate repository-scoped searches for tombstone, pending inject and compaction fallback returned no open PR results.",
+      "coverage": "checked",
       "locator": "https://github.com/JKHeadley/instar/pulls",
-      "limit": "Keyword results only. Staged overlap requires a separate normal precheck.",
+      "evidence": "Read the changed files of the open pull requests; none changes the reader, the delivery store or this design.",
       "matchCount": 0,
       "matches": []
     },
     "recently-merged-prs": {
-      "coverage": "partial",
-      "evidence": "Searched recent merges by term and checked public main. Read the actual protected base and inherited capture boundaries.",
-      "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Amerged",
-      "limit": "Keyword searches and known exact incident commits, without a path scan of every merge.",
-      "matchCount": 3,
+      "coverage": "checked",
+      "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Apr+is%3Amerged",
+      "evidence": "Read the changed files of the 60 newest merged pull requests, back to 2026-12-26T16:47Z.",
+      "matchCount": 2,
       "matches": [
         {
-          "ref": "https://github.com/JKHeadley/instar/pull/4231",
-          "decision": "extend",
-          "reason": "Supplies the cached verified tombstone bytes and the existing downgrade floor."
-        },
-        {
-          "ref": "https://github.com/JKHeadley/instar/pull/4228",
-          "decision": "reuse",
-          "reason": "Supplies the signed serving trace, which is a separate tool for the remaining incident."
-        },
-        {
-          "ref": "https://github.com/JKHeadley/instar/pull/4122",
+          "ref": "#5365",
           "decision": "set-aside",
-          "reason": "Keeps existing blocking-interval instrumentation and does not change the pending-inject lookup."
+          "reason": "It starts a conversation again on another account after a usage limit. It changes other parts of the session manager; both join without a conflict."
+        },
+        {
+          "ref": "#5363",
+          "decision": "reuse",
+          "reason": "It adds one alert file to the list of files outside the certified set. That line is kept."
         }
       ]
     },
     "project-registry": {
       "coverage": "partial",
-      "evidence": "Read the current compact project map and the Chief of Staff incident assignment.",
-      "locator": "evidence:studio-stalls/second-cause-ruling-0732",
-      "limit": "The compact map contained no matching title. The incident is the owning work record.",
-      "matchCount": 1,
+      "locator": "evidence:initiatives-20261227-0505",
+      "evidence": "Searched titles and descriptions of all records by the same words.",
+      "matchCount": 2,
       "matches": [
         {
-          "ref": "evidence:studio-stalls/second-cause-ruling-0732",
-          "decision": "extend",
-          "reason": "Records the exact lookup and file-revalidation scope, independent review and booked test route."
+          "ref": "Owner Telegram messages fail to inject into a Codex session busy in a long turn",
+          "decision": "set-aside",
+          "reason": "It is about typing into a busy session. The deadline that now runs from the typing helps such a message to be confirmed, but does not type it."
+        },
+        {
+          "ref": "Codex account swap: interrupts a live turn, leaves partial transcripts",
+          "decision": "set-aside",
+          "reason": "It is about the swap itself. The reader now ends such an interrupted turn instead of stopping at it."
         }
-      ]
+      ],
+      "limit": "Matched by words only."
     }
   }
 }
