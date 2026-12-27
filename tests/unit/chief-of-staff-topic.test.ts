@@ -5,7 +5,7 @@
  * duplicated; rollback unpins and keeps the topic; re-enable re-pins; Telegram failures never throw.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { ensureChiefOfStaffTopic, chiefOfStaffTopicTitle, CHIEF_OF_STAFF_TOPIC_STATE_KEY, CHIEF_OF_STAFF_TOPIC_NAME_STATE_KEY, CHIEF_OF_STAFF_TOPIC_PINNED_STATE_KEY, type ChiefOfStaffTopicTelegram, type ChiefOfStaffTopicState } from '../../src/messaging/ChiefOfStaffTopic.js';
+import { ensureChiefOfStaffTopic, chiefOfStaffTopicTitle, CHIEF_OF_STAFF_GREETING, CHIEF_OF_STAFF_CHECKS_ONLY_GREETING, CHIEF_OF_STAFF_TOPIC_STATE_KEY, CHIEF_OF_STAFF_TOPIC_NAME_STATE_KEY, CHIEF_OF_STAFF_TOPIC_PINNED_STATE_KEY, type ChiefOfStaffTopicTelegram, type ChiefOfStaffTopicState } from '../../src/messaging/ChiefOfStaffTopic.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { createTempProject } from '../helpers/setup.js';
 
@@ -55,6 +55,18 @@ describe('ensureChiefOfStaffTopic', () => {
     expect(t.calls).toEqual([`create:${chiefOfStaffTopicTitle(undefined)}`, 'send:777', 'pin:777:501']);
     expect(await ensureChiefOfStaffTopic(t, s, on)).toEqual({ outcome: 'present', topicId: 777 });
     expect(t.calls).toHaveLength(3);
+  });
+  it('sends the greeting it is given, else the usual one; the one for an ordinary agent promises no restarts', async () => {
+    const first = async (greeting?: string) => {
+      const sent: string[] = [];
+      await ensureChiefOfStaffTopic(fakeTelegram({ sendGreeting: async (_id, text) => { sent.push(text); return { messageId: 1 }; } }), fakeState(), { ...on, ...(greeting ? { greeting } : {}) });
+      return sent;
+    };
+    expect(await first()).toEqual([CHIEF_OF_STAFF_GREETING]);
+    expect(await first(CHIEF_OF_STAFF_CHECKS_ONLY_GREETING)).toEqual([CHIEF_OF_STAFF_CHECKS_ONLY_GREETING]);
+    expect(CHIEF_OF_STAFF_CHECKS_ONLY_GREETING).not.toContain('restarts work');
+    expect(CHIEF_OF_STAFF_CHECKS_ONLY_GREETING).toContain('I start no stalled work again unless you tell me to');
+    expect(CHIEF_OF_STAFF_CHECKS_ONLY_GREETING).toContain('If work stalls, you see it on the Work page; I do not write to you about it.');
   });
   it('a topic that already exists by name is reused, not duplicated', async () => {
     const t = fakeTelegram({ reuse: true }); const s = fakeState();

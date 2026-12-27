@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-27T12:48:28.889Z",
+  "slug": "group-chief-of-staff-starts-nothing-unasked",
+  "headCommit": "0ad9073e7fe8e0f2558ea4cd2ac3e713d9ed283e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 175,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffGraduation.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/chiefOfStaffOwner.ts",
+      "src/core/types.ts",
+      "src/messaging/ChiefOfStaffTopic.ts"
+    ],
+    "addedLines": 165,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d0741f48db049b48d1d453559b6b41c1404e6a9b0b92e99f77654ad225a19d80",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It narrows an automatic action and writes one record into an existing store; no new authority, no route, no timer; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T12-48-04-943Z-group-chief-of-staff-starts-nothing-unasked-662a3ff1.json",
+      "hash": "4fc97d82739491e71f671b419a37d4b90cda70c3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-chief-of-staff-starts-nothing-unasked.md",
+      "hash": "031a653d95653e081974103c30238d8c38705ea0",
+      "stagedHash": "031a653d95653e081974103c30238d8c38705ea0"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 164
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 310
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 122
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 167
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 154
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 231
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 104
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 502
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "26fcabeff35896f52e9d4a6d52393daf2b0484f8",
+        "stagedBlob": "126ca33da54f68653923971ef35e33c7e77ce186"
+      },
+      {
+        "path": "src/core/ChiefOfStaffGraduation.ts",
+        "added": 102,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d18f9fd7ee210d414a4e6b99bac1d09f685e5475"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 35,
+        "deleted": 2,
+        "baseBlob": "ba7ef37b971c7fa7f655009fb85f7ef0ff6e3f66",
+        "stagedBlob": "596009260441ff536fc1c45f18b51df31639671a"
+      },
+      {
+        "path": "src/core/chiefOfStaffOwner.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "d0f1a237d40dd81870184a519721c292a1b02e2d",
+        "stagedBlob": "a74f087d5576fb456cde4b474b4b436e5435d340"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "3cbac01fb329d7ae0541d1659322a75b1af50a59",
+        "stagedBlob": "67ed001463a1e818605135ea0bdb67116a5c957d"
+      },
+      {
+        "path": "src/messaging/ChiefOfStaffTopic.ts",
+        "added": 13,
+        "deleted": 4,
+        "baseBlob": "b3a07bbdc824312ae38b6ea889737bada981b261",
+        "stagedBlob": "1c20ec83e0eba8d6185d3b43e981d61f35e18565"
+      }
+    ]
+  }
+}

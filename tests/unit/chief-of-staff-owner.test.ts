@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   chiefOfStaffInboundVerdict, chiefOfStaffRefusesInbound, chiefOfStaffRefusalLine,
-  chiefOfStaffActive, makeChiefOfStaffGate,
+  chiefOfStaffActive, chiefOfStaffRestartList, makeChiefOfStaffGate,
 } from '../../src/core/chiefOfStaffOwner.js';
 import { ensureChiefOfStaffTopic, CHIEF_OF_STAFF_TOPIC_STATE_KEY, CHIEF_OF_STAFF_TOPIC_PINNED_STATE_KEY } from '../../src/messaging/ChiefOfStaffTopic.js';
 import { PresenceProxy } from '../../src/monitoring/PresenceProxy.js';
@@ -63,6 +63,14 @@ describe('activation needs a verified owner', () => {
     owner = undefined; // lost again → a new episode, reported again
     expect(gate()).toBe(false);
     expect(report).toHaveBeenCalledTimes(2);
+  });
+  it('switching it on is no yes to starting work: none on an ordinary agent, every project on a development agent, always the owner\'s own list', () => {
+    expect(chiefOfStaffRestartList(undefined, undefined)).toEqual([]);
+    expect(chiefOfStaffRestartList(undefined, false)).toEqual([]);
+    expect(chiefOfStaffRestartList(undefined, true)).toBeUndefined();
+    expect(chiefOfStaffRestartList(['telegram:42'], false)).toEqual(['telegram:42']);
+    expect(chiefOfStaffRestartList([], true)).toEqual([]);
+    expect(chiefOfStaffRestartList('all' as never, false)).toEqual([]); // no list is no permission
   });
   it('switched off never reports, and an unreadable owner reads as no owner', () => {
     const report = vi.fn();

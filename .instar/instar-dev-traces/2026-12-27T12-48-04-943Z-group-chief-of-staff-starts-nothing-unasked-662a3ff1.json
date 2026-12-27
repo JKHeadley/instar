@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-chief-of-staff-starts-nothing-unasked",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T12:48:04.943Z",
+  "artifactPath": "upgrades/side-effects/group-chief-of-staff-starts-nothing-unasked.md",
+  "artifactSha256": "5403f9326be78be43725b6ff143d090aa578ee4cccc7d8768941a5239484ab8b",
+  "coveredFiles": [
+    "site/src/content/docs/architecture/chief-of-staff.md",
+    "src/commands/server.ts",
+    "src/core/ChiefOfStaffGraduation.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/chiefOfStaffOwner.ts",
+    "src/core/types.ts",
+    "src/messaging/ChiefOfStaffTopic.ts",
+    "tests/unit/ChiefOfStaffGraduation.test.ts",
+    "tests/unit/ChiefOfStaffLoop.test.ts",
+    "tests/unit/chief-of-staff-loop-wiring.test.ts",
+    "tests/unit/chief-of-staff-owner.test.ts",
+    "tests/unit/chief-of-staff-topic.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It narrows an automatic action and writes one record into an existing store; no new authority, no route, no timer; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/chief-of-staff-starts-nothing-unasked.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-chief-of-staff-starts-nothing-unasked.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d0741f48db049b48d1d453559b6b41c1404e6a9b0b92e99f77654ad225a19d80",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T12:48:05.672Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
