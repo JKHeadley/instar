@@ -1,6 +1,6 @@
 /**
- * Feature-is-alive proof: a scheduled job that keeps failing reaches one agent session, and only then leaves the
- * person's Needs-you list (it stays under Health). Real scheduler, real server, real /health and /needs reads.
+ * Feature-is-alive proof: a scheduled job that keeps failing stays under Health, whether or not an agent
+ * receives the repair notice. Real scheduler, real server, real /health and /needs reads.
  */
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
@@ -64,7 +64,7 @@ async function boot(reached: boolean) {
 }
 
 describe('a job that keeps failing', () => {
-  it('reaches its owner session once, then leaves the Needs-you list and stays under Health', async () => {
+  it('reaches its owner session once and stays under Health without asking the person', async () => {
     const { get, send } = await boot(true);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][0]).toBe('echo-momentum');
@@ -77,11 +77,15 @@ describe('a job that keeps failing', () => {
     expect(needs.body.items.some((i: { title: string }) => i.title === 'Scheduled jobs keep failing')).toBe(false);
   });
 
-  it('stays on the Needs-you list while no agent session has it', async () => {
+  it('stays under Health and off the Needs-you list when no agent session has it', async () => {
     const { get } = await boot(false);
+    const health = await get('/mobile/health-issues');
+    expect(health.status).toBe(200);
+    expect(health.body.issues).toContainEqual(expect.objectContaining({ id: 'health:job-failures', requiresUserAction: false }));
     const needs = await get('/needs');
     expect(needs.status).toBe(200);
-    expect(needs.body.items.some((i: { title: string }) => i.title === 'Scheduled jobs keep failing')).toBe(true);
+    expect(needs.body.sources.find((s: { id: string }) => s.id === 'health').state).toBe('ok');
+    expect(needs.body.items.some((i: { title: string }) => i.title === 'Scheduled jobs keep failing')).toBe(false);
   });
 
   it('the production boot hands the scheduler the agent message router', () => {
