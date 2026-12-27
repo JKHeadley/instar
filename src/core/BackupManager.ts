@@ -487,6 +487,8 @@ export interface StagedBackupSources {
 export interface CreateSnapshotOptions {
   /** From stageSqliteFiles(): copies to use in place of the live file. */
   stagedSources?: Readonly<Record<string, string>>;
+  /** A snapshot that the clean-up after this one must leave: the one being restored. */
+  keep?: string;
 }
 
 function stagedKey(relative: string): string {
@@ -678,7 +680,7 @@ export class BackupManager {
       throw error;
     }
     // After the manifest is written the snapshot is complete: nothing below may remove it.
-    this.pruneSnapshots();
+    this.pruneSnapshots(opts?.keep);
     this.sweepAbandonedSnapshots();
     return snapshot;
   }
@@ -1111,8 +1113,14 @@ export class BackupManager {
       }
     }
 
-    // Create a pre-restore backup
-    this.createSnapshot('manual');
+    // Checked before anything is written: a restore that skipped a missing file would report success for a file it never brought back.
+    const missing = manifest.files.filter((file) => !isDeniedForBackup(file) && !fs.existsSync(path.join(snapshotDir, file)));
+    if (missing.length > 0) {
+      throw new Error(`Backup ${id} is incomplete, nothing was restored: ${missing.length} of ${manifest.files.length} files are missing, the first is ${missing[0]}`);
+    }
+
+    // Create a pre-restore backup. Its clean-up must not remove the one being restored, which can be the oldest.
+    this.createSnapshot('manual', { keep: id });
 
     // Restore files
     const restoreRoot = fs.realpathSync(this.stateDir);
@@ -1127,8 +1135,6 @@ export class BackupManager {
       }
       const src = path.join(snapshotDir, file);
       const dest = path.join(this.stateDir, file);
-
-      if (!fs.existsSync(src)) continue;
 
       // Deny on the RESOLVED write target too (threadline-machine-local-pairing-
       // policy, Files → Fences): a live symlink at the name, or at a folder above
@@ -1172,15 +1178,15 @@ export class BackupManager {
   }
 
   /**
-   * Prune oldest snapshots beyond the configured maximum.
+   * Prune oldest snapshots beyond the configured maximum, except `keep`.
    * Returns the number of snapshots removed.
    */
-  pruneSnapshots(): number {
+  pruneSnapshots(keep?: string): number {
     const snapshots = this.listSnapshots();
     if (snapshots.length <= this.config.maxSnapshots) return 0;
 
     let removed = 0;
-    const toRemove = snapshots.slice(this.config.maxSnapshots);
+    const toRemove = snapshots.slice(this.config.maxSnapshots).filter((snapshot) => snapshot.id !== keep);
 
     for (const snapshot of toRemove) {
       const dir = path.resolve(this.backupsDir, snapshot.id);
