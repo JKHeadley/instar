@@ -16,6 +16,7 @@ import {
 } from './IntentJudges.js';
 import { isOpen } from './IntentLedger.js';
 import { receiptKeyOf } from './IntentRecords.js';
+import { QUESTION_AGE_MS } from './takeoverQuestions.js';
 import type { Provider, ReceiptRecord, ReplyRecord, ReceiptAsk, PromiseEntry, IntentRequest, SealedBlob } from './types.js';
 
 export interface IntakeSeams {
@@ -63,6 +64,8 @@ export interface AcceptedRow {
   identifyRow: IdentifyRow;
   /** The agent's own row (a reply), as opposed to a person's. */
   fromAgent: boolean;
+  /** The agent's row is a notice of the system (a delivery mark, a standby line), so it answers nobody. */
+  notice?: boolean;
   /** A channel row that mirrors an app event: skipped, kept as an alias on the app receipt. */
   mirrorsAppEventId?: string | null;
   backfill?: boolean;
@@ -193,10 +196,14 @@ export class IntentIntake {
   keyOf(row: Pick<AcceptedRow, 'provider' | 'conversationKey' | 'nativeId'>): string { return this.sourceKey(row); }
 
   private replyReceipt(row: AcceptedRow, sourceKey: string, text: string, fold: ReturnType<IntentStore['fold']>): ReplyRecord | null {
-    // Only replies into conversations with open requests or pending receipts are receipted (§4).
+    if (row.notice) return null;
+    // Only replies into conversations with open requests or pending receipts are receipted (§4), and every answer within
+    // an hour of a message: after a takeover its receipt is the proof that the message was answered.
     const hasOpen = [...fold.requests.values()].some((r) => isOpen(r) && !r.standingRule && r.places.includes(row.conversationKey));
     const hasPending = fold.receipts.some((r) => r.conversationKey === row.conversationKey && r.status === 'pending');
-    if (!hasOpen && !hasPending) return null;
+    const at = Date.parse(row.at);
+    const answers = fold.receipts.some((r) => r.conversationKey === row.conversationKey && at - Date.parse(r.at) >= 0 && at - Date.parse(r.at) <= QUESTION_AGE_MS);
+    if (!hasOpen && !hasPending && !answers) return null;
     if (fold.replies.some((r) => r.sourceKey === sourceKey)) return null;
     const key = this.s.keys.keyFor(sourceKey); if (!key) return null;
     this.s.onKeyCreated?.(sourceKey);

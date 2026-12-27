@@ -107,6 +107,12 @@ function cause(cls: SilenceClass, fw: string | null): string {
   }
 }
 
+/** The question went down with the machine that had it: nobody here can answer it, so it promises nothing. */
+export function renderLost(count: number): string {
+  const [what, it, was] = count > 1 ? [`your last ${count} messages`, 'them', 'they were'] : ['your last message', 'it', 'it was'];
+  return `The computer that had ${what} stopped working before ${was} answered, and I can't read ${it} from here. Please send ${it} again.`;
+}
+
 export interface NoticeInput {
   kind: 'waiting' | 'status';
   count: number;

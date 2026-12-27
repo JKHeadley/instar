@@ -6,6 +6,7 @@
 import type { TapAnswer } from '../../messaging/settledCard.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import { renderLost } from './NeverSilentPolicy.js';
 import { NeverSilentStore, type ConversationPlatform } from './NeverSilentStore.js';
 import { NeverSilentWatcher, parseAskCallback, type LabelledRedrive, type NeverSilentConfig, type NoticeUndelivered, type SessionFacts, type OwnerPushResult } from './NeverSilentWatcher.js';
 import type { PushBatch } from './NeverSilentStore.js';
@@ -113,6 +114,8 @@ export interface NeverSilentWiring {
   observeLogged: (platform: ConversationPlatform, key: string, row: { messageId: string; text: string; fromUser: boolean; provenance?: string; senderName?: string }) => void;
   /** SEC-183: the ingress point that owns the signed label reports an agent-signed inbound message. */
   observeSigned: (platform: ConversationPlatform, key: string, messageId: string, signedByAgent: string) => void;
+  /** Questions that went down with the machine that had them: one fixed sentence, once. Nothing is judged, moved or promised. */
+  tellLost: (platform: ConversationPlatform, key: string, questions: ReadonlyArray<{ id: string; at: number }>) => Promise<void>;
   handleTelegramTap: (tap: { data: string; fromIsOwner: boolean }) => Promise<TapAnswer>;
   /** A reader-visible send on this platform succeeded (egress hook). */
   onPlatformSendOk: (platform: ConversationPlatform) => void;
@@ -288,6 +291,7 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
     now,
   });
 
+  const tellingLost = new Set<string>();
   let timer: ReturnType<typeof setInterval> | null = null;
   let running = false;
   return {
@@ -306,6 +310,17 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
       watcher.onReply(platform, key);
     },
     observeSigned: (platform, key, messageId, signedByAgent) => watcher.onSignedInbound(platform, key, messageId, signedByAgent),
+    tellLost: async (platform, key, questions) => {
+      const k = `${platform}:${key}`;
+      const lost = questions.filter((q) => !store.knows(platform, key, q.id));
+      if (!lost.length || tellingLost.has(k) || !input.config().enabled) return;
+      tellingLost.add(k);
+      try {
+        const text = renderLost(lost.length);
+        const sent = await (platform === 'telegram' ? input.sendTelegramNotice(Number(key), text, lost.at(-1)!.id) : input.sendSlackNotice(key, text));
+        if (typeof sent === 'string' && sent) for (const q of lost) store.recordLost(platform, key, q.id, q.at);
+      } catch { /* @silent-fallback-ok — told at the next look, 30 seconds later */ } finally { tellingLost.delete(k); }
+    },
     onPlatformSendOk: (platform) => watcher.onPlatformSendOk(platform),
     handleTelegramTap: async (tap) => {
       const nonce = parseAskCallback(tap.data);

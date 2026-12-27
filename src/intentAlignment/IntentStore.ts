@@ -18,7 +18,7 @@ import {
   INTENT_REQUEST_STORE, INTENT_RECEIPT_STORE, COVERAGE_RETENTION_DAYS, validateIntentRecord, recordKeyOf,
   buildIntentRecordData, isCoverageOnly,
 } from './IntentRecords.js';
-import type { IntentRecord } from './types.js';
+import type { IntentRecord, ReceiptRecord } from './types.js';
 import { foldLedger, type LedgerFold } from './IntentLedger.js';
 
 export interface IntentStoreSeams {
@@ -49,7 +49,7 @@ export class IntentStore {
   private loaded = false;
   private foldCache: { sig: string; fold: LedgerFold } | null = null;
   /** The last peer read (null until the first): reused by `fold(false)`, refreshed by `fold(true)`. */
-  private peers: { rows: Array<{ k: string; at: number; rec: IntentRecord }>; sig: string } | null = null;
+  private peers: { rows: Array<{ k: string; at: number; rec: IntentRecord; origin: string }>; sig: string } | null = null;
   /** Rises on every change to the own or coverage maps, so the fold cache key never serialises records. */
   private ownGen = 0;
   private writes = 0;
@@ -124,7 +124,7 @@ export class IntentStore {
 
   /** Read every peer's replicated records (never this machine's own: those are in the local logs). */
   private readPeers(): NonNullable<IntentStore['peers']> {
-    const rows: Array<{ k: string; at: number; rec: IntentRecord }> = [];
+    const rows: Array<{ k: string; at: number; rec: IntentRecord; origin: string }> = [];
     const tokens: string[] = [];
     if (this.s.loadReplicas) {
       for (const store of [INTENT_REQUEST_STORE, INTENT_RECEIPT_STORE]) {
@@ -134,7 +134,7 @@ export class IntentStore {
           if (r.origin === this.s.machineId) continue;
           const rec = validateIntentRecord(r.data.rec);
           if (!rec || r.data.op === 'delete') continue;
-          rows.push({ k: recordKeyOf(rec), at: r.hlcPhysical, rec });
+          rows.push({ k: recordKeyOf(rec), at: r.hlcPhysical, rec, origin: r.origin });
           // Every write gets a new full HLC (physical, logical, node), but two writes can share the
           // physical part: same millisecond, or a clock pulled ahead by a faster peer. So the token
           // carries all three; without the logical counter a rewrite could keep a stale fold.
@@ -195,6 +195,11 @@ export class IntentStore {
     this.load();
     const r = this.own.get(key) ?? this.coverage.get(key);
     return r && r.rec.t === t ? r.rec as Extract<IntentRecord, { t: T }> : null;
+  }
+
+  /** The receipts other machines wrote, each with the machine it came from (as of the last peer read). */
+  peerReceipts(): Array<{ origin: string; rec: ReceiptRecord }> {
+    return (this.peers?.rows ?? []).flatMap((r) => (r.rec.t === 'receipt' ? [{ origin: r.origin, rec: r.rec }] : []));
   }
 
   /** Any machine's record by key (own first). `refreshPeers` false reuses the last peer read, as `all(false)`. */
