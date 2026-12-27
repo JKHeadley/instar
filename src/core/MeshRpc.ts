@@ -508,6 +508,8 @@ export type MeshCommand =
   // nudge asking it to pull hashes a peer holds alone. The receiver verifies length and SHA-256
   // before keeping a byte, so the verb carries reach, never authority.
   | import('./AppMediaReplicator.js').AppMediaPullCommand
+  // The nightly backup copy (backup-off-machine-copy): an offer, and the pieces of the pack this machine offered to the asker.
+  | import('./BackupSecondCopy.js').BackupCopyCommand
   | {
       // WS4.4 "links that survive machine boundaries"
       // (MULTI-MACHINE-SEAMLESSNESS-SPEC §WS4.4). The tunnel-fronting machine
@@ -870,6 +872,8 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'journal-sync':
     case 'working-set-pull':
     case 'app-media-pull':
+    // backup-copy (backup-off-machine-copy): the handler gives pieces only to the machine it offered this pack to, sealed to its key.
+    case 'backup-copy':
     // intent-source-key (user-intent-alignment §2): moves a per-source key sealed to the asker's identity key.
     case 'intent-source-key':
     case 'topic-profile-pull':

@@ -6,11 +6,13 @@
  */
 import { parentPort, workerData } from 'node:worker_threads';
 import { runBackupSnapshotJob, type BackupSnapshotJobInput } from './backupSnapshotJob.js';
+import { runSecondCopyJob, type SecondCopyJob } from './BackupSecondCopy.js';
 
 function main(): void {
   if (!parentPort) return; // not run as a worker: nothing to post to
   try {
-    parentPort.postMessage({ ok: true, snapshot: runBackupSnapshotJob(workerData as BackupSnapshotJobInput) });
+    const job = workerData as BackupSnapshotJobInput | SecondCopyJob;
+    parentPort.postMessage({ ok: true, snapshot: 'copyJob' in job ? runSecondCopyJob(job) : runBackupSnapshotJob(job) });
   } catch (error) {
     parentPort.postMessage({ ok: false, error: error instanceof Error ? error.message : String(error) });
   }

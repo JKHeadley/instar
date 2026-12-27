@@ -33152,6 +33152,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // docs/specs/user-intent-alignment.md §2 — the sealed per-source key push/fetch verb. Registered always;
             // a clean refusal while the feature is off. The authenticated sender is the only principal.
             'intent-source-key': async (cmd, sender) => (await import('../intentAlignment/runtime.js')).intentKeyVerbHandler(cmd, sender),
+            'backup-copy': async (cmd, sender) => (await import('../core/BackupSecondCopy.js')).activeBackupSecondCopy()?.handle(cmd as import('../core/BackupSecondCopy.js').BackupCopyCommand, sender) ?? { ok: false, reason: 'not ready' },
             'app-media-pull': (cmd) => {
               if (!_appConversationService) return { ok: false, reason: 'app-media disabled' };
               return _appConversationService.replicator.serve(cmd);
@@ -33699,6 +33700,28 @@ export async function startServer(options: StartOptions): Promise<void> {
             if (!url) return { ok: false, reason: 'no-url' };
             return meshClient.send({ machineId, url }, command, 0, { timeoutMs });
           };
+          // The nightly backup copy on one other machine of this agent (backup-off-machine-copy). No other machine: nothing.
+          {
+            const { BackupSecondCopy, setActiveBackupSecondCopy } = await import('../core/BackupSecondCopy.js');
+            const { secretKeyPaths } = await import('../core/SecretSync.js');
+            const { SecretStore } = await import('../core/SecretStore.js');
+            const { getActiveWorkAdmission } = await import('../core/workAdmission.js');
+            const secondCopy = new BackupSecondCopy({
+              stateDir: config.stateDir,
+              backup: config.backup,
+              peers: () => meshIdMgr.getActiveMachines().filter((m) => m.machineId !== meshSelfId
+                && machinePoolRegistry?.getCapacities().find((c) => c.machineId === m.machineId)?.online !== false)
+                .flatMap((m) => { const key = meshIdMgr.loadRemoteIdentity(m.machineId)?.encryptionPublicKey; return key ? [{ machineId: m.machineId, key }] : []; }),
+              send: async (machineId, command, timeoutMs) => _identityMeshSend ? _identityMeshSend(machineId, command, timeoutMs) : { ok: false, reason: 'not ready' },
+              ownKey: () => createPrivateKey(meshIdMgr.loadEncryptionKey()),
+              secretNames: () => secretKeyPaths(new SecretStore({ stateDir: config.stateDir }).read()),
+              busy: () => localVerifyService?.drained() === false || ['saturated', 'impaired'].includes(String(getActiveWorkAdmission()?.status().lastVerdict)),
+            });
+            setActiveBackupSecondCopy(secondCopy);
+            setInterval(timedTick('server:backupSecondCopy', () => {
+              void secondCopy.tick().catch((error) => console.warn('[backup-copy] tonight\'s copy failed; the next night tries again:', error instanceof Error ? error.message : error)); // @silent-fallback-ok: named in the log; `older` in GET /backups shows a copy that is missing
+            }), 15 * 60_000).unref();
+          }
           // Organization pack fan-out to this agent's other machines (org-pack-and-join §Multi-machine).
           {
             const { setOrgFanOut, setOrgForward } = await import('../server/orgPackRoutes.js');

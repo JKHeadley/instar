@@ -1,16 +1,15 @@
 # A copy of the agent off its machine, in plain English
 
-Your agent keeps snapshots of itself, but on the same computer. If that computer dies, the snapshots die with it. Today the fix is GitHub for memory and Bitwarden for passwords and keys, and both are outside services. The goal is that no agent depends on them.
+Your agent keeps snapshots of itself, but on the same computer. If that computer dies, the snapshots die with it.
 
-This plan is for a copy that lives somewhere else without needing any outside account. That might be another computer you own, another agent, or a drive. If you say no to GitHub and Bitwarden, your agent could still come back after losing its machine.
+If your agent runs on two computers, it now sends one snapshot a night from each to the other. The copy travels locked, so that only the receiving computer can read it on the way. That computer first looks whether it has room and time. Then it fetches the copy, compares every single file, and keeps it only when all of them are right. It keeps the newest three. A damaged copy is thrown away and never pushes out a good one.
 
-Nothing is built yet. This is a placeholder that keeps the work on the list, with Echo as its owner.
+When a computer is lost, the agent on the other one can open the newest copy and restore from it. The files in the copy then take the place of the ones on that computer, and a snapshot of those is made first. It also tells you what was never in the copy: your settings file and your stored passwords and keys. Those stay out on purpose.
 
-The plan still has to decide:
+Nothing goes to an outside service, and nothing asks you anything. The agent can always see when the last copy arrived, and whether it is more than two days old.
 
-- where the copy goes, and what someone with only one computer gets
-- how it's encrypted, and how you get the key back when the machine holding it is gone
-- what goes in the copy, since passwords need more care than memory
-- how the agent proves a copy can really be restored, not just that it was saved
+What it doesn't do yet:
 
-It's finished when an agent is restored onto a clean machine from this copy, and the catalog stops listing these as gaps.
+- With only one computer there is no second copy. GitHub and Bitwarden stay the recommended way there.
+- The agent doesn't yet open a copy by itself once a month to prove that it still works.
+- Hooks you wrote yourself are now in the snapshot too. A file with a recognisable key inside stays out. A password written as an ordinary word is not recognised.

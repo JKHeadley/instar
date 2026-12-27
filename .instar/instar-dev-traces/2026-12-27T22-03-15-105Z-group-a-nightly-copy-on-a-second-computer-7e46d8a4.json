@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-a-nightly-copy-on-a-second-computer",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T22:03:15.105Z",
+  "artifactPath": "upgrades/side-effects/group-a-nightly-copy-on-a-second-computer.md",
+  "artifactSha256": "12bff1bd3a6600056d6bde304fab23f1ec6769f16984eefdde064b4a034f7c58",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/BackupSecondCopy.ts",
+    "src/core/MeshRpc.ts",
+    "src/core/backupSnapshot.worker.ts",
+    "src/core/backupSnapshotJob.ts",
+    "src/core/jobFilesForBackup.ts",
+    "src/core/meshVerbFenceClass.ts",
+    "src/core/types.ts",
+    "src/scaffold/templates.ts",
+    "src/server/routes.ts",
+    "tests/integration/backup-second-copy-routes.test.ts",
+    "tests/integration/backup-snapshot-worker.test.ts",
+    "tests/unit/backup-second-copy.test.ts",
+    "tests/unit/identity-piece2d-fence-lease-routing.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It adds a background copy between machines that already share secrets and pictures. No right or gate changes; without a second machine it does nothing, and a revert removes it.",
+  "eli16Path": "upgrades/side-effects/a-nightly-copy-on-a-second-computer.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-nightly-copy-on-a-second-computer.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "77aaa16a4bee3aeb030ee46938da98f2e8b283350891136ee2a4ff80360e2277",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T22:03:16.108Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

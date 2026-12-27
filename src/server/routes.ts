@@ -9479,7 +9479,8 @@ export function createRoutes(ctx: RouteContext): Router {
     try {
       const { BackupManager } = await import('../core/BackupManager.js');
       const manager = new BackupManager(ctx.config.stateDir, ctx.config.backup);
-      res.json({ snapshots: manager.listSnapshots() });
+      const { activeBackupSecondCopy } = await import('../core/BackupSecondCopy.js');
+      res.json({ snapshots: manager.listSnapshots(), secondCopy: activeBackupSecondCopy()?.status() ?? null });
     } catch {
       res.status(500).json(storageErrorResponse({ error: 'Failed to list backups' }, ctx.config.stateDir));
     }
@@ -9495,6 +9496,22 @@ export function createRoutes(ctx: RouteContext): Router {
       res.json(snapshot);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Backup failed' });
+    }
+  });
+
+  // The way back from another machine's copy: it joins this machine's own snapshots, then the ordinary restore below.
+  // @write-domain:none — machine-local: writes only this machine's own backups/ folder.
+  router.post('/backups/copies/:from/:id/open', async (req, res) => {
+    try {
+      const { activeBackupSecondCopy } = await import('../core/BackupSecondCopy.js');
+      const copies = activeBackupSecondCopy();
+      if (!copies?.held().some((c) => c.from === req.params.from && c.id === req.params.id)) {
+        res.status(404).json({ error: 'This copy is not on this computer.' });
+        return;
+      }
+      res.json(await copies.open(req.params.from, req.params.id));
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Opening the copy failed' });
     }
   });
 

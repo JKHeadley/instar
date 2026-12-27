@@ -66,22 +66,27 @@ export function createBackupSnapshotInWorker(options: BackupSnapshotWorkerOption
   const manager = new BackupManager(options.stateDir, options.config);
   const staged = manager.stageSqliteFiles();
   const input: BackupSnapshotJobInput = { stateDir: options.stateDir, config: options.config, trigger: options.trigger, staged };
-  return new Promise<BackupSnapshot>((resolve, reject) => {
+  return runInBackupWorker<BackupSnapshot>(input, () => manager.removeStaging(staged.dir), options.workerUrl);
+}
+
+/** One job in the backup worker (backupSnapshot.worker.ts). `onFailure` runs before the rejection. */
+export function runInBackupWorker<T>(input: unknown, onFailure: () => void = () => {}, workerUrl?: URL): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
     let worker: Worker;
     try {
-      worker = new Worker(options.workerUrl ?? new URL('./backupSnapshot.worker.js', import.meta.url), { workerData: input, env: workerEnv() });
+      worker = new Worker(workerUrl ?? new URL('./backupSnapshot.worker.js', import.meta.url), { workerData: input, env: workerEnv() });
     } catch (error) {
-      manager.removeStaging(staged.dir);
+      onFailure();
       reject(error instanceof Error ? error : new Error(String(error)));
       return;
     }
     let settled = false;
-    const settle = (error: Error | null, snapshot?: BackupSnapshot): void => {
+    const settle = (error: Error | null, snapshot?: T): void => {
       if (settled) return;
       settled = true;
-      if (error) { manager.removeStaging(staged.dir); reject(error); } else resolve(snapshot!);
+      if (error) { onFailure(); reject(error); } else resolve(snapshot!);
     };
-    worker.once('message', (message: { ok: boolean; snapshot?: BackupSnapshot; error?: string }) => {
+    worker.once('message', (message: { ok: boolean; snapshot?: T; error?: string }) => {
       if (message.ok && message.snapshot) settle(null, message.snapshot);
       else settle(new Error(`backup snapshot worker failed: ${message.error ?? 'no snapshot returned'}`));
     });
