@@ -26,7 +26,7 @@ vi.mock('../../src/core/OrgActionCheck.js', async (original) => {
 });
 
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
-import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
+import { TelegramAdapter, type AttentionObservation } from '../../src/messaging/TelegramAdapter.js';
 import { NotificationSelectivityGate } from '../../src/messaging/NotificationSelectivityGate.js';
 import { MessagingToneGate } from '../../src/core/MessagingToneGate.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
@@ -62,12 +62,17 @@ const older = (over: Record<string, unknown> = {}) => ({
 });
 const post = (body: Record<string, unknown>) => request(app).post('/attention').send(body);
 
+function open(): TelegramAdapter {
+  const a = new TelegramAdapter({ token: 'fixture', chatId: '-100', pollIntervalMs: 100, getAttentionHubTopicId: () => 5151 }, tmp);
+  vi.spyOn(a as unknown as { apiCall: (m: string, p: Record<string, unknown>) => Promise<unknown> }, 'apiCall')
+    .mockImplementation(async (method, params) => { if (!reachable) throw new Error('fixture: no connection'); if (method === 'sendMessage') said.push(String(params.text)); return { ok: true, message_id: said.length + 1 }; });
+  return a;
+}
+
 beforeEach(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fixed-alert-'));
   said = []; asked = 0; reachable = true; passes = false; gate = null; org.rule = null;
-  adapter = new TelegramAdapter({ token: 'fixture', chatId: '-100', pollIntervalMs: 100, getAttentionHubTopicId: () => 5151 }, tmp);
-  vi.spyOn(adapter as unknown as { apiCall: (m: string, p: Record<string, unknown>) => Promise<unknown> }, 'apiCall')
-    .mockImplementation(async (method, params) => { if (!reachable) throw new Error('fixture: no connection'); if (method === 'sendMessage') said.push(String(params.text)); return { ok: true, message_id: said.length + 1 }; });
+  adapter = open();
   const provider = { evaluate: async () => { asked++; return JSON.stringify(passes ? { pass: true, rule: '', issue: '', suggestion: '' } : { pass: false, rule: 'B14_HEALTH_ALERT_NO_CTA', issue: 'no question', suggestion: '' }); } };
   app = express();
   app.use(express.json());
@@ -220,5 +225,64 @@ describe('health alerts whose words are fixed', () => {
     // Another monitor's item stays quiet there, as before.
     expect((await post({ id: 'x', title: 'Fixture', summary: 'Nothing to do.', category: 'general', priority: 'HIGH', sourceContext: 'some-monitor', lane: 'agent-health' })).body.delivery).toBe('stored');
     expect(said).toHaveLength(4);
+  });
+});
+
+describe('this server\'s own lines about an outage', () => {
+  const HELD = 'telegram-origin-held-elsewhere:m_garden-1';
+  const line = (id: string, over: Partial<AttentionObservation> = {}) => ({ id, conditionKey: id, title: 'An answer waits on Garden Mac', summary: 'It could not be sent.',
+    category: 'telegram-origin', priority: 'HIGH' as const, sourceContext: 'fixture-monitor', outage: true, ...over });
+  const raise = async (id: string, over: Partial<AttentionObservation> = {}) => {
+    await adapter.createAttentionItem(line(id, over), { hubOnly: true });
+    return adapter.attentionDelivery(id);
+  };
+  const quiet = (categories?: Record<string, boolean>) => {
+    gate = new NotificationSelectivityGate(tmp, 'm-fixture', () => ({ enabled: true, dryRun: false, ...(categories ? { push: { categories } } : {}) }), Date.now);
+    adapter.selectivity = gate;
+  };
+
+  it.each([['only chosen notices are sent', true], ['quiet is off', false]])('sent once where %s, and not when it is raised again', async (_what, on) => {
+    if (on) quiet();
+    for (const id of [HELD, 'takeover:no-second-machine', 'takeover:one-machine-only']) expect(await raise(id)).toBe('sent');
+    expect(said).toHaveLength(3);
+    expect(await raise(HELD)).toBe('sent');
+    expect(said).toHaveLength(3);
+  });
+
+  it('after a restart a line that was sent is not sent again, and the next outage is', async () => {
+    quiet();
+    expect(await raise(HELD)).toBe('sent');
+    await adapter.stop();
+    await gate?.close?.();
+    adapter = open();
+    quiet();
+    expect(await raise(HELD)).toBe('sent');
+    expect(said).toHaveLength(1);
+    adapter.clearAttentionCondition({ conditionKey: HELD }, 'fixture');
+    expect(await raise(HELD)).toBe('sent');
+    expect(said).toHaveLength(2);
+  });
+
+  it('an owner who chose that attention items stay quiet is not written to', async () => {
+    quiet({ 'attention-item': false });
+    expect(await raise(HELD)).toBe('stored');
+    expect(said).toEqual([]);
+  });
+
+  it.each([true, false])('any other id stays an ordinary notice, today\'s failover line and a longer id too (only chosen notices: %s)', async (on) => {
+    if (on) quiet();
+    for (const id of ['single-machine-failover-gap', 'takeover:one-machine-only:2', 'x-takeover:one-machine-only', 'telegram-origin-held-elsewhere:']) expect(await raise(id)).toBe('stored');
+    expect(said).toEqual([]);
+  });
+
+  it('a text posted under one of these ids stays an ordinary notice, also on top of a real line', async () => {
+    quiet();
+    passes = true;
+    expect((await post(line(HELD))).body.delivery).toBe('stored');
+    expect(said).toEqual([]);
+    expect(await raise(HELD)).toBe('sent'); // the real one still goes out
+    await post(line(HELD, { summary: 'Made-up words.' }));
+    expect(said).toHaveLength(1);
+    expect(said[0]).not.toContain('Made-up');
   });
 });
