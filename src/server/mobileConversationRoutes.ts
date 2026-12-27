@@ -793,6 +793,9 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const cosView = (person === null || person.role === 'owner') ? (deps.chiefOfStaff?.() ?? null) : null;
     const rowKey = (r: ConversationListRow): string => (r.platform === 'app' ? `app:${String(r.id)}` : `${r.platform}:${String(r.id)}`);
     const scope = ownerMetadata(req) ? creationScope(req) : null;
+    if (scope && creationProjection && local.rows.some(row => row.platform === 'app')) {
+      await creationProjection.waitForFirstList(scope);
+    }
     const withTree = (rows: ConversationListRow[]): ConversationListRow[] => rows.map((r) => {
       const { projectConversationKey: _project, ...base } = r;
       let row: ConversationListRow = base;

@@ -93,6 +93,18 @@ describe('App creation parent metadata HTTP contract', () => {
     expect(absent.status).toBe(404);
     expect(e.svc.store.listConversations().conversations).toHaveLength(before);
   });
+  it('places the root and child on the first signed pool page without a second read', async () => {
+    const e = setup();
+    const root = e.add({ v: 1, source: { kind: 'person' }, parentConversationKey: null, parentBasis: 'explicit' });
+    const child = e.add({ v: 1, source: { kind: 'person' }, parentConversationKey: `app:${root}`, parentBasis: 'explicit' });
+    const first = await e.sign('GET', '/mobile/conversations?scope=pool&limit=50');
+    expect(first.status).toBe(200);
+    expect(first.body.conversations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: root, hierarchyState: 'root', parentConversationKey: null }),
+      expect.objectContaining({ id: child, hierarchyState: 'child', parentConversationKey: `app:${root}` }),
+    ]));
+  });
+
   it('adds owner metadata from local evidence and never emits raw context in event sync', async () => {
     const e = setup(); const key = e.add(sessionContext('telegram:7'));
     await e.projection.settled(e.scope()); await e.projection.settled(e.scope(`device:${e.ownerId}`));

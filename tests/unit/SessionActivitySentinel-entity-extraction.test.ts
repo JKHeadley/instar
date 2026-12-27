@@ -9,7 +9,7 @@
  * Real SemanticMemory + EpisodicMemory; no mocks. Per the verify-against-
  * real-APIs memory, mocked tests on storage layers hide schema drift.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -304,6 +304,27 @@ describe('SessionActivitySentinel — activity-digest entity extraction', () => 
     expect(decision!.sourceSession).toBe(makeSession().id);
     const fact = setup.semanticMemory.findByName('Egnyte refresh-token rotation', 'fact');
     expect(fact).not.toBeNull();
+  });
+
+  it.each([['person'], [undefined]] as const)('looks a name up through its index, not row by row (type %s)', (type) => {
+    const db = (setup.semanticMemory as unknown as { db: { prepare(sql: string): { all(...args: string[]): { detail: string }[] } } }).db;
+    const prepare = vi.spyOn(db, 'prepare');
+    setup.semanticMemory.findByName('Tom Southam', type);
+    const sql = prepare.mock.calls[0][0];
+    prepare.mockRestore();
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all('Tom Southam', ...(type ? [type] : [])).map((step) => step.detail);
+    expect(plan).toEqual([expect.stringMatching(/^SEARCH .*idx_entities_name_lower/)]);
+  });
+
+  it('opens and still finds a name when the database refuses the index', async () => {
+    const id = setup.semanticMemory.remember({
+      type: 'person', name: 'Tom Southam', content: 'c', confidence: 1, lastVerified: '2026-02-27T10:00:00Z', source: 's', tags: [],
+    });
+    const db = (setup.semanticMemory as unknown as { db: { exec(sql: string): void } }).db;
+    db.exec('DROP INDEX IF EXISTS idx_entities_name_lower; CREATE TABLE idx_entities_name_lower (taken TEXT)'); // the name is taken: SQLite refuses
+    setup.semanticMemory.close();
+    await setup.semanticMemory.open();
+    expect(setup.semanticMemory.findByName('tom southam', 'person')?.id).toBe(id);
   });
 
   it('dedups entities across digests via findByName', async () => {

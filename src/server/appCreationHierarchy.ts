@@ -163,6 +163,18 @@ export class AppCreationHierarchyProjection {
     // A failed source stays uncertain; no request receives an asserted empty tree.
     this.pending.set(scope.key, task.catch(() => { this.cache.delete(scope.key); /* @silent-fallback-ok: invalidation exposes unknown placement; no fabricated fallback or self-retry. */ }));
   }
+  /** Join the first background read for this viewer. A timeout leaves it running.
+   * Existing entries, including invalidated ones, keep the normal fields() path. */
+  async waitForFirstList(scope: CreationHierarchyScope, limitMs = 1_000): Promise<void> {
+    if (!scope.source?.complete || this.cache.has(scope.key)) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        this.settled(scope),
+        new Promise<void>(resolve => { timer = setTimeout(resolve, limitMs); }),
+      ]);
+    } finally { clearTimeout(timer); }
+  }
   async settled(scope: CreationHierarchyScope): Promise<void> {
     this.schedule(scope); await this.pending.get(scope.key);
   }
