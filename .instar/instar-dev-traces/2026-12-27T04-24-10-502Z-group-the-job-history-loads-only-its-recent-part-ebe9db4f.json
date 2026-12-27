@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-the-job-history-loads-only-its-recent-part",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T04:24:10.502Z",
+  "artifactPath": "upgrades/side-effects/group-the-job-history-loads-only-its-recent-part.md",
+  "artifactSha256": "8962a35e40c28a91ec1b8062a5f5ae28f17fb34e1899f6a4b673b6a43e0eb4f8",
+  "coveredFiles": [
+    "src/commands/job.ts",
+    "src/data/state-coherence-registry.json",
+    "src/scheduler/JobRunHistory.ts",
+    "tests/e2e/job-run-history-lifecycle.test.ts",
+    "tests/unit/JobRunHistory-dedupe-once.test.ts",
+    "tests/unit/JobRunHistory-recent-part.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One class, one command text and one data rule; no stored format changes, nothing is deleted, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/the-job-history-loads-only-its-recent-part.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-job-history-loads-only-its-recent-part.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5248f1ab438e0855c074357955795823eb3063fd46f91d4351d68f752e7f1306",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T04:24:10.912Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

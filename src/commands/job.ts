@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import pc from 'picocolors';
 import { loadConfig, ensureStateDir } from '../core/Config.js';
 import { loadJobs, validateJob } from '../scheduler/JobLoader.js';
-import { JobRunHistory } from '../scheduler/JobRunHistory.js';
+import { JobRunHistory, RECENT_DAYS } from '../scheduler/JobRunHistory.js';
 import { jobReportChoice } from '../messaging/notificationCategories.js';
 import { resolveDevAgentGate } from '../core/devAgentGate.js';
 import { StateManager } from '../core/StateManager.js';
@@ -137,7 +137,8 @@ export async function jobHistory(
   const history = new JobRunHistory(config.stateDir, { skipCompaction: true });
   const limit = options.limit ?? 10;
 
-  const { runs, total } = history.query({ slug, limit: limit * 2 }); // over-fetch for handoff filter
+  const { runs, total, since } = history.query({ slug, limit: limit * 2 }); // over-fetch for handoff filter
+  const reach = since ? `in the last ${RECENT_DAYS} days` : 'total';
 
   let filtered = runs;
   if (options.handoffOnly) {
@@ -146,11 +147,11 @@ export async function jobHistory(
   filtered = filtered.slice(0, limit);
 
   if (filtered.length === 0) {
-    console.log(pc.dim(slug ? `No runs found for "${slug}".` : 'No job runs recorded yet.'));
+    console.log(pc.dim(slug ? `No runs found for "${slug}".` : since ? `No job runs ${reach}.` : 'No job runs recorded yet.'));
     return;
   }
 
-  console.log(pc.bold(`Job Run History${slug ? ` — ${slug}` : ''} (${filtered.length} of ${total} total)\n`));
+  console.log(pc.bold(`Job Run History${slug ? ` — ${slug}` : ''} (${filtered.length} of ${total} ${reach})\n`));
 
   for (const run of filtered) {
     const resultColor = run.result === 'success' ? pc.green : run.result === 'failure' ? pc.red : pc.yellow;

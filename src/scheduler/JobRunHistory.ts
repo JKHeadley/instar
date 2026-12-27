@@ -170,6 +170,8 @@ export interface JobRunStats {
   runsPerDay: number;
   /** Completed rows that were intentionally condensed to the storage budget. */
   budgetCondensedRuns: number;
+  /** Set when no range was asked and the figures begin here; the last run may be older. */
+  since?: string;
 }
 
 /** Average only measured per-job success rates; never turn an unrun job into 0% or 100%. */
@@ -223,6 +225,58 @@ const TRUNCATABLE_FIELDS = [
   'launch',
 ] as const;
 
+/** How far back the rows in memory reach. Everything older stays in the file and is read when a question needs it. */
+export const RECENT_DAYS = 14;
+/** A smaller file is loaded whole: reading it costs less than looking for a place to begin. */
+const LOAD_WHOLE_BYTES = 4 * 1024 * 1024;
+const PROBE_BYTES = 64 * 1024;
+const PIECE_BYTES = 1024 * 1024;
+/** Rows kept per job of the part that is not in memory. A question for more reads that part again. */
+const OLD_ROWS_PER_JOB = 50;
+
+const daysAgo = (days: number): string => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+function parseRow(line: string): JobRun | null {
+  try { return JSON.parse(line) as JobRun; } catch { return null; } // @silent-fallback-ok: a torn line reads as absent, as in parseJsonl
+}
+
+/**
+ * The byte where the rows from `from` on begin, by a binary search over small reads: the file is in the order of time.
+ * A row written late carries its run's OLD start time, but it ended when it was written: a block's time is the newest
+ * start or end in it, so many runs closed at once do not look old. A block without any time counts as recent.
+ */
+function findStart(fd: number, size: number, from: string): number {
+  const buf = Buffer.allocUnsafe(PROBE_BYTES);
+  const lines = (block: number): { text: string; first: number } => {
+    const at = block * PROBE_BYTES;
+    const read = fs.readSync(fd, buf, 0, Math.min(PROBE_BYTES, size - at), at);
+    const first = block === 0 ? 0 : buf.subarray(0, read).indexOf(10) + 1;
+    const end = buf.subarray(0, read).lastIndexOf(10) + 1;
+    return { text: end > first ? buf.toString('utf-8', first, end) : '', first: at + first };
+  };
+  const isOld = (block: number): boolean => {
+    let newest = '';
+    for (const line of lines(block).text.split('\n')) {
+      const row = line ? parseRow(line) : null;
+      for (const at of [row?.startedAt, row?.completedAt]) if (typeof at === 'string' && at > newest) newest = at;
+    }
+    return newest !== '' && newest < from;
+  };
+  let low = 0;
+  let high = Math.ceil(size / PROBE_BYTES);
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (isOld(mid)) low = mid + 1; else high = mid;
+  }
+  // One block earlier: the row that crosses into this block belongs to it.
+  return low === 0 ? 0 : lines(low - 1).first;
+}
+
+/** What the next run gets of a note. Null when the run left one but nothing of it fitted: an older one would pass for the newest. */
+const noteOf = (run: JobRun): { handoffNotes: string; stateSnapshot?: Record<string, unknown>; fromRunId: string; fromSession: string; completedAt: string } | null => (run.handoffNotes
+  ? { handoffNotes: run.handoffNotes, stateSnapshot: run.stateSnapshot, fromRunId: run.runId, fromSession: run.sessionId, completedAt: run.completedAt ?? run.startedAt }
+  : null);
+const newestFirst = (a: JobRun, b: JobRun): number => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0);
+
 export class JobRunHistory {
   private ledgerDir: string;
   private file: string;
@@ -252,6 +306,11 @@ export class JobRunHistory {
   private cachedSize = 0;
   private cachedMtimeMs = 0;
   private lastReadHealthy = true;
+  // Memory holds the rows from this byte to the end of the file (0: all of them), complete from this time on.
+  private start = 0;
+  private completeFrom = '';
+  /** What one pass over the bytes before `start` left behind: per job its newest rows, its run count and its last note. */
+  private old: { start: number; jobs: Map<string, { runs: JobRun[]; count: number; note: JobRun | null }> } | null = null;
   // The de-duplicated view, kept so the per-call Map over every row (118k rows
   // on the lead machine) is not rebuilt on the main thread for each reader.
   // Rows change only by a new array (readLines, compact) or a push (appendLine),
@@ -548,33 +607,59 @@ export class JobRunHistory {
     offset?: number;
     /** Drop triage + canary rows (see isSideRun). Default false. */
     excludeSideRuns?: boolean;
-  }): { runs: JobRun[]; total: number } {
-    const all = this.getDeduplicatedRuns();
-    const cutoff = opts?.sinceHours
-      ? new Date(Date.now() - opts.sinceHours * 60 * 60 * 1000).toISOString()
-      : undefined;
-
-    const filtered = all.filter(r => {
-      if (opts?.slug && r.slug !== opts.slug) return false;
-      if (opts?.result && r.result !== opts.result) return false;
-      if (opts?.excludeSideRuns && isSideRun(r)) return false;
-      if (cutoff && r.startedAt < cutoff) return false;
-      return true;
-    });
-
-    // Sort by startedAt descending (most recent first). Every writer stamps startedAt with
-    // toISOString(), so a plain comparison gives the order localeCompare gave; localeCompare
-    // on every row of a large ledger held the main thread for seconds per call.
-    filtered.sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0));
-
-    const total = filtered.length;
+  }): { runs: JobRun[]; total: number; since?: string } {
     const offset = opts?.offset ?? 0;
     const limit = opts?.limit ?? 50;
+    const { rows, total, since } = this.select(opts ?? {}, offset + limit);
     // Preserve the exact capped row. Adding a default field after persistence
     // can push a 2 KB row over its bound; absent provenance means unknown.
-    const runs = filtered.slice(offset, offset + limit);
+    return { runs: rows.slice(offset, offset + limit), total, ...(since ? { since } : {}) };
+  }
 
-    return { runs, total };
+  /**
+   * The matching rows, newest first. A question with a range gets all of it, from the file where memory ends. Without a
+   * range the answer covers the last RECENT_DAYS and says so in `since`; only a question about one job that finds fewer
+   * than `wanted` rows also gets the older ones, or a job that runs monthly would look as if it had never run.
+   * With `also` only the rows matter, not `total`.
+   */
+  private select(
+    opts: { slug?: string; result?: JobRun['result']; sinceHours?: number; excludeSideRuns?: boolean },
+    wanted: number,
+    also?: (r: JobRun) => boolean,
+  ): { rows: JobRun[]; total: number; since?: string } {
+    const recent = this.getDeduplicatedRuns();
+    const cutoff = opts.sinceHours ? new Date(Date.now() - opts.sinceHours * 60 * 60 * 1000).toISOString() : undefined;
+    const matches = (r: JobRun, from?: string): boolean => {
+      if (opts.slug && r.slug !== opts.slug) return false;
+      if (opts.result && r.result !== opts.result) return false;
+      if (opts.excludeSideRuns && isSideRun(r)) return false;
+      if (from && r.startedAt < from) return false;
+      return !also || also(r);
+    };
+    // Every writer stamps startedAt with toISOString(), so a plain comparison gives the order localeCompare gave;
+    // localeCompare on every row of a large ledger held the main thread for seconds per call.
+    const answer = (rows: JobRun[], more = 0, since?: string) => ({ rows: rows.sort(newestFirst), total: rows.length + more, since });
+
+    if (this.start === 0) return answer(recent.filter((r) => matches(r, cutoff)));
+    if (cutoff) {
+      const rows = cutoff < this.completeFrom ? this.withOldRows(recent, cutoff, (r) => matches(r)) : recent;
+      return answer(rows.filter((r) => matches(r, cutoff)));
+    }
+    const since = daysAgo(RECENT_DAYS);
+    const last = recent.filter((r) => matches(r, since));
+    if (!opts.slug || last.length >= wanted) return answer(last, 0, since);
+
+    const jobs = this.oldJobs();
+    if (!jobs) return answer(last, 0, since);
+    const job = jobs.get(opts.slug);
+    if (!job) return answer(recent.filter((r) => matches(r)));
+    const inMemory = new Set(recent.map((r) => r.runId));
+    const kept = job.runs.filter((r) => !inMemory.has(r.runId));
+    const rows = [...recent.filter((r) => matches(r)), ...kept.filter((r) => matches(r))];
+    if (job.count <= job.runs.length) return answer(rows);
+    // More runs than were kept: they are counted, unless a filter hides how many of them match.
+    if (rows.length >= wanted && (also || (!opts.result && !opts.excludeSideRuns))) return answer(rows, job.count - job.runs.length);
+    return answer(this.withOldRows(recent, undefined, (r) => matches(r)).filter((r) => matches(r)));
   }
 
   /**
@@ -583,16 +668,22 @@ export class JobRunHistory {
    * as local only when this history has no machine id either.
    */
   localRunsForSlug(slug: string, limit: number): JobRun[] {
-    const { runs } = this.query({ slug, limit: 10000 });
-    const mine = runs.filter(r => (r.machineId ?? null) === (this.machineId ?? null));
-    return mine.slice(0, Math.max(0, limit));
+    const wanted = Math.max(0, limit);
+    return this.select({ slug }, wanted, (r) => (r.machineId ?? null) === (this.machineId ?? null)).rows.slice(0, wanted);
   }
 
   /**
-   * Get aggregated stats for a specific job.
+   * Get aggregated stats for a specific job. Without a range they cover the last RECENT_DAYS (`since` says so);
+   * only the last run is named however old it is.
    */
   stats(slug: string, sinceHours?: number): JobRunStats {
-    return this.statsOf(slug, this.query({ slug, sinceHours, limit: 10000 }).runs);
+    const { rows, since } = this.select({ slug, sinceHours }, 0);
+    const stats = this.statsOf(slug, rows.slice(0, 10000));
+    if (since) {
+      stats.since = since;
+      stats.lastRun ??= this.query({ slug, limit: 1 }).runs[0];
+    }
+    return stats;
   }
 
   /** The figures of one job from its own rows, newest first. */
@@ -651,13 +742,13 @@ export class JobRunHistory {
   allStats(sinceHours?: number): JobRunStats[] {
     // One pass over the ledger for all jobs. Asking stats() per job read every
     // row once per job and held the main thread for seconds on a large ledger.
-    const { runs } = this.query({ sinceHours, limit: Infinity });
+    const { rows: runs, since } = this.select({ sinceHours }, 0);
     const bySlug = new Map<string, JobRun[]>();
     // Only jobs with a run among the newest 100,000 rows are listed.
     for (const run of runs.slice(0, 100000)) if (!bySlug.has(run.slug)) bySlug.set(run.slug, []);
     for (const run of runs) bySlug.get(run.slug)?.push(run);
 
-    const result = [...bySlug].map(([slug, own]) => this.statsOf(slug, own.slice(0, 10000)));
+    const result = [...bySlug].map(([slug, own]) => ({ ...this.statsOf(slug, own.slice(0, 10000)), ...(since ? { since } : {}) }));
 
     // Sort by most recent run
     result.sort((a, b) => {
@@ -694,7 +785,7 @@ export class JobRunHistory {
    * null when nothing of that execution's note could be stored.
    * This is the primary continuity mechanism between job executions.
    *
-   * Scans the raw JSONL in reverse (newest entries last) to correctly handle
+   * Scans the rows in reverse (newest entries last) to correctly handle
    * runs that start within the same millisecond.
    */
   getLastHandoff(slug: string): { handoffNotes: string; stateSnapshot?: Record<string, unknown>; fromRunId: string; fromSession: string; completedAt: string } | null {
@@ -705,19 +796,12 @@ export class JobRunHistory {
     for (let i = deduped.length - 1; i >= 0; i--) {
       const run = deduped[i];
       if (run.slug === slug && typeof run.handoffNotes === 'string' && run.result !== 'pending') {
-        // Empty: this run left a note, but nothing of it fitted. An older one would pass for the newest.
-        if (!run.handoffNotes) return null;
-        return {
-          handoffNotes: run.handoffNotes,
-          stateSnapshot: run.stateSnapshot,
-          fromRunId: run.runId,
-          fromSession: run.sessionId,
-          completedAt: run.completedAt ?? run.startedAt,
-        };
+        return noteOf(run);
       }
     }
 
-    return null;
+    const older = this.oldJobs()?.get(slug)?.note;
+    return older ? noteOf(older) : null;
   }
 
   /**
@@ -729,7 +813,96 @@ export class JobRunHistory {
     for (let i = all.length - 1; i >= 0; i--) {
       if (all[i].runId === runId) return all[i];
     }
-    return null;
+    return this.start === 0 ? null : this.findOldRun(runId);
+  }
+
+  /** The last row of a run in the part that is not in memory, found by its bytes and not by parsing every row. */
+  private findOldRun(runId: string): JobRun | null {
+    const needle = Buffer.from(`"runId":${JSON.stringify(runId)}`);
+    let found: JobRun | null = null;
+    const ok = this.readOldPart(0, (lines) => {
+      let at = lines.lastIndexOf(needle);
+      while (at >= 0) {
+        const from = lines.lastIndexOf(10, at) + 1;
+        const row = parseRow(lines.toString('utf-8', from, lines.indexOf(10, at)));
+        if (row?.runId === runId) { found = row; return; }
+        at = from > 0 ? lines.lastIndexOf(needle, from - 1) : -1;
+      }
+    });
+    return ok ? found : null;
+  }
+
+  /** Memory's rows and the matching older ones from `from` on. For one answer only: the old rows are not kept. */
+  private withOldRows(recent: JobRun[], from: string | undefined, matches: (r: JobRun) => boolean): JobRun[] {
+    const inMemory = new Set(recent.map((r) => r.runId));
+    const rows = new Map<string, JobRun>();
+    this.eachOldRow(from, (row) => {
+      if (inMemory.has(row.runId)) return; // memory has its newer version
+      // A later version of a run may no longer match (it was pending before), so the last one decides.
+      if (matches(row)) rows.set(row.runId, row); else rows.delete(row.runId);
+    });
+    return [...rows.values(), ...recent];
+  }
+
+  /** One pass over the old part at the first need. A pass that failed is not remembered, or it would read as "never ran". */
+  private oldJobs(): Map<string, { runs: JobRun[]; count: number; note: JobRun | null }> | null {
+    if (this.start === 0) return null;
+    if (this.old?.start === this.start) return this.old.jobs;
+    const jobs = new Map<string, { runs: Map<string, JobRun>; ids: Set<string>; note: JobRun | null }>();
+    const ok = this.eachOldRow(undefined, (row) => {
+      if (typeof row.slug !== 'string') return; // a migration row is no run of a job
+      let job = jobs.get(row.slug);
+      if (!job) jobs.set(row.slug, job = { runs: new Map(), ids: new Set(), note: null });
+      job.ids.add(row.runId);
+      job.runs.delete(row.runId);
+      job.runs.set(row.runId, row);
+      if (job.runs.size > 4 * OLD_ROWS_PER_JOB) job.runs = new Map([...job.runs.values()].sort(newestFirst).slice(0, OLD_ROWS_PER_JOB).map((r) => [r.runId, r]));
+      if (typeof row.handoffNotes === 'string' && row.result !== 'pending' && (!job.note || row.startedAt >= job.note.startedAt)) job.note = row;
+    });
+    if (!ok) return null;
+    this.old = {
+      start: this.start,
+      jobs: new Map([...jobs].map(([slug, j]) => [slug, { runs: [...j.runs.values()].sort(newestFirst).slice(0, OLD_ROWS_PER_JOB), count: j.ids.size, note: j.note }])),
+    };
+    return this.old.jobs;
+  }
+
+  /** Every readable row before memory's first one, oldest first, from about `from` on. */
+  private eachOldRow(from: string | undefined, use: (row: JobRun) => void): boolean {
+    return this.readOldPart(from, (lines) => {
+      for (const line of lines.toString('utf-8').split('\n')) {
+        const row = line ? parseRow(line) : null;
+        if (row) use(row);
+      }
+    });
+  }
+
+  /** The bytes before memory's first row, in pieces of whole lines. False, and an unhealthy read, when they could not be read. */
+  private readOldPart(from: string | 0 | undefined, use: (lines: Buffer) => void): boolean {
+    let fd: number | null = null;
+    try {
+      fd = fs.openSync(this.file, 'r');
+      let at = from ? findStart(fd, this.start, from) : 0;
+      let rest: Buffer = Buffer.alloc(0);
+      const piece = Buffer.allocUnsafe(PIECE_BYTES);
+      while (at < this.start) {
+        const read = fs.readSync(fd, piece, 0, Math.min(PIECE_BYTES, this.start - at), at);
+        if (read === 0) throw new Error('the ledger ended before its recent part');
+        at += read;
+        const all = Buffer.concat([rest, piece.subarray(0, read)]);
+        const end = all.lastIndexOf(10) + 1;
+        if (end > 0) use(all.subarray(0, end));
+        rest = all.subarray(end);
+      }
+      return true;
+    } catch (error) {
+      // @silent-fallback-ok: said through isReadHealthy() and the log; the answer then holds memory's rows only
+      this.lastReadHealthy = false;
+      console.error(`[JobRunHistory] Failed to read the older runs:`, error);
+      return false;
+    } finally {
+      if (fd !== null) fs.closeSync(fd);
+    }
   }
 
   /**
@@ -782,6 +955,7 @@ export class JobRunHistory {
    * Compact the JSONL file on startup: deduplicate entries so each runId
    * has exactly one record (the final state). This collapses pending → completed
    * pairs without losing any completed data. Nothing is ever deleted.
+   * Only the rows in memory are looked at; the older part of a large file stays as it is.
    *
    * The rewrite is skipped while duplicates are at most a tenth of the rows.
    * Readers de-duplicate in memory, so a skipped rewrite changes no answer; doing
@@ -803,6 +977,7 @@ export class JobRunHistory {
 
     const deduped = Array.from(byId.values());
     const removed = lines.length - deduped.length;
+    const sizeRead = this.cachedSize;
 
     if (removed * 10 > lines.length || this.unparsedLines > 0) {
       // Sort by startedAt to preserve chronological order in the file
@@ -811,7 +986,19 @@ export class JobRunHistory {
       // Temp file + rename: a start killed during an in-place write left a truncated ledger.
       const tmp = `${this.file}.tmp-${process.pid}`;
       try {
-        fs.writeFileSync(tmp, content);
+        if (this.start === 0) fs.writeFileSync(tmp, content);
+        else {
+          // The part that was not loaded goes over byte for byte.
+          fs.copyFileSync(this.file, tmp, fs.constants.COPYFILE_FICLONE);
+          fs.truncateSync(tmp, this.start);
+          fs.appendFileSync(tmp, content);
+        }
+        // Another process may have appended since the read (`instar job handoff`, the server that is just ending): its row
+        // is not in the copy. Then this start keeps the file as it is. Only an append between these two lines is missed.
+        if (fs.statSync(this.file).size !== sizeRead) {
+          SafeFsExecutor.safeRmSync(tmp, { force: true, operation: 'JobRunHistory.compact.file-grew' });
+          return;
+        }
         fs.renameSync(tmp, this.file);
       } catch (err) {
         // The ledger is untouched (the write went to the temp file) and the rows and
@@ -1035,15 +1222,40 @@ export class JobRunHistory {
     }).filter(Boolean) as JobRun[];
   }
 
+  /** The rows of the last RECENT_DAYS, and a day more for rows out of order; all rows of a small file. Sets where they begin. */
+  private readRecent(size: number): JobRun[] {
+    this.start = 0;
+    this.completeFrom = '';
+    if (size <= LOAD_WHOLE_BYTES) return this.parseJsonl(fs.readFileSync(this.file, 'utf-8'));
+    const completeFrom = daysAgo(RECENT_DAYS);
+    const fd = fs.openSync(this.file, 'r');
+    try {
+      const start = findStart(fd, size, daysAgo(RECENT_DAYS + 1));
+      const buf = Buffer.allocUnsafe(size - start);
+      let read = 0;
+      while (read < buf.length) {
+        const n = fs.readSync(fd, buf, read, buf.length - read, start + read);
+        if (n === 0) break;
+        read += n;
+      }
+      const runs = this.parseJsonl(buf.toString('utf-8', 0, read));
+      this.start = start;
+      this.completeFrom = start === 0 ? '' : completeFrom;
+      return runs;
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+
   /**
-   * Read all entries — cache-aware. Returns the parsed rows in file (append)
-   * order. The result is the SAME as a full readFileSync+parse, but the
+   * Read all entries in memory's reach — cache-aware. Returns the parsed rows in file (append)
+   * order: all of a small file, else the recent part (see readRecent). The
    * per-call cost is O(bytes-appended-since-last-read), not O(file-size):
    *
    *   - file unchanged (size + mtime match the cache) → return the cache, no IO.
    *   - file grew with an intact prefix → read ONLY the appended tail and merge.
    *   - file shrank / was rewritten (compaction, external truncation) → one
-   *     full re-read (rare).
+   *     new read of the recent part (rare).
    *
    * On any read error the cache is cleared and an empty list is returned (the
    * historical fail-safe).
@@ -1054,6 +1266,7 @@ export class JobRunHistory {
       this.cachedRuns = [];
       this.cachedSize = 0;
       this.cachedMtimeMs = 0;
+      this.start = 0;
       return [];
     }
 
@@ -1092,8 +1305,7 @@ export class JobRunHistory {
       }
 
       // Full re-read: first read, or the file shrank / was rewritten.
-      const content = fs.readFileSync(this.file, 'utf-8');
-      const runs = this.parseJsonl(content);
+      const runs = this.readRecent(size);
       this.cachedRuns = runs;
       this.cachedSize = size;
       this.cachedMtimeMs = mtimeMs;
