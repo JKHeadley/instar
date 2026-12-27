@@ -85,7 +85,7 @@ export class OrderStore {
    * (by id) are skipped (and, for an order action, its patch too), so a retried
    * write changes nothing.
    */
-  async appendEvents(orderId: string, events: OrderEvent[], patch?: Partial<Pick<OrderBlock, 'creationNotice' | 'adoptedBy' | 'expectedResult' | 'kind'>>, opts: { patchOnlyWithNewEvents?: boolean } = {}): Promise<LocalOrder> {
+  async appendEvents(orderId: string, events: OrderEvent[], patch?: Partial<Pick<OrderBlock, 'creationNotice' | 'adoptedBy' | 'expectedResult' | 'kind' | 'sourceMessageId'>>, opts: { patchOnlyWithNewEvents?: boolean } = {}): Promise<LocalOrder> {
     const found = this.findLocal(orderId);
     if (!found) throw new OrderError('order-not-found', `no order ${orderId} on this machine`, 404);
     const updated = await this.tracker.mutate(found.commitment.id, (c) => {

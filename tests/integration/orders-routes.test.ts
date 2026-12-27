@@ -27,6 +27,8 @@ const auth = { Authorization: `Bearer ${AUTH}` };
 let tmpDir: string;
 let server: Server | null = null;
 let liveCtx: RouteContext | null = null;
+/** What the stubbed router answers to a send; `throw` is a letter that never left. */
+let sendPhase = 'delivered';
 let routed: Array<{ to: { session: string; machine: string }; type: string; subject: string; body: string }>;
 
 const sessions = [
@@ -37,6 +39,7 @@ const sessions = [
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orders-routes-'));
   routed = [];
+  sendPhase = 'delivered';
 });
 afterEach(async () => {
   // A pass requested after an order was recorded must finish before the tmp dir goes.
@@ -52,8 +55,9 @@ async function boot(opts: { enabled?: boolean; timeZone?: string } = {}) {
   const messageRouter = {
     forceLocalSender: (from: unknown) => from,
     send: async (_from: unknown, to: { session: string; machine: string }, type: string, _p: string, subject: string, body: string) => {
+      if (sendPhase === 'throw') throw new Error('made-up send failure');
       routed.push({ to, type, subject, body });
-      return { messageId: `msg-${routed.length}`, threadId: 't', phase: 'delivered' };
+      return { messageId: `msg-${routed.length}`, threadId: 't', phase: sendPhase };
     },
   };
   const ctx = {
@@ -186,12 +190,53 @@ describe('order routes', () => {
     // The letter can be gone when the order falls due: its beginning stays with the order.
     expect(block.body).toBe(text.slice(0, 500));
     expect(block.sourceMessageId).toBe('msg-1');
-    // The notice says which letter it belongs to.
+    // The letter arrived whole and names its order, so no second letter follows, and the number in it closes the order.
+    await request(app).post('/follow-through/pass').set(auth).send({});
+    expect(routed).toHaveLength(1);
+    expect(routed[0].body.startsWith(`${text}\n\n`)).toBe(true);
+    const named = /This letter is order (ord_[0-9a-f]{20}), due (\S+)\./.exec(routed[0].body)!;
+    expect(named.slice(1)).toEqual([res.body.orderRecorded, due]);
+    const done = await request(app).post(`/orders/${named[1]}/deliver`).set(auth).set('X-Instar-Session', 'echo-assignee').send({ evidence: 'made-up proof' });
+    expect(done.body.state).toBe('delivered');
+  });
+
+  it('a letter that was only stored names its order too, and the separate notice still comes, once', async () => {
+    const { app } = await boot({ enabled: true });
+    sendPhase = 'received';
+    const res = await letter(app, 'Made-up first line.', { orderDueAt: later(4) });
+    sendPhase = 'delivered';
+    expect(routed[0].body).toContain(`This letter is order ${res.body.orderRecorded},`);
+    await request(app).post('/follow-through/pass').set(auth).send({});
     await request(app).post('/follow-through/pass').set(auth).send({});
     const notices = routed.filter((m) => m.subject.includes(res.body.orderRecorded));
     expect(notices).toHaveLength(1);
     expect(notices[0].body).toContain('It belongs to a letter you were sent: GET /messages/msg-1.');
     expect(notices[0].body).toContain('Made-up first line.');
+  });
+
+  it('a letter that never left gives no order and no notice; sent again it is the order', async () => {
+    const { app } = await boot({ enabled: true });
+    const orderDueAt = later(4);
+    sendPhase = 'throw';
+    expect((await letter(app, 'A made-up task.', { orderDueAt })).status).toBe(400);
+    sendPhase = 'delivered';
+    await request(app).post('/follow-through/pass').set(auth).send({});
+    expect(routed).toEqual([]);
+    expect(await allOrders(app)).toEqual([expect.objectContaining({ unconfirmed: true })]);
+
+    const res = await letter(app, 'A made-up task.', { orderDueAt });
+    expect(routed.map((m) => m.body)).toEqual([expect.stringContaining(`This letter is order ${res.body.orderRecorded},`)]);
+    expect(await allOrders(app)).toEqual([expect.objectContaining({ orderId: res.body.orderRecorded, unconfirmed: false })]);
+  });
+
+  it('when the order cannot be stored the letter leaves without a number, and the answer says so', async () => {
+    const { app, tracker } = await boot({ enabled: true });
+    vi.spyOn(tracker, 'record').mockImplementation(() => { throw new Error('made-up storage failure'); });
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    const res = await letter(app, 'A made-up task.', { orderDueAt: later(4) });
+    expect(res.status).toBe(201);
+    expect(res.body.orderNotRecorded).toMatch(/its order was not recorded/);
+    expect(routed.map((m) => m.body)).toEqual(['A made-up task.']);
   });
 
   it('the same letter sent again stays one order; the same letter to a second session is a second order', async () => {
@@ -204,6 +249,8 @@ describe('order routes', () => {
     const other = await letter(app, 'A made-up task.', { orderDueAt }, 'echo-third');
     expect(first.body.orderRecorded).toMatch(/^ord_/);
     expect(again.body.orderRecorded).toBe(first.body.orderRecorded);
+    expect(routed[1].body).toBe(routed[0].body);
+    expect(routed[0].body).toContain(first.body.orderRecorded);
     expect(other.body.orderRecorded).toMatch(/^ord_/);
     expect((await allOrders(app)).map((o) => o.assignee).sort()).toEqual(['telegram:202', 'telegram:303']);
   });
@@ -221,6 +268,7 @@ describe('order routes', () => {
     expect(again.status).toBe(201);
     expect(again.body).not.toHaveProperty('orderRecorded');
     expect(again.body.orderNotRecorded).toContain(`${id} before, and that one is ${state}`);
+    expect(routed[1].body).toBe('A made-up task.');
     expect(await allOrders(app)).toHaveLength(1);
 
     const other = await letter(app, 'A made-up task, once more.', { orderDueAt });

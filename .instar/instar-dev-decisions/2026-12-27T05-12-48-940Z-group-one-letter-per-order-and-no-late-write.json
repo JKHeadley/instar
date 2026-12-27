@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-27T05:12:48.940Z",
+  "slug": "group-one-letter-per-order-and-no-late-write",
+  "headCommit": "ad85dcd55ad28499139018d814d9c4906f481d0f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 63,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SubscriptionAccountEmailRepair.ts",
+      "src/orders/OrderService.ts",
+      "src/orders/OrderStore.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 55,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a364479a84bed6f79dc6916d220a6f06aae26bbf2fe4c1aac1000493817beef8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added. One line at the end of a letter, one more condition before a write.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T05-12-26-015Z-group-one-letter-per-order-and-no-late-write-16513e3a.json",
+      "hash": "f150cefe2f2201f89049fb38a95f7a538be8368a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-letter-per-order-and-no-late-write.md",
+      "hash": "c9dc161af78be49f0d67e7108909e87dd44d796c",
+      "stagedHash": "c9dc161af78be49f0d67e7108909e87dd44d796c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 106
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 81
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SubscriptionAccountEmailRepair.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "800d1b01cf7b3fe30b8c962b69e337b4a0185dff",
+        "stagedBlob": "ebd65e3c8ab1478f7fcc72a926907aca23133e8d"
+      },
+      {
+        "path": "src/orders/OrderService.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "1a127ad4af90581a61a366c3cb50aa7dea6ef5b5",
+        "stagedBlob": "177428ed8be62a161471265a98071b27f2d30930"
+      },
+      {
+        "path": "src/orders/OrderStore.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3ab4130c29c3e5fd4ebc16810a21c7ff11c57b72",
+        "stagedBlob": "e301c55f9b1642d3bf87ef9e2d60cadce2fc2b25"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 34,
+        "deleted": 6,
+        "baseBlob": "49bf375808d19a9387c02f7874e304675f21166c",
+        "stagedBlob": "46a922af80545d8e8068badfd5795ee684585b9d"
+      }
+    ]
+  }
+}

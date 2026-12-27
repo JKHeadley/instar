@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SubscriptionPool } from '../../src/core/SubscriptionPool.js';
 import { repairMissingSubscriptionEmails } from '../../src/core/SubscriptionAccountEmailRepair.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -77,6 +77,33 @@ describe('repairMissingSubscriptionEmails', () => {
     );
     expect(result.unresolved).toEqual([{ accountId: 'legacy', reason: 'account-binding-changed' }]);
     expect(pool.listEmailGaps()).toHaveLength(1);
+  });
+
+  // The sweep ends by a timer, and a timer can end a moment before the wall clock reads the deadline
+  // (1 of 400 on Node 24). Here the wall clock stands still, so only the end of the sweep itself can refuse.
+  it('writes nothing after the sweep has come back, whatever the wall clock says', async () => {
+    const { pool } = legacyPool();
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    let committed!: () => void;
+    const settled = new Promise<void>((resolve) => { committed = resolve; });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    try {
+      const result = await repairMissingSubscriptionEmails(pool, {
+        resolveSlotTenant: async () => {
+          await answered;
+          setImmediate(committed); // after the write, which follows this answer without another wait
+          return { email: 'owner@example.com' };
+        },
+      }, { tenantOf: () => 'legacy', version: 1 }, { timeoutMs: 15 });
+      expect(result.unresolved).toEqual([{ accountId: 'legacy', reason: 'reconciliation-timeout' }]);
+      answer();
+      await settled;
+      expect(pool.listEmailGaps()).toHaveLength(1);
+      expect(result.repaired).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('settles at the whole-sweep deadline and prevents a late identity commit', async () => {

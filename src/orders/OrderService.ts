@@ -167,6 +167,25 @@ export class OrderService {
     return { block: local.block, view: local.view, storedOn: self, forwarded: false };
   }
 
+  /**
+   * An order that a letter names is stored before the letter leaves, unconfirmed: a letter that never left gives no
+   * order, and sent again it finds the same number. Once it has left, this makes the order count. `told` says that the
+   * letter reached its receiver; only then is the separate notice left out.
+   */
+  async confirmLetter(orderId: string, letter: { messageId: string; told: boolean }, caller: OrderCaller): Promise<void> {
+    const local = this.d.store.findLocal(orderId);
+    if (local && !local.view.unconfirmed) return;
+    if (!local || local.block.adoptedBy) {
+      // Another machine took the row over meanwhile: confirmed there, with the ordinary notice.
+      await this.act(orderId, 'confirm', { expectedResult: local?.block.expectedResult, kind: local?.block.kind }, caller);
+      return;
+    }
+    await this.d.store.appendEvents(orderId, [{
+      eventId: newEventId(), originMachineId: this.d.selfMachineId(), kind: 'confirm', at: new Date(this.nowMs()).toISOString(), actor: this.actorOf(caller),
+    }], { creationNotice: letter.told ? 'sent' : 'pending', sourceMessageId: letter.messageId });
+    this.d.triggerPass?.();
+  }
+
   /** Apply an order-write arriving from another machine. Never forwards again. */
   async applyForwarded(p: OrderWritePayload): Promise<ForwardOutcome> {
     try {
