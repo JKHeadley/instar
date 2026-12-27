@@ -7976,12 +7976,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * ingress must replace that incarnation rather than retrying unverifiable
    * injections forever. This is deliberately separate from isSessionAlive():
    * process liveness remains truthful for watchdog/reaper callers.
+   * A session started without a text takes its first message at the ready prompt. Before that prompt
+   * it is started again with the message, so a person who writes at once reads no error.
    */
   requiresCodexGenerationRespawn(tmuxSession: string, now = Date.now(), graceMs = 120_000): boolean {
     if (!this.stageBActivation.active) return false;
     const session = this.state.listSessions({ status: 'running' })
       .find((candidate) => candidate.tmuxSession === tmuxSession);
     if (!session || session.framework !== 'codex-cli' || session.claudeSessionId) return false;
+    if (session.startedWithoutText) return this.firstMessagePaneState(tmuxSession) !== 'ready';
     const startedAt = Date.parse(session.startedAt);
     return Number.isFinite(startedAt) && now - startedAt >= graceMs;
   }
@@ -11709,6 +11712,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       ...(options?.slackChannelId ? { slackChannelId: options.slackChannelId } : {}),
       ...(options?.triggeredBy ? { triggeredBy: options.triggeredBy } : {}),
       prompt: effectiveInitialMessage,
+      ...(framework === CODEX_CLI_FRAMEWORK && !effectiveInitialMessage && !options?.resumeSessionId ? { startedWithoutText: true } : {}),
       maxDurationMinutes: this.effectiveMaxDurationMinutes,
       // R2.8/L13: record the spawn cwd so a resume-queue entry can revive
       // this session in ITS tree (worktree round-trip).
@@ -13353,11 +13357,50 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return (this.injectionSequencerInstance ??= new InjectionSequencer());
   }
 
+  /** The running Codex session under this name that was started without a text, has none yet and shows its ready prompt. */
+  private silentStartReadyForText(tmuxSession: string): Session | undefined {
+    if (!this.stageBActivation.active) return undefined;
+    const session = this.state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === tmuxSession);
+    return session?.startedWithoutText && !session.claudeSessionId && this.firstMessagePaneState(tmuxSession) === 'ready' ? session : undefined;
+  }
+
+  /**
+   * The first text of a session started without one takes the way of a start text: recorded before it
+   * is typed, typed only at the ready prompt, and the record goes once it is submitted. Codex writes its
+   * transcript with the first turn only, so without that record this text was refused for good.
+   */
+  private injectFirstTextOfSilentStart(
+    session: Session, text: string, conversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void,
+    writeGate?: () => boolean, beforeDelayedEnter?: () => void, telegramInbound?: TelegramInboundIdentity,
+  ): boolean {
+    const { tmuxSession, telegramTopicId } = session;
+    const given = conversationId ? Number(conversationId) : NaN;
+    this.pendingInjects.record({
+      tmuxSession, initialMessage: sanitizeTypedText(text), telegramTopicId,
+      ...(telegramTopicId !== undefined ? { telegramSessionId: session.id } : {}),
+      conversationId: Number.isSafeInteger(given) ? given : telegramTopicId, freshPreRolloutBootstrap: true,
+    });
+    this.state.saveSession({ ...session, startedWithoutText: undefined });
+    let gateHeld = false;
+    const accepted = this.rawInject(tmuxSession, text, conversationId,
+      () => { this.pendingInjects.clear(tmuxSession); onHandedOff?.(); }, onSubmitted,
+      () => !(gateHeld = !this.firstMessageWriteGate(tmuxSession) || writeGate?.() === false),
+      () => { this.firstMessageDelayedEnterCheck(tmuxSession, text); beforeDelayedEnter?.(); }, false, telegramInbound);
+    if (!accepted) {
+      // The sender hears "no" and may send it again: a kept record would type it a second time.
+      this.pendingInjects.clear(tmuxSession);
+      if (gateHeld || this.refusedBeforeTyping.has(tmuxSession)) this.state.saveSession(session); // nothing was typed
+    }
+    return accepted;
+  }
+
   /**
    * Raw tmux send-keys injection. No validation — just sends text to the session.
    * Used by injectMessage after provenance checks pass.
    */
   private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void, writeGate?: () => boolean, beforeDelayedEnter?: () => void, immediateOnly = false, telegramInbound?: TelegramInboundIdentity): boolean {
+    const silentStart = immediateOnly ? undefined : this.silentStartReadyForText(tmuxSession);
+    if (silentStart) return this.injectFirstTextOfSilentStart(silentStart, text, authoritativeConversationId, onHandedOff, onSubmitted, writeGate, beforeDelayedEnter, telegramInbound);
     this.queuedNotTyped.delete(tmuxSession);
     this.refusedBeforeTyping.delete(tmuxSession);
     // Every refusal below returns before any pane effect: nothing was typed, so the
