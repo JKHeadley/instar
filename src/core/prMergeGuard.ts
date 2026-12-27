@@ -768,6 +768,7 @@ INSTAR_MERGE_PY
     [ -n "$KIND" ] || continue
     if [ "$KIND" = "REFUSE" ]; then
       echo "BLOCKED: The pull request check stopped this command. $PR_NUM." >&2
+      echo "To write program source or tests in your own work copy, use the file editing tools." >&2
       echo "If it is text (a message, title or note), rephrase it, send it as its own command through a quoted heredoc (<<'EOF') read by git commit -F - or gh pr create/comment -F -, or write it with your file tool and pass it with -F / --body-file." >&2
       echo "If it is a merge, use the plain form with the PR number and repository, for example: gh pr merge 1234 -R owner/repo --squash" >&2
       echo "(or 'gh pr merge 1234 -R owner/repo --auto', which GitHub merges once the repository's required checks pass)." >&2

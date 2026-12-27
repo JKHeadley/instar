@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-clear-warnings-and-a-named-way",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T11:27:00.916Z",
+  "artifactPath": "upgrades/side-effects/group-clear-warnings-and-a-named-way.md",
+  "artifactSha256": "0069a4b2798859e23577312e40a4d7db0c9b13003e0b196a10f5c5b010fe5da4",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/PreToolLook.ts",
+    "src/core/instarSettingsHooks.ts",
+    "src/core/prMergeGuard.ts",
+    "src/monitoring/ownedRepos/OwnedRepoRegistry.ts",
+    "tests/e2e/signin-profile-guard-lifecycle.test.ts",
+    "tests/integration/fold-marker-guard-settings.test.ts",
+    "tests/unit/PostUpdateMigrator-pretooluse-parity.test.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts",
+    "tests/unit/init-installs-every-referenced-hook.test.ts",
+    "tests/unit/init-settings-matches-migrated-settings.test.ts",
+    "tests/unit/instar-settings-hooks.test.ts",
+    "tests/unit/migration-parity-hooks.test.ts",
+    "tests/unit/owned-repo-registry.test.ts",
+    "tests/unit/standdown-guard-hook.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/clear-warnings-and-a-named-way.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-clear-warnings-and-a-named-way.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bfa3a4f167f22ca1eadcd49adf4b53ed6d6e9b96a5712cab7f537bb53812eaf5",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-27T11:27:01.871Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

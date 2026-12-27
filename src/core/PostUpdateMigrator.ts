@@ -44,6 +44,7 @@ export const QUIET_NOTIFICATIONS_CLAUDEMD_SECTION = `
 Automated notices belong in the dashboard Notifications feed and internal records. Conversational replies and notices serving a specific inbound message keep flowing. Check GET /notifications/selectivity and GET /notifications/quiet?scope=pool when the user asks what stayed quiet. Category push is an explicit operator choice: use POST /notifications/categories/:id/push with confirmedBy and a recent operator-bound confirmingMessageId, or the PIN-confirmed dashboard toggle. ${QUIET_JOB_CHOICE_SENTENCE} Never grant yourself push and never label a scheduled report as a reply. Keep overseer findings and repairs in handoffs; a Bugs-hub post must name an unresolved impact and the one action only the operator can provide. Own bounded checks and recovery before escalating. Other agents start dark or in observation mode and enforce only at the operator flip; Echo follows the current directive.
 `;
 import { signinProfileGuardHook } from './SigninProfileGuard.js';
+import { PRETOOL_LOOK_FILENAME, preToolLookHook } from './PreToolLook.js';
 import { failureCalloutAwareness, FAILURE_CALLOUT_HEADING } from './failureCalloutAwareness.js';
 import { ORIGIN_LOCAL_GITIGNORE } from '../messaging/telegram-origin/OriginLocalPaths.js';
 
@@ -96,7 +97,7 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { registryMirrorPaths } from './standardsRegistryPath.js';
 import { SafeGitExecutor } from './SafeGitExecutor.js';
-import { ensureInstarBashPreToolUseHooks, ensureInstarUserPromptSubmitHooks, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, type SettingsMatcherEntry } from './instarSettingsHooks.js';
+import { ensureInstarBashPreToolUseHooks, ensureInstarUserPromptSubmitHooks, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, removeRegistrationsBehindLook, type SettingsMatcherEntry } from './instarSettingsHooks.js';
 import { resolveAgentHome as resolveAgentHomeForWorktree, ensureWorktreeSpotlightExclusion, ensureClaudeTranscriptSpotlightExclusion, ensureAgentDataSpotlightExclusion } from './InstarWorktreeManager.js';
 import { classifyTccProtectedPath, describeTccProtectedPath } from './TccProtectedPathGuard.js';
 import { fileURLToPath } from 'node:url';
@@ -9930,6 +9931,15 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       result.upgraded.push('hooks/instar/fold-marker-guard.js (fold-marker tool policy, PreToolUse *)');
     } catch (err) {
       result.errors.push(`fold-marker-guard.js: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    try {
+      // The one look before the check programs. Always overwritten; migrateSettings takes the separate
+      // registrations out only when this file is on disk.
+      fs.writeFileSync(path.join(instarHooksDir, 'pretool-look.js'), preToolLookHook(), { mode: 0o755 });
+      result.upgraded.push('hooks/instar/pretool-look.js (one look before the check programs, PreToolUse *)');
+    } catch (err) {
+      result.errors.push(`pretool-look.js: ${err instanceof Error ? err.message : String(err)}`);
     }
 
     try {
@@ -20566,7 +20576,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     // external-communication-guard, and post-action-reflection shipped to disk but
     // were never switched on. Both paths now share INSTAR_BASH_PRETOOLUSE_HOOKS so
     // they cannot drift again. Idempotent: appends only missing hooks, never
-    // reorders/removes; safe to re-run. (slopcheck stays in its own block below.)
+    // reorders/removes; safe to re-run.
     {
       const added = ensureInstarBashPreToolUseHooks(preToolUse as SettingsMatcherEntry[]);
       if (added.length > 0) {
@@ -20605,35 +20615,12 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       }
     }
 
-    // Ensure PreToolUse Bash slopcheck-guard hook exists (cherry-pick 2026-05-23).
-    // Existing agents only get new Bash-matcher hooks through an explicit ensure
-    // block here — there is no wholesale settings-template refresh on migration.
-    {
-      const bashEntry = preToolUse.find(e => e.matcher === 'Bash') as
-        { matcher?: string; hooks?: Array<{ command?: string; type?: string; timeout?: number }> } | undefined;
-      const hasSlopcheck = bashEntry?.hooks?.some(h => h.command?.includes('slopcheck-guard'));
-      if (bashEntry && !hasSlopcheck) {
-        bashEntry.hooks = bashEntry.hooks ?? [];
-        bashEntry.hooks.push({
-          type: 'command',
-          command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/slopcheck-guard.js"',
-          timeout: 5000,
-        });
+    // The one look replaces the separate registrations of the checks it starts (slopcheck-guard's too).
+    if (fs.existsSync(path.join(this.config.projectDir, '.instar', 'hooks', 'instar', PRETOOL_LOOK_FILENAME))) {
+      const removed = removeRegistrationsBehindLook(preToolUse as SettingsMatcherEntry[]);
+      if (removed.length > 0) {
         patched = true;
-        result.upgraded.push('.claude/settings.json: added PreToolUse slopcheck-guard hook');
-      } else if (!bashEntry) {
-        // No Bash matcher at all — create one with just slopcheck (rare; most
-        // agents already have a Bash matcher with dangerous-command-guard).
-        preToolUse.push({
-          matcher: 'Bash',
-          hooks: [{
-            type: 'command',
-            command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/slopcheck-guard.js"',
-            timeout: 5000,
-          }] as never,
-        });
-        patched = true;
-        result.upgraded.push('.claude/settings.json: created PreToolUse Bash matcher with slopcheck-guard');
+        result.upgraded.push(`.claude/settings.json: ${PRETOOL_LOOK_FILENAME} replaces ${removed.length} separate PreToolUse registrations`);
       }
     }
 
@@ -22576,8 +22563,9 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
    * Get the content of a named hook template.
    * Used by init.ts to share canonical hook content without duplication.
    */
-  getHookContent(name: 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'pr-hand-lease-guard' | 'doorway-scan-guard' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe' | 'engine-pretool-adapter'): string {
+  getHookContent(name: 'pretool-look' | 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'pr-hand-lease-guard' | 'doorway-scan-guard' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe' | 'engine-pretool-adapter'): string {
     switch (name) {
+      case 'pretool-look': return preToolLookHook();
       case 'signin-profile-guard': return signinProfileGuardHook();
       case 'telegram-origin-guard': return originToolGuardHook();
       case 'session-start': return this.getSessionStartHook();

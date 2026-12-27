@@ -52,8 +52,6 @@ const MIGRATOR_PATH = path.join(REPO_ROOT, 'src/core/PostUpdateMigrator.ts');
  * Audit timestamp: 2026-05-29 (during the pipeline post-mortem PR).
  */
 const INSTALL_VS_MIGRATE_KNOWN_GAPS: Record<string, string> = {
-  'slopcheck-guard.js':
-    'Deferred-install accepted: optional review hook; first auto-update covers it.',
   'scope-coherence-collector.js':
     'Deferred-install accepted: scope-coherence-* hooks are scaffolded by the ' +
     'auto-update path. Follow-up: move to installHooks() for fresh-init parity.',

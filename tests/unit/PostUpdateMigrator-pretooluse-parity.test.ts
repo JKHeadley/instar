@@ -36,13 +36,9 @@ function runMigrateSettings(migrator: PostUpdateMigrator): MigrationResult {
   return result;
 }
 
-const EXPECTED = [
-  'dangerous-command-guard.sh',
-  'grounding-before-messaging.sh',
-  'deferral-detector.js',
-  'external-communication-guard.js',
-  'post-action-reflection.js',
-];
+// The guardrails behind the one look are started by it; what settings must hold is the look itself.
+const EXPECTED = ['dangerous-command-guard.sh', 'pretool-look.js', 'telegram-origin-guard.js'];
+const PRE = '${CLAUDE_PROJECT_DIR}/.instar/hooks/instar';
 
 describe('PostUpdateMigrator.migrateSettings — existing-agent PreToolUse parity', () => {
   let projectDir: string;
@@ -64,10 +60,11 @@ describe('PostUpdateMigrator.migrateSettings — existing-agent PreToolUse parit
     } catch { /* ignore */ }
   });
 
-  function readBashHookFilenames(): Array<string | null> {
+  /** Every PreToolUse instar filename under `Bash` or `*`, in settings order. */
+  function readHookFilenames(): Array<string | null> {
     const s = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-    const bash = (s.hooks?.PreToolUse ?? []).find((e: { matcher?: string }) => e.matcher === 'Bash');
-    return (bash?.hooks ?? []).map((h: { command?: string }) => (h.command ? instarHookFilename(h.command) : null));
+    return (s.hooks?.PreToolUse ?? []).filter((e: { matcher?: string }) => e.matcher === 'Bash' || e.matcher === '*')
+      .flatMap((e: { hooks?: Array<{ command?: string }> }) => (e.hooks ?? []).map((h) => (h.command ? instarHookFilename(h.command) : null)));
   }
 
   it('wires the four dark guardrails into an old agent that only had dangerous-command-guard', () => {
@@ -84,12 +81,10 @@ describe('PostUpdateMigrator.migrateSettings — existing-agent PreToolUse parit
 
     runMigrateSettings(newMigrator(projectDir));
 
-    const names = readBashHookFilenames();
+    const names = readHookFilenames();
     for (const expected of EXPECTED) {
       expect(names).toContain(expected);
     }
-    // slopcheck-guard is also ensured (its own block) — confirms we didn't break it
-    expect(names).toContain('slopcheck-guard.js');
     // no duplicate dangerous-command-guard
     expect(names.filter((n) => n === 'dangerous-command-guard.sh')).toHaveLength(1);
   });
@@ -102,9 +97,9 @@ describe('PostUpdateMigrator.migrateSettings — existing-agent PreToolUse parit
     }, null, 2));
 
     runMigrateSettings(newMigrator(projectDir));
-    const after1 = readBashHookFilenames();
+    const after1 = readHookFilenames();
     const result2 = runMigrateSettings(newMigrator(projectDir));
-    const after2 = readBashHookFilenames();
+    const after2 = readHookFilenames();
 
     expect(after2).toEqual(after1);
     expect(result2.upgraded.filter((u) => u.includes('dark-guardrail wiring'))).toHaveLength(0);
@@ -121,7 +116,52 @@ describe('PostUpdateMigrator.migrateSettings — existing-agent PreToolUse parit
 
     const result = runMigrateSettings(newMigrator(projectDir));
     const wired = result.upgraded.filter((u) => u.includes('dark-guardrail wiring'));
-    expect(wired.some((u) => u.includes('deferral-detector.js'))).toBe(true);
-    expect(wired.some((u) => u.includes('grounding-before-messaging.sh'))).toBe(true);
+    expect(wired.some((u) => u.includes('dangerous-command-guard.sh'))).toBe(true);
+    expect(result.upgraded.some((u) => u.includes('pretool-look.js'))).toBe(true);
+  });
+
+  it('replaces the separate registrations by the one look only when its file is there, keeping hand-made lines and order', () => {
+    const own = { type: 'command', command: 'echo mine' };
+    const byHand = { type: 'command', command: `node "${PRE}/deferral-detector.js" --verbose`, timeout: 5000 };
+    const other = { matcher: 'Bash|Write', hooks: [{ type: 'command', command: `node "${PRE}/standdown-guard.js"` }] };
+    fs.writeFileSync(settingsPath, JSON.stringify({ hooks: { PreToolUse: [
+      { matcher: 'Bash', hooks: [
+        own,
+        { type: 'command', command: `bash "${PRE}/dangerous-command-guard.sh" "$TOOL_INPUT"`, blocking: true },
+        { type: 'command', command: `bash "${PRE}/grounding-before-messaging.sh" "$TOOL_INPUT"`, blocking: false },
+        byHand,
+        { type: 'command', command: `node "${PRE}/pr-hand-lease-guard.js"`, blocking: true, timeout: 6000 },
+        { type: 'command', command: `node "${PRE}/slopcheck-guard.js"`, timeout: 5000 },
+      ] },
+      other,
+      { matcher: '*', hooks: [
+        { type: 'command', command: `node "${PRE}/signin-profile-guard.js"`, blocking: true, timeout: 2000 },
+        { type: 'command', command: `node "${PRE}/telegram-origin-guard.js"`, blocking: true, timeout: 2000 },
+        { type: 'command', command: `node "${PRE}/standdown-guard.js"`, blocking: true, timeout: 2000 },
+      ] },
+    ] } }, null, 2));
+
+    // Without the program on disk the checks keep their own registrations.
+    runMigrateSettings(newMigrator(projectDir));
+    for (const f of ['grounding-before-messaging.sh', 'pr-hand-lease-guard.js', 'slopcheck-guard.js', 'signin-profile-guard.js', 'standdown-guard.js']) {
+      expect(readHookFilenames()).toContain(f);
+    }
+
+    const hooksDir = path.join(projectDir, '.instar', 'hooks', 'instar');
+    fs.mkdirSync(hooksDir, { recursive: true });
+    fs.writeFileSync(path.join(hooksDir, 'pretool-look.js'), '// installed');
+    runMigrateSettings(newMigrator(projectDir));
+    const pre = JSON.parse(fs.readFileSync(settingsPath, 'utf8')).hooks.PreToolUse as Array<{ matcher: string; hooks: Array<{ command: string }> }>;
+    const bash = pre.find((e) => e.matcher === 'Bash')!.hooks;
+    expect(bash[0]).toEqual(own);
+    expect(instarHookFilename(bash[1].command)).toBe('dangerous-command-guard.sh');
+    expect(bash[2]).toEqual(byHand);
+    expect(bash).toHaveLength(3);
+    expect(pre.find((e) => e.matcher === 'Bash|Write')).toEqual(other);
+    expect(pre.find((e) => e.matcher === '*')!.hooks.map((h) => instarHookFilename(h.command))).toEqual(['telegram-origin-guard.js', 'pretool-look.js']);
+
+    const settled = fs.readFileSync(settingsPath, 'utf8');
+    expect(runMigrateSettings(newMigrator(projectDir)).upgraded.filter((u) => u.includes('pretool-look.js'))).toEqual([]);
+    expect(fs.readFileSync(settingsPath, 'utf8')).toBe(settled);
   });
 });

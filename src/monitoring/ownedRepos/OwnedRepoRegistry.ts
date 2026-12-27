@@ -523,7 +523,7 @@ export function defectsFor(
       key: `repos:no-remote:${machineId}`, kind: 'no-remote', machineId, machineName: name, count: noRemote.length,
       repos: noRemote.map((r) => r.displayPath), oldestAt: o ? new Date(o).toISOString() : null,
       title: `${noRemote.length === 1 ? 'A repository' : `${noRemote.length} repositories`} on ${name} exist${noRemote.length === 1 ? 's' : ''} only on that machine`,
-      detail: `${shortList(noRemote.map((r) => r.displayPath))} ${noRemote.length === 1 ? 'has' : 'have'} no copy anywhere else (no remote)${o ? `, oldest work ${age(scan.now - o)} old` : ''}. If ${name} is lost, this work is lost with it.`,
+      detail: `${shortList(noRemote.map((r) => r.displayPath))} ${noRemote.length === 1 ? 'has' : 'have'} no copy anywhere else (no remote). If ${name} is lost, this work is lost with it.`,
     });
   }
   const unpushed = repos.filter((r) => r.state === 'ok' && r.hasOffMachineRemote && r.pastGrace && r.singleCopy.branches > 0);
@@ -533,7 +533,7 @@ export function defectsFor(
     out.push({
       key: `repos:unpushed:${machineId}`, kind: 'unpushed', machineId, machineName: name, count: branches,
       repos: unpushed.map((r) => r.displayPath), oldestAt: o ? new Date(o).toISOString() : null,
-      title: `${branches} branch${branches === 1 ? '' : 'es'} on ${name} ${branches === 1 ? 'has' : 'have'} no copy anywhere else${o ? `, oldest ${age(scan.now - o)}` : ''}`,
+      title: `${branches} branch${branches === 1 ? '' : 'es'} on ${name} ${branches === 1 ? 'has' : 'have'} no copy anywhere else`,
       detail: `Unpushed work in ${shortList(unpushed.map((r) => r.displayPath))}. It exists only on ${name}.`,
     });
   }

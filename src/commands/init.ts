@@ -62,7 +62,8 @@ import { ensurePrerequisites } from '../core/Prerequisites.js';
 import { packageInstallCommand } from '../core/packageInstall.js';
 import { SUPPORTED_FRAMEWORKS } from '../core/TopicFrameworksStore.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
-import { ensureInstarUserPromptSubmitHooks, INSTAR_BASH_PRETOOLUSE_HOOKS, INSTAR_MCP_PRETOOLUSE_HOOKS, INSTAR_WILDCARD_PRETOOLUSE_HOOKS, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, INSTAR_WRITE_PRETOOLUSE_HOOKS, INSTAR_WRITE_PRETOOLUSE_MATCHER, type SettingsMatcherEntry } from '../core/instarSettingsHooks.js';
+import { ensureInstarUserPromptSubmitHooks, INSTAR_BASH_PRETOOLUSE_HOOKS, INSTAR_MCP_PRETOOLUSE_HOOKS, INSTAR_WILDCARD_PRETOOLUSE_HOOKS, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, INSTAR_WRITE_PRETOOLUSE_HOOKS, INSTAR_WRITE_PRETOOLUSE_MATCHER, removeRegistrationsBehindLook, type SettingsMatcherEntry } from '../core/instarSettingsHooks.js';
+import { PRETOOL_LOOK_FILENAME } from '../core/PreToolLook.js';
 import { allocatePort, registerAgent, validateAgentName } from '../core/AgentRegistry.js';
 import { defaultIdentity } from '../scaffold/bootstrap.js';
 import { MachineIdentityManager, ensureGitignore } from '../core/MachineIdentity.js';
@@ -4769,6 +4770,9 @@ if [ -n "$COHERENCE_NOTICE" ]; then printf '{%s}\\n' "$COHERENCE_NOTICE"; fi
   // uncertainty, so on a fresh fleet agent it is one config read per tool call.
   fs.writeFileSync(path.join(hooksDir, 'standdown-guard.js'), migrator.getHookContent('standdown-guard'), { mode: 0o755 });
   fs.writeFileSync(path.join(hooksDir, 'fold-marker-guard.js'), migrator.getHookContent('fold-marker-guard'), { mode: 0o755 });
+  // The one look that starts the checks above and below only when they can act.
+  fs.writeFileSync(path.join(hooksDir, 'pretool-look.js'), migrator.getHookContent('pretool-look'), { mode: 0o755 });
+  fs.writeFileSync(path.join(hooksDir, 'slopcheck-guard.js'), migrator.getHookContent('slopcheck-guard'), { mode: 0o755 });
   fs.writeFileSync(path.join(hooksDir, 'signin-profile-guard.js'), migrator.getHookContent('signin-profile-guard'), { mode: 0o755 });
   fs.writeFileSync(path.join(hooksDir, 'telegram-origin-guard.js'), migrator.getHookContent('telegram-origin-guard'), { mode: 0o755 });
   fs.writeFileSync(path.join(hooksDir, 'post-action-reflection.js'), migrator.getHookContent('post-action-reflection'), { mode: 0o755 });
@@ -5577,6 +5581,10 @@ function installClaudeSettings(projectDir: string, serverPort?: number): void {
     // test asserts both consume it).
     ensureInstarWildcardPreToolUseHooks(preToolUse as SettingsMatcherEntry[]);
     ensureInstarWritePreToolUseHooks(preToolUse as SettingsMatcherEntry[]);
+    // Existing settings may still hold the separate registrations the one look replaces.
+    if (fs.existsSync(path.join(projectDir, '.instar', 'hooks', 'instar', PRETOOL_LOOK_FILENAME))) {
+      removeRegistrationsBehindLook(preToolUse as SettingsMatcherEntry[]);
+    }
   }
 
   // SessionStart: identity injection on all lifecycle events

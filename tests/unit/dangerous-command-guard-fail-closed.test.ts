@@ -827,6 +827,12 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
       expect.objectContaining({ rule: 'merge:substitution', command: '', session: 'sample' }),
     ]);
   });
+  it('a refused command also names the allowed way to write source, and stays refused', () => {
+    const [, dynamic] = cases.find(([name]) => name === 'an action read from a record')!;
+    const r = run(g, { arg: dynamic });
+    expect(r.rc).toBe(2);
+    expect(r.out).toContain('To write program source or tests in your own work copy, use the file editing tools.');
+  });
   it('the checks lookup is pinned to github.com and the named repository, with GH_REPO dropped', () => {
     const log = path.join(tmp, `ghlog-${g}`);
     fs.writeFileSync(log, '');

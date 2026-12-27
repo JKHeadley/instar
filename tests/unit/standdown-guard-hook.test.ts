@@ -27,6 +27,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import * as http from 'node:http';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { StandDownRegistry } from '../../src/core/StandDownRegistry.js';
+import { PRETOOL_LOOK_CHECKS } from '../../src/core/PreToolLook.js';
 import {
   INSTAR_WILDCARD_PRETOOLUSE_HOOKS,
   INSTAR_WILDCARD_PRETOOLUSE_FILENAMES,
@@ -303,17 +304,16 @@ describe('standdown-guard hook — the authoritative verdict', () => {
 });
 
 describe('wildcard PreToolUse settings wiring (anti-drift)', () => {
-  it('the canonical wildcard set includes the sign-in, origin and stand-down guards', () => {
-    expect(INSTAR_WILDCARD_PRETOOLUSE_FILENAMES).toEqual(['signin-profile-guard.js', 'telegram-origin-guard.js', 'standdown-guard.js', 'fold-marker-guard.js']);
+  it('the canonical wildcard set is the one look (which starts sign-in, stand-down and fold-marker) and the origin guard', () => {
+    expect(INSTAR_WILDCARD_PRETOOLUSE_FILENAMES).toEqual(['pretool-look.js', 'telegram-origin-guard.js']);
     expect(INSTAR_WILDCARD_PRETOOLUSE_HOOKS[0].blocking).toBe(true);
-    // Shorter than the lease guard's 6s: this fires on EVERY tool call.
-    expect(INSTAR_WILDCARD_PRETOOLUSE_HOOKS[0].timeout).toBe(2000);
+    expect(PRETOOL_LOOK_CHECKS['*']).toContain('standdown-guard.js');
   });
 
   it('creates the `*` matcher when absent and is idempotent', () => {
     const preToolUse: SettingsMatcherEntry[] = [{ matcher: 'Bash', hooks: [] }];
-    expect(ensureInstarWildcardPreToolUseHooks(preToolUse)).toEqual(['signin-profile-guard.js', 'telegram-origin-guard.js', 'standdown-guard.js', 'fold-marker-guard.js']);
-    expect(preToolUse.find((e) => e.matcher === '*')?.hooks).toHaveLength(4);
+    expect(ensureInstarWildcardPreToolUseHooks(preToolUse)).toEqual(['pretool-look.js', 'telegram-origin-guard.js']);
+    expect(preToolUse.find((e) => e.matcher === '*')?.hooks).toHaveLength(2);
     expect(ensureInstarWildcardPreToolUseHooks(preToolUse)).toEqual([]);
   });
 
@@ -322,9 +322,8 @@ describe('wildcard PreToolUse settings wiring (anti-drift)', () => {
     ensureInstarWildcardPreToolUseHooks(preToolUse);
     const hooks = preToolUse[0].hooks!;
     expect(hooks[0].command).toBe('echo mine');
-    expect(hooks[1].command).toContain('signin-profile-guard.js');
+    expect(hooks[1].command).toContain('pretool-look.js');
     expect(hooks[2].command).toContain('telegram-origin-guard.js');
-    expect(hooks[3].command).toContain('standdown-guard.js');
   });
 
   it('BOTH the new-agent path and the existing-agent path consume the shared ensure function', () => {
