@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-tests-on-borrowed-linux-machines",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T16:31:51.863Z",
+  "artifactPath": "upgrades/side-effects/group-tests-on-borrowed-linux-machines.md",
+  "artifactSha256": "5b864f5929c3d4ed55dad2e27e3e6a92bd9711688675baa2f85f3476dfefde81",
+  "coveredFiles": [
+    ".github/workflows/outside-tests.yml",
+    "scripts/outside/github.mjs",
+    "scripts/outside/part.mjs",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/landingApart.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/outsideRun.ts",
+    "src/localVerify/record.ts",
+    "src/localVerify/routineMainDispatch.ts",
+    "src/localVerify/splitEvidence.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/unit/localVerify/landingApart.test.ts",
+    "tests/unit/localVerify/outsideRun.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/rentalSecondTry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It lets results from other machines count towards a landing. So sessions that did not write it read the code, and one more reads the rights and the login.",
+  "eli16Path": "upgrades/side-effects/tests-on-borrowed-linux-machines.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-tests-on-borrowed-linux-machines.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2883a2477e89605c277b67688fdd1b0056513cf7a254a6fcc775fce9f06a17ca",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T16:31:52.596Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

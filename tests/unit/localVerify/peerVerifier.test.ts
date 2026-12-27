@@ -512,9 +512,9 @@ describe('coordinator — a second lane beside the preferred peer', () => {
     c.peer.setResult((id) => (done.has(id) ? { state: 'done', record: done.get(id)! } : { state: 'running' }));
     const peerEnds = (i: number) => { const r = c.peer.runs()[i]; done.set(r.attemptId, { ...pass(r, 'peer1'), attempt: { id: r.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 } }); };
     const peerDone = async (i: number) => { peerEnds(i); await settle(); };
-    const localEnds = async (over: Partial<LocalVerifyRecord> = {}) => {
-      const { pr, baseSha } = JSON.parse(fs.readFileSync(c.spawned[0].inputPath, 'utf-8')) as { pr: number; baseSha: string };
-      await c.finish(0, { kind: 'record', record: { ...pass({ pr, baseSha }, 'coord'), ...over }, reasons: [], overlaps: [], keptWorktree: null });
+    const localEnds = async (over: Partial<LocalVerifyRecord> = {}, i = 0) => {
+      const { pr, baseSha } = JSON.parse(fs.readFileSync(c.spawned[i].inputPath, 'utf-8')) as { pr: number; baseSha: string };
+      await c.finish(i, { kind: 'record', record: { ...pass({ pr, baseSha }, 'coord'), ...over }, reasons: [], overlaps: [], keptWorktree: null });
     };
     const localDone = async () => { await localEnds(); await settle(); };
     const events = (name: string) => fs.readFileSync(c.svc.auditPath, 'utf-8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === name);
@@ -728,6 +728,147 @@ describe('coordinator — a second lane beside the preferred peer', () => {
       await early.settle();
       expect(early.local()).toEqual([]);
     } finally { late.svc.shutdown(); early.svc.shutdown(); }
+  });
+
+  describe('tested on borrowed machines', () => {
+    const program = '/tools/outside.mjs';
+    const note = { run: 'run-7', files: 3, home: 2, again: 0 };
+    const back = (reason: 'outside-red' | 'outside-incomplete'): VerifyRunResult => ({ kind: 'requeue', reason, overlaps: [] });
+    /** The setting is on: one other waiting change is enough then. */
+    async function outside(opts: Parameters<typeof lane>[0] = {}, more: Record<string, unknown> = {}) {
+      const c = await lane({ prs: [1, 2, 3], second: null, ...opts });
+      Object.assign(c.policy, { secondLaneOutside: program, ...more });
+      await c.settle();
+      return c;
+    }
+
+    it('takes a change beside the first machine and keeps the answer like any own run', async () => {
+      const c = await outside();
+      try {
+        expect(c.local()).toEqual([2]);
+        const input = JSON.parse(fs.readFileSync(c.spawned[0].inputPath, 'utf-8')) as Record<string, unknown>;
+        expect(input).toMatchObject({ outside: program });
+        expect(input).not.toHaveProperty('shortRun');
+        await c.localEnds({ outside: note });
+        await c.settle();
+        expect(c.events('second-lane-green-waits')).toMatchObject([{ pr: 2 }]); // for the gap between two runs, like any own run
+        expect(c.landed).toEqual([]);
+        await c.peerDone(0);
+        expect(c.landed).toEqual([1, 2]); // main moved meanwhile, and it lands all the same
+        expect(c.events('merge-handoff-landing-apart').map((e) => [e.pr, e.survives])).toContainEqual([2, true]);
+        // The two were never tested together, and an outside run does not count as the one that did.
+        expect((c.svc as unknown as { trust(): { openSurvivors?: number[] } }).trust().openSurvivors).toEqual([2]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('its landing waits as well while an earlier one was not tested together with main yet', async () => {
+      const c = await outside();
+      try {
+        expect(c.local()).toEqual([2]);
+        await c.localEnds({ outside: note });
+        (c.svc as unknown as { trust(): { openSurvivors?: number[] } }).trust().openSurvivors = [9];
+        await c.peerDone(0);
+        expect(c.landed).toEqual([1]);
+        expect(c.events('merge-handoff-landing-apart')).toMatchObject([{ pr: 2, survives: false, reason: 'earlier-survivor-untested' }]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('never ends the wait of another landing: only a full run of our own machines does', async () => {
+      const c = await outside({ prs: [1, 2, 3, 4, 5] });
+      c.seams.landingOf = async (pr) => (c.landed.includes(pr) ? { state: 'merged', sha: c.main[c.landed.indexOf(pr) + 1] } : { state: 'open' });
+      const open = () => (c.svc as unknown as { trust(): { openSurvivors?: number[] } }).trust().openSurvivors;
+      try {
+        expect(c.local()).toEqual([2]);
+        await c.localEnds({ outside: note });
+        await c.peerDone(0);
+        expect([c.landed, open()]).toEqual([[1, 2], [2]]);
+        // 4 is tested outside on the very main that holds 1 and 2, and ends first.
+        expect(JSON.parse(fs.readFileSync(c.spawned[1].inputPath, 'utf-8'))).toMatchObject({ pr: 4, baseSha: c.main[2], outside: program });
+        await c.localEnds({ outside: note }, 1);
+        await c.settle();
+        expect([open(), c.events('landing-apart-settled')]).toEqual([[2], []]);
+        await c.peerDone(1); // 3, a full run on the same main
+        // Now 2 is tested, so 4 may land. With 2 still open it would have been refused, as in the case before.
+        expect([c.landed, open()]).toEqual([[1, 2, 3, 4], [4]]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it.each<[string, Parameters<typeof lane>[0], Record<string, unknown>]>([
+      ['the changes need our own machines', { prs: [1, 2, 3, 4], files: { 2: ['src/localVerify/a.ts'], 3: ['src/localVerify/b.ts'], 4: ['tools/c.sh'] } }, {}],
+      ['the setting asks for three waiting ones', {}, { secondLaneOutsideWaiting: 3 }],
+      ['the program is no absolute path', {}, { secondLaneOutside: 'outside.mjs' }],
+    ])('starts nothing when %s', async (_name, opts, more) => {
+      const c = await outside(opts, more);
+      try {
+        expect(c.peerRuns()).toEqual([1]);
+        expect(c.local()).toEqual([]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('after silence the first machine tests the change, once, and nothing goes out for an hour', async () => {
+      const c = await outside({ prs: [1, 2, 3, 4] });
+      try {
+        expect(c.local()).toEqual([2]);
+        const at = c.now();
+        await c.finish(0, back('outside-incomplete'));
+        await c.settle();
+        expect(c.peerRuns()).toEqual([1]); // it went on meanwhile
+        await c.peerDone(0);
+        expect(c.peerRuns()).toEqual([1, 2]);
+        expect(c.spawned).toHaveLength(1);
+        const [pause] = c.events('outside-paused');
+        expect(pause.reason).toBe('outside-incomplete');
+        expect(Number(pause.untilMs) - at).toBeGreaterThanOrEqual(60 * 60_000);
+        expect(c.events('second-lane-idle').map((e) => e.reason)).toContain('outside-paused');
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('goes outside once: the same change started here again is an ordinary run', async () => {
+      const c = await outside({ files: { 3: ['tools/a.sh'] } }); // 3 stays home, so this machine is free afterwards
+      try {
+        expect(c.local()).toEqual([2]);
+        await c.finish(0, back('outside-red'));
+        await c.settle();
+        const s = c.svc as unknown as { queue: Array<{ pr: number }>; start(e: unknown): void };
+        s.start(s.queue.splice(s.queue.findIndex((e) => e.pr === 2), 1)[0]);
+        const input = JSON.parse(fs.readFileSync(c.spawned.at(-1)!.inputPath, 'utf-8')) as Record<string, unknown>;
+        expect(input).toMatchObject({ pr: 2 });
+        expect(input).not.toHaveProperty('outside');
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('refuses an answer that comes after the setting was removed', async () => {
+      const c = await outside();
+      try {
+        expect(c.local()).toEqual([2]);
+        delete c.policy.secondLaneOutside;
+        await c.localEnds({ outside: note });
+        expect(c.passes(2)).toBe(false);
+        await c.peerDone(0);
+        expect(c.peerRuns()).toEqual([1, 2]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('stops for a day when three of the last ten reds were none', async () => {
+      const c = await outside({ prs: [1, 2, 3, 4, 5, 6, 7] });
+      try {
+        expect(c.local()).toEqual([2]);
+        const sent: number[] = []; // read while each runs: its input is removed at the end
+        const now = () => sent.push((JSON.parse(fs.readFileSync(c.spawned.at(-1)!.inputPath, 'utf-8')) as { pr: number }).pr);
+        now();
+        for (let i = 0; i < 3; i++) {
+          await c.finish(i, back('outside-red'));
+          await c.settle();
+          await c.peerDone(i);
+          now();
+        }
+        expect(sent).toEqual([2, 3, 4, 5]);
+        expect(c.events('outside-paused')).toEqual([]);
+        await c.peerDone(3);
+        expect(c.passes(4)).toBe(true);
+        expect(c.events('outside-paused')).toMatchObject([{ reason: 'false-reds' }]);
+      } finally { c.svc.shutdown(); }
+    });
   });
 
   it('leaves the order alone while main is red', async () => {

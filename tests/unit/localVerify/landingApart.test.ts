@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { landingLeavesRunAlone, openSurvivorsMax } from '../../../src/localVerify/landingApart.js';
+import { landingLeavesRunAlone, mayTestOutside, openSurvivorsMax } from '../../../src/localVerify/landingApart.js';
 import { wireLocalVerifySwitches } from '../../../src/localVerify/localVerifyWiring.js';
 import { emptyPeerTrust, readOpenSurvivors, resetHoldingState } from '../../../src/localVerify/peerTrust.js';
 
@@ -69,6 +69,45 @@ describe('a landing leaves the run alone', () => {
       expect(landingLeavesRunAlone(bad, landing)).toBe(false);
       expect(landingLeavesRunAlone(own, bad)).toBe(false);
     }
+  });
+});
+
+describe('a change may be tested on borrowed Linux machines', () => {
+  const read = (texts: Record<string, string | null>) => (p: string) => (p in texts ? texts[p] : 'export const a = 1;');
+
+  it('when nothing in it needs a Mac', () => {
+    expect(mayTestOutside(own, read({}))).toBe(true);
+    expect(mayTestOutside([...own, 'docs/a.md'], read({ 'docs/a.md': null }))).toBe(true); // a text is not read
+  });
+
+  it.each([
+    'package.json', '.github/workflows/publish.yml', 'tests/helpers/x.ts', 'src/localVerify/peer.ts',
+    'src/templates/scripts/a.sh', 'src/templates/hooks/a.js', 'tools/a.sh', 'src/native/a.plist',
+  ])('never with %s, whatever it says', (path) => {
+    expect(mayTestOutside([...own, path])).toBe(false);
+    expect(mayTestOutside([...own, path], read({}))).toBe(false);
+  });
+
+  it.each([
+    ['a branch for macOS', 'src/core/A.ts', "  if (process.platform === 'darwin') open();"],
+    ['a removed branch for macOS', 'src/core/A.ts', "   run();\n-  if (mac) execFileSync('launchctl', args);\n   end();"],
+    ['the first line of a script', 'src/core/A.ts', '+  const hook = `#!/bin/bash'],
+    ['a line inside a script it writes', 'src/core/A.ts', '+  if [ -f "$FILE" ]; then\n+    cat "$FILE"\n+  fi'],
+    ['a shell variable in such a script', 'src/core/A.ts', '+  echo "\\${NAME}"'],
+    ['a test that starts a shell', 'tests/unit/a.test.ts', "spawnSync('bash', [hook]);"],
+    ['a test that starts a script', 'tests/unit/a.test.ts', "execFileSync(path.join(dir, 'reply.sh'));"],
+    ['a file that cannot be read', 'src/core/A.ts', null],
+  ])('never with %s', (_what, path, text) => {
+    expect(mayTestOutside(own, read({ [path]: text }))).toBe(false);
+  });
+
+  it('ordinary code and a removed test hold nothing back', () => {
+    const code = '+  if (list[0]) {\n+    done(`${name}`);\n+  }\n+  promise\n+    .then(() => run());';
+    expect(mayTestOutside(own, read({ 'src/core/A.ts': code, 'tests/unit/a.test.ts': '' }))).toBe(true);
+  });
+
+  it('never when the list is unreadable, empty, or as long as GitHub cuts it', () => {
+    for (const bad of [null, undefined, [], Array.from({ length: 100 }, (_, i) => `docs/${i}.md`)]) expect(mayTestOutside(bad, read({}))).toBe(false);
   });
 });
 

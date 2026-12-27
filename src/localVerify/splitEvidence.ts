@@ -86,7 +86,7 @@ function count(value: unknown): value is number {
 
 // The ordinary reporter combines repeated file entries. Check the raw entries
 // before that can hide a duplicate or a contradictory file status.
-function readReport(report: SplitReport, expected: readonly string[]): Map<string, FileCounts> {
+export function readReport(report: SplitReport, expected: readonly string[]): Map<string, FileCounts> {
   check(report.signal === null && report.unhandledErrors === 0, 'interrupted or unhandled error');
   check(Number.isFinite(report.seconds) && report.seconds >= 0, 'duration');
   check(typeof report.rootDir === 'string' && report.rootDir.startsWith('/'), 'checkout root');

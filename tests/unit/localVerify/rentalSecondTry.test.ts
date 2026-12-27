@@ -1,8 +1,8 @@
-/** The whole rented path of a predicted pair child: real git, plan, join, signature and record.
+/** The whole rented path of a predicted pair child, and a run whose bulk is tested outside: real git, plan, join, signature and record.
  * Only npm, the build, the vitest processes and the rented machine are simulated. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { runVerify, type VerifyRunInput } from '../../../src/localVerify/orchestrator.js';
 import { realSeams } from '../../../src/localVerify/orchestratorSeams.js';
 import { requestDigest } from '../../../src/localVerify/peerResultSignature.js';
@@ -26,16 +26,17 @@ const PKG = JSON.stringify({
 });
 const hookLimit = 'Error: Hook timed out in 10000ms.\n    at tests/integration/linux.test.ts:3:1';
 
-function vitestJson(root: string, files: readonly string[], red: ReadonlySet<string>) {
+function vitestJson(root: string, files: readonly string[], red: ReadonlySet<string>, skips: ReadonlySet<string> = new Set()) {
   const failed = files.filter(f => red.has(f)).length;
+  const skipped = files.filter(f => skips.has(f)).length;
   return JSON.stringify({
     success: failed === 0, numPendingTestSuites: 0, numFailedTestSuites: failed,
-    numTotalTests: 2 * files.length, numPassedTests: 2 * files.length - failed, numFailedTests: failed,
-    numPendingTests: 0, numTodoTests: 0,
+    numTotalTests: 2 * files.length, numPassedTests: 2 * files.length - failed - skipped, numFailedTests: failed,
+    numPendingTests: skipped, numTodoTests: 0,
     testResults: files.map(f => ({ name: root + '/' + f, status: red.has(f) ? 'failed' : 'passed', message: '',
       assertionResults: ['one', 'two'].map((fullName, i) => {
         const bad = i === 0 && red.has(f);
-        return { fullName, status: bad ? 'failed' : 'passed', failureMessages: bad ? [hookLimit] : [] };
+        return { fullName, status: bad ? 'failed' : i === 1 && skips.has(f) ? 'skipped' : 'passed', failureMessages: bad ? [hookLimit] : [] };
       }) })),
   });
 }
@@ -155,6 +156,128 @@ it.each([
   expect(record.outcome).toBe('failure');
   expect(alone).toEqual([]);
   expect(logs).toContainEqual(expect.objectContaining({ event: 'isolation-rerun-skipped', reason: 'related-to-change' }));
+});
+
+const program = '/tools/outside.mjs';
+type Ask = { head: string; base: string; tree: string; node: string; home: string[]; files: Array<{ host: string; lane: string; files: string[] }> };
+type Answer = { run: string; tree: string; node: string; reports: Array<Record<string, unknown>> };
+
+/** `red`, `skips`: files that fail or leave a case out outside; `again`: those that fail here as well. `answer` changes what outside says; null: nothing. */
+async function outside(o: { red?: string[]; again?: string[]; skips?: string[]; changed?: Record<string, string>; leaves?: string; answer?: (a: Answer) => Answer | null } = {}) {
+  const f = buildStalePreviewFixture({ sourceClone: 'none' });
+  const write = (files: Record<string, string>, message: string) => {
+    for (const [file, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(f.remote, file)), { recursive: true });
+      fs.writeFileSync(path.join(f.remote, file), text);
+    }
+    f.git(['add', '-A']);
+    f.git(['commit', '-q', '-m', message]);
+    return f.git(['rev-parse', 'HEAD']);
+  };
+  const cases = "it('one', () => {}); it('two', () => {});\n";
+  const mac = "const mac = process.platform === 'darwin';\n" + cases;
+  f.git(['checkout', '-q', '-b', 'with-tests', f.ids.M0]);
+  const baseSha = write({ [linuxUnit]: cases, [linuxIntegration]: cases, [e2e]: cases, [macUnit]: mac, [macIntegration]: mac,
+    'src/a.ts': 'export const a = 1;\n', 'package-lock.json': '{}\n', 'package.json': PKG }, 'Main with tests');
+  f.git(['checkout', '-q', '-b', 'change']);
+  const headSha = write(o.changed ?? { 'src/a.ts': 'export const a = 2;\n' }, 'Change');
+  const logs: Array<Record<string, unknown>> = [];
+  const seams = realSeams(e => { logs.push(e); }, f.verifyRoot);
+  delete seams.reapLeftovers;
+  delete seams.sampleHost;
+  const asked: Ask[] = [];
+  const home: string[][] = [];
+  const ran: string[] = [];
+  const exec: typeof seams.exec = async (command, args, opts) => {
+    ran.push(command);
+    const end = (status: number) => ({ status, signal: null, stdout: '', stderr: '', deadlineKilled: false, pid: null });
+    if (args[0] === program) {
+      expect(command).toBe(process.execPath);
+      expect(opts.env.PATH).toBe('/usr/bin'); // never a program of the tested change
+      const ask = JSON.parse(fs.readFileSync(args[1], 'utf8')) as Ask;
+      asked.push(ask);
+      const say = o.answer ?? ((a: Answer) => a);
+      const answer = say({ run: 'run-7', tree: ask.tree, node: ask.node, reports: ask.files.map(({ host, lane, files }) => ({
+        host, lane, rootDir: '/outside', json: vitestJson('/outside', files, new Set(o.red), new Set(o.skips)),
+        exitCode: files.some(x => o.red?.includes(x)) ? 1 : 0, signal: null, seconds: 1, unhandledErrors: 0 })) });
+      if (!answer) return end(1);
+      fs.writeFileSync(args[2], JSON.stringify(answer));
+      return end(0);
+    }
+    const out = args.find(a => a.startsWith('--outputFile='))?.slice('--outputFile='.length);
+    if (!out) return end(0);
+    const files = args.filter(a => a.startsWith('tests/') && a.endsWith('.test.ts'));
+    home.push(files);
+    if (o.leaves) fs.writeFileSync(path.join(opts.cwd, o.leaves), 'x');
+    const bad = new Set(o.again);
+    fs.writeFileSync(out, vitestJson(opts.cwd, files, bad));
+    fs.writeFileSync(opts.env.LOCAL_VERIFY_UNHANDLED_ERRORS_FILE!, JSON.stringify({ v: 1, unhandledErrors: 0, messages: [] }));
+    return end(files.some(x => bad.has(x)) ? 1 : 0);
+  };
+  const input: VerifyRunInput = {
+    repo: 'owner/repo', pr: 42, headSha, baseSha, baseRefName: 'main', agentHome: f.home, remoteUrl: f.remote, nodeVersion: process.version,
+    policyHash: 'b'.repeat(64), verifierVersion: 'vh3:' + 'a'.repeat(32), machineId: 'studio', protectedList: [], baseEnv: { PATH: '/usr/bin' },
+    outside: program, isolation: { allowed: true, notCleanOnGreenMain: [] },
+  };
+  const result = await runVerify(input, { ...seams, exec, foreignSuiteHolders: () => [], holdSuiteSlot: async () => null, unhandledErrorsReporter: () => '/reporter.js' });
+  return { result, logs, asked, ran, home, tree: f.git(['rev-parse', headSha + '^{tree}']), headSha, baseSha };
+}
+
+describe('the bulk of the tests runs outside', () => {
+  it('sends every file that needs no Mac, tests the rest here, and records one green', async () => {
+    const { result, asked, home, tree, headSha, baseSha } = await outside();
+    expect(result).toMatchObject({ kind: 'record', record: { outcome: 'success', outside: { run: 'run-7', files: 3, home: 2, again: 0 } } });
+    expect(asked).toMatchObject([{ head: headSha, base: baseSha, tree, node: process.version }]);
+    expect(asked[0].files.flatMap(g => g.files).sort()).toEqual([e2e, linuxIntegration, linuxUnit].sort());
+    expect(asked[0].home.sort()).toEqual([macIntegration, macUnit]);
+    expect(home).toEqual([[macUnit], [macIntegration]]);
+  });
+
+  it('runs a file with a case left out there once more here, and that result counts', async () => {
+    const green = await outside({ skips: [linuxUnit] });
+    expect(green.home).toEqual([[macUnit], [macIntegration], [linuxUnit]]);
+    expect(green.result).toMatchObject({ kind: 'record', record: { outcome: 'success', outside: { again: 1 } } });
+    const red = await outside({ skips: [linuxUnit], again: [linuxUnit] });
+    expect(red.result).toMatchObject({ kind: 'requeue', reason: 'outside-red' });
+  });
+
+  it('gives a red file its second try here, and a red that stays is never a failure of the change', async () => {
+    const once = await outside({ red: [linuxIntegration] });
+    expect(once.home.at(-1)).toEqual([linuxIntegration]);
+    expect(once.result).toMatchObject({ kind: 'record', record: { outcome: 'success', flakyRetried: [{ file: linuxIntegration }] } });
+    const twice = await outside({ red: [linuxIntegration], again: [linuxIntegration] });
+    expect(twice.result).toMatchObject({ kind: 'requeue', reason: 'outside-red' });
+    expect(twice.logs).toContainEqual(expect.objectContaining({ event: 'outside', red: [linuxIntegration] }));
+  });
+
+  it.each<[string, (a: Answer) => Answer | null]>([
+    ['silence', () => null],
+    ['another tree', a => ({ ...a, tree: 'f'.repeat(40) })],
+    ['another Node version', a => ({ ...a, node: 'v1.0.0' })],
+    ['a kind of test missing', a => ({ ...a, reports: a.reports.slice(1) })],
+    ['a report twice', a => ({ ...a, reports: [...a.reports, a.reports[0]] })],
+    ['a report that says it ran here', a => ({ ...a, reports: a.reports.map(r => ({ ...r, host: 'mac' })) })],
+    ['a file missing', a => ({ ...a, reports: a.reports.map((r, i) => (i ? r : { ...r, json: vitestJson('/outside', [], new Set()) })) })],
+    ['an unhandled error', a => ({ ...a, reports: a.reports.map(r => ({ ...r, unhandledErrors: 1 })) })],
+  ])('gives the change back after %s', async (_what, answer) => {
+    const { result } = await outside({ answer });
+    expect(result).toMatchObject({ kind: 'requeue', reason: 'outside-incomplete' });
+  });
+
+  it('gives the change back when a test here left something in the checkout', async () => {
+    const { result } = await outside({ leaves: 'left-behind.txt' });
+    expect(result).toMatchObject({ kind: 'requeue', reason: 'outside-incomplete' });
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ['a changed workflow', { '.github/workflows/x.yml': 'on: push\n' }],
+    ['a changed branch for macOS', { 'src/a.ts': "export const a = process.platform === 'darwin' ? 2 : 1;\n" }],
+    ['a changed test that starts a shell', { [linuxUnit]: "it('one', () => { spawnSync('bash', []); }); it('two', () => {});\n" }],
+  ])('sends nothing out for %s', async (_what, changed) => {
+    const { result, ran } = await outside({ changed });
+    expect(result).toMatchObject({ kind: 'requeue', reason: 'outside-needs-a-mac' });
+    expect(ran).toEqual([]); // nothing was installed or built for it
+  });
 });
 
 it('repeats nothing when every file passed', async () => {

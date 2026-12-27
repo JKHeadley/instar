@@ -64,3 +64,33 @@ export function landingLeavesRunAlone(own: readonly string[] | null | undefined,
   if (theirs.some((p) => mine.has(p) || isShared(p)) || [...mine].some(isShared)) return false;
   return !GATHERING_KINDS.some((kind) => theirs.some((p) => gathers(p, kind)) && [...mine].some((p) => gathers(p, kind)));
 }
+
+/** Kept on our own Macs by its place: the verifier itself, shell scripts, hook and script templates, macOS service files. */
+const HOME_PATHS: readonly string[] = ['src/localVerify/**', 'src/templates/**', '**/*.sh', '**/*.plist'];
+/** In a changed place of a source: a branch or a command for macOS, or a script that starts here. */
+const MAC_PLACE = /darwin|process\.platform|\bplatform\(\)|launchctl|osascript|plutil|sysctl|\/bin\/zsh|\bsetopt\b|#!\/(?:usr\/)?bin\//;
+/** The same for a line of a shell script that a source writes out; its first line may stand far away. */
+const SHELL_LINE = /^[-+]?\s*(?:fi|esac|done|then|(?:el)?if \[.*|for \w+ in .*; do)\s*;?\s*$|\\\$[({]|^[-+]?\s*set -[a-z]/m;
+/** A test that starts a shell or a shell script. */
+const STARTS_A_SHELL = /['"`](?:\/bin\/|\/usr\/bin\/env )?(?:ba|z)?sh['"` ]|\.sh\b/;
+/** So many lines around a change belong to its place, before and after it, in the old file and in the new one. */
+export const PLACE_LINES = 60;
+
+/**
+ * Whether a change may be tested on borrowed Linux machines. Those would run only its Linux branch, with another
+ * bash and other command line tools, and could call a fault green that only a Mac shows. `read` gives, for a test, the
+ * whole file as it stands in the tested change; for a source its difference with PLACE_LINES around it, removed lines
+ * included, so that a removed Mac branch counts too. '' = a removed test; null = unreadable: the change stays home.
+ * Without `read` only the paths are asked, which is enough to refuse early, never to start.
+ */
+export function mayTestOutside(files: readonly string[] | null | undefined, read?: (path: string) => string | null): boolean {
+  if (!files || files.length === 0 || files.length >= 100) return false;
+  return files.map(normalizePath).every((p) => {
+    if (isShared(p) || matchesAny(p, HOME_PATHS)) return false;
+    const test = p.startsWith('tests/');
+    if (!read || (!test && !/^(src|packages)\//.test(p))) return true;
+    const text = read(p);
+    if (text === null) return false;
+    return test ? !STARTS_A_SHELL.test(text) : !MAC_PLACE.test(text) && !SHELL_LINE.test(text);
+  });
+}
