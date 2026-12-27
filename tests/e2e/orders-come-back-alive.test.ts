@@ -25,6 +25,11 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { OrderStore } from '../../src/orders/OrderStore.js';
 import { OrderService } from '../../src/orders/OrderService.js';
 import { createOrdersBridge } from '../../src/orders/orderBridge.js';
+import { MessageDelivery } from '../../src/messaging/MessageDelivery.js';
+import { MessageFormatter } from '../../src/messaging/MessageFormatter.js';
+import { MessageRouter } from '../../src/messaging/MessageRouter.js';
+import { MessageStore } from '../../src/messaging/MessageStore.js';
+import { resolveSessionTarget } from '../../src/messaging/sessionAddressResolver.js';
 
 const AUTH = 'test-e2e-orders';
 const auth = () => ({ Authorization: `Bearer ${AUTH}` });
@@ -49,6 +54,8 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
     },
   };
 
+  let usedRouter: unknown = messageRouter;
+
   async function bootServer(): Promise<AgentServer> {
     const bridge = createOrdersBridge();
     bridge.startConversation = async (key, brief) => { starts.push({ key, brief }); return { started: true, reason: 'started its session' }; };
@@ -66,7 +73,7 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
       } as any,
       state: new StateManager(stateDir),
       commitmentTracker: tracker,
-      messageRouter: messageRouter as any,
+      messageRouter: usedRouter as any,
       ordersBridge: bridge,
     } as any);
     await server.start();
@@ -171,6 +178,42 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
       expect(closed.status).toBe(200);
     } finally {
       await server.stop();
+      sessions.pop();
+    }
+  });
+
+  it('a report closes its order at once on the running server and is typed with the next letter', async () => {
+    sessions.push({ id: 'sid-two', name: 'two', tmuxSession: 'echo-two', status: 'running', telegramTopicId: 33, startedAt: new Date().toISOString() });
+    const typed: Array<{ to: string; text: string }> = [];
+    const store = new MessageStore(path.join(tmpDir, 'messages'));
+    await store.initialize();
+    usedRouter = new MessageRouter(store, new MessageDelivery(new MessageFormatter(), {
+      getForegroundProcess: () => 'bash', isSessionAlive: () => true, hasActiveHumanInput: () => false, isSessionGeneration: () => true,
+      sendKeys: (to, text) => { typed.push({ to, text }); return true; },
+    }), {
+      localAgent: 'e2e', localMachine: 'local', serverUrl: 'http://localhost:0', reportHoldMinutes: () => 60,
+      resolveSession: (target, asOf) => resolveSessionTarget(target, { sessions, prefix: 'echo', asOf, sessionNameForTopic: () => null, isStandingDown: () => false }),
+    } as any);
+    const server = await bootServer();
+    try {
+      const send = (from: string, to: string, body: string, extra: Record<string, unknown> = {}) => request(server.getApp()).post('/messages/send').set(auth()).send({
+        from: { agent: 'e2e', session: from, machine: 'local' }, to: { agent: 'e2e', session: to, machine: 'local' },
+        type: 'handoff', priority: 'medium', subject: 'made-up subject', body, ...extra,
+      });
+      const given = await send('echo-cos', 'echo-two', 'A made-up task.', { orderDueAt: new Date(Date.now() + 4 * 60 * 60_000).toISOString() });
+      typed.length = 0;
+      const report = await send('echo-two', 'echo-cos', 'The made-up task is done.', { report: true, closesOrder: given.body.orderRecorded });
+      expect(typed).toEqual([]);
+      expect(report.status).toBe(201);
+      expect(report.body).toMatchObject({ phase: 'received', orderClosed: given.body.orderRecorded });
+      expect(report.body.notice).toContain('arrives with the next letter');
+      await send('echo-two', 'echo-cos', 'A made-up question.');
+      expect(typed.map((t) => t.to)).toEqual(['echo-cos']);
+      expect(typed[0].text).toMatch(/The made-up task is done\.[\s\S]*A made-up question\./);
+    } finally {
+      await server.stop();
+      usedRouter = messageRouter;
+      await store.destroy();
       sessions.pop();
     }
   });

@@ -319,6 +319,8 @@ export class DeliveryRetryManager {
     for (const snapshot of inbox) {
       // These phases have no retry, expiry, or acknowledgement action in this loop.
       if (['read', 'failed', 'expired', 'dead-lettered'].includes(snapshot.delivery.phase)) continue;
+      // A held report goes with the next letter to its session; its last moment lies before it expires.
+      if ((snapshot.delivery.heldUntil ?? 0) > Date.now()) continue;
       // Sent has its initial synchronous router executor; a timer must not steal it.
       if (snapshot.delivery.phase === 'sent' && !this.isExpired(snapshot)) continue;
       if (snapshot.delivery.phase === 'delivered' && 'lastDeliveredAt' in snapshot.delivery

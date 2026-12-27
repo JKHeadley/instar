@@ -80,6 +80,9 @@ export interface AgentMessage {
   /** True when the sender expects nothing back. An older version ignores it. */
   report?: true;
 
+  /** True when somebody waits until it is typed: a report that is never held. An older version ignores it. */
+  awaited?: true;
+
   /** Human-readable subject line (max 200 chars) */
   subject: string;
 
@@ -172,6 +175,8 @@ export interface DeliveryState {
   holderPending?: boolean;
   /** No room to start its conversation yet, or a report for a sleeping one: it waits, and its tries do not count, until there is room, the conversation runs, or its own time ends. */
   waitsForPlace?: boolean;
+  /** A report for a running session waits until this time (ms) at the latest, or for the next letter typed there. */
+  heldUntil?: number;
   /** Durable holder-lane budget: a receiver restart never grants extra attempts. */
   holderRetryState?: { attempts: number; lastAttemptAt: number; firstAttemptAt?: number };
   /** relay-asof-holder-skew: the last refusal in plain words, for the sender's notice. */
@@ -457,6 +462,8 @@ export interface SendMessageOptions {
   inReplyTo?: string;
   /** The sender expects nothing back: the message starts no closed conversation. */
   report?: boolean;
+  /** Somebody waits until this message is typed: also as a report it is typed at once. */
+  awaited?: boolean;
 }
 
 /** Result of a send operation */
@@ -475,6 +482,8 @@ export interface SendResult {
    * false otherwise. Local address refusals also return false.
    */
   delivered?: boolean;
+  /** A report that waits for the next letter to its session: its latest moment (ISO). It is not lost and not to be sent again. */
+  heldUntil?: string;
   /** Why delivery failed (phase 'failed'), in the router's own words. */
   failureReason?: string;
   /** One plain-language sentence a session can relay as-is when delivery failed. */
@@ -550,7 +559,7 @@ export function getLastDeliveredAt(delivery: Pick<DeliveryState, 'transitions'>)
 /** Metadata used to find retry candidates before reloading the authoritative envelope. */
 export interface RetryInboxEntry {
   message: Pick<AgentMessage, 'id' | 'createdAt' | 'ttlMinutes' | 'type'>;
-  delivery: Pick<DeliveryState, 'phase' | 'expiresAt'> & { lastDeliveredAt: string | undefined };
+  delivery: Pick<DeliveryState, 'phase' | 'expiresAt' | 'heldUntil'> & { lastDeliveredAt: string | undefined };
 }
 
 /** Interface for the message persistence layer */
@@ -652,7 +661,8 @@ export interface DeliveryResult {
 /** Interface for the message delivery mechanism */
 export interface IMessageDelivery {
   /** Deliver a message to a target session via tmux injection */
-  deliverToSession(sessionId: string, envelope: MessageEnvelope): Promise<DeliveryResult>;
+  /** `ahead`: reports that waited for this session, typed before the message in the same text. */
+  deliverToSession(sessionId: string, envelope: MessageEnvelope, ahead?: AgentMessage[]): Promise<DeliveryResult>;
 
   /** Check injection safety for a session */
   checkInjectionSafety(tmuxSession: string): Promise<InjectionSafety>;

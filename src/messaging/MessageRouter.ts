@@ -109,6 +109,8 @@ export interface MessageRouterConfig {
    * (tests and embedders without a SessionManager).
    */
   isOwnSession?: (tmuxSession: string) => boolean;
+  /** Read live: minutes a report waits at most for the next letter to its running session. Absent or 0 types it at once. */
+  reportHoldMinutes?: () => number;
   /** Starts a conversation whose last session did not end on purpose (messaging/wakeForMessage.ts). */
   waker?: { noteSent(envelope: MessageEnvelope): void; consider(envelope: MessageEnvelope): string | null };
   /**
@@ -168,6 +170,15 @@ export interface HolderRefusalAuditRow {
   outcome: 'received' | 'failed';
 }
 
+/** A report that waited, with the claim that keeps every other attempt away from it. */
+interface WaitingReport { envelope: MessageEnvelope; claim: DeliveryAttemptClaim }
+/** A held report is typed this long before its own time limit ends: the retry pass looks every two minutes. */
+const HELD_REPORT_MARGIN_MS = 5 * 60_000;
+/** Waiting reports beyond this many characters go into a text of their own, typed directly before. */
+const WAITING_TEXT_MAX_CHARS = 32_000;
+type TypedResult = Awaited<ReturnType<MessageDelivery['deliverToSession']>>;
+type PinnedReport = { envelope: MessageEnvelope; held: MessageEnvelope['delivery'] };
+
 /** The refusal audit rolls over to `<file>.1` past this size (same shape as the a2a sweep audit). */
 const REFUSAL_AUDIT_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -206,6 +217,8 @@ export class MessageRouter implements IMessageRouter {
   private refusalAuditReady: Promise<void> | null = null;
   private refusalAuditWarned = false;
   private readonly generationLanes = new Map<string, Promise<void>>();
+  /** Ids of held reports, read from the store once; each is read again before it is typed. */
+  private heldReports: Promise<Set<string>> | null = null;
   private readonly store: MessageStore;
   private readonly delivery: MessageDelivery;
   private readonly config: MessageRouterConfig;
@@ -592,6 +605,7 @@ export class MessageRouter implements IMessageRouter {
       threadId,
       inReplyTo: options?.inReplyTo,
       ...(options?.report === true ? { report: true } : {}),
+      ...(options?.awaited === true ? { awaited: true } : {}),
     };
 
     const envelope: MessageEnvelope = {
@@ -672,6 +686,11 @@ export class MessageRouter implements IMessageRouter {
       result.delivered = false;
       result.failureReason = delivery.failureReason;
       result.notice = unknownAgentNotice(to.agent, this.config.localAgent);
+    } else if (isLocalAgent && delivery?.phase === 'received' && (delivery.heldUntil ?? 0) > Date.now()) {
+      const latest = new Date(delivery.heldUntil!);
+      result.heldUntil = latest.toISOString();
+      result.notice = 'This report waits and arrives with the next letter to that session, at the latest at '
+        + `${latest.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}. Do not send it again.`;
     } else if (isLocalAgent && delivery?.phase === 'received' && delivery.holderPending) {
       result.notice = `The message was saved but has not been delivered because ${delivery.refusalDetail ?? 'no session holds this conversation right now'}. `
         + (delivery.waitsForPlace
@@ -1030,6 +1049,7 @@ export class MessageRouter implements IMessageRouter {
     const inherited = ownsDeliveryAttempt(inheritedClaim, envelope.message.id);
     const claim = inherited ? inheritedClaim! : beginDeliveryAttempt(envelope.message.id);
     if (!claim) return;
+    const ahead: WaitingReport[] = [];
     try {
       // The inbox snapshot may predate another completed attempt. Refresh only
       // its mutable delivery state under exclusive ownership before acting.
@@ -1055,11 +1075,139 @@ export class MessageRouter implements IMessageRouter {
         await this.setPhase(envelope, 'failed', 'TTL expired', { deliveryPending: false });
         this.reportTerminalFailure(envelope, 'TTL expired'); return;
       }
-      return await this.doDeliverSameAgentLocal(envelope);
-    } finally { if (!inherited) claim.release(); }
+      return await this.doDeliverSameAgentLocal(envelope, ahead);
+    } finally {
+      for (const report of ahead) report.claim.release();
+      if (!inherited) claim.release();
+    }
   }
 
-  private async doDeliverSameAgentLocal(envelope: MessageEnvelope): Promise<AddressRefusal | undefined> {
+  /** Until when a report to a running session waits; null = it is typed now. */
+  private reportWaitsUntil(envelope: MessageEnvelope, target: string): number | null {
+    const now = Date.now();
+    if (envelope.delivery.heldUntil !== undefined) return envelope.delivery.heldUntil > now ? envelope.delivery.heldUntil : null;
+    const m = envelope.message;
+    if (m.report !== true || m.awaited === true || m.type === 'delivery-notice' || m.type === 'alert' || m.priority === 'critical') return null;
+    const minutes = this.config.reportHoldMinutes?.() ?? 0;
+    if (!(minutes > 0) || this.delivery.isOneShotRun?.(target)) return null;
+    const until = Math.min(now + minutes * 60_000, this.expiryOf(envelope) - HELD_REPORT_MARGIN_MS);
+    return until > now ? until : null;
+  }
+
+  private expiryOf(envelope: MessageEnvelope): number {
+    return envelope.delivery.expiresAt ?? Date.parse(envelope.message.createdAt) + envelope.message.ttlMinutes * 60_000;
+  }
+
+  /** False when the wait could not be saved: then the report is typed now. */
+  private async holdReport(envelope: MessageEnvelope, target: string, heldUntil: number): Promise<boolean> {
+    const before = envelope.delivery;
+    if (before.heldUntil !== undefined) return true;
+    envelope.delivery = {
+      ...before, phase: 'received', deliveryPending: false, holderPending: true, waitsForPlace: true, heldUntil,
+      refusalDetail: 'it is a report and waits for the next letter to its session',
+      holderRetryState: { attempts: 0, lastAttemptAt: 0, firstAttemptAt: Date.now() },
+      transitions: [...before.transitions, { from: before.phase, to: 'received', at: new Date().toISOString(),
+        reason: `report: waits for the next letter to ${target}, at the latest until ${new Date(heldUntil).toISOString()}` }],
+    };
+    try {
+      const held = await this.heldReportIds();
+      await this.store.updateDelivery(envelope.message.id, envelope.delivery);
+      held.add(envelope.message.id);
+      return true;
+    } catch (err) {
+      // @silent-fallback-ok: a report that cannot be kept is typed at once, as before
+      console.warn(`[message-router] report ${envelope.message.id} is typed now, its wait was not saved: ${err instanceof Error ? err.message : err}`);
+      envelope.delivery = before;
+      return false;
+    }
+  }
+
+  private heldReportIds(): Promise<Set<string>> {
+    this.heldReports ??= this.unfinishedInbox()
+      .then((all) => new Set(all.filter((e) => e.delivery.heldUntil !== undefined).map((e) => e.message.id)))
+      .catch((err) => { this.heldReports = null; throw err; });
+    return this.heldReports;
+  }
+
+  /** Claims the reports that wait for exactly this session, oldest first, into `ahead`; the caller releases them. */
+  private async takeHeldReports(ahead: WaitingReport[], ownId: string, sessionId: string): Promise<void> {
+    if (!this.config.reportHoldMinutes) return;
+    const ids = await this.heldReportIds();
+    for (const id of [...ids]) {
+      const claim = id === ownId ? null : beginDeliveryAttempt(id);
+      if (!claim) continue;
+      let taken = false;
+      try {
+        const envelope = await this.store.get(id);
+        if (!envelope || envelope.delivery.phase !== 'received' || !envelope.delivery.holderPending) { ids.delete(id); continue; }
+        const { to, createdAt } = envelope.message;
+        const res = this.config.resolveSession!(to.session, to.sessionId ? Number.MAX_SAFE_INTEGER : envelope.delivery.asOf ?? Date.parse(createdAt));
+        if ((res.kind !== 'exact' && res.kind !== 'redirected') || res.session.id !== sessionId
+          || (to.sessionId && to.sessionId !== sessionId) || Date.now() > this.expiryOf(envelope)) continue;
+        ahead.push({ envelope, claim });
+        taken = true;
+      } finally { if (!taken) claim.release(); }
+    }
+    ahead.sort((a, b) => Date.parse(a.envelope.message.createdAt) - Date.parse(b.envelope.message.createdAt));
+  }
+
+  /** Types the letter with the waiting reports before it, and records what became of each report. */
+  private async typeWithReports(target: string, envelope: MessageEnvelope, ahead: WaitingReport[]): Promise<TypedResult> {
+    if (ahead.length === 0) return this.delivery.deliverToSession(target, envelope);
+    const texts: PinnedReport[][] = [[]];
+    let size = 0;
+    for (const { envelope: report } of ahead) {
+      const held = report.delivery;
+      const { holderPending: _h, waitsForPlace: _w, refusalDetail: _r, holderRetryState: _s, ...rest } = held;
+      report.delivery = { ...rest, deliveryPending: true, typingStartedAt: new Date().toISOString(),
+        resolvedSession: target, resolvedSessionId: envelope.delivery.resolvedSessionId, resolvedVia: envelope.delivery.resolvedVia };
+      try { await this.store.updateDelivery(report.message.id, report.delivery); } catch (err) {
+        // @silent-fallback-ok: never typed without a durable pin; the report goes on waiting
+        console.warn(`[message-router] report ${report.message.id} waits on, its pin was not saved: ${err instanceof Error ? err.message : err}`);
+        continue;
+      }
+      size += report.message.body.length;
+      if (size > WAITING_TEXT_MAX_CHARS && texts.at(-1)!.length > 0) { texts.push([]); size = report.message.body.length; }
+      texts.at(-1)!.push({ envelope: report, held });
+    }
+    for (const text of texts.slice(0, -1)) await this.typeText(target, text.at(-1)!.envelope, text.slice(0, -1), text);
+    const last = texts.at(-1)!;
+    return this.typeText(target, envelope, last, last);
+  }
+
+  /** One text: `before`, then `letter`. The outcome of every report of `reports` is recorded from it. */
+  private async typeText(target: string, letter: MessageEnvelope, before: PinnedReport[], reports: PinnedReport[]): Promise<TypedResult> {
+    let result: TypedResult;
+    try {
+      result = await this.delivery.deliverToSession(target, letter, before.map((p) => p.envelope.message));
+    } catch (err) {
+      result = { success: false, phase: 'failed', shouldRetry: false, outcomeUnknown: true,
+        failureReason: `outcome unknown: delivery did not confirm its result; the message may have arrived (${err instanceof Error ? err.message : String(err)})` };
+    }
+    for (const { envelope: report, held } of reports) {
+      try {
+        if (result.success) {
+          delete report.delivery.heldUntil;
+          await this.setPhase(report, 'delivered', `${result.queuedNotTyped ? 'queued for' : 'injected into'} session ${target} in one text up to letter ${letter.message.id}`,
+            { deliveryPending: false, attempts: held.attempts + 1 });
+        } else if (result.outcomeUnknown) {
+          // It may stand there already: typing it again could show it twice, so its sender is told instead.
+          const reason = result.failureReason ?? 'outcome unknown';
+          await this.setPhase(report, 'failed', reason, { deliveryPending: false, attempts: held.attempts + 1 });
+          this.reportTerminalFailure(report, reason);
+        } else {
+          report.delivery = held; // nothing was typed: it goes on waiting
+          await this.store.updateDelivery(report.message.id, held);
+        }
+      } catch (err) {
+        // @silent-fallback-ok: the pin stays on disk and recovery ends it as an unknown outcome, never typed twice
+        console.warn(`[message-router] outcome of report ${report.message.id} was not saved: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+    return result;
+  }
+
+  private async doDeliverSameAgentLocal(envelope: MessageEnvelope, ahead: WaitingReport[]): Promise<AddressRefusal | undefined> {
     let addressRefusal: AddressRefusal | undefined;
     const requested = envelope.message.to.session;
     let target = requested;
@@ -1095,6 +1243,12 @@ export class MessageRouter implements IMessageRouter {
       }
       if (res.kind === 'exact' || res.kind === 'redirected') {
         target = res.session.tmuxSession;
+        const waitsUntil = this.reportWaitsUntil(envelope, target);
+        if (waitsUntil !== null && await this.holdReport(envelope, target, waitsUntil)) return;
+        try { await this.takeHeldReports(ahead, envelope.message.id, res.session.id); } catch (err) {
+          // @silent-fallback-ok: the letter goes alone; the reports keep their own last moment
+          console.warn(`[message-router] waiting reports were not read: ${err instanceof Error ? err.message : err}`);
+        }
         // Pin BEFORE typing: retries and recovery are held to this exact session.
         // The same write leaves the holder lane (relay-asof-holder-skew §2): from here
         // on a retry goes to the pinned session id, never back through the resolver,
@@ -1177,7 +1331,7 @@ export class MessageRouter implements IMessageRouter {
     }
     if (owned) {
       try {
-        const result = await this.delivery.deliverToSession(target, envelope);
+        const result = await this.typeWithReports(target, envelope, ahead);
         success = result.success;
         queuedNotTyped = result.success && result.queuedNotTyped === true;
         outcomeUnknown = result.outcomeUnknown === true;
@@ -1221,6 +1375,7 @@ export class MessageRouter implements IMessageRouter {
     if ((holderPending || (to === 'queued' && envelope.delivery.resolvedSessionId)) && !envelope.delivery.holderRetryState) {
       envelope.delivery.holderRetryState = { attempts: 0, lastAttemptAt: 0, firstAttemptAt: Date.now() };
     }
+    if (success) delete envelope.delivery.heldUntil;
     if (!holderPending) {
       delete envelope.delivery.holderPending;
       if (!refusalDetail) delete envelope.delivery.refusalDetail; else envelope.delivery.refusalDetail = refusalDetail;

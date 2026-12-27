@@ -5801,7 +5801,8 @@ export function createRoutes(ctx: RouteContext): Router {
           { agent, session: `${path.basename(ctx.config.projectDir)}-topic-${topicId}`, machine: owner }, 'handoff', 'medium',
           'A reply another machine wrote for your conversation',
           `This conversation is yours now. A session left behind on ${producer.originMachineName} wrote the reply below for the person. It was held back because you have already answered, but it may also have been sent. Check the conversation, and use what is still missing there.\n\n${text}`,
-          { report: true }),
+          // It decides about the answer to the person within seconds, so it is typed there at once.
+          { report: true, awaited: true }),
         new Promise<null>(resolve => { limit.addEventListener('abort', () => resolve(null), { once: true }); }),
       ]);
       // A message to another machine is on its way when send() returns. It has arrived once that machine says it was typed in or read.
@@ -49941,7 +49942,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const closed = typeof closesOrder !== 'string' ? null
         : !closeOrderOfLetter ? { orderNotClosed: 'this agent keeps no orders' }
         : await Promise.race([
-          closeOrderOfLetter({ orderId: closesOrder, messageId: String(result.messageId), phase: result.phase, fromSession, to })
+          // A held report has its reader and waits by design: the order closes now.
+          closeOrderOfLetter({ orderId: closesOrder, messageId: String(result.messageId), phase: result.heldUntil ? 'delivered' : result.phase, fromSession, to })
             .catch((err: unknown) => ({ orderNotClosed: `the letter was sent, but order ${closesOrder} is still open: ${operatorError(err, res.app?.locals?.stateDir)}` })),
           // An order held on another machine is closed there; the answer waits 5 s for it at most.
           new Promise<{ orderNotClosed: string }>((r) => { setTimeout(() => r({ orderNotClosed: `not known yet: read GET /orders/${closesOrder}` }), 5_000).unref?.(); }),
