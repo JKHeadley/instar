@@ -257,20 +257,6 @@ async function pairOwner(m: Machine): Promise<Phone> {
   return phone;
 }
 
-async function pairMember(m: Machine, owner: Phone, personKey: string, link: string, label: string): Promise<Phone> {
-  const c = new URLSearchParams(String(link).split('#')[1]).get('c');
-  const dev = makeDevice();
-  const r = await httpCall(m.port, 'POST', '/mobile/pairing-codes/redeem', { headers: { Host: m.host }, body: JSON.stringify({ code: c, deviceName: label, devicePublicKey: dev.publicKey, appCaps: ['standing'] }) });
-  check(r.status === 200, `${personKey} phone redeemed`, { status: r.status, body: r.body });
-  const phone = new Phone(m, r.body.deviceId, dev, label);
-  const waiting = await owner.call('GET', `/mobile/team/invites/${personKey}`);
-  const code = waiting.body?.waiting?.[0]?.code;
-  check(typeof code === 'string', `${personKey} code held for the owner`, { body: waiting.body });
-  const ok = await phone.call('POST', '/mobile/device/confirm', { code: code.replace(/\s/g, '') });
-  check(ok.body?.status === 'active', `${personKey} phone active`, { body: ok.body });
-  return phone;
-}
-
 // ── the page in Chromium ───────────────────────────────────────────────────────────────────────
 
 type Browser = import('playwright').Browser;
@@ -295,32 +281,6 @@ async function shot(t: Tab, step: string): Promise<string> {
   await t.page.screenshot({ path: file, fullPage: true });
   shots.push(file);
   return path.basename(file);
-}
-
-/** Select `phrase` inside the document body as a user would (a real DOM selection), and return whether it was found. */
-async function selectPhrase(page: Page, phrase: string): Promise<boolean> {
-  return page.evaluate((ph) => {
-    const art = document.getElementById('doc-body');
-    if (!art) return false;
-    // The text may be split across highlight marks: search the concatenated text of all nodes.
-    const w = document.createTreeWalker(art, NodeFilter.SHOW_TEXT);
-    const nodes: Text[] = []; let all = '';
-    let n: Node | null;
-    while ((n = w.nextNode())) { nodes.push(n as Text); all += (n as Text).data; }
-    const i = all.indexOf(ph);
-    if (i < 0) return false;
-    // (No named inner functions here: the bundler would wrap them in a helper the page doesn't have.)
-    const r = document.createRange();
-    let acc = 0; let startSet = false;
-    for (const t of nodes) {
-      const len = t.data.length;
-      if (!startSet && i < acc + len) { r.setStart(t, i - acc); startSet = true; }
-      if (startSet && i + ph.length <= acc + len) { r.setEnd(t, i + ph.length - acc); break; }
-      acc += len;
-    }
-    const s = window.getSelection()!; s.removeAllRanges(); s.addRange(r);
-    return true;
-  }, phrase);
 }
 
 const rateLimitWaits: number[] = [];
@@ -366,22 +326,6 @@ async function waitForDoc(t: Tab, title: string): Promise<void> {
     const shown = ((await t.page.textContent('#doc').catch(() => null)) ?? '').trim().slice(0, 300);
     throw new Error(`the page did not open "${title}" (${t.vp}); it shows: ${shown || '(nothing)'}`);
   }
-}
-
-/** Comment through the page's own UI: selection → Comment pill (or C key) → sheet → Post. */
-async function commentInPage(t: Tab, phrase: string, text: string, how: 'pill' | 'key'): Promise<void> {
-  check(await selectPhrase(t.page, phrase), `phrase found in the rendered page: ${phrase}`);
-  if (how === 'pill') {
-    await t.page.waitForSelector('button.pill:not([hidden])', { timeout: 5_000 });
-    await t.page.click('button.pill');
-  } else {
-    await sleep(350);
-    await t.page.keyboard.press('c');
-  }
-  await t.page.waitForSelector('.sheet textarea', { timeout: 5_000 });
-  await t.page.fill('.sheet textarea', text);
-  await t.page.click('.sheet button.btn.primary');
-  await t.page.waitForFunction((tx) => Array.from(document.querySelectorAll('.threads .thread .body')).some((n) => n.textContent === tx), text, { timeout: 15_000 });
 }
 
 /** Wait for the page notice to read `want`; return what it finally read (so a failure shows the words). */

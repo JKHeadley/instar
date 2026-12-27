@@ -1,0 +1,119 @@
+{
+  "ts": "2026-12-27T06:33:46.518Z",
+  "slug": "group-switched-off-jobs-ask-nothing",
+  "headCommit": "ad85dcd55ad28499139018d814d9c4906f481d0f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 671,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/document-decisions-live-proof.ts",
+      "src/commands/setup-wizard/codex-driver.ts",
+      "src/commands/setup-wizard/gemini-driver.ts",
+      "src/commands/setup-wizard/native-input.ts",
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 204,
+    "deletedLines": 467
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "71cb52545dd2f68941821973cc750cc3cbad4410ab5c06be3a6de6dc0707d5f3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One condition before a notice is repeated, one copy of a setup step and three unused functions fewer; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T06-33-22-330Z-group-switched-off-jobs-ask-nothing-30044fc7.json",
+      "hash": "f28f437bdcbb15eeb5772a20c92860cfa722c029",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-switched-off-jobs-ask-nothing.md",
+      "hash": "e3bc0e9470bedddacd7d407fc430def5d270e4fe",
+      "stagedHash": "e3bc0e9470bedddacd7d407fc430def5d270e4fe"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 91
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 83
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/document-decisions-live-proof.ts",
+        "added": 0,
+        "deleted": 56,
+        "baseBlob": "823203f46493d85001535929a3cd2e431fb9455a",
+        "stagedBlob": "5193f8e17e7f2c7a9a7b238579e2efdb843e471f"
+      },
+      {
+        "path": "src/commands/setup-wizard/codex-driver.ts",
+        "added": 2,
+        "deleted": 203,
+        "baseBlob": "228e28c2e1efb4ef7677217da4051104a28fbe4c",
+        "stagedBlob": "ff26d378cd841ba5ad61eae9acabeb29e1570c0b"
+      },
+      {
+        "path": "src/commands/setup-wizard/gemini-driver.ts",
+        "added": 1,
+        "deleted": 203,
+        "baseBlob": "5735f97fcbe9aa9c89aa7afce27b95166a68e304",
+        "stagedBlob": "7f3120f1a4d27c013cab0e8fe74514cc704a7ec4"
+      },
+      {
+        "path": "src/commands/setup-wizard/native-input.ts",
+        "added": 196,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "11c230fdfbdf2924d5aed18d8e3c2c235adc0a5f"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "b1166d819efd753c9ce5d68131c0fce9f8d2e052",
+        "stagedBlob": "86769a301cef19c3b227b81eee6b767e35d36633"
+      }
+    ]
+  }
+}

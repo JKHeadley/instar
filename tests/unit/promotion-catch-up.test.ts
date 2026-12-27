@@ -134,6 +134,32 @@ describe('promotion catch-up policy', () => {
     expect(clear).toHaveBeenCalledWith({ conditionKey: 'promotion-catch-up-promotion-two-needs-review' }, 'Job completed successfully');
   });
 
+  it('closes the notice of a switched-off job and asks again only once the job is on', async () => {
+    const jobs = [{ ...job('resting'), enabled: false }];
+    const jobsFile = createSampleJobsFile(project.stateDir, jobs);
+    scheduler = new JobScheduler({ jobsFile, enabled: true, maxParallelJobs: 1,
+      quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } },
+      mockSM as any, project.state, project.stateDir);
+    scheduler.start();
+    const send = vi.fn().mockResolvedValue(undefined);
+    const clear = vi.fn();
+    scheduler.setTelegram({ createAttentionItemConfirmed: send, clearAttentionCondition: clear } as any);
+    (scheduler as any).promotionCatchUpStore.record('promotion-one', 'resting', 'ask');
+    project.state.set('promotion-catch-up-alert-resting', { promotionId: 'promotion-one', attemptAt: 0 });
+
+    (scheduler as any).retryUnresolvedCatchUpNotices();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(send).not.toHaveBeenCalled();
+    expect(clear).toHaveBeenCalledWith({ conditionKey: 'promotion-catch-up-resting' }, 'Job is switched off');
+    expect(clear).toHaveBeenCalledWith({ conditionKey: 'promotion-catch-up-promotion-one-resting' }, 'Job is switched off');
+    expect(project.state.get('promotion-catch-up-alert-resting')).toBeNull();
+
+    (scheduler as any).jobs.find((row: JobDefinition) => row.slug === 'resting').enabled = true;
+    (scheduler as any).retryUnresolvedCatchUpNotices();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it('retries an undelivered ask and keeps it from auto-running on a later normal boot', async () => {
     const jobs = [job('needs-review')];
     const jobsFile = createSampleJobsFile(project.stateDir, jobs);
