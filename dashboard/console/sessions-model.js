@@ -322,13 +322,16 @@ export function doorChoices(options, { withAgentDefault = false } = {}) {
 }
 
 /** Model options for one door: "Account default" first; dated twins folded away. */
-export function modelChoices(options, framework, selected = null) {
+export function modelChoices(options, framework, selected = null, keepCurrent = false) {
   const door = (Array.isArray(options && options.doors) ? options.doors : []).find((d) => d.framework === framework);
   if (!door) return { disabled: true, choices: [{ value: '', label: '—' }], value: '' };
   const models = Array.isArray(door.models) ? door.models : [];
   const set = new Set(models);
   const shown = models.filter((m) => { if (m === selected) return true; const dated = /^(.*)-\d{8}$/.exec(m); return !(dated && set.has(dated[1])); });
   const choices = [{ value: '', label: 'Account default' }, ...shown.map((m) => ({ value: m, label: modelOptionWords(m) }))];
+  if (keepCurrent && framework === 'codex-cli' && selected && !set.has(selected)) {
+    choices.push({ value: selected, label: `${modelOptionWords(selected)} (no longer listed)` });
+  }
   const want = selected !== undefined && selected !== null ? selected : (door.defaultModel || '');
   return { disabled: false, choices, value: choices.some((c) => c.value === want) ? want : '' };
 }

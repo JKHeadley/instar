@@ -4,6 +4,8 @@
  * write surface; the app conversation service and the session start are stand-ins that record calls.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { writeStandInScript } from '../helpers/standInScript.js';
+import { NewTopicDefaultStore } from '../../src/core/dashboardTopicProfile.js';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -74,7 +76,7 @@ function buildApp(bundle: Bundle | null, extra: Record<string, unknown> = {}, tp
       projectDir: path.dirname(stateDir),
       stateDir,
       port: 0,
-      sessions: {} as Record<string, never>,
+      sessions: { frameworkBinaryPaths: { 'codex-cli': path.join(stateDir, 'no-codex') } },
       scheduler: {} as Record<string, never>,
     },
     sessionManager: { listRunningSessions: () => [], spawnInteractiveSession: async () => 'term-session' },
@@ -194,6 +196,22 @@ describe('POST /sessions/create — an Instar app conversation', () => {
     // No Telegram notice is attempted for an app key.
     expect(bundle.disclosures).toEqual([]);
   });
+  it('skips a retired saved Codex default for an automatic app conversation', async () => {
+    const bundle = buildBundle({ enabled: true, dryRun: false });
+    const defaults = new NewTopicDefaultStore(stateDir);
+    defaults.write({ framework: 'codex-cli', model: 'gpt-5.4-mini', updatedAt: 't', updatedBy: 'api-token' });
+    writeStandInScript(path.join(stateDir, 'no-codex'), `#!/bin/sh\necho '{"models":[{"slug":"gpt-6-astra","visibility":"list"}]}'\n`);
+    const app = buildApp(bundle, { appConversations: appSvc() }, {
+      newTopicDefault: defaults, startAppSession: async () => ({ session: 'plans', refusal: null }),
+    });
+    const r = await request(app).post('/sessions/create').send({ name: 'Plans' }).expect(201);
+    expect(r.body).toMatchObject({ platform: 'app', started: true, pinRetained: true });
+    const pin = bundle.store.resolve(`app:${r.body.conversationKey}`);
+    expect(pin?.framework).toBe('codex-cli');
+    expect(pin).not.toHaveProperty('model');
+    expect(defaults.read()?.model).toBe('gpt-5.4-mini');
+  });
+
   it('with no Telegram or Slack, the automatic choice is an app conversation', async () => {
     const svc = appSvc();
     const app = buildApp(buildBundle(FLEET_REGIME), { appConversations: svc }, { startAppSession: async () => ({ session: 's', refusal: null }), appSessionReady: () => ({ ready: true }) });

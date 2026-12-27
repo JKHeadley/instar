@@ -14,6 +14,8 @@
  *  - NewTopicDefaultStore; the CLAUDE.md template line + its own migration sniff.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { visibleCodexModels } from '../../src/core/codexCapabilities.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -104,6 +106,35 @@ describe('buildTopicProfileOptions (§3.1)', () => {
       newTopicDefault: () => null,
       ...extra,
     });
+
+  it('uses only visible and allowed Codex models and drops a hidden default', async () => {
+    const r = makeResolver(makeStore(), {});
+    writeStandInScript(path.join(tmpDir, 'codex'), '#!/bin/sh\n[ "$1 $2" = "debug models" ] || exit 1\ncat "$(dirname "$0")/models.json"\n');
+    const file = path.join(tmpDir, 'models.json');
+    fs.writeFileSync(file, JSON.stringify({ models: [
+      { slug: 'gpt-6-astra', visibility: 'list' }, { slug: 'gpt-5.6-sol', visibility: 'hide' },
+      { slug: 'unverified-new-model', visibility: 'list' },
+    ] }));
+    const door = opts(r, { codexModels: (await visibleCodexModels(path.join(tmpDir, 'codex'))), frameworkDefaultModels: () => ({ 'codex-cli': 'gpt-5.6-sol' }) }).doors.find(d => d.framework === 'codex-cli')!;
+    expect(door.models).toEqual(['gpt-6-astra']);
+    expect(door.defaultModel).toBeNull();
+    expect(door.selectable).toBe(true);
+    fs.writeFileSync(file, JSON.stringify({ models: [{ slug: 'gpt-6-astra', visibility: 'hide' }] }));
+    expect((await visibleCodexModels(path.join(tmpDir, 'codex')))?.size).toBe(0);
+  });
+
+  it('keeps the built-in choices when the Codex list cannot be read', async () => {
+    const r = makeResolver(makeStore(), {});
+    writeStandInScript(path.join(tmpDir, 'codex'), '#!/bin/sh\n[ "$1 $2" = "debug models" ] || exit 1\ncat "$(dirname "$0")/models.json"\n');
+    const file = path.join(tmpDir, 'models.json');
+    for (const content of [null, '{', '{}', '{"models":[]}', '{"models":[{}]}']) {
+      if (content !== null) fs.writeFileSync(file, content);
+      const fallback = opts(r, { codexModels: await visibleCodexModels(path.join(tmpDir, 'codex')) });
+      const door = fallback.doors.find(d => d.framework === 'codex-cli')!;
+      expect(door.label).toContain('built-in list');
+      expect(door.models).toEqual(opts(r).doors.find(d => d.framework === 'codex-cli')!.models);
+    }
+  });
 
   it('inventory = enabledFrameworks ∩ supported (all supported when unset)', () => {
     const r = makeResolver(makeStore(), {});

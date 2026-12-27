@@ -668,3 +668,48 @@ describe('F11 walk-every-tile — the Phase-4 sweep tabs', () => {
     expect(h2.drilldown.querySelector('[data-glance-record]')!.textContent).toMatch(/Why it needs a look|Waiting on you/);
   });
 });
+
+describe('"See details" when the text of a page breaks the reading rules', () => {
+  const tiles = (n: number) => Array.from({ length: n }, (_, i) => ({ key: `k${i}`, label: `Example ${'abcdefg'[i]}`, value: String(i + 1) }));
+  const lines = (handle: any) => [...handle.drilldown.querySelectorAll('[data-glance-drill-body] > *')].map((n: any) => n.textContent);
+  const button = (handle: any) => handle.tiles.find((b: any) => b.getAttribute('data-glance-tile') === '__details__');
+
+  it('opens the headline and every number that the view left out', () => {
+    const handle = renderGlance(doc, root, { headline: 'Six example lists.', tiles: tiles(6) });
+    activate(handle, '__details__');
+    expect(lines(handle)).toEqual(['Six example lists.', 'Example a: 1', 'Example b: 2', 'Example c: 3', 'Example d: 4', 'Example e: 5', 'Example f: 6']);
+  });
+
+  it('shows a long headline to its last word', () => {
+    const headline = `${'word '.repeat(200)}end`;
+    const handle = renderGlance(doc, root, { headline, tiles: [] });
+    expect(handle.headline.textContent).not.toContain('end');
+    activate(handle, '__details__');
+    expect(lines(handle)).toEqual([headline]);
+  });
+
+  it('counts a line with an insider word and does not show it', () => {
+    const handle = renderGlance(doc, root, { headline: 'Two example lists.', tiles: [...tiles(1), { key: 'x', label: 'beacon', value: '7' }, { key: 'y', label: 'EX', value: '1234' }] });
+    activate(handle, '__details__');
+    expect(lines(handle)).toEqual(['Two example lists.', 'Example a: 1', "2 more lines can't be shown here."]);
+  });
+
+  it('says so when the only line has an insider word', () => {
+    const handle = renderGlance(doc, root, { headline: 'beacon', tiles: [] });
+    activate(handle, '__details__');
+    expect(lines(handle)).toEqual(["1 more line can't be shown here."]);
+  });
+
+  it('has no button when there is no text at all', () => {
+    const handle = renderGlance(doc, root, null);
+    expect(button(handle)).toBeUndefined();
+    expect(root.textContent).not.toContain('See details');
+  });
+
+  it('shows markup as text', () => {
+    const handle = renderGlance(doc, root, { headline: '<img src=x onerror=alert(1)>', tiles: tiles(6) });
+    activate(handle, '__details__');
+    expect(lines(handle)[0]).toBe('<img src=x onerror=alert(1)>');
+    expect(handle.drilldown.querySelector('img')).toBeNull();
+  });
+});

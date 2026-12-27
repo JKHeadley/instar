@@ -8,6 +8,20 @@ import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const port = 4321;
+const shipped = {
+  'capability-audit': { name: 'Capability Audit', description: 'Refresh the capability map and detect drift. Compute-first: only spawns LLM if changes detected.', execute: { type: 'script', value: `AUTH="\${INSTAR_AUTH_TOKEN:-$(python3 -c "import json; v=json.load(open('.instar/config.json')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)}"; REFRESH=$(curl -fsS -X POST -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/capability-map/refresh 2>/dev/null) || exit 1; test -n "$REFRESH" || exit 1; DRIFT=$(curl -fsS -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/capability-map/drift 2>/dev/null) || exit 1; printf '%s' "$DRIFT" | python3 -c 'import json, sys
+d = json.load(sys.stdin)
+added, removed, changed, unmapped = (d[k] for k in ("added", "removed", "changed", "unmapped"))
+if added or removed or changed or unmapped:
+    print("Capability drift detected: +{} -{} ~{} ?{}".format(len(added), len(removed), len(changed), len(unmapped)))
+    for item in added: print("  + {}".format(item["id"]))
+    for item in removed: print("  - {}".format(item["id"]))
+    for item in changed: print("  ~ {} ({})".format(item["id"], item["field"]))
+else:
+    print("Capability audit: no drift detected.")'` } },
+  'overseer-maintenance': { name: 'Maintenance Overseer', description: 'Reviews all maintenance jobs: project-map-refresh, coherence-audit, capability-audit, memory-hygiene, memory-export. Ensures housekeeping is effective.', execute: { type: 'prompt', value: `You are a Category Overseer for the MAINTENANCE category. Your job is to review all housekeeping/maintenance jobs and ensure they're keeping the system clean.\n\n1. Fetch the category report: curl -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/jobs/category-report/maintenance?sinceHours=48\n2. Analyze:\n   - Is memory-hygiene actually reducing stale entries, or finding nothing each run?\n   - Is project-map-refresh keeping the map accurate? How often does it find drift?\n   - Is coherence-audit finding real misalignments or just confirming everything is fine?\n   - Are any maintenance jobs redundant with each other? (e.g., overlapping checks)\n   - Are skill-type jobs (coherence-audit, memory-hygiene) running correctly?\n   - Workload trends: are jobs processing fewer items over time (diminishing returns)?\n3. Maintenance jobs should trend toward finding LESS work over time. If they consistently find issues, something upstream is broken.\n\nQuiet by Default: keep routine findings internal. Own bounded checks and self-healing and record the result. Bugs-hub posts must identify a remaining impact and one operator-only action; never send housekeeping or progress narration. Never label scheduled output as a reply. Write findings in [HANDOFF] tags. Recommend disabling or reducing frequency of jobs that consistently find nothing.` } },
+};
+
 const old = {
   'memory-export': `AUTH="\${INSTAR_AUTH_TOKEN:-$(python3 -c "import json; v=json.load(open('.instar/config.json')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)}"; AGENT=$(python3 -c "import json; print(json.load(open('.instar/config.json')).get('agentName','Agent'))" 2>/dev/null); RESULT=$(curl -s -X POST -H "Authorization: Bearer $AUTH" -H "Content-Type: application/json" -d "{\\"filePath\\":\\".instar/MEMORY.md\\",\\"agentName\\":\\"$AGENT\\"}" http://localhost:\${INSTAR_PORT:-${port}}/semantic/export-memory 2>/dev/null); COUNT=$(echo "$RESULT" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('entityCount',0))" 2>/dev/null || echo 0); EXCLUDED=$(echo "$RESULT" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('excludedCount',0))" 2>/dev/null || echo 0); [ "$COUNT" -gt "0" ] && echo "Memory export: $COUNT entities written to MEMORY.md ($EXCLUDED excluded below threshold)." || echo "Memory export: no entities to export."`,
   'feedback-retry': `AUTH="\${INSTAR_AUTH_TOKEN:-$(python3 -c "import json; v=json.load(open('.instar/config.json')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)}"; RESULT=$(curl -s -X POST -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/feedback/retry 2>/dev/null); COUNT=$(echo "$RESULT" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('retried',0))" 2>/dev/null || echo 0); [ "$COUNT" -gt "0" ] && echo "Feedback retry: $COUNT item(s) forwarded." || echo "Feedback retry: nothing pending."`,
@@ -30,18 +44,19 @@ ${command(slug)}`;
   });
 }
 
-function runCapability(refresh: string, drift: string, refreshStatus = 0, driftStatus = 0) {
+function runCapability(refresh: string, refreshStatus = 0) {
   const script = `curl() {
+  printf '%s\\n' "$*" >&3
   case "$*" in
     *capability-map/refresh*) printf '%s' "$REFRESH"; return "$REFRESH_STATUS" ;;
-    *capability-map/drift*) printf '%s' "$DRIFT"; return "$DRIFT_STATUS" ;;
+    *capability-map/drift*) printf '%s' '{"added":[],"removed":[],"changed":[],"unmapped":[]}' ;;
   esac
 }
+exec 3>&2
 ${command('capability-audit')}`;
   return spawnSync('/bin/sh', ['-c', script], {
     encoding: 'utf8', timeout: 10000, cwd: os.tmpdir(),
-    env: { PATH: process.env.PATH, INSTAR_AUTH_TOKEN: 'fixture', REFRESH: refresh, DRIFT: drift,
-      REFRESH_STATUS: String(refreshStatus), DRIFT_STATUS: String(driftStatus) },
+    env: { PATH: process.env.PATH, INSTAR_AUTH_TOKEN: 'fixture', REFRESH: refresh, REFRESH_STATUS: String(refreshStatus) },
   });
 }
 
@@ -74,18 +89,34 @@ describe('scheduled job reports', () => {
       .toContain('No feedback retries were attempted');
   });
 
-  it('fails when capability refresh or drift fails, including an empty answer', () => {
-    expect(runCapability('', '{}', 22).status).not.toBe(0);
-    expect(runCapability('{}', '', 0, 22).status).not.toBe(0);
-    expect(runCapability('{}', '').status).not.toBe(0);
+  it('refreshes the capability map with one POST and reports only completion', () => {
+    const result = runCapability('{"status":"completed"}');
+    expect(result.status).toBe(0);
+    expect(result.stderr.trim().split('\n')).toEqual([expect.stringMatching(/-f\w* -X POST .*Bearer fixture.*capability-map\/refresh$/)]);
+    expect(result.stdout).toBe('Capability map refreshed.\n');
   });
 
-  it('keeps the capability audit output for a successful refresh and drift response', () => {
-    const result = runCapability('{"status":"completed"}', JSON.stringify({ added: [{ id: 'new' }], removed: [], changed: [], unmapped: [] }));
-    expect(result.status).toBe(0);
-    expect(result.stdout).toBe('Capability drift detected: +1 -0 ~0 ?0\n  + new\n');
-    expect(runCapability('{"status":"completed"}', JSON.stringify({ added: [], removed: [], changed: [], unmapped: [] })).stdout)
-      .toBe('Capability audit: no drift detected.\n');
+  it('fails on an HTTP error or empty refresh response', () => {
+    expect(runCapability('{"status":"completed"}', 22).status).not.toBe(0);
+    expect(runCapability('').status).not.toBe(0);
+  });
+
+  it.each(['invalid', 'null', '{"status":"queued"}'])('rejects an unconfirmed refresh (%s)', body => {
+    const result = runCapability(body);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+  });
+
+  it('describes a six-hour refresh in the job and both maintenance prompts', () => {
+    const jobs = getDefaultJobs(port) as Job[];
+    expect(jobs.find(job => job.slug === 'capability-audit')).toMatchObject({
+      name: 'Capability Map Refresh', description: 'Refresh the list of available abilities.', schedule: '0 */6 * * *',
+    });
+    const template = fs.readFileSync('src/scaffold/templates/jobs/instar/overseer-maintenance.md', 'utf8');
+    for (const prompt of [template, command('overseer-maintenance')]) {
+      expect(prompt).toContain('For capability-audit, check only whether the refresh completed.');
+      expect(prompt).toContain('Is project-map-refresh keeping the map accurate? How often does it find drift?');
+    }
   });
 
   it.each(['memory-export', 'project-map-refresh'])('%s signs in when the config only holds a placeholder for the token', slug => {
@@ -105,6 +136,44 @@ describe('scheduled job reports', () => {
     expect(run(slug, { error: 'unavailable' }).status).not.toBe(0);
   });
 
+  it.each([true, false])('migrates the maintenance prompt with a previous user copy (%s)', saved => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maintenance-update-'));
+    try {
+      const stateDir = path.join(root, '.instar');
+      fs.mkdirSync(stateDir);
+      const slug = 'overseer-maintenance';
+      const file = path.join(stateDir, 'jobs.json');
+      const copy = path.join(stateDir, 'jobs', 'user', slug + '.md');
+      const prior = { ...(getDefaultJobs(port) as Job[]).find(job => job.slug === slug)!, ...shipped[slug] };
+      fs.writeFileSync(file, JSON.stringify([prior]));
+      const migrator = new PostUpdateMigrator({ projectDir: root, stateDir, port, hasTelegram: false, projectName: 'test' });
+      const result = { upgraded: [] as string[], skipped: [] as string[], errors: [] as string[] };
+      const steps = migrator as unknown as {
+        migrateBuiltinJobs(r: typeof result): void;
+        migrateLegacyDefaultJobs(r: typeof result): void;
+        autoMigrateLegacyJobsJson(r: typeof result): void;
+      };
+      steps.migrateBuiltinJobs(result);
+      if (saved) steps.autoMigrateLegacyJobsJson(result);
+      const before = saved ? fs.readFileSync(copy) : undefined;
+      result.upgraded.length = 0;
+      steps.migrateLegacyDefaultJobs(result);
+      steps.autoMigrateLegacyJobsJson(result);
+      expect(result.errors).toEqual([]);
+      expect(fs.existsSync(path.join(stateDir, 'jobs', '.migration-abandoned.json'))).toBe(false);
+      expect(result.upgraded.some(line => line.includes('Invariants verified'))).toBe(true);
+      const job = (JSON.parse(fs.readFileSync(file, 'utf8')) as Job[]).find(j => j.slug === slug)!;
+      if (before) {
+        expect(fs.readFileSync(copy)).toEqual(before);
+        expect(job.execute).toEqual(prior.execute);
+      } else {
+        expect(job.execute.value).toContain('For capability-audit, check only whether the refresh completed.');
+      }
+    } finally {
+      SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'tests/unit/job-script-reports.test.ts' });
+    }
+  });
+
   it('upgrades only exact shipped scripts for this port once, keeping schedules and switches', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'job-report-'));
     try {
@@ -116,6 +185,22 @@ describe('scheduled job reports', () => {
         expect(result.errors).toEqual([]);
         return JSON.parse(fs.readFileSync(file, 'utf8')) as Job[];
       };
+      for (const [slug, prior] of Object.entries(shipped)) {
+        const job = { slug, ...prior, enabled: false, schedule: '7 1 * * *' };
+        const next = (getDefaultJobs(port) as Array<Job & { name: string; description: string }>).find(j => j.slug === slug)!;
+        fs.writeFileSync(file, JSON.stringify([job]));
+        expect(next.execute.value).not.toBe(prior.execute.value);
+        expect(update()[0]).toMatchObject({ ...job, name: next.name, description: next.description, execute: next.execute });
+        const before = fs.readFileSync(file, 'utf8');
+        update();
+        expect(fs.readFileSync(file, 'utf8')).toBe(before);
+        const custom = { ...job, execute: { ...job.execute, value: job.execute.value + ' # mine' } };
+        fs.writeFileSync(file, JSON.stringify([custom]));
+        expect(update()[0]).toEqual(custom);
+        const named = { ...job, enabled: true, name: 'My job', description: 'My notes' };
+        fs.writeFileSync(file, JSON.stringify([named]));
+        expect(update()[0]).toEqual({ ...named, execute: next.execute });
+      }
       for (const [slug, value] of Object.entries(old)) {
         const job = { slug, schedule: '7 1 * * *', enabled: false, execute: { type: 'script', value } };
         fs.writeFileSync(file, JSON.stringify([job]));

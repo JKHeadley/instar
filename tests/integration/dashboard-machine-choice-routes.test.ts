@@ -126,7 +126,7 @@ function build(opts: {
     },
   }); };
   const ctx = {
-    config: { projectName: 'test', projectDir: tmpDir, stateDir, port: 0, authToken: 'tok', sessions: {}, scheduler: {} },
+    config: { projectName: 'test', projectDir: tmpDir, stateDir, port: 0, authToken: 'tok', sessions: { frameworkBinaryPaths: { 'codex-cli': path.join(stateDir, 'no-codex') } }, scheduler: {} },
     sessionManager: { listRunningSessions: () => [], spawnInteractiveSession: async () => 'raw' },
     state: { getJobState: () => null, getSession: () => null },
     telegram: opts.noTelegram ? null : telegram,

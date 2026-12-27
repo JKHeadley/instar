@@ -722,8 +722,8 @@ function fillSelect(sel, choices, value) {
   const pick = choices.find((c) => c.value === value && !c.disabled) || choices.find((c) => !c.disabled);
   sel.value = pick ? pick.value : '';
 }
-function fillModels(sel, options, fw, selected) {
-  const mc = modelChoices(options, fw, selected);
+function fillModels(sel, options, fw, selected, keepCurrent = false) {
+  const mc = modelChoices(options, fw, selected, keepCurrent);
   fillSelect(sel, mc.choices, mc.value);
   sel.disabled = mc.disabled;
 }
@@ -744,7 +744,7 @@ async function doorSheet(view) {
   const options = opt.data; const p = prof.data;
   now.textContent = `Now: ${doorModelWords(options, p.resolved.framework, p.resolved.model)} (${profileSourceWords(p)}).`;
   fillSelect(door, doorChoices(options), p.resolved.framework);
-  fillModels(model, options, door.value, p.resolved.model);
+  fillModels(model, options, door.value, p.resolved.model, door.value === p.resolved.framework);
   door.addEventListener('change', () => fillModels(model, options, door.value, null));
   const rw = regimeWords(options); if (rw) { regime.textContent = rw; regime.hidden = false; }
   go.disabled = false;
@@ -791,7 +791,7 @@ function defaultsForm(box, base, onSaved = () => {}) {
   const dStatus = el('p', { class: 'action-status', role: 'status' });
   const def = base.newTopicDefault || {};
   fillSelect(dDoor, doorChoices(base), def.framework || '');
-  fillModels(dModel, base, dDoor.value, def.framework ? def.model : null);
+  fillModels(dModel, base, dDoor.value, def.framework ? def.model : null, dDoor.value === def.framework);
   dDoor.addEventListener('change', () => fillModels(dModel, base, dDoor.value, null));
   const regime = regimeWords(base);
   const save = async (body) => {
@@ -832,7 +832,7 @@ async function newSessionSheet() {
   const door = el('select', { class: 'reason-input', 'aria-label': DOOR.Word });
   const model = el('select', { class: 'reason-input', 'aria-label': 'Model' });
   const machine = el('select', { class: 'reason-input', 'aria-label': 'Machine' });
-  const doorHint = el('span', { class: 'card-note' });
+  const doorHint = el('span', { class: 'card-note', role: 'status' });
   const machineField = field('Machine', machine);
   machineField.hidden = true;
   const regime = el('p', { class: 'card-note', hidden: true });
@@ -861,8 +861,15 @@ async function newSessionSheet() {
     const v = machine.value;
     status.textContent = '';
     if (v && machines && v !== machines.selfMachineId) {
+      options = null;
+      fillDoors();
       const r = await st.ctx.get(`/topic-profile/options?machine=${encodeURIComponent(v)}`);
-      if (r.ok) options = r.data; else status.textContent = `Couldn’t read that machine’s ${DOOR.words} and models: ${r.reason}.`;
+      if (machine.value !== v) return;
+      if (!r.ok) {
+        doorHint.textContent = 'That machine did not answer. Choose another machine.';
+        return;
+      }
+      options = r.data;
     } else options = localOptions;
     if (machine.value === v) fillDoors();
   };
@@ -888,6 +895,19 @@ async function newSessionSheet() {
     const x = await send('POST', '/sessions/create', req.body, WRITE);
     // A definite answer ends this create; a timeout or a server fault keeps the id for the retry.
     if (x.status >= 200 && x.status < 500) requestId = newRequestId();
+    if (x.data?.code === 'invalid-model') {
+      if (!machine.value || machine.value === machines?.selfMachineId) {
+        const fresh = await st.ctx.get('/topic-profile/options');
+        localOptions = fresh.ok ? fresh.data : null;
+      }
+      await onMachine();
+      const fw = req.body.framework;
+      if (fw && machine.value === (req.body.machine || '') && options?.doors?.some(d => d.framework === fw && d.selectable)) {
+        door.value = fw;
+        fillModels(model, options, fw, null);
+        sync();
+      }
+    }
     const w = createResultWords(x.status, x.data, req.body.name);
     status.textContent = w.text;
     go.disabled = false;

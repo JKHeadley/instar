@@ -99,6 +99,18 @@ describe('refreshJobs()', () => {
     project?.cleanup();
   });
 
+  it('refreshes the built-in capability script without enabling or rescheduling it', () => {
+    const job = makeJob('capability-audit', {
+      enabled: false, schedule: '9 5 * * *', execute: { type: 'script', value: 'echo old' },
+    });
+    project = createTestProject({ jobs: [job] });
+    refreshHooksAndSettings(project.dir, project.stateDir);
+    const [updated] = JSON.parse(fs.readFileSync(project.jobsPath, 'utf8'));
+    expect(updated).toMatchObject({ enabled: false, schedule: '9 5 * * *' });
+    expect(updated.execute.value).toContain('/capability-map/refresh');
+    expect(updated.execute.value).not.toContain('/capability-map/drift');
+  });
+
   it('reconciles missing legacy defaults during post-update migration', () => {
     project = createTestProject({ jobs: [makeJob('health-check')] });
     const migrator = new PostUpdateMigrator({

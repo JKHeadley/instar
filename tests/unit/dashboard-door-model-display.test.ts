@@ -128,3 +128,22 @@ describe('unowned-topic refusal wording', () => {
     expect(src).not.toContain('has no bound operator yet');
   });
 });
+
+describe('New session on the legacy page', () => {
+  it('discards a late local catalog after the selected remote machine fails', async () => {
+    let finish!: (value: unknown) => void;
+    const pending = new Promise(resolve => { finish = resolve; });
+    let calls = 0;
+    const read = new Function('fetch', `
+      let topicProfileOptions = null, topicOptionsRequest = 0, newSessionRemoteOptions = false;
+      const token = 'test', renderNewTopicDefaultRow = () => {}, showNote = () => {};
+      async ${extract('loadTopicProfileOptions')}
+      return { loadTopicProfileOptions, current: () => topicProfileOptions };
+    `)(() => ++calls === 1 ? pending : Promise.reject(new Error('offline')));
+    const local = read.loadTopicProfileOptions();
+    await read.loadTopicProfileOptions('office');
+    finish({ ok: true, json: async () => ({ doors: [{ framework: 'codex-cli' }] }) });
+    await local;
+    expect(read.current()).toBeNull();
+  });
+});

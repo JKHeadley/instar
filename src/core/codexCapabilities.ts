@@ -9,8 +9,28 @@
  * whole launch).
  */
 
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
+
+// Ask the target CLI for its visible models. A failed lookup leaves the
+// built-in inventory in charge. Never pass CLI output or errors to the browser.
+export async function visibleCodexModels(binary: string): Promise<ReadonlySet<string> | null> {
+  try {
+    const raw = await new Promise<string>((resolve, reject) => {
+      const child = execFile(binary, ['debug', 'models'], {
+        timeout: 2500, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024, encoding: 'utf8',
+      }, (error, stdout) => error ? reject(error) : resolve(stdout));
+      child.stdin?.end();
+    });
+    const { models } = JSON.parse(raw);
+    if (!Array.isArray(models) || !models.length || !models.every(m =>
+      typeof m?.slug === 'string' && m.slug.trim() && typeof m.visibility === 'string')) return null;
+    return new Set<string>(models.filter(m => m.visibility === 'list').map(m => m.slug));
+  } catch {
+    // @silent-fallback-ok: unsupported CLI, timeout or unreadable list uses the existing allowed models
+    return null;
+  }
+}
 
 /** Memoized per binaryPath — `codex --help` is invoked at most once per path per process. */
 const hookTrustBypassCache = new Map<string, boolean>();

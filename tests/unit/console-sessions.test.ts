@@ -222,6 +222,14 @@ describe('doors, models, machines, create', () => {
     ]);
     expect(doorChoices({ ...options, newTopicDefault: { framework: 'claude-code' } }, { withAgentDefault: true })[0].value).toBe('claude-code');
   });
+  it('keeps a hidden Codex model selected only when editing an existing choice', () => {
+    const current = 'gpt-5.6-sol';
+    const catalog = { doors: [{ framework: 'codex-cli', models: ['gpt-6-astra'] }] };
+    const edit = modelChoices(catalog, 'codex-cli', current, true);
+    expect(edit.value).toBe(current);
+    expect(edit.choices.find((c: { value: string }) => c.value === current)?.label).toContain('no longer listed');
+    expect(modelChoices(catalog, 'codex-cli', current).choices.map((c: { value: string }) => c.value)).not.toContain(current);
+  });
   it('models: account default first, dated twins folded, the door default preselected', () => {
     const mc = modelChoices(options, 'claude-code');
     expect(mc.choices.map((c) => c.label)).toEqual(['Account default', 'Opus 5.5', 'Haiku 4.5', 'Opus (latest)']);
@@ -474,6 +482,10 @@ describe('sessions in a DOM', () => {
     expect(doc.querySelector('.sheet')).toBeNull();
     expect(dom.window.location.hash).toBe('#/work/sessions');
 
+    table['/pool'] = { body: () => ({ selfMachineId: 'studio', machines: [
+      { machineId: 'studio', nickname: 'Studio', online: true },
+      { machineId: 'remote', nickname: 'Office', online: true },
+    ] }) };
     // New session: name required, then the exact body with the intent header; no PIN anywhere.
     await flush();
     (doc.querySelector('button[data-new]') as HTMLButtonElement).click();
@@ -484,6 +496,18 @@ describe('sessions in a DOM', () => {
     (doc.querySelector('.sheet input[aria-label="Name"]') as HTMLInputElement).value = 'Bug: cache';
     (doc.querySelector('.sheet select[aria-label="Where to talk to it"]') as HTMLSelectElement).value = 'telegram';
     const doorSel = doc.querySelector('.sheet select[aria-label="Engine"]') as HTMLSelectElement;
+    const target = doc.querySelector('.sheet select[aria-label="Machine"]') as HTMLSelectElement;
+    target.value = 'remote';
+    target.dispatchEvent(new dom.window.Event('change'));
+    await flush(5);
+    expect(doorSel.disabled).toBe(true);
+    expect(doorSel.textContent).not.toContain('Claude Code');
+    expect(doc.querySelector('.sheet .card-note[role=status]')!.textContent).toContain('did not answer');
+    target.value = 'studio';
+    target.dispatchEvent(new dom.window.Event('change'));
+    expect(doorSel.disabled).toBe(false);
+    target.value = '';
+    target.dispatchEvent(new dom.window.Event('change'));
     expect(doorSel.value).toBe(''); // no default set: "Agent default", so an untouched create sends no pick
     doorSel.value = 'claude-code';
     doorSel.dispatchEvent(new dom.window.Event('change'));

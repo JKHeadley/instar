@@ -13,6 +13,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
+import { writeStandInScript } from '../helpers/standInScript.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -129,7 +130,7 @@ function build(opts: {
   const ctx = {
     config: {
       projectName: 'test', projectDir: tmpDir, stateDir, port: 0,
-      sessions: {} as Record<string, never>, scheduler: {} as Record<string, never>,
+      sessions: { frameworkBinaryPaths: { 'codex-cli': path.join(tmpDir, 'codex') } }, scheduler: {} as Record<string, never>,
     },
     sessionManager: {
       listRunningSessions: () => [],
@@ -189,6 +190,26 @@ afterEach(() => {
 });
 
 describe('GET /topic-profile/options', () => {
+  it('reads the target catalog again before a local or remote choice creates anything', async () => {
+    const h = build();
+    writeStandInScript(path.join(tmpDir, 'codex'), '#!/bin/sh\n[ "$1 $2" = "debug models" ] || exit 1\ncat "$(dirname "$0")/models.json"\n');
+    const file = path.join(tmpDir, 'models.json');
+    const choice = { framework: 'codex-cli', model: 'gpt-5.4-mini' };
+    const write = (slug: string) => fs.writeFileSync(file, JSON.stringify({ models: [{ slug, visibility: 'list' }] }));
+    const fallback = await request(h.app).get('/topic-profile/options').expect(200);
+    expect(fallback.body.doors.find((d: { framework: string }) => d.framework === choice.framework).label).toContain('built-in list');
+    write(choice.model);
+    const r = await request(h.app).get('/topic-profile/options').expect(200);
+    expect(r.body.doors.find((d: { framework: string }) => d.framework === choice.framework).models).toEqual([choice.model]);
+    write('gpt-6-astra');
+    const check = await request(h.app).post('/topic-profile/validate-choice').set('X-Instar-Request', '1').send(choice).expect(400);
+    expect(check.body.error).toContain('Codex no longer offers');
+    const local = await create(h, { ...choice, name: 'Example', platform: 'telegram' }).expect(400);
+    expect(local.body.error).toEqual(check.body.error);
+    expect(h.spawns).toEqual([]);
+    expect(h.registered).toEqual([]);
+  });
+
   it('200 with the inventory, regime and newTopicDefault; not captured as a topic key', async () => {
     const h = build({ bins: { 'claude-code': PRESENT, 'codex-cli': MISSING } });
     const r = await request(h.app).get('/topic-profile/options').expect(200);
@@ -261,6 +282,19 @@ describe('POST /sessions/create — door + model', () => {
     expect(h.registered).toEqual([[901, 'tmux-901', 'new work']]);
     expect(fs.existsSync(path.join(stateDir, 'topic-session-registry.json'))).toBe(false);
     expect(h.guard.has(901)).toBe(false);
+  });
+
+  it('skips a retired saved Codex default when starting a Telegram topic without a pick', async () => {
+    const h = build();
+    writeStandInScript(path.join(tmpDir, 'codex'), `#!/bin/sh\necho '{"models":[{"slug":"gpt-6-astra","visibility":"list"}]}'\n`);
+    const defaults = new NewTopicDefaultStore(stateDir);
+    defaults.write({ framework: 'codex-cli', model: 'gpt-5.4-mini', updatedAt: 't', updatedBy: 'api-token' });
+    const r = await create(h, { name: 'Plans', platform: 'telegram' }, false).expect(201);
+    expect(r.body.seed).toMatchObject({ outcome: 'seeded', framework: 'codex-cli', model: null });
+    expect(h.spawns[0].opts).toEqual({ telegramTopicId: r.body.topicId, framework: 'codex-cli' });
+    expect(h.audits).toContainEqual(expect.objectContaining({ type: 'creation-seed', droppedModel: 'gpt-5.4-mini' }));
+    expect(h.disclosures[0].text).toContain('Codex with the account default');
+    expect(defaults.read()?.model).toBe('gpt-5.4-mini');
   });
 
   it('no pick + default set ⇒ seeded with system:new-topic-default and counted', async () => {
