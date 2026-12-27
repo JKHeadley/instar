@@ -23,7 +23,7 @@ const execFileAsync = promisify(execFile);
 
 /** Environment keys passed through to the run child; everything else is dropped. */
 export const LOCAL_VERIFY_ENV_ALLOWLIST: readonly string[] = Object.freeze([
-  'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM', 'TZ', 'INSTAR_TEST_WORKERS',
+  'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM', 'TZ', 'INSTAR_TEST_WORKERS', 'INSTAR_TEST_INPUTS',
 ]);
 
 export function scrubbedEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
