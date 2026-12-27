@@ -968,6 +968,8 @@ export interface JobState {
   /** `skipped` (job-cost-reduction §5.2): a script reported nothing to do.
    *  It neither raises nor resets consecutiveFailures. */
   lastResult?: 'success' | 'failure' | 'timeout' | 'pending' | 'skipped';
+  /** Why the last run did not do its work; present only while lastResult is `skipped`. */
+  lastSkipReason?: string;
   /** Error message from the last failure (cleared on success) */
   lastError?: string;
   /** Handoff notes from the last successful run — claims to verify, not facts */
@@ -1685,7 +1687,7 @@ export type SkipReason =
   | 'script-cap'      // job-cost-reduction F8: 3 scripts already running on this server (retried in 1 min)
   | 'script-supervision-census-unavailable'
   | 'definition-changed' // The job's definition changed while its gate ran; the next fire uses the new one
-  | 'gate';           // Gate command returned non-zero (nothing to do)
+  | 'gate';           // The pre-flight check did not start the job; `SkipEvent.noWork` says why
 
 /**
  * Result of a canRunJob gate check. The callback may return a plain boolean
@@ -1703,6 +1705,7 @@ export interface SkipEvent {
   timestamp: string;       // ISO timestamp
   reason: SkipReason;
   scheduledAt?: string;    // When this run was scheduled
+  noWork?: boolean;        // Reason 'gate' only: true = the check answered "nothing to do", false = the check itself broke
 }
 
 export interface WorkloadSignal {

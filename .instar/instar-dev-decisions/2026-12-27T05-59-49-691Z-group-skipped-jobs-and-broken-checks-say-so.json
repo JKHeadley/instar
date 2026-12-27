@@ -1,0 +1,128 @@
+{
+  "ts": "2026-12-27T05:59:49.691Z",
+  "slug": "group-skipped-jobs-and-broken-checks-say-so",
+  "headCommit": "ad85dcd55ad28499139018d814d9c4906f481d0f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 149,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/schedule-model.js",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/types.ts",
+      "src/scheduler/JobScheduler.ts",
+      "src/scheduler/SkipLedger.ts",
+      "src/server/mobileOpsRoutes.ts"
+    ],
+    "addedLines": 117,
+    "deletedLines": 32
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dc34d64c6438c7fdc85bfb86fb193142cc438b8c9f670ae33442e41d5cc594ff",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added. Two optional fields and new words on one page.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T05-59-23-378Z-group-skipped-jobs-and-broken-checks-say-so-cbbb548b.json",
+      "hash": "cdacf2c20f1f9420cf8e8e3b4c7ae3c52505c85f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-skipped-jobs-and-broken-checks-say-so.md",
+      "hash": "bd7144dab9c6208075970709719c04d407b0e142",
+      "stagedHash": "bd7144dab9c6208075970709719c04d407b0e142"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 145
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1778
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1645
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/schedule-model.js",
+        "added": 32,
+        "deleted": 10,
+        "baseBlob": "95f40535c5d67f122ca6a999d466b560ee7359b9",
+        "stagedBlob": "0b05010e88910ba7bb6233aee677b482f73ab751"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "d8699a74ca07f99ca77dfea7019cc6ca7aeee503",
+        "stagedBlob": "3a5e1061bf24b36cc61ed60828450b6e1feafb0c"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "39ab09db272d8e0878ae2a883549159f578503af",
+        "stagedBlob": "c23c9810a6b0e0668c7e1a2f069dde943d600210"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 67,
+        "deleted": 19,
+        "baseBlob": "b1166d819efd753c9ce5d68131c0fce9f8d2e052",
+        "stagedBlob": "1ed3fec40ec1bb831a3367c0f37fcfc6cbe6faf3"
+      },
+      {
+        "path": "src/scheduler/SkipLedger.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "29c75168f9e217114391a1f7016828e0907b803e",
+        "stagedBlob": "4adde9043c1fd9224d345566c7735f593c4b2a6d"
+      },
+      {
+        "path": "src/server/mobileOpsRoutes.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "7c78b5847f2671c5e1c0c8feb0d8cefe09a06253",
+        "stagedBlob": "fd6e912adaeb3d6f9a718d631ae441535a492cdf"
+      }
+    ]
+  }
+}

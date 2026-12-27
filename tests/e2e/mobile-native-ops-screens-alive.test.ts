@@ -143,14 +143,15 @@ describe('native ops screens — production wiring', () => {
     expect((await auth(request(app).get('/mobile/machines'))).status).toBe(200);
   });
 
-  it('a one-time job that ran as planned is read as finished; a repeating one without a next time stays unknown', async () => {
+  it('a one-time job that ran as planned is read as finished; a repeating one without a next time stays unknown; a skip after failures is not called a failed run', async () => {
     const job = (slug: string, schedule: string) => ({ slug, name: slug, description: 'e2e', schedule, priority: 'low', expectedDurationMinutes: 1, model: 'haiku', enabled: true, execute: { type: 'prompt', value: 'e2e' } });
     const ran = { lastRun: '2026-01-05T16:30:01.000Z', lastResult: 'success' };
-    const { server } = await boot([{ job: job('one-time', '2026-01-05T16:30:00Z'), state: ran }, { job: job('yearly', '0 0 1 1 *'), state: ran }]);
+    const { server } = await boot([{ job: job('one-time', '2026-01-05T16:30:00Z'), state: ran }, { job: job('yearly', '0 0 1 1 *'), state: ran },
+      { job: job('skipping', '0 0 1 1 *'), state: { ...ran, lastResult: 'skipped', consecutiveFailures: 2 } }]);
     const r = await request(server.getApp()).get('/mobile/jobs').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'ops-screens-e2e');
     expect(r.status).toBe(200);
     expect(r.body.schedulerRunning).toBe(true);
     const lines = r.body.jobs.map((j: { slug: string; status: string; statusLine: string; needsLook: boolean }) => [j.slug, j.status, j.statusLine, j.needsLook]);
-    expect(lines).toEqual([['yearly', 'next-unknown', 'Next run unknown', false], ['one-time', 'ok', 'Finished, runs only once', false]]);
+    expect(lines).toEqual([['skipping', 'failing', 'Skipped after 2 failed runs', true], ['yearly', 'next-unknown', 'Next run unknown', false], ['one-time', 'ok', 'Finished, runs only once', false]]);
   });
 });

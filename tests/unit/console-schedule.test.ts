@@ -354,6 +354,41 @@ describe('actions', () => {
   });
 });
 
+describe('a job whose last run left its work out', () => {
+  const skipped = (reason?: string) => entry(withState({}, { lastResult: 'skipped', ...(reason ? { lastSkipReason: reason } : {}) }));
+  it('the row says skipped with the reason, without the mark of a failure', () => {
+    const sub = (e: ReturnType<typeof entry>) => jobRow([e], NOW).sub;
+    expect(sub(skipped('garden-closed'))).toContain('skipped 2 h ago (garden closed)');
+    expect(sub(skipped('no re-run before noon'))).toContain('skipped 2 h ago (no re-run before noon)');
+    expect(sub(skipped())).toMatch(/· skipped 2 h ago$/);
+    expect(sub(skipped('garden-closed'))).not.toContain('✕');
+    expect(sub(entry(withState({}, { lastResult: 'timeout' })))).toContain('✕');
+    expect(entryStatus(skipped('garden-closed'), NOW).kind).toBe('ok');
+  });
+  it('the sheet gives the reason and does not lend it the duration of an older run', () => {
+    const e = skipped('garden-closed');
+    const st = entryStatus(e, NOW);
+    expect(storySentence(e, st, NOW, { durationSeconds: 180 })).toContain('Last run 2 h ago skipped (garden closed).');
+    expect(storyLines(e, st, NOW)[1].text).toMatch(/· skipped \(garden closed\)$/);
+  });
+  it('after failures it is still marked, but the skip is not called one of them', () => {
+    const e = entry(withState({}, { lastResult: 'skipped', lastSkipReason: 'garden-closed', consecutiveFailures: 2 }));
+    const st = entryStatus(e, NOW);
+    expect(st).toMatchObject({ kind: 'failing', words: 'skipped after 2 failed runs' });
+    expect(jobRow([e], NOW).sub).toBe('skipped after 2 failed runs · 2 h ago (garden closed)');
+    const late = entry(withState({}, { lastResult: 'skipped', consecutiveFailures: 1, nextScheduled: minsAgo(90) }));
+    expect(jobRow([late], NOW).sub).toMatch(/^skipped after a failed run · past its recorded next-run time .*, not running · skipped 2 h ago$/);
+    expect(storySentence(e, st, NOW)).toContain('Last run 2 h ago skipped (garden closed).');
+    const one = buildSchedulePage(res([withState({}, { lastResult: 'skipped', consecutiveFailures: 2 })]), NOW);
+    expect(one.headline).toBe('1 scheduled job. 1 skipped after 2 failed runs.');
+  });
+  it('after Run now it is reported as done, not as a fault', () => {
+    const t0 = NOW - 30000;
+    expect(runFollowWords({ lastResult: 'skipped', lastSkipReason: 'garden-closed', lastRun: new Date(t0).toISOString() }, t0, NOW, true))
+      .toMatchObject({ done: true, ok: true, text: 'Done: skipped (garden closed) in 30 s.' });
+  });
+});
+
 describe('run history with skips', () => {
   const hist = ok({ runs: [
     { runId: 'r1', slug: 'git-sync', startedAt: minsAgo(30), completedAt: minsAgo(27), durationSeconds: 180, result: 'success', trigger: 'scheduled' },
@@ -371,9 +406,21 @@ describe('run history with skips', () => {
     expect(h.marks[3].day).not.toBe('Today');
     expect(markText(h.marks[1], NOW)).toContain('succeeded · 3 min');
     expect(markText(h.marks[3], NOW)).toContain('failed · 12 s · exit 1 · started by dashboard manual');
-    expect(skipWords('gate')).toBe('skipped (nothing to do, by its pre-flight check)');
+    expect(skipWords('gate', true)).toBe('skipped (nothing to do, by its pre-flight check)');
     expect(skipWords('definition-changed')).toBe('skipped (its settings changed while it was starting)');
     expect(skipWords('something-new')).toBe('skipped (something new)');
+  });
+  it('says "nothing to do" only when the pre-flight check answered that; a broken check is named, and an older record claims nothing', () => {
+    const skips = ok({ events: [
+      { slug: 'git-sync', timestamp: minsAgo(3), reason: 'gate', noWork: true },
+      { slug: 'git-sync', timestamp: minsAgo(4), reason: 'gate', noWork: false },
+      { slug: 'git-sync', timestamp: minsAgo(5), reason: 'gate' },
+    ] });
+    expect(buildHistory(ok({ runs: [], total: 0 }), skips, NOW).marks.map((m) => m.word)).toEqual([
+      'skipped (nothing to do, by its pre-flight check)',
+      'skipped (the pre-flight check failed)',
+      'skipped (the pre-flight check did not start the job)',
+    ]);
   });
   it('tells a failed history read from a failed skip read (runs still shown)', () => {
     expect(buildHistory({ ok: false, reason: 'the server answered 500' }, ok({ events: [] }), NOW)).toMatchObject({ ok: false, reason: "Couldn't read its run history: the server answered 500." });

@@ -74,4 +74,16 @@ describe('Scheduled jobs run as scripts — agent awareness', () => {
     expect(after).toContain('A separate idle effect proof can grade a routine Jev verdict correct');
     expect(migrate(projectDir).upgraded).not.toContain('CLAUDE.md: added grading-job idle proof guidance');
   });
+
+  it('tells an existing agent once how a script job of its own reports a skip', () => {
+    const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'script-own-skip-awareness-'));
+    dirs.push(projectDir);
+    const fresh = generateClaudeMd('instar', 'Echo', 4042, true);
+    expect(fresh).toContain('`JOB_RESULT skipped <reason>`');
+    fs.writeFileSync(path.join(projectDir, 'CLAUDE.md'), fresh.replace(/- \*\*A script job of your own\*\*[^\n]+\n/, ''));
+    expect(migrate(projectDir).upgraded).toContain('CLAUDE.md: added how a script job of your own reports a skip');
+    const after = fs.readFileSync(path.join(projectDir, 'CLAUDE.md'), 'utf8');
+    expect(after.split('- **A script job of your own**')).toHaveLength(2);
+    expect(migrate(projectDir).upgraded).not.toContain('CLAUDE.md: added how a script job of your own reports a skip');
+  });
 });

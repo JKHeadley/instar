@@ -148,7 +148,9 @@ function finishedOnce(job: Rec, s: Rec): boolean {
 function entryStatus(e: JobEntry, now: number): { status: MobileJobStatus; line: string; next: number | null } {
   const s = e.state;
   const failures = num(s.consecutiveFailures) ?? 0;
-  const failWords = failures ? (failures === 1 ? 'Failed its last run' : `Failed its last ${failures} runs`) : null;
+  // After a skip the failures are still open, but they are no longer the last runs (as in the console).
+  const failWords = failures ? (s.lastResult === 'skipped' ? `Skipped after ${failures === 1 ? 'a failed run' : `${failures} failed runs`}`
+    : failures === 1 ? 'Failed its last run' : `Failed its last ${failures} runs`) : null;
   if (e.job.enabled === false) return { status: 'off', line: 'Switched off', next: null };
   const nextT = Date.parse(String(s.nextScheduled ?? ''));
   const next = Number.isFinite(nextT) ? nextT : null;

@@ -310,4 +310,71 @@ describe('JobScheduler — script jobs run directly (no model session)', () => {
     expect(notices.find((text) => text.startsWith('Restarted Script'))).toContain('could not start or finish');
     expect(notices.find((text) => text.startsWith('Sign In Script'))).toContain('signed in again');
   });
+
+  /** One run of a script of the agent's own, from its trigger to its stored result. */
+  async function runOwnScript(value: string, before: { consecutiveFailures?: number; lastError?: string } = {}) {
+    project = createTempProject();
+    const messenger = { send: vi.fn().mockResolvedValue(undefined) };
+    const slug = 'garden-watch';
+    const jobsFile = path.join(project.stateDir, 'own-script-jobs.json');
+    fs.writeFileSync(jobsFile, JSON.stringify([{
+      slug, name: 'Garden Watch', description: 'looks at the garden', schedule: '0 0 1 1 *', priority: 'high',
+      expectedDurationMinutes: 1, model: 'haiku', enabled: true, execute: { type: 'script', value },
+    }]));
+    project.state.saveJobState({ slug, consecutiveFailures: 0, ...before });
+    scheduler = new JobScheduler(config(jobsFile), createMockSessionManager() as any, project.state, project.stateDir);
+    scheduler.setMessenger(messenger as any);
+    scheduler.start();
+    expect(await scheduler.triggerJob(slug, 'test')).toBe('triggered');
+    await waitFor(() => {
+      const run = scheduler!.getRunHistory().query({ slug }).runs[0];
+      return !!run && run.result !== 'pending';
+    });
+    return {
+      state: project.state.getJobState(slug)!, run: scheduler.getRunHistory().query({ slug }).runs[0],
+      lastSuccess: project.state.get<string>(`job-last-success-${slug}`), messenger,
+    };
+  }
+
+  it('a script that says it skipped its work is stored as skipped with its reason, not as a success', async () => {
+    const { state, run, lastSuccess } = await runOwnScript('echo looking; echo "JOB_RESULT skipped garden-closed"');
+    expect(state).toMatchObject({ lastResult: 'skipped', lastSkipReason: 'garden-closed', consecutiveFailures: 0 });
+    expect(run).toMatchObject({ result: 'skipped', error: 'garden-closed' });
+    expect(lastSuccess).toBeFalsy();
+  });
+
+  it.each([
+    ['of 200 characters is kept whole', 'g'.repeat(200), 'g'.repeat(200)],
+    ['of 201 characters shows that it was cut', 'g'.repeat(201), `${'g'.repeat(199)}…`],
+    ['cut in the middle of an emoji loses all of it', `${'g'.repeat(198)}🌱${'g'.repeat(9)}`, `${'g'.repeat(198)}…`],
+  ])('a skip reason %s', async (_name, reason, stored) => {
+    const { state } = await runOwnScript(`echo "JOB_RESULT skipped ${reason}"`);
+    expect(state).toMatchObject({ lastResult: 'skipped', lastSkipReason: stored });
+  });
+
+  it('a skip neither raises nor clears a failure streak, keeps its last error and sends no failure notice', async () => {
+    const { state, messenger } = await runOwnScript('echo "JOB_RESULT skipped garden-closed"', { consecutiveFailures: 2, lastError: 'gate stuck' });
+    expect(state).toMatchObject({ lastResult: 'skipped', consecutiveFailures: 2, lastError: 'gate stuck' });
+    expect(messenger.send).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no output at all', 'true'],
+    ['ordinary output', 'echo watered'],
+    ['the words inside a sentence', 'echo "yesterday it said JOB_RESULT skipped garden-closed"'],
+    ['two result lines', 'echo "JOB_RESULT skipped garden-closed"; echo "JOB_RESULT ok watered"'],
+  ])('with %s and exit 0 it stays a success', async (_name, value) => {
+    const { state, run, lastSuccess } = await runOwnScript(value, { consecutiveFailures: 2, lastError: 'gate stuck' });
+    expect(state).toMatchObject({ lastResult: 'success', consecutiveFailures: 0 });
+    expect(state.lastSkipReason).toBeUndefined();
+    expect(state.lastError).toBeUndefined();
+    expect(run.result).toBe('success');
+    expect(lastSuccess).toBeTruthy();
+  });
+
+  it('an exit other than 0 is a failure even when the script says that it skipped', async () => {
+    const { state, run } = await runOwnScript('echo "JOB_RESULT skipped garden-closed"; exit 1');
+    expect(state).toMatchObject({ lastResult: 'failure', consecutiveFailures: 1 });
+    expect(run.result).toBe('failure');
+  });
 });
