@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-27T22:28:42.617Z",
+  "slug": "group-silent-start",
+  "headCommit": "764aa86a0c162c7c60fd7c026c90770dfd310e5d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 45,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts",
+      "src/core/types.ts"
+    ],
+    "addedLines": 45,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8db5477545c77036e7ef363193116d9715419c6305bb8c7e6940dec60d5f87ef",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change types one text that a sender has just handed over, once. It starts and repeats nothing. No registered class names this fault."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two runtime files, about 45 lines. No migration; a revert fully undoes it, and an older program ignores the mark.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T22-28-19-892Z-group-silent-start-a69fcb07.json",
+      "hash": "ce96ca3e1aedfac20ecb82b93ead4ca3aa71f261",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-silent-start.md",
+      "hash": "b1192f048a8786bddecc3c057656cabe32133d4c",
+      "stagedHash": "b1192f048a8786bddecc3c057656cabe32133d4c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 232
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 406
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 131
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 49
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 333
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 86
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 140
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 20
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 93
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 571
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 43,
+        "deleted": 0,
+        "baseBlob": "9796afbd37e96a96233d49ed8077df513df6e9ac",
+        "stagedBlob": "f76b728521bff7135a009cf766dcbb6f10f9b734"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "280b0bd0ee1000e07740f05456df6a9cf00fef6d",
+        "stagedBlob": "5caa1653d8b1579c7a343e260328cf7d4685ea93"
+      }
+    ]
+  }
+}

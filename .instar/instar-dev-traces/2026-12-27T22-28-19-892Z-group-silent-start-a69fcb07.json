@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-silent-start",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T22:28:19.892Z",
+  "artifactPath": "upgrades/side-effects/group-silent-start.md",
+  "artifactSha256": "3fb368213b87cf556157fcac8976aafed46584c35780b62f8f25b8576ff16b66",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/core/types.ts",
+    "tests/unit/codex-silent-start-first-message.test.ts",
+    "tests/unit/interactive-session-pin.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two runtime files, about 45 lines. No migration; a revert fully undoes it, and an older program ignores the mark.",
+  "eli16Path": "upgrades/side-effects/silent-start.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-silent-start.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8db5477545c77036e7ef363193116d9715419c6305bb8c7e6940dec60d5f87ef",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T22:28:20.178Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change types one text that a sender has just handed over, once. It starts and repeats nothing. No registered class names this fault."
+  }
+}
