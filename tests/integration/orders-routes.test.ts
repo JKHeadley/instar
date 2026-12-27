@@ -141,6 +141,22 @@ describe('order routes', () => {
     expect(next.body).toMatchObject({ orders: [], more: false });
   });
 
+  it('compares recorded delivery to the original deadline after a move', async () => {
+    const { app } = await boot({ enabled: true });
+    const due = later(-2);
+    const { body } = await request(app).post('/orders').set(auth).set('X-Instar-Session', 'echo-issuer')
+      .send({ assignee: 'telegram:202', softDeadlineAt: due, expectedResult: 'Choose a pot', kind: 'routine', retryId: 'garden' });
+    const next = later(4);
+    const act = (verb: string) => request(app).post('/orders/' + body.orderId + '/' + verb).set(auth).set('X-Instar-Session', 'echo-assignee');
+    await act('reschedule').send({ newTime: next, reason: 'More samples' }).expect(200);
+    await act('deliver').send({ evidence: 'A pot was chosen' }).expect(200);
+    const list = await request(app).get('/orders?state=closed').set(auth).expect(200);
+    expect(list.body.orders[0]).toMatchObject({ originalDueAt: due, dueAt: next, moves: 1 });
+    const result = await request(app).get('/follow-through/summary').set(auth).expect(200);
+    expect(result.body.handedOverWork).toMatchObject({ total: 1, count: 1, noRecordedDelivery: 0 });
+    expect(result.body.handedOverWork.medianDelayMs).toBeGreaterThanOrEqual(7200000);
+  });
+
   it('deliver closes the order and a second action answers 409', async () => {
     const { app } = await boot({ enabled: true });
     const { body } = await request(app).post('/orders').set(auth).set('X-Instar-Session', 'echo-issuer')

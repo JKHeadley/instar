@@ -83,7 +83,7 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
     fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
     fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ port: 0, projectName: 'e2e', agentName: 'E2E' }));
     config = {
-      projectName: 'e2e', projectDir: tmpDir, stateDir, port: 0, authToken: AUTH,
+      dashboardPin: '424242', projectName: 'e2e', projectDir: tmpDir, stateDir, port: 0, authToken: AUTH,
       requestTimeoutMs: 10000, version: '0.0.0',
       messaging: [{ type: 'telegram', enabled: true, config: {} }],
       sessions: { claudePath: '/usr/bin/echo', maxSessions: 3, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
@@ -101,6 +101,17 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
   afterAll(() => {
     tracker?.stop();
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/e2e/orders-come-back-alive.test.ts' });
+  });
+
+  it('opens the delivery summary only after signing in on the running dashboard', async () => {
+    const server = await bootServer();
+    try {
+      const app = server.getApp();
+      await request(app).get('/follow-through/summary').expect(401);
+      const unlocked = await request(app).post('/dashboard/unlock').send({ pin: '424242' }).expect(200);
+      const stats = await request(app).get('/follow-through/summary').set('Authorization', 'Bearer ' + unlocked.body.token).expect(200);
+      expect(stats.body.handedOverWork).toMatchObject({ total: 0, count: 0, noRecordedDelivery: 0, medianDurationMs: null });
+    } finally { await server.stop(); }
   });
 
   it('is alive on the real boot: routes answer 200 and the server armed the pass timer', async () => {
