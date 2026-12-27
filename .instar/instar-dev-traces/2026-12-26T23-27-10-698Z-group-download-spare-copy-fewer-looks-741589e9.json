@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-download-spare-copy-fewer-looks",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-26T23:27:10.698Z",
+  "artifactPath": "upgrades/side-effects/group-download-spare-copy-fewer-looks.md",
+  "artifactSha256": "cb9427b6ff7e2bc018a185badefb7239c1c45d85826424015f2eff28aa86fedb",
+  "coveredFiles": [
+    ".github/workflows/ci.yml",
+    "src/core/HeldInServiceCopy.ts",
+    "src/messaging/DeliveryRetryManager.ts",
+    "src/monitoring/UsageLedger.ts",
+    "tests/unit/UsageLedger.asyncScan.test.ts",
+    "tests/unit/ci-workflow-timeouts.test.ts",
+    "tests/unit/delivered-means-read.test.ts",
+    "tests/unit/held-in-service-copy.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/download-spare-copy-fewer-looks.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-download-spare-copy-fewer-looks.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2668906ed237b604287cbc9593b2c99f7fc533a1f3992014e2a9d8aa59820ecb",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T23:27:11.248Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing repeats without an end: one removal per copy pass, three download tries at most, and fewer looks at messages than before."
+  }
+}

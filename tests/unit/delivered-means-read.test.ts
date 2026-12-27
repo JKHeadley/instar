@@ -113,6 +113,59 @@ describe('delivered means read (rung 6 part B)', () => {
     expect(deadLetters).toEqual([]);
   });
 
+  it('asks again a minute after the transcript could not tell, not on every tick', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const env = delivered(); await store.save(env); readAnswer = null;
+      const get = vi.spyOn(store, 'get');
+      for (let tick = 0; tick < 4; tick++) { await manager.tick(); vi.setSystemTime(Date.now() + 15_000); }
+      expect({ looks: readCalls, reads: get.mock.calls.length }).toEqual({ looks: 1, reads: 1 });
+      readAnswer = true;
+      await manager.tick();
+      expect(readCalls).toBe(2);
+      expect((await store.get(env.message.id))!.delivery.phase).toBe('read');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('asks at once after a restart, and leaves alone a message acknowledged in between', async () => {
+    const env = delivered(); await store.save(env); readAnswer = null;
+    await manager.tick();
+    const restarted = new DeliveryRetryManager(store, new MessageDelivery(new MessageFormatter(), {
+      getForegroundProcess: () => 'bash', isSessionAlive: () => true, hasActiveHumanInput: () => false,
+      sendKeys: () => { typed++; return true; },
+    }), { agentName: 'test-agent', readByRecipient: () => { readCalls++; return null; } });
+    await restarted.tick();
+    restarted.stop();
+    expect(readCalls).toBe(2);
+    const answered = (await store.get(env.message.id))!; answered.delivery.phase = 'read';
+    await store.updateEnvelope(answered);
+    await manager.tick();
+    expect((await store.get(env.message.id))!.delivery.phase).toBe('read');
+    expect({ readCalls, typed, deadLetters }).toEqual({ readCalls: 2, typed: 0, deadLetters: [] });
+  });
+
+  it('keeps asking on every tick while the answer is a clear not read', async () => {
+    const env = delivered({ reason: 'queued for session target-session: accepted by its delivery queue, not typed yet' });
+    await store.save(env); readAnswer = false;
+    await manager.tick();
+    await manager.tick();
+    expect(readCalls).toBe(2);
+  });
+
+  it('ends a message whose time runs out between two looks on the next tick', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const env = delivered(); env.message.ttlMinutes = 21; // 20 minutes old: one minute left
+      await store.save(env); readAnswer = null;
+      vi.setSystemTime(Date.now() + 30_000);
+      await manager.tick();
+      vi.setSystemTime(Date.now() + 31_000);
+      expect((await manager.tick()).expired).toBe(1);
+      expect(readCalls).toBe(1);
+      expect(await store.get(env.message.id)).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('does not check a message delivered less than 5 minutes ago', async () => {
     const env = delivered({ deliveredMsAgo: 60_000 }); await store.save(env); readAnswer = false;
     await manager.tick();

@@ -495,6 +495,53 @@ describe('restart and repair', () => {
     expect(record().copies).toHaveLength(1);
   });
 
+  describe('a pass that cannot remove its own unfinished copy', () => {
+    const staging = () => names().filter((n) => n.startsWith('.held-live-staging-'));
+    const outOfTime = () => make(() => '1.3.10-dev.1', { afterCopyHook: () => { nowMs += 11 * MIN; } }).pass();
+
+    it('runs over its time: the folder stays recorded, and a pass after a restart removes it', async () => {
+      expect(await outOfTime()).toMatchObject({ outcome: 'failed', reason: 'budget-exceeded' });
+      expect(staging()).toHaveLength(1);
+      expect(record().pending).toMatchObject({ kind: 'staging', nonce: staging()[0].slice('.held-live-staging-'.length) });
+
+      const next = await make(() => '1.3.10-dev.1').pass();
+      expect(next).toMatchObject({ outcome: 'skipped', reason: 'attempt-spacing' });
+      expect(next.preserved).toBeUndefined();
+      expect(staging()).toEqual([]);
+      expect(record().pending).toBeNull();
+    });
+
+    it('a recorded folder that is already gone is dropped from the record without an error', async () => {
+      await outOfTime();
+      SafeFsExecutor.safeRmSync(path.join(stateDir, staging()[0]), { recursive: true, force: true, operation: 'tests/unit/held-in-service-copy.test.ts:gone' });
+      const next = await make(() => '1.3.10-dev.1').pass();
+      expect(next).toMatchObject({ outcome: 'skipped', reason: 'attempt-spacing' });
+      expect(record().pending).toBeNull();
+    });
+
+    it('a removal that keeps failing halfway keeps its place in the record, no second copy is started, and it ends once removal works', async () => {
+      await outOfTime();
+      const first = staging();
+      const pending = record().pending;
+      const remove = SafeFsExecutor.safeRmSync.bind(SafeFsExecutor);
+      const failing = vi.spyOn(SafeFsExecutor, 'safeRmSync').mockImplementation((target, opts) => {
+        // The marker itself could be removed: it must not go before the part that is stuck.
+        if (opts.operation === 'HeldInServiceCopy.remove-own-staging' && /^(node_modules|\.held-live-staging-.*)$/.test(path.basename(target))) throw new Error('made-up: busy');
+        remove(target, opts);
+      });
+      try {
+        for (let i = 0; i < 4; i++) {
+          nowMs += 7 * 60 * MIN; // past the spacing: only the leftover folder can hold the next attempt back
+          expect((await make(() => '1.3.10-dev.1').pass()).reason).toContain('made-up: busy');
+          expect(staging()).toEqual(first);
+          expect(record().pending).toEqual(pending);
+        }
+      } finally { failing.mockRestore(); }
+      expect((await make(() => '1.3.10-dev.1').pass()).outcome).toBe('made');
+      expect(staging()).toEqual([]);
+    });
+  });
+
   it('foreign staging (not in the record) is preserved and named', async () => {
     const foreign = path.join(stateDir, `.held-live-staging-${'d'.repeat(32)}`);
     fs.mkdirSync(foreign);

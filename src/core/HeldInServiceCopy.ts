@@ -523,7 +523,10 @@ export class HeldInServiceCopy {
     return path.join(this.stateDir, `.held-live-${kind}-${nonce}`);
   }
 
-  /** Remove one of our own temp folders, only when it is a real directory with the recorded identity. */
+  /**
+   * Remove one of our own temp folders, only when it is a real directory with the recorded identity.
+   * The marker goes last: a removal that stops halfway leaves a folder the next pass still knows as ours.
+   */
   private async removeOwnTemp(p: PendingEntry, preserved: string[]): Promise<void> {
     const dir = this.tempPath(p.kind, p.nonce);
     const st = await bigStat(dir);
@@ -533,7 +536,9 @@ export class HeldInServiceCopy {
       return;
     }
     this.assertStillOurs();
-    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: `HeldInServiceCopy.remove-own-${p.kind}` });
+    const rm = (target: string) => SafeFsExecutor.safeRmSync(target, { recursive: true, force: true, operation: `HeldInServiceCopy.remove-own-${p.kind}` });
+    for (const n of fs.readdirSync(dir)) if (n !== OWNER_MARKER) rm(path.join(dir, n));
+    rm(dir);
   }
 
   /** Bring the record in line with the disk before anything else. */
@@ -695,7 +700,8 @@ export class HeldInServiceCopy {
       let r2: HeldCopyRecord;
       try { r2 = this.readRecord(); } catch { preserved.push(path.basename(staging)); return; } // @silent-fallback-ok: an unsafe record is never rewritten; the staging folder is kept and named
       if (r2.pending?.nonce === nonce) {
-        try { await this.removeOwnTemp(r2.pending, preserved); } catch { /* @silent-fallback-ok: the next pass's reconcile retries it */ }
+        // A pass out of time may not remove anything: the entry stays, and the next pass removes the folder.
+        try { await this.removeOwnTemp(r2.pending, preserved); } catch { return; } // @silent-fallback-ok: the next pass's reconcile retries it
         r2.pending = null;
         this.writeRecord(r2);
       }

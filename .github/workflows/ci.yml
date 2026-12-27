@@ -457,6 +457,11 @@ jobs:
         # set this for the same reason.
         with:
           fetch-depth: 0
+        # A download that hangs is ended after a minute under 1 MB a second, and checkout tries
+        # again (up to three times). Two hung for half an hour on 26 December 2026.
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+          GIT_HTTP_LOW_SPEED_TIME: '60'
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -489,6 +494,9 @@ jobs:
           # in the migrator's prior-shipped set. A shallow clone (default
           # depth=1) defeats that — and silently rubber-stamps the assertion.
           fetch-depth: 0
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+          GIT_HTTP_LOW_SPEED_TIME: '60'
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
@@ -566,6 +574,9 @@ jobs:
           # The compiled preflight E2E runs lint, whose deferral-carrier ratchet
           # needs origin/main and its merge base to inspect the actual PR diff.
           fetch-depth: 0
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+          GIT_HTTP_LOW_SPEED_TIME: '60'
       - uses: actions/setup-node@v4
         with:
           node-version: 22
