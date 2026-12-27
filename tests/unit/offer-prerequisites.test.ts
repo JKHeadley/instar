@@ -23,6 +23,18 @@ describe('offer prerequisites', () => {
     fs.writeFileSync(path.join(offerPrerequisitesDir(dir), name), 'not json');
   };
 
+  it('preserves the first displayed app result and refuses an incomplete app reference', () => {
+    const file = path.join(offerPrerequisitesDir(dir), 'first-result.json');
+    markNewAgent(dir);
+    const result = { at: new Date().toISOString(), carrier: 'app', messageId: 'am-paper', userId: null };
+    fs.writeFileSync(file, JSON.stringify(result));
+    expect(readDeliveredFirstResult(dir)).toBeNull();
+    const first = { ...result, conversationKey: '10000000-0000-4000-8000-000000000001' };
+    fs.writeFileSync(file, JSON.stringify(first));
+    expect(readDeliveredFirstResult(dir)).toEqual(first);
+    expect(recordDeliveredFirstResult(dir, 'telegram', 91)).toBe(false);
+  });
+
   describe('migration flag', () => {
     it('is off until marked, and belongs to one owner', () => {
       expect(isMigrationComplete(dir, 'owner-a')).toBe(false);

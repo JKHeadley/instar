@@ -140,6 +140,9 @@ export interface RecommendedServiceRouteDeps {
   /** Rollout step 5: when true, an existing agent's owner is admitted to the first list (migration marked complete at the offer tick). */
   existingAgentsEnabled?: () => boolean;
   /** Sends one list with its buttons to the owner's conversation and returns the platform's message id, or null when it did not go. */
+  /** Only a verified private owner chat can supply the app fallback. */
+  appOffer?: () => { send(text: string, listId: string): string | null } | null;
+  appListReceipt?: (listId: string) => string | null;
   sendOfferList?: (text: string, buttons: Array<{ text: string; data: string }>) => Promise<string | number | null>;
   /** The address the person can open the confirm page at (tunnel or home network), or null when there is none. */
   linkBase?: () => string | null;
@@ -227,9 +230,24 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
    * and there is an owner to offer to. Multi-machine agents also need the choices to replicate, or a yes on
    * one machine could meet a no the other never saw.
    */
+  // Approval still requires a fresh PIN. Only the offer ledger keeps the first channel's
+  // identity after a channel change or a handover to another machine.
+  const pageOwner = () => deps.owner() ?? (deps.appOffer?.() ? 'owner' : null);
+  const offerOwner = (ledger: RecommendedServicesLedger | null) => {
+    const current = pageOwner();
+    if (!current || !ledger) return null;
+    const prior = new Set(ledger.offerRows().map(r => r.owner));
+    if (prior.has('owner')) return 'owner';
+    if (prior.has(current)) return current;
+    if (readDeliveredFirstResult(deps.stateDir)?.carrier === 'app') {
+      if (prior.size) return null; // Never guess that an earlier Telegram owner is a different person.
+      return 'owner';
+    }
+    return current;
+  };
   const offersLive = (): boolean => {
     const ledger = deps.ledger();
-    const owner = deps.owner();
+    const owner = offerOwner(ledger);
     return !!deps.offersEnabled?.() && !!deps.sendOfferList && !!ledger && owner !== null
       && isMigrationComplete(deps.stateDir, owner) && readDeliveredFirstResult(deps.stateDir) !== null && reach();
   };
@@ -512,7 +530,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
   };
   const buildAndSendOfferList = async (ledger: RecommendedServicesLedger, nowMs: number): Promise<void> => {
     if (!offersLive() || !deps.sendOfferList) return;
-    const owner = deps.owner();
+    const owner = offerOwner(ledger);
     if (owner === null) return;
     if (nowMs - lastOfferAttemptAt < OFFER_RESEND_AFTER_MS) return;
     // Stamped before any probe or write, so a failing ledger write or a refused send costs one try an hour, not one a tick.
@@ -553,16 +571,20 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       }
     }
     const linkBase = deps.linkBase?.() ?? null;
-    const rendered = renderOfferList(rows, { listId, linkBase, hasAddress: linkBase !== null, now: nowMs });
+    if (!reach() || offerOwner(ledger) !== owner) return;
+    const app = deps.appOffer?.();
+    const rendered = renderOfferList(rows, { listId, linkBase, hasAddress: linkBase !== null, now: nowMs, app: !!app });
     let messageId: string | number | null = null;
+    let stored: string | null = null;
     try {
-      messageId = await deps.sendOfferList(rendered.text, rendered.buttons);
+      stored = deps.appListReceipt?.(listId) ?? null;
+      messageId = stored ?? (app ? app.send(rendered.text, listId) : await deps.sendOfferList(rendered.text, rendered.buttons));
     } catch (err) {
       report('Send the first list of services', err, 'The list stays pending and is sent again later.');
       return;
     }
     if (messageId === null || messageId === undefined || messageId === '') return;
-    try { taps.add(rendered.taps); } catch (err) { report('Write the offer buttons', err, 'The buttons under the list answer "expired"; the dashboard still works.'); }
+    if (!app && !stored) try { taps.add(rendered.taps); } catch (err) { report('Write the offer buttons', err, 'The buttons under the list answer "expired"; the dashboard still works.'); }
     try {
       for (const row of rows) ledger.recordOfferDelivered({ service: row.id, owner, listId, messageId });
     } catch (err) {
@@ -813,11 +835,12 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
     reoffering = true;
     try {
       const rows = ledger.reofferRows(owner);
+      const firstOwner = offerOwner(ledger) ?? owner;
       const facts: ReofferFacts = {
         choice: (service) => ledger.effective(service),
-        offer: (service) => ledger.offerState(service, owner, nowMs),
+        offer: (service) => ledger.offerState(service, firstOwner, nowMs),
         offeredAt: (service) => {
-          const ats = ledger.offerRows(owner).filter((r) => r.service === service && r.state === 'offered').map((r) => Date.parse(r.at));
+          const ats = ledger.offerRows(firstOwner).filter((r) => r.service === service && r.state === 'offered').map((r) => Date.parse(r.at));
           return ats.length ? Math.max(...ats) : null;
         },
       };
@@ -883,14 +906,15 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
   router.get('/recommended-services', (_req, res) => {
     const ledger = ledgerOr503(res);
     if (!ledger) return;
-    const owner = deps.owner();
+    const owner = offerOwner(ledger);
     const services = catalog.map((row) => {
       const { id, setupRecipe: _setupRecipe, ...text } = row;
       const state = readSetupStates(deps.stateDir)[id];
       return { ...text, ...ledger.effective(id), available: isServiceAvailable(row), grantedHere: ledger.activeGrant(id, ledger.machineId()) !== null, ...setupView(state),
         offered: owner !== null && ledger.offerState(id, owner) === 'offered', inUse: !!state?.inUse };
     });
-    res.json({ services, offersLive: offersLive(), migrationComplete: isMigrationComplete(deps.stateDir, owner ?? undefined), firstResult: readDeliveredFirstResult(deps.stateDir), replicating: ledger.isReplicating(), ...(approvalLinksOn() ? { confirmStats: confirmStats.report() } : {}) });
+    const first = readDeliveredFirstResult(deps.stateDir);
+    res.json({ services, offersLive: offersLive(), migrationComplete: isMigrationComplete(deps.stateDir, owner ?? undefined), firstResult: first?.carrier === 'app' ? { carrier: first.carrier, at: first.at, messageId: first.messageId } : first, replicating: ledger.isReplicating(), ...(approvalLinksOn() ? { confirmStats: confirmStats.report() } : {}) });
   });
 
   /** Asks for nothing and grants nothing: it only stops this session being restarted, so it needs no PIN. */
@@ -965,7 +989,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       res.status(403).json({ error: 'insecure-connection' });
       return;
     }
-    const owner = deps.owner();
+    const owner = pageOwner();
     if (!owner) {
       res.status(409).json({ error: 'no-owner' });
       return;
@@ -993,7 +1017,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
     let minted: { token: string; expiresAt: number };
     try {
       // A page opened for a service the owner was offered, and has not answered, answers that offer.
-      const origin = ledger.effective(row.id).choice === 'unset' && ledger.offerState(row.id, owner) === 'offered' ? 'first-offer' : 'person-asked';
+      const origin = ledger.effective(row.id).choice === 'unset' && ledger.offerState(row.id, offerOwner(ledger) ?? owner) === 'offered' ? 'first-offer' : 'person-asked';
       const binding: import('../recommended/confirmTokens.js').ConfirmBinding = { service: row.id, owner, targetMachine: ledger.machineId(), offerTextHash: offerTextHash(row), origin, nosAtOpen: ledger.knownNoIds(row.id) };
       minted = approvalLinksOn() ? tokens.mint(binding, { protected: ownerOpen }) : tokens.mint(binding);
       if (ownerOpen) confirmStats.recordOwnerOpen();
@@ -1127,7 +1151,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
     }
     const refusal = binding.offerTextHash !== offerTextHash(row) ? 'text-changed'
       : ledger.knownNoIds(row.id).some((id) => !binding.nosAtOpen.includes(id)) ? 'no-since-open'
-        : binding.owner !== deps.owner() ? 'wrong-owner'
+        : binding.owner !== pageOwner() ? 'wrong-owner'
           : binding.targetMachine !== ledger.machineId() ? 'wrong-machine'
             : null;
     if (refusal) {
