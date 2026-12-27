@@ -9,7 +9,11 @@
  * names this test).
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import {
   classifyFileGuard as tsClassify,
   gradeGuardCitation as tsGrade,
@@ -56,4 +60,32 @@ describe('grader parity — gradeGuardCitation (over the real repo checkout)', (
       expect(mjsGrade(REPO, citation)).toEqual(tsGrade(REPO, citation));
     });
   }
+});
+
+describe('grader parity — a source tree over the reading limit', () => {
+  // The fault: both readers stopped at their limit without a word, so a guard named only in the unread files was
+  // graded as missing. Our own src/ was two MiB short of that limit.
+  it('says once that files were left unread, and stays quiet when the name was found before', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'grader-limit-'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      fs.mkdirSync(path.join(root, 'src', 'b'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'src', 'a.ts'), 'export const EarlyGuard = 1;\n');
+      fs.writeFileSync(path.join(root, 'src', 'b', 'c.ts'), 'export const LateGuard = 1;\n');
+      fs.writeFileSync(path.join(root, 'src', 'd.ts'), 'export const OtherGuard = 1;\n');
+      for (const grade of [tsGrade, mjsGrade]) {
+        expect(grade(root, 'EarlyGuard', 10).resolved).toBe(true);
+        expect(warn).not.toHaveBeenCalled();
+        expect(grade(root, 'LateGuard', 10).resolved).toBe(false);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toContain('stopped reading src/');
+        warn.mockClear();
+        expect(grade(root, 'LateGuard').resolved).toBe(true); // the ordinary limit reads all of it
+        expect(warn).not.toHaveBeenCalled();
+      }
+    } finally {
+      warn.mockRestore();
+      SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'tests/unit/class-closure-grader-parity.test.ts' });
+    }
+  });
 });

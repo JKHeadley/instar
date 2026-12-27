@@ -53,13 +53,13 @@ function loadRouteTable(projectDir) {
 }
 
 /** Bounded grep for a single symbol across src/** (mirror of buildSymbolIndex, size 1). */
-function symbolExists(projectDir, symbol) {
+function symbolExists(projectDir, symbol, maxSourceBytes = 256 * 1024 * 1024) {
   const srcDir = path.join(projectDir, 'src');
   try { if (!fs.statSync(srcDir).isDirectory()) return false; } catch { return false; }
   const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const re = new RegExp(`\\b${escaped}\\b`);
-  const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
   let readBytes = 0;
+  let stopped = false;
   let found = false;
   const walk = (dir) => {
     if (found) return;
@@ -72,10 +72,14 @@ function symbolExists(projectDir, symbol) {
         if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
         walk(full);
       } else if (/\.(ts|js|mjs|cjs)$/.test(e.name)) {
-        if (readBytes > MAX_TOTAL_BYTES) return;
+        if (readBytes > maxSourceBytes) {
+          if (!stopped) console.warn(`[class-closure] stopped reading src/ after ${readBytes} bytes, at ${full}: a name used only in the unread files counts as missing`);
+          stopped = true;
+          return;
+        }
         let content;
         try { content = fs.readFileSync(full, 'utf-8'); } catch { continue; }
-        readBytes += content.length;
+        readBytes += Buffer.byteLength(content);
         if (re.test(content)) { found = true; return; }
       }
     }
@@ -89,7 +93,7 @@ function symbolExists(projectDir, symbol) {
  * StandardsEnforcementAuditor.gradeGuardCitation.
  * @returns {{ resolved: boolean, kind: string|null, citation: string }}
  */
-export function gradeGuardCitation(projectDir, citation) {
+export function gradeGuardCitation(projectDir, citation, maxSourceBytes) {
   const raw = (citation ?? '').trim();
   if (!raw) return { resolved: false, kind: null, citation: raw };
 
@@ -107,7 +111,7 @@ export function gradeGuardCitation(projectDir, citation) {
     return { resolved, kind: resolved ? classifyFileGuard(filePart) : null, citation: raw };
   }
 
-  const resolved = symbolExists(projectDir, raw);
+  const resolved = symbolExists(projectDir, raw, maxSourceBytes);
   return { resolved, kind: resolved ? 'gate' : null, citation: raw };
 }
 

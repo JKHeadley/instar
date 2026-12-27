@@ -128,6 +128,8 @@ export interface SessionRefreshDeps {
     self(): string | null;
     activeOwner(key: string): string | null;
     hardPin(key: string): string | null;
+    /** True while a takeover has suspended the pin; such a pin decides nothing until its machine returns. */
+    pinSuspended?(key: string): boolean;
     displayName(id: string): string;
   };
   sessionManager: SessionManager;
@@ -452,6 +454,7 @@ export class SessionRefresh {
       let target: string | null;
       try {
         target = placement[source](key);
+        if (source === 'hardPin' && target && placement.pinSuspended?.(key)) continue;
       } catch {
         // @silent-fallback-ok — unreadable placement alone never prevents a revival.
         continue;

@@ -400,6 +400,7 @@ export function classifyFileGuard(ref: string): Exclude<EnforcementKind, 'docume
 export function gradeGuardCitation(
   projectDir: string,
   citation: string,
+  maxSourceBytes?: number,
 ): { resolved: boolean; kind: EnforcementKind | null; citation: string } {
   const raw = (citation ?? '').trim();
   if (!raw) return { resolved: false, kind: null, citation: raw };
@@ -429,7 +430,7 @@ export function gradeGuardCitation(
   }
 
   // Bare symbol / marker citation.
-  const found = buildSymbolIndex(projectDir, new Set([raw]));
+  const found = buildSymbolIndex(projectDir, new Set([raw]), maxSourceBytes);
   const resolved = found.has(raw);
   return { resolved, kind: resolved ? 'gate' : null, citation: raw };
 }
@@ -479,7 +480,10 @@ export function stripComments(code: string): string {
     .join('\n');
 }
 
-function buildSymbolIndex(projectDir: string, wanted: Set<string>): Set<string> {
+/** Far above our own src/ (62 MiB in December 2026); it only keeps a runaway tree from holding the reader for minutes. */
+const MAX_SOURCE_BYTES = 256 * 1024 * 1024;
+
+function buildSymbolIndex(projectDir: string, wanted: Set<string>, maxSourceBytes = MAX_SOURCE_BYTES): Set<string> {
   const found = new Set<string>();
   if (wanted.size === 0) return found;
   const srcDir = path.join(projectDir, 'src');
@@ -487,8 +491,8 @@ function buildSymbolIndex(projectDir: string, wanted: Set<string>): Set<string> 
   try { exists = fs.statSync(srcDir).isDirectory(); } catch { exists = false; }
   if (!exists) return found;
 
-  const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
   let readBytes = 0;
+  let stopped = false;
   // Pre-compile a single alternation regex over the wanted symbols (word-bounded).
   const escaped = [...wanted].map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const re = new RegExp(`\\b(${escaped.join('|')})\\b`, 'g');
@@ -503,10 +507,14 @@ function buildSymbolIndex(projectDir: string, wanted: Set<string>): Set<string> 
         if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
         walk(full);
       } else if (/\.(ts|js|mjs|cjs)$/.test(e.name)) {
-        if (readBytes > MAX_TOTAL_BYTES) return;
+        if (readBytes > maxSourceBytes) {
+          if (!stopped) console.warn(`[standards-audit] stopped reading src/ after ${readBytes} bytes, at ${full}: a name used only in the unread files counts as missing`);
+          stopped = true;
+          return;
+        }
         let content: string;
         try { content = fs.readFileSync(full, 'utf-8'); } catch { continue; }
-        readBytes += content.length;
+        readBytes += Buffer.byteLength(content);
         // Strip comments before matching. Without this, a symbol named ONLY in a
         // comment — `// TODO: build FooGate` — counts as a live gate-strength guard, so
         // a standard is graded `gate` on the strength of someone's note about work not
