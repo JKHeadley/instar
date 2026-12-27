@@ -114,6 +114,7 @@ export function projectsView(data, now = Date.now()) {
       whyLine: !p.why ? null : state === 'unknown' ? `Why it's not known: ${String(p.why)}` : p.actions ? null : String(p.why),
       pausedLine: state === 'paused' && p.paused ? `You paused it on ${shortDate(p.paused.at)}${p.paused.via === 'app' ? ' in the Instar app' : ''}: "${String(p.paused.quote)}"` : null,
       ...rowNews(p, state, now),
+      workLine: p.lastWork && p.lastWork.text && whenShort(p.lastWork.at, now) ? `Last worked on (${whenShort(p.lastWork.at, now)}): ${String(p.lastWork.text)}` : null,
       cards: (p.cards || []).map(cardView), moreCards: Number(p.moreCards) || 0,
       cardsLine: (p.cards || []).length ? `${(p.cards || []).length + (Number(p.moreCards) || 0)} card${(p.cards || []).length + (Number(p.moreCards) || 0) === 1 ? '' : 's'}` : null,
       // A project that is only on record was never due a check: no actions, no check so far, no reason why one failed.

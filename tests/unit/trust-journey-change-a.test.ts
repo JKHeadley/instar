@@ -181,6 +181,63 @@ describe('Change A (2): the one-action card says the action in plain words', () 
     expect(pr('JKHeadley/instar')).not.toBe(pr('JKHeadley/other'));
   });
 
+  describe('a Threadline action says what it does, and with whom', () => {
+    const say = (tool: string, input: unknown, lookups: Parameters<typeof oneActionSentence>[1] = { peerProfile }) =>
+      oneActionSentence(oneAction(`mcp__threadline__threadline_${tool}`, 'threadline.modify', input) as never, lookups);
+
+    it('a receipt names its one sender, and nobody when the sender is mixed, unknown or cannot be read', () => {
+      const refs = { ackRefs: ['ack-1'], threadId: 'thread-1' };
+      expect(say('ack', refs, { ackPeerProfile: () => ({ displayName: 'Paired Peer', fingerprint: FP_LUNA }) })).toBe('Tell Paired Peer that its message has arrived.');
+      expect(say('ack', refs, { ackPeerProfile: () => ({ fingerprint: FP_LUNA }) })).toBe('Tell the agent with fingerprint a1b2c3d4 that its message has arrived.');
+      expect(say('ack', refs, { ackPeerProfile: () => null })).toBe('Tell another agent that its message has arrived.');
+      expect(say('ack', refs, { ackPeerProfile: () => { throw new Error('unavailable'); } })).toBe('Tell another agent that its message has arrived.');
+      // A name in the call itself is never believed.
+      expect(say('ack', { ...refs, agent: "Luna's agent" })).toBe('Tell another agent that its message has arrived.');
+    });
+
+    it('a deletion and a link for a secret; the description of the secret is not shown', () => {
+      expect(say('delete', { threadId: 'thread-1' })).toBe('Delete a conversation with another agent for good.');
+      expect(say('request_secret', { label: 'Mail key', description: 'hidden' })).toBe('Make a one-time link for receiving a secret, titled "Mail key".');
+    });
+
+    it('a trust change by fingerprint names the agent that carries it, whatever name the call adds', () => {
+      expect(say('trust', { action: 'grant', fingerprint: FP_LUNA, level: 'trusted' })).toBe("Set the trust level of Luna's agent (fingerprint a1b2c3d4e5f60718) to \"trusted\".");
+      expect(say('trust', { action: 'revoke', fingerprint: FP_LUNA })).toBe("Take back the trust given to Luna's agent.");
+      expect(say('trust', { action: 'grant', agent: "Luna's agent", fingerprint: FP_NOVA, level: 'trusted' })).toBe('Set the trust level of the agent with fingerprint ffee001122334455 to "trusted".');
+      expect(say('trust', { action: 'revoke', agent: "Luna's agent", fingerprint: FP_NOVA })).toBe('Take back the trust given to the agent with fingerprint ffee0011.');
+    });
+
+    it('a trust change by name only names the entry, without a fingerprint it would not act on', () => {
+      expect(say('trust', { action: 'grant', agent: "Luna's agent", level: 'trusted' })).toBe('Set the trust level of the agent entry named "Luna\'s agent" to "trusted".');
+      expect(say('trust', { action: 'revoke', agent: 'No\u0000va' })).toBe('Take back the trust given to the agent entry named "No va".');
+    });
+
+    it('an entry that only has the fingerprint as its name does not lend its own name or fingerprint', () => {
+      const wrong = { peerProfile: () => ({ displayName: "Luna's agent", fingerprint: FP_LUNA }) };
+      expect(say('trust', { action: 'revoke', fingerprint: FP_NOVA }, wrong)).toBe('Take back the trust given to the agent with fingerprint ffee0011.');
+      expect(oneActionSentence(send(FP_NOVA, 'hi') as never, wrong)).toBe('Send a message to the agent with fingerprint ffee0011.');
+    });
+
+    it('pairing names the agent only by its fingerprint', () => {
+      expect(say('pair', { action: 'invite', fingerprint: FP_LUNA })).toBe("Make a pairing invite for Luna's agent (fingerprint a1b2c3d4e5f60718).");
+      expect(say('pair', { action: 'invite', agent: "Luna's agent" })).toBe('Make a pairing invite for another agent.');
+      expect(say('pair', { action: 'start', fingerprint: FP_LUNA })).toBe("Start pairing with Luna's agent (fingerprint a1b2c3d4e5f60718).");
+      expect(say('pair', { action: 'deny', fingerprint: FP_LUNA })).toBe("Show how to refuse the pairing with Luna's agent.");
+    });
+
+    it('a missing or odd field gives the general sentence with the action word', () => {
+      expect(say('trust', { action: 'grant', agent: "Luna's agent" })).toBe('Use threadline to do "trust grant" (details in the record).');
+      for (const fingerprint of [' odd ', FP_LUNA.slice(0, 16), `${FP_LUNA}a`, false, 0, '']) {
+        expect(say('trust', { action: 'revoke', agent: "Luna's agent", fingerprint })).toBe('Use threadline to do "trust revoke" (details in the record).');
+        expect(say('pair', { action: 'invite', fingerprint })).toBe('Use threadline to do "pair invite" (details in the record).');
+      }
+      expect(say('trust', { action: 'list' })).toBe('Use threadline to do "trust list" (details in the record).');
+      expect(say('pair', { action: 'verify', fingerprint: FP_LUNA })).toBe('Use threadline to do "pair verify" (details in the record).');
+      expect(say('pair', { action: 'start' })).toBe('Use threadline to do "pair start" (details in the record).');
+      expect(say('unknown', {})).toBe('Use threadline to do "unknown" (details in the record).');
+    });
+  });
+
   it('GitHub pull-request effects name the verb and the repository', () => {
     expect(oneActionSentence(oneAction('mcp__codex_apps__github_update_pull_request', 'codex_apps.modify', { repository_full_name: 'JKHeadley/instar', pr_number: 12, body: 'x' }) as never))
       .toBe('Update pull request #12 on JKHeadley/instar.');
@@ -189,9 +246,10 @@ describe('Change A (2): the one-action card says the action in plain words', () 
   });
 
   it('a tool with no template gets the fallback sentence; a hidden-text peer name is cleaned', () => {
-    expect(oneActionSentence(oneAction('mcp__newsvc__send_note', 'newsvc.write', { to: 'a', body: 'hi' }) as never)).toBe('Use newsvc: write (details in the record).');
+    expect(oneActionSentence(oneAction('mcp__newsvc__send_note', 'newsvc.write', { to: 'a', body: 'hi' }) as never)).toBe('Use newsvc to do "send note" (details in the record).');
+    expect(oneActionSentence(oneAction('mcp__newsvc__drop_note', 'newsvc.write', { to: 'a' }) as never)).toBe('Use newsvc to do "drop note" (details in the record).');
     // A GitHub-looking tool with no valid repository is not guessed at.
-    expect(oneActionSentence(oneAction('mcp__codex_apps__github_create_pull_request', 'codex_apps.write', { repository_full_name: 'not a repo' }) as never)).toBe('Use codex_apps: write (details in the record).');
+    expect(oneActionSentence(oneAction('mcp__codex_apps__github_create_pull_request', 'codex_apps.write', { repository_full_name: 'not a repo' }) as never)).toBe('Use codex_apps to do "github create pull request" (details in the record).');
     const sneaky = oneActionSentence(send('x', 'hi') as never, { peerProfile: () => ({ displayName: 'Lu\u202ena\u0000', fingerprint: FP_LUNA }) });
     expect(sneaky).toBe('Send a message to Lu na.');
   });

@@ -155,6 +155,13 @@ describe('the section', () => {
     expect(p.querySelector('.project-checks').textContent).toContain('It is paused.');
   });
 
+  it('what it last worked on stands in the opened row, not in the folded one', async () => {
+    const { projectsSection } = await import(path.join(CONSOLE, 'projects.js'));
+    const s = projectsSection({ couldNotCheck: [], projects: [{ key: 'telegram:1', title: 'Kite', state: 'moving', stateWords: 'Moving', lastWork: { text: 'Mended the kite.', at: new Date().toISOString() } }] });
+    expect(s.querySelector('.project-body .project-last-work').textContent).toMatch(/^Last worked on \(today \d\d:\d\d\): Mended the kite\.$/);
+    expect(s.querySelector('.project-summary').textContent).not.toContain('Mended');
+  });
+
   const report = 'Not confirmed: Both reads came back empty.';
   const onlyReport = () => row({ lastVerdict: 'unknown', lastReport: { at: new Date(T0).toISOString(), note: 'Both reads came back empty.', verdict: 'unknown' } });
   it('a row with only a report shows none of it folded; opened it stands there once, in full', async () => {
@@ -287,5 +294,16 @@ describe('after Ask for an update the section refreshes', () => {
   it('on a phone the day stands under the name in the Paused fold', () => {
     const css = readFileSync(path.join(CONSOLE, 'console.css'), 'utf8');
     expect(css).toMatch(/@media \(max-width: 599px\) \{ \.projects-section \.projects-paused \.project-text > \.project-state \{ position: static; width: auto; height: auto;/);
+  });
+});
+
+describe('what a project last worked on', () => {
+  const answer = (lastWork?: unknown) => ({ couldNotCheck: [], projects: [{ key: 'telegram:1', title: 'Kite', state: 'moving', stateWords: 'Moving', ...(lastWork ? { lastWork } : {}) }] });
+  const now = new Date(2026, 10, 19, 14, 20).getTime();
+  const line = (lastWork?: unknown) => projectsView(answer(lastWork), now).active[0].workLine;
+  it('names the time, also when it was yesterday; without a summary or a readable time there is no line', () => {
+    expect(line({ text: 'Mended the kite.', at: new Date(2026, 10, 19, 14, 5).toISOString() })).toBe('Last worked on (today 14:05): Mended the kite.');
+    expect(projectsView(answer({ text: 'Mended the kite.', at: new Date(2026, 10, 18, 23, 50).toISOString() }), new Date(2026, 10, 19, 0, 30).getTime()).active[0].workLine).toMatch(/^Last worked on \(Nov 18 23:50\): /);
+    for (const none of [undefined, { text: '', at: new Date(now).toISOString() }, { text: 'Mended the kite.', at: 'soon' }]) expect(line(none)).toBeNull();
   });
 });

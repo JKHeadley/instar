@@ -721,7 +721,7 @@ describe('governed effects over HTTP', () => {
     expect(first.body.action).toBe('ask');
     expect(first.body.approval).toEqual({ version: 1, status: 'sent', surface: 'direct-chat' });
     // Decision 5 amendment, Change A: one plain sentence, never the raw input; the exact input stays on the record.
-    const card = sent.find((m) => m.text.includes('Use newsvc: write (details in the record).'))!;
+    const card = sent.find((m) => m.text.includes('Use newsvc to do "send note" (details in the record).'))!;
     expect(card).toBeDefined();
     expect(card.text).not.toContain('"body":"hi"');
     expect(runtime.store.allRequests().find((x) => x.change?.kind === 'one-action')?.change).toMatchObject({ kind: 'one-action', input: '{"to":"a","body":"hi"}' });

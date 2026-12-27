@@ -18,6 +18,7 @@ import { chiefOfStaffRecordStoreSchema, buildBindingPut, type UnionEntry } from 
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { PROJECTS_CACHE_MS } from '../../src/server/workProjectsRoutes.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
+import { buildContextLayers } from '../../src/monitoring/contextLayers/contextLayersBoot.js';
 
 const CK = 'telegram:144901';
 const servers: AgentServer[] = [];
@@ -55,7 +56,7 @@ function loopWithOneProject(version: () => string | null = () => 'v1', restartPr
   return new ChiefOfStaffLoop(deps);
 }
 
-async function boot(chiefOfStaffLoop: ChiefOfStaffLoop | null, prepare?: (tracker: InitiativeTracker) => Promise<void>, telegram?: unknown) {
+async function boot(chiefOfStaffLoop: ChiefOfStaffLoop | null, prepare?: (tracker: InitiativeTracker) => Promise<void>, telegram?: unknown, wire?: (stateDir: string, sessionManager: any) => Record<string, unknown>) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'roster-inv-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -72,7 +73,7 @@ async function boot(chiefOfStaffLoop: ChiefOfStaffLoop | null, prepare?: (tracke
   await initiativeTracker.create({ id: 'momentum', kind: 'project', title: 'Project Momentum', description: 'd', phases: [{ id: 'p', name: 'P' }] });
   await initiativeTracker.update('momentum', { telegramTopicId: CK.slice('telegram:'.length) });
   await prepare?.(initiativeTracker);
-  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), chiefOfStaffLoop, initiativeTracker, ...(telegram ? { telegram } : {}) } as never);
+  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), chiefOfStaffLoop, initiativeTracker, ...(telegram ? { telegram } : {}), ...(wire?.(stateDir, sessionManager) ?? {}) } as never);
   servers.push(server);
   return server.getApp();
 }
@@ -111,6 +112,24 @@ describe('project roster inventory — production wiring', () => {
     expect(row).toMatchObject({ title: 'Harbour Lights', goal: 'Keep the harbour lit.', state: 'moving', stateWords: 'Moving · Restarted by you, Jan 15' });
     expect(row).not.toHaveProperty('actions');
     expect(loop.projectsOverview()!.map((p) => p.conversationKey)).toEqual([CK]);
+  });
+
+  it('a row says what its conversation last worked on, from the real summaries; never from a conversation that is not the owner\'s alone', async () => {
+    const read = async (audience: string) => {
+      const app = await boot(loopWithOneProject(), undefined, undefined, (stateDir, sessionManager) => {
+        sessionManager.memoryAudienceKind = () => audience;
+        const contextLayers = buildContextLayers({ stateDir, authToken: 'e2e-token', forceFileKey: true });
+        const w = contextLayers.store.writeDerived(CK.slice('telegram:'.length), 'chunk', 'sa1-e2e', { attempted: 'Mended the kite.', entryRange: { lastTs: new Date().toISOString() } },
+          { author: { kind: 'derived', machine: 'm_e2e' }, asOf: { at: Date.now(), lastMessageId: null }, status: 'closed', spanIds: [] });
+        expect(w.written).toBe(true);
+        return { contextLayers };
+      });
+      const r = await request(app).get('/work/projects').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'roster-inv-e2e');
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return (r.body.projects as Array<Record<string, unknown>>).find((p) => p.key === CK)!;
+    };
+    expect(await read('open')).toMatchObject({ lastWork: { text: 'Mended the kite.' } });
+    for (const other of ['place', 'person', 'none']) expect(await read(other)).not.toHaveProperty('lastWork');
   });
 
   it('a project the owner closes leaves the Work list although its registry record is still active, and comes back once when reopened', async () => {

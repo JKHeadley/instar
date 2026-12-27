@@ -1,0 +1,53 @@
+{
+  "version": 2,
+  "slug": "group-saved-shown-and-owned",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T01:12:50.106Z",
+  "artifactPath": "upgrades/side-effects/group-saved-shown-and-owned.md",
+  "artifactSha256": "da238645f4715a57be8fb0f7bcb259e721440106d8b6ace34a828500d50ca7ed",
+  "coveredFiles": [
+    "dashboard/console/projects-model.js",
+    "dashboard/console/projects.js",
+    "src/commands/server.ts",
+    "src/core/FileClassifier.ts",
+    "src/core/GitSync.ts",
+    "src/core/trustJourney/TrustJourneyRuntime.ts",
+    "src/intentAlignment/IntentIntake.ts",
+    "src/intentAlignment/types.ts",
+    "src/monitoring/contextLayers/LayerStore.ts",
+    "src/monitoring/contextLayers/chunkLookup.ts",
+    "src/server/routes.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/project-roster-inventory-alive.test.ts",
+    "tests/integration/trust-governed-effects-routes.test.ts",
+    "tests/unit/GitSync.test.ts",
+    "tests/unit/console-project-rows.test.ts",
+    "tests/unit/context-layer-chunks.test.ts",
+    "tests/unit/git-sync-index.test.ts",
+    "tests/unit/intent-alignment-intake.test.ts",
+    "tests/unit/machine-local-policy-fences.test.ts",
+    "tests/unit/tone-gate-replay-boundaries.test.ts",
+    "tests/unit/trust-journey-change-a.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/saved-shown-and-owned.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-saved-shown-and-owned.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7c191eca671a4f1fbabc97461681f4b71ce0f64f954a96a020b03aaf7674f069",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-27T01:12:51.552Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

@@ -40,7 +40,7 @@ import { FollowMeCompletionWatcher, type FollowMeCompletionSnapshot } from '../c
 import { recordPostCompact } from '../monitoring/PostCompactStore.js';
 import { pressTargetRefusal, pressTopicKey } from '../monitoring/syntheticPress.js';
 import { collectAgentLiveSecrets } from '../monitoring/contextLayers/liveSecrets.js';
-import { listChunks, readChunk, isSafeChunkTopic, isSafeChunkKey } from '../monitoring/contextLayers/chunkLookup.js';
+import { listChunks, newestClosedChunk, readChunk, isSafeChunkTopic, isSafeChunkKey } from '../monitoring/contextLayers/chunkLookup.js';
 import { userCorpusView } from '../monitoring/contextLayers/userCorpus.js';
 import { anchorLedgerView } from '../monitoring/contextLayers/anchorLedger.js';
 import { standingPacketView } from '../monitoring/contextLayers/standingPacket.js';
@@ -3799,6 +3799,11 @@ export function createRoutes(ctx: RouteContext): Router {
         chiefOfStaffTopicId: typeof cosTopic === 'number' ? cosTopic : null, otherMachine: () => !!ctx.coordinator && askHasOtherMachine(),
         closedProjects: () => ctx.chiefOfStaffLoop?.closedProjectTimes() ?? new Map(),
       });
+    },
+    // What each conversation last worked on; none from a conversation that belongs to another person or a shared place.
+    newestSummary: (id) => {
+      if (!ctx.contextLayers || ['place', 'person', 'none'].includes(ctx.sessionManager.memoryAudienceKind?.({ telegramTopicId: id }) ?? 'open')) return null;
+      return newestClosedChunk(ctx.contextLayers.store, String(id));
     },
     // Every card, no lane cut: a card past the board page's cut must still appear under its project.
     boardFor: (req) => (workBoardReadAs ? workBoardReadAs(req, { full: true }) : { status: 503, body: { error: 'work-board-starting' } }),
