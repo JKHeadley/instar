@@ -18,6 +18,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { QuotaPoller } from '../../src/core/QuotaPoller.js';
 import { buildFreshProbeScheduler, loadFreshProbeState } from '../../src/core/freshLoginProbeWiring.js';
 import { runFreshLoginProbe } from '../../src/core/freshLoginProbe.js';
+import { buildSetupTokenReader } from '../../src/core/accountSetupToken.js';
 
 import { getHostSpawnSemaphore, _resetHostSpawnSemaphoreForTest } from '../../src/core/hostSpawnSemaphore.js';
 
@@ -86,5 +87,55 @@ describe('stale-process login expired — production builder with the real runne
     expect(r.staleProcess).toBe(true);
     expect(pool.get('sa')!.status).toBe('active');
     expect(loadFreshProbeState(dir).sa.spawns).toHaveLength(1);
+  });
+
+  it('an account with its own token: the level is read under the spawn cap, and a dead stored sign-in stays dead', async () => {
+    expect(SERVER).toContain('const setupTokenReader = buildSetupTokenReader({');
+    expect(SERVER).toContain('sessionManager.setAccountTokenSource((accountId) => setupTokenReader.forSession(accountId));');
+    expect(SERVER).toContain("rec?.credentialSource === 'account-token' ? rec.subscriptionAccountId ?? null : null");
+    const bin = path.join(dir, 'claude');
+    fs.writeFileSync(bin, `#!/bin/sh\nhead -1 "${path.join(ROOT, 'tests', 'fixtures', 'setup-token-level', 'events.jsonl')}"\necho '{"type":"result","is_error":false,"result":"OK"}'\n`);
+    fs.chmodSync(bin, 0o755);
+    const pool = new SubscriptionPool({ stateDir: dir });
+    pool.addFixture({ id: 'garden', nickname: 'garden', email: 'garden@example.test', provider: 'anthropic', framework: 'claude-code', configHome: path.join(dir, 'login') });
+    let dead = true;
+    const lines: string[] = [];
+    const poller = new QuotaPoller({
+      pool, tokenResolver: () => 'made-up-stored', refresher: async () => ({ ok: false, reason: 'no-refresh-token' }),
+      fetchImpl: async () => (dead ? { ok: false, status: 401, json: async () => ({}) } : { ok: true, status: 200, json: async () => ({ seven_day: { utilization: 41, resets_at: '2030-01-01T09:00:00Z' } }) }),
+      logger: { log: (m) => lines.push(m), warn: () => {} },
+      setupTokenReader: buildSetupTokenReader({
+        run: { claudePath: () => bin, cwd: path.join(dir, 'empty') }, log: () => {},
+        pairs: () => [{ accountId: 'garden', vaultName: 'claude_oauth_token_garden' }], readSecret: () => 'made-up-token',
+      }),
+    });
+    const compared = () => lines.filter((l) => l.includes('by its own token:'));
+    await poller.pollAll();
+    await vi.waitFor(() => expect(pool.get('garden')?.lastQuota).toMatchObject({ sevenDay: { utilizationPct: 37 } }), { timeout: 20_000 });
+    // Sessions start with the stored sign-in: the good token must not call the account usable.
+    expect(pool.get('garden')?.status).toBe('needs-reauth');
+    dead = false;
+    await poller.pollAll();
+    await vi.waitFor(() => expect(compared()).toHaveLength(2), { timeout: 20_000 });
+    expect(pool.get('garden')).toMatchObject({ status: 'active', lastQuota: { sevenDay: { utilizationPct: 41 } } });
+    expect(compared()).toEqual([
+      '[QuotaPoller] account garden by its own token: week 37 %, Fable 0 %; by the stored sign-in: no reading',
+      '[QuotaPoller] account garden by its own token: week 37 %, Fable 0 %; by the stored sign-in: week 41 %, Fable ? %',
+    ]);
+  });
+
+  it('a token reading that fails or hangs costs no account its stored level', async () => {
+    const pool = new SubscriptionPool({ stateDir: dir });
+    for (const id of ['garden', 'pond']) pool.addFixture({ id, nickname: id, email: `${id}@example.test`, provider: 'anthropic', framework: 'claude-code', configHome: path.join(dir, id) });
+    const asked: string[] = [];
+    const poller = new QuotaPoller({
+      pool, tokenResolver: () => 'made-up-stored', refresher: async () => ({ ok: false, reason: 'no-refresh-token' }),
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ seven_day: { utilization: 41, resets_at: '2030-01-01T09:00:00Z' } }) }),
+      logger: { log: () => {}, warn: () => {} },
+      setupTokenReader: Object.assign((id: string) => { asked.push(id); if (id === 'garden') throw new Error('made-up fault'); return new Promise<null>(() => {}); }, { forSession: () => null }),
+    });
+    expect(await poller.pollAll()).toEqual({ polled: 2, failed: 0 });
+    for (const id of ['garden', 'pond']) expect(pool.get(id)?.lastQuota?.sevenDay?.utilizationPct).toBe(41);
+    await vi.waitFor(() => expect(asked).toEqual(['garden', 'pond']));
   });
 });

@@ -19226,8 +19226,28 @@ export async function startServer(options: StartOptions): Promise<void> {
     const codexLoginStatusChecker = new CodexLoginStatusChecker();
     const { engineTrustedSignedOut } = await import('../providers/adapters/engineSessionHooks.js');
     const { expandHome: expandSlotHome } = await import('../core/OAuthRefresher.js');
+    const poolClaudeBinary = (): string | null => resolveFrameworkBinaryPath({
+      framework: CLAUDE_CODE_FRAMEWORK,
+      frameworkBinaryPaths: config.sessions.frameworkBinaryPaths,
+      claudePath: config.sessions.claudePath,
+      configuredFramework: config.sessions.framework,
+    }) ?? detectClaudePath();
+    const { buildSetupTokenReader } = await import('../core/accountSetupToken.js');
+    const { SecretStore: SetupTokenVault } = await import('../core/SecretStore.js');
+    const setupTokenReader = buildSetupTokenReader({
+      run: { claudePath: poolClaudeBinary, cwd: path.join(config.stateDir, 'state', 'setup-token-level') },
+      pairs: () => liveConfig.get<unknown>('subscriptionPool.setupTokens', config.subscriptionPool?.setupTokens),
+      readSecret: (name) => new SetupTokenVault({ stateDir: config.stateDir, forceFileKey: config.secrets?.forceFileKey }).get(name),
+      log: (m) => console.log(m),
+    });
+    sessionManager.setAccountTokenSource((accountId) => setupTokenReader.forSession(accountId));
     const quotaPoller = new QuotaPoller({
       pool: subscriptionPool,
+      setupTokenReader,
+      ownTokenAccountOf: (session) => {
+        const rec = state.findSessionByTmux(session);
+        return rec?.credentialSource === 'account-token' ? rec.subscriptionAccountId ?? null : null;
+      },
       // Zero-spend live codex quota (app-server account/rateLimits/read). ON by
       // default; `subscriptionPool.codexLiveQuota: false` forces rollout-only.
       codexLiveUsageReader: buildCodexLiveUsageReader(config.subscriptionPool),
@@ -19295,12 +19315,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       const freshProbe = buildFreshProbeScheduler({
         stateDir: config.stateDir,
         enabled: freshLoginProbeEnabled,
-        claudePath: () => resolveFrameworkBinaryPath({
-          framework: CLAUDE_CODE_FRAMEWORK,
-          frameworkBinaryPaths: config.sessions.frameworkBinaryPaths,
-          claudePath: config.sessions.claudePath,
-          configuredFramework: config.sessions.framework,
-        }) ?? detectClaudePath(),
+        claudePath: poolClaudeBinary,
         routedConfigHome: (id) => quotaPoller.routedConfigHome(id),
         fingerprint: (id) => quotaPoller.lastCredentialFingerprint(id),
         applyVerdict: (id, verdict) => quotaPoller.applyFreshVerdict(id, verdict),
@@ -26817,6 +26832,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const launched = sessionManager.sessionLaunchKey(tmuxSession);
           return launched ? claudeKeyFingerprint(launched) : null;
         },
+        onAccountSignIn: (tmuxSession) => sessionManager.onAccountSignIn(tmuxSession),
         recoveryPrompt: async (sessionName) => {
           const convo = await keyConversationLines(sessionName);
           if (!convo) return null;

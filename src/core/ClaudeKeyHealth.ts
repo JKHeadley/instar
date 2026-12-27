@@ -113,6 +113,8 @@ export interface ClaudeKeyHealthDeps {
   listStuckSessions: () => Promise<string[]>;
   /** Fingerprint of the key the session was launched with, or null when it has none. */
   sessionLaunchFingerprint: (tmuxSession: string) => string | null;
+  /** True for a session that was started with the sign-in of its own account, so the configured key says nothing about it. */
+  onAccountSignIn?: (tmuxSession: string) => boolean;
   /**
    * The prompt for one restarted conversation (its held messages and the exact reply command),
    * and how many messages were held. Null (or absent) falls back to RECOVERY_PROMPT.
@@ -221,9 +223,11 @@ export class ClaudeKeyHealth {
 
   /**
    * A session has sat at the login screen past the dwell. Returns true on a key agent, where the
-   * pool swap cannot help because the env key overrides any pool account.
+   * pool swap cannot help because the env key overrides any pool account. A session on the sign-in of
+   * its own account is no case for this class: the next handler decides.
    */
   async handle(signal: { session: string; protected: boolean }): Promise<boolean> {
+    if (this.deps.onAccountSignIn?.(signal.session)) return false;
     this.syncKeyFromDisk();
     const key = this.deps.currentKey();
     if (!key) return false;
@@ -421,7 +425,7 @@ export class ClaudeKeyHealth {
   }
 
   private async safeListStuck(): Promise<string[]> {
-    try { return await this.deps.listStuckSessions(); }
+    try { return (await this.deps.listStuckSessions()).filter((session) => !this.deps.onAccountSignIn?.(session)); }
     catch (err) {
       this.logger.warn(`[ClaudeKeyHealth] could not list stuck sessions: ${err instanceof Error ? err.message : String(err)}`);
       // @silent-fallback-ok: reported just below, so a skipped sweep is never silent
