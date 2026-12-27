@@ -1,6 +1,6 @@
 name: Newer Node, once a day
 
-# The whole test set on Node 24, once a day (ci.yml runs it on Node 22 after landings). It reports only here:
+# The whole test set on Node 24, once a day (main-tests.yml runs it on Node 22, once an hour if something has landed). It reports only here:
 # no required check, nothing waits for it.
 on:
   schedule:

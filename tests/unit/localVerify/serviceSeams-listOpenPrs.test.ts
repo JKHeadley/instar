@@ -119,11 +119,17 @@ describe('listOpenPrs default seam', () => {
 
     it('reads how the run of main itself ended: the newest one with an answer, and the test files its failed jobs name', async () => {
       const at = (conclusion: unknown, id = 1) => ({ id, sha: landing, conclusion });
-      const run = (rows: unknown) => seamsWithGh(`echo '${JSON.stringify(rows)}'`).hostMainRun!();
+      const run = (rows: unknown, names: Record<number, string[]> = {}) => seamsWithGh(`case "$*" in ${Object.entries(names).map(([id, n]) => `*/runs/${id}/jobs*) echo '${JSON.stringify(n)}';;`).join(' ')} */jobs*) echo '["Is a test due","Unit Tests (shard 1/3)"]';; *) echo '${JSON.stringify(rows)}';; esac`).hostMainRun!();
       expect(await run([at('cancelled', 9), at('skipped', 8), at('failure', 7), at('success', 6)])).toEqual({ id: 7, sha: landing, red: true });
       expect(await run([at('success', 7), at('failure', 6)])).toEqual({ id: 7, sha: landing, red: false });
       expect(await run([at('cancelled')])).toBe('none');
+      // Red in the first job only: nothing was tested, so the run before it is the answer.
+      expect(await run([at('failure', 7), at('success', 6)], { 7: ['Is a test due'] })).toEqual({ id: 6, sha: landing, red: false });
+      expect(await run([at('failure', 7), at('failure', 6)], { 7: ['Is a test due'] })).toEqual({ id: 6, sha: landing, red: true });
       expect(await seamsWithGh('exit 1').hostMainRun!()).toBeNull();
+      // The workflow with the long tests, however its run was started: a green ci.yml says nothing about tests.
+      expect(await seamsWithGh(`case "$*" in *event=*) exit 1;; */workflows/main-tests.yml/runs*) echo '${JSON.stringify([at('success', 5)])}';; *) exit 1;; esac`).hostMainRun!())
+        .toEqual({ id: 5, sha: landing, red: false });
       const notes = [{ path: 'src/a.ts', title: 'tests/unit/a.test.ts > a case' }, { path: 'tests/unit/b.test.ts', title: 'Unhandled error' }, { path: '.github', title: null }];
       const jobs = [{ id: 1, name: 'Unit Tests (part 2)' }, { id: 2, name: 'Type Check' }];
       const failures = (annotations: string) => seamsWithGh(`case "$*" in */jobs*) echo '${JSON.stringify(jobs)}';; */annotations*) ${annotations};; *) exit 1;; esac`).hostRunFailures!(7);

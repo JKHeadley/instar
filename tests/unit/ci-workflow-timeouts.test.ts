@@ -25,8 +25,11 @@ function load(file: string): Workflow {
   return parsed as Workflow;
 }
 
-describe('ci.yml — every job has a timeout (ACT-059)', () => {
-  const jobs = Object.entries(load('ci.yml').jobs ?? {});
+/** The fast checks and the long tests, which are one file each. */
+const bothJobs = () => ['ci.yml', 'main-tests.yml'].flatMap((file) => Object.entries(load(file).jobs ?? {}));
+
+describe('ci.yml and main-tests.yml — every job has a timeout (ACT-059)', () => {
+  const jobs = bothJobs();
 
   it('has jobs to check', () => {
     expect(jobs.length).toBeGreaterThan(5);
@@ -43,17 +46,17 @@ describe('ci.yml — every job has a timeout (ACT-059)', () => {
   }
 
   it('the heavy test jobs keep headroom over their measured slowest runs (2026-11-02)', () => {
-    const t = (id: string) => (load('ci.yml').jobs ?? {})[id]?.['timeout-minutes'] as number;
+    const t = (id: string) => (load('main-tests.yml').jobs ?? {})[id]?.['timeout-minutes'] as number;
     expect(t('unit')).toBeGreaterThanOrEqual(45); // slowest shard 29.6 min
     expect(t('integration')).toBeGreaterThanOrEqual(40); // slowest 24.4 min
     expect(t('e2e')).toBeGreaterThanOrEqual(55); // slowest 34.9 min
   });
 });
 
-describe('ci.yml: main runs every test file once', () => {
+describe('main-tests.yml: main runs every test file once', () => {
   it.each([['unit', 'npm test --'], ['integration', 'npm run test:integration --'], ['e2e', 'npm run test:e2e --']])(
     '%s runs its own config, in as many parts as there are jobs', (id, command) => {
-      const job = (load('ci.yml').jobs ?? {})[id] as Job & { strategy?: { matrix?: { shard?: number[] } } };
+      const job = (load('main-tests.yml').jobs ?? {})[id] as Job & { strategy?: { matrix?: { shard?: number[] } } };
       const shards = job.strategy?.matrix?.shard ?? [];
       expect(shards).toEqual(shards.map((_, i) => i + 1));
       const runs = (job.steps ?? []).map((step) => step.run ?? '').filter((run) => /npm (test|run test)/.test(run));
@@ -68,9 +71,9 @@ describe('ci.yml: main runs every test file once', () => {
   });
 });
 
-describe('ci.yml: installing packages needs no graphics-card files', () => {
+describe('ci.yml and main-tests.yml: installing packages needs no graphics-card files', () => {
   it('every Linux job that runs install scripts skips the CUDA download of onnxruntime-node', () => {
-    const installs = Object.entries(load('ci.yml').jobs ?? {})
+    const installs = bothJobs()
       .filter(([, job]) => String(job['runs-on']).startsWith('ubuntu'))
       .flatMap(([id, job]) => (job.steps ?? []).filter((step) => step.run?.trim() === 'npm ci').map((step) => ({ id, step })));
     expect(installs.length).toBeGreaterThan(0);
@@ -78,9 +81,9 @@ describe('ci.yml: installing packages needs no graphics-card files', () => {
   });
 });
 
-describe('ci.yml: a download that hangs does not use up the job', () => {
+describe('ci.yml and main-tests.yml: a download that hangs does not use up the job', () => {
   it('every checkout of the full history gives up on a transfer that is too slow', () => {
-    const full = Object.entries(load('ci.yml').jobs ?? {})
+    const full = bothJobs()
       .flatMap(([id, job]) => (job.steps ?? []).filter((step) => step.with?.['fetch-depth'] === 0).map((step) => ({ id, step })));
     expect(full.length).toBeGreaterThan(0);
     expect(full.filter(({ step }) => !(Number(step.env?.GIT_HTTP_LOW_SPEED_LIMIT) > 0 && Number(step.env?.GIT_HTTP_LOW_SPEED_TIME) > 0)).map(({ id }) => id)).toEqual([]);

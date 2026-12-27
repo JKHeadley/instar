@@ -9,7 +9,8 @@
 import type { LineNotice } from './mainRedNotice.js';
 
 export const HOST_MAIN = Object.freeze({
-  workflow: 'ci.yml',
+  /** The long tests of main. A green ci.yml there says nothing about tests. */
+  workflow: 'main-tests.yml',
   everyMs: 5 * 60_000,
   /** This machine's answer has not even begun after this long: said once, never read as green. */
   startMs: 15 * 60_000,

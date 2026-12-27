@@ -46,7 +46,7 @@
  * machine-parseable classification.
  */
 
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -57,9 +57,9 @@ import { checkReleaseFragment } from './check-release-fragment.mjs';
 import { latestPerName, runTimeMs } from './latest-run-per-check.mjs';
 import { MERGE_FLOOR_MODES, selectMergeFloor, isMergeEligible, extractRulesetReviewPolicy, reviewPrecheckPasses, parseCodeowners, codeOwnedFiles, codeOwnerApprovedAtHead } from './local-verify-floor.mjs';
 import { isTracePath } from './lib/instar-dev-trace.mjs';
-import { pairingRefusal } from './check-constitution-pairing.mjs';
-import { changeClassRefusal, CHANGE_CLASS_REPOS, makeClient as changeClassClient } from './lib/change-class-github.mjs';
-import { buildMergeBody } from './lib/change-class.mjs';
+import { pairingRefusal, readPr } from './check-constitution-pairing.mjs';
+import { changeClassRefusal, CHANGE_CLASS_REPOS, ghCli, makeClient as changeClassClient } from './lib/change-class-github.mjs';
+import { buildMergeBody, isGroupPromotion, parseGroupMembers } from './lib/change-class.mjs';
 import { resolveReviewerLogins, confirmedRequested } from './pr-reviewer-request.mjs';
 
 export { extractRulesetReviewPolicy };
@@ -68,8 +68,9 @@ export const CONTRACT_VERSION = 2;
 export const DEFAULT_REPO = 'JKHeadley/instar';
 export const DEFAULT_DEADLINE_MS = 20 * 60 * 1000;
 
-/** The three test kinds of ci.yml, each run in three parts (`<kind> (shard K/3)`), every file once. */
-const testParts = (kind) => [1, 2, 3].map(shard => `${kind} (shard ${shard}/3)`);
+/** The three test kinds of main-tests.yml, each run in three parts (`<kind> (shard K/3)`), every file once. */
+const testParts = (kind) => [1, 2, 3].map(shard => ({ context: `${kind} (shard ${shard}/3)`, workflowPath: '.github/workflows/main-tests.yml', appSlug: 'github-actions' }));
+const ciJob = (context) => ({ context, workflowPath: '.github/workflows/ci.yml', appSlug: 'github-actions' });
 
 /**
  * Code-pinned required-contexts floor (spec §3.1). Each entry is
@@ -83,10 +84,10 @@ const testParts = (kind) => [1, 2, 3].map(shard => `${kind} (shard ${shard}/3)`)
  * the floor safe-merge actually enforces.)
  */
 export const REQUIRED_CONTEXTS_FLOOR = [
-  { context: 'Type Check', workflowPath: '.github/workflows/ci.yml', appSlug: 'github-actions' },
-  ...[...testParts('Integration Tests'), ...testParts('E2E Tests')]
-    .map(context => ({ context, workflowPath: '.github/workflows/ci.yml', appSlug: 'github-actions' })),
-  { context: 'Build', workflowPath: '.github/workflows/ci.yml', appSlug: 'github-actions' },
+  ciJob('Type Check'),
+  ...testParts('Integration Tests'),
+  ...testParts('E2E Tests'),
+  ciJob('Build'),
   { context: 'decision-audit', workflowPath: '.github/workflows/decision-audit-gate.yml', appSlug: 'github-actions' },
   { context: 'eli16', workflowPath: '.github/workflows/eli16-pr-gate.yml', appSlug: 'github-actions' },
 ];
@@ -103,8 +104,8 @@ export const REQUIRED_CONTEXTS_FLOOR = [
 export const LOCAL_VERIFY_CONTEXT = 'instar/local-verify';
 
 /**
- * The ci.yml jobs that `main`'s CLASSIC branch protection required on 2026-10-21,
- * pinned in code with their producer. The names follow ci.yml: since 2026-12-27 each
+ * The jobs that `main`'s CLASSIC branch protection required on 2026-10-21,
+ * pinned in code with their producer. The names follow ci.yml and main-tests.yml: each
  * test kind runs in three parts on one Node version (tests/unit/safe-merge-hardening
  * compares them with the workflow file).
  * Pinned because the unit shards have only ever been required through classic
@@ -112,12 +113,12 @@ export const LOCAL_VERIFY_CONTEXT = 'instar/local-verify';
  * the mirror) would otherwise merge without unit tests.
  */
 export const CLASSIC_PROTECTION_CONTEXTS_PINNED = [
-  'Type Check',
+  ciJob('Type Check'),
   ...testParts('Integration Tests'),
   ...testParts('E2E Tests'),
-  'Build',
+  ciJob('Build'),
   ...testParts('Unit Tests'),
-].map(context => ({ context, workflowPath: '.github/workflows/ci.yml', appSlug: 'github-actions' }));
+];
 
 /**
  * The ONE shared Actions-floor constant: `REQUIRED_CONTEXTS_FLOOR` extended
@@ -243,13 +244,12 @@ export function stackedMainHealthRefusal(health, record = null, expectedBaseSha 
     ? null : 'refused:main-red';
 }
 
-/** Reads PR and live main first, then health last; a non-null reason refuses. */
+/** Reads PR and live main first (together), then health last; a non-null reason refuses. */
 async function stackedGuardCheck({ readCurrentPr, readLiveMain, readMainHealth, expectedBaseSha, pinnedHead, record }) {
   let current;
   let actualMainSha;
   try {
-    current = await readCurrentPr();
-    actualMainSha = await readLiveMain();
+    [current, actualMainSha] = await Promise.all([readCurrentPr(), readLiveMain()]);
   } catch { /* @silent-fallback-ok: unreadable PR or live main proof refuses the merge */
     return { reason: 'stacked-base-unreadable', current: null, actualMainSha: null };
   }
@@ -266,12 +266,20 @@ async function stackedGuardCheck({ readCurrentPr, readLiveMain, readMainHealth, 
 /**
  * Merges only if the stacked proof holds. With `prepare` (dependent writes), the
  * proof is checked before any write and again, fresh, immediately before merge;
- * a throwing `prepare` refuses with reason 'stack-protection'.
+ * a throwing `prepare` refuses with reason 'stack-protection'. `hasDependents` (a read only) lets a
+ * change nothing depends on skip `prepare` and the check before it: nothing is written then, and the
+ * fresh check still runs. If that read fails, the full way is taken.
  */
-export async function runStackedMergeWithGuard({ readCurrentPr, readLiveMain, readMainHealth, expectedBaseSha, pinnedHead, merge, prepare, record = null }) {
+export async function runStackedMergeWithGuard({ readCurrentPr, readLiveMain, readMainHealth, expectedBaseSha, pinnedHead, merge, prepare, hasDependents, record = null }) {
   const reads = { readCurrentPr, readLiveMain, readMainHealth, expectedBaseSha, pinnedHead, record };
   let prepared;
-  if (prepare) {
+  let writes = Boolean(prepare);
+  if (prepare && hasDependents) {
+    try { writes = await hasDependents(); }
+    catch { /* @silent-fallback-ok: unread dependents take the full way, which refuses by itself */ }
+    if (!writes) prepared = [];
+  }
+  if (writes) {
     const eligible = await stackedGuardCheck(reads);
     if (eligible.reason) return eligible;
     try { prepared = await prepare(); }
@@ -714,7 +722,7 @@ export async function resolveFloorSelection({ repo, view }) {
 export async function checkLocalFloor({ repo, pr, pinnedHead, status, agent, serverGet, serverPost, ghJson: readJson, ghText, onAdmitted }) {
   const refuse = (result, ...problems) => ({ ok: false, result, problems });
   let live;
-  try { live = readJson(['pr', 'view', String(pr), '--repo', repo, '--json', 'headRefOid,baseRefName,state,title,body,author']); } catch (e) {
+  try { live = readJson(floorViewArgs(repo, pr)); } catch (e) {
     return refuse(UNMEASURABLE, `PR re-read failed: ${String(e?.message ?? e).slice(0, 200)}`);
   }
   if (!SHA40_RE.test(String(live?.headRefOid ?? '')) || typeof live?.baseRefName !== 'string') return refuse(UNMEASURABLE, 'PR re-read returned no valid head/base');
@@ -741,13 +749,13 @@ export async function checkLocalFloor({ repo, pr, pinnedHead, status, agent, ser
   }
   let files;
   try {
-    const pages = readJson(['api', `repos/${repo}/pulls/${pr}/files?per_page=100`, '--paginate', '--slurp']);
+    const pages = readJson(filesArgs(repo, pr));
     files = (Array.isArray(pages) ? pages : [pages]).flat().map(f => ({ filename: String(f?.filename ?? ''), status: String(f?.status ?? '') }));
   } catch (e) {
     return refuse(UNMEASURABLE, `changed-file read failed: ${String(e?.message ?? e).slice(0, 200)}`);
   }
   const decisionRecords = decisionRecordPaths(files).map(p => {
-    const t = ghText(['api', `repos/${repo}/contents/${p}?ref=${live.headRefOid}`, '-H', 'Accept: application/vnd.github.raw']);
+    const t = ghText(rawFileArgs(repo, p, live.headRefOid));
     try { return JSON.parse(t ?? ''); } catch { return {}; } // same as the CI check: an unreadable record covers nothing
   });
   const authorType = live.author?.is_bot === true ? 'Bot' : 'User';
@@ -774,8 +782,81 @@ export async function checkLocalFloor({ repo, pr, pinnedHead, status, agent, ser
  */
 export const GH_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
 
+/**
+ * Answers to the independent opening questions of ONE hand-off, asked at the same time by
+ * `askTogether`. Emptied before the final guard and the merge, which always ask anew.
+ */
+const heldAnswers = new Map();
+const heldAnswer = (args) => heldAnswers.get(JSON.stringify(args));
+
+/** One gh call that does not block the others. Never throws; `status` is null when gh did not finish. */
+function ghAsync(args, timeout = 0) {
+  return new Promise((resolve) => {
+    execFile('gh', args, { encoding: 'utf-8', maxBuffer: GH_MAX_BUFFER_BYTES, timeout }, (error, stdout, stderr) => {
+      resolve({ status: error ? (typeof error.code === 'number' ? error.code : null) : 0, stdout, stderr });
+    });
+  });
+}
+
+/** `ghJson` without blocking; never a held answer. */
+async function ghJsonAsync(args) {
+  const r = await ghAsync(args);
+  if (r.status !== 0) throw new Error(`gh ${args.slice(0, 3).join(' ')} exited ${r.status}: ${(r.stderr || '').slice(0, 400)}`);
+  return JSON.parse(r.stdout);
+}
+
+const prPath = (repo, pr) => `repos/${repo}/pulls/${pr}`;
+const filesArgs = (repo, pr) => ['api', `${prPath(repo, pr)}/files?per_page=100`, '--paginate', '--slurp'];
+const floorViewArgs = (repo, pr) => ['pr', 'view', String(pr), '--repo', repo, '--json', 'headRefOid,baseRefName,state,title,body,author'];
+const rawFileArgs = (repo, file, ref) => ['api', `repos/${repo}/contents/${file}?ref=${encodeURIComponent(ref)}`, '-H', 'Accept: application/vnd.github.raw'];
+const CODEOWNERS_PATH = '.github/CODEOWNERS';
+
+/**
+ * Asks what the checks below need at the same time instead of one after the other. It decides
+ * nothing: every check still runs in its order and judges the same answer. A failed or slow question
+ * is not held, so its check asks it itself, with its own retries. The one failure held is the 404 of
+ * classic branch protection, a definite answer for a login that may not read it.
+ */
+async function askTogether({ repo, pr, view }) {
+  const base = view.baseRefName || 'main';
+  const protection = `repos/${repo}/branches/${base}/protection`;
+  const ask = async (args) => {
+    const r = await ghAsync(args, 15_000);
+    if (r.status !== 0 && !(args[1] === protection && r.status !== null && /HTTP 404/.test(r.stderr || ''))) return null;
+    heldAnswers.set(JSON.stringify(args), r);
+    return r.stdout;
+  };
+  const askThen = async (args, next) => {
+    const text = await ask(args);
+    try { if (text) await Promise.all(next(JSON.parse(text)).map(ask)); }
+    catch { /* @silent-fallback-ok: the check asks for itself and judges */ }
+  };
+  const group = isGroupPromotion({ headRef: view.headRefName, baseRef: base });
+  await Promise.all([
+    askThen(['api', prPath(repo, pr)], (d) => (group ? parseGroupMembers(d.body ?? '', { self: Number(pr) }).members.map((n) => ['api', prPath(repo, n)]) : [])),
+    askThen(filesArgs(repo, pr), (pages) => decisionRecordPaths(pages.flat()).slice(0, 5).map((f) => rawFileArgs(repo, f, view.headRefOid))),
+    askThen(['api', `repos/${repo}/rules/branches/${base}`], (rules) => (extractRulesetReviewPolicy(rules).codeOwnerReviewRequired ? [rawFileArgs(repo, CODEOWNERS_PATH, base)] : [])),
+    ...[
+      floorViewArgs(repo, pr),
+      ['api', 'user'],
+      ['api', `${prPath(repo, pr)}/commits?per_page=100`],
+      ['api', `repos/${repo}/branches/${base}`],
+      ['api', protection],
+    ].map(ask),
+  ]);
+}
+
+/** The constitution check's read of a PR, from the held answers when both parts are there. */
+function readPrHeld(repo, number) {
+  const pull = heldAnswer(['api', prPath(repo, number)]);
+  const files = heldAnswer(filesArgs(repo, number));
+  return pull && files
+    ? readPr(repo, number, { ghFn: () => pull.stdout, ghPagesFn: () => JSON.parse(files.stdout).flat() })
+    : readPr(repo, number);
+}
+
 function gh(args, { allowFail = false } = {}) {
-  const r = spawnSync('gh', args, { encoding: 'utf-8', maxBuffer: GH_MAX_BUFFER_BYTES });
+  const r = heldAnswer(args) ?? spawnSync('gh', args, { encoding: 'utf-8', maxBuffer: GH_MAX_BUFFER_BYTES });
   if (r.error) throw new Error(`gh spawn failed: ${r.error.message}`);
   if (r.status !== 0 && !allowFail) {
     throw new Error(`gh ${args.slice(0, 3).join(' ')} exited ${r.status}: ${(r.stderr || '').slice(0, 400)}`);
@@ -1299,12 +1380,12 @@ export function codeOwnerReviewPending({ policy, ownedFiles, reviewDecision }) {
 
 /** The base branch's CODEOWNERS rules and the PR's changed files. Throws when unreadable. */
 function fetchCodeOwnership(repo, pr, base) {
-  const co = gh(['api', `repos/${repo}/contents/.github/CODEOWNERS?ref=${encodeURIComponent(base)}`, '-H', 'Accept: application/vnd.github.raw'], { allowFail: true });
+  const co = gh(rawFileArgs(repo, CODEOWNERS_PATH, base), { allowFail: true });
   let rules;
   if (co.status === 0) rules = parseCodeowners(co.stdout);
   else if (/HTTP 404/.test(co.stderr || '')) rules = [];
   if (!rules) throw new Error(`CODEOWNERS unverifiable: ${(co.stderr || '').slice(0, 200)}`);
-  const pages = ghJson(['api', `repos/${repo}/pulls/${pr}/files?per_page=100`, '--paginate', '--slurp']);
+  const pages = ghJson(filesArgs(repo, pr));
   const files = (Array.isArray(pages) ? pages : [pages]).flat().map(f => String(f?.filename ?? '')).filter(Boolean);
   return { rules, files };
 }
@@ -1315,8 +1396,8 @@ function fetchReviews(repo, pr) {
   return (Array.isArray(pages) ? pages : [pages]).flat().map(r => ({ login: String(r?.user?.login ?? ''), state: String(r?.state ?? ''), commitId: String(r?.commit_id ?? ''), submittedAt: r?.submitted_at }));
 }
 
-/** Retarget open dependents before branch cleanup can delete their base. */
-export function stackedBranchProtection({ repo, pr, pinnedHead, api = ghJson }) {
+/** Retarget open dependents before branch cleanup can delete their base. `listOnly` writes nothing. */
+export function stackedBranchProtection({ repo, pr, pinnedHead, api = ghJson, listOnly = false }) {
   const parent = api(['api', `repos/${repo}/pulls/${pr}`]);
   const head = parent?.head;
   if (parent?.state !== 'open' || parent.draft === true || head?.sha !== pinnedHead || !head?.ref
@@ -1341,7 +1422,7 @@ export function stackedBranchProtection({ repo, pr, pinnedHead, api = ghJson }) 
     return dependents;
   };
   const dependents = list();
-  if (dependents.length === 0) return [];
+  if (listOnly || dependents.length === 0) return dependents.map((child) => child.number);
   if (headRepo.toLowerCase() !== repo.toLowerCase()) {
     throw new Error('dependent pull requests in a fork cannot be retargeted across repositories');
   }
@@ -1372,6 +1453,7 @@ export function stackedBranchProtection({ repo, pr, pinnedHead, api = ghJson }) 
 
 /** The head-pinned merge plus the independent confirmation (B10). Always exits. */
 async function mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin }) {
+  heldAnswers.clear(); // From here on every question goes to GitHub again.
   console.log(`safe-merge: merging PR #${pr} (${args.method}${admin ? ' --admin' : ''}, head ${pinnedHead.slice(0, 12)})...`);
   const mergeArgs = ['pr', 'merge', pr, '--repo', repo, args.method, '--match-head-commit', pinnedHead];
   // fix-classification §2: the second read, immediately before the merge. It must still pass with the
@@ -1417,13 +1499,14 @@ async function mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin }) {
     const guarded = await runStackedMergeWithGuard({
       expectedBaseSha: args.expectedBaseSha,
       pinnedHead,
-      readCurrentPr: () => ghJson(['pr', 'view', pr, '--repo', repo, '--json', 'state,baseRefName,baseRefOid,headRefOid,isDraft,title,labels']),
-      readLiveMain: () => {
-        const mainRef = ghJson(['api', `repos/${repo}/git/ref/heads/main`]);
+      readCurrentPr: () => ghJsonAsync(['pr', 'view', pr, '--repo', repo, '--json', 'state,baseRefName,baseRefOid,headRefOid,isDraft,title,labels']),
+      readLiveMain: async () => {
+        const mainRef = await ghJsonAsync(['api', `repos/${repo}/git/ref/heads/main`]);
         return typeof mainRef?.object?.sha === 'string' && /^[0-9a-f]{40}$/i.test(mainRef.object.sha) ? mainRef.object.sha : null;
       },
       record: args.admittedRecord ?? null,
       readMainHealth: () => args.stackedMainHealthRead?.(),
+      hasDependents: () => stackedBranchProtection({ repo, pr, pinnedHead, listOnly: true }).length > 0,
       prepare: protect,
       merge: runMerge,
     });
@@ -1535,9 +1618,11 @@ async function main() {
     console.error(baseRefusal.message);
     process.exit(1);
   }
+  // The merge line's hand-off only: each second here is one the next change waits.
+  if (args.expectedBaseSha) await askTogether({ repo, pr, view });
   // Rule 119: a change to the constitution names its counterpart in the other
   // book. Existence only; the review holds whether the pair means the same.
-  const pairing = pairingWithRetry(() => pairingRefusal(repo, Number(pr)), sleep, CHECKS_READ_RETRY_BACKOFF_MS, deadline);
+  const pairing = pairingWithRetry(() => pairingRefusal(repo, Number(pr), readPrHeld), sleep, CHECKS_READ_RETRY_BACKOFF_MS, deadline);
   if (pairing) {
     result({ result: pairing.result, pr: Number(pr), state: pairing.state, detail: pairing.detail });
     console.error(pairing.message);
@@ -1582,7 +1667,7 @@ async function main() {
     };
     let agentLogin = null;
     try { agentLogin = ghJson(['api', 'user']).login ?? null; } catch { /* @silent-fallback-ok: the operator login still applies */ }
-    const ccClient = changeClassClient();
+    const ccClient = changeClassClient((a) => heldAnswer(a)?.stdout ?? ghCli(a));
     // The reads outside the check (the PR view, the pairing read, `api user`, the ladder read and
     // `rate_limit`) are counted as 5 (§2 counts every request).
     const requests = () => ccClient.requests + 5;
