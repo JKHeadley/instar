@@ -117,10 +117,10 @@ describe('chain, counters and bindings', () => {
     expect(validEntryId('0123456789AB')).toBe(false);
     expect(validEntryId('0123')).toBe(false);
   });
-  it('counters are raw, the TTL counter carries its caveat', () => {
+  it('the counters omit the unmeasured thread total', () => {
     const s = buildStats(ok({ counts: { decision: 3, note: 2 }, classifierFired: 1, rotationCount: 0, unclosedThreadsOverTtl: 0 }));
     expect(s.ok && s.lines[0]).toEqual({ label: 'Records kept (all kinds)', text: '5' });
-    expect(s.ok && s.ttlNote).toMatch(/proves nothing/);
+    expect(JSON.stringify(s)).not.toMatch(/raw counter|proves nothing/i);
     expect(buildStats(off())).toMatchObject({ ok: false, off: true });
   });
   it('bindings: 503 hides the block, a failure says so; revoked rows cannot be revoked again', () => {
