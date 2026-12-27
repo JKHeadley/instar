@@ -9074,7 +9074,7 @@ export interface BackupSnapshot {
   /** When this snapshot was created */
   createdAt: string;
   /** What triggered this snapshot */
-  trigger: 'auto-session' | 'manual' | 'pre-update' | 'feedback-hourly' | 'feedback-promotion' | 'feedback-failover';
+  trigger: 'auto-session' | 'manual' | 'pre-update' | 'feedback-hourly' | 'feedback-promotion' | 'feedback-failover' | 'nightly-copy';
   /** Files included in this snapshot */
   files: string[];
   /** Total size in bytes */
@@ -9101,6 +9101,8 @@ export interface BackupConfig {
    * source (defaults, user config, migrator).
    */
   includeFiles: string[];
+  /** `receive: false`: this machine takes no nightly copies of others. It still sends its own (docs/specs/backup-off-machine-copy.md). */
+  secondCopy?: { receive?: boolean };
 }
 
 // ── Git-Backed State ───────────────────────────────────────────────

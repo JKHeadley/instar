@@ -1,11 +1,12 @@
 /**
- * Which files of `jobs/` and `scripts/` go into a snapshot, and how many jobs point to a program
+ * Which files of `jobs/`, `scripts/` and `hooks/custom/` go into a snapshot, and how many jobs point to a program
  * the snapshot does not hold. Without these two folders a restore lists every scheduled job and
- * each one runs into nothing.
+ * each one runs into nothing. A hook somebody wrote for this agent comes back with no update either.
  *
  * Left out, and counted: caches, old copies, logs, key files, links, single files over 1 MB, and any
  * file with a credential in its CONTENT. A name is never a reason: `secret-get.mjs` is an ordinary
  * program that jobs need. Both folders together over 20 MB: both stay out, and the snapshot says so.
+ * Hooks take only the room that the job programs leave; one that no longer fits stays out alone.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,7 +14,7 @@ import path from 'node:path';
 import { detectOutboundCredential } from '../messaging/outbound-credential-guard.js';
 import type { BackupJobFiles } from './types.js';
 
-export const JOB_FOLDERS = ['jobs/', 'scripts/'] as const;
+export const JOB_FOLDERS = ['jobs/', 'scripts/', 'hooks/custom/'] as const;
 const MAX_FILE_BYTES = 1_000_000;
 const MAX_TOTAL_BYTES = 20_000_000;
 const NOT_NEEDED = /^(?:__pycache__|node_modules)$|\.pyc$|\.bak|\.new$|candidate|\.log$/i;
@@ -59,15 +60,24 @@ export function planJobFiles(stateDir: string, denied: (relative: string) => boo
     else if (stat.size > MAX_FILE_BYTES) leave('over-1-mb');
     else found.push({ relative, absolute, size: stat.size });
   }
-  if (found.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_BYTES) {
-    console.warn(`[BackupManager] jobs/ and scripts/ hold more than 20 MB together: neither is in this snapshot (${found.length} files)`);
-    leftOut['folders-over-20-mb'] = found.length;
-    return { files: [], leftOut };
+  const isHook = (file: { relative: string }): boolean => file.relative.startsWith(`hooks${path.sep}`);
+  let programs = found.filter((file) => !isHook(file));
+  let room = MAX_TOTAL_BYTES - programs.reduce((sum, file) => sum + file.size, 0);
+  if (room < 0) {
+    console.warn(`[BackupManager] jobs/ and scripts/ hold more than 20 MB together: neither is in this snapshot (${programs.length} files)`);
+    leftOut['folders-over-20-mb'] = programs.length;
+    programs = [];
+    room = MAX_TOTAL_BYTES;
   }
-  const files = found.filter((file) => {
+  const files = [...programs, ...found.filter(isHook)].filter((file) => {
     const text = readText(file.absolute);
     if (text === null) { leave('unreadable'); return false; }
-    if (!detectOutboundCredential(text).detected) return true;
+    if (!detectOutboundCredential(text).detected) {
+      if (!isHook(file)) return true;
+      if (file.size > room) { leave('hook-over-20-mb'); return false; }
+      room -= file.size;
+      return true;
+    }
     leave('credential-inside');
     console.warn(`[BackupManager] Left out, a credential seems to be inside: ${file.relative}`);
     return false;

@@ -84,6 +84,7 @@ export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: 
   'session-transcript-pull': { cls: 'read', why: 'reads a transcript' },
   'working-set-pull': { cls: 'read', why: 'reads working-set files' },
   'app-media-pull': { cls: 'read', why: 'reads app media blobs' },
+  'backup-copy': { cls: 'read', why: 'offers and reads the nightly backup copy; changes nothing on the asker but its kept copies' },
   'intent-source-key': { cls: 'read', why: 'moves a sealed per-source quote key; never authority (user-intent-alignment §2)' },
   'owner-record-push': { cls: 'read', why: 'gated separately by piece 2c (confirmed peers only)' },
   'owner-record-pull': { cls: 'read', why: 'gated separately by piece 2c (confirmed peers only)' },

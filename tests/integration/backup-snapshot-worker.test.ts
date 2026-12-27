@@ -112,6 +112,19 @@ describe.skipIf(!DIST_BUILT)('createBackupSnapshotInWorker (compiled worker)', (
     expect(ticksDuringSyncCopy).toBe(0);
   }, 120_000);
 
+  it('packs a snapshot for another computer and checks it there, in the same compiled worker', async () => {
+    const { runInBackupWorker } = (await import(/* @vite-ignore */ path.join(DIST, 'backupSnapshotJob.js'))) as JobMod;
+    const file = path.join(stateDir, 'out', 'pack.tgz');
+    const staged = new BackupManager(stateDir).stageSqliteFiles();
+    const pack = await runInBackupWorker<{ id: string; sha256: string }>({ copyJob: 'pack', snapshot: { stateDir, trigger: 'nightly-copy', staged }, secretNames: ['madeUp.word'], file });
+    expect(new BackupManager(stateDir).listSnapshots()).toEqual([]);
+    const there = path.join(stateDir, 'there');
+    const check = { copyJob: 'check', file, sha256: pack.sha256, id: pack.id, into: there, keep: true };
+    expect(await runInBackupWorker(check)).toMatchObject({ notInCopy: ['config.json', 'madeUp.word'] });
+    expect(fs.readFileSync(path.join(there, pack.id, `${STORE}/feedback-drain.db`), 'utf-8')).toBe('db@t0');
+    await expect(runInBackupWorker({ ...check, sha256: '0'.repeat(64) })).rejects.toThrow('not the one that was sent');
+  });
+
   it('rejects and leaves no staging when the worker cannot start', async () => {
     const missing = pathToFileURL(path.join(stateDir, 'no-such-worker.js'));
     await expect(createBackupSnapshotInWorker({ stateDir, trigger: 'feedback-hourly', workerUrl: missing })).rejects.toThrow();

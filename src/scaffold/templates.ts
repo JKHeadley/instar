@@ -1110,6 +1110,7 @@ ${remoteDesktopBullet(port)}
 - List snapshots: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/backups\`
 - Create snapshot: \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:${port}/backups\`
 - Restore: \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:${port}/backups/SNAPSHOT-ID/restore\`
+- **Second copy**: with a second computer paired, one snapshot a night goes to it, sealed; it keeps the newest three (none while \`backup.secondCopy.receive\` is false there; \`backup.enabled\` false stops both, sending too). \`GET /backups\` → \`secondCopy\`: when the last one arrived and where, \`older\` once it is more than two days old, and the copies this computer keeps for the others. After losing a computer: on the one that holds the copy, \`POST /backups/copies/COMPUTER-ID/SNAPSHOT-ID/open\` puts it among the snapshots here, then restore as above: that replaces this computer's own files with the lost one's, after a safety snapshot of them. \`notInCopy\` names the settings and secrets that have to be given again.
 - **Automatic safety**: Restore is blocked while sessions are active and creates a pre-restore backup first.
 - **When to use proactively**: Before applying dispatches that modify config, before updating agent identity, before any experiment that touches state files.
 

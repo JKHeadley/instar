@@ -1,0 +1,177 @@
+{
+  "ts": "2026-12-27T22:03:57.840Z",
+  "slug": "group-a-nightly-copy-on-a-second-computer",
+  "headCommit": "038a9003854b60b1ca6528c532931b1114bacbf2",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 10,
+  "loc": 394,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/BackupSecondCopy.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/backupSnapshot.worker.ts",
+      "src/core/backupSnapshotJob.ts",
+      "src/core/jobFilesForBackup.ts",
+      "src/core/meshVerbFenceClass.ts",
+      "src/core/types.ts",
+      "src/scaffold/templates.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 376,
+    "deletedLines": 18
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "77aaa16a4bee3aeb030ee46938da98f2e8b283350891136ee2a4ff80360e2277",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It adds a background copy between machines that already share secrets and pictures. No right or gate changes; without a second machine it does nothing, and a revert removes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T22-03-15-105Z-group-a-nightly-copy-on-a-second-computer-7e46d8a4.json",
+      "hash": "b65f384a72893f401477ccbf5f5c76b2e794616b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-nightly-copy-on-a-second-computer.md",
+      "hash": "9759de3bbf18ca17fe1a13db46533ded4e49d897",
+      "stagedHash": "9759de3bbf18ca17fe1a13db46533ded4e49d897"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 92
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 128
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 138
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 24
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 185
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 174
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 284
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 120
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 959
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 23,
+        "deleted": 0,
+        "baseBlob": "881320b490bf519bee8b3a6fde5e5dccbe3edc24",
+        "stagedBlob": "dd18856fef64b24d1a738b6259ba603a6e26a6fe"
+      },
+      {
+        "path": "src/core/BackupSecondCopy.ts",
+        "added": 293,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f7ee8f2ab5f6319f0ca0c3ac3020671d27ae825a"
+      },
+      {
+        "path": "src/core/MeshRpc.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "1599ad9f4a6342bfbd146bf12dd1bc6a8a57a56e",
+        "stagedBlob": "6a0d1e6ffed05941fa4f37fefa35902cb94d4436"
+      },
+      {
+        "path": "src/core/backupSnapshot.worker.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "f0edc9aec12a0d88e9031da58b176bfd35fd1a7b",
+        "stagedBlob": "a7233749e957380357aa7f444fdb9cd013a81eae"
+      },
+      {
+        "path": "src/core/backupSnapshotJob.ts",
+        "added": 11,
+        "deleted": 6,
+        "baseBlob": "29fb06dcf0de8e2f7ae92369d939f0354aa42116",
+        "stagedBlob": "08c29bbc78e38bd5e3274911f3d521ae69d4dc6f"
+      },
+      {
+        "path": "src/core/jobFilesForBackup.ts",
+        "added": 19,
+        "deleted": 9,
+        "baseBlob": "f39ce410303bd49761fe569b2ca0628daceefb6d",
+        "stagedBlob": "ee51f607bd38a3dc08b6b7a4d700bf6a22ea07a3"
+      },
+      {
+        "path": "src/core/meshVerbFenceClass.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "8eb72f781fb9aa5575db3d05285fceb8e07100af",
+        "stagedBlob": "b6dd0c4623230a03ca8356e79d859d5e3d7754bd"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "280b0bd0ee1000e07740f05456df6a9cf00fef6d",
+        "stagedBlob": "3ebdbf5b3511cffa941579e2ed7cb90ccecfef2f"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "7486baf66df340a6aa8daae73f738c94cd99e3e8",
+        "stagedBlob": "d1ace2c97d4d62655434f857147c470f35657df8"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 18,
+        "deleted": 1,
+        "baseBlob": "4dace6287334d8c7e99ad702ff0e1b5e4909ff45",
+        "stagedBlob": "9f2e4aa83e0fb713f0a8558ba898c8555ce40a07"
+      }
+    ]
+  }
+}
