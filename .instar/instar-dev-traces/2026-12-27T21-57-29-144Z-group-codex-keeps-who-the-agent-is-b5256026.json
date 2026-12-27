@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-codex-keeps-who-the-agent-is",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T21:57:29.144Z",
+  "artifactPath": "upgrades/side-effects/group-codex-keeps-who-the-agent-is.md",
+  "artifactSha256": "ef22cc5fb2bb03a0700037a0aeee96d1e277df3a4bfd280e2da8e29216a08911",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "tests/e2e/session-hooks-full-run-injections.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One condition in a script and one mode of a program that exists already. A session that did not write it reads that nothing changes for Claude Code and that making the parts smaller always ends.",
+  "eli16Path": "upgrades/side-effects/codex-keeps-who-the-agent-is.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-codex-keeps-who-the-agent-is.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4ac9cbdb408f40757dd63c7583872ef71183ab18dc3d1b3db352b13aa1e8c3fa",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T21:57:29.429Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

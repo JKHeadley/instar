@@ -57,7 +57,7 @@ function generate(name: 'session-start' | 'compaction-recovery'): string {
   return migrator.getHookContent(name);
 }
 
-function runHook(name: 'session-start' | 'compaction-recovery', input: string, file: string = name, scope?: string, topic: string = TOPIC): Promise<{ stdout: string; code: number | null }> {
+function runHook(name: 'session-start' | 'compaction-recovery', input: string, file: string = name, scope?: string, topic: string = TOPIC, engine?: string): Promise<{ stdout: string; code: number | null }> {
   const hookPath = path.join(tmpDir, `${file}.sh`);
   fs.writeFileSync(hookPath, generate(name), { mode: 0o755 });
   const home = path.join(tmpDir, 'home');
@@ -73,6 +73,7 @@ function runHook(name: 'session-start' | 'compaction-recovery', input: string, f
     INSTAR_PORT: String(port),
     INSTAR_TELEGRAM_TOPIC: topic,
     ...(scope ? { INSTAR_MEMORY_SCOPE: scope } : {}),
+    ...(engine ? { INSTAR_FRAMEWORK: engine } : {}),
   };
   return new Promise((resolve, reject) => {
     // /bin/bash on purpose: installed hooks run under it (bash 3.2 on macOS).
@@ -182,6 +183,42 @@ describe('whole generated session hooks print their injections (ir_curl)', () =>
       expect(none).not.toMatch(/First 0|Second 0|QUOTED/);
       expect(files()).toEqual(before);
     } finally { prefBlock = learned; answerFor = null; }
+  }, 60_000);
+
+  it('Codex gets who the agent is, the own sentences and the wishes within the 10,000 bytes it passes on; other engines get what they got', async () => {
+    const instar = path.join(tmpDir, '.instar');
+    const hooks = path.join(instar, 'hooks', 'instar');
+    const guide = path.join(instar, 'state', 'pending-upgrade-guide.md');
+    fs.mkdirSync(hooks, { recursive: true });
+    fs.mkdirSync(path.dirname(guide), { recursive: true });
+    fs.writeFileSync(path.join(hooks, 'fit-recovery-output.mjs'), PostUpdateMigrator.getFitRecoveryOutput(), { mode: 0o755 });
+    fs.writeFileSync(path.join(instar, 'AGENT.md'), `# Fern\nI look after the seeds of the garden club.\n${'word '.repeat(400)}`);
+    fs.writeFileSync(guide, `${'Label the new shelf. '.repeat(1100)}LAST-LINE-OF-THE-GUIDE`);
+    const learned = prefBlock;
+    const start = async (engine: string) => (await runHook('session-start', '{"source":"compact","session_id":"fern"}', `start-${engine}`, undefined, TOPIC, engine)).stdout;
+    try {
+      // Three bytes a letter: a text under 10,000 characters can still be over 10,000 bytes.
+      prefBlock = ['<operator-own-sentences>', 'The operator wrote these.', '', ...Array.from({ length: 40 }, (_, i) => `  - "Own ${i}: 種の箱が散らかっていたら片付けてよい。"`), '</operator-own-sentences>',
+        "<auto-learned-preference src='correction-loop'>", 'Learned.', '', ...Array.from({ length: 90 }, (_, i) => `  - Wish ${i}: 納屋のすべての袋に名札を付ける。`), '</auto-learned-preference>'].join('\n');
+      const codex = await start('codex-cli');
+      expect(Buffer.byteLength(codex)).toBeLessThan(10_000);
+      expect(codex).toContain('I look after the seeds of the garden club.');
+      expect(codex).toContain('Own 0: 種の箱');
+      expect(codex).toContain('Wish 0: 納屋');
+      expect(codex).toContain(TOPIC_OP_BLOCK);
+      // What it is told about the rest is true for Codex, and the rest is there.
+      expect(codex).toContain('over the size Codex passes to you');
+      expect(codex).not.toContain('Read tool');
+      const whole = fs.readFileSync(/with the shell \(sed -n\) before your first task: (\S+)/.exec(codex)![1], 'utf-8');
+      expect(whole).toContain('LAST-LINE-OF-THE-GUIDE');
+
+      const other = await start('gemini-cli');
+      expect(other).toContain('LAST-LINE-OF-THE-GUIDE');
+      expect(other).not.toContain('CONDENSED');
+    } finally {
+      prefBlock = learned;
+      SafeFsExecutor.safeRmSync(guide, { force: true, operation: 'session-hooks-full-run-injections:guide' });
+    }
   }, 60_000);
 
   it.each(['session-start', 'compaction-recovery'] as const)('%s: a server that answers after five seconds costs the operator no wish, nobody else gets them, and a wish taken back stays away', async (name) => {
