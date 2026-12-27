@@ -46,7 +46,7 @@ export const LINK_MAX_DAYS = 30;
 export const LINK_MAX_PER_PERSON = 3;
 export const LINK_MAX_PER_HOUR = 4;
 /** Outstanding (waiting) link codes one caller address may hold at once. */
-export const LINK_MAX_CODES_PER_CALLER = 3;
+export const LINK_MAX_CODES_PER_CALLER = 10;
 /** Outstanding link codes across everyone. */
 export const LINK_MAX_CODES = 500;
 
@@ -391,9 +391,10 @@ export function createDocumentLinkRoutes(deps: DocumentLinkDeps): Router {
     // One yes for all three answers from its own record: this list of codes is empty after a restart.
     const yes = asked && (!n || n.state === 'linked') ? consents.forPage(asked) : null;
     if (yes || !n) { res.json(yes ?? { state: 'expired' }); return; }
+    // `looked`: a phone has scanned it, so the page may show the code to compare.
     // `consent: 2`: a phone that shows all three asked and may still answer, so the page shows the key for the two keys too.
     const open = n.consent && !n.consent.refused && Date.parse(n.consent.answerBy) > now();
-    res.json({ state: n.expiresAt > now() ? 'waiting' : 'expired', ...(open ? { consent: 2 } : {}) });
+    res.json({ state: n.expiresAt > now() ? 'waiting' : 'expired', ...(open ? { consent: 2 } : n.looked ? { looked: true } : {}) });
   });
 
   // ── The phone side (device-signed through DEVICE_ALLOWLIST) ────────────────────────
@@ -414,6 +415,7 @@ export function createDocumentLinkRoutes(deps: DocumentLinkDeps): Router {
     if (!n || n.state !== 'waiting' || n.expiresAt <= now() || n.key !== b.browserPublicKey) { res.status(410).json({ error: 'link-code-expired', detail: 'This code has expired. Show a new code on the computer.' }); return; }
     const consent = consents.offer(svc, phone.id, b.nonce as string, n, b.consent, req);
     if (consent === 'changed') { res.status(409).json({ error: 'consent-changed', detail: 'This approval was started by another version of the app. Show a new code on the computer.' }); return; }
+    n.looked = true; // the computer may show its code now: this phone has scanned it
     res.json({ state: 'waiting', fingerprint: linkFingerprint(n.key), host: n.host, expiresAt: new Date(n.expiresAt).toISOString(), requester: requesterOf(n), ...(consent ? { consent } : {}) });
   });
 

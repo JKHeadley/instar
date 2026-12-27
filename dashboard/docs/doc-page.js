@@ -326,7 +326,7 @@ function toDashboard(say) {
 function linkView(children) {
   const ended = FOR_DASHBOARD && dashboardNote().ended;
   main.replaceChildren(el('div', { cls: 'page-message link-computer' }, [
-    ...(ended ? [el('p', { cls: 'link-ended', attrs: { role: 'status' }, text: M.COMPUTER_WORDS.ended })] : []),
+    ...(ended ? [el('p', { cls: 'link-ended', attrs: { role: 'status' }, text: ended === 'removed' ? M.COMPUTER_WORDS.removed : M.COMPUTER_WORDS.ended })] : []),
     ...children,
   ]));
   if (!FOR_DASHBOARD) return;
@@ -380,7 +380,7 @@ function linkFailed(words) {
   linkView([
     el('p', { cls: 'bad', attrs: { role: 'alert' }, text: words }),
     button('Try again', () => showLinkComputer(), 'btn'),
-    el('p', { cls: 'scope', text: LINK_SCOPE_WORDS }),
+    ...(FOR_DASHBOARD ? [] : [el('p', { cls: 'scope', text: LINK_SCOPE_WORDS })]), // on the way to the dashboard it is not only documents
   ]);
 }
 
@@ -480,20 +480,22 @@ async function showCode(bd, rec, chat, run) {
   const { qrSvg } = await import('./qr-code.js');
   const W = FOR_DASHBOARD ? { ...M.LINK_WORDS, ...M.COMPUTER_WORDS, steps: [{ text: M.COMPUTER_WORDS.first }, ...M.LINK_WORDS.steps.slice(1)] } : M.LINK_WORDS;
   const code = el('div', { cls: 'link-qr' }, [qrSvg(document, payload, { scale: 6, quiet: 4, label: W.qrLabel })]);
-  const shownKey = (label, value) => [
+  const shownKey = (label, value, size = '') => [
     el('p', { cls: 'link-eyebrow', text: label }),
-    el('p', { cls: 'link-fingerprint', attrs: { 'aria-label': `${label}: ${value.split('-').join(' ')}` }, text: value }),
+    el('p', { cls: `link-fingerprint${size}`, attrs: { 'aria-label': `${label}: ${value.split('-').join(' ')}` }, text: value }),
   ];
-  const keys = el('div', { cls: 'link-keys', attrs: { 'aria-live': 'polite' } }, [...shownKey(W.codeLabel, fingerprint), el('p', { cls: 'link-hint', text: W.codeHint })]);
+  const oneCode = () => [...shownKey(W.onlyLabel, fingerprint), el('p', { cls: 'link-hint', text: W.codeHint })];
+  const keys = el('div', { cls: 'link-keys', attrs: { 'aria-live': 'polite' } }, [button(W.older, () => { if (!keys.dataset.shown) showOne(); }, 'link-btn')]);
+  const showOne = () => { keys.dataset.shown = '1'; keys.replaceChildren(...oneCode()); };
   // A phone that can approve all three asked: each choice has its own key, under the same heading as on the phone.
-  const showBoth = () => {
-    if (!chat || keys.dataset.both) return;
+  const scanned = ({ looked, both }) => {
+    if (!(both && chat)) { if ((looked || both) && !keys.dataset.shown) showOne(); return; }
+    if (keys.dataset.both) return;
     keys.dataset.both = '1';
-    keys.replaceChildren(...shownKey(W.bothLabel, chat.comparison), ...shownKey(W.onlyLabel, fingerprint), el('p', { cls: 'link-hint', text: W.twoCodesHint }));
+    keys.dataset.shown = '1';
+    keys.replaceChildren(el('p', { cls: 'link-hint', text: W.twoCodesHint }), ...shownKey(W.bothLabel, chat.comparison), ...shownKey(W.onlyLabel, fingerprint, ' link-fingerprint-small'));
     lead.textContent = W.bothLead;
     limits.textContent = W.bothLimits;
-    steps.lastChild.setAttribute('aria-label', `Step ${W.steps.length}: ${W.bothStep}`);
-    steps.lastChild.lastChild.textContent = W.bothStep;
   };
   const status = el('p', { cls: 'link-status', attrs: { role: 'status', 'aria-live': 'polite' }, text: W.waiting });
   // Steps on the left, the code to scan on the right (stacked on a narrow window); each button name is shown as the app says it.
@@ -524,17 +526,17 @@ async function showCode(bd, rec, chat, run) {
   ]);
   // A computer set up on another of the agent's addresses has its key there (§3.6): a way back.
   otherAddresses().then((p) => { if (p && run === linkRun) main.querySelector('.link-computer')?.appendChild(p); }).catch(() => { /* display only */ });
-  pollLink(bd, rec, rec.linkDeadline, run, status, code, showBoth);
+  pollLink(bd, rec, rec.linkDeadline, run, status, code, scanned);
 }
 
-function pollLink(bd, rec, deadline, run, statusEl, codeEl, showBoth) {
+function pollLink(bd, rec, deadline, run, statusEl, codeEl, scanned) {
   const tick = async () => {
     if (run !== linkRun || !statusEl.isConnected) return; // a newer code, or the page moved on
     const st = await linkStatus(rec.linkNonce);
     if (run !== linkRun || !statusEl.isConnected) return;
     const d = M.linkPollDecision({ httpStatus: st.status, answer: st.data, nowMs: Date.now(), deadlineMs: deadline });
     if (d.next === 'linked') { statusEl.textContent = FOR_DASHBOARD ? M.COMPUTER_WORDS.linked : 'Linked. Opening the document…'; await finishLink(bd, rec, d, run); return; }
-    if (d.both) showBoth();
+    scanned(d);
     if (d.next === 'expired') {
       codeEl.remove();
       statusEl.textContent = 'This code expired.';

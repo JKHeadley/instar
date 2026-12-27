@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-27T19:15:35.541Z",
+  "slug": "group-calm-link-code",
+  "headCommit": "e69a4331fbe7870785804e30c31fcc5c44156115",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 61,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/docs/doc-page-model.js",
+      "dashboard/docs/doc-page.css",
+      "dashboard/docs/doc-page.js",
+      "src/server/computerConsent.ts",
+      "src/server/documentLinkRoutes.ts"
+    ],
+    "addedLines": 35,
+    "deletedLines": 26
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1b3ee9dd910e68ff547c1aab85de6ccb76aeea9690e053bdca281ff7de3d3139",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It is the step where a person compares two codes before opening a computer, so two sessions read it and a third looked at every picture.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T19-15-05-229Z-group-calm-link-code-b4950e40.json",
+      "hash": "a43c61a841f609e889c3132bcb83aed323f2d39f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-calm-link-code.md",
+      "hash": "3ae3027252a3c0d5e36f364113e344b7d68dcd9b",
+      "stagedHash": "3ae3027252a3c0d5e36f364113e344b7d68dcd9b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 161
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 141
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 129
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 258
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 89
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 323
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 112
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 257
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 2019
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1536
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/docs/doc-page-model.js",
+        "added": 11,
+        "deleted": 9,
+        "baseBlob": "b562c6f8b1d5302d83ea7f48c3de44806615b4f9",
+        "stagedBlob": "2616113c9d5d220d73ffcd4ea2377b91e2b45ac9"
+      },
+      {
+        "path": "dashboard/docs/doc-page.css",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "bb6125af32a6a2cf562c675c23951291136a9a68",
+        "stagedBlob": "ce20e1332256ca0efdd0b6b631d0b5b50065f713"
+      },
+      {
+        "path": "dashboard/docs/doc-page.js",
+        "added": 15,
+        "deleted": 13,
+        "baseBlob": "e4160bc65dd4b890645408c559dce2dddc8dbc17",
+        "stagedBlob": "3fbe8412e8d39878f8bc70c92338399778b171ce"
+      },
+      {
+        "path": "src/server/computerConsent.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "daee632e88208c391f999a98cf6cffa24d1fbc57",
+        "stagedBlob": "07b3836ecc822c150cac097930d64cda4716dfb7"
+      },
+      {
+        "path": "src/server/documentLinkRoutes.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "0f5459f3eeaaac23d067bbaf76424c92d734fe60",
+        "stagedBlob": "f0ce10b26f7142a054676ed3519a1d50da811a73"
+      }
+    ]
+  }
+}

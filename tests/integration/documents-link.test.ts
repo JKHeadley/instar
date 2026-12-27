@@ -275,6 +275,8 @@ describe('linking a member computer', () => {
     s.clock.t += 120_000;
     const look = await request(s.a).post('/mobile/browsers/link/lookup').set('x-test-device', s.phone.id).send({ nonce: n.body.nonce, browserPublicKey: key });
     expect(look.status).toBe(200);
+    // The page learns that a phone has scanned, and only then shows the code to compare.
+    expect((await request(s.a).post('/docs/_link/status').set('X-Instar-Request', '1').send({ nonce: n.body.nonce })).body).toEqual({ state: 'waiting', looked: true });
     expect(look.body).toEqual({
       state: 'waiting', fingerprint: linkFingerprint(key), host: HOST, expiresAt: n.body.expiresAt,
       requester: { address: '203.0.113.7', browser: 'Chrome on macOS', at: new Date(s.clock.t - 120_000).toISOString(), agoSeconds: 120 },
@@ -308,10 +310,14 @@ describe('linking a member computer', () => {
   it('caps outstanding codes per caller address, so one caller cannot lock out everyone', async () => {
     const s = setup();
     const ask = (ip: string, key = rawKey()) => request(s.a).post('/docs/_link/nonce').set('Host', HOST).set('X-Instar-Request', '1').set('cf-connecting-ip', ip).send({ browserPublicKey: key });
-    for (let i = 0; i < LINK_MAX_CODES_PER_CALLER; i++) expect((await ask('203.0.113.7')).status).toBe(200);
-    const fourth = await ask('203.0.113.7');
-    expect(fourth.status).toBe(429);
-    expect(fourth.body.error).toBe('too-many-codes');
+    // Several computers of one house open the dashboard at once; six a minute, ten waiting.
+    expect(LINK_MAX_CODES_PER_CALLER).toBe(10);
+    for (let i = 0; i < 6; i++) expect((await ask('203.0.113.7')).status).toBe(200);
+    expect((await ask('203.0.113.7')).body.error).toBe('too-many-requests');
+    s.clock.t += 61_000;
+    for (let i = 6; i < LINK_MAX_CODES_PER_CALLER; i++) expect((await ask('203.0.113.7')).status).toBe(200);
+    const eleventh = await ask('203.0.113.7');
+    expect([eleventh.status, eleventh.body.error]).toEqual([429, 'too-many-codes']);
     // Another caller is unaffected.
     expect((await ask('198.51.100.4')).status).toBe(200);
     // The same key asking again replaces its own earlier code (a reloaded page never locks itself out).
