@@ -199,6 +199,8 @@ describe('E2E: instar-dev-precommit report-backing (Report-Backed Converging Aud
     // The default path must NOT mention the report requirement at all.
     expect(r.out).not.toContain('report-backed');
     expect(r.out).not.toContain('converging-audit\nreport is missing');
+    // Part D: the success diagnostic surfaces the cross-model-review value (observe-only).
+    expect(r.out).toContain('cross-model: codex-cli:gpt-5.5');
   });
 
   it('env=1, NO report: the SAME commit is BLOCKED for the missing report', () => {
@@ -218,13 +220,6 @@ describe('E2E: instar-dev-precommit report-backing (Report-Backed Converging Aud
     expect(r.code).toBe(0);
     expect(r.out).toContain('OK');
     expect(r.out).toContain('report-backed');
-  });
-
-  it('Part D: the success diagnostic surfaces the cross-model-review value (observe-only)', () => {
-    stageConvergedChange();
-    const r = runPrecommit();
-    expect(r.code).toBe(0);
-    expect(r.out).toContain('cross-model: codex-cli:gpt-5.5');
   });
 
   it('env=1 but spec NOT converged: still blocks on the convergence tag (not the report) — same as today', () => {

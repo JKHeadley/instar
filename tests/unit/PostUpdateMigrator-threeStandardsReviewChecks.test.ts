@@ -84,13 +84,6 @@ describe('Standard A/B review-check content (the bundled reviewer prompts carry 
 });
 
 describe('migrateThreeStandardsReviewChecks', () => {
-  it('the bundled sources actually carry the marker (the migration has something real to ship)', () => {
-    for (const rel of [SKILL_REL, TEMPLATE_REL]) {
-      const bundled = fs.readFileSync(path.join(repoRoot, ...rel), 'utf8');
-      expect(bundled, rel.join('/')).toContain('machine-local-justification');
-    }
-  });
-
   it('upgrades stock installed copies to the bundled versions (and is idempotent)', () => {
     const projectDir = tmpProject();
     const skill = installStockWithoutMarker(projectDir, SKILL_REL, '# /spec-converge');

@@ -41,26 +41,6 @@ describe('e2e compaction-recovery — structural invariants (spec § (c))', () =
     harness = null;
   });
 
-  it('recovery hook exits 0 (non-zero would break autonomous continuation)', () => {
-    harness = createCompactionHarness({
-      planFile: {
-        relativePath: 'docs/plan.md',
-        content: '# Plan\n\n- Slice 1: done\n- Slice 2: in progress\n- Slice 3: TODO\n',
-      },
-    });
-    const result = harness.runCompactionRecovery();
-    expect(result.exitCode).toBe(0);
-  });
-
-  it('output contains the structural "continue your work" marker', () => {
-    // The canonical recovery hook ends with a "RECOVERY COMPLETE —
-    // You are grounded. Continue your work." banner. Downstream
-    // sessions look for this signal to know they can keep going.
-    harness = createCompactionHarness();
-    const result = harness.runCompactionRecovery();
-    expect(result.stdout).toMatch(/Continue your work/i);
-  });
-
   it('output does NOT contain drift-inducing phrasings (spec regression guard)', () => {
     // This is the exact pattern the spec exists to prevent: recovery
     // output telling the agent to "start over" or resume in a "fresh

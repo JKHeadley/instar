@@ -25,10 +25,6 @@ function parse(): { frontmatter: Record<string, unknown>; body: string } {
 }
 
 describe('benchmark-divergence-analysis job template', () => {
-  it('exists as a shipped built-in template (installBuiltinJobs auto-discovers the dir; migrateBuiltinJobs installs it on update)', () => {
-    expect(fs.existsSync(TEMPLATE)).toBe(true);
-  });
-
   it('ships OFF by default (enabled:false fleet-wide — FD13; the rollout step enables it on the dev agent only)', () => {
     expect(parse().frontmatter.enabled).toBe(false);
   });

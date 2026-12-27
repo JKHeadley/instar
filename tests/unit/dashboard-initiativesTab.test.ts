@@ -34,10 +34,6 @@ describe('dashboard: Initiatives tab', () => {
     expect(HTML).toContain('loadInitiatives()');
   });
 
-  it('defines async function loadInitiatives', () => {
-    expect(HTML).toMatch(/async function loadInitiatives\(\)/);
-  });
-
   it('fetches both /initiatives and /initiatives/digest', () => {
     const fn = HTML.slice(HTML.indexOf('async function loadInitiatives()'));
     expect(fn).toContain(`'/initiatives'`);

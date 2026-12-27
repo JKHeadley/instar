@@ -147,12 +147,4 @@ describe('PostUpdateMigrator — pool remote session close CLAUDE.md bullet', ()
     const fresh = sliceBullet(generateClaudeMd('test', 'TestAgent', PORT, false));
     expect(migrated).toBe(fresh);
   });
-
-  it('generateClaudeMd carries the bullet for new agents (Agent Awareness Standard)', () => {
-    const fresh = generateClaudeMd('test', 'TestAgent', PORT, false);
-    expect(fresh).toContain(BULLET_START);
-    expect(fresh).toContain('POST /sessions/<name>/remote-close');
-    expect(fresh).toContain('it WILL close a protected session');
-    expect(fresh).toContain('logs/remote-close-audit.jsonl');
-  });
 });

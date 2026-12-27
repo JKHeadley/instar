@@ -669,22 +669,6 @@ describe('WhatsApp Message Routing E2E', () => {
       'utf-8',
     );
 
-    it('should export restartServer function', () => {
-      expect(serverSrc).toMatch(/export\s+async\s+function\s+restartServer/);
-    });
-
-    it('should handle launchd lifecycle on macOS', () => {
-      expect(serverSrc).toContain('launchctl');
-      expect(serverSrc).toContain('bootout');
-      expect(serverSrc).toContain('bootstrap');
-    });
-
-    it('should handle systemd lifecycle on Linux', () => {
-      expect(serverSrc).toContain('systemctl');
-      expect(serverSrc).toContain('--user');
-      expect(serverSrc).toContain('restart');
-    });
-
     it('should fall back to stop + start without autostart', () => {
       expect(serverSrc).toContain('stopServer(options)');
       expect(serverSrc).toContain('startServer(');
@@ -693,10 +677,6 @@ describe('WhatsApp Message Routing E2E', () => {
     it('should be registered as CLI subcommand', () => {
       expect(cliSrc).toContain("restartServer");
       expect(cliSrc).toContain("'restart [name]'");
-    });
-
-    it('should import restartServer in cli.ts', () => {
-      expect(cliSrc).toMatch(/import.*restartServer.*from.*server/);
     });
   });
 

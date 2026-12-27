@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-27T22:01:56.387Z",
+  "slug": "group-slow-is-not-hung-and-repeated-tests-go",
+  "headCommit": "ae61861386efb2ddb0ab33c47ec753af04683905",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 42,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/orchestratorSeams.ts",
+      "src/localVerify/unhandledErrorsReporter.ts"
+    ],
+    "addedLines": 34,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a7f5f88fe93112594d7ff4661d6a4c638d720d7552dc76b0835caa212d5d2242",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A lane that moves goes on ten minutes at a time; the limit of the whole run of 120 minutes ends it in any case."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One limit looks before it stops, and test cases go; no route, setting, store or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T22-01-30-541Z-group-slow-is-not-hung-and-repeated-tests-go-cc7b3844.json",
+      "hash": "c39acc98c9c0a829ad469f69f452adcb448b34c0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-slow-is-not-hung-and-repeated-tests-go.md",
+      "hash": "abc84e687c735548b0ca43e37ba621565e066b66",
+      "stagedHash": "abc84e687c735548b0ca43e37ba621565e066b66"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 55
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 18,
+        "deleted": 5,
+        "baseBlob": "ee8e301b4e0b351ce10fc6e39beb36b0e058f7f7",
+        "stagedBlob": "76fa80cd0f2dba8eb9e93f2b3f3754a39d2a5bb7"
+      },
+      {
+        "path": "src/localVerify/orchestratorSeams.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "596ab591fe9122612d6380395537060cbe84dec2",
+        "stagedBlob": "32fd3a817d562441e26b19a2ed302f574775ffdf"
+      },
+      {
+        "path": "src/localVerify/unhandledErrorsReporter.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "65338d444e28f8aa6ca11b7bdc458b38dfec6e73",
+        "stagedBlob": "a7184ec7b3e78858ad4ca3019deb9411540c87e8"
+      }
+    ]
+  }
+}

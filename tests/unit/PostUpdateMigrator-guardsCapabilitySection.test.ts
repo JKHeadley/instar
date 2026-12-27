@@ -117,11 +117,4 @@ describe('PostUpdateMigrator — Guard Posture (/guards) CLAUDE.md capability se
     const fresh = sliceSection(generateClaudeMd('test', 'TestAgent', PORT, false));
     expect(migrated).toBe(fresh);
   });
-
-  it('generateClaudeMd carries the section for new agents (Agent Awareness Standard)', () => {
-    const fresh = generateClaudeMd('test', 'TestAgent', PORT, false);
-    expect(fresh).toContain(MARKER);
-    expect(fresh).toContain(`http://localhost:${PORT}/guards?scope=pool`);
-    expect(fresh).toContain('a partial block erases sibling tuning');
-  });
 });
