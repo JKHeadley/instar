@@ -643,6 +643,9 @@ describe('monitorTick — a session that ended on its own leaves a reason and an
     expect(finished).toMatchObject({ exitCode: 0, midWork: false, outcome: 'completed' });
     expect(interrupted).toMatchObject({ exitCode: -1, midWork: true, outcome: 'stopped-mid-work' });
     expect(finished!.outcome).not.toBe(interrupted!.outcome);
+    // The stored record says the same: an ending with an error is never 'completed', also outside a job.
+    expect(state.getSession('finished-worker')).toMatchObject({ status: 'completed', endedReason: 'process-exited' });
+    expect(state.getSession('interrupted-worker')).toMatchObject({ status: 'failed', endedReason: 'process-exited' });
   });
 
   it('an INDETERMINATE probe stamps nothing and emits nothing — the slow-tmux guard still holds', async () => {

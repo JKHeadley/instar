@@ -270,6 +270,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+        # A download that hangs is ended and tried again, as in the jobs below. The guard this job
+        # runs expects exactly these two values. It hung for 15 minutes on 27 December 2026.
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+          GIT_HTTP_LOW_SPEED_TIME: '60'
       - uses: actions/setup-node@v4
         with:
           node-version: 20

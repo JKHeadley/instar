@@ -62,9 +62,7 @@ describe('ci.yml: installing packages needs no graphics-card files', () => {
 
 describe('ci.yml: a download that hangs does not use up the job', () => {
   it('every checkout of the full history gives up on a transfer that is too slow', () => {
-    // standards-coverage is left out: its guard (scripts/standards-coverage.mjs) fixes every key of its checkout.
     const full = Object.entries(load('ci.yml').jobs ?? {})
-      .filter(([id]) => id !== 'standards-coverage')
       .flatMap(([id, job]) => (job.steps ?? []).filter((step) => step.with?.['fetch-depth'] === 0).map((step) => ({ id, step })));
     expect(full.length).toBeGreaterThan(0);
     expect(full.filter(({ step }) => !(Number(step.env?.GIT_HTTP_LOW_SPEED_LIMIT) > 0 && Number(step.env?.GIT_HTTP_LOW_SPEED_TIME) > 0)).map(({ id }) => id)).toEqual([]);

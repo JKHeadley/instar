@@ -457,6 +457,9 @@ describe('standards-coverage ratchet script', () => {
       '      - uses: actions/checkout@v4',
       '        with:',
       '          fetch-depth: 0',
+      '        env:',
+      "          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'",
+      "          GIT_HTTP_LOW_SPEED_TIME: '60'",
       '      - uses: actions/setup-node@v4',
       '        with:',
       '          node-version: 20',
@@ -601,6 +604,16 @@ describe('standards-coverage ratchet script', () => {
     expect(redirected.code).toBe(1);
     expect(redirected.out).toContain('requires dependency install plus full-history protected-base extraction');
     expect(redirected.out).toContain('requires the standards-coverage CI job to invoke');
+
+    // The checkout may carry exactly the two slow-download limits: neither fewer nor any other variable.
+    const limits = "        env:\n          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'\n          GIT_HTTP_LOW_SPEED_TIME: '60'\n";
+    for (const changed of ['', limits + "          GIT_SSH_COMMAND: 'echo'\n", limits.replace("'60'", "'6000'")]) {
+      expect(validWorkflow).toContain(limits);
+      write('.github/workflows/ci.yml', validWorkflow.replace(limits, changed));
+      const otherLimits = runFullCheck();
+      expect(otherLimits.code).toBe(1);
+      expect(otherLimits.out).toContain('requires dependency install plus full-history protected-base extraction');
+    }
 
     write('.github/workflows/ci.yml', validWorkflow.replace('jobs:', "  'merge_group':\njobs:"));
     const unsupportedEvent = runFullCheck();

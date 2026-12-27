@@ -247,7 +247,8 @@ describe.skipIf(!realTmux).each([false, true])('dead job pane cleanup (real tmux
     await tick();
 
     expect(state.getSession('j1')).toMatchObject({ status: 'failed', endedReason: 'job-pane-exited-nonzero' });
-    expect(state.getSession('c1')?.status).toBe('completed');
+    // A chat that ended with an error failed as well; only its reason differs (it ran for a minute).
+    expect(state.getSession('c1')).toMatchObject({ status: 'failed', endedReason: 'process-exited-during-startup' });
     expect(exists(job)).toBe(false);
     // Interactive sessions are out of scope: their next spawn reclaims the name.
     expect(exists(chat)).toBe(true);

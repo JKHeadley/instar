@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-27T09:56:23.078Z",
+  "slug": "group-broken-sessions-and-hanging-downloads",
+  "headCommit": "91c978b9f088c61d929f93a355b8b2b68837bab9",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 8,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/standards-coverage.mjs",
+      "src/core/SessionManager.ts"
+    ],
+    "addedLines": 6,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4f30457c75ee5299a71c82f5d0840669274f6f2bbc140662bd1f9b06b0303bae",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One stored status follows the exit code, and one download has the limit of the others; no route, timer or authority is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T09-56-00-814Z-group-broken-sessions-and-hanging-downloads-ba35ce05.json",
+      "hash": "dcf721a89bd14a9409bff298e79a1c593c7e5dd5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-broken-sessions-and-hanging-downloads.md",
+      "hash": "e5c66628e0b066e736344546f7a262afea55b171",
+      "stagedHash": "e5c66628e0b066e736344546f7a262afea55b171"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 97
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 151
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/standards-coverage.mjs",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "9fac0489e1f006cd456eb1343431d7a2f7a740d0",
+        "stagedBlob": "2a5adb7c22688084ab52b45762c06a6daf9ef933"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "770ca4156c7ad1475f02750f9fd24cdc1358934d",
+        "stagedBlob": "054017643622245424d4ba05d00a74643b98eba4"
+      }
+    ]
+  }
+}
