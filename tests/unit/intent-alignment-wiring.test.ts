@@ -44,7 +44,7 @@ describe('journal and replicated store', () => {
     expect(s).toContain('replicatedKindRegistry.register(INTENT_RECEIPT_KIND_REGISTRATION)');
     expect(s).toContain('withIntentAlignmentStores(');
     expect(s).toContain("'intent-source-key': async (cmd, sender) =>");
-    expect(s.match(/setIntentServerSeams\(/g)?.length).toBe(2);
+    expect(s.match(/setIntentServerSeams\(/g)?.length).toBe(3); // mesh, stores, and who tells the person about a lost question
   });
 });
 

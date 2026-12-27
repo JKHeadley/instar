@@ -11,6 +11,7 @@ import type { AcceptedRow, IntentIntake } from './IntentIntake.js';
 import { isRescuableReceipt } from './IntentIntake.js';
 import type { IntentStore } from './IntentStore.js';
 import type { CursorRecord } from './types.js';
+import { isSystemOrProxyMessage } from '../messaging/shared/isSystemOrProxyMessage.js';
 
 /** Telegram rows older than its 30-day verification window cannot be proven and are not backfilled. */
 export const TELEGRAM_VERIFY_DAYS = 30;
@@ -18,15 +19,17 @@ export const BACKFILL_ROWS_PER_STEP = 200;
 /** Old receipts rescued in one step at most: each one is then read by a model. */
 export const RESCUES_PER_STEP = 10;
 
-type Tg = { messageId: number; topicId: number | null; text: string; fromUser: boolean; timestamp: string; telegramUserId?: number; forwarded?: boolean; via?: string; deviceId?: string; eventId?: string; senderRole?: 'owner' | 'msp' | 'team'; senderPerson?: { machineId: string; userId: string }; rowOrigin?: string; teamPhone?: boolean };
-type Sl = { messageId: number | string; channelId: number | string | null; text: string; fromUser: boolean; timestamp: string; platformUserId?: string; via?: string; deviceId?: string; eventId?: string; threadTs?: string; rowOrigin?: string; senderRole?: 'owner' | 'msp' | 'team'; senderPerson?: { machineId: string; userId: string } };
+type Tg = { provenance?: string; messageId: number; topicId: number | null; text: string; fromUser: boolean; timestamp: string; telegramUserId?: number; forwarded?: boolean; via?: string; deviceId?: string; eventId?: string; senderRole?: 'owner' | 'msp' | 'team'; senderPerson?: { machineId: string; userId: string }; rowOrigin?: string; teamPhone?: boolean };
+type Sl = { provenance?: string; messageId: number | string; channelId: number | string | null; text: string; fromUser: boolean; timestamp: string; platformUserId?: string; via?: string; deviceId?: string; eventId?: string; threadTs?: string; rowOrigin?: string; senderRole?: 'owner' | 'msp' | 'team'; senderPerson?: { machineId: string; userId: string } };
 type Ap = { eventId: string; kind: string; conversationKey: string; at: string; machineId: string; role?: 'operator' | 'agent'; text?: string; origin?: { deviceId?: string }; senderRole?: 'owner' | 'msp' | 'team'; senderPerson?: { machineId: string; userId: string }; messageId?: string };
+
+const isNotice = (e: { text: string; provenance?: string }): boolean => e.provenance === 'automation' || isSystemOrProxyMessage(e.text);
 
 export function fromTelegram(e: Tg, backfill = false): AcceptedRow | null {
   if (typeof e?.messageId !== 'number' || e.topicId === null || e.topicId === undefined || typeof e.text !== 'string') return null;
   return {
     provider: 'telegram', conversationKey: `telegram:${e.topicId}`, nativeId: String(e.messageId), at: normIso(e.timestamp), text: e.text,
-    fromAgent: !e.fromUser,
+    fromAgent: !e.fromUser, notice: isNotice(e),
     identifyRow: { provider: 'telegram', row: { fromUser: e.fromUser, forwarded: e.forwarded, telegramUserId: e.telegramUserId, via: e.via, deviceId: e.deviceId, eventId: e.eventId, senderRole: e.senderRole, senderPerson: e.senderPerson, rowOrigin: e.rowOrigin } },
     mirrorsAppEventId: e.eventId ?? null, backfill,
   };
@@ -37,7 +40,7 @@ export function fromSlack(e: Sl, backfill = false): AcceptedRow | null {
   const conv = `slack:${e.channelId}${e.threadTs ? `:${e.threadTs}` : ''}`;
   return {
     provider: 'slack', conversationKey: conv, nativeId: String(e.messageId), at: normIso(e.timestamp), text: e.text,
-    fromAgent: !e.fromUser || !!e.rowOrigin,
+    fromAgent: !e.fromUser || !!e.rowOrigin, notice: isNotice(e),
     identifyRow: { provider: 'slack', row: { user: e.platformUserId, bot: !e.fromUser, fromUser: e.fromUser, via: e.via, deviceId: e.deviceId, eventId: e.eventId, senderRole: e.senderRole, senderPerson: e.senderPerson } },
     mirrorsAppEventId: e.eventId ?? null, backfill,
   };
