@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
+import { agentRegistryDir } from '../../src/core/AgentRegistryPaths.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -139,7 +140,7 @@ interface Target {
 }
 
 const TOKEN = 'backup-routes-unit-token';
-const tokenDir = path.join(os.homedir(), '.instar', 'agent-tokens');
+const tokenDir = path.join(agentRegistryDir(), 'agent-tokens');
 const targets: Target[] = [];
 
 async function startTarget(name: string, fp: string): Promise<Target> {

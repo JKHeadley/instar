@@ -194,6 +194,40 @@ describe('the feeder', () => {
     expect(await f.tick()).toMatchObject({ ran: true, embedded: 1 });
   });
 
+  // Fault: a finished index was read again from the newest message on every tick, for as long as the server ran.
+  it('leaves the older messages alone after a complete pass, and finds an edited one when the rest is over', async () => {
+    const { index } = freshIndex();
+    const items = Array.from({ length: 12 }, (_, i) => item('telegram:1', String(100 - i), `rocket launch number ${i}`));
+    const src = memSource('telegram', items);
+    let clock = 0;
+    const f = new ConversationEmbeddingFeeder({ index, sources: () => [src], embedder: () => new FakeEmbedder(), enabled: () => true, ...quiet, now: () => clock, limits: { headPage: 2, sweepPage: 100 } });
+    await f.tick();
+    expect(f.status.sweepsCompleted).toBe(1);
+    const looks = vi.spyOn(index, 'hashOf');
+    src.items[11] = item('telegram:1', '89', 'the storm forecast changed');
+    src.items.unshift(item('telegram:1', '101', 'pizza for dinner tonight'));
+    clock = 60 * 60_000 - 1;
+    expect(await f.tick()).toMatchObject({ ran: true, embedded: 1 }); // the new message, at once
+    expect(looks).toHaveBeenCalledTimes(2);
+    clock = 60 * 60_000;
+    expect(await f.tick()).toMatchObject({ ran: true, embedded: 1 });
+    expect(index.hashOf('telegram:1', '89')).toBe(textHash('the storm forecast changed'));
+  });
+
+  // Fault: hundreds of look-ups in one go, and the server answered nobody meanwhile.
+  it('gives the event loop a turn while it looks at messages that are already indexed', async () => {
+    const { index } = freshIndex();
+    const src = memSource('telegram', Array.from({ length: 100 }, (_, i) => item('telegram:1', String(i), 'ok thanks')));
+    const f = new ConversationEmbeddingFeeder({ index, sources: () => [src], embedder: () => new FakeEmbedder(), enabled: () => true, ...quiet });
+    await f.tick();
+    let turns = 0, on = true;
+    const count = () => { if (on) { turns++; setImmediate(count); } };
+    setImmediate(count);
+    await f.tick();
+    on = false;
+    expect(turns).toBeGreaterThanOrEqual(3);
+  });
+
   it('reports coverage as the share of held messages looked at, and null when a source cannot count', async () => {
     const { index } = freshIndex();
     const src = memSource('telegram', Array.from({ length: 4 }, (_, i) => item('telegram:1', String(i), `rocket launch item ${i}`)));

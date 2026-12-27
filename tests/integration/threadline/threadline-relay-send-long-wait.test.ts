@@ -21,6 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
+import { agentRegistryDir } from '../../../src/core/AgentRegistryPaths.js';
 import { RelayServer } from '../../../src/threadline/relay/RelayServer.js';
 import { RelayClient } from '../../../src/threadline/client/RelayClient.js';
 import { ThreadlineClient } from '../../../src/threadline/client/ThreadlineClient.js';
@@ -87,8 +88,8 @@ describe('relay-send long waits and close-cancellation (both transports)', () =>
       name: LOCAL_TARGET, port: (fakeTarget.address() as { port: number }).port,
       fingerprint: 'aabbccddeeff00112233445566778899', publicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
     }] }));
-    // Same precedent as relay-send-local-roundtrip.test.ts: the route reads the target's token from ~/.instar/agent-tokens.
-    const tokenDir = path.join(os.homedir(), '.instar', 'agent-tokens');
+    // Same precedent as relay-send-local-roundtrip.test.ts: the route reads the target's token beside the agent list.
+    const tokenDir = path.join(agentRegistryDir(), 'agent-tokens');
     fs.mkdirSync(tokenDir, { recursive: true });
     tokenFilePath = path.join(tokenDir, `${LOCAL_TARGET}.token`);
     fs.writeFileSync(tokenFilePath, randomBytes(32).toString('hex'));

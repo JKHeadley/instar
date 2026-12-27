@@ -17,9 +17,10 @@
  * MAX_EMBEDS_PER_TICK messages or MAX_EMBED_MS_PER_TICK of embedding time, whichever comes first,
  * yielding to the event loop between embeds, and skipping the tick entirely when the machine is
  * busy (host CPU at or above BUSY_SKIP_PCT, or the 1-minute load above LOAD_SKIP_RATIO per core:
- * the same "idle under 15%" line the heavy-work admission hook uses). When a sweep reaches the
- * oldest message it starts again from the newest, which picks up late-replicated messages and
- * edited text (the hash differs) on the next pass.
+ * the same "idle under 15%" line the heavy-work admission hook uses). Looking up messages that are
+ * already indexed yields too, every YIELD_EVERY messages. When a sweep reaches the oldest message it
+ * rests for SWEEP_REST_MS and then starts again from the newest, which picks up late-replicated
+ * messages and edited text (the hash differs). The newest messages are checked on every tick.
  *
  * Machine-local by design: each machine indexes what it holds; `scope=pool` merges answers.
  * Vector search is a full scan over the rows the caller may see (`vec_distance_cosine` from
@@ -84,6 +85,10 @@ export const MAX_EMBEDS_PER_TICK = 48;
 export const MAX_EMBED_MS_PER_TICK = 600;
 export const HEAD_PAGE = 100;
 export const SWEEP_PAGE = 400;
+/** After a complete pass a source's older messages are left alone this long: without it a finished index was read again on every tick. */
+export const SWEEP_REST_MS = 60 * 60_000;
+/** Messages looked at in one go before the event loop gets a turn. */
+export const YIELD_EVERY = 25;
 /** Skip the tick when the host CPU is at least this busy (idle under 15%, the heavy-work line). */
 export const BUSY_SKIP_PCT = 85;
 /** …or when the 1-minute load average is above this per core (CPU starvation starts at 1.5). */
@@ -272,7 +277,7 @@ export interface FeederOptions {
   /** True ⇒ skip this tick (the machine is busy). Default: host CPU busy % and load per core. */
   busy?: () => boolean;
   report?: (what: string, detail: string) => void;
-  limits?: Partial<{ maxEmbeds: number; maxEmbedMs: number; headPage: number; sweepPage: number; maxIndexed: number }>;
+  limits?: Partial<{ maxEmbeds: number; maxEmbedMs: number; headPage: number; sweepPage: number; maxIndexed: number; sweepRestMs: number }>;
   now?: () => number;
 }
 
@@ -292,6 +297,8 @@ export class ConversationEmbeddingFeeder {
   private running = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private cursors = new Map<string, string | null>();
+  /** Per platform: no sweep before this time (a complete pass just ended). */
+  private restUntil = new Map<string, number>();
   private readonly busy: () => boolean;
   private readonly now: () => number;
   private coverageCache: { at: number; value: number | null } | null = null;
@@ -307,6 +314,7 @@ export class ConversationEmbeddingFeeder {
     return {
       maxEmbeds: l.maxEmbeds ?? MAX_EMBEDS_PER_TICK, maxEmbedMs: l.maxEmbedMs ?? MAX_EMBED_MS_PER_TICK,
       headPage: l.headPage ?? HEAD_PAGE, sweepPage: l.sweepPage ?? SWEEP_PAGE, maxIndexed: l.maxIndexed ?? MAX_INDEXED,
+      sweepRestMs: l.sweepRestMs ?? SWEEP_REST_MS,
     };
   }
 
@@ -386,13 +394,14 @@ export class ConversationEmbeddingFeeder {
     this.running = true;
     const lim = this.limits;
     const budget = { embeds: lim.maxEmbeds, ms: lim.maxEmbedMs };
-    let embedded = 0, looked = 0, embedMs = 0, exhausted = false;
+    let embedded = 0, looked = 0, embedMs = 0, seen = 0, exhausted = false;
     try {
       const sources = this.opts.sources();
       // Returns how many of `items` were fully handled (in order) before the budget ran out.
       const handle = async (src: IndexSource, items: SourceItem[]): Promise<number> => {
         let done = 0;
         for (const it of items) {
+          if (++seen % YIELD_EVERY === 0) await yieldLoop();
           const stored = this.opts.index.hashOf(it.ref, it.key);
           if (stored !== null && (src.immutable || it.text === null)) { done++; continue; }
           let text = it.text;
@@ -433,12 +442,16 @@ export class ConversationEmbeddingFeeder {
       const full = this.opts.index.counts().rows >= lim.maxIndexed;
       for (const src of sources) {
         if (exhausted || full) break;
+        if (this.now() < (this.restUntil.get(src.platform) ?? 0)) continue;
         const cursor = this.cursors.get(src.platform) ?? null;
         const page = src.page(cursor, lim.sweepPage);
         const done = await handle(src, page.items);
         if (done === page.items.length) {
           this.cursors.set(src.platform, page.next);
-          if (page.next === null) this.status.sweepsCompleted++;
+          if (page.next === null) {
+            this.status.sweepsCompleted++;
+            this.restUntil.set(src.platform, this.now() + lim.sweepRestMs);
+          }
         } else if (done > 0) {
           // Resume just after the last handled item: its key is the source's own cursor shape.
           this.cursors.set(src.platform, src.page(cursor, done).next);

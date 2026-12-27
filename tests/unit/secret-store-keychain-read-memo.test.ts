@@ -1,6 +1,9 @@
-import {afterEach,describe,expect,it,vi} from 'vitest';
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {forgetKeychainReads,noteKeychainNotFound,readKeychainMemoized} from '../../src/core/SecretStore.js';
-afterEach(()=>{forgetKeychainReads();vi.useRealTimers();});
+// The Mac's minute, on every test machine: Linux remembers longer (secret-store-linux-keyring-memo.test.ts).
+const platform=Object.getOwnPropertyDescriptor(process,'platform')!;
+beforeEach(()=>{Object.defineProperty(process,'platform',{...platform,value:'darwin'});});
+afterEach(()=>{Object.defineProperty(process,'platform',platform);forgetKeychainReads();vi.useRealTimers();});
 describe('keychain read memo',()=>{
  it('asks the keychain once within the minute, and hands out a copy',()=>{
   const read=vi.fn(()=>Buffer.from('key-bytes')),first=readKeychainMemoized('s','a',read);expect(readKeychainMemoized('s','a',read)!.toString()).toBe('key-bytes');expect(read).toHaveBeenCalledTimes(1);

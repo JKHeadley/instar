@@ -406,6 +406,24 @@ createRequire(import.meta.url)('./setup/light-sync.cjs');
   });
 }
 
+// Give every test worker its own list of agents. A test that runs init or starts the server otherwise
+// registers its agent in this machine's real ~/.instar/registry.json, where it counts as running for ten
+// minutes ("guard-agent" on a test machine, 27 Dec 2026). Used only while the home in use is the real
+// account home (src/core/AgentRegistryPaths.ts). Set after the strip loop; started programs inherit it.
+// Guard: tests/unit/test-setup-own-agent-list.test.ts.
+{
+  const agentListDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-vitest-agent-list-'));
+  process.env.INSTAR_TEST_DEFAULT_REGISTRY_DIR = agentListDir;
+  // Raw fs.rmSync, as for the spawn-holders dir above.
+  process.once('exit', () => {
+    try {
+      fs.rmSync(agentListDir, { recursive: true, force: true });
+    } catch {
+      // best-effort cleanup of a temp dir — never fail the run over it
+    }
+  });
+}
+
 // The destructive-ops audit log (SafeGitExecutor auditLogPath) defaults to
 // <cwd>/.instar/audit/destructive-ops.jsonl, which is ONE file for every test
 // worker on the machine, since all of them run from the repo root. The INSTAR_*

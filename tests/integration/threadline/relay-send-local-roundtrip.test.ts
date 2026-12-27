@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
+import { agentRegistryDir } from '../../../src/core/AgentRegistryPaths.js';
 import { createRoutes } from '../../../src/server/routes.js';
 import { StateManager } from '../../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
@@ -73,7 +74,7 @@ describe('Threadline send — full-stack local delivery round-trip', () => {
     );
 
     // Agent token so the route's getAgentToken returns non-null for local delivery.
-    const tokenDir = path.join(os.homedir(), '.instar', 'agent-tokens');
+    const tokenDir = path.join(agentRegistryDir(), 'agent-tokens');
     fs.mkdirSync(tokenDir, { recursive: true });
     tokenFilePath = path.join(tokenDir, `${TARGET}.token`);
     fs.writeFileSync(tokenFilePath, randomBytes(32).toString('hex'));

@@ -57,9 +57,12 @@ only those numbers, never the message text: every result is read again from the 
 it shows the current text, and a message that was removed simply stops showing up.
 
 Older messages take a while to learn. The agent works through them newest first, a few dozen at a
-time, and stops whenever the machine is busy, so it never slows the agent down. On the main Mac it
-costs about one twentieth of one processor core while it catches up, and nothing once it is done. Each
-answer says how far along it is, so the phone can say "still learning older messages".
+time, and stops whenever the machine is busy, so that it slows the agent down as little as possible.
+On the main Mac it costs about one twentieth of one processor core while it catches up, and very little
+once it is done. When it has learned everything, it leaves the older messages alone for an hour and then
+looks through them once more, for ones that were edited or arrived late. The newest messages are still
+checked on every round. Each answer says how far along it is, so the phone can say "still learning older
+messages".
 
 The same safeguards apply. Meaning search looks only inside the conversations you can see, checked
 the same way as the list, before it ranks anything, so a team member cannot reach a conversation they

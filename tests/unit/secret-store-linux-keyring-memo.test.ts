@@ -15,6 +15,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   Object.defineProperty(process, 'platform', platform);
+  vi.useRealTimers();
   forgetKeychainReads();
 });
 
@@ -46,4 +47,53 @@ it.each([
   run.mockImplementation(() => Buffer.from('fixture-key').toString('base64') + '\n');
   expect(read()!.toString()).toBe('fixture-key');
   expect(run).toHaveBeenCalledTimes(2);
+});
+
+const TEN_MINUTES = 600_000;
+const keyText = (text: string) => () => Buffer.from(text).toString('base64') + '\n';
+
+it.each([
+  ['a key it found', keyText('fixture-key')],
+  ['a key that is not there', ended(1, '')],
+])('remembers %s for ten minutes on Linux', (_what, answer) => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1_000_000);
+  run.mockImplementation(answer);
+  read();
+  vi.setSystemTime(1_000_000 + TEN_MINUTES - 1);
+  read();
+  expect(run).toHaveBeenCalledTimes(1);
+  vi.setSystemTime(1_000_000 + TEN_MINUTES);
+  read();
+  expect(run).toHaveBeenCalledTimes(2);
+});
+
+it('reads the keyring afresh before it could write a key', () => {
+  const write = vi.fn(() => true);
+  const vault = new MasterKeyManager('fixture-state', false, {
+    read: (service, account) => readKeychainMemoized(service, account, () => manager.readOsKeychain(service, account)),
+    write,
+  });
+  run.mockImplementation(ended(1, ''));
+  expect(vault.isKeychainBacked).toBe(false);
+  // Another process stores the key while "not there" is still remembered.
+  run.mockImplementation(keyText('key-of-another-process'));
+  expect(vault.getMasterKey().toString()).toBe('key-of-another-process');
+  expect(write).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['the key another process put there since', keyText('new-key'), 'new-key'],
+  ['the remembered key when the fresh read fails', ended(1, 'secret-tool: the keyring is locked'), 'old-key'],
+])('writes with %s', (_what, answer, expected) => {
+  const write = vi.fn(() => true);
+  const vault = new MasterKeyManager('fixture-state', false, {
+    read: (service, account) => readKeychainMemoized(service, account, () => manager.readOsKeychain(service, account)),
+    write,
+  });
+  run.mockImplementation(keyText('old-key'));
+  expect(vault.isKeychainBacked).toBe(true);
+  run.mockImplementation(answer);
+  expect(vault.getMasterKey().toString()).toBe(expected);
+  expect(write).not.toHaveBeenCalled();
 });
