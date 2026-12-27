@@ -68,6 +68,7 @@ describe('Dashboard front door + pairing code page E2E (feature is alive)', () =
     const console = await request(app).get('/dashboard/console/');
     expect(console.status).toBe(200);
     expect(console.text).toContain('console.js');
+    expect(console.text).toContain('Opening your dashboard…');
   });
 
   it('/dashboard/legacy serves the legacy page', async () => {
