@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-count-reloads-before-reporting-an-outage",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T00:43:41.737Z",
+  "artifactPath": "upgrades/side-effects/group-count-reloads-before-reporting-an-outage.md",
+  "artifactSha256": "f5a8fb63af39152eaa3d53fab8afe80525b1be95b9d46f30d00e87d9a492251c",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/templates/scripts/instar-watchdog.sh",
+    "tests/e2e/fleet-watchdog-outage-notice.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The existing shell watchdog changes how it counts failed rounds. The test runs the real watchdog with invented launchers and a local test neighbor.",
+  "eli16Path": "upgrades/side-effects/count-reloads-before-reporting-an-outage.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-count-reloads-before-reporting-an-outage.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "08805750ce28be05e010d85bd21dd0cf5dca35adca54c409bc459bfc646b4dc9",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T00:43:41.980Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
