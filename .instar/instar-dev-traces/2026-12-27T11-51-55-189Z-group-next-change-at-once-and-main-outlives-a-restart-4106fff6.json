@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-next-change-at-once-and-main-outlives-a-restart",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T11:51:55.189Z",
+  "artifactPath": "upgrades/side-effects/group-next-change-at-once-and-main-outlives-a-restart.md",
+  "artifactSha256": "2db0b65117b66d7e2bae8774e63d95ddab7d7dbb0897a8de14dc097d4a0be98a",
+  "coveredFiles": [
+    "src/data/awareness/local-verify-main-on-peers.md",
+    "src/data/awareness/verify-peer-takes-work-when-busy.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/peer.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/peerWorksThroughRestart.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It touches which machine is asked for the next test and which result of main counts after a restart, so a session that did not write it reads the code. No authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/next-change-at-once-and-main-outlives-a-restart.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-next-change-at-once-and-main-outlives-a-restart.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e6086dd0ca63c276bdd8885d313ef025137a50bc51287b612317d5f2d68d6f92",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T11:51:55.639Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

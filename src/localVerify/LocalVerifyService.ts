@@ -166,9 +166,13 @@ export const PEER_SKIP_AUDIT_MS = 10 * 60_000;
 /**
  * The only resource-check refusals a peer's `takesWorkWhenBusy` opt-in overrides: a busy reading
  * (load average, or the processor-idle reading at the peer seam, CMT-2085 D2), or no fresh reading.
- * `machine-saturated`, `machine-offline`, `memory-pressure`, `machine-too-small` and `not-in-pool` are never overridden.
+ * `machine-saturated`, `machine-offline`, `memory-pressure`, `machine-too-small` and `not-in-pool` are never overridden
+ * (a saturated reading that is only our own run just ended reads as `machine-busy-cpu`, see withoutOwnRun).
  */
 export const PEER_BUSY_OVERRIDABLE: ReadonlySet<string> = new Set(['machine-busy', 'machine-busy-cpu', 'load-unknown']);
+/** So long after our own run on a peer ended, a load report may still show that run. */
+export const OWN_RUN_LOAD_MS = 90_000;
+const PROCESSOR_SIGNALS: ReadonlySet<string> = new Set(['cpu-idle-low', 'load-high']);
 
 /** Repeat-flake escalation (one tracked item per file, re-raised when the flake keeps recurring). */
 export const FLAKY_REPEAT = Object.freeze({ count: 3, windowMs: 7 * 24 * 60 * 60_000, keep: 20 });
@@ -1784,6 +1788,14 @@ export class LocalVerifyService {
   private borrowedSeam: BorrowedRunSeam | null = null;
   /** Peers kept by their `takesWorkWhenBusy` opt-in at the last fit; such a peer is offered pull requests only, never `main`. */
   private peerBusyAllowedNow = new Set<string>();
+  /** When our last run on each peer was taken in: its load report may show that run for a while longer. */
+  private ownRunEndedAt = new Map<string, number>();
+  /** The peers the last pass left out by their load, and why. */
+  private leftOutByLoad: Record<string, string> = {};
+  /** The change that just landed, until the pass right behind it has run. */
+  private passBehindLanding: number | null = null;
+  /** The release calculation made while the run it belongs to still tests: one, for exactly these commits. */
+  private releaseProofAhead: { key: string; result: Promise<ReleaseProofResult> } | null = null;
   /** CMT-2085 D2: the second argument is the parsed peer entry (its `busyLoadPerCore`); fakes may ignore it. */
   private peerFitFn: ((machineId: string, peer?: PeerTarget) => PeerFit) | null = null;
   private readonly peerSkipAudited = new Map<string, number>();
@@ -3558,7 +3570,7 @@ export class LocalVerifyService {
       if (!walk.ok || walk.releases[walk.releases.length - 1].delta !== carriedReceipt.releaseDelta) return reject('release-carried-release-unproved');
       const single = walk.releases.length === 1;
       if (!this.seams.releaseProof) return reject('release-carried-proof-unavailable');
-      const r = await this.seams.releaseProof({ testedBase: carriedReceipt.testedBase, mainSha: carriedReceipt.release, headSha: credit.prHead,
+      const r = await this.releaseProofFor({ testedBase: carriedReceipt.testedBase, mainSha: carriedReceipt.release, headSha: credit.prHead,
         ...(single ? {} : { releases: walk.releases.map((x) => ({ sha: x.sha, parent: x.parent })) }) })
         .catch((e): ReleaseProofResult => ({ ok: false, reason: 'merge-failed', detail: String(e).slice(0, 160), ms: 0 })); // @silent-fallback-ok: a thrown calculation rejects with a full check
       const v = single
@@ -3936,7 +3948,7 @@ export class LocalVerifyService {
         const l2 = this.retainedLocalRun({ repo: this.cfg.repo, pr, headSha, baseSha: testedBase, baseRefName: 'main' });
         const rec2 = s2?.verdict.qualifies ? s2.record : l2;
         if (rec2) {
-          const r = await this.seams.releaseProof({ testedBase, mainSha: baseSha, headSha, ...(single ? {} : { releases: chain.map((x) => ({ sha: x.sha, parent: x.parent })) }) })
+          const r = await this.releaseProofFor({ testedBase, mainSha: baseSha, headSha, ...(single ? {} : { releases: chain.map((x) => ({ sha: x.sha, parent: x.parent })) }) })
             .catch((e): ReleaseProofResult => ({ ok: false, reason: 'merge-failed', detail: String(e).slice(0, 160), ms: 0 })); // @silent-fallback-ok: a thrown calculation gives no proof
           const v = single
             ? decideReleaseProof(r, { recordMergeTree: rec2.mergeTree, certifiedDelta: rel.releaseDelta })
@@ -5683,6 +5695,7 @@ export class LocalVerifyService {
   private fitPeers(peers: PeerTarget[]): PeerTarget[] {
     const fitFn = this.peerFitFn;
     this.peerBusyAllowedNow.clear();
+    this.leftOutByLoad = {};
     if (!fitFn || peers.length === 0) return peers;
     const now = this.now();
     const kept: Array<{ peer: PeerTarget; score: number; i: number }> = [];
@@ -5694,6 +5707,7 @@ export class LocalVerifyService {
         kept.push({ peer, score: typeof fit.score === 'number' && Number.isFinite(fit.score) ? fit.score : Number.POSITIVE_INFINITY, i });
         return;
       }
+      fit = this.withoutOwnRun(peer, fit, now);
       // Operator opt-in on this one peer (`takesWorkWhenBusy: true`): a busy or unmeasured reading
       // does not keep it out. Saturated, short memory, below the floor and outside the pool still do.
       // It sorts after every peer with measured headroom, each use is audited with the reading, and
@@ -5704,6 +5718,7 @@ export class LocalVerifyService {
         this.auditPeerFitDecision(peer.machineId, 'admitted-busy-optin', fit, now);
         return;
       }
+      this.leftOutByLoad[peer.machineId] = fit.reason;
       const key = `${peer.machineId}:${fit.reason}`;
       const last = this.peerSkipAudited.get(key) ?? 0;
       if (now - last >= PEER_SKIP_AUDIT_MS) {
@@ -5713,6 +5728,31 @@ export class LocalVerifyService {
     });
     kept.sort((a, b) => (a.score - b.score) || (a.i - b.i));
     return kept.map((k) => k.peer);
+  }
+
+  /**
+   * A "saturated" reading made only of processor signals, right after our own run on that peer ended, is that
+   * run seen late: it reads as busy, so only an opted-in peer and only pull requests go on. An impaired machine,
+   * any other signal, an unread one or an older run keeps the peer out; its own status is asked as always.
+   */
+  private withoutOwnRun(peer: PeerTarget, fit: PeerFit, now: number): PeerFit {
+    const signals = fit.reading?.signals;
+    if (fit.eligible || fit.reason !== 'machine-saturated' || fit.reading?.verdict !== 'saturated'
+      || !signals?.length || !signals.every((name) => PROCESSOR_SIGNALS.has(name))
+      || now - (this.ownRunEndedAt.get(peer.machineId) ?? Number.NEGATIVE_INFINITY) >= OWN_RUN_LOAD_MS) return fit;
+    return { ...fit, reason: 'machine-busy-cpu' };
+  }
+
+  /** One line whenever the pass right behind a landing hands nothing out although a change waits and no peer tests one. */
+  private notePassBehindLanding(): void {
+    const landed = this.passBehindLanding;
+    if (landed === null || this.dispatchRunning) return;
+    this.passBehindLanding = null;
+    const waiting = this.queue.filter((e) => e.kind !== 'main' && !e.remote).length;
+    if (waiting === 0 || this.queue.some((e) => e.remote)) return;
+    this.audit({ event: 'landing-pass-offered-nothing', pr: landed, waiting, leftOut: this.leftOutByLoad,
+      peers: Object.fromEntries([...this.peerHealth].map(([id, h]) => [id, !h.status ? 'no-status' : h.status.slotBusy || h.status.inFlight ? 'busy' : 'free'])),
+      held: !!(this.mergeHold || this.verifierHold || this.blockedBy), paused: this.notePause() });
   }
 
   /**
@@ -7452,6 +7492,7 @@ export class LocalVerifyService {
           // Read the current pass's status after polling. A 31-second tick can
           // otherwise see only expired 30-second samples from a healthy busy peer.
           if (!this.dispatchRunning && !this.stopped) this.observeReservation();
+          if (!this.stopped) this.notePassBehindLanding();
         });
     };
     if (this.seams.setTimer) this.seams.setTimer(run, 0); else setImmediate(run);
@@ -8040,6 +8081,7 @@ export class LocalVerifyService {
           let again: PeerFit;
           let unreadable = false;
           try { again = this.peerFitFn(peer.machineId, peer); } catch { unreadable = true; again = { eligible: true, reason: 'fit-unreadable', score: null }; } // @silent-fallback-ok: as fitPeers, an unreadable fit keeps the peer
+          again = this.withoutOwnRun(peer, again, this.now());
           if (confirming && (!again.eligible || unreadable || again.reason === 'fit-unreadable')) continue;
           if (slot !== 'legacy' && (unreadable || again.reason === 'fit-unreadable' || !again.reading)) continue;
           const optin = !again.eligible && peer.takesWorkWhenBusy === true && PEER_BUSY_OVERRIDABLE.has(again.reason);
@@ -8720,6 +8762,7 @@ export class LocalVerifyService {
         if (release && b.releaseDelta) {
           m.staleReleaseProven = { attempt: id, base: old, head: main, tree: b.tree, digest: b.releaseDelta };
           if (!this.persistQueue()) log('proof-unpersisted');
+          this.proveReleaseAhead(old, main, entry.headSha);
         }
         if (release || treeVerdict(a.tree, b.tree) === 'equal') {
           return keepLive(release ? 'release-only' : 'equal');
@@ -9176,6 +9219,7 @@ export class LocalVerifyService {
           this.endPeerHold(m.attemptId, 'imported');
           const i = this.queue.indexOf(entry);
           if (i >= 0) this.queue.splice(i, 1);
+          this.ownRunEndedAt.set(peer.machineId, this.now());
           this.audit({ event: 'peer-imported', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, outcome: res.record.outcome });
           if (entry.kind === 'main') {
             // A `main` verify feeds main health only (never the PR index, the journal or the merge line).
@@ -11091,6 +11135,29 @@ export class LocalVerifyService {
   }
 
   /**
+   * The release calculation is about three commits that no longer change, so it is made while the run tests.
+   * Only a good answer is ever used, only for exactly these commits, and every live check at the end stays.
+   */
+  private proveReleaseAhead(testedBase: string, mainSha: string, headSha: string): void {
+    const key = `${testedBase}:${mainSha}:${headSha}`;
+    if (!this.seams.releaseProof || this.releaseProofAhead?.key === key) return;
+    const before = this.releaseProofAhead?.result;
+    const result = (before ?? Promise.resolve(null)).then(() => this.seams.releaseProof!({ testedBase, mainSha, headSha }))
+      .catch((e): ReleaseProofResult => ({ ok: false, reason: 'merge-failed', detail: String(e).slice(0, 160), ms: 0 })); // @silent-fallback-ok: a failed early calculation is not used; the hand-off calculates as before
+    this.releaseProofAhead = { key, result };
+  }
+
+  /** One calculation at a time: one made early is waited for, and used when it answers exactly this question. */
+  private async releaseProofFor(input: Parameters<NonNullable<LocalVerifyServiceSeams['releaseProof']>>[0]): Promise<ReleaseProofResult & { ahead?: true }> {
+    const ahead = this.releaseProofAhead;
+    if (ahead) {
+      const early = await ahead.result;
+      if (early.ok && !input.releases && ahead.key === `${input.testedBase}:${input.mainSha}:${input.headSha}`) return { ...early, ahead: true };
+    }
+    return this.seams.releaseProof!(input);
+  }
+
+  /**
    * Whether live main is the tested base plus certified releases only, and this PR lands there as tested.
    * Every refusal before the proof writes one `merge-handoff-release-refused` line with its stage. `onRefused`
    * is told whether the same question may soon get another answer (a read that failed or was not ready).
@@ -11145,9 +11212,9 @@ export class LocalVerifyService {
     // GitHub's preview is stale (it does not rebuild for a release commit) or unreadable: prove the same
     // thing locally, from the exact commits (Operations release-proof-20261218.md).
     if (!this.seams.releaseProof) return refuse('precondition', 'no-local-proof', false);
-    const r = await this.seams.releaseProof({ testedBase: record.baseSha, mainSha: base, headSha: record.headSha,
+    const r = await this.releaseProofFor({ testedBase: record.baseSha, mainSha: base, headSha: record.headSha,
       ...(single ? {} : { releases: walk.releases.map((x) => ({ sha: x.sha, parent: x.parent })) }) })
-      .catch((e): ReleaseProofResult => ({ ok: false, reason: 'merge-failed', detail: String(e).slice(0, 160), ms: 0 })); // @silent-fallback-ok: a thrown calculation gives no proof (the ordinary stale-base path)
+      .catch((e): ReleaseProofResult & { ahead?: true } => ({ ok: false, reason: 'merge-failed', detail: String(e).slice(0, 160), ms: 0 })); // @silent-fallback-ok: a thrown calculation gives no proof (the ordinary stale-base path)
     const v = single
       ? decideReleaseProof(r, { recordMergeTree: record.mergeTree, certifiedDelta: info.releaseDelta })
       : decideReleaseChainProof(r, { recordMergeTree: record.mergeTree, certified: walk.releases.map((x) => ({ sha: x.sha, delta: x.delta })) });
@@ -11163,7 +11230,7 @@ export class LocalVerifyService {
         || again.headSha !== record.headSha || again.parents.length !== 2 || again.parents[1] !== record.headSha) reason = 'pr-changed-during-proof';
       else if (again.parents[0] === base && again.tree !== r.prospectiveTree) reason = 'local-prediction-differs-from-live-preview';
     }
-    this.audit({ event: 'merge-handoff-release-proof', ...audit, source: 'local', credit: reason === null, ms: r.ms,
+    this.audit({ event: 'merge-handoff-release-proof', ...audit, source: 'local', credit: reason === null, ms: r.ms, ...(r.ahead ? { ahead: true } : {}),
       ...(authoritativeTree !== null ? { liveTree: authoritativeTree } : {}),
       ...(r.ok ? { prospectiveTree: r.prospectiveTree, computedTestedTree: r.testedTree, delta: r.delta, fetched: r.fetched } : { gitDetail: r.detail ?? null }),
       ...(reason === null ? {} : { reason }) });
@@ -12675,7 +12742,7 @@ export class LocalVerifyService {
       return null;
     }
     const single = releases.length === 1;
-    const r = await this.seams.releaseProof({ testedBase: landing, mainSha: main, headSha: intent.headSha,
+    const r = await this.releaseProofFor({ testedBase: landing, mainSha: main, headSha: intent.headSha,
       ...(single ? {} : { releases: releases.map((x) => ({ sha: x.sha, parent: x.parent })) }) })
       .catch((e): ReleaseProofResult => ({ ok: false, reason: 'merge-failed', detail: String(e).slice(0, 160), ms: 0 })); // @silent-fallback-ok: a thrown calculation gives no proof
     const v = single
@@ -12800,6 +12867,7 @@ export class LocalVerifyService {
       if (acted) {
         this.mergeLineStats.merged++;
         this.mainMovedAt = this.now(); // the next PR verify re-reads its base: it is tested on top of this merge
+        this.passBehindLanding = record.pr;
       }
       const safeDetail = detail && /^(?:http-status:[1-5]\d\d|network:(?:ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH)|unclassified-read-error)$/.test(detail) ? detail : undefined;
       this.audit({ event: 'merge-handoff-result', pr: record.pr, headSha: record.headSha, outcome, acted, heldMs: this.now() - hold.since, ...(safeDetail ? { detail: safeDetail } : {}) });
@@ -13514,6 +13582,7 @@ export class LocalVerifyService {
         for (const k of this.staleReleaseProven.keys()) if (!k.startsWith(`${f.token}:`)) this.staleReleaseProven.delete(k);
         this.staleReleaseProven.set(proofKey, { digest: main.releaseDelta, mainTree: main.tree });
         keep('release-only');
+        this.proveReleaseAhead(testedBase, newMain, f.entry.headSha);
         return;
       }
       // The same attempt and SHA pair was proved release-only before; this read lost the proof but the

@@ -557,7 +557,7 @@ export function dispatchedAtEpoch(marker: RemoteMarker, epoch: number | null): b
   return markerCurrent(marker, { epoch }, false);
 }
 
-export type LeaseChangedReason = 'lease-changed:holding-broken' | 'lease-changed:entry-moved' | 'lease-changed:verifier' | 'lease-changed:main' | 'lease-changed:disabled';
+export type LeaseChangedReason = 'lease-changed:holding-broken' | 'lease-changed:entry-moved' | 'lease-changed:verifier' | 'lease-changed:disabled';
 
 export type MarkerEpochDecision =
   | { action: 'current' }
@@ -593,9 +593,9 @@ export function markerEpochDecision(m: RemoteMarker, i: {
   if (typeof since !== 'number' || !Number.isSafeInteger(since) || typeof from !== 'number' || !Number.isSafeInteger(from)
     || typeof lease.epoch !== 'number' || since > from || from >= lease.epoch) return { action: 'abandon', reason: 'lease-changed:holding-broken' };
   const d = m.dispatched;
-  if (d.kind === 'main' || i.entry?.kind === 'main') return { action: 'abandon', reason: 'lease-changed:main' };
   const e = i.entry;
-  if (!e || e.pr !== d.pr || e.headSha !== d.headSha || e.baseSha !== d.baseSha || e.baseRefName !== d.baseRefName) return { action: 'abandon', reason: 'lease-changed:entry-moved' };
+  // A `main` verify is kept by the same checks: its commit is fixed, and the import judges it against main as it stands then.
+  if (!e || e.kind !== d.kind || e.pr !== d.pr || e.headSha !== d.headSha || e.baseSha !== d.baseSha || e.baseRefName !== d.baseRefName) return { action: 'abandon', reason: 'lease-changed:entry-moved' };
   if (d.verifierVersion !== i.verifierVersion || d.policyHash !== i.policyHash) return { action: 'abandon', reason: 'lease-changed:verifier' };
   return { action: 'adopt', fromEpoch: m.adoptedEpoch ?? from, toEpoch: lease.epoch };
 }

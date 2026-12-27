@@ -523,6 +523,124 @@ describe('coordinator — a second lane beside the preferred peer', () => {
     return { ...c, policy, main, landed, github, settle, handedOver, peerEnds, peerDone, localEnds, localDone, events, local, passes, peerRuns: () => c.peer.runs().map((r) => r.pr) };
   }
 
+  describe('between two runs on the preferred peer', () => {
+    const LOAD = { cpuIdlePctWindow: 4, loadPerCore: 3.2, chargePts: 0, loadThreshold: 1 };
+    const saturated = (over: Record<string, unknown> = {}) => ({ eligible: false, reason: 'machine-saturated', score: 3.2,
+      reading: { ...LOAD, verdict: 'saturated', signals: ['cpu-idle-low', 'load-high'], ...over } });
+    /** Changes 1 and 2 for one peer that may take work when busy; what its load report says is `fit.now`. */
+    async function onePeer(late: ReturnType<typeof saturated> = saturated()) {
+      const c = await lane({ second: null, prs: [1, 2] });
+      const fit: { now: Record<string, unknown> } = { now: { eligible: true, reason: 'fits', score: 0.2 } };
+      c.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042', takesWorkWhenBusy: true as const }], peerFit: () => fit.now as never });
+      expect(c.peerRuns()).toEqual([1]);
+      /** Run 1 ends green and lands while the load report still says `late`; the clock then stands still. */
+      const lands = async () => {
+        fit.now = late;
+        c.peerEnds(0);
+        c.advance(31_000);
+        await c.svc.tick();
+        await c.flush();
+        await c.handedOver();
+        await c.runTimers();
+        await c.flush();
+        expect(c.landed).toEqual([1]);
+      };
+      return { ...c, fit, lands };
+    }
+
+    it('sends the next change right behind the landing although the load report still shows the run that just ended', async () => {
+      const c = await onePeer();
+      try {
+        await c.lands();
+        expect(c.peerRuns()).toEqual([1, 2]);
+        expect(c.events('landing-pass-offered-nothing')).toEqual([]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it.each([
+      ['an impaired machine', { verdict: 'impaired' }],
+      ['a slow server', { signals: ['load-high', 'loop-lag-high'] }],
+      ['short memory', { signals: ['cpu-idle-low', 'memory-short'] }],
+      ['signals that cannot be read', { signals: null }],
+    ])('sends nothing to %s and says so in one line', async (_name, over) => {
+      const c = await onePeer(saturated(over));
+      try {
+        await c.lands();
+        expect(c.peerRuns()).toEqual([1]);
+        expect(c.events('landing-pass-offered-nothing')).toEqual([expect.objectContaining({ pr: 1, waiting: 1, leftOut: { peer1: 'machine-saturated' } })]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it.each([[89_000, [1, 2]], [90_000, [1]]])('reads the load as our own for less than ninety seconds: %i ms later the peer ran %j', async (later, runs) => {
+      const c = await onePeer(saturated({ verdict: 'impaired' }));
+      try {
+        await c.lands();
+        c.fit.now = saturated();
+        c.advance(later);
+        await c.svc.tick();
+        await c.runTimers();
+        expect(c.peerRuns()).toEqual(runs);
+      } finally { c.svc.shutdown(); }
+    });
+
+    const RELEASE = sha('7');
+    const DELTA = '4'.repeat(64);
+    /** A release lands while change 1 tests; `proofs` are the calculations asked for, `answer` gives each result. */
+    async function releaseInRun(answer: (n: number) => Promise<unknown>) {
+      const c = await lane({ second: null, prs: [1] });
+      const proofs: unknown[] = [];
+      const good = { ok: true, testedTree: sha('d'), prospectiveTree: sha('8'), delta: DELTA, usedAlternates: true, fetched: true, ms: 3000 };
+      c.main.push(RELEASE);
+      c.seams.commitInfo = async (x) => (x === RELEASE ? { subject: 'chore: release v1.2.3 [skip ci]', parents: [START], tree: x,
+        files: [{ filename: 'package-lock.json' }], releaseDelta: DELTA } : { subject: 'start', parents: [], tree: x, files: [] }) as never;
+      const reads = { preview: 0 };
+      c.seams.prospectiveMergeTree = async () => (reads.preview++, { state: 'OPEN', baseRefName: 'main', baseSha: START, headSha: head(1), mergeable: 'MERGEABLE',
+        commitSha: sha('f'), parents: [sha('c'), head(1)], tree: sha('6') }) as never;
+      c.seams.releaseProof = async (i) => { proofs.push(i); return (await answer(proofs.length) ?? good) as never; };
+      c.svc.noteMainHead(RELEASE, false);
+      await c.settle();
+      return { ...c, proofs, reads };
+    }
+
+    it('makes the release calculation while the change still tests and does not make it again at the end', async () => {
+      const c = await releaseInRun(async () => null);
+      try {
+        expect(c.proofs).toEqual([{ testedBase: START, mainSha: RELEASE, headSha: head(1) }]);
+        await c.peerDone(0);
+        expect(c.landed).toEqual([1]);
+        expect(c.proofs).toHaveLength(1);
+        expect(c.events('merge-handoff-release-proof')).toEqual([expect.objectContaining({ credit: true, ahead: true, release: RELEASE })]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('waits for an early calculation that is still going, and never starts a second beside it', async () => {
+      let end = () => {};
+      const c = await releaseInRun(() => new Promise((resolve) => { end = () => resolve(null); }));
+      try {
+        c.peerEnds(0);
+        c.advance(31_000);
+        await c.svc.tick();
+        // The hand-off has read the change and now needs the calculation.
+        await vi.waitFor(() => { expect(c.reads.preview).toBeGreaterThan(0); expect(c.proofs).toHaveLength(1); }, { timeout: 5_000, interval: 20 });
+        expect(c.landed).toEqual([]);
+        end();
+        await c.settle();
+        expect(c.landed).toEqual([1]);
+        expect(c.proofs).toHaveLength(1);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('calculates again at the end when the early one failed', async () => {
+      const c = await releaseInRun(async (n) => (n === 1 ? { ok: false, reason: 'fetch-failed', ms: 5 } : null));
+      try {
+        await c.peerDone(0);
+        expect(c.landed).toEqual([1]);
+        expect(c.proofs).toHaveLength(2);
+        expect(c.events('merge-handoff-release-proof').at(-1)).not.toHaveProperty('ahead');
+      } finally { c.svc.shutdown(); }
+    });
+  });
+
   it('is off without the setting: one change at a time, and the parsed policy has no new field', async () => {
     const c = await lane({ second: null });
     try {
