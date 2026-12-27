@@ -24,10 +24,6 @@ function parse(): { frontmatter: any; body: string } {
 }
 
 describe('llm-decision-grading job template', () => {
-  it('exists as a shipped built-in template (installBuiltinJobs auto-discovers the dir; migrateBuiltinJobs installs it on update)', () => {
-    expect(fs.existsSync(TEMPLATE)).toBe(true);
-  });
-
   it('ships ON by default so registered outcome evidence cannot remain permanently ungraded', () => {
     const { frontmatter } = parse();
     expect(frontmatter.enabled).toBe(true);

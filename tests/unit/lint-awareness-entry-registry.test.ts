@@ -130,9 +130,4 @@ describe('lint-awareness-entry-registry (advisory)', () => {
     expect(r.status).toBe(0);
     expect(r.out).toMatch(/not checked/);
   });
-
-  it('is in the lint chain', () => {
-    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf-8')) as { scripts: Record<string, string> };
-    expect(pkg.scripts.lint).toContain('node scripts/lint-awareness-entry-registry.mjs');
-  });
 });

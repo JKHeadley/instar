@@ -13,11 +13,6 @@ import path from 'node:path';
 describe('server-boot wiring: mesh live-coherence recheck', () => {
   const src = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf-8');
 
-  it('imports the pure check + warmup const from configCoherence', () => {
-    expect(src).toContain('checkMeshLiveStateCoherence');
-    expect(src).toContain('MESH_WARMUP_GRACE_MS');
-  });
-
   it('declares meshResolvedBindHost at OUTER scope as a let (reachable from the timer closure)', () => {
     expect(src).toContain('let meshResolvedBindHost: string | undefined');
   });

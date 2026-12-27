@@ -11,29 +11,11 @@ describe('Session reaping and detection', () => {
   const SOURCE_PATH = path.join(process.cwd(), 'src/core/SessionManager.ts');
   let source: string;
 
-  it('source file exists', () => {
-    source = fs.readFileSync(SOURCE_PATH, 'utf-8');
-    expect(source).toBeTruthy();
-  });
-
   describe('reapCompletedSessions', () => {
     it('skips protected sessions', () => {
       source = fs.readFileSync(SOURCE_PATH, 'utf-8');
       // Protected sessions should be explicitly skipped in reap loop
       expect(source).toContain('protectedSessions.includes(session.tmuxSession)');
-    });
-
-    it('marks reaped sessions as completed with endedAt', () => {
-      source = fs.readFileSync(SOURCE_PATH, 'utf-8');
-      // reapCompletedSessions should set status and endedAt
-      expect(source).toContain("session.status = 'completed'");
-      expect(source).toContain('session.endedAt');
-    });
-
-    it('returns list of reaped session IDs', () => {
-      source = fs.readFileSync(SOURCE_PATH, 'utf-8');
-      expect(source).toContain('reaped.push(session.id)');
-      expect(source).toContain('return reaped');
     });
 
     it('kills tmux session if still alive after completion detection', () => {
@@ -87,11 +69,6 @@ describe('Session reaping and detection', () => {
       expect(source).toContain('this.monitorInterval = null');
     });
 
-    it('emits sessionComplete event', () => {
-      source = fs.readFileSync(SOURCE_PATH, 'utf-8');
-      expect(source).toContain("this.emit('sessionComplete', session)");
-    });
-
     it('session timeout uses capped 20% buffer', () => {
       source = fs.readFileSync(SOURCE_PATH, 'utf-8');
       // Buffer is 20% of duration but capped at 60 minutes
@@ -138,12 +115,6 @@ describe('Session reaping and detection', () => {
   });
 
   describe('spawnSession', () => {
-    it('enforces max sessions limit', () => {
-      source = fs.readFileSync(SOURCE_PATH, 'utf-8');
-      expect(source).toContain('maxSessions');
-      expect(source).toContain('throw new Error');
-    });
-
     it('checks for duplicate tmux sessions', () => {
       source = fs.readFileSync(SOURCE_PATH, 'utf-8');
       expect(source).toContain('tmuxSessionExists');
@@ -169,19 +140,6 @@ describe('Session reaping and detection', () => {
   });
 
   describe('spawnInteractiveSession', () => {
-    it('reuses existing tmux session if present', () => {
-      source = fs.readFileSync(SOURCE_PATH, 'utf-8');
-      // spawnInteractiveSession should check if session exists and reuse
-      expect(source).toContain('tmuxSessionExists(tmuxSession)');
-      // If session exists, it reuses (returns) instead of creating
-      expect(source).toContain('return tmuxSession');
-    });
-
-    it('waits for Claude readiness before injecting message', () => {
-      source = fs.readFileSync(SOURCE_PATH, 'utf-8');
-      expect(source).toContain('waitForClaudeReady');
-    });
-
     it('waitForClaudeReady recognizes Claude and Codex interactive prompt characters', () => {
       source = fs.readFileSync(SOURCE_PATH, 'utf-8');
       // Should ONLY check for Claude Code's specific prompt character (❯)

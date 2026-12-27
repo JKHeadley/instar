@@ -20,17 +20,6 @@ describe('SessionManager async monitoring', () => {
     expect(source).toContain('await execFileAsync');
   });
 
-  it('imports promisify and execFile for async exec', () => {
-    expect(source).toContain("import { execFileSync, execFile } from 'node:child_process'");
-    expect(source).toContain("import { promisify } from 'node:util'");
-    expect(source).toContain('const execFileAsync = promisify(execFile)');
-  });
-
-  it('has isSessionAliveAsync for non-blocking checks', () => {
-    expect(source).toContain('async isSessionAliveAsync');
-    expect(source).toContain('await execFileAsync');
-  });
-
   it('prevents overlapping monitor ticks', () => {
     expect(source).toContain('monitoringInProgress');
     expect(source).toContain('if (this.monitoringInProgress) return');

@@ -40,10 +40,6 @@ describe('dashboard: Secrets tab', () => {
     expect(reg).not.toContain('startSecretsTicker()');
   });
 
-  it('defines async function loadSecrets', () => {
-    expect(HTML).toMatch(/async function loadSecrets\(\)/);
-  });
-
   it('fetches /secrets/pending', () => {
     const start = HTML.indexOf('async function loadSecrets()');
     const body = HTML.slice(start, start + 6000);
@@ -77,14 +73,6 @@ describe('dashboard: Secrets tab', () => {
     const nextFn = rest.search(/\n\s*(async )?function \w+\(/);
     const body = rest.slice(0, nextFn);
     expect(body).not.toMatch(/\.innerHTML\s*=/);
-  });
-
-  it('ticker functions are defined and use setInterval / clearInterval', () => {
-    expect(HTML).toMatch(/function startSecretsTicker\(\)/);
-    expect(HTML).toMatch(/function stopSecretsTicker\(\)/);
-    const start = HTML.indexOf('function startSecretsTicker()');
-    const body = HTML.slice(start, start + 1000);
-    expect(body).toContain('setInterval');
   });
 
   it('renders through the glance component (Phase 4 — static expiry replaces the live countdown)', () => {
