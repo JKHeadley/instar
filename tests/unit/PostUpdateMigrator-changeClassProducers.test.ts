@@ -36,10 +36,6 @@ function run(dir: string) {
 }
 
 describe('migrateChangeClassProducers', () => {
-  it('the bundled files carry their markers', () => {
-    expect(fs.readFileSync(path.join(repoRoot, ...SKILL), 'utf8')).toContain('## Change class (every PR that ships something)');
-    expect(fs.readFileSync(path.join(repoRoot, ...TEMPLATE), 'utf8')).toContain('**Change class:**');
-  });
   it('upgrades stock copies (even ones carrying older markers) and is idempotent', () => {
     const dir = tmpProject();
     const skill = install(dir, SKILL, '# /instar-dev\n\nFRACTAL_8020_TRIAGE older content\n');

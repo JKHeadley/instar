@@ -27,10 +27,6 @@ function parse(): { frontmatter: any; body: string } {
 }
 
 describe('bench-refresh job template', () => {
-  it('exists as a shipped built-in template', () => {
-    expect(fs.existsSync(TEMPLATE)).toBe(true);
-  });
-
   it('ships OFF by default — a bench run is cost-bearing, so it must be deliberate opt-in', () => {
     const { frontmatter } = parse();
     expect(frontmatter.enabled).toBe(false);

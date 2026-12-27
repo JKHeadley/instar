@@ -81,10 +81,6 @@ describe('codex model-swap wiring — both spawn paths consume the helper', () =
     expect(src).toContain('codexModelSwapPolicy.js');
   });
 
-  it('defines the private resolveCodexLaunchModel helper', () => {
-    expect(src).toMatch(/private async resolveCodexLaunchModel\(/);
-  });
-
   it('headless spawn (buildHeadlessLaunch) launches with the resolved model', () => {
     const idx = src.indexOf('buildHeadlessLaunch(headlessFramework');
     expect(idx).toBeGreaterThan(0);

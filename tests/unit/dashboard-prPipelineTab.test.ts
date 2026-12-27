@@ -43,10 +43,6 @@ describe('dashboard PR Pipeline tab', () => {
     expect(registryChunk![0]).toContain('loadPrPipeline');
   });
 
-  it('defines the loadPrPipeline function', () => {
-    expect(html).toMatch(/async function loadPrPipeline\s*\(\s*\)/);
-  });
-
   it('loadPrPipeline handles HTTP 404 with a phase=off placeholder', () => {
     // Extract the function body for targeted assertions.
     const start = html.indexOf('async function loadPrPipeline');

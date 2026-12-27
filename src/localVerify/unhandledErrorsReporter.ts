@@ -269,6 +269,14 @@ export function readTaskUpdateTimeouts(text: string | null): number | null {
   }
 }
 
+/** How long ago a test file or a single case last reported; null when the snapshot is absent or malformed. */
+export function progressQuietMs(text: string | null, now: number): number | null {
+  try {
+    const o = JSON.parse(text ?? 'null') as Partial<ProgressFile> | null;
+    return o?.v === 1 && typeof o.writtenAt === 'number' && Number.isFinite(o.writtenAt) ? Math.max(0, now - o.writtenAt) : null;
+  } catch { return null; } // @silent-fallback-ok: unreadable is no sign of progress
+}
+
 /** Parse a progress snapshot; null when absent or malformed. File paths are made relative to `root`. */
 export function readProgress(text: string | null, root: string, now: number): { finishedFiles: number; running: Array<{ file: string; seconds: number }> } | null {
   if (text === null) return null;

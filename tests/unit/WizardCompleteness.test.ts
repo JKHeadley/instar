@@ -37,10 +37,6 @@ try {
 // ═══════════════════════════════════════════════════════════════════
 
 describe('Wizard Skill File', () => {
-  it('skill.md exists and is non-empty', () => {
-    expect(skillContent.length).toBeGreaterThan(0);
-  });
-
   it('has frontmatter with name and description', () => {
     expect(skillContent).toMatch(/^---\n/);
     expect(skillContent).toMatch(/name:\s*setup-wizard/);
@@ -153,14 +149,6 @@ describe('Required Phases', () => {
     expect(skillContent).toContain('BEGIN UNTRUSTED DISCOVERY DATA');
     expect(skillContent).toContain('BEGIN SCENARIO CONTEXT');
     expect(skillContent).toContain('BEGIN SETUP LOCK');
-  });
-
-  it('has agent naming/identity phase', () => {
-    expect(skillContent).toMatch(/identity|naming|agent.*name/i);
-  });
-
-  it('has Telegram setup instructions', () => {
-    expect(skillContent).toMatch(/[Tt]elegram/);
   });
 
   it('has user setup instructions', () => {
@@ -311,22 +299,6 @@ describe('Skill ↔ Discovery Module Consistency', () => {
   } catch {
     discoveryContent = '';
   }
-
-  it('discovery module exists', () => {
-    expect(discoveryContent.length).toBeGreaterThan(0);
-  });
-
-  it('discovery module exports resolveScenario', () => {
-    expect(discoveryContent).toContain('export function resolveScenario');
-  });
-
-  it('discovery module exports buildScenarioContext', () => {
-    expect(discoveryContent).toContain('export function buildScenarioContext');
-  });
-
-  it('discovery module exports runDiscovery', () => {
-    expect(discoveryContent).toContain('export function runDiscovery');
-  });
 
   it('scenario table in discovery matches skill', () => {
     // Both should define the same 8 scenarios

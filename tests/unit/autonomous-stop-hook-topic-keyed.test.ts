@@ -177,6 +177,8 @@ describe('T1 — restart survives (the core regression)', () => {
       transcriptPath: writeTranscript(NEW_UUID, 0),
     });
     expect(r.decision).toBe('block');
+    // The session is not only held: it gets its task back.
+    expect(JSON.parse(r.stdout).reason).toContain('Keep building the thing until done.');
   });
 });
 

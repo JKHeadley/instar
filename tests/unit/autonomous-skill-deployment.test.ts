@@ -101,6 +101,16 @@ describe('Autonomous skill deployment', () => {
       expect(hasAutonomousHook).toBe(true);
     });
 
+    it('registers the response review, claim intercept and scope checkpoint Stop hooks', () => {
+      const settings = JSON.parse(fs.readFileSync(path.join(projectDir, '.claude', 'settings.json'), 'utf-8'));
+      const stopHooks = settings.hooks.Stop as Array<{ hooks?: Array<{ command?: string }> }>;
+      const commands = stopHooks.flatMap(entry => (entry.hooks ?? []).map(h => h.command ?? ''));
+
+      for (const file of ['response-review.js', 'claim-intercept-response.js', 'scope-coherence-checkpoint.js']) {
+        expect(commands.filter(c => c.includes(`/${file}`)), file).toHaveLength(1);
+      }
+    });
+
     it('places autonomous stop hook immediately after stop-gate when present', () => {
       const settingsPath = path.join(projectDir, '.claude', 'settings.json');
       const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8'));

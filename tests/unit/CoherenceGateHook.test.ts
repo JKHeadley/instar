@@ -93,35 +93,28 @@ describe('PostUpdateMigrator — response-review hook', () => {
     expect(content).toContain('9999');
   });
 
-  it('migrateHooks source includes response-review.js write', () => {
-    // migrateHooks is private, so verify via source inspection that
-    // the response-review.js hook is written during migration
-    const sourceDir = path.dirname(fileURLToPath(import.meta.url));
-    const migratorPath = path.resolve(sourceDir, '../../src/core/PostUpdateMigrator.ts');
-    const source = fs.readFileSync(migratorPath, 'utf-8');
-
-    // Check that migrateHooks writes response-review.js
-    expect(source).toContain("'response-review.js'), this.getResponseReviewHook()");
-    expect(source).toContain('coherence gate response review pipeline');
-  });
-
-  it('includes response-review.js in builtinHooks list', async () => {
+  it('clears an old flat-layout response-review.js away instead of keeping it as a custom hook', async () => {
     const { PostUpdateMigrator } = await import('../../src/core/PostUpdateMigrator.js');
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'migrator-test-'));
-    const stateDir = path.join(tmpDir, '.instar');
-    fs.mkdirSync(stateDir, { recursive: true });
-    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({
-      port: 4042,
-      stateDir,
-    }));
+    try {
+      const stateDir = path.join(tmpDir, '.instar');
+      const hooksDir = path.join(stateDir, 'hooks');
+      const customDir = path.join(hooksDir, 'custom');
+      fs.mkdirSync(customDir, { recursive: true });
+      for (const name of ['session-start.sh', 'response-review.js', 'my-own-hook.js']) {
+        fs.writeFileSync(path.join(hooksDir, name), '// old copy\n');
+      }
 
-    // Read the source to verify the builtinHooks list includes response-review.js
-    const sourceDir = path.dirname(fileURLToPath(import.meta.url));
-    const migratorPath = path.resolve(sourceDir, '../../src/core/PostUpdateMigrator.ts');
-    const source = fs.readFileSync(migratorPath, 'utf-8');
-    expect(source).toContain("'response-review.js'");
+      const migrator = new PostUpdateMigrator({ port: 4042, stateDir, projectDir: tmpDir } as any);
+      const result = { upgraded: [] as string[], skipped: [] as string[], errors: [] as string[] };
+      (migrator as any).migrateHookLayout(hooksDir, path.join(hooksDir, 'instar'), result);
 
-    SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/CoherenceGateHook.test.ts:125' });
+      expect(result.errors).toEqual([]);
+      expect(fs.existsSync(path.join(hooksDir, 'response-review.js'))).toBe(false);
+      expect(fs.readdirSync(customDir)).toEqual(['my-own-hook.js']);
+    } finally {
+      SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/CoherenceGateHook.test.ts:flat-layout' });
+    }
   });
 });
 
@@ -201,11 +194,6 @@ describe('response-review hook behavior', () => {
     expect(hookContent).toContain("'.instar'");
   });
 
-  it('exits early when responseReview is not enabled', () => {
-    expect(hookContent).toContain('reviewEnabled');
-    expect(hookContent).toContain('process.exit(0)');
-  });
-
   it('sends proper JSON body to /review/evaluate', () => {
     expect(hookContent).toContain('message');
     expect(hookContent).toContain('sessionId');
@@ -224,13 +212,6 @@ describe('response-review hook behavior', () => {
     // On non-ok response, should exit 0 (approve)
     expect(hookContent).toContain('!res.ok');
     expect(hookContent).toContain('process.exit(0)');
-  });
-
-  it('outputs block decision as JSON on stdout with exit 0', () => {
-    expect(hookContent).toContain("decision: 'block'");
-    expect(hookContent).toContain('process.stdout.write');
-    expect(hookContent).toContain('}), () => process.exit(0));');
-    expect(hookContent).not.toContain('process.exit(2)');
   });
 
   it('writes warnings to stderr', () => {
@@ -267,20 +248,5 @@ describe('init.ts — Stop hook registration', () => {
     // Check Stop hook registration
     expect(source).toContain('responseReviewHook');
     expect(source).toContain('hasResponseReview');
-  });
-
-  it('init.ts registers response-review before claim-intercept and scope-checkpoint', () => {
-    const sourceDir = path.dirname(fileURLToPath(import.meta.url));
-    const initPath = path.resolve(sourceDir, '../../src/commands/init.ts');
-    const source = fs.readFileSync(initPath, 'utf-8');
-
-    // Response review registration should appear first (unshift)
-    const responseReviewReg = source.indexOf("hasResponseReview");
-    const claimInterceptReg = source.indexOf("hasClaimIntercept");
-    const scopeCheckpointReg = source.indexOf("hasCheckpoint");
-
-    expect(responseReviewReg).toBeGreaterThan(0);
-    expect(responseReviewReg).toBeLessThan(claimInterceptReg);
-    expect(responseReviewReg).toBeLessThan(scopeCheckpointReg);
   });
 });

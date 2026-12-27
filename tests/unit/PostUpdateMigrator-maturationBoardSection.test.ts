@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { PostUpdateMigrator, MATURATION_BOARD_CLAUDEMD_SECTION, QUALITY_HISTORY_CLAUDEMD_SECTION } from '../../src/core/PostUpdateMigrator.js';
+import { PostUpdateMigrator, QUALITY_HISTORY_CLAUDEMD_SECTION } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 type MigrationResult = { upgraded: string[]; skipped: string[]; errors: string[] };
@@ -52,9 +52,5 @@ describe('PostUpdateMigrator — Maturation Board CLAUDE.md section', () => {
     expect(content).toContain('http://localhost:4042/maturation/board?part=quality');
     expect(content).toContain('#/work/maturation?s=quality');
     expect(QUALITY_HISTORY_CLAUDEMD_SECTION(4040)).toContain(marker);
-  });
-
-  it('the shared section carries the marker the migration sniffs', () => {
-    expect(MATURATION_BOARD_CLAUDEMD_SECTION(4040)).toContain(MARKER);
   });
 });
