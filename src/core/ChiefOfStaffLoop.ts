@@ -857,7 +857,7 @@ export class ChiefOfStaffLoop {
     const enrollment = this.momentumEnrollment(conversationKey);
     const blocked = { nextActionAllowedAt: null, newestCheckAgeMs: Number.POSITIVE_INFINITY, paused: false };
     if (enrollment === 'unknown') return blocked;
-    let pauseUnion = union;
+    let authorityUnion = union;
     if (enrollment) {
       try {
         if (!this.d.momentumOwnedLocally?.(conversationKey)) return blocked;
@@ -865,12 +865,13 @@ export class ChiefOfStaffLoop {
         const authority = this.d.journal.loadUnionComplete?.();
         if (!local || !authority) return blocked;
         union = local;
-        pauseUnion = authority;
+        authorityUnion = authority;
       } catch { return blocked; } // @silent-fallback-ok: unknown evidence refuses the restart
     }
-    const st = foldProjectCheckState(union, conversationKey, this.stateCfg(cfg, p, conversationKey, enrollment), new Date(this.d.now()), foldBindingState(union).get(conversationKey));
-    // Pause is authority, so include an owner decision received from another machine.
-    const paused = !!foldBindingState(pauseUnion).get(conversationKey)?.pausedBy;
+    // The binding and the pause are authority, so both may come from another machine; the evidence stays local.
+    const binding = foldBindingState(authorityUnion).get(conversationKey);
+    const st = foldProjectCheckState(union, conversationKey, this.stateCfg(cfg, p, conversationKey, enrollment), new Date(this.d.now()), binding);
+    const paused = !!binding?.pausedBy;
     const checkAge = st.lastCheckAt ? this.d.now() - Date.parse(st.lastCheckAt) : null;
     let momentumAge: number | null = null;
     try { const at = this.d.momentumFreshAt?.(conversationKey) ?? null; momentumAge = at !== null && Number.isFinite(at) ? Math.max(0, this.d.now() - at) : null; } catch { momentumAge = null; } // @silent-fallback-ok: an unreadable freshness leaves the Chief of Staff's own check age, the existing behaviour
@@ -885,13 +886,18 @@ export class ChiefOfStaffLoop {
     return !!foldBindingState(this.unionMemo()).get(conversationKey)?.pausedBy;
   }
 
+  /** The binding over every machine's records: it may have been confirmed on another one. THROWS when they can't all be read.
+   *  A COMPLETE read: the tail read can drop an older binding, which would refuse a real project. */
+  private completeBinding(conversationKey: string): BindingState | undefined {
+    const union = this.d.journal.loadUnionComplete?.() ?? null;
+    if (!union) throw new Error('chief-of-staff union could not be read completely');
+    return foldBindingState(union).get(conversationKey);
+  }
+
   /** A conversation's binding for Project Momentum's write routes (docs/specs/project-momentum-registry-additions.md §7):
    *  null when it is not a confirmed project. THROWS when the union can't be read completely, so a write is refused rather than allowed. */
   bindingSummary(conversationKey: string): { closed: boolean; paused: boolean } | null {
-    // A COMPLETE read: the tail read can drop an older binding, which would refuse a real project.
-    const union = this.d.journal.loadUnionComplete?.() ?? null;
-    if (!union) throw new Error('chief-of-staff union could not be read completely');
-    const bs = foldBindingState(union).get(conversationKey);
+    const bs = this.completeBinding(conversationKey);
     if (!bs || !bs.confirmed) return null;
     return { closed: bs.closed, paused: !!bs.pausedBy };
   }
@@ -2156,20 +2162,17 @@ export class ChiefOfStaffLoop {
 
   linkedProgressAttempt(conversationKey: string, excludeIntentKey?: string): LinkedProgressScope | null {
     if (!this.d.momentumOwnedLocally?.(conversationKey)) return null;
-    let union: UnionEntry[] | null;
-    try { union = this.d.journal.loadMomentumEvidence?.() ?? null; } catch { return null; } // @silent-fallback-ok: the caller receives unknown
-    if (!union) return null;
-    const binding = foldBindingState(union).get(conversationKey)?.bindingHlc;
-    return binding ? linkedProgressScope(union, conversationKey, hlcKey(binding), excludeIntentKey) : null;
+    let union: UnionEntry[] | null, binding: HlcTimestamp | null | undefined;
+    try { union = this.d.journal.loadMomentumEvidence?.() ?? null; binding = this.completeBinding(conversationKey)?.bindingHlc; } catch { return null; } // @silent-fallback-ok: the caller receives unknown
+    return union && binding ? linkedProgressScope(union, conversationKey, hlcKey(binding), excludeIntentKey) : null;
   }
 
   /** Record the attempt captured by the observation, without inferring one at write time. */
   recordLinkedProgress(conversationKey: string, change: LinkedProgressRecord, scopeKey?: string): { outcome: string } {
     if (!this.safe(() => this.d.enabled(), false)) return { outcome: 'disabled' };
-    let union: UnionEntry[] | null;
-    try { union = this.d.journal.loadMomentumEvidence?.() ?? null; } catch { union = null; } // @silent-fallback-ok: an unreadable journal gives no evidence credit
+    let union: UnionEntry[] | null, bs: BindingState | undefined;
+    try { union = this.d.journal.loadMomentumEvidence?.() ?? null; bs = this.completeBinding(conversationKey); } catch { union = null; } // @silent-fallback-ok: an unreadable journal gives no evidence credit
     if (!union) return { outcome: 'scope-changed' };
-    const bs = foldBindingState(union).get(conversationKey);
     if (!bs?.bindingHlc || !bs.confirmed || bs.closed) return { outcome: 'no-project' };
     if (scopeKey !== undefined) {
       if (!this.d.momentumOwnedLocally?.(conversationKey)) return { outcome: 'scope-changed' };

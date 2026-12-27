@@ -512,9 +512,9 @@ export class ChiefOfStaffActionProtocol {
       } catch { /* @silent-fallback-ok: resolves to the SAFE side by design (refuse / stand down / no side effect) — an unreadable gate refuses (docs/specs/chief-of-staff-topic.md §2.4) */ await this.writeOutcome(key, 'rejected', 'ownership-machine', 'lagging-fold'); return { outcome: 'rejected', reason: 'lagging-fold' }; }
       if (paused) { await this.writeOutcome(key, 'rejected', 'ownership-machine', 'owner-paused'); return { outcome: 'rejected', reason: 'owner-paused' }; }
       // `executing` durable BEFORE the side effect.
-      // Bind evidence ownership at execution, using the complete read if available.
+      // Bind evidence ownership at execution. The binding may have been confirmed on another machine: use the complete joined read.
       let complete: UnionEntry[] | null = null;
-      try { complete = this.d.journal.loadMomentumEvidence?.() ?? null; } catch { /* @silent-fallback-ok: no binding proof means no fingerprint ownership for this attempt */ }
+      try { complete = this.d.journal.loadUnionComplete?.() ?? null; } catch { /* @silent-fallback-ok: no binding proof means no fingerprint ownership for this attempt */ }
       const bindingHlc = complete ? foldBindingState(complete).get(cmd.conversationKey)?.bindingHlc : null;
       const ex = this.d.journal.emit(`${key}:outcome:executing`, buildOutcome({ intentKey: key, transition: 'executing', writer: 'ownership-machine', machine: this.d.machineId, at: new Date(this.d.now()).toISOString(), ...(bindingHlc ? { bindingHlc } : {}) }));
       if ((ex.outcome !== 'emitted' && ex.outcome !== 'accepted') || ex.seq === undefined) { await this.writeOutcome(key, 'rejected', 'ownership-machine', 'durability-failed'); return { outcome: 'rejected', reason: 'durability-failed' }; }
