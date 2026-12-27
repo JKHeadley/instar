@@ -331,6 +331,8 @@ function installDom() {
   (globalThis as any).localStorage = w.localStorage;
   (globalThis as any).fetch = vi.fn(async (url: string, opts: any = {}) => {
     const u = String(url).replace('http://localhost', '');
+    // This stand-in server wants the PIN for every tap; the page's own sign-in is tested in console-everyday-cards.test.ts.
+    if (opts.method === 'POST' && u.endsWith('/tap') && !JSON.parse(opts.body).pin) return { ok: false, status: 403, json: async () => ({ error: 'person-required', proof: 'pin' }) };
     if (opts.method === 'POST') { posts.push({ url: u, body: JSON.parse(opts.body) }); return { ok: postAnswer.status === 200, status: postAnswer.status, json: async () => postAnswer.data }; }
     if (u === '/dashboard/unlock-check' || u.startsWith('/dashboard/unlock')) return { ok: true, status: 200, json: async () => ({ accepted: true }) };
     return { ok: false, status: 404, json: async () => ({}) };

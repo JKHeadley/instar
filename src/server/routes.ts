@@ -102,6 +102,7 @@ import { mountMobilePhonesMessagesRoutes, MAX_PEERS as MAX_PHONE_PEERS } from '.
 import { mountMobilePermissionsRoutes, actionsState as mobileActionsState, isTrustApprovalEnabled } from './mobilePermissionsRoutes.js';
 import { createMobileTrustPort } from './mobileTrustApproval.js';
 import { registerWorkBoardRoutes, performOwnerTap, type WorkBoardRouteDeps } from './workBoardRoutes.js';
+import { pageProofOf } from './everydayCards.js';
 import { resolveCallerSession } from './callerConversation.js';
 import { registerOrderRoutes } from './orderRoutes.js';
 import { buildOrderRuntime, buildPeerOrderReader, buildPeerLedgerReader, locateFromPoolListing, type PeerOrderReaderDeps } from '../orders/orderWiring.js';
@@ -1496,6 +1497,8 @@ export interface RouteContext {
   config: InstarConfig;
   /** Verifies a short-lived proof minted only after a successful dashboard PIN unlock. */
   verifyDashboardOperatorSession?: (token: string | undefined) => boolean;
+  /** Verifies the everyday-card proof of a console sign-in from the owner's phone. The work board only, never another route. */
+  verifyEverydayCardProof?: (token: string, bearer: string) => boolean;
   /** SEC-002b: verify a dst_ scoped dashboard session token for SSE/WS auth (returns false when the
    *  feature is dark). Mirrors the authMiddleware dst_ branch for the streaming surfaces. */
   dashboardScopedSessionVerify?: (token: string | undefined) => boolean;
@@ -3645,6 +3648,10 @@ export function createRoutes(ctx: RouteContext): Router {
     },
     ownerPersonKey: workBoardOwnerKey,
     requirePin: (req, res, message) => workBoardRequirePin(req, res, { message }),
+    pageProof: (req) => pageProofOf(req, {
+      unlock: (token) => ctx.verifyDashboardOperatorSession?.(token) === true,
+      phone: (token, bearer) => ctx.verifyEverydayCardProof?.(token, bearer) === true,
+    }),
     displayName: workBoardName,
     appendLine: async (conversationKey, lineId, text) => { ctx.workBoard?.()?.appendLine(conversationKey, lineId, text); },
     ensureConversation: async (cardId) => { ctx.workBoard?.()?.ensureConversation(cardId); },

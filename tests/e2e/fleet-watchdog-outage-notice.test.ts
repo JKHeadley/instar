@@ -179,6 +179,8 @@ describe('an agent\'s server is down: one notice, and one when it is back', () =
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-outage-'));
     closers = [];
     for (const dir of ['bin', 'state', 'LaunchAgents']) fs.mkdirSync(at(dir));
+    // The watchdog waits one second before each reload. Here the wait is written down, not waited for.
+    writeStandInScript(at('bin/sleep'), '#!/bin/bash\necho "$1" >> "$HOME/waits"\n');
     writeStandInScript(at('bin/launchctl'), `#!/bin/bash
 if [ "$1" = list ]; then
   if [[ "$2" = *.fails ]] || { [ "$2" = ai.instar.blue-lamp ] && [ -f "$HOME/crashing" ]; }; then
@@ -232,6 +234,7 @@ exit 0
       await round(2, false);
       expect(helper.said).toHaveLength(1);
       expect(fs.readFileSync(at('reloads'), 'utf8').trim().split('\n')).toHaveLength(3);
+      expect(fs.readFileSync(at('waits'), 'utf8')).toBe('1\n1\n1\n');
     }, 90_000);
   }
 

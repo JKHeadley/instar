@@ -44,7 +44,7 @@ afterAll(() => {
 const ASK = { recommendation: 'Venue A: closest to everyone.', whyYou: 'Only you know who is coming.' };
 const CARD = { title: 'Pick a venue', need: 'Choose one', doneWhen: [{ id: 'd1', text: 'Booked' }], outward: false, ...ASK };
 
-function setup(opts: { testCaller?: (req: express.Request) => ResolvedCaller | null; specApprovalJudge?: WorkBoardRouteDeps['specApprovalJudge'] } = {}) {
+function setup(opts: { testCaller?: (req: express.Request) => ResolvedCaller | null; specApprovalJudge?: WorkBoardRouteDeps['specApprovalJudge']; phoneOnlyCard?: (id: string) => boolean } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'work-board-int-'));
   dirs.push(dir);
   fs.writeFileSync(path.join(dir, 'users.json'), JSON.stringify([{ id: 'justin', name: 'Justin', channels: [], permissions: ['user'] }, { id: 'adriana', name: 'Adriana', channels: [], permissions: ['user'] }]));
@@ -88,6 +88,8 @@ function setup(opts: { testCaller?: (req: express.Request) => ResolvedCaller | n
     ensureConversation: async () => {}, removeConversation: async (ck) => { removed.push(ck); },
     behind: () => null, lastWrittenOn: () => null, repliedAfterQuestion: () => false, brokenAttachments: () => [], when: (iso) => iso,
     saveSettings: () => true,
+    pageProof: (req) => ({ live: 'pin', phone: 'presence', old: 'expired' } as const)[String(req.headers['x-test-sign-in'])] ?? null,
+    ...(opts.phoneOnlyCard ? { phoneOnlyCard: opts.phoneOnlyCard } : {}),
     ...(opts.specApprovalJudge ? { specApprovalJudge: opts.specApprovalJudge } : {}),
   };
   const app = express();
@@ -278,6 +280,87 @@ describe('console PIN taps and the agent', () => {
     expect(JSON.stringify(board.body)).not.toMatch(/Sensitive/);
     const write = await request(c.app).post(`/work-board/cards/${card.id}/records`).set(bearer()).send({ kind: 'edited', recommendation: 'x' });
     expect(write.status).toBe(409); expect(write.body.error).toBe('card-removed');
+  });
+});
+
+describe('the page\'s sign-in instead of a PIN at every card', () => {
+  const as = (signIn: string) => ({ ...bearer(), 'x-test-sign-in': signIn });
+  const tap = (c: ReturnType<typeof setup>, id: string, h: Record<string, string>, body: Record<string, unknown>) => request(c.app).post(`/work-board/cards/${id}/tap`).set(h).send(body);
+  const shown = (card: ReturnType<typeof agentCard>) => ({ action: 'approve', materialHash: card.materialHash, titleHash: card.titleHash });
+
+  it('an everyday card is approved on the sign-in, and the record names the owner and what proved it', async () => {
+    const c = setup();
+    for (const [signIn, proof] of [['live', 'console PIN'], ['phone', 'phone']]) {
+      const card = agentCard(c.svc);
+      const r = await tap(c, card.id, as(signIn!), shown(card));
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body.card).toMatchObject({ approved: true, taps: [{ action: 'approve', by: { kind: 'person', proof } }] });
+    }
+  });
+
+  it('a sign-in that ran out is refused as such, and nothing is written; the bearer alone is told what is missing', async () => {
+    const c = setup(); const card = agentCard(c.svc);
+    const old = await tap(c, card.id, as('old'), shown(card));
+    expect(old.status).toBe(401); expect(old.body.error).toBe('operator-session-expired');
+    const bare = await tap(c, card.id, bearer(), shown(card));
+    expect(bare.status).toBe(403); expect(bare.body).toMatchObject({ error: 'person-required', proof: 'sign-in' });
+    expect(c.svc.view(card.id)!.card.taps).toEqual([]);
+    const made = await request(c.app).post('/work-board/cards').set(as('old')).send(CARD);
+    expect(made.status).toBe(401);
+    expect(c.svc.cardIds()).toEqual([card.id]);
+  });
+
+  it('outward cards, sensitive acts, removing, "do not ask again" and phone-only cards keep the PIN, with the reason named', async () => {
+    let only = '';
+    const c = setup({ phoneOnlyCard: (id) => id === only });
+    const outward = agentCard(c.svc, { outward: true }); const secret = agentCard(c.svc, { act: 'secret' }); const plain = agentCard(c.svc);
+    only = agentCard(c.svc).id;
+    const cases: Array<[string, Record<string, unknown>, string]> = [
+      [outward.id, shown(outward), 'outward'], [outward.id, { action: 'archive' }, 'outward'], [secret.id, shown(secret), 'sensitive-act'],
+      [plain.id, { action: 'redact' }, 'removes'], [plain.id, { ...shown(plain), stopAskingAbout: 'picking venues', askKindShown: 'picking venues' }, 'stops-asking'],
+      [only, { action: 'withdraw-approval' }, 'phone-only'],
+    ];
+    for (const [id, body, why] of cases) {
+      const r = await tap(c, id, as('live'), body);
+      expect(r.status, why).toBe(403); expect(r.body, why).toMatchObject({ error: 'person-required', proof: 'pin', why });
+      expect(c.svc.view(id)!.card.taps, why).toEqual([]);
+    }
+    expect((await tap(c, outward.id, as('live'), { ...shown(outward), pin: PIN })).status).toBe(200);
+    for (const [p, body] of [['/work-board/not-started/approve', { cards: [{ id: plain.id, materialHash: plain.materialHash, titleHash: plain.titleHash }] }], ['/work-board/settings', { policy: 'outward-only' }]] as const) {
+      expect((await request(c.app).post(p).set(as('live')).send(body)).status, p).toBe(403);
+    }
+    expect(c.svc.view(plain.id)!.card.taps).toEqual([]);
+  });
+
+  it('a PIN that is sent is checked, also beside a sign-in', async () => {
+    const c = setup(); const card = agentCard(c.svc);
+    expect((await tap(c, card.id, as('live'), { ...shown(card), pin: '000000' })).status).toBe(403);
+    expect(c.svc.view(card.id)!.card.taps).toEqual([]);
+  });
+
+  it('a card made on the sign-in is the owner\'s only with outward false said; without a sign-in it stays the agent\'s', async () => {
+    const c = setup();
+    const own = await request(c.app).post('/work-board/cards').set(as('live')).send(CARD);
+    expect(own.status).toBe(201); expect(own.body.card.approvalRequired).toBe(false);
+    const { outward: _o, ...unsaid } = CARD;
+    for (const body of [unsaid, { ...CARD, outward: true }, { ...CARD, act: 'spend-over-budget' }]) {
+      const r = await request(c.app).post('/work-board/cards').set(as('live')).send(body);
+      expect(r.status).toBe(403); expect(r.body.proof).toBe('pin');
+    }
+    expect((await request(c.app).post('/work-board/cards').set(bearer()).send(CARD)).body.card.approvalRequired).toBe(true);
+  });
+
+  it('a change on the sign-in stays inside the border, also when it is written under `fields`', async () => {
+    const c = setup(); const card = agentCard(c.svc); const outward = agentCard(c.svc, { outward: true });
+    const edit = (id: string, body: Record<string, unknown>) => request(c.app).post(`/work-board/cards/${id}/records`).set(as('live')).send({ kind: 'edited', ...body });
+    expect((await edit(card.id, { title: 'Pick a hall' })).status).toBe(200);
+    expect(c.svc.view(card.id)!.card).toMatchObject({ title: 'Pick a hall', outward: false });
+    for (const [id, body] of [[card.id, { outward: true }], [card.id, { fields: { outward: true } }], [outward.id, { fields: { outward: false } }], [card.id, { act: 'secret' }]] as const) {
+      const r = await edit(id, body);
+      expect(r.status, JSON.stringify(body)).toBe(403); expect(r.body.proof).toBe('pin');
+    }
+    expect(c.svc.view(card.id)!.card.outward).toBe(false);
+    expect(c.svc.view(outward.id)!.card.outward).toBe(true);
   });
 });
 

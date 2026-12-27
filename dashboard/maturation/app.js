@@ -1,11 +1,15 @@
 // Standalone maturation board (docs/specs/maturation-board.md §7). Shares the
 // console's token (one PIN unlock covers both) and renders the same module.
-import { el } from '../console/ui.js';
+import { el, signInRefused } from '../console/ui.js';
 import { renderMaturation } from '../console/maturation-board.js';
 
 const TOKEN_KEY = 'instar_token'; // shared with the console and the legacy dashboard
+const LOGOUT_FENCE_KEY = 'instar_console_logout_fence'; // also the console's: changes with every sign-out
 const THEME_KEY = 'instar_console_theme';
 let token = '';
+let signIn = 0; // counts sign-ins and sign-outs, so a late answer is known as one
+let fence = null;
+let timer = null;
 
 function applyTheme() {
   let t = 'dark';
@@ -14,14 +18,18 @@ function applyTheme() {
 }
 
 async function get(path, timeoutMs = 5000) {
+  const mine = signIn;
+  const late = { ok: false, reason: 'not signed in' }; // an answer to an earlier sign-in says nothing about this one
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const r = await fetch(path, { headers: { Authorization: `Bearer ${token}` }, signal: ctl.signal, cache: 'no-store' });
-    if (r.status === 401 || r.status === 403) { signOut(); return { ok: false, reason: 'not signed in' }; }
+    const refused = await signInRefused(r);
+    if (mine !== signIn) return late;
+    if (refused) { signOut(); return late; }
     if (r.status === 503) return { ok: false, reason: 'switched off on this agent' };
     if (!r.ok) return { ok: false, reason: `the server answered ${r.status}` };
-    try { return { ok: true, data: await r.json() }; } catch { return { ok: false, reason: 'the answer was not readable' }; }
+    try { const data = await r.json(); return mine === signIn ? { ok: true, data } : late; } catch { return { ok: false, reason: 'the answer was not readable' }; }
   } catch (e) {
     return { ok: false, reason: e && e.name === 'AbortError' ? `no answer within ${Math.round(timeoutMs / 1000)} seconds` : 'the server could not be reached' };
   } finally { clearTimeout(t); }
@@ -38,10 +46,20 @@ async function validToken(t) {
   try { return (await fetch('/sessions', { headers: { Authorization: `Bearer ${t}` }, cache: 'no-store' })).ok; } catch { return false; }
 }
 
+function stored(name) { try { return localStorage.getItem(name); } catch { return null; } }
+
 function signOut() {
-  try { localStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ }
+  signIn++;
+  clearInterval(timer);
+  try {
+    // Another tab may have unlocked again already, even with the same key: then only this page locks.
+    if (stored(TOKEN_KEY) === token && stored(LOGOUT_FENCE_KEY) === fence) {
+      localStorage.setItem(LOGOUT_FENCE_KEY, globalThis.crypto?.randomUUID?.() || `${Date.now()}:${Math.random()}`);
+      localStorage.removeItem(TOKEN_KEY);
+    }
+  } catch { /* storage blocked */ }
   token = '';
-  renderUnlock();
+  renderUnlock('Your sign-in has ended. Unlock to continue.');
 }
 
 function renderUnlock(message) {
@@ -77,6 +95,8 @@ function renderUnlock(message) {
 }
 
 function start() {
+  signIn++;
+  fence = stored(LOGOUT_FENCE_KEY);
   const main = el('main', { class: 'main mb-standalone' });
   const top = el('header', { class: 'mb-top' },
     el('a', { href: '/dashboard/console/', text: '← Console' }),
@@ -84,11 +104,15 @@ function start() {
   document.body.replaceChildren(top, main);
   const draw = () => renderMaturation(main, { get }, nav);
   draw();
-  setInterval(() => { if (document.visibilityState === 'visible') draw(); }, 60_000);
+  clearInterval(timer);
+  timer = setInterval(() => { if (document.visibilityState === 'visible') draw(); }, 60_000);
 }
 
 (async function boot() {
   applyTheme();
-  try { token = localStorage.getItem(TOKEN_KEY) || ''; } catch { token = ''; }
-  if (await validToken(token)) start(); else renderUnlock();
+  const seen = [stored(TOKEN_KEY), stored(LOGOUT_FENCE_KEY)];
+  token = seen[0] || '';
+  const valid = await validToken(token);
+  // Signed out or in again elsewhere during the check: the answer is about a sign-in that is over.
+  if (valid && stored(TOKEN_KEY) === seen[0] && stored(LOGOUT_FENCE_KEY) === seen[1]) start(); else renderUnlock();
 })();

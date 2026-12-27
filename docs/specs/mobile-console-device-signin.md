@@ -16,6 +16,7 @@ single-run-completable: true
 frontloaded-decisions: 8
 cheap-to-change-tags: 0
 contested-then-cleared: 1
+related-work-review-sha256: 49a00055ef71008cdc323fa26c844fba6ffbf09dbc6bd8b860e6817a096bf164
 ---
 
 ## 1. Problem
@@ -65,7 +66,19 @@ New public route `POST /dashboard/console-ticket {ticket}`, registered beside `/
 3. `400` when the body has no string `ticket` of at most 128 characters.
 4. Consume: look up the ticket's SHA-256 and **delete it before anything else**. A known ticket is always judged, whatever other callers are doing. Unknown or expired → a throughput limit applies to this path only (10 a minute per client address, 120 a minute in total, in memory; over it → `429`), then `401 ticket-invalid`; these refusals touch no disk except the aggregated row of §3.4. So an anonymous caller cannot crowd out the operator's real ticket. Behind the tunnel and Tailscale serve every remote caller shares the loopback address, so the per-address limit is effectively global there; that is harmless precisely because a known ticket is judged before any limit. The ticket must be redeemed through the Host it was minted for (the request's `Host` header and the signed Host, which is the Host the device signature was verified against: with multi-route, the request's own `Host` among this machine's proven names; otherwise the host stored when the phone paired, itself read from the pairing request's `Host`. Both fronts pass the original `Host` through, which pairing and multi-route already depend on; both normalized the way the device authenticator normalizes them: lowercase, `:443` and a trailing dot removed); another Host → `401 ticket-invalid`.
 5. Re-check the device **now**: pairing still on, the device still `active` in the registry, no revocation row in the device-key ledger, its person still the owner. Otherwise `401 device-not-active`.
-6. Audit `redeemed`; answer `200 { token }` with `Cache-Control: no-store`. The answer carries **only** the API token, the value `/dashboard/unlock` returns. It never carries an operator session token, so every PIN-confirmed action in the console still asks for the PIN.
+6. Audit `redeemed`; answer `200 { token, everydayProof }` with `Cache-Control: no-store`. The answer carries the API token, the value `/dashboard/unlock` returns, and (added later at the owner's request, §3.3a) a proof that counts for one everyday work card at a time. It never carries an operator session token, so every other PIN-confirmed action in the console still asks for the PIN.
+
+### 3.3a The everyday-card exception
+
+The owner asked later not to be asked for the PIN at every card after the phone was unlocked. The redeem therefore also returns `everydayProof: { token, expiresAt }`, in the ordinary and in the scoped answer. It is a random secret kept by the server in memory as a hash, lasts 15 minutes, is not renewed by use, and is tied to the phone and to the sign-in it was handed out with. The page holds it in memory only and sends it as `X-Instar-Everyday-Proof`, on the work board's routes alone. At every use the server checks again that the phone is active and may approve, and that the console-ticket switch is on. A new PIN ends every proof handed out before.
+
+What it opens is decided by the server from the stored card (`src/server/everydayCards.ts`), never by the page: one card that stays inside, asks for everyday work and is not marked for the phone or as an open decision. An inside card that names no act counts as everyday: the server judges the card's fields, not its text, and only named sensitive acts are kept out. The owner still sees what the tap covers, and an answer on the board gives no right to spend, to hand out a secret or to send something outside. A card that sends something outside or costs money, removing a card's text, "stop asking me about this", several cards at once and the board's settings keep the PIN. No other route of the server accepts this proof.
+
+The proof follows the unlock of the app, not a fresh Face ID for each card. The app may reuse an unlock that is up to 5 minutes old, and the phone passcode counts as on every iPhone, so the last everyday tap can come about 20 minutes after the unlock. A page that is loaded again gets no new proof from an old ticket and asks for the PIN once.
+
+A page can also be open without a proof: it was open for more than 15 minutes, or the phone had a saved sign-in, which wins over a ticket at the start. For that case the page asks the app at the owner's tap, and only when the card would otherwise need the PIN: `window.webkit.messageHandlers.instarFreshSignIn.postMessage({})` answers with one single-use ticket or null. The page redeems it as at the start, keeps the proof only when it belongs to the sign-in the page already uses, and sends the tap again. This happens only after an answer that says nothing was done. No handler (an older app, or a browser), a refusal, no answer within a minute or a failed redeem all lead to the PIN box.
+
+The PIN box takes the place of the form a person was typing in. A typed answer, the note of a close and the fields of "Make a card" are therefore kept in the memory of the page until the act succeeded, the person cancels the form or signs out. Closing the PIN box sends nothing and keeps them. They come back for the same card and the same question only.
 
 ### 3.4 The audit trail
 
@@ -124,7 +137,7 @@ For the console home only: `ConsoleView` with `path == nil` **and** an agent who
 
 ## Security
 
-- **Authority equals a PIN unlock, minus the operator session.** The redeem returns the same API token `/dashboard/unlock` returns, to the operator's own approved phone, and nothing more: no operator session token, so PIN-confirmed actions still ask for the PIN. The PIN (something the operator knows) is replaced by the phone's owner authentication, which the server verifies through the presence key, plus possession of the paired device key.
+- **Authority equals a PIN unlock, minus the operator session.** The redeem returns the same API token `/dashboard/unlock` returns, to the operator's own approved phone, and beside it only the proof for everyday work cards (§3.3a): no operator session token, so all other PIN-confirmed actions still ask for the PIN. The PIN (something the operator knows) is replaced by the phone's owner authentication, which the server verifies through the presence key, plus possession of the paired device key.
 - **Deliberate change to the device-keys rule.** `mobile-device-keys.md` promised that nothing a device receives outlives its revocation. The console web view already broke this whenever the PIN was typed in the app (and kept the token on disk). This spec makes the exception explicit and narrower: on a device-key agent the token reaches the phone's console only through an owner-authenticated ticket or a typed PIN (both as today's PIN unlock allows), lives only in memory while the console is open, and the stale on-disk copy is purged, except where a token agent in the app shares the same site (the purge would sign that agent out; that record is left and the skip is logged). A phone revoked while its console is open keeps its local copy of that token until the screen closes; the token itself stays valid on the server, for that copy or any copy taken from it, until the API token is rotated, exactly as for a PIN-unlocked browser tab. The inherited limit, that the console's whole authority is one unscoped token, is filed as feedback `fb-d588d77a-cf8` for a device-bound console session.
 - **Why a ticket, not the token straight from the mint.** The mint already proves everything the redeem re-checks, so the app could receive the token directly. The ticket keeps the token out of the app's native code entirely (no network-stack buffers, no user script carrying it, nothing to leak into logs or crash reports): it is created on the server and handed only to the console page on its own origin, through the same storage path the PIN unlock uses. The cost is one public route whose only input is a 256-bit single-use secret.
 - **Why not passkeys.** WebAuthn in the web view would need an associated-domains entitlement for every agent's hostname, which arbitrary agent hosts cannot provide.
@@ -164,13 +177,129 @@ Challenges and tickets are minted and redeemed on one machine, in that machine's
 
 ## Frontloaded Decisions
 1. **Ticket and challenge lifetime 60 s, single use, 4 per device and 64 total.** The app redeems within seconds; anything longer widens exposure.
-2. **The redeem returns only the API token**, never the operator session: strictly within a PIN unlock, and per-action PIN confirmation stays.
+2. **The redeem returns the API token and the everyday-card proof (§3.3a)**, never the operator session: strictly within a PIN unlock, and per-action PIN confirmation stays for everything that is not one everyday card.
 3. **Owner phones only.** MSP phones keep the PIN box.
 4. **No attempt lockout on redeem**, only a throughput limit on the unknown-ticket path (10/min per address, 120/min total). A 256-bit secret is not guessable; a lockout, or a limit applied before the lookup, would let an attacker block the operator.
 5. **The presence key accepts the passcode as well as biometrics** (`.userPresence`), matching iOS's fallback and the app lock.
 6. **The device-bound console session is not built here.** It would mean a second console session mechanism accepted by the bearer gate, the WebSocket, the job-events stream and about 14 inline token comparisons, against the brief's direction to reuse the PIN unlock's session. Recorded as feedback `fb-d588d77a-cf8`.
 7. **Device-key agents' web view becomes non-persistent**, honouring `mobile-device-keys.md`. On an older server without the routes, the PIN is asked each time the console opens instead of once; accepted, because the old behaviour kept the API token on disk past revocation.
 8. **Approval source:** the operator's request in topic 134088 (2026-11-03 21:48 PST). The design grants nothing beyond what a PIN unlock gives the same operator.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-27T00:52:00Z",
+  "paths": [
+    "src/server/mobileConsoleTicket.ts",
+    "src/server/PhoneDesktopSessionStore.ts",
+    "src/server/workBoardRoutes.ts",
+    "dashboard/console/ui.js",
+    "dashboard/console/work.js",
+    "dashboard/console/make-card.js"
+  ],
+  "keywords": [
+    "dashboard PIN",
+    "operator session",
+    "console ticket",
+    "everyday card",
+    "Face ID",
+    "passkey"
+  ],
+  "semanticScope": "A sign-in that was already checked (PIN unlock or the phone's console ticket) counts for single everyday work cards for 15 minutes instead of a PIN at every card",
+  "mergedLookbackHours": 56,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "GET /projects read on 26 December 2026, 51 registered projects, compared by title and subject",
+      "locator": "repo:.instar/state/handoffs/card-standard-audit/PROJECT.md",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "project one-decision-card",
+          "decision": "extend",
+          "reason": "Owns the cards and the order this exception follows"
+        },
+        {
+          "ref": "project identity-security-levels",
+          "decision": "reuse",
+          "reason": "Decides which card may use a proof that is not a fresh PIN; its limits are built in"
+        },
+        {
+          "ref": "project instar-iphone-app",
+          "decision": "reuse",
+          "reason": "Sends a fresh ticket at each opening of the console; no change in the app is needed for that"
+        }
+      ]
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "git grep for console-ticket, dashboard PIN and operator session over docs/specs on main",
+      "locator": "repo:docs/specs/work-board-asks.md",
+      "matchCount": 4,
+      "matches": [
+        {
+          "ref": "docs/specs/work-board-asks.md",
+          "decision": "extend",
+          "reason": "Defines the PIN at every console tap; the exception applies to single everyday cards only, the checks of card, content and question stay"
+        },
+        {
+          "ref": "docs/specs/level1-everyday-answers.md",
+          "decision": "set-aside",
+          "reason": "Lowers the proof for signed taps of the app; the proof here is another one and serves only the console"
+        },
+        {
+          "ref": "docs/specs/browser-setup-no-second-pin.md",
+          "decision": "reuse",
+          "reason": "Same idea for setting up a browser: one PIN unlock is used again within its 15 minutes"
+        },
+        {
+          "ref": "docs/specs/owner-authentication.md",
+          "decision": "set-aside",
+          "reason": "Plans passkeys in the browser; a larger piece of its own"
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "gh pr list --state open on 26 December 2026: four open changes, none touches the paths",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 0,
+      "matches": []
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "gh pr list --state merged, the last 300 (since 24 December 2026), searched by PIN, Face ID, work card, ticket, board, passkey, phone and unlock",
+      "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Amerged",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5171",
+          "decision": "reuse",
+          "reason": "Approve and Hold under a message for one everyday card; its rule of what is everyday was compared with this one"
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5155",
+          "decision": "reuse",
+          "reason": "Keeps the shared limit on wrong PINs right; a PIN sent along is still counted there"
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5351",
+          "decision": "reuse",
+          "reason": "Removes a phone only when its machine confirms; a removed phone's proof ends at its next use"
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "GET /projects on 26 December 2026; no registered project has this exception as its own subject",
+      "locator": "repo:.instar/state/handoffs/card-standard-audit/PROJECT.md",
+      "matchCount": 0,
+      "matches": []
+    }
+  }
+}
+```
 
 ## Rollback
 

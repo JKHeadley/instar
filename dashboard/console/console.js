@@ -48,7 +48,7 @@ import { createLifecycle, splitHash } from './page-lifecycle.js';
 import { renderChats } from './chats.js';
 import { UNFINISHED_KEY } from './chats-model.js';
 import { renderDocuments } from './documents.js';
-import { sheetIsOpen, closeSheet, unlockCheck, machineIssue, MACHINES_PAGE, newArrival, refreshHeld, setKids, rememberOperatorSession, forgetOperatorSession } from './ui.js';
+import { signInRefused, sheetIsOpen, closeSheet, unlockCheck, machineIssue, MACHINES_PAGE, newArrival, refreshHeld, setKids, rememberOperatorSession, rememberCardProof, forgetCardProof, hasDrafts, forgetDrafts } from './ui.js';
 
 const TOKEN_KEY = 'instar_token';      // shared with the legacy dashboard
 const LOGOUT_FENCE_KEY = 'instar_console_logout_fence';
@@ -134,10 +134,7 @@ async function getOnce(path, timeoutMs) {
     const needs = path.split('?', 1)[0] === '/needs';
     if (needs && r.headers.has('X-Instar-Saved-At')) return failure('a current list was not available');
     if (r.status === 403 && needs) return { ...failure('the server answered 403'), status: r.status };
-    if (r.status === 401 || r.status === 403) {
-      // The server's reason decides: 403 is also the refusal of one read, and that ends no sign-in.
-      const why = r.status === 403 ? await r.json().catch(() => null) : null;
-      if (r.status === 403 && why?.error !== 'Invalid auth token') return { ...failure('the server answered 403'), status: r.status };
+    if (await signInRefused(r)) {
       if (signIn === authGeneration) signInEnded();
       return { ...failure('not signed in'), status: r.status };
     }
@@ -212,7 +209,7 @@ function signedOutElsewhere(message = 'You were signed out in another tab. Unloc
   token = '';
   controller?.dispose();
   lifecycle.dispose();
-  forgetOperatorSession();
+  forgetCardProof(); forgetDrafts();
   net.clear();
   if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
   refreshCurrent = null;
@@ -255,7 +252,7 @@ function signInEnded() {
     }
   } catch { /* storage may be unavailable; this tab still locks */ }
   const waiting = getConsoleOutbox()?.stored ? ' Messages you already sent from here are saved in this browser until they go out.' : '';
-  const typed = [...document.querySelectorAll('textarea')].some((t) => t.value !== t.defaultValue) ? ' Text you had only typed is lost.' : '';
+  const typed = hasDrafts() || [...document.querySelectorAll('textarea')].some((t) => t.value !== t.defaultValue) ? ' Text you had only typed is lost.' : '';
   signedOutElsewhere(`Your sign-in has ended. Unlock to continue.${waiting}${typed}`);
 }
 
@@ -993,7 +990,7 @@ const net = installNetState({ getToken: () => token, onBack: async () => {
   // An owner's paired phone opens signed in without the PIN (mobile-console-device-signin §3.5).
   let ticket = '';
   try { ticket = takeTicket(sessionStorage); } catch { ticket = ''; }
-  const signIn = await signInAtBoot({ storedToken: token, ticket, fetchFn: (p, o) => fetch(p, o) });
+  const signIn = await signInAtBoot({ storedToken: token, ticket, fetchFn: (p, o) => fetch(p, o), keep: rememberCardProof });
   if (signIn.via === 'ticket') {
     // Stored exactly as the PIN unlock stores it.
     try { localStorage.setItem(TOKEN_KEY, signIn.token); } catch { /* storage blocked */ }

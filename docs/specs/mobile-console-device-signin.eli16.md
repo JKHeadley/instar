@@ -20,7 +20,7 @@ The phone gets a second key in its secure chip that refuses to sign anything unt
 
 **A revoked phone gets nothing.** It cannot ask for a pass, and a pass it got a moment before being revoked is refused when traded in.
 
-**Nothing extra is handed out.** The pass returns the same key a PIN unlock returns, never the separate "operator proof" used for sensitive actions.
+**Only one small thing extra is handed out.** The pass returns the same key a PIN unlock returns, and since a later request of the owner also a proof for everyday work cards: for 15 minutes the owner can answer, approve or close one such card at a time without the PIN. A card that sends something outside or costs money still asks for it, and so does everything else that needed the PIN before. The separate "operator proof" used for sensitive actions is never handed out.
 
 **Nothing is left lying around.** The pass is never in a link, is stored by the agent only as a fingerprint, and is written in the audit log only as a short reference. The console screen on the phone now keeps nothing on disk, and the app clears an access key an earlier PIN unlock had left behind. That is stricter than today, where a PIN typed once in the app stays on the phone even after the phone is revoked.
 

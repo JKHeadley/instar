@@ -11,7 +11,7 @@
  * claimed, confirmed, reopened; a stale tap refused; and a restart (a fresh index from the
  * journal, across a rotation) that still shows the approval.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,6 +30,11 @@ import { WorkBoardRuntime } from '../../src/core/WorkBoardRuntime.js';
 import { workCardJournalFiles } from '../../src/core/BackupManager.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
+import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
+import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
+import { presenceMessage } from '../../src/server/mobileConsoleTicket.js';
+import { markApproverForTest } from '../../src/server/mobileApprover.js';
+import { makeDevice } from '../helpers/mobileDevice.js';
 
 const AUTH = 'test-e2e-work-board';
 const PIN = '482913';
@@ -145,6 +150,73 @@ describe('Work Board E2E (feature is alive)', () => {
       expect((await tap('q1')).body.deduped).toBe(true);
       expect(rig.runtime.svc.view(cardId)!.card.taps).toHaveLength(1);
     } finally { await server.stop(); rig.runtime.stop(); rig.journal.close(); }
+  });
+
+  it('signed in once with the PIN, or from the owner\'s phone, everyday cards need no PIN; the proof opens nothing else and ends with the PIN, the phone and the clock', async () => {
+    const { config, stateDir } = mkConfig(true);
+    const HOST = 'everyday-cards-e2e.example.dev';
+    Object.assign(config, { developmentAgent: true, mobilePairing: { multiRoute: { enabled: false } }, tunnel: { enabled: true, type: 'named', token: 'x', hostname: HOST }, threadline: { ownerName: 'Sam' } });
+    await new MachineIdentityManager(stateDir).generateIdentity({ name: 'e2e machine' });
+    const rig = mkRuntime(stateDir); rig.runtime.start();
+    const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as never;
+    // Before the server: its stores keep the clock they find when they are made.
+    const real = Date.now.bind(Date); let ahead = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + ahead);
+    const server = new AgentServer({ config, sessionManager: { ...(sm() as object), on: () => undefined } as never, state: new StateManager(stateDir), tunnel, workBoard: () => rig.runtime, workBoardLate: { ledgerNote: null, ownerPersonKey: null, displayName: null } });
+    const app = server.getApp();
+    try {
+      const approve = async (headers: Record<string, string>, over: Record<string, unknown> = {}) => {
+        const made = await request(app).post('/work-board/cards').set(auth()).send({ title: 'Tidy the list', need: 'Internal clean-up.', doneWhen: [{ id: 'd1', text: 'List tidy' }], outward: false, recommendation: 'Do it.', whyYou: 'It is your list.', ...over });
+        expect(made.status, JSON.stringify(made.body)).toBe(201);
+        return request(app).post(`/work-board/cards/${made.body.cardId}/tap`).set(auth()).set(headers).send({ action: 'approve', materialHash: made.body.card.materialHash, titleHash: made.body.card.titleHash });
+      };
+      const unlocked = await request(app).post('/dashboard/unlock').send({ pin: PIN });
+      expect(unlocked.status, JSON.stringify(unlocked.body)).toBe(200);
+      const byPin = { 'X-Instar-Operator-Session': unlocked.body.operatorSessionToken as string };
+      expect((await approve(byPin)).body.card).toMatchObject({ approved: true, taps: [{ by: { proof: 'console PIN' } }] });
+      expect((await approve(byPin)).status).toBe(200);
+      expect((await approve(byPin, { outward: true })).body).toMatchObject({ error: 'person-required', proof: 'pin', why: 'outward' });
+      expect((await approve({})).body).toMatchObject({ error: 'person-required', proof: 'sign-in' });
+
+      // The owner's phone: Face ID signs, the ticket is redeemed once, and the page gets a proof of its own.
+      const pairing = server.mobilePairing!; const dev = makeDevice(); const presence = makeDevice();
+      const pending = pairing.devices.createPending({ deviceName: 'phone', label: null, publicKey: dev.publicKey, host: HOST });
+      if (!pending.ok) throw new Error('pairing');
+      const phoneId = pending.device.id;
+      pairing.devices.applyConfirm(phoneId, { ok: true });
+      markApproverForTest(pairing, phoneId, presence.publicKey);
+      let t = Date.now();
+      const send = (p: string, body: unknown) => {
+        const raw = JSON.stringify(body); const time = String(++t);
+        return request(app).post(p).set('Host', HOST).set('Content-Type', 'application/json').set('X-Instar-Device', phoneId).set('X-Instar-Device-Time', time)
+          .set('X-Instar-Device-Sig', dev.sign(canonicalString(phoneId, HOST, 'POST', p, time, Buffer.from(raw)))).send(raw);
+      };
+      const signIn = async () => {
+        const challenge = (await send('/mobile/console-ticket/challenge', {})).body.challenge as string;
+        const minted = await send('/mobile/console-ticket', { challenge, presenceSig: presence.sign(presenceMessage(phoneId, HOST, challenge)) });
+        expect(minted.status, JSON.stringify(minted.body)).toBe(200);
+        const r = await request(app).post('/dashboard/console-ticket').set('Host', HOST).send({ ticket: minted.body.ticket });
+        expect(r.body.operatorSessionToken).toBeUndefined();
+        return { 'X-Instar-Everyday-Proof': r.body.everydayProof?.token as string };
+      };
+      const byPhone = await signIn();
+      expect((await approve(byPhone)).body.card).toMatchObject({ approved: true, taps: [{ by: { proof: 'phone' } }] });
+      expect((await approve(byPhone, { outward: true })).status).toBe(403);
+      // It is no operator session: the header of the PIN sign-in does not take it.
+      expect((await approve({ 'X-Instar-Operator-Session': byPhone['X-Instar-Everyday-Proof'] })).status).toBe(401);
+
+      // 15 minutes from the sign-in, not renewed by the taps above.
+      ahead = 15 * 60_000 + 1_000;
+      for (const h of [byPin, byPhone]) expect((await approve(h)).body.error).toBe('operator-session-expired');
+      t = Date.now();
+      const again = await signIn();
+      expect((await approve(again)).status).toBe(200);
+      config.dashboardPin = '771144';
+      for (const h of [byPin, again]) expect((await approve(h)).status).toBe(401);
+      const last = await signIn();
+      pairing.devices.revoke(phoneId);
+      expect((await approve(last)).status).toBe(401);
+    } finally { clock.mockRestore(); await server.stop(); rig.runtime.stop(); rig.journal.close(); }
   });
 
   it('a card proposed, approved, briefed, asked, evidenced, finished and reopened through the real routes', async () => {

@@ -8,19 +8,25 @@ const PER_PHONE = 2;
  */
 export const OWNER_RECHECK_MS = 1_000;
 
+const digestOf = (token: string): string => createHash('sha256').update(token).digest('hex');
+
 /**
  * Remote Desktop sessions minted for the owner's phone after a Face ID presence proof
  * (docs/specs/mobile-owner-presence-pin.md §2.1). They are accepted ONLY where the desktop routes
  * accept the dashboard operator session, never by the other routes that session also unlocks.
  * Each is bound to the phone that minted it and is re-checked against that phone on every use,
  * so unpairing or revoking the phone ends it at once. Memory only; a restart ends them all.
+ *
+ * A second instance holds the everyday-card proofs of a console sign-in from the owner's phone
+ * (docs/specs/mobile-console-device-signin.md). Those are also bound to the bearer that sign-in handed out.
  */
 export class PhoneDesktopSessionStore {
-  private readonly sessions = new Map<string, { deviceId: string; expiresAtMs: number; checkedAtMs: number }>();
+  private readonly sessions = new Map<string, { deviceId: string; signIn: string; expiresAtMs: number; checkedAtMs: number }>();
 
-  constructor(private readonly now: () => number = Date.now, private readonly ttlMs = 15 * 60_000, private readonly max = 32) {}
+  constructor(private readonly now: () => number = Date.now, private readonly ttlMs = 15 * 60_000, private readonly max = 32, private readonly recheckMs = OWNER_RECHECK_MS) {}
 
-  issue(deviceId: string): { token: string; expiresAtMs: number } {
+  /** `signIn`: the bearer of the sign-in this session belongs to; it must then come with every use. */
+  issue(deviceId: string, signIn = ''): { token: string; expiresAtMs: number } {
     this.prune();
     // At most two live sessions per phone: a re-unlock before opening another desktop must not end the
     // session a running desktop rests on, which simply expires; a third drops the oldest.
@@ -33,7 +39,7 @@ export class PhoneDesktopSessionStore {
     }
     const token = randomBytes(32).toString('base64url');
     const expiresAtMs = this.now() + this.ttlMs;
-    this.sessions.set(this.digest(token), { deviceId, expiresAtMs, checkedAtMs: -Infinity });
+    this.sessions.set(this.digest(token), { deviceId, signIn: digestOf(signIn), expiresAtMs, checkedAtMs: -Infinity });
     return { token, expiresAtMs };
   }
 
@@ -41,14 +47,14 @@ export class PhoneDesktopSessionStore {
    * The phone this session belongs to, when the session is live AND that phone is still an active
    * owner phone right now; otherwise null (and a session whose phone stopped qualifying is dropped).
    */
-  verify(token: unknown, stillOwnerPhone: (deviceId: string) => boolean): string | null {
+  verify(token: unknown, stillOwnerPhone: (deviceId: string) => boolean, signIn = ''): string | null {
     if (typeof token !== 'string' || token.length === 0 || token.length > 256) return null;
     const key = this.digest(token);
     const row = this.sessions.get(key);
-    if (!row) return null;
+    if (!row || row.signIn !== digestOf(signIn)) return null;
     const t = this.now();
     if (row.expiresAtMs <= t) { this.sessions.delete(key); return null; }
-    if (t - row.checkedAtMs >= OWNER_RECHECK_MS) {
+    if (t - row.checkedAtMs >= this.recheckMs) {
       if (!stillOwnerPhone(row.deviceId)) { this.sessions.delete(key); return null; }
       row.checkedAtMs = t;
     }
@@ -79,5 +85,5 @@ export class PhoneDesktopSessionStore {
     for (const [k, s] of this.sessions) if (s.expiresAtMs <= t) this.sessions.delete(k);
   }
 
-  private digest(token: string): string { return createHash('sha256').update(token).digest('hex'); }
+  private digest(token: string): string { return digestOf(token); }
 }

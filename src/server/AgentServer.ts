@@ -428,7 +428,7 @@ import { TelegramSpendTopicChannel, spendAlertDeliveryId } from '../core/Telegra
 import { SpendAlertEmitters } from '../core/SpendAlertEmitters.js';
 import { isRegistryEntryActive, MachineIdentityManager, sign as signMachinePayload, verify as verifyMachinePayload } from '../core/MachineIdentity.js';
 import { DesktopDelegatedSessionStore } from '../core/DesktopDelegatedSessionStore.js';
-import { activeOwnerPhone, signedHost } from './mobileConsoleTicket.js';
+import { activeOwnerPhone, isConsoleTicketEnabled, signedHost } from './mobileConsoleTicket.js';
 import { isOwnerPresenceEnabled } from './mobileOwnerPresenceRoutes.js';
 import { PhoneDesktopSessionStore } from './PhoneDesktopSessionStore.js';
 import { OwnerApprovedActionStore } from './OwnerApprovedActionStore.js';
@@ -636,6 +636,8 @@ export class AgentServer {
   private readonly desktopDelegatedSessions = new DesktopDelegatedSessionStore();
   /** Desktop-only sessions the owner's phone mints with Face ID (docs/specs/mobile-owner-presence-pin.md §2.1). */
   private readonly phoneDesktopSessions = new PhoneDesktopSessionStore();
+  /** What a console sign-in from the owner's phone proves for everyday work cards, and only there. The phone is checked at every use. */
+  private readonly everydayCardProofs = new PhoneDesktopSessionStore(Date.now, 15 * 60_000, 32, 0);
   /** SEC-018: owner-approved sensitive actions (docs/specs/owner-approved-sensitive-action.md).
    *  One shared instance each — the phone's approval routes write, the MCP handler reads. Provided
    *  by server.ts (the same instances it hands the MCP http service) so both sides share state;
@@ -682,6 +684,7 @@ export class AgentServer {
       this.dashboardOperatorSessions.clear();
       // A new PIN ends every "a human is here" proof, the phone's desktop sessions included.
       this.phoneDesktopSessions.clear();
+      this.everydayCardProofs.clear();
       // SEC-044: a new PIN must also end every live scoped dashboard session (dst_). `revokeAll`
       // fires each family's onFamilyInvalidated listeners (closing open WS/SSE streams) and clears
       // the token/family/tombstone maps — a stolen dst_ does not survive a PIN rotation.
@@ -693,6 +696,13 @@ export class AgentServer {
 
   private verifyDashboardOperatorSession(token: string | undefined): boolean {
     return this.syncDashboardPinVersion()&&this.dashboardOperatorSessions.verify(token);
+  }
+
+  /** The work board's check for a console sign-in from the owner's phone: still that sign-in, still an approving owner phone. */
+  private verifyEverydayCardProof(token: string, bearer: string): boolean {
+    const svc = this.mobilePairing;
+    if (!svc || !isConsoleTicketEnabled(this.config) || !this.syncDashboardPinVersion()) return false;
+    return this.everydayCardProofs.verify(token, (deviceId) => mayApprove(svc, deviceId), bearer) !== null;
   }
 
   /**
@@ -3002,7 +3012,9 @@ export class AgentServer {
       // SEC-046: when the dashboard scoped-session feature is on, the console redeem mints a scoped
       // dst_ token (not the master), so this owner-phone sign-in path stays inside the scoped model.
       () => ((this.config as { security?: { dashboardScopedToken?: { enabled?: boolean } } }).security?.dashboardScopedToken?.enabled === true
-        ? this.dashboardSessionStore.issue() : null));
+        ? this.dashboardSessionStore.issue() : null),
+      // The PIN's version is noted first, so a PIN changed later ends this proof too.
+      (deviceId, bearer) => (this.syncDashboardPinVersion() ? this.everydayCardProofs.issue(deviceId, bearer) : null));
     // Multi-route own names: the tailscale-serve boot step + the bounded probe loop (§4.1).
     if (this.mobilePairing.ownNames && (options.mobileRoutes?.start ?? !process.env.VITEST)) this.mobilePairing.ownNames.start();
     {
@@ -7271,6 +7283,7 @@ export class AgentServer {
       subscriptionLoginLedger: options.subscriptionLoginLedger ?? null,
       subscriptionRelogin: options.subscriptionRelogin ?? null,
       verifyDashboardOperatorSession: (token: string | undefined) => this.verifyDashboardOperatorSession(token),
+      verifyEverydayCardProof: (token: string, bearer: string) => this.verifyEverydayCardProof(token, bearer),
       // SEC-002b: scoped dashboard session verify + stream-invalidation registration for SSE/WS.
       dashboardScopedSessionVerify: (token: string | undefined) =>
         (this.config as { security?: { dashboardScopedToken?: { enabled?: boolean } } }).security?.dashboardScopedToken?.enabled === true

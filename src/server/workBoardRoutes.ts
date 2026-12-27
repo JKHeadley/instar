@@ -33,6 +33,7 @@ import { sourceCardQuery, sourceCardsJson } from '../core/workSourceCards.js';
 import type { WorkBoardPickupController } from '../core/WorkBoardPickupController.js';
 import { isAgentInternalCard, isCardId, isRestrictingTap, type WorkRecordType } from '../core/WorkCardStore.js';
 import { boardPolicyRaises, raiseRefusal } from '../core/TrustRaiseGuard.js';
+import { createPinReason, editPinReason, tapPinReason, type PageProof, type PinReason } from './everydayCards.js';
 // agent-work-cards-default: POST /work-board/cards/:id/notes (agent / scoped session bound to the card or its source);
 // POST /work-board/not-started/approve and /approve-and-widen (the team owner's aggregated-row controls, PIN).
 
@@ -68,6 +69,8 @@ export interface WorkBoardRouteDeps {
   ownerPersonKey: () => string | null;
   /** Dashboard PIN check (createMandatePinCheck). Writes the refusal and returns false when it fails. */
   requirePin: (req: Request, res: Response, message: string) => boolean;
+  /** The sign-in the dashboard page holds, sent along as a header (everydayCards.ts). Absent: only the PIN counts. */
+  pageProof?: (req: Request) => PageProof;
   displayName: (personKey: string) => string;
   /** Append one server-written `Work board:` line (role agent + systemSource) to the card's conversation. */
   appendLine: (conversationKey: string, lineId: string, text: string) => Promise<void>;
@@ -305,20 +308,36 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
 
   // ── writes ─────────────────────────────────────────────────────────────────
 
-  /** Agent / scoped session / console-PIN owner. Returns the principal or writes a refusal. */
-  const writerOf = (req: Request, res: Response, pinMessage: string): WorkPrincipal | null => {
+  /** What an act without a PIN rests on: the page's sign-in, when the act is an everyday one. Writes the refusal otherwise. */
+  const proofFromPage = (req: Request, res: Response, why: PinReason | null): 'pin' | 'presence' | null => {
+    const proof = why ? null : deps.pageProof?.(req) ?? null;
+    if (proof === 'expired') { res.status(401).json({ error: 'operator-session-expired', message: 'The sign-in of this page ran out. Enter your PIN once more.' }); return null; }
+    if (!proof) res.status(403).json({ error: 'person-required', message: 'A tap is a person\'s: it needs the dashboard PIN (console) or Face ID (phone). The agent cannot tap.', proof: why ? 'pin' : 'sign-in', ...(why ? { why } : {}) });
+    return proof;
+  };
+
+  /**
+   * Agent / scoped session / the owner from the console. Returns the principal or writes a refusal. `pinReason`: why this
+   * write needs the PIN itself, or null when the sign-in the page holds is enough.
+   */
+  const writerOf = (req: Request, res: Response, pinMessage: string, pinReason: () => PinReason | null): WorkPrincipal | null => {
     const c = deps.caller(req);
     if (c.kind === 'session') {
       if (!c.conversationKey) { res.status(403).json({ error: 'session-not-bound' }); return null; }
       return { kind: 'session', conversationKey: c.conversationKey };
     }
     if (c.kind === 'bearer') {
-      // No PIN offered ⇒ the agent. A PIN offered ⇒ it must be right, and the write is the team owner's.
-      if ((req.body as { pin?: unknown } | undefined)?.pin === undefined) return { kind: 'agent' };
-      if (!deps.requirePin(req, res, pinMessage)) return null;
+      // No PIN and no sign-in offered ⇒ the agent. One offered ⇒ it must hold, and the write is the team owner's; a
+      // sign-in that no longer counts is refused, never taken for the agent.
+      let proof: 'pin' | 'presence' = 'pin';
+      if ((req.body as { pin?: unknown } | undefined)?.pin === undefined) {
+        if ((deps.pageProof?.(req) ?? null) === null) return { kind: 'agent' };
+        const p = proofFromPage(req, res, pinReason()); if (!p) return null;
+        proof = p;
+      } else if (!deps.requirePin(req, res, pinMessage)) return null;
       const owner = deps.ownerPersonKey();
       if (!owner) { res.status(409).json({ error: 'no-team-owner' }); return null; }
-      return { kind: 'person', personKey: owner, proof: 'pin', isOwner: true };
+      return { kind: 'person', personKey: owner, proof, isOwner: true };
     }
     res.status(401).json({ error: 'unauthorized' });
     return null;
@@ -326,7 +345,7 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
 
   router.post('/work-board/cards', async (req, res) => {
     const svc = gate(res); if (!svc) return;
-    const p = writerOf(req, res, 'Enter your dashboard PIN to add this card'); if (!p) return;
+    const p = writerOf(req, res, 'Enter your dashboard PIN to add this card', () => createPinReason((req.body ?? {}) as Record<string, unknown>)); if (!p) return;
     const { pin: _pin, ...body } = (req.body ?? {}) as Record<string, unknown>;
     const ask = svc.askFieldsRefusal(p, body, null); if (ask) { send(res, ask); return; }
     if (!(await specApprovalAllows(p, body, res))) return;
@@ -351,8 +370,11 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
       res.status(403).json({ error: 'server-owned-card', message: 'This card is written by Instar itself (an app version waiting for your phone); it cannot be changed here.' });
       return;
     }
-    let p = writerOf(req, res, 'Enter your dashboard PIN to change this card'); if (!p) return;
     const id = String(req.params.id);
+    const { pin: givenPin, kind: _k, recordType: _rt, ...rest } = body;
+    const fields = (body.fields && typeof body.fields === 'object' ? body.fields : rest) as Record<string, unknown>;
+    const whyPin = () => { const card = isCardId(id) ? svc.view(id)?.card : undefined; return hasOpenDecision(svc, id) ? 'phone-only' : card ? editPinReason(card, fields) : null; };
+    let p = writerOf(req, res, 'Enter your dashboard PIN to change this card', whyPin); if (!p) return;
     // A session bound to the card's SOURCE conversation (the Telegram topic that recorded the request) writes on it as if
     // bound to the card's own conversation (agent-work-cards-default §2); any other binding never finds the card.
     if (p.kind === 'session') {
@@ -361,10 +383,10 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
       // The session's own binding rides along: a question it writes is stamped with it, never with the card's key it was mapped to.
       p = { kind: 'session', conversationKey: v0.card.conversationKey, binding: p.conversationKey };
     }
-    const { pin: _pin, kind: _k, recordType: _rt, ...rest } = body;
-    const fields = (body.fields && typeof body.fields === 'object' ? body.fields : rest) as Record<string, unknown>;
     if (p.kind === 'person' && kind !== 'edited') { res.status(403).json({ error: 'agent-only' }); return; }
     if ((kind === 'edited' || kind === 'waiting-on') && !(await specApprovalAllows(p, fields, res))) return;
+    // The wait above may have let the card change; a write that rests on the page's sign-in is judged again.
+    if (p.kind === 'person' && givenPin === undefined && !proofFromPage(req, res, whyPin())) return;
     const before = svc.view(id);
     const wasApproved = !!before?.card.approvalValid;
     switch (kind) {
@@ -514,11 +536,17 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
       res.status(403).json({ error: 'phone-only-card', message: 'In the Instar iPhone app, go to Work, then Waiting on you. Open this card, tap Approve, and confirm with Face ID or passcode' });
       return;
     }
-    if ((req.body as { pin?: unknown } | undefined)?.pin === undefined) { res.status(403).json({ error: 'person-required', message: 'A tap is a person\'s: it needs the dashboard PIN (console) or Face ID (phone). The agent cannot tap.' }); return; }
-    if (!deps.requirePin(req, res, 'Enter your dashboard PIN to confirm')) return;
+    // Without a PIN only an everyday tap goes through, on the sign-in the page holds; the stored card decides, not the page.
+    const body = (req.body ?? {}) as Record<string, unknown>; const id = String(req.params.id);
+    let proof: 'pin' | 'presence' = 'pin';
+    if (body.pin === undefined) {
+      const card = isCardId(id) ? svc.view(id)?.card : undefined;
+      const given = proofFromPage(req, res, card ? tapPinReason(card, deps.phoneOnlyCard?.(id) === true || hasOpenDecision(svc, id), body) : null); if (!given) return;
+      proof = given;
+    } else if (!deps.requirePin(req, res, 'Enter your dashboard PIN to confirm')) return;
     const owner = deps.ownerPersonKey();
     if (!owner) { res.status(409).json({ error: 'no-team-owner' }); return; }
-    await applyTap(svc, req, res, { kind: 'person', personKey: owner, proof: 'pin', isOwner: true });
+    await applyTap(svc, req, res, { kind: 'person', personKey: owner, proof, isOwner: true });
   });
 
   // ── dismissal lessons (work-front-doors §6): the agent's own read; a phone or a scoped session gets none ──
