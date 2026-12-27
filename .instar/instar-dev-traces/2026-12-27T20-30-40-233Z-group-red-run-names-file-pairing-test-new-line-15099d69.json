@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-red-run-names-file-pairing-test-new-line",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T20:30:40.233Z",
+  "artifactPath": "upgrades/side-effects/group-red-run-names-file-pairing-test-new-line.md",
+  "artifactSha256": "df5f16f4873c573400c11fdd66e0d875432e7e58114f00b7d60331afff32697c",
+  "coveredFiles": [
+    "src/localVerify/orchestrator.ts",
+    "tests/e2e/threadline/pairing-v2-production-path-alive.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Up to five more lines in a result, and one header in a test; no route, setting, store or right is added.",
+  "eli16Path": "upgrades/side-effects/red-run-names-file-pairing-test-new-line.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-red-run-names-file-pairing-test-new-line.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "da365e377932a711c895175b9660f2ba78e68d168d18d6ab8e739b5feb76aa36",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T20:30:40.505Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
