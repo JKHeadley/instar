@@ -3,10 +3,15 @@
 # person or the agent typed and has not sent (machine self-maintenance, Part B).
 # Usage: chrome-unsaved.sh <profile-id|/absolute/user-data-dir>
 # Prints one line per tab, `tab <window>.<tab> yes|no|unreadable`, then `done`. Never prints a value.
-# yes: an input or textarea whose value differs from its default, a checkbox, radio or select
+# yes: an input or textarea whose value differs from its default, or was written after the page loaded
+# (a page program may move the default along with the text; an unattached copy of the field tells;
+# a helper field that its page marks as out of reach for people does not count there), a checkbox, radio or select
 # differing from its default, a chosen file, or a contenteditable element with any text (it has no
-# default to compare with, so any text counts). unreadable: the tab did not answer in 5 seconds,
-# the focus is inside a frame, or the page could not be read. Read-only: takes no focus, changes
+# default to compare with, so any text counts); the same inside a frame of
+# the page's own site and inside open page components.
+# unreadable: the tab did not answer in 5 seconds, the focus is inside a frame, there is a frame of
+# another site, however small or hidden (a payment or sign-in form: its fields cannot be read; only two
+# known pages without any field do not count), or the page could not be read. Read-only: takes no focus, changes
 # nothing on the page, runs in Chrome's isolated world. Used before any close; uncertainty keeps.
 # macOS only (Apple Events). Installed by instar into .instar/scripts/browser/.
 if [ "$(uname -s)" != "Darwin" ]; then
@@ -43,7 +48,7 @@ case "$P" in *[[:space:]]*) echo "ERR bad-profile-path: $P resolves to a path wi
 PID=$(ps -axo pid=,args= | K="--user-data-dir=$P" awk '/Google Chrome\.app\/Contents\/MacOS\/Google Chrome / && index($0" ", ENVIRON["K"]" ") && !/--type=/ && !/--remote-debugging-|--enable-automation|--test-type/ { print $1; exit }')
 [ -z "$PID" ] && { echo "NO_PID"; exit 1; }
 NONCE="nc$(/usr/bin/python3 -I -c 'import secrets; print(secrets.token_hex(8))')" || { echo "ERR nonce-failed" >&2; exit 1; }
-CHECK="(function(){var N='$NONCE';try{var a=document.activeElement;if(a&&(a.tagName==='IFRAME'||a.tagName==='FRAME'))return N+'unreadable';var y=false,els=document.querySelectorAll('input,textarea,select');for(var k=0;k<els.length&&!y;k++){var e=els[k],t=(e.type||'').toLowerCase();if(e.tagName==='SELECT'){for(var o=0;o<e.options.length;o++){if(e.options[o].selected!==e.options[o].defaultSelected)y=true}}else if(t==='checkbox'||t==='radio'){if(e.checked!==e.defaultChecked)y=true}else if(t==='file'){if(e.files&&e.files.length)y=true}else if(['hidden','submit','button','reset','image'].indexOf(t)<0){if(e.value!==e.defaultValue)y=true}}if(!y){var ce=document.querySelectorAll('[contenteditable]:not([contenteditable=false])');for(var c=0;c<ce.length;c++){if((ce[c].textContent||'').trim()){y=true;break}}}return N+(y?'yes':'no')}catch(x){return N+'unreadable'}})()"
+CHECK="(function(){var N='$NONCE';try{var a=document.activeElement;if(a&&(a.tagName==='IFRAME'||a.tagName==='FRAME'))return N+'unreadable';var blind=false,plain=['https://accounts.google.com/RotateCookiesPage','https://www.googletagmanager.com/ns.html'];var written=function(e){if(e.value!==e.defaultValue)return true;if(!e.value||(e.tabIndex<0&&e.getAttribute('aria-hidden')==='true'))return false;var c=e.cloneNode(true),v=c.value;c.defaultValue=v+'#';return c.value===v};var typed=function(d){var all=d.querySelectorAll('*');for(var k=0;k<all.length;k++){var e=all[k],g=e.tagName;if(e.shadowRoot&&typed(e.shadowRoot))return true;if(g==='SELECT'){for(var o=0;o<e.options.length;o++){if(e.options[o].selected!==e.options[o].defaultSelected)return true}}else if(g==='TEXTAREA'){if(written(e))return true}else if(g==='INPUT'){var t=(e.type||'').toLowerCase();if(t==='checkbox'||t==='radio'){if(e.checked!==e.defaultChecked)return true}else if(t==='file'){if(e.files&&e.files.length)return true}else if(['hidden','submit','button','reset','image'].indexOf(t)<0){if(written(e))return true}}else if(g==='IFRAME'||g==='FRAME'){var inner=null;try{inner=e.contentDocument}catch(x){}if(inner){if(typed(inner))return true}else{if(!plain.some(function(p){return (e.src||'').indexOf(p)===0}))blind=true}}}var ce=d.querySelectorAll('[contenteditable]:not([contenteditable=false])');for(var c=0;c<ce.length;c++){if((ce[c].textContent||'').trim())return true}return false};var y=typed(document);return N+(y?'yes':blind?'unreadable':'no')}catch(x){return N+'unreadable'}})()"
 JS="$CHECK" PID=$PID NONCE="$NONCE" osascript -l JavaScript <<'OSA'
 ObjC.import('Foundation');
 var env=$.NSProcessInfo.processInfo.environment;

@@ -1,0 +1,148 @@
+{
+  "ts": "2026-12-27T13:56:09.061Z",
+  "slug": "group-finished-browsers-and-short-answers-to-a-red-run",
+  "headCommit": "554ccad3638437dbcf204757c7dedeffaedb3a79",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 8,
+  "loc": 59,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/types.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/monitoring/machineMaintenance/BrowserCare.ts",
+      "src/monitoring/machineMaintenance/fleetScope.ts",
+      "src/templates/scripts/browser/chrome-unsaved.sh"
+    ],
+    "addedLines": 36,
+    "deletedLines": 23
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e2de4d05a8b92867914a117847f3c974c87f8bc46600cade5c00cf0132915e28",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/machine-maintenance-browser-care.test.ts",
+      "howCaught": "A round checks at most five browsers, asks each one once and never forces it; a case turns red if that changes. One run for each red at GitHub is held by tests/unit/localVerify/hostRedOwnFiles.test.ts."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections without a new timer or route. The first lets every agent do what one agent did already, only with browsers it opened itself, and makes the check before it stricter; the second keeps a small test run small.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T13-55-43-545Z-group-finished-browsers-and-short-answers-to-a-red-run-29772d04.json",
+      "hash": "378ef5ca84a96dba48605cb4d1ac841fe3760f09",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-finished-browsers-and-short-answers-to-a-red-run.md",
+      "hash": "0f55cd24d12e8e57d4b9ba5bd14bd90580170e3f",
+      "stagedHash": "0f55cd24d12e8e57d4b9ba5bd14bd90580170e3f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 94
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1dba20b4914c944663d193821643e322b6d53845",
+        "stagedBlob": "bc0ad9aa6ea5c1ecaf0f4c8dfa26c13cbaedd2df"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "507bfc1dcd6af88635275e8cf819afa85f6f54a5",
+        "stagedBlob": "3cbbe8e11dc05e124110a74a250a344057c5aeff"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "e0c3a983dce4c6923f367c3a3a45c64010e70b73",
+        "stagedBlob": "8cbf91d8efe74c0b38fc66f8269fac747b598800"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "cec0425308d30faa6f09a85da72820423ce74fb8",
+        "stagedBlob": "234545da7d0106004d80fc48dbd19c5b3c469af8"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 13,
+        "deleted": 5,
+        "baseBlob": "1e25af2dd59b3d02757a83d539baf612a01b57b6",
+        "stagedBlob": "dd8d60d6137eb69277ebbfab1041fea8569eefb1"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/BrowserCare.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "3512f382149d77f425084ba86d3cbce523046e12",
+        "stagedBlob": "cee29d84bb429a33e7edfdb3e70cdcdeab745eb9"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/fleetScope.ts",
+        "added": 5,
+        "deleted": 6,
+        "baseBlob": "0416c4f4e9eea1da2783bfd438b9311384d8e61f",
+        "stagedBlob": "f1ecc3b58c2855887cece87aed33fa88d4a943e8"
+      },
+      {
+        "path": "src/templates/scripts/browser/chrome-unsaved.sh",
+        "added": 9,
+        "deleted": 4,
+        "baseBlob": "2bf92b6660fcc432b569c373aeee889eea1f124c",
+        "stagedBlob": "3cc4354062dcf144aaf89f28e62e1ad53a4e259f"
+      }
+    ]
+  }
+}

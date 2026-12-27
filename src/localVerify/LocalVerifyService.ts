@@ -3159,8 +3159,7 @@ export class LocalVerifyService {
       && this.startupCreditProofHead !== sha
       && (this.localMainBaselineAt === null || now - this.localMainBaselineAt >= MAIN_VERIFY_LIMITS.independentBaselineMs)
       && (this.lastMainBaselineRequestAt === null || now - this.lastMainBaselineRequestAt >= MAIN_VERIFY_LIMITS.independentBaselineMs)
-      // The clock's own check brings the baseline. Only a machine that never checked main itself asks at once.
-      && !(this.trust().anchor && this.mainChecksRunByClock())) {
+      && !this.clockBringsMainBaseline()) {
       this.enqueueMain(sha, 'head-changed');
     }
     if (!this.health.isHealthy() && !this.cfg.peerOnly) this.onRedMainHead(sha);
@@ -4564,7 +4563,8 @@ export class LocalVerifyService {
     });
     // A must-run mark carried over from a replaced entry binds this head as well.
     if (carried) this.voidMainCreditReceiptForMustRun(sha);
-    if (this.mainBaselineRequired()) this.lastMainBaselineRequestAt = this.now();
+    // A question about GitHub's red files asks for no baseline while the clock brings that.
+    if (this.mainBaselineRequired() && !(focus && hostRed && this.clockBringsMainBaseline())) this.lastMainBaselineRequestAt = this.now();
     this.audit({ event: focus && d.action === 'push' ? 'main-focus-queued' : 'main-queued', headSha: sha, why: auditWhy });
     if (pump) this.pump();
   }
@@ -5982,6 +5982,11 @@ export class LocalVerifyService {
   /** The switch is on and main is healthy, so its full checks are left to the clock. */
   private mainChecksRunByClock(): boolean {
     return this.mainCheckByClockOn() && this.health.isHealthy();
+  }
+
+  /** The clock's own full check brings a missing baseline. Only a machine that never checked main itself asks at once. */
+  private clockBringsMainBaseline(): boolean {
+    return !!this.trust().anchor && this.mainChecksRunByClock();
   }
 
   /**
@@ -13273,7 +13278,10 @@ export class LocalVerifyService {
     const inputPath = path.join(this.runsDir, `${token}.input.json`);
     const resultPath = path.join(this.runsDir, `${token}.result.json`);
     const logFile = path.join(this.runsDir, `${token}.log`);
-    if (entry.mainFailureFiles && (entry.kind !== 'main' || entry.peerAttempt || this.mainBaselineRequired()
+    // A due baseline turns a run of a few files into the full check, but not a question about GitHub's red files while
+    // the clock brings that check: each such red would otherwise cost a full check of main by day.
+    if (entry.mainFailureFiles && (entry.kind !== 'main' || entry.peerAttempt
+      || (this.mainBaselineRequired() && !(entry.hostRed && this.clockBringsMainBaseline()))
       || !this.health.isHealthy() || (!entry.hostRed && this.health.snapshot().lastGreenHead !== entry.headSha))) {
       delete entry.mainFailureFiles;
       this.voidMainCreditReceiptForMustRun(entry.headSha);
@@ -13362,7 +13370,7 @@ export class LocalVerifyService {
 
     // Spend priority at launch attempt. A spawn failure leaves the baseline due but
     // cannot repeatedly jump ahead of ready PRs.
-    if (entry.kind === 'main' && !entry.peerAttempt && this.fairShareState().localBaselineOverdue) {
+    if (entry.kind === 'main' && !entry.peerAttempt && !entry.mainFailureFiles && this.fairShareState().localBaselineOverdue) {
       this.baselinePriorityUsed = true;
     }
     const childArgs = [this.cfg.mainEntry, '--input', inputPath, '--result', resultPath, '--attempt-token', token];

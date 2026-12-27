@@ -211,7 +211,7 @@
     },
     {
       "path": "src/templates/scripts/browser/chrome-unsaved.sh",
-      "sha256": "ea60fa59e0fe3d4bf23b6c8b043d7e5fc1ea60f64809561105ea22aafcbd87e5",
+      "sha256": "475e13f3175afeb1e36ac60586416505544a3924ad51f3243c6a31c837dfd7e4",
       "reason": "machine-self-maintenance Part B: a read-only per-tab unsaved-input check; prints yes/no/unreadable per tab and gates nothing itself (the sweep reads its answer before it asks a finished browser to quit; an unreadable tab keeps the browser open)"
     },
     {

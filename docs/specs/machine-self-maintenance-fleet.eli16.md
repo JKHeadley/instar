@@ -33,3 +33,5 @@ The parent design's evidence bar for the watch-only drain is 14 rehearsal nights
 ## What a reader needs to decide
 
 Nothing. The only owner-reserved step in this area, signing a machine up, is not offered by this change.
+
+**Changed on 26 December 2026.** One part now acts on every agent: the browser sweep asks a finished browser to quit, once and never by force. Only browsers the agent opened itself and recorded count, and it keeps one that holds unsent text, a running download or a page it cannot read, or while somebody is at the machine.

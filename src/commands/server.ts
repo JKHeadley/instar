@@ -30241,7 +30241,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           log: (line) => console.log(pc.yellow(`  [machine-maintenance] ${line}`)),
         });
         // Browser care (Part B): the sweep asks finished browsers of our own ledger to quit, never
-        // by force, on a development agent; elsewhere it only notes. Only the macOS normal-Chrome helpers keep a ledger.
+        // by force, on every agent. Only the macOS normal-Chrome helpers keep a ledger.
         const { BrowserCareSweep, normalizeBrowserCare, parseChromeProcesses, setActiveBrowserCare, DOWNLOAD_FRESH_MS } = await import('../monitoring/machineMaintenance/BrowserCare.js');
         let buildBrowserCare: (() => InstanceType<typeof BrowserCareSweep>) | null = null;
         if (process.platform === 'darwin') {
@@ -30255,7 +30255,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             ledgerDir: path.join(config.stateDir, 'state', 'browser-instances'),
             logPath: path.join(config.stateDir, '..', 'logs', 'browser-care.jsonl'),
             // The sweep also stops when the master switch is off (read live), not only browserCare.enabled.
-            settings: mmScope.browserCareSettingsUnderMaster(() => normalizeBrowserCare(liveConfig.get<unknown>('machineMaintenance.browserCare', undefined), mmPlan.ownerParts), mmEnabled),
+            settings: mmScope.browserCareSettingsUnderMaster(() => normalizeBrowserCare(liveConfig.get<unknown>('machineMaintenance.browserCare', undefined), mmPlan.watch), mmEnabled),
             listChrome: async () => { const out = await read('chromeProcesses'); return out === null ? null : parseChromeProcesses(out); },
             tmuxSessions: async () => { const out = await read('tmuxSessions'); return out === null ? null : out.split('\n').map((l) => l.trim()).filter(Boolean); },
             inputIdleMs: async () => { const out = await read('inputIdle'); return out === null ? null : parseHidIdleMs(out); },

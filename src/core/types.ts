@@ -4030,7 +4030,7 @@ export interface InstarConfig {
     nonAgentTmuxSessions?: string[];
     /** Restarts without a new tap after the owner's one yes for this machine: 'on', 'dry-run' (only written down) or 'off'. Default 'dry-run'. */
     byItself?: 'on' | 'dry-run' | 'off';
-    /** Browser care (Part B): on a development agent the sweep asks finished browsers it opened to quit; elsewhere it only notes them. */
+    /** Browser care (Part B): the sweep asks finished browsers this agent opened to quit, never by force. */
     browserCare?: {
       enabled?: boolean;
       /** True: only note what would be closed. Default false. */

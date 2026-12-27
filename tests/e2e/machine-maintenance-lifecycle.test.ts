@@ -271,7 +271,7 @@ describe('machine maintenance lifecycle', () => {
     const sweep = new BrowserCareSweep({
       agentName: 'e2e', agentHome: dir, operatorChromeDir: path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome'),
       ledgerDir: path.join(dir, 'state', 'browser-instances'), logPath: path.join(dir, 'logs', 'browser-care.jsonl'),
-      settings: () => normalizeBrowserCare(undefined),
+      settings: () => normalizeBrowserCare(undefined, machineCarePlan({ enabledRaw: undefined, developmentAgent: undefined, throwaway: false }).watch),
       askToQuit: () => { throw new Error('nothing may be asked to quit here'); },
       listChrome: async () => { const out = await read('chromeProcesses'); return out === null ? null : parseChromeProcesses(out); },
       tmuxSessions: async () => { const out = await read('tmuxSessions'); return out === null ? [] : out.split('\n').filter(Boolean); },
@@ -287,7 +287,7 @@ describe('machine maintenance lifecycle', () => {
 
     const res = await request(server.getApp()).get('/machine-maintenance').set(auth);
     expect(res.status).toBe(200);
-    expect(res.body.browserCare).toMatchObject({ enabled: true, dryRun: true, canClose: false, owned: 0, wouldClose: 0, lastError: null });
+    expect(res.body.browserCare).toMatchObject({ enabled: true, dryRun: false, canClose: true, owned: 0, wouldClose: 0, lastError: null });
     expect(res.body.browserCare.lastSweepAt).not.toBeNull();
     expect(tabChecks).toBe(0);
 
