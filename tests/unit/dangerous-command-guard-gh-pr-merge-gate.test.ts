@@ -22,10 +22,10 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { renderInitGuard } from '../helpers/renderInitGuard.js';
 import { guardWithoutLookupBudget } from '../helpers/guardWithoutLookupBudget.js';
 import { waitDeadlineMs } from '../helpers/loadScale.js';
 
-const REPO_ROOT = path.resolve(__dirname, '../..');
 
 function renderMigratorGuard(): string {
   const m = new PostUpdateMigrator({
@@ -35,17 +35,6 @@ function renderMigratorGuard(): string {
     sessions: { claudePath: 'claude' },
   } as never);
   return (m as unknown as { getDangerousCommandGuard(): string }).getDangerousCommandGuard();
-}
-
-function readInitGuard(): string {
-  // The dangerous-command-guard content is inlined in src/commands/init.ts.
-  // Extract the template-literal body between the writeFileSync open and
-  // the closing backtick + `, { mode: 0o755 });`.
-  const src = fs.readFileSync(path.join(REPO_ROOT, 'src/commands/init.ts'), 'utf-8');
-  const open = src.indexOf("'dangerous-command-guard.sh'");
-  const start = src.indexOf('`#!/bin/bash', open);
-  const end = src.indexOf('`, { mode: 0o755 });', start);
-  return src.slice(start + 1, end);
 }
 
 describe('dangerous-command-guard.sh: gh pr merge gate is present in both writers', () => {
@@ -59,8 +48,9 @@ describe('dangerous-command-guard.sh: gh pr merge gate is present in both writer
     expect(guard).toContain('gh pr checks');
   });
 
-  it('init.ts installHooks inline copy contains the gh pr merge gate', () => {
-    const guard = readInitGuard();
+  it('init.ts installHooks renders the gh pr merge gate', () => {
+    const guard = renderInitGuard();
+    expect(guard).toContain('gh pr checks');
     expect(guard).toContain('DCG_MERGE_SCAN');
     expect(guard).toContain('INSTAR_MERGE_PY');
     expect(guard).toContain('--auto');

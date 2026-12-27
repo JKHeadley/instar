@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 /**
  * Read one vault leaf and pass it to a designated consumer on stdin.
- * A bare scalar lookup is temporarily supported only through a nonterminal pipe.
  * Explicit command delivery discards child output.
  * The internal --pipe-fd3 mode uses a dedicated inherited private pipe.
  * Diagnostics contain key paths, lengths and fixed error text only.
@@ -9,6 +8,10 @@
  * Usage:
  *   node .instar/scripts/secret-get.mjs --names
  *   node .instar/scripts/secret-get.mjs <keyPath> --run -- <cmd...>
+ *   VALUE=$(node .instar/scripts/secret-get.mjs <keyPath> --pipe-fd3 3>&1 >/dev/null 2>/dev/null)
+ *
+ * A lookup without a delivery form is refused: ordinary output can end up in a
+ * session's history (in zsh even behind `2>&1 >/dev/null | ...`).
  *
  * Plain-config fallback:
  *   A key the vault lacks (or a machine with no vault) is read from a PLAIN
@@ -40,7 +43,6 @@ const own = boundary < 0 ? args : args.slice(0, boundary);
 const keyPath = own[0];
 const namesOnly = boundary < 0 && own.length === 1 && keyPath === '--names';
 const runCmd = boundary === 2 && own[1] === '--run' && args.length > 3 ? args.slice(3) : null;
-const legacyCapture = boundary < 0 && own.length === 1 && !namesOnly;
 const privatePipe = boundary < 0 && own.length === 2 && own[1] === '--pipe-fd3';
 const matchesPath = typeof keyPath === 'string' && /^[A-Za-z0-9_-]+(?:\[[0-9]+\])*(?:\.[A-Za-z0-9_-]+(?:\[[0-9]+\])*)*$/.test(keyPath);
 
@@ -60,16 +62,15 @@ if (keyPath) {
   }
 }
 
-if (!namesOnly && (!matchesPath || (!runCmd && !privatePipe && !legacyCapture))) {
-  process.stderr.write('usage: secret-get.mjs --names | secret-get.mjs <keyPath> --run -- <cmd...>\n');
+if (!namesOnly && (!matchesPath || (!runCmd && !privatePipe))) {
+  process.stderr.write('secret-get: use --run -- COMMAND or --pipe-fd3 for private delivery\n');
   process.exit(2);
 }
-if (privatePipe || legacyCapture) {
-  const fd = privatePipe ? 3 : 1;
+if (privatePipe) {
   try {
-    const stat = fs.fstatSync(fd, { bigint: true });
+    const stat = fs.fstatSync(3, { bigint: true });
     if (!stat.isFIFO() && !stat.isSocket()) throw new Error('not a pipe');
-    for (const other of privatePipe ? [1, 2] : [2]) {
+    for (const other of [1, 2]) {
       const output = fs.fstatSync(other, { bigint: true });
       if (output.dev === stat.dev && output.ino === stat.ino) throw new Error('output alias');
     }
@@ -191,7 +192,7 @@ if (keyPath.split('.')[0].startsWith('google_passkey_')) {
     fs.mkdirSync(logDir, { recursive: true });
     fs.appendFileSync(
       path.join(logDir, 'passkey-legacy-reads.jsonl'),
-      JSON.stringify({ ts: new Date().toISOString(), key: keyPath, pid: process.pid, mode: runCmd ? 'run' : privatePipe ? 'private-pipe' : 'legacy-capture' }) + '\n',
+      JSON.stringify({ ts: new Date().toISOString(), key: keyPath, pid: process.pid, mode: runCmd ? 'run' : 'private-pipe' }) + '\n',
     );
   } catch {
     // Audit is best-effort: a logging failure must never block or leak the read.
@@ -203,11 +204,8 @@ if (runCmd) {
   process.exit(r.status ?? 1);
 }
 
-if (legacyCapture) {
-  process.stderr.write('secret-get: bare scalar capture is deprecated. Use explicit command delivery.\n');
-}
 try {
-  fs.writeFileSync(privatePipe ? 3 : 1, value);
+  fs.writeFileSync(3, value);
 } catch {
   process.stderr.write('secret-get: private pipe transfer failed\n');
   process.exitCode = 1;

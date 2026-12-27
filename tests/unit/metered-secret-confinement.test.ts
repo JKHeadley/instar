@@ -252,8 +252,10 @@ describe('secret-get.mjs — refuses metered names at the top of the script (§4
 
   it('a non-metered key still falls through to normal resolution', () => {
     fs.writeFileSync(path.join(tmpDir, '.instar', 'config.json'), JSON.stringify({ authToken: 'plain' }));
-    const r = run(['authToken']);
+    const r = run(['authToken', '--run', '--', process.execPath, '-e', '']);
+    // Without a built program it ends later, with its own message; what counts is that nothing refused it.
     expect(r.status).not.toBe(3);
+    expect(r.stderr).not.toContain('private delivery');
   });
 
   it('template-drift pin: the literal list equals METERED_SECRET_NAMES and the prefix', () => {

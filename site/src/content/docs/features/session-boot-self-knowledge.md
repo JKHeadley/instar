@@ -16,8 +16,8 @@ as background signal (org-intent constraints, safety rules, and user instruction
   `/secrets/sync-status` uses, depth-capped so structured credentials never leak their
   internal shape, sanitized and size-bounded so a hostile key name cannot smuggle
   instructions. The rule it teaches: a secret named here is already in the vault — retrieve
-  it with `node .instar/scripts/secret-get.mjs <name>` (the value pipes straight into the
-  consuming command and is never echoed) instead of asking the user to re-send it.
+  it with `node .instar/scripts/secret-get.mjs <name> --run -- <command>` (the value goes
+  straight into that command and is never echoed) instead of asking the user to re-send it.
 - **Self-asserted operational facts.** Durable per-machine hints (a channel path, a seat,
   a non-obvious truth worth knowing at every boot), written through
   `POST /self-knowledge/facts` (auto-stamped with date and machine) and removed with

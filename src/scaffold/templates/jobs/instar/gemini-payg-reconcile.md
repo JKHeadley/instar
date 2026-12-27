@@ -18,7 +18,7 @@ mcpAccess: none
 ---
 Run the monthly Gemini pay-per-use invoice check. It exists because Instar's own books (the money ledger) and Google's bill can disagree, and only reading Google's page shows it. It is reporting only: nothing you post changes what may spend.
 
-AUTH="${INSTAR_AUTH_TOKEN:-$(node .instar/scripts/secret-get.mjs authToken 2>/dev/null)}"
+AUTH="${INSTAR_AUTH_TOKEN:-$(node .instar/scripts/secret-get.mjs authToken --pipe-fd3 3>&1 >/dev/null 2>/dev/null)}"
 PORT="${INSTAR_PORT:-4042}"
 AGENT_ID="${INSTAR_AGENT_ID:-$(python3 -c "import json; print(json.load(open('.instar/config.json')).get('projectName',''))" 2>/dev/null)}"
 

@@ -23,9 +23,9 @@ function project(storeToken: string | null) {
   fs.mkdirSync(path.join(dir, '.instar', 'scripts'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.instar', 'config.json'), JSON.stringify({ trustJourney: { legacyImportedAt: '2026-11-23T00:00:00Z' } }));
   fs.writeFileSync(path.join(dir, '.instar', 'state', 'trust-legacy-kinds.json'), JSON.stringify({ legacyKinds: [], readToolNames: [] }));
-  // A stand-in secret store: prints the current token, or fails.
+  // A stand-in secret store: gives the current token through the private pipe, or fails.
   fs.writeFileSync(path.join(dir, '.instar', 'scripts', 'secret-get.mjs'),
-    storeToken === null ? 'process.exit(1);\n' : `process.stdout.write(${JSON.stringify(storeToken + '\n')});\n`);
+    `import fs from 'node:fs'; fs.writeSync(3, ${JSON.stringify((storeToken ?? CURRENT) + '\n')});\n${storeToken === null ? 'process.exitCode = 1; // a failed read, although a value was already written\n' : ''}`);
   const migrator = new PostUpdateMigrator({ projectDir: dir, stateDir: path.join(dir, '.instar'), port: 4321, projectName: 'test', hasTelegram: false });
   const hook = path.join(dir, 'hook.mjs');
   fs.writeFileSync(hook, migrator.getHookContent('external-operation-gate'));

@@ -34,7 +34,7 @@ describe('secret-get.mjs — plain config.json fallback', () => {
   it('refuses aggregate reads and transfers only one array leaf through a private channel', () => {
     writeConfig({ messaging: [{ config: { token: 'synthetic-array-token', appToken: 'synthetic-other-token' } }] });
     const bare = spawnSync(process.execPath, [scriptSrc, 'messaging'], { cwd: tmpDir, encoding: 'utf8' });
-    expect(bare.status).toBe(1);
+    expect(bare.status).toBe(2);
     expect(bare.stdout).toBe('');
     expect(bare.stderr).not.toContain('synthetic-array-token');
     const leaf = run(['messaging[0].config.token']);
@@ -44,23 +44,23 @@ describe('secret-get.mjs — plain config.json fallback', () => {
     expect(run(['messaging']).status).toBe(1);
   });
 
-  it('temporarily preserves bare scalar capture and refuses regular-file and merged output', () => {
+  it('gives no value through ordinary output in any shell, also behind the redirection that zsh splits', () => {
     writeConfig({ authToken: 'synthetic-scalar-token' });
-    const captured = spawnSync(process.execPath, [scriptSrc, 'authToken'], { cwd: tmpDir, encoding: 'utf8' });
-    expect(captured.status).toBe(0);
-    expect(captured.stdout).toBe('synthetic-scalar-token');
-    expect(captured.stderr).toContain('bare scalar capture is deprecated');
-    expect(captured.stderr).not.toContain('synthetic-scalar-token');
+    const bare = spawnSync(process.execPath, [scriptSrc, 'authToken'], { cwd: tmpDir, encoding: 'utf8' });
+    expect(bare.status).toBe(2);
+    expect(bare.stdout).toBe('');
+    expect(bare.stderr).toContain('--pipe-fd3');
+    expect(bare.stderr).not.toContain('synthetic-scalar-token');
     if (process.platform === 'win32') return;
-    const invoke = (command: string) => spawnSync('/bin/sh', ['-c', command, 'fixture', process.execPath, scriptSrc],
-      { cwd: tmpDir, encoding: 'utf8' });
-    const substitution = invoke('captured=$("$1" "$2" authToken) && test "$captured" = synthetic-scalar-token');
-    expect(substitution.status).toBe(0);
-    expect(substitution.stdout).toBe('');
-    expect(invoke('"$1" "$2" authToken 2>&1').status).toBe(2);
-    const file = invoke('"$1" "$2" authToken > output');
-    expect(file.status).toBe(2);
-    expect(fs.readFileSync(path.join(tmpDir, 'output'), 'utf8')).toBe('');
+    for (const shell of [['/bin/bash', '-c'], ['zsh', '-fc']]) {
+      const invoke = (command: string) => spawnSync(shell[0], [shell[1], command, 'fixture', process.execPath, scriptSrc],
+        { cwd: tmpDir, encoding: 'utf8' });
+      const split = invoke('"$1" "$2" authToken 2>&1 >/dev/null | head -c 400');
+      if ((split.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') continue; // zsh is not on every Linux machine
+      expect(split.stdout + split.stderr, shell[0]).not.toContain('synthetic-scalar-token');
+      const captured = invoke('v=$("$1" "$2" authToken --pipe-fd3 3>&1 >/dev/null 2>/dev/null) && test "$v" = synthetic-scalar-token');
+      expect(captured.status, shell[0]).toBe(0);
+    }
   });
 
   it('refuses an internal pipe aliased to stdout or stderr', () => {

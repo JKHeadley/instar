@@ -48,11 +48,11 @@ function writeConfig(cfg: object): void {
   fs.writeFileSync(path.join(projectDir, '.instar', 'config.json'), JSON.stringify({ port, developmentAgent: true, ...cfg }));
 }
 
-/** A stand-in for the secret-store resolver: prints one fake value, as the real one prints the token. */
+/** A stand-in for the secret-store resolver: gives one fake value through the private pipe, as the real one gives the token. */
 function writeSecretStore(value: string): void {
   const dir = path.join(projectDir, '.instar', 'scripts');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'secret-get.mjs'), `process.stdout.write(${JSON.stringify(value)});\n`);
+  fs.writeFileSync(path.join(dir, 'secret-get.mjs'), `import fs from 'node:fs'; fs.writeSync(3, ${JSON.stringify(value)});\n`);
 }
 
 beforeAll(() => {

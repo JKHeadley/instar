@@ -56,7 +56,7 @@ function makeAgentDir(port: number, opts: { enforcing: boolean; configToken?: st
     ...(opts.enforcing ? { developmentAgent: true, monitoring: { windowRunLiveness: { enabled: true, dryRun: false } } } : {}),
   };
   fs.writeFileSync(path.join(dir, '.instar', 'config.json'), JSON.stringify(config));
-  fs.writeFileSync(path.join(dir, '.instar', 'scripts', 'secret-get.mjs'), "process.stdout.write('vault-secret-token\\n');\n");
+  fs.writeFileSync(path.join(dir, '.instar', 'scripts', 'secret-get.mjs'), "import fs from 'node:fs'; fs.writeSync(3, 'vault-secret-token\\n');\n");
   return dir;
 }
 
