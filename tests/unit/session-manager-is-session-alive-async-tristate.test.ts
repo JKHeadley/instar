@@ -466,7 +466,11 @@ describe('SessionManager.isSessionAliveAsync — tri-state (§A)', () => {
     expect(completed).toBe(0);
   });
 
-  it.each([false, true])('waits for a dead pane exit status before classifying a Codex 429 (async=%s)', async (enabled) => {
+  it.each([
+    [false, 'exceeded retry limit, last status: 429 Too Many Requests'],
+    [true, 'exceeded retry limit, last status: 429 Too Many Requests'],
+    [true, 'ERROR: You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/'],
+  ])('waits for a dead pane exit status before classifying a Codex limit (async=%s, %s)', async (enabled, lastLine) => {
     const subject = makeManager(tmpDir, state, enabled);
     state.saveSession({ ...runningSession('pending-exit', 'pending-exit'), framework: 'codex-cli' });
     let exitStatus = '';
@@ -474,7 +478,7 @@ describe('SessionManager.isSessionAliveAsync — tri-state (§A)', () => {
       'has-session': () => ({ ok: '' }),
       // tmux can close the pane fd before waitpid supplies its exit status.
       'display-message': () => ({ ok: `codex||codex||1||${exitStatus}||` }),
-      'capture-pane': () => ({ ok: 'exceeded retry limit, last status: 429 Too Many Requests' }),
+      'capture-pane': () => ({ ok: lastLine }),
     };
     const notices: Session[] = [];
     subject.on('codexRateLimitExit', (s) => notices.push(s));
