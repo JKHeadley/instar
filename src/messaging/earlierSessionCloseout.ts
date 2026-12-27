@@ -97,6 +97,9 @@ export const EARLIER_SESSION_CLOSEOUT_LOG = 'stale-prepared-closeout.jsonl';
 /** Rows whose conversation notice was sent (one deliveryId per line), so a restart resumes only the rest. */
 export const EARLIER_SESSION_NOTIFIED_LOG = 'stale-prepared-closeout-notified.jsonl';
 
+/** A message queued in the last minutes before a (re)start is current and still typed; an older one is closed. */
+export const EARLIER_SESSION_ROW_GRACE_MS = 15 * 60 * 1000;
+
 type RowState = (conversationId: string, deliveryId: string) => string | null;
 
 export interface CloseLogScan {
@@ -113,12 +116,14 @@ export function scanCloseLog(stateDir: string, rowState: RowState): CloseLogScan
   catch { return { confirmed: [], unattributed: [] }; /* @silent-fallback-ok: no log means nothing was ever closed */ }
   const intents = new Map<string, EarlierSessionCloseout>();
   const closedIds = new Set<string>();
+  const typedIds = new Set<string>();
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     let row: Partial<EarlierSessionCloseout> & { source?: string; phase?: string };
     try { row = JSON.parse(line); } catch { continue; }
     if (row.source !== 'prepared-drain' || typeof row.deliveryId !== 'string' || typeof row.conversationId !== 'string') continue;
     if (row.phase === 'closed') { closedIds.add(row.deliveryId); continue; }
+    if (row.phase === 'typed') { typedIds.add(row.deliveryId); continue; }
     if (!intents.has(row.deliveryId)) {
       intents.set(row.deliveryId, { conversationId: row.conversationId, deliveryId: row.deliveryId,
         incarnation: String(row.incarnation ?? ''), messageId: typeof row.messageId === 'string' ? row.messageId : null,
@@ -127,6 +132,7 @@ export function scanCloseLog(stateDir: string, rowState: RowState): CloseLogScan
   }
   const scan: CloseLogScan = { confirmed: [], unattributed: [] };
   for (const row of intents.values()) {
+    if (typedIds.has(row.deliveryId)) continue;
     if (rowState(row.conversationId, row.deliveryId) !== 'dispatch-failed') continue;
     (closedIds.has(row.deliveryId) ? scan.confirmed : scan.unattributed).push(row);
   }
@@ -167,36 +173,83 @@ export function recordCloseoutNoticesSent(stateDir: string, deliveryIds: readonl
   fs.appendFileSync(path.join(dir, EARLIER_SESSION_NOTIFIED_LOG), deliveryIds.join('\n') + '\n');
 }
 
+type SwitchOffLedger = Pick<InboundDeliveryStore, 'compatibilityTombstones' | 'get' | 'openReplayEnvelope' | 'transition'>;
+
+/** A message still waiting in the queue of the switched-off reader, young enough to be typed. */
+export interface WaitingAtSwitchOff { conversationId: string; deliveryId: string; incarnation: string }
+
+const appendCloseLog = (stateDir: string, row: object): void => {
+  const log = path.join(stateDir, 'logs', EARLIER_SESSION_CLOSEOUT_LOG);
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  fs.appendFileSync(log, JSON.stringify({ ts: new Date().toISOString(), source: 'prepared-drain', ...row }) + '\n');
+};
+
 /**
- * The Codex delivery reader is off, so nothing serves its queue any more. Close every message still
- * waiting there: left alone it would count as delivered for good, and typing it days later could do
- * harm. The boot replay above then tells each sender, from the same two log lines per message.
- * Returns the messages of this ledger that ended untyped, which the replay needs as row states.
+ * End one waiting row, its log line first. Returns its text and the agent message it carries, or null
+ * when the row had already left the queue.
+ */
+function endQueuedRow(
+  stateDir: string, ledger: SwitchOffLedger, hmacKey: string, conversationId: string, deliveryId: string,
+): { text: string | null; messageId: string | null } | null {
+  const row = ledger.get(conversationId, deliveryId);
+  if (row?.transportState !== 'prepared') return null;
+  let text: string | null = null;
+  try { text = ledger.openReplayEnvelope(conversationId, deliveryId, hmacKey); }
+  catch { /* @silent-fallback-ok: an unreadable text counts as a person's, so someone is told */ }
+  const messageId = agentMessageIdIn(text);
+  appendCloseLog(stateDir, { conversationId, deliveryId, incarnation: row.incarnation, createdAt: new Date(row.createdAt).toISOString(),
+    from: 'prepared', to: 'dispatch-failed', reason: 'reader-switched-off', messageId, agentOnly: messageId !== null, phase: 'intent' });
+  return ledger.transition(conversationId, deliveryId, 'prepared', 'dispatch-failed') ? { text, messageId } : null;
+}
+
+/**
+ * The Codex delivery reader is off, so nothing serves its queue any more. A message that waited only
+ * minutes is still current: it stays in the queue and is returned in `waiting`, for typeQueuedAtSwitchOff.
+ * (27 Dec 2026: messages that had waited three minutes at most were closed by a switch-off.) An older one
+ * is closed: left alone it would count as delivered for good, and typing it days later could do harm. The
+ * boot replay above then tells each sender, from the same two log lines per message. `ended` holds the
+ * messages of this ledger that ended untyped, which the replay needs as row states.
  */
 export function closeQueuedAtSwitchOff(
-  stateDir: string, ledger: Pick<InboundDeliveryStore, 'compatibilityTombstones' | 'get' | 'openReplayEnvelope' | 'transition'>, hmacKey: string,
-): Set<string> {
+  stateDir: string, ledger: SwitchOffLedger, hmacKey: string, now = Date.now(),
+): { ended: Set<string>; waiting: WaitingAtSwitchOff[] } {
   const ended = new Set<string>();
-  const log = path.join(stateDir, 'logs', EARLIER_SESSION_CLOSEOUT_LOG);
-  const append = (row: object): void => {
-    fs.mkdirSync(path.dirname(log), { recursive: true });
-    fs.appendFileSync(log, JSON.stringify({ ts: new Date().toISOString(), source: 'prepared-drain', ...row }) + '\n');
-  };
-  for (const { conversationId, deliveryId } of ledger.compatibilityTombstones()) {
+  const waiting: WaitingAtSwitchOff[] = [];
+  for (const { conversationId, deliveryId, createdAt } of ledger.compatibilityTombstones().sort((a, b) => a.createdAt - b.createdAt)) {
     const row = ledger.get(conversationId, deliveryId);
     if (row?.transportState === 'prepared' && row.transferState !== 'exported') {
-      let text: string | null = null;
-      try { text = ledger.openReplayEnvelope(conversationId, deliveryId, hmacKey); }
-      catch { /* @silent-fallback-ok: an unreadable text counts as a person's, so someone is told */ }
-      const messageId = agentMessageIdIn(text);
-      append({ conversationId, deliveryId, incarnation: row.incarnation, createdAt: new Date(row.createdAt).toISOString(),
-        from: 'prepared', to: 'dispatch-failed', reason: 'reader-switched-off', messageId, agentOnly: messageId !== null, phase: 'intent' });
-      if (!ledger.transition(conversationId, deliveryId, 'prepared', 'dispatch-failed')) continue;
-      append({ conversationId, deliveryId, phase: 'closed' });
+      if (createdAt >= now - EARLIER_SESSION_ROW_GRACE_MS) {
+        waiting.push({ conversationId, deliveryId, incarnation: row.incarnation });
+        continue;
+      }
+      if (!endQueuedRow(stateDir, ledger, hmacKey, conversationId, deliveryId)) continue;
+      appendCloseLog(stateDir, { conversationId, deliveryId, phase: 'closed' });
     } else if (row?.transportState !== 'dispatch-failed') continue;
     ended.add(`${conversationId}\0${deliveryId}`);
   }
-  return ended;
+  return { ended, waiting };
+}
+
+/**
+ * Type the messages closeQueuedAtSwitchOff left waiting, oldest first, the ordinary way. Each leaves the
+ * queue before it is typed, so a stop in between never types it twice: the next start then reports it as
+ * unattributed. One that cannot be typed is closed, and `onClosed` tells its sender.
+ */
+export function typeQueuedAtSwitchOff(
+  stateDir: string, ledger: SwitchOffLedger, hmacKey: string, waiting: readonly WaitingAtSwitchOff[],
+  type: (row: WaitingAtSwitchOff, text: string) => boolean, onClosed: (closed: EarlierSessionCloseout) => void,
+): number {
+  let typed = 0;
+  for (const row of waiting) {
+    const { conversationId, deliveryId, incarnation } = row;
+    const ended = endQueuedRow(stateDir, ledger, hmacKey, conversationId, deliveryId);
+    if (!ended) continue;
+    const done = ended.text !== null && type(row, ended.text);
+    appendCloseLog(stateDir, { conversationId, deliveryId, phase: done ? 'typed' : 'closed' });
+    if (done) typed += 1;
+    else onClosed({ conversationId, deliveryId, incarnation, messageId: ended.messageId, agentOnly: ended.messageId !== null });
+  }
+  return typed;
 }
 
 /** The one notice a conversation gets for the messages closed in one pass. */

@@ -467,6 +467,8 @@ export interface SendResult {
   threadId?: string;
   /** Current delivery phase */
   phase: DeliveryPhase;
+  /** The receiving session's queue took it, but it is not typed yet: the sender is answered `queued`, not `delivered`. */
+  waitsInQueue?: true;
   /**
    * Cross-machine outcome honesty (messages-send-cross-machine-honest): true
    * once the target machine accepted the envelope (phase received or later),

@@ -49841,6 +49841,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         held ? `${body}\n\n${held.line}` : body,
         report === true ? { ...options, report: true } : options,
       );
+      if (result.waitsInQueue) result.phase = 'queued'; // told to the sender only: the stored phase keeps every retry lane from typing it twice
       // Honest outcome (messages-send-cross-machine-honest): a cross-machine
       // send that could not leave this machine is a failure, not a 201. The body
       // carries failureReason + a plain-language notice the session can relay.
@@ -49853,7 +49854,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (orderDue) {
         const failed = (err: unknown) => ({ orderNotRecorded: `the letter was sent, but its order was not recorded: ${operatorError(err, res.app?.locals?.stateDir)}` });
         order = held
-          ? await held.confirm({ messageId: String(result.messageId), told: result.phase === 'delivered' || result.phase === 'read' }).then(() => ({ orderRecorded: held.orderId }), failed)
+          ? await held.confirm({ messageId: String(result.messageId), told: result.waitsInQueue === true || result.phase === 'delivered' || result.phase === 'read' }).then(() => ({ orderRecorded: held.orderId }), failed)
           : !recordOrderOfLetter
           ? { orderNotRecorded: 'this agent keeps no orders' }
           : await Promise.race([

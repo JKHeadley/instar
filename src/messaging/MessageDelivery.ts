@@ -31,6 +31,15 @@ import type {
   MessageThread,
 } from './types.js';
 import { ALLOWED_INJECTION_PROCESSES } from './types.js';
+
+/**
+ * Accepted by the receiving session's own delivery queue and not typed yet (CMT-2795). The stored phase is
+ * `delivered`, because custody was handed over; a sender who asks is told `queued`.
+ */
+export function waitsInQueue(delivery: Pick<MessageEnvelope['delivery'], 'phase' | 'transitions'>): boolean {
+  return delivery.phase === 'delivered'
+    && delivery.transitions.filter((t) => t.to === 'delivered').at(-1)?.reason?.includes('not typed yet') === true;
+}
 import { MessageFormatter } from './MessageFormatter.js';
 import { PEER_PLACE_SESSION_MARKER } from '../users/peerPlaceAdmission.js';
 

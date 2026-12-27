@@ -50,7 +50,7 @@ import type {
 import { DEFAULT_TTL, VALID_TRANSITIONS, CLOCK_SKEW_TOLERANCE, THREAD_STALE_MINUTES, machineRelayBody, GENERATION_RELAY_MACHINE_PATH, RELAY_MACHINE_PATH } from './types.js';
 import { CrossMachineRelayQueue, type RelayPassOutcome } from './CrossMachineRelayQueue.js';
 import { MessageStore } from './MessageStore.js';
-import { beginDeliveryAttempt, ownsDeliveryAttempt, type DeliveryAttemptClaim, type MessageDelivery } from './MessageDelivery.js';
+import { beginDeliveryAttempt, ownsDeliveryAttempt, waitsInQueue, type DeliveryAttemptClaim, type MessageDelivery } from './MessageDelivery.js';
 import { getAgentToken, computeDropHmac } from './AgentTokenManager.js';
 import { listAgents } from '../core/AgentRegistry.js';
 import type { AgentRegistryEntry } from '../core/types.js';
@@ -657,6 +657,7 @@ export class MessageRouter implements IMessageRouter {
       messageId,
       threadId,
       phase: delivery?.phase ?? 'failed',
+      ...(delivery && waitsInQueue(delivery) ? { waitsInQueue: true as const } : {}),
     };
     if (!isLocalMachine) {
       result.delivered = ['received', 'delivered', 'read'].includes(envelope.delivery.phase);
@@ -797,7 +798,8 @@ export class MessageRouter implements IMessageRouter {
     // An expired message whose life ended normally is archived, not gone: a session checking what
     // happened to a message still finds it (and its phase) here. A given-up one too: the notice to
     // its sender names this address for the full reason.
-    return (await this.store.get(messageId)) ?? (await this.store.getArchived?.(messageId)) ?? (await this.store.getDeadLettered?.(messageId)) ?? null;
+    const envelope = (await this.store.get(messageId)) ?? (await this.store.getArchived?.(messageId)) ?? (await this.store.getDeadLettered?.(messageId)) ?? null;
+    return envelope && waitsInQueue(envelope.delivery) ? { ...envelope, delivery: { ...envelope.delivery, phase: 'queued' } } : envelope;
   }
 
   async getInbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]> {

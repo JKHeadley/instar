@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-reader-store",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T18:57:44.601Z",
+  "artifactPath": "upgrades/side-effects/group-reader-store.md",
+  "artifactSha256": "2c4c42705da42fd7761ae0d6b06d9459d1855e78ce842e54f44576c7940ee09a",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "src/messaging/DeliveryRetryManager.ts",
+    "src/messaging/MessageDelivery.ts",
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/earlierSessionCloseout.ts",
+    "src/messaging/types.ts",
+    "src/server/routes.ts",
+    "tests/e2e/messages-send-cross-machine-alive.test.ts",
+    "tests/integration/orders-routes.test.ts",
+    "tests/unit/codex-delivery-records-cleanup.test.ts",
+    "tests/unit/codex-reader-switch-off.test.ts",
+    "tests/unit/queued-not-typed-label-cmt2795.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Eight runtime files, about 150 lines, most of them in one helper file and its comments. No migration. A revert undoes it; removed records are finished ones the store was made to remove.",
+  "eli16Path": "upgrades/side-effects/reader-store.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-reader-store.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "df4433b7a07b93ffeb35f486ca1839a30cda9ff4ee3ed6a747878589adf478ef",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T18:57:45.244Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change adds one repetition, a clean-up with fixed limits: at most 200 passes at a start, then one pass an hour; only while a pass still removed something does the next look, 15 seconds later, make another. Each pass removes a limited number of finished records on this machine. After an error it waits for the next hour. No registered class names this fault."
+  }
+}

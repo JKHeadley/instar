@@ -85,6 +85,7 @@ describe('E2E: cross-machine /messages/send is alive', () => {
   let baseA = '';
   const injectedA: string[] = [];
   const injectedB: string[] = [];
+  let busy = false;
 
   async function boot(env: ReturnType<typeof machineEnv>, coord: MultiMachineCoordinator, injected: string[]) {
     const store = new MessageStore(path.join(env.stateDir, 'messages'));
@@ -95,6 +96,7 @@ describe('E2E: cross-machine /messages/send is alive', () => {
       hasActiveHumanInput: () => false,
       sendKeys: (s: string) => { injected.push(s); return true; },
       getOutputLineCount: () => 100,
+      consumeQueuedNotTyped: () => busy, // the receiving session's own queue took it
     };
     // Exactly the server.ts construction (crossMachineDeps from the coordinator).
     const router = new MessageRouter(store, new MessageDelivery(new MessageFormatter(), tmux), {
@@ -177,6 +179,18 @@ describe('E2E: cross-machine /messages/send is alive', () => {
     expect(exact.status).toBe(201);
     expect(await exact.json()).toMatchObject({ phase: 'delivered' });
     expect(injectedA).toEqual(['echo-topic-1']);
+  });
+
+  it('a letter that waits in the queue of its receiver is answered as queued, not as delivered', async () => {
+    busy = true;
+    try {
+      const res = await send('local');
+      const body = await res.json() as Record<string, unknown>;
+      expect(res.status).toBe(201);
+      expect(body.phase).toBe('queued');
+      const asked = await fetch(`${baseA}/messages/${String(body.messageId)}`, { headers: { Authorization: `Bearer ${envA.config.authToken}` } });
+      expect((await asked.json() as { delivery: { phase: string } }).delivery.phase).toBe('queued');
+    } finally { busy = false; }
   });
 
   it('a send to a paired peer lands on that peer (201; relaying, then received — not queued as unreachable)', async () => {

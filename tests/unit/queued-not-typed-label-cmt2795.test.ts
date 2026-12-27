@@ -48,7 +48,8 @@ async function sendVia(tmux: TmuxOperations) {
     'handoff', 'medium', 'Subject', 'Body',
   );
   const stored = await store.get(result.messageId);
-  return { result, last: stored!.delivery.transitions.at(-1)! };
+  const asked = await r.getMessage(result.messageId);
+  return { result, last: stored!.delivery.transitions.at(-1)!, storedPhase: stored!.delivery.phase, askedPhase: asked!.delivery.phase };
 }
 
 describe('queued, not typed', () => {
@@ -60,6 +61,13 @@ describe('queued, not typed', () => {
     expect(last.reason).toMatch(/^queued for session codex-session: accepted by its delivery queue, not typed yet/);
     expect(last.reason).not.toContain('injected');
     expect(tmux.consumeQueuedNotTyped).toHaveBeenCalledWith('codex-session');
+  });
+
+  it('tells a sender who asks that a queued message waits, and keeps the stored phase that no retry lane touches', async () => {
+    const waiting = await sendVia(tmuxOps(true));
+    expect([waiting.result.waitsInQueue, waiting.askedPhase, waiting.storedPhase]).toEqual([true, 'queued', 'delivered']);
+    const typed = await sendVia(tmuxOps(false));
+    expect([typed.result.waitsInQueue, typed.askedPhase, typed.storedPhase]).toEqual([undefined, 'delivered', 'delivered']);
   });
 
   it('two messages to one session, one queued then one typed, each get their own label', async () => {
