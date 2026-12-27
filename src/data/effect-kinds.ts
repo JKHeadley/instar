@@ -221,7 +221,8 @@ export function deriveEffect(toolName: string, toolInput: unknown): DerivedEffec
   const signIn = isSignIn(service, action, input);
   // The list and one entry of it are reads. The full history (audit) shows more than the list, so it stays governed.
   const trustRead = toolName === 'mcp__threadline__threadline_trust' && ['list', 'get'].includes(input.action as string);
-  const operation: EffectOperation = signIn ? 'sign-in' : trustRead || EXACT_READ_TOOL_NAMES.includes(toolName) ? 'read' : (entry?.operation ?? rules.operation);
+  const pairingStatusRead = toolName === 'mcp__threadline__threadline_pair' && input.action === 'status';
+  const operation: EffectOperation = signIn ? 'sign-in' : trustRead || pairingStatusRead || EXACT_READ_TOOL_NAMES.includes(toolName) ? 'read' : (entry?.operation ?? rules.operation);
   const reversibility = entry?.reversibility ?? rules.reversibility;
   let audience: DerivedEffect['audience'] = 'unknown';
   if (entry?.selfOnly || signIn) audience = 'self';
@@ -237,7 +238,7 @@ export function deriveEffect(toolName: string, toolInput: unknown): DerivedEffec
     audience,
     floor: [...(entry?.floor ?? [])],
     ...(entry?.githubRepository ? { standingRepository: entry.githubRepository } : {}),
-    matched: !!entry || signIn || trustRead,
+    matched: !!entry || signIn || trustRead || pairingStatusRead,
     actionIdentity: actionIdentityOf(toolName, input),
   };
 }

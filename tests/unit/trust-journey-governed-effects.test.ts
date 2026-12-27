@@ -8,6 +8,15 @@ import { askSentence, decideAdmission, type AdmissionInputs } from '../../src/co
 import { planLegacyImport } from '../../src/core/trustJourney/legacyImport.js';
 
 describe('deriveEffect', () => {
+  it.each([undefined, 'peer-fingerprint'])('reads Threadline pairing status with fingerprint %s without an approval request', (fingerprint) => {
+    const effect = deriveEffect('mcp__threadline__threadline_pair', { action: 'status', ...(fingerprint ? { fingerprint } : {}) });
+    expect(effect).toMatchObject({ kind: 'threadline.read', matched: true });
+    expect(decideAdmission(base({ effect }))).toEqual({ verdict: 'not-gated', why: 'read' });
+  });
+  it.each(['invite', 'start', 'verify', 'deny', undefined, 'STATUS', ' status', ['status']])('keeps Threadline pairing action %s governed', (action) => {
+    const effect = deriveEffect('mcp__threadline__threadline_pair', { action });
+    expect(decideAdmission(base({ effect }))).toEqual({ verdict: 'ask', why: 'no-grant' });
+  });
   it.each(['list', 'get'])('reads Threadline trust with %s without an approval request', (action) => {
     const effect = deriveEffect('mcp__threadline__threadline_trust', { action, agent: 'peer' });
     expect(effect).toMatchObject({ kind: 'threadline.read', matched: true });

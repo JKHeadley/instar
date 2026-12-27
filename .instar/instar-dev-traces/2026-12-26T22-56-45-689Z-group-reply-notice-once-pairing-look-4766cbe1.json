@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-reply-notice-once-pairing-look",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-26T22:56:45.689Z",
+  "artifactPath": "upgrades/side-effects/group-reply-notice-once-pairing-look.md",
+  "artifactSha256": "542a8bcb46ee7e7a2ad0a692a740fbae4a2cae03c1a1753be39e842e88ef0511",
+  "coveredFiles": [
+    "scripts/lib/instar-dev-trace.mjs",
+    "src/data/effect-kinds.ts",
+    "src/messaging/telegram-origin/SessionDeliveryReporter.ts",
+    "tests/integration/session-delivery-reporting.test.ts",
+    "tests/unit/instar-dev-trace.test.ts",
+    "tests/unit/trust-journey-governed-effects.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/reply-notice-once-pairing-look.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-reply-notice-once-pairing-look.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "041ddc3fc4ce701397a1df16819914441194916fca2eceb1c42edcba39941d5f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T22:56:46.276Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

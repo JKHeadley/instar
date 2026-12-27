@@ -82,7 +82,7 @@ export function independentReviewProblem({ trace, flaggedPaths, artifactText }) 
 /**
  * The artifact's `## Second-pass review` section names its reviewer: a
  * `**Reviewer:**` line that is not empty, not a template placeholder
- * (`[agent name]`), and does not say "pending".
+ * (`[agent name]`), and does not hold the word "pending" ("spending" is another word).
  */
 export function secondPassReviewerNamed(artifactText) {
   const text = String(artifactText ?? '');
@@ -92,5 +92,5 @@ export function secondPassReviewerNamed(artifactText) {
   if (!line) return false;
   const who = line[1].replace(/[`*_]/g, '').trim();
   if (!who || /^\[.*\]$/.test(who)) return false;
-  return !/pending/i.test(who);
+  return !/\bpending\b/i.test(who);
 }
