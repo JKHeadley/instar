@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-shorter-agent-texts-and-missing-machine",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T22:33:05.369Z",
+  "artifactPath": "upgrades/side-effects/group-shorter-agent-texts-and-missing-machine.md",
+  "artifactSha256": "f05d2e2cfad176b5d8d5c12fbc7d2a4ea2075530d51d087dc81661dd262f1d8f",
+  "coveredFiles": [
+    "src/core/GraphCustodyPeerFrontier.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/messaging/MessageFormatter.ts",
+    "src/server/ConversationGraphDefault.ts",
+    "tests/integration/graph-peer-policy-blocked-planning.test.ts",
+    "tests/unit/PostUpdateMigrator-time-injection.test.ts",
+    "tests/unit/conversation-graph-pin-failure-throttle.test.ts",
+    "tests/unit/message-formatter.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two texts that agents read are shortened and one log line is added; no route, setting, store or right is added.",
+  "eli16Path": "upgrades/side-effects/shorter-agent-texts-and-missing-machine.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-shorter-agent-texts-and-missing-machine.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "98da5355ac8898f77d3bf757e07343d098913aa562cb66ea05cf9bbbc5ab3329",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T22:33:06.160Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

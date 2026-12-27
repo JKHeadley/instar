@@ -24604,11 +24604,7 @@ cb_main() {
 # Current wall-clock time — always emitted, BEFORE the [telegram:N] early-exit.
 NOW=\$(date +'%Y-%m-%d %H:%M:%S %z (%Z)' 2>/dev/null)
 if [ -n "\$NOW" ]; then
-  echo "--- CURRENT TIME ---"
-  echo "\$NOW"
-  echo "Wall-clock at user-prompt submit. Quote this — do not carry stale clock times from prior context."
-  echo "--- END CURRENT TIME ---"
-  echo ""
+  echo "--- CURRENT TIME --- \$NOW --- END CURRENT TIME ---"
 fi
 
 # Read the user prompt from stdin (Claude Code and Codex pipe JSON with { prompt: "..." }); HOOK_INPUT was captured above.

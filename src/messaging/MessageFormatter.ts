@@ -9,7 +9,7 @@
 import type { AgentMessage, MessageThread } from './types.js';
 import { MAX_SUBJECT_LENGTH } from './types.js';
 
-const DELIMITER = '━'.repeat(56);
+const DELIMITER = '━'.repeat(12);
 const DELIMITER_PATTERN = /━{10,}/g;
 const HEADER_PATTERN = /\[AGENT MESSAGE\]/g;
 
@@ -71,12 +71,14 @@ export class MessageFormatter {
       // through a user topic (bug 2026-11-03, Echo Bugs topic 10000001474).
       const machine = typeof message.from.machine === 'string' ? message.from.machine.trim() : '';
       const local = typeof this.localMachine === 'string' ? this.localMachine.trim() : '';
-      const destination = machine && local && machine === local
-        ? 'with to.machine "local" (type handoff); the sender is on this machine.'
-        : machine
-        ? `with to.machine "${machine}" (type handoff).`
-        : '(type handoff) and set to.machine to the sender’s machine ID. Use "local" only if the sender is on this machine.';
-      lines.push(`Reply: POST /messages/send to session "${message.from.session}" ${destination} Add "report": true when the reply asks nothing. Never answer an agent message in a user topic.`);
+      if (machine && machine === local) {
+        lines.push(`Reply: POST /messages/send to session "${message.from.session}" with to.machine "local" (type handoff). Add "report": true if asking nothing. Never answer this in a user topic.`);
+      } else {
+        const destination = machine
+          ? `with to.machine "${machine}" (type handoff).`
+          : '(type handoff) and set to.machine to the sender’s machine ID. Use "local" only if the sender is on this machine.';
+        lines.push(`Reply: POST /messages/send to session "${message.from.session}" ${destination} Add "report": true when the reply asks nothing. Never answer an agent message in a user topic.`);
+      }
     } else if (opts?.replyHint) {
       lines.push(`Reply: ${opts.replyHint}`);
     } else {

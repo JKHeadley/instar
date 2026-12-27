@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-27T22:33:37.952Z",
+  "slug": "group-shorter-agent-texts-and-missing-machine",
+  "headCommit": "ae61861386efb2ddb0ab33c47ec753af04683905",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 35,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/GraphCustodyPeerFrontier.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/messaging/MessageFormatter.ts",
+      "src/server/ConversationGraphDefault.ts"
+    ],
+    "addedLines": 21,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "98da5355ac8898f77d3bf757e07343d098913aa562cb66ea05cf9bbbc5ab3329",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two texts that agents read are shortened and one log line is added; no route, setting, store or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T22-33-05-369Z-group-shorter-agent-texts-and-missing-machine-8389db11.json",
+      "hash": "9bdd5ed2292dbe313527a760efbfc20a8df63747",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-shorter-agent-texts-and-missing-machine.md",
+      "hash": "a2d6a014c60eaf8b4af2cfc5a4643963cf05a879",
+      "stagedHash": "a2d6a014c60eaf8b4af2cfc5a4643963cf05a879"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 76
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/GraphCustodyPeerFrontier.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "da1ca8641ab8a523d00ce380420fecf1abf633cb",
+        "stagedBlob": "e4ecc18e5bdb7288f726efa49d9ffebe2fb61546"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 1,
+        "deleted": 5,
+        "baseBlob": "da1663526050d44a658b8ce1fae2bbcd6c1635ee",
+        "stagedBlob": "0c30a052a0ea67136fb68076e1c437387c9ed617"
+      },
+      {
+        "path": "src/messaging/MessageFormatter.ts",
+        "added": 9,
+        "deleted": 7,
+        "baseBlob": "c8dd712911f6cd3dd38418fe4832f54f749bb135",
+        "stagedBlob": "6afa39046208665ba421e9fbdf9105a529c1feb8"
+      },
+      {
+        "path": "src/server/ConversationGraphDefault.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "24575d644ebf720f63013350c723bcdfaad6777c",
+        "stagedBlob": "cf4d9e79e101c271f810c9e4ad68e0a99dbfe05d"
+      }
+    ]
+  }
+}

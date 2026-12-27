@@ -18,4 +18,13 @@ it('writes a reason that came back and stays once the quiet window is over',()=>
   expect(console.warn).toHaveBeenCalledTimes(2);
   clock.mockReturnValue(1+GRAPH_DEFAULT_REPORT_WINDOW_MS);graph.noteOpenStep('s',new Error('graph-a'));graph.noteOpenStep('s',new Error('graph-a'));
   expect(vi.mocked(console.warn).mock.calls.map(call=>String(call[0]).split(': ')[1])).toEqual(['graph-a','graph-b','graph-a']);
-});});
+});
+it('names the machines that have not confirmed the graph here, once per change of the list',async()=>{
+  const url=(host:string)=>[{url:host,kind:'tailscale'}],machines={peer:{endpoints:url('http://100.64.0.9:4042')},second:{endpoints:url('http://127.0.0.1:9')}};let waiting=['peer','second'];
+  graph.native={identity:{loadIdentity:()=>({machineId:'self'}),loadRegistry:()=>({machines})},endpointResolver:{resolve:(_id:string,endpoints:unknown[])=>endpoints}};
+  graph.store=()=>({waitingMembers:()=>waiting,pins:()=>[]});
+  await graph.distribute(publication);await graph.distribute(publication);waiting=['peer'];await graph.distribute(publication);
+  expect(vi.mocked(console.warn).mock.calls.map(call=>String(call[0])).filter(line=>line.includes('not ready yet'))).toEqual([
+    '[conversation-graph] not ready yet, the graph is not confirmed here by: peer (no allowed address), second','[conversation-graph] not ready yet, the graph is not confirmed here by: peer (no allowed address)']);
+});
+});
