@@ -310,7 +310,7 @@ export class FollowThroughPass {
       const digest = buildIssuerDigest({ conversationKey: issuer, orders, nowMs, sinceMs: nowMs - DAY_MS, pickupNotes: this.pickupNotes, unreadable });
       if (isEmptyDigest(digest)) continue;
       if (!this.d.ledger.beginAttempt(key)) continue;
-      const res = await this.d.send({ session: where.session, machineId: where.machineId }, { subject: 'Orders you gave: morning list', body: renderIssuerDigest(digest) });
+      const res = await this.d.send({ session: where.session, machineId: where.machineId }, { subject: 'Orders you gave: daily list', body: renderIssuerDigest(digest) });
       if (res.ok) { this.d.ledger.markSent(key); report.digestsSent++; }
       else {
         if (res.refused) this.d.ledger.recordFailure(key);

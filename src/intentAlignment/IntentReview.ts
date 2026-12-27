@@ -18,7 +18,7 @@ import {
   type AskModel, type ReadResult,
 } from './IntentJudges.js';
 import { isOpen, visibleTo, type LedgerFold } from './IntentLedger.js';
-import type { IntentRequest, RequestState, StateRecord, EpisodeRecord, EvidenceItem, PassRecord } from './types.js';
+import type { IntentRequest, RequestState, StateRecord, EpisodeRecord, EvidenceItem, PassRecord, SealedBlob } from './types.js';
 import { unseal } from './SealedQuotes.js';
 
 export const LIGHT_PASS_MS = 4 * 3_600_000;
@@ -277,6 +277,26 @@ export class IntentReview {
     return { quotes: quotes.join(' / ').slice(0, 1500) || 'words unavailable', replies: replies.join('\n').slice(0, 4000) };
   }
 
+  /**
+   * The person's whole messages and what the agent wrote here in the day after the last one, when they asked a
+   * question: for a request for information the message that carries it is its delivery (§6). Null when they asked no
+   * question, or wrote more than is shown here: a wish nobody read must not be closed.
+   */
+  private repliesAfterQuestion(req: IntentRequest, fold: LedgerFold): { count: number; text: string } | null {
+    const textOf = (r: { sourceKey: string; sealedText?: SealedBlob }): string => {
+      const key = this.s.keys.get(r.sourceKey);
+      return (key && r.sealedText ? unseal<string>(key, r.sealedText) : null) ?? '';
+    };
+    const asked = fold.receipts.filter((r) => req.sources.some((s) => s.sourceKey === r.sourceKey));
+    const theirs = asked.map(textOf);
+    if (!theirs.some((t) => t.includes('?')) || theirs.some((t) => !t) || theirs.join('').length > 3000) return null;
+    const last = asked.map((r) => r.at).sort().pop()!;
+    const until = new Date(Date.parse(last) + 86_400_000).toISOString();
+    const texts = fold.replies.filter((r) => r.conversationKey === req.conversationKey && r.at > last && r.at <= until)
+      .sort((a, b) => a.at.localeCompare(b.at)).map(textOf).filter(Boolean).slice(0, 5);
+    return texts.length ? { count: texts.length, text: `the person wrote:\n${theirs.join('\n')}\nthe agent wrote after it:\n${texts.join('\n').slice(0, 4000)}` } : null;
+  }
+
   /** Re-check one request; writes a state record only when something changed. */
   async evaluate(req: IntentRequest, fold: LedgerFold, link: ReturnType<IntentReview['linkCommitments']>, full: boolean): Promise<void> {
     const now = this.now();
@@ -296,6 +316,8 @@ export class IntentReview {
     for (const pr of prStates.values()) if (pr.state === 'merged') reads.push(await this.s.reads.released(pr));
     reads.push(this.s.reads.installedBuilds(req.requester));
     reads.push(this.s.reads.deliveries(req.conversationKey, req.createdAt));
+    const answered = this.repliesAfterQuestion(req, fold);
+    if (answered) reads.push({ readId: 'reply', kind: 'outcome', measured: true, summary: `messages to the person here since the question: ${answered.count}`, detail: answered.text });
     const surfaces = full || req.challengedAt ? await this.surfacesNamed(req, words.quotes) : (prev?.evidence.filter((e) => e.readId.startsWith('surface-')).map((e) => e.readId.slice(8) as SurfaceId) ?? []);
     const surfaceHashes: Record<string, string | null> = {};
     let surfaceIncomplete = false;
@@ -306,7 +328,8 @@ export class IntentReview {
     if (confirmed) reads.push({ readId: 'person-confirmed', kind: 'outcome', measured: true, summary: 'the person confirmed it is done' });
 
     // Hashes: input (this request's own items) and outcome (outcome reads only, never ages, so movement never resets it).
-    const outcomeReads = reads.filter((r) => r.kind === 'outcome' && r.measured);
+    // A message is no change of anything asked for: it may answer a question, it never keeps a request from stalling.
+    const outcomeReads = reads.filter((r) => r.kind === 'outcome' && r.measured && r.readId !== 'reply');
     const outcomeHash = outcomeReads.length ? h(outcomeReads.map((r) => [r.readId, r.detail ?? r.summary]).sort()) : null;
     const inputHash = h({ s: req.sources.map((s) => s.sourceKey), p: req.promises.map((p) => [p.replySourceKey, p.dueAt, p.claim]), c: commits.map((c) => [c.id, c.status]), r: reads.map((r) => [r.readId, r.detail ?? r.summary]) });
     const expectedPassed = !!(prev?.expectedAt && Date.parse(prev.expectedAt) <= now);
@@ -358,7 +381,7 @@ export class IntentReview {
       try {
         const reply = await this.s.ask(statePrompt({ requestId: req.id, summary: words.quotes, facts, reads, allowed, nowIso: new Date(now).toISOString() }), 'frontier', 'intent-state');
         const v = checkState(parseJsonObject(reply), { allowed, reads });
-        if (v.ok) { state = v.state; cite = v.cite; expectedHours = v.expectedHours; reason = withoutTheirWords(v.reason, `${words.quotes}\n${words.replies}`); this.stats.judged++; }
+        if (v.ok) { state = v.state; cite = v.cite; expectedHours = v.expectedHours; reason = withoutTheirWords(v.reason, `${words.quotes}\n${words.replies}\n${answered?.text ?? ''}`); this.stats.judged++; }
         else throw new Error(`state-floor:${v.reason}`);
       } catch {
         // @silent-fallback-ok — the labelled fallback applies and the pass record counts it.

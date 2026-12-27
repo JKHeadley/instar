@@ -379,8 +379,99 @@ describe('NeverSilentWatcher', () => {
     t += 61_000;
     for (let i = 0; i < 8; i++) { await h.w.tick(); t += 15_000; } // two minutes of 15 s ticks
     expect(h.judgeCalls()).toBeLessThanOrEqual(3);
-    expect(h.sent).toHaveLength(1);
-    expect(h.sent[0]!.text).toMatch(/still being worked on/);
+    expect(h.sent).toHaveLength(0); // still working after three minutes: looked at, not told yet
+  });
+
+  describe('a session that is still working', () => {
+    const working = { silenceClass: 'working-slow', confidence: 0.9 } as const;
+    const arrived = 1_000_000;
+    const lookUntil = async (h: ReturnType<typeof harness>, minute: number) => {
+      while (t < arrived + minute * 60_000) { t += 15_000; await h.w.tick(); }
+    };
+
+    it('is told about once, ten minutes after the message arrived', async () => {
+      const h = harness({}, {}, working);
+      h.w.onInbound('telegram', '7', '101', 'hello');
+      await lookUntil(h, 9.75);
+      expect(h.judgeCalls()).toBeGreaterThan(1); // the look itself goes on
+      expect(h.sent).toHaveLength(0);
+      expect(h.store.openFor('telegram', '7')[0]!.coveredBy).toEqual([]);
+      await lookUntil(h, 12);
+      expect(h.sent.map((s) => s.text)).toEqual(["Your message wasn't answered yet. It's still being worked on; I'll tell you here if anything goes wrong."]);
+    });
+
+    it('sends nothing when the answer comes in minute nine', async () => {
+      const h = harness({}, {}, working);
+      h.w.onInbound('telegram', '7', '101', 'hello');
+      await lookUntil(h, 9);
+      h.w.onReply('telegram', '7');
+      await lookUntil(h, 15);
+      expect(h.sent).toHaveLength(0);
+    });
+
+    it.each([
+      ['crashed', /the session stopped running/],
+      ['undetermined', /couldn't tell why/],
+    ] as const)('tells before the ten minutes when the look finds it %s', async (later, text) => {
+      let found: string = 'working-slow';
+      const h = harness({}, {}, async () => ({ silenceClass: found, confidence: 0.9, route: 'jev', evidence: 'x', truncated: false, actionsSinceMessage: 'none', calls: 1 }) as SilenceVerdict);
+      h.w.onInbound('telegram', '7', '101', 'hello');
+      await lookUntil(h, 2);
+      expect(h.sent).toHaveLength(0);
+      found = later;
+      await lookUntil(h, 5);
+      expect(h.sent).toHaveLength(1);
+      expect(h.sent[0]!.text).toMatch(text);
+    });
+
+    // The session can end while its name is still known, or be gone altogether.
+    describe.each(['no longer running', 'not there at all'])('when it is %s', (how) => {
+      const gone = () => {
+        const live: SessionFacts = { tmuxSession: 'agent-topic-7', framework: 'claude-code', accountId: 'claude-a', configHome: '/h/a', alive: true, startedAt: 1 };
+        let missing = false;
+        const h = harness({ resolveSession: () => (!missing ? live : how === 'no longer running' ? { ...live, alive: false } : null) }, {}, working);
+        return { h, set: (v: boolean) => { missing = v; } };
+      };
+
+      it.each([5, 9])('after minute %s, it is told as stopped about a minute later, never as still being worked on', async (minute) => {
+        const { h, set } = gone();
+        h.w.onInbound('telegram', '7', '101', 'hello');
+        await lookUntil(h, minute);
+        const asked = h.judgeCalls();
+        set(true);
+        await lookUntil(h, minute + 1);
+        expect(h.sent).toHaveLength(0);
+        await lookUntil(h, minute + 1.5);
+        expect(h.sent.map((s) => s.text)).toEqual([expect.stringMatching(/the session stopped running/)]);
+        await lookUntil(h, 20);
+        expect(h.sent).toHaveLength(1);
+        expect(h.judgeCalls()).toBe(asked); // no model is asked about a session that is gone
+      });
+
+      // The next judgment falls at minute eight: a gap at that very look is no stop either.
+      it.each([5, 7.75])('for one look only, after minute %s, nothing is told', async (minute) => {
+        const { h, set } = gone();
+        h.w.onInbound('telegram', '7', '101', 'hello');
+        await lookUntil(h, minute);
+        set(true);
+        await lookUntil(h, minute + 0.25);
+        set(false);
+        await lookUntil(h, 9.75);
+        expect(h.sent).toHaveLength(0);
+      });
+    });
+
+    it('counts from the oldest message that was not told about, and tells about all of them together', async () => {
+      const h = harness({}, {}, working);
+      h.w.onInbound('telegram', '7', '101', 'first');
+      await lookUntil(h, 6);
+      h.w.onInbound('telegram', '7', '102', 'second');
+      await lookUntil(h, 9.75);
+      expect(h.sent).toHaveLength(0);
+      await lookUntil(h, 25);
+      expect(h.sent).toHaveLength(1);
+      expect(h.sent[0]!.text).toMatch(/^Your last 2 messages/);
+    });
   });
 
   it('moves back after the original account works again, only when idle', async () => {

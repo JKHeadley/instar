@@ -36,4 +36,6 @@ agent, never on Justin's own conversations.
 
 No settings need changing to get this: it is on for development agents and off elsewhere until it has proven itself, and the automatic moves have their own switch.
 
+Added later (2026-12-26): while the session is simply still working, Instar now waits ten minutes from your message before it says "It's still being worked on". Most answers arrive before that, so the note was usually needless. If the session stops in the meantime, you hear about it about a minute later. If it runs on but got stuck, you usually hear within a few minutes. If Instar can't tell from the start why there is no answer, it still says so after two minutes.
+
 Added later (2026-11-15): when an account's saved sign-in has disappeared completely, Instar now asks Claude itself whether that account is signed in, and checks that the Mac's password store is unlocked. Two "signed out" answers at least five minutes apart mark the account as needing sign-in, so the automatic repair starts instead of the account sitting broken while it looks fine.

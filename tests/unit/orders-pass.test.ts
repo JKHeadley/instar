@@ -162,7 +162,7 @@ describe('FollowThroughPass', () => {
     live.set('telegram:1', { state: 'live', session: 'cos', machineId: 'local' });
     now = T0 + 2 * H + 30 * 60_000; // 08:30 UTC, overdue
     await pass.run(); await pass.run();
-    const lists = sends.filter((s) => s.subject.includes('morning list'));
+    const lists = sends.filter((s) => s.subject.includes('daily list'));
     expect(lists).toHaveLength(1);
     expect(lists[0].to.session).toBe('cos');
     const other = rig();
@@ -172,7 +172,7 @@ describe('FollowThroughPass', () => {
     now = T0 + 2 * H + 31 * 60_000;
     // telegram:9's order is not overdue: no list for it
     await other.pass.run();
-    expect(sends.filter((s) => s.subject.includes('morning list') && s.to.session === 'x9')).toHaveLength(0);
+    expect(sends.filter((s) => s.subject.includes('daily list') && s.to.session === 'x9')).toHaveLength(0);
   });
 
   it('stamps a Chief of Staff copy only once the copy is actually delivered', async () => {
@@ -237,7 +237,7 @@ describe('FollowThroughPass', () => {
   });
 
   const selfNamed = { session: 's', conversationKey: 'telegram:1', verified: false };
-  const morningLists = () => sends.filter((s) => s.subject.includes('morning list'));
+  const morningLists = () => sends.filter((s) => s.subject.includes('daily list'));
   const oldRow = { unconfirmed: true, localOnly: true };
 
   it('sends the morning list to an issuer that only named itself: one a day, orders given on purpose only', async () => {

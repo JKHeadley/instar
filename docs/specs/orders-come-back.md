@@ -22,7 +22,7 @@ review-convergence: "2026-12-05T21:15:43.635Z"
 review-iterations: 6
 review-completed-at: "2026-12-05T21:15:43.635Z"
 review-report: "docs/specs/reports/orders-come-back-convergence.md"
-related-work-review-sha256: 33465694fa280a06b3022f67da61d173be94985b917be361c891fcda4cd88226
+related-work-review-sha256: 6e9d0a3caf7d8854f2645839050fb2d0172a7c05f7a6862c13294cc18e42a323
 cross-model-review: "codex-cli:gpt-6.2-astra"
 cross-model-review-reason: "gemini-not-authed; codex ran all six rounds and never returned a clean verdict; five round-6 design findings fixed after the cap, not re-reviewed"
 approved: true
@@ -261,7 +261,7 @@ All free text is clamped, stripped of control characters and passed through the 
 
 `POST /orders` records an order and queues its notice (proposal 1); `POST /orders/:id/confirm` and `/dismiss` settle an order that an older version read out of a message; `POST /orders/:id/link` records `continues`, `supersedes` or `unrelatedTo`. `CommitmentTracker.record()` is extended to accept and persist the `order` block and `autoExpiryHold` in one save, so neither is dropped. `GET /orders?issuer=&assignee=&state=open|overdue|parked|closed&ref=`. `POST /orders/:id/{deliver,withdraw,reschedule,park,unpark,reassign}`, each requiring `reason` (deliver requires `evidence` instead), each built on `CommitmentTracker.mutate()`, refusing a closed order with 409, and forwarding to the row's owner machine as PATCH does. `GET /follow-through/digest?conversation=` returns what that conversation's digest says right now. `GET /follow-through/load`. `POST /follow-through/pass` runs the pass now, idempotently.
 
-**Who may act.** Any session may call any of these routes; nothing is refused on identity, because identity on a shared token is only partly provable. Every action records its actor with `verified`. Actions by someone other than the issuer (for withdraw, reassign, park) or the assignee (for deliver, reschedule) are listed in the issuer's next digest as "by X, reason ...". The identity decides who is told, never what is allowed. The morning list goes to the session that named itself as the issuer, also when its name is not proven: between sessions of one agent it never is, so a list kept back for that reason reached nobody. A wrong name costs one list of other orders in one of the agent's own sessions; it starts nothing and closes nothing.
+**Who may act.** Any session may call any of these routes; nothing is refused on identity, because identity on a shared token is only partly provable. Every action records its actor with `verified`. Actions by someone other than the issuer (for withdraw, reassign, park) or the assignee (for deliver, reschedule) are listed in the issuer's next digest as "by X, reason ...". A delivery that names nobody is treated as the assignee's own and is not listed, because most assignees close without naming themselves; an unnamed withdrawal or new date is listed. The identity decides who is told, never what is allowed. The daily list goes to the session that named itself as the issuer, also when its name is not proven: between sessions of one agent it never is, so a list kept back for that reason reached nobody. A wrong name costs one list of other orders in one of the agent's own sessions; it starts nothing and closes nothing.
 
 ### One pass, unified
 

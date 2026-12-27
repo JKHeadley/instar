@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-notes-and-lists-name-only-what-is-open",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T03:41:38.619Z",
+  "artifactPath": "upgrades/side-effects/group-notes-and-lists-name-only-what-is-open.md",
+  "artifactSha256": "72823f62a8a59cd7fa45fee9f35d9c122243f1c0cdbbd4cb289da1f052ddb2c2",
+  "coveredFiles": [
+    "src/intentAlignment/IntentJudges.ts",
+    "src/intentAlignment/IntentReview.ts",
+    "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+    "src/orders/FollowThroughPass.ts",
+    "src/orders/orderModel.ts",
+    "tests/e2e/orders-come-back-alive.test.ts",
+    "tests/unit/intent-alignment-review.test.ts",
+    "tests/unit/neverSilent-notice-delivery.test.ts",
+    "tests/unit/neverSilent-watcher.test.ts",
+    "tests/unit/orders-model.test.ts",
+    "tests/unit/orders-pass.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/notes-and-lists-name-only-what-is-open.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-notes-and-lists-name-only-what-is-open.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "516ad644d8377286460e4ee252ace3c7cee8382049b151e9651156fa9fb7a47c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T03:41:39.394Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

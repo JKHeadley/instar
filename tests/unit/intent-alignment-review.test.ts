@@ -123,6 +123,72 @@ describe('IntentReview.evaluate', () => {
   });
 });
 
+describe('IntentReview — a question is done when it is answered in the conversation', () => {
+  const byReply = (): string => JSON.stringify({ state: 'done', cite: ['reply'], expectedHours: 24, reason: 'answered' });
+  const only = () => [...store.fold(false).requests.values()][0];
+  const say = async (id: number, text: string, fromUser = true) => { const r = intake.receipt(row(id, text, fromUser)); await intake.queue.drain(); return r; };
+
+  it('the judge reads the answer that followed the question, and may call it done by it', async () => {
+    await say(1, 'Does the window seat cost more?');
+    await say(2, 'No, both seats have the same price', false);
+    stateAnswer = byReply;
+    await review.run('full');
+    expect(message(judged[0], 'READS')).toContain('No, both seats have the same price');
+    expect(only().state).toBe('done');
+    // The record keeps that messages came, never what they said.
+    expect(only().evidence.find((e) => e.readId === 'reply')?.summary).toBe('[cited] messages to the person here since the question: 1');
+  });
+
+  it('the judge sees the whole message, so a wish beside the question keeps the request open', async () => {
+    await say(1, 'Does the window seat cost more. And the aisle? Also book me two seats');
+    await say(2, 'No, both seats have the same price', false);
+    stateAnswer = byReply;
+    await review.run('full');
+    expect(message(judged[0], 'READS')).toContain('Also book me two seats');
+  });
+
+  it('a message too long to be shown whole is never done by a reply', async () => {
+    await say(1, `Does the window seat cost more? ${'The train is long. '.repeat(200)}`);
+    await say(2, 'No, both seats have the same price', false);
+    stateAnswer = byReply;
+    await review.run('full');
+    expect(message(judged[0], 'READS')).not.toContain('reply [');
+    expect(only().state).not.toBe('done');
+  });
+
+  it('a request that asks no question is never done by a message', async () => {
+    await say(1, 'Paint the garden fence green');
+    await say(2, 'The fence is painted', false);
+    stateAnswer = byReply;
+    await review.run('full');
+    expect(message(judged[0], 'READS')).not.toContain('reply [');
+    expect(only().state).not.toBe('done');
+  });
+
+  it('a question asked again after the answer is not done by the earlier answer', async () => {
+    await say(1, 'Does the window seat cost more?');
+    await say(2, 'I am not sure yet', false);
+    const again = (await say(3, 'And now, does it cost more?'))!;
+    store.put({ ...(store.fold(false).receipts.find((x) => x.sourceKey === again.sourceKey)!), status: 'judged', rejudged: true, asks: [{ kind: 'more-of', targetId: only().id, projectTag: null, dueAt: null, priorityWeight: 0 }] });
+    stateAnswer = byReply;
+    await review.run('full');
+    expect(only().state).not.toBe('done');
+  });
+
+  it('a message does not keep a request from stalling when the question also asked for work', async () => {
+    await say(1, 'Why is the gate stuck? Please oil it');
+    await say(2, 'The hinge is dry', false);
+    stateAnswer = () => JSON.stringify({ state: 'open', cite: [], expectedHours: 2, reason: 'not oiled' });
+    await review.run('full');
+    const before = only().lastOutcomeChangeAt;
+    now += 3 * 3_600_000;
+    await say(40, 'I will look at it', false);
+    now += 3 * 3_600_000;
+    await review.run('full');
+    expect(only().lastOutcomeChangeAt).toBe(before);
+  });
+});
+
 describe('IntentReview — messages rescued later are old and stay silent', () => {
   const DAY = 24 * 3_600_000;
   /** A message receipted while nobody could be recognised as the owner, rescued once the owner resolves. */

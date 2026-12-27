@@ -530,8 +530,8 @@ export interface DigestOrder {
 export interface IssuerDigest {
   conversationKey: string;
   overdue: Array<{ orderId: string; assigneeKey: string; dueAt: string; daysOverdue: number; expectedResult: string; kind: OrderKind; moves: number }>;
-  movedOften: Array<{ orderId: string; assigneeKey: string; dueAt: string; moves: number }>;
-  actedOnByOthers: Array<{ orderId: string; kind: OrderEventKind; by: string; reason?: string; at: string }>;
+  movedOften: Array<{ orderId: string; assigneeKey: string; dueAt: string; moves: number; expectedResult: string }>;
+  actedOnByOthers: Array<{ orderId: string; expectedResult: string; kind: OrderEventKind; by: string; reason?: string; at: string }>;
   pickupNotes: Array<{ orderId: string; note: string }>;
   coverage: { complete: boolean; unreadable: string[] };
 }
@@ -568,7 +568,7 @@ export function buildIssuerDigest(input: {
         daysOverdue: daysOverdue(view, input.nowMs), expectedResult: block.expectedResult, kind: block.kind, moves: view.moves,
       });
     } else if (view.state === 'open' && !view.unconfirmed && view.moves >= ORDER_MOVES_LISTED) {
-      d.movedOften.push({ orderId: block.orderId, assigneeKey: view.assigneeKey, dueAt: view.dueAt, moves: view.moves });
+      d.movedOften.push({ orderId: block.orderId, assigneeKey: view.assigneeKey, dueAt: view.dueAt, moves: view.moves, expectedResult: block.expectedResult });
     }
     for (const ev of block.history) {
       if (Date.parse(ev.at) < input.sinceMs) continue;
@@ -577,8 +577,10 @@ export function buildIssuerDigest(input: {
       if (byIssuer || ev.actor.server) continue;
       // The assignee delivering or rescheduling its own order is its job, not news.
       if ((ev.kind === 'deliver' || ev.kind === 'reschedule') && ev.actor.conversationKey === view.assigneeKey) continue;
+      // Most assignees close without naming themselves: an unsigned delivery is theirs, not a stranger's.
+      if (ev.kind === 'deliver' && !ev.actor.conversationKey && !ev.actor.session) continue;
       d.actedOnByOthers.push({
-        orderId: block.orderId, kind: ev.kind,
+        orderId: block.orderId, expectedResult: block.expectedResult, kind: ev.kind,
         by: `${ev.actor.session ?? ev.actor.conversationKey ?? 'unknown'}${ev.actor.verified ? '' : ' (unverified)'}`,
         ...(ev.reason ? { reason: ev.reason } : {}), at: ev.at,
       });
@@ -589,6 +591,9 @@ export function buildIssuerDigest(input: {
   d.overdue.sort((a, b) => b.daysOverdue - a.daysOverdue || a.dueAt.localeCompare(b.dueAt));
   return d;
 }
+
+/** The first words of an order, fenced: an id alone tells its reader nothing. */
+const firstWords = (text: string): string => fenceUntrusted('order.expectedResult', text.trim().split(/\s+/).slice(0, 12).join(' '));
 
 /** Fixed template, no model text; free text fenced. At most `maxLines` order lines. */
 export function renderIssuerDigest(d: IssuerDigest, opts: { maxLines?: number; digestUrl?: string } = {}): string {
@@ -602,11 +607,11 @@ export function renderIssuerDigest(d: IssuerDigest, opts: { maxLines?: number; d
   }
   if (d.movedOften.length) {
     push(`Moved ${ORDER_MOVES_LISTED} or more times:`);
-    for (const o of d.movedOften) push(`- ${o.orderId} to ${o.assigneeKey}: now due ${o.dueAt}, moved ${o.moves}x`);
+    for (const o of d.movedOften) push(`- ${o.orderId} to ${o.assigneeKey}: now due ${o.dueAt}, moved ${o.moves}x. Expected: ${firstWords(o.expectedResult)}`);
   }
   if (d.actedOnByOthers.length) {
     push('Acted on by someone else:');
-    for (const a of d.actedOnByOthers) push(`- ${a.orderId}: ${a.kind} by ${a.by}${a.reason ? `, reason ${fenceUntrusted('order.reason', a.reason)}` : ''}`);
+    for (const a of d.actedOnByOthers) push(`- ${a.orderId}: ${a.kind} by ${a.by}${a.reason ? `, reason ${fenceUntrusted('order.reason', a.reason)}` : ''}. Expected: ${firstWords(a.expectedResult)}`);
   }
   if (d.pickupNotes.length) {
     push('Restarts for overdue orders:');
@@ -620,7 +625,7 @@ export function renderIssuerDigest(d: IssuerDigest, opts: { maxLines?: number; d
   }
   if (hidden) out.push(`…and ${hidden} more: ${opts.digestUrl ?? 'GET /follow-through/digest'}`);
   if (!d.coverage.complete) out.push(`Coverage: orders on ${d.coverage.unreadable.join(', ')} could not be read.`);
-  out.push('Close each with POST /orders/:id/deliver (evidence), /withdraw (reason) or /reschedule (newTime, reason).');
+  if (d.overdue.length || d.movedOften.length) out.push('Close each open one with POST /orders/:id/deliver (evidence), /withdraw (reason) or /reschedule (newTime, reason).');
   return out.join('\n');
 }
 
