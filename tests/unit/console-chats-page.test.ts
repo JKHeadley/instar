@@ -912,7 +912,7 @@ describe('Conversations page', () => {
     expect(titles()).toHaveLength(4);
   });
 
-  it('Projects keeps a question reachable under a folded project and All returns to one flat row per loaded chat', async () => {
+  it('a chat beyond the first page shows its own name and keeps the folded project question reachable', async () => {
     const { idb } = await seeded();
     const href = '#/work/chats?c=telegram%3A4';
     const { doc } = await boot(c => {
@@ -922,7 +922,7 @@ describe('Conversations page', () => {
       } };
       if (c.url === '/needs') return { status: 200, body: { complete: true, count: 1, items: [{ title: 'Which day?', action: { kind: 'href', href } }] } };
       if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [
-        { conversationKey: 'telegram:3', title: 'Old name' }, { conversationKey: 'telegram:99', title: '📚 Books' },
+        { conversationKey: 'telegram:3', title: 'Old name' }, { conversationKey: 'telegram:99', title: 'Library project', conversationName: '📚 Books' },
       ] } };
     }, '#/work/chats', idb);
     await vi.waitFor(() => expect(doc.querySelector('.chat-question-link')?.getAttribute('href')).toBe(href));

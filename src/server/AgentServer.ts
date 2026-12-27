@@ -21,7 +21,6 @@ import { credentialScrubEnabledReader } from '../core/outputCredentialScrub.js';
 import { instarMachineMarker } from '../core/HttpLeaseTransport.js';
 import { mayBeLocalArrival } from '../core/requestArrival.js';
 import { INSTAR_MACHINE_HEADER } from '../core/BootClaimHold.js';
-import { projectTitlesByTopic, topicDisplayName } from './conversationFallbackTitle.js';
 import { orgDecisionJournal } from '../core/OrgActionCheck.js';
 import { isApproverRevokeNonce, takeApproverRevokeTap } from './mobileApproverRevoke.js';
 import { setOwnerRecordApproverHooks } from '../core/ownerRecordWiring.js';
@@ -8771,20 +8770,6 @@ export class AgentServer {
         }),
         originDisplay: () => currentAgentDisplay({ liveConfig: routeCtx.liveConfig, config: options.config as unknown as Record<string, unknown> }),
       }));
-      /**
-       * topicId → the Chief of Staff's project title (a failed read just means no fallback). Kept 2 s:
-       * the list route asks up to four times per request and each ask re-read and re-folded the journal.
-       */
-      let cosTitlesKept: { at: number; titles: Map<number, string> } | null = null;
-      const cosProjectTitles = (): Map<number, string> => {
-        const now = Date.now();
-        if (cosTitlesKept && now - cosTitlesKept.at < 2_000) return cosTitlesKept.titles;
-        let titles: Map<number, string>;
-        try { titles = projectTitlesByTopic(options.chiefOfStaffLoop?.projectsSummary() ?? []); }
-        catch { titles = new Map(); } // @silent-fallback-ok — the title is only a fallback for a missing name
-        cosTitlesKept = { at: now, titles };
-        return titles;
-      };
       const connection = this.appConversations ? options.historyAcquisitionConnection : undefined;
       let historyAcquisition: HistoryAcquisitionChat;
       try {
@@ -8859,8 +8844,6 @@ export class AgentServer {
           return { pinnedKey: typeof t === 'number' && t > 1 ? `telegram:${t}` : null, parents };
         } : undefined,
         telegramTopics: options.telegram ? () => {
-          // A topic with no stored name shows its bound project's title, never "Name not available yet" (2026-11-20).
-          const projectTitles = cosProjectTitles();
           const mappings = options.telegram!.getAllTopicMappings();
           // Previews read only the tail cache or the background index, never the log itself: a
           // per-topic getTopicHistory here scanned the whole log once per cold topic on the
@@ -8870,7 +8853,7 @@ export class AgentServer {
           const rows = mappings.map((m) => {
           // An adapter without the index (test doubles) keeps the old per-topic read.
           const last = latest ? latest.get(m.topicId) ?? undefined : tg.getTopicHistory(m.topicId, 1)[0];
-          return { topicId: m.topicId, topicName: topicDisplayName(m.topicId, m.topicName, projectTitles), lastActivity: last?.timestamp ?? null, lastPreview: typeof last?.text === 'string' ? deviceTextForRow(last.text).slice(0, 140) : null };
+          return { topicId: m.topicId, topicName: verifiedEntityName(m.topicId, m.topicName), lastActivity: last?.timestamp ?? null, lastPreview: typeof last?.text === 'string' ? deviceTextForRow(last.text).slice(0, 140) : null };
           });
           const unknown = latest ? [...latest.values()].some((v) => v === undefined) : false;
           return unknown ? Object.assign(rows, { partial: true as const }) : rows;
@@ -8882,7 +8865,7 @@ export class AgentServer {
         config: options.config, pairing: this.mobilePairing, service: this.appConversations,
         machineId: conversationFlatDeps.machineId,
         topicMemory: () => options.topicMemory ?? null,
-        telegramTopics: options.telegram ? () => { const projectTitles = cosProjectTitles(); return options.telegram!.getAllTopicMappings().map((m) => ({ topicId: m.topicId, topicName: topicDisplayName(m.topicId, m.topicName, projectTitles) })); } : undefined,
+        telegramTopics: options.telegram ? () => options.telegram!.getAllTopicMappings().map((m) => ({ topicId: m.topicId, topicName: verifiedEntityName(m.topicId, m.topicName) })) : undefined,
         telegramHistoryId: options.telegram ? (topicId, nativeId, fromUser) => {
           const row = options.telegram!.getTopicHistory(topicId, 500).find((r) => r.messageId === nativeId && !!r.fromUser === fromUser);
           return row ? telegramRowId(row) : null;

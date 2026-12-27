@@ -86,7 +86,7 @@ describe('GET /telegram/topics?scope=pool', () => {
     expect(res.body.pool.unresolved).toEqual([127504]);
   });
 
-  it('an unresolved topic bound to a project gets the project title as a fallback, apart from verified names', async () => {
+  it('pooled unresolved topics do not publish project titles', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-topics-fallback-'));
     dirs.push(dir);
     const telegram = new TelegramAdapter({ token: 'test-token-123', chatId: MAIN }, dir);
@@ -102,7 +102,7 @@ describe('GET /telegram/topics?scope=pool', () => {
     } as any));
     const res = await request(app).get('/telegram/topics?scope=pool').expect(200);
     expect(res.body.topics).toEqual([]);
-    expect(res.body.fallbacks).toEqual([{ topicId: 127504, title: 'Finish the dashboard makeover', source: 'project' }]);
+    expect(res.body.fallbacks ?? []).toEqual([]);
     expect(res.body.pool.unresolved).toEqual([4242, 127504]);
   });
 

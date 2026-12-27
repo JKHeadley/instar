@@ -323,7 +323,7 @@ describe('topics with an active registry project that nobody tracks', () => {
   });
   it('without a stored topic name the recorded title stands in; with neither the title stays empty, never made up', () => {
     const a = compose([record('555', 'Kite repair'), record('556', 'Untitled project')]);
-    expect(a.projects.find((p) => p.key === 'telegram:555')!.title).toBe('Kite repair');
+    expect(a.projects.find((p) => p.key === 'telegram:555')!).toMatchObject({ title: 'Kite repair', conversationName: null });
     expect(a.projects.find((p) => p.key === 'telegram:556')!.title).toBe('');
   });
   it('unreadable records or names are named as not checked, and the tracked rows stay', () => {
@@ -335,7 +335,7 @@ describe('topics with an active registry project that nobody tracks', () => {
     }
     const noNames = compose([record('101', 'harbour-lights')], [proj()], { topicName: () => { throw new Error('closed'); } });
     expect(noNames).toMatchObject({ complete: false, couldNotCheck: ['the topic names'] });
-    expect(noNames.projects.find((p) => p.key === 'telegram:101')!.title).toBe('harbour-lights');
+    expect(noNames.projects.find((p) => p.key === 'telegram:101')!).toMatchObject({ title: 'harbour-lights', conversationName: null });
   });
   it('a closed project does not come back; a record made after the closing does, and others stay', () => {
     const closedAt = Date.parse('2026-11-04T10:00:00.000Z');
@@ -374,6 +374,21 @@ describe('topics with an active registry project that nobody tracks', () => {
     expect(Object.fromEntries(rows.map((p: { key: string; whyLine: string | null }) => [p.key, p.whyLine]))).toEqual({
       'telegram:101': why, 'telegram:102': why, 'telegram:103': null, 'telegram:104': `Why it's not known: ${why}`, 'telegram:105': null,
     });
+  });
+  it('a conversation whose project has another title keeps its own name', async () => {
+    const app = express(); const router = express.Router();
+    const deps = {
+      projects: () => [proj()], boardFor: () => board([]), bearerOk: () => true,
+      topicName: (id: number) => names[id],
+      registryTopics: () => readRegistryTopics(sources([record('101', 'Boat repair')])),
+    };
+    mountProjectsRoutes(router, deps);
+    app.use(router);
+    const { body } = await request(app).get('/work/projects').expect(200);
+    expect(body.projects).toEqual(expect.arrayContaining([
+      expect.objectContaining({ title: 'Android app', conversationName: names[142909] }),
+      expect.objectContaining({ conversationKey: 'telegram:101', conversationName: names[101] }),
+    ]));
   });
   it('the route offers an app only on the tracked row: adding one to an untracked project would be refused', async () => {
     const app = express(); const router = express.Router();
