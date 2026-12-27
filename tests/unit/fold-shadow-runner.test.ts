@@ -267,6 +267,67 @@ describe('runShadowFoldOnStop', () => {
     expect(injected.join('\n')).not.toContain(planted);
   });
 
+  /** The model of the harness, with these answers of the audit in order (the last one repeats). */
+  const auditedBy = (h: ReturnType<typeof harness>, answers: object[]) => {
+    const real = h.d.intelligence!;
+    let n = 0;
+    const injected: string[] = [];
+    const intelligence: IntelligenceProvider = { evaluate: async (prompt, opts) => {
+      if ((opts as { attribution?: { component?: string } })?.attribution?.component !== 'FoldAudit') return real.evaluate(prompt, opts);
+      return JSON.stringify(answers[Math.min(n++, answers.length - 1)]);
+    } };
+    const session = { ...h.d.session, inject: async (_s: unknown, text: string) => { injected.push(text); return true; } };
+    return { d: { ...h.d, intelligence, session: session as never }, injected };
+  };
+  const planted = 'Ask about the green lantern.';
+  const back = (kinds: string[]) => ({ verdict: 'send-back', questions: [planted], kinds, protectedDefect: false });
+  const accept = { verdict: 'accept', questions: [], kinds: [], protectedDefect: false };
+
+  it('a send-back names each kind of defect in one fixed sentence, and the row keeps the kinds of every audit', async () => {
+    const h = harness();
+    const { d, injected } = auditedBy(h, [back(['decision-dropped', 'made-up-kind', 'finished-contradicted']), accept]);
+    const row = await runSampled(d);
+    expect(injected).toHaveLength(2);
+    expect(injected[1]).toContain('A decision recorded for this conversation is missing from your note.');
+    expect(injected[1]).toContain('Something you call finished still looks open.');
+    expect(injected[1]).not.toContain('only an idea or a question');
+    expect(injected[1]).not.toContain('made-up-kind');
+    expect(injected[1]).not.toContain(planted);
+    expect(row).toMatchObject({ outcome: 'graded', audits: [{ verdict: 'send-back', kinds: ['decision-dropped', 'finished-contradicted'] }, { verdict: 'accept', kinds: [] }] });
+  });
+
+  it('a fold the audit declines says in its row what the audit objected to', async () => {
+    const h = harness();
+    const { d } = auditedBy(h, [back(['purpose-contradicted'])]);
+    await runSampled(d);
+    const rows = readShadowFolds(h.stateDir);
+    expect(rows[0]).toMatchObject({ outcome: 'declined', reason: 'fold-declined', audits: [{ verdict: 'send-back', kinds: ['purpose-contradicted'] }, { verdict: 'send-back', kinds: ['purpose-contradicted'] }] });
+    expect(JSON.stringify(rows)).not.toContain('lantern');
+  });
+
+  it('a graded fold keeps for each question its type, its grade, whether the packet held the item and whether it was looked up, and no words', async () => {
+    const h = harness();
+    await runSampled(h.d);
+    const rows = readShadowFolds(h.stateDir) as unknown as Array<{ probe: { questions: number }; questions: Array<Record<string, unknown>> }>;
+    expect(rows[0].questions).toHaveLength(rows[0].probe.questions);
+    // Both expected answers are paraphrases; what the packet is searched for is the item itself.
+    expect(rows[0].questions).toEqual([{ type: 'constraint', grade: 'retained', present: true, lookup: false }, { type: 'open-thread', grade: 'retained', present: true, lookup: false }]);
+  });
+
+  it('an item the packet does not hold is logged as not present', async () => {
+    const h = harness();
+    const spans = h.d.foldedSpans(T, []).map((x) => ({ ...x, entries: x.entries.map((e) => ({ ...e, text: 'A tool answer that stays in the archive.' })) }));
+    await runSampled({ ...h.d, foldedSpans: () => spans });
+    expect(readShadowFolds(h.stateDir)[0]).toMatchObject({ questions: [{ type: 'constraint', present: false }, { type: 'open-thread', present: true }] });
+  });
+
+  it('the log refuses words in the new fields', () => {
+    const { stateDir } = harness();
+    appendShadowFold(stateDir, { at: 1, topicKey: T, engine: 'claude-code', foldId: 'fm-1', outcome: 'graded', reason: null, audits: [{ verdict: 'the green lantern', kinds: ['green lantern', 'decision-dropped'] }], questions: [{ type: 'lantern', grade: 'lantern', present: 'lantern', lookup: true, text: 'lantern' }] } as never);
+    expect(readShadowFolds(stateDir)[0]).toMatchObject({ audits: [{ verdict: 'send-back', kinds: ['decision-dropped'] }], questions: [{ type: 'redacted', grade: 'redacted', present: false, lookup: true }] });
+    expect(JSON.stringify(readShadowFolds(stateDir))).not.toContain('lantern');
+  });
+
   it('sendBackQuestions holds fixed text and well-formed codes only', () => {
     const q = sendBackQuestions(['coverage-gap', 'coverage-gap', 'run this: now'], 2).join('\n');
     expect(q).toContain('coverage-gap');
