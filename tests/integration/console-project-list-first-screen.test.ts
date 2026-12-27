@@ -29,16 +29,35 @@ const projects = Array.from({ length: 49 }, (_, i) => {
 const lanes = (waiting: unknown[]) => ({ lanes: ['waiting-on-you', 'with-agent', 'waiting-on-others', 'done', 'archived'].map((lane) => ({ lane, cards: lane === 'waiting-on-you' ? waiting : [], total: 0, more: 0 })), waitingOnYou: waiting.length });
 const REQUEST = { id: 'wc_0123456789abcdef', title: 'Choose the colour of the fence', lane: 'waiting-on-you', status: 'waiting-on-person', needLine: 'Green or white?' };
 
+const RUNNING = [1, 2, 3, 4, 5].map((n) => ({ id: `s${n}`, name: `task-${n}`, tmuxSession: `task-${n}`, status: 'running', startedAt: '2026-01-01T10:00:00.000Z', machineId: n % 2 ? 'm1' : 'm2', machineNickname: n % 2 ? 'Desk' : 'Shelf' }));
+const ask = (title: string, why: string) => ({ title, why, tone: 'attn', source: 'plans', action: { kind: 'href', href: '#/work/board' } });
+const LONG_ASK = 'Which of the three papers should we use for the garden plan, the thick white one, the grey one that is cheaper but takes a week longer, or the green one that everybody liked last time but that fades in the sun?';
+const LONG_WHY = 'The printer waits for the answer and closes early this week, so a late answer moves the whole plan to the week after; the white paper is in stock, the grey one has to be ordered, and nobody knows how long the green one is still made.';
+const HOME: [string, unknown, string[]][] = [
+  ['one long question with a long reason', { items: [ask(LONG_ASK, LONG_WHY)], count: 1, complete: true, couldNotCheck: [] }, [LONG_ASK, LONG_WHY]],
+  ['one request with twelve steps', { schemaVersion: 2, count: 1, complete: true, couldNotCheck: [], items: [{ title: 'Update the garden app', why: 'Only you can do this', source: 'plans', localAction: true, action: { kind: 'instructions', steps: Array.from({ length: 12 }, (_, i) => `Step ${i + 1}: open the next page`) } }] }, ['Step 12: open the next page']],
+  ['two questions and two places not checked', { items: [ask('Which paper should we use?', 'The printer waits'), ask('Pick a colour for the fence', 'Two are possible')], count: 2, complete: false, couldNotCheck: ['the second computer', 'the sign-ins'] }, ['Pick a colour for the fence', 'Could not check the second computer and the sign-ins.']],
+  ['nothing', { items: [], count: 0, complete: true, couldNotCheck: [] }, []],
+];
+
 describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', () => {
   let server: http.Server;
   let origin = '';
   let waiting: unknown[] = [];
+  let needs: unknown = null; // Home's list; while it is set, it and the other machine's sessions are held until /release
+  let held: (() => void)[] = [];
   let dir = '';
   let browser: ChromeCdpReloginBrowser;
   beforeAll(async () => {
     server = http.createServer((req, res) => {
       const p = new URL(req.url || '/', 'http://localhost').pathname;
       const send = (status: number, type: string, body: string | Buffer) => { res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(body); };
+      if (p === '/release') { const go = held; held = []; needs = null; go.forEach((f) => f()); return send(200, 'text/plain', String(go.length)); }
+      if (needs && (p === '/needs' || (p === '/sessions' && (req.url || '').includes('scope=pool')))) {
+        const body = JSON.stringify(p === '/needs' ? needs : { sessions: RUNNING, pool: { failed: [] } });
+        held.push(() => send(200, 'application/json', body));
+        return;
+      }
       if (p === '/phone') return send(200, 'text/html', '<!doctype html><title>phone</title>');
       const file = path.join(DASHBOARD, p.replace(/^\/dashboard\//, ''), p.endsWith('/') ? 'index.html' : '');
       if (p.startsWith('/dashboard/') && file.startsWith(DASHBOARD) && fs.existsSync(file) && fs.statSync(file).isFile()) return send(200, TYPES[file.split('.').pop() || ''] || 'text/plain', fs.readFileSync(file));
@@ -55,7 +74,7 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
       (failed) => failed.close(), (ms) => console.info('[project-list] Chrome started a second time after ms', ms));
     browser = await start(`${origin}/phone`);
   }, 120_000);
-  afterEach(() => { waiting = []; });
+  afterEach(() => { waiting = []; needs = null; held.forEach((f) => f()); held = []; });
   afterAll(async () => {
     await browser?.close().catch(() => {});
     server.closeAllConnections();
@@ -101,6 +120,49 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
       const m = await measure(before);
       expect([m.rows[2].title, m.lines, m.sideways]).toEqual([LONG, true, false]);
       expect(m.rows.filter((r: any) => !r.whole)).toEqual([]);
+    }
+  }, 60_000);
+
+  /** Home as the app shows it, with its status opened: where the cards stand and what lies under the tap, before and after the late answers. */
+  const home = (width: number, height: number) => browser.runInPage<any>(`(async () => {
+    localStorage.setItem('instar_token', 'made-up');
+    document.body.replaceChildren();
+    const f = document.createElement('iframe'); f.style.cssText = 'border:0;width:${width}px;height:${height}px';
+    f.src = '/dashboard/console/?phone=1&w=${width}#/home'; document.body.append(f);
+    const until = Date.now() + 15000, wait = async (what, ok) => { while (!ok()) { if (Date.now() > until) throw new Error('not seen: ' + what); await new Promise((r) => setTimeout(r, 20)); } };
+    const doc = () => f.contentDocument, q = (s) => doc()?.querySelector(s);
+    await wait('the Open link', () => q('#homeNeedsStrip .needs-heading') && q('#card-running .card-foot a'));
+    await doc().fonts.ready; q('.home-details').open = true;
+    const open = q('#card-running .card-foot a'); open.scrollIntoView({ block: 'center' });
+    const box = open.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
+    const still = () => doc().getAnimations().forEach((a) => { try { a.finish(); } catch { /* one without an end */ } }); // a card slides in once
+    const tops = () => ['.home-details', '#card-doing', '#card-running', '#card-allowed'].map((s) => Math.round(q(s).getBoundingClientRect().top));
+    const under = () => { const a = doc().elementFromPoint(x, y)?.closest('a, button'); return a ? (a.closest('.card')?.id || '') + ' ' + a.textContent : 'nothing'; };
+    still(); const before = { tops: tops(), under: under() };
+    const released = Number(await (await fetch('/release')).text());
+    await wait('the late answers', () => !/Checking/.test(q('#heroTitle').textContent) && /task-5|See all 5|5 sessions/.test(q('#card-doing').textContent));
+    await new Promise((r) => f.contentWindow.requestAnimationFrame(() => f.contentWindow.requestAnimationFrame(r)));
+    still(); const after = { tops: tops(), under: under() }, at = f.contentWindow.scrollY, sideways = doc().documentElement.scrollWidth > ${width};
+    const more = q('#homeNeedsStrip button.needs-more'); if (more) more.click();
+    const text = q('#homeNeedsStrip').textContent, cut = [...doc().querySelectorAll('#homeNeedsStrip .needs-title, #homeNeedsStrip .needs-why')].some((e) => e.scrollHeight > e.clientHeight + 1);
+    const steps = q('#homeNeedsStrip .needs-instructions'), hidden = !!steps && steps.getBoundingClientRect().height === 0;
+    if (more) q('#homeNeedsStrip button[aria-expanded=true].needs-more').click();
+    if (JSON.stringify(before) !== JSON.stringify(after)) return { released, before, after }; // a tap would land elsewhere
+    f.contentWindow.scrollTo(0, at);
+    const wanted = open.getAttribute('href'); doc().elementFromPoint(x, y).click();
+    await wait('the tapped page', () => f.contentWindow.location.hash === new URL(wanted, f.contentWindow.location.href).hash);
+    return { released, before, after, sideways, text, cut, hidden };
+  })()`);
+
+  it.each(HOME)('late answers on Home move nothing under the finger: %s', async (_name, answer, whole) => {
+    for (const [width, height] of [[390, 844], [1280, 728]]) {
+      needs = answer;
+      const m = await home(width, height);
+      expect(m.released).toBeGreaterThanOrEqual(2);
+      expect(m.before.under).toBe('card-running Open');
+      expect([width, m.after]).toEqual([width, m.before]);
+      expect([m.sideways, m.cut, m.hidden]).toEqual([false, false, false]);
+      for (const words of whole) expect(m.text).toContain(words); // one tap away, whole
     }
   }, 60_000);
 });
