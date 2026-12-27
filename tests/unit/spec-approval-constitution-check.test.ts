@@ -96,7 +96,14 @@ describe('constitution-check ledger', () => {
     const rec = recordSpecConstitutionCheck(d, { slug: '', markdown: '---\nx: 1\n---\n# Pairing Flow v2!\ntext', report: report(['A', 'B']) });
     expect(rec?.slug).toBe('pairing-flow-v2');
     expect(rec?.atRisk).toEqual(['A', 'B']);
-    expect(firstHeading('no heading')).toBe('');
+  });
+
+  it('names a text without a heading by its first line, so two such texts keep a record each', () => {
+    const d = tmp();
+    recordSpecConstitutionCheck(d, { slug: '', markdown: 'May we build the made-up garden page?\n\nIt shows the lamps.', report: report(['A', 'B']) });
+    recordSpecConstitutionCheck(d, { slug: '', markdown: 'May we build the made-up kitchen page?\n\nIt shows the pots.', report: report([]) });
+    expect(readSpecConstitutionChecks(d).map((r) => [r.title, r.findingsCount])).toEqual([['May we build the made-up kitchen page?', 0], ['May we build the made-up garden page?', 2]]);
+    expect(firstHeading('')).toBe('');
   });
 
   it('keeps the newest 500 slugs; age alone never drops a record', () => {
@@ -484,9 +491,30 @@ describe('Every run of the same text is tallied, so an approval cannot cite only
     SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/spec-approval-constitution-check.test.ts' });
   });
 
-  it('the B25 rule asks for the spread when runs of the same text differ', async () => {
+  it('in the B25 rule the newest run counts: naming what it found is enough, an earlier cleaner run is not', async () => {
     const { B25_SPEC_APPROVAL_RULE } = await import('../../src/core/specConstitutionCheckLedger.js');
-    expect(B25_SPEC_APPROVAL_RULE).toMatch(/runsOfThisText/);
-    expect(B25_SPEC_APPROVAL_RULE).toMatch(/report the spread/);
+    expect(B25_SPEC_APPROVAL_RULE).toMatch(/what the newest run found is enough, also when runsOfThisText/);
+    expect(B25_SPEC_APPROVAL_RULE).toMatch(/an earlier, cleaner one may not be picked/);
+    expect(B25_SPEC_APPROVAL_RULE).toMatch(/leaves out a standard that the matching record's newest run found/);
+  });
+
+  it('a text checked from a file and the same text without the line break at its end are one text', async () => {
+    const { recordSpecConstitutionCheck, readSpecConstitutionChecks, renderSpecApprovalSection } = await import('../../src/core/specConstitutionCheckLedger.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spec-check-end-'));
+    const report = (checkedAt: string) => ({ findings: [{ standard: 'A made-up standard' }], standardsChecked: 102, degraded: false, checkedAt });
+    recordSpecConstitutionCheck(dir, { slug: 'one-plan', markdown: 'A made-up plan. May we build it?\n', report: report('2026-12-01T10:00:00Z') });
+    recordSpecConstitutionCheck(dir, { slug: 'one-plan', markdown: 'A made-up plan. May we build it?', report: report('2026-12-01T10:01:00Z') });
+    const records = readSpecConstitutionChecks(dir);
+    expect(records[0].runsOfThisText?.total).toBe(2);
+    expect(records[0].priorVersionRuns).toBeUndefined();
+    const mark = '"checkedText":"exactly the text under review"';
+    expect(renderSpecApprovalSection(records, 'A made-up plan. May we build it?')).toContain(mark);
+    expect(renderSpecApprovalSection(records, 'Another made-up plan. May we build it?')).not.toContain(mark);
+    const { provider, last } = capture();
+    await new MessagingToneGate(provider).review('A made-up plan. May we build it?', { channel: 'telegram', specConstitutionChecks: records });
+    expect(last()).toContain(mark);
+    await judgeSpecApprovalAsk(provider, 'A made-up plan. May we build it?', records);
+    expect(last()).toContain(mark);
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/spec-approval-constitution-check.test.ts' });
   });
 });
