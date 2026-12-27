@@ -68,6 +68,10 @@ Some wishes lose their sense when the agent words them shorter. For those, your 
 
 When the machine is very busy, the server may not answer a starting session in time. Your own session in the same conversation then gets the list from the last time, at most a day old, and says from when it is. If you took a wish back since, that old list is not used. A session without such a list says that your wishes could not be loaded, instead of going on in silence.
 
+## Checking a note against what you really said
+
+The agent writes down a correction in its own short words. Until now nobody could compare that note with your message. Now the note remembers the number of the message. Whoever is allowed to read a single note gets your exact words from the message history with it. On the page "What I've learned about you" you tap a correction and see them, each with its date. There is no second copy. Only you, and the agent's own review sessions that prove who they are, are allowed. Old notes have no number. A message that is read late can also stay without one, if learning from it has to wait.
+
 ## Why this is the natural next step
 
 We just built the version of this for *code that breaks* (the failure-watcher). This is the exact same idea pointed at *conversations* instead of code — learn from the moment something went wrong, figure out whether it's a tool problem or a you-and-me problem, and make sure the lesson actually sticks instead of evaporating. The force-push nag you flagged today is literally the first thing it should catch.

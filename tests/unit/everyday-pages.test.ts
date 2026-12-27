@@ -9,7 +9,7 @@ let m: typeof import('../../src/server/everydayPages.js');
 beforeEach(async () => { m = await import('../../src/server/everydayPages.js'); });
 
 const EVERYDAY: Array<[string, Record<string, unknown>]> = [
-  ['skill.verdict', {}], ['skill.pending', { harm: false }], ['skill.unlock', {}], ['skill.restore', { harm: false }],
+  ['skill.verdict', {}], ['correction.words', {}], ['skill.pending', { harm: false }], ['skill.unlock', {}], ['skill.restore', { harm: false }],
   ['idea.plan', { action: 'decline' }], ['idea.plan', { action: 'later' }], ['idea.plan', { action: 'start-spec' }], ['idea.plan', { action: 'split' }], ['idea.plan', { action: 'watchlist-add' }],
   ['triage.plan', { action: 'ignore-live', enabled: false }], ['model.authority', { action: 'revoke' }],
   ['verify.peer-counts-again', {}], ['verify.out-of-line-seen', {}],
