@@ -15,6 +15,7 @@
  */
 
 import { formatLocalTimestamp } from '../utils/localTime.js';
+import { rowIsFromMachine } from './rebalanceProof.js';
 import { historySenderLabel } from '../messaging/shared/signedInbound.js';
 
 /** One historical message, matching TelegramAdapter.getTopicHistory()'s shape. */
@@ -73,6 +74,23 @@ export function replyEvidenceForInbound(
   if (messages.some(m => !m.fromUser && m.provenance !== 'automation' && at(m) >= received)) return 'answered';
   // "Unanswered" needs a read that reaches back to the message.
   return !failedPeerRead && messages.some(m => at(m) <= received) ? 'unanswered' : 'unknown';
+}
+
+/**
+ * Did a session on `owner` answer after the person's last message? Counted by Telegram's own message number, so two clocks do not
+ * matter. Only an answer whose recorded author is a session on that machine counts; a mere receipt or a notice does not. Whatever
+ * is not known is no answer.
+ */
+export function ownerAnsweredLastMessage(
+  messages: Array<ForwardedHistoryMessage & { machine?: string; origin?: { recorded?: unknown; kind?: string; machine?: { value?: string | null; status?: string } } }>,
+  owner: { machineId: string; name: string | null },
+  isReceipt: (text: string | undefined) => boolean,
+): boolean {
+  const asked = Math.max(...messages.filter(m => m.fromUser).map(m => m.messageId ?? NaN));
+  if (!owner.name || !Number.isFinite(asked)) return false;
+  return messages.some(m => !m.fromUser && m.provenance === 'agent' && (m.messageId ?? 0) > asked && !isReceipt(m.text)
+    && m.origin?.recorded === true && m.origin.kind === 'session' && m.origin.machine?.status === 'observed'
+    && rowIsFromMachine(m, owner.machineId, owner.name));
 }
 
 export const INCOMPLETE_TOPIC_HISTORY_WARNING =

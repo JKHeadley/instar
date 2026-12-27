@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-27T07:54:04.467Z",
+  "slug": "group-left-behind-session-stops-answering-twice",
+  "headCommit": "1125e970d28c49e0465bffc932fcc5483b5b6568",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 170,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ForwardedTopicContext.ts",
+      "src/core/SessionRefresh.ts",
+      "src/core/StandDownRegistry.ts",
+      "src/core/poolRouteGet.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 150,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "36d1669e149b329a3a95e4dd22fdb1b099ca765a729778208bebb446854bb32a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One question in an existing route, for a case the existing stand-down already governs; it follows the same switch and practice mode, stores nothing and is undone by a revert. One signed read more between the own machines, status only.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T07-53-43-681Z-group-left-behind-session-stops-answering-twice-0ee8183f.json",
+      "hash": "5edde06907c2d656cc698759ca56d953bb9b2d08",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-left-behind-session-stops-answering-twice.md",
+      "hash": "d0cffdd3dc07e6b2ef06ba08183c507979273943",
+      "stagedHash": "d0cffdd3dc07e6b2ef06ba08183c507979273943"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 156
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 250
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 165
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 252
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 162
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 214
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 139
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1072
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 27,
+        "deleted": 13,
+        "baseBlob": "e22215f353a9393b3e4b4eccb835d9f7e9d34d9f",
+        "stagedBlob": "3b265d97ad889cc084825fac2a2771c321f7a819"
+      },
+      {
+        "path": "src/core/ForwardedTopicContext.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "83316009b502d9b30407f02ce8ba5c31c884d03b",
+        "stagedBlob": "49aa18a8207b048531b855f195224e0cdd1bc485"
+      },
+      {
+        "path": "src/core/SessionRefresh.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f69e89bc3c3669d4ac9dfcd49af45b28abb79710",
+        "stagedBlob": "6e93cb9b37acedc061f3b2e1fc4bfefd235a4bfe"
+      },
+      {
+        "path": "src/core/StandDownRegistry.ts",
+        "added": 32,
+        "deleted": 0,
+        "baseBlob": "a1128f08e6d110b605bb9bf15ea4eaa64ae827ac",
+        "stagedBlob": "5d73145cc255f6b5c5bcffe2ddd60d8fd116dd89"
+      },
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "3a1fe5eee64b36547eba1779db6f709031f41b7e",
+        "stagedBlob": "15e9d0e040e56c7da27a11375bee7e941d6cf0a1"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 70,
+        "deleted": 6,
+        "baseBlob": "49bf375808d19a9387c02f7874e304675f21166c",
+        "stagedBlob": "d8b499abb6b2b9e855b44eb4f7f4d30d827ab478"
+      }
+    ]
+  }
+}

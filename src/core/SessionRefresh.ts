@@ -463,7 +463,7 @@ export class SessionRefresh {
         name = placement.displayName(target) || name;
       } catch { /* @silent-fallback-ok — a missing nickname does not change the assignment. */ }
       const assignment = source === 'activeOwner' ? 'belongs to' : 'is pinned to';
-      return { ok: false, code: 'topic_elsewhere', message: `This conversation ${assignment} ${name}. It was not restarted here.` };
+      return { ok: false, code: 'topic_elsewhere', message: `This conversation ${assignment} ${name}. It was not restarted here. Restart it there, or move the conversation here first.` };
     }
     return null;
   }

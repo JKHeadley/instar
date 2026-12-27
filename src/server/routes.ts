@@ -518,6 +518,8 @@ import {
 import { GUARD_MANIFEST } from '../monitoring/guardManifest.js';
 import { GuardRegistry } from '../monitoring/GuardRegistry.js';
 import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from './peerUrlGuard.js';
+import { ownerAnsweredLastMessage } from '../core/ForwardedTopicContext.js';
+import { isBriefAck } from '../monitoring/PresenceProxy.js';
 import { poolPeerFetch, PoolPeerAdmissionError, PoolPeerBootingError, isCloudflareEdgeFailure, poolRouteGoesSigned, signedAnswerResponse, signedPoolRouteGet, signedReadUnauthorized, peerReadAllowed } from './poolPeerFetch.js';
 import { TeamConfinement } from '../users/TeamConfinement.js';
 import { persistDiskTopicSessionBinding, resolveSessionSpawnTopicBinding, resolveTopicSpawnProfile, designLaneTopicLaunch } from './sessionSpawnTopicBinding.js';
@@ -5736,6 +5738,63 @@ export function createRoutes(ctx: RouteContext): Router {
     const v = ctx.foldHolds.check(key);
     if (!v.held) return null;
     return { ok: false, status: 409, reason: 'fold-hold', body: { error: 'fold-hold', foldId: v.foldId, retryable: false } };
+  }
+
+  /** From the first read to the proof that the owner's session has the text; the reply waits this long at most. */
+  const LEFTOVER_REPLY_BUDGET_MS = 15_000;
+  /**
+   * A session left behind after its conversation moved, before the reaper has written a stand-down entry. Its reply is refused only
+   * when the owner's session has answered the person's last message AND has received this text. Anything unknown, slow or failed
+   * lets the reply out: a second answer is better than none. (docs/specs/duplicate-session-standdown.md)
+   */
+  async function leftoverReplyRefusal(req: import('express').Request, topicId: number, text: string): Promise<OutboundEvaluation | null> {
+    const registry = ctx.standDownRegistry, router = ctx.messageRouter;
+    // Only the reply middleware verifies a local session credential. Never infer the sender from the destination or metadata.
+    if (!registry || !router || !req.get('X-Instar-Origin-Session') || !ctx.telegramOrigin?.service.hasProducerContext()) return null;
+    try {
+      const producer = ctx.telegramOrigin.service.currentProducer();
+      if (producer.producerKind !== 'session' || !producer.sessionId || registry.getByTopic(topicId)) return null;
+      const owner = registry.leftoverOwnerOf(topicId, producer.originMachineId, producer.sessionId);
+      const peer = owner ? (ctx.resolvePeerUrls?.() ?? []).find(p => p.machineId === owner) : undefined;
+      if (!owner || !peer) return null;
+      const limit = AbortSignal.timeout(LEFTOVER_REPLY_BUDGET_MS);
+      const name = ctx.machinePoolRegistry?.getCapacity(owner)?.nickname ?? null;
+      if (name === producer.originMachineName) return null;
+      // The lease holder passes every answer on and keeps it in its own log; any other machine has to ask the others too.
+      const holder = !ctx.coordinator?.enabled || ctx.coordinator.holdsLease();
+      const read = await fetch(`http://127.0.0.1:${ctx.config.port}/telegram/topics/${topicId}/messages?limit=100&includeOrigin=1${holder ? '' : '&scope=pool'}`, {
+        headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.any([limit, AbortSignal.timeout(3_000)]) });
+      const history = read.ok ? await read.json() as { messages?: Parameters<typeof ownerAnsweredLastMessage>[0]; pool?: { failed?: unknown[] } } : {};
+      if (!Array.isArray(history.messages) || (!holder && history.pool?.failed?.length !== 0)
+        || !ownerAnsweredLastMessage(history.messages, { machineId: owner, name }, isBriefAck)) return null;
+      const agent = ctx.config.projectName ?? 'self';
+      const sent = await Promise.race([
+        router.send(router.forceLocalSender({ agent, session: ctx.state.getSession(producer.sessionId)?.tmuxSession ?? 'left-behind', machine: 'local' }),
+          { agent, session: `${path.basename(ctx.config.projectDir)}-topic-${topicId}`, machine: owner }, 'handoff', 'medium',
+          'A reply another machine wrote for your conversation',
+          `This conversation is yours now. A session left behind on ${producer.originMachineName} wrote the reply below for the person. It was held back because you have already answered, but it may also have been sent. Check the conversation, and use what is still missing there.\n\n${text}`,
+          { report: true }),
+        new Promise<null>(resolve => { limit.addEventListener('abort', () => resolve(null), { once: true }); }),
+      ]);
+      // A message to another machine is on its way when send() returns. It has arrived once that machine says it was typed in or read.
+      const over = ['failed', 'expired', 'dead-lettered', 'queued'];
+      if (!sent || over.includes(sent.phase)) return null;
+      for (;;) {
+        const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, `/messages/${sent.messageId}?part=delivery`, {
+          headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: limit });
+        const there = r.ok ? (await r.json() as { delivery?: { phase?: string; typed?: boolean } }).delivery : undefined;
+        if (there?.typed === true) break;
+        const phase = there?.phase ?? (r.status === 404 ? (await router.getMessage(sent.messageId))?.delivery.phase : undefined);
+        // Not there yet, or stored and not typed yet: ask again. Anything else will not become an arrival in time.
+        if (!phase || over.includes(phase) || phase === 'delivered') return null;
+        await new Promise(resolve => { setTimeout(resolve, 500); });
+      }
+      ctx.standDownAudit?.enforcement({ transition: 'refused-send', sessionName: producer.sessionId, topicId, dryRun: false, leftover: true });
+      return { ok: false, status: 409, reason: 'standing-down', body: { error: 'standing-down', ownerMachineId: owner, retryable: false,
+        message: 'This conversation is active on another machine, and its session there has already answered. Your text was handed to it and was not sent. Do not send it again.' } };
+    } catch {
+      return null; // @silent-fallback-ok — not known is never a reason to hold a reply back
+    }
   }
 
   /** Existing local stand-down authority, shared across reply and prepared
@@ -24816,11 +24875,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
     // ── Duplicate-session stand-down: the VOICE half (docs/specs/duplicate-session-standdown.md) ──
     // A send TO a topic that has a live stand-down entry ON THIS MACHINE is refused.
-    // The check is TOPIC-keyed, not sender-keyed, and that is what makes it correct
-    // without authentication: an entry exists only on the LOSING machine, so the
-    // winner's sends — on its own machine — never see one. (This route carries no
-    // authenticated session identity; `metadata` is caller-supplied, so keying on a
-    // claimed sender would be attribution dressed as authentication.)
+    // Without an entry, leftoverReplyRefusal asks for the verified sender of this conversation, an answer of the owner, and arrival.
+    // A legacy relay carries no session credential and must still pass through.
     //
     // 409 is deliberate: recovery-policy classifies it TERMINAL/non-retryable, so a
     // muzzled reply cannot enter the retry loop and end in a false "I had a reply
@@ -24830,7 +24886,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // fallback, the owner-dark ladder) call telegram.sendToTopic directly and never
     // traverse this route — exempt by construction, so genuine system notices and
     // this feature's own episode notice still deliver.
-    const standDownDecision = authorizeTelegramSessionSend(topicId);
+    const standDownHere = authorizeTelegramSessionSend(topicId);
+    const standDownDecision = standDownHere.ok ? await leftoverReplyRefusal(req, topicId, text) ?? standDownHere : standDownHere;
     if (!standDownDecision.ok) {
       res.status(standDownDecision.status).json(standDownDecision.body);
       return;
@@ -50913,6 +50970,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const envelope = await ctx.messageRouter.getMessage(messageId);
       if (!envelope) {
         res.status(404).json({ error: 'Message not found' });
+        return;
+      }
+      if (req.query.part === 'delivery') {
+        // How far the message came and nothing of its text: what another of this agent's machines may read (core/poolRouteGet.ts).
+        // "queued for session" is accepted but not typed yet, so it does not count.
+        const { phase, transitions } = envelope.delivery;
+        res.json({ delivery: { phase, typed: phase === 'read' || (phase === 'delivered' && transitions.at(-1)?.reason?.startsWith('injected into session ') === true) } });
         return;
       }
       res.json(envelope);

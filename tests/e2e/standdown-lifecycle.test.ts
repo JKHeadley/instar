@@ -16,7 +16,7 @@
  *    machine, the muzzle lifts at the moment of the send rather than making the
  *    rightful speaker wait out the release hysteresis.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import fs from 'node:fs';
@@ -124,6 +124,15 @@ describe('duplicate-session stand-down — (E2E over HTTP)', () => {
     expect(r.status).toBe(409);
     expect(r.body).toMatchObject({ error: 'standing-down', ownerMachineId: 'laptop-a', retryable: false });
     expect(sentTexts).toHaveLength(0); // nothing reached the user from this copy
+  });
+
+  it('before the first entry a relay without a session credential goes out, also when the owner runs elsewhere', async () => {
+    const asked = vi.spyOn(registry, 'leftoverOwnerOf').mockReturnValue('laptop-a');
+    expect((await reply('The tulips are planted.')).status).not.toBe(409);
+    expect(sentTexts).toHaveLength(1);
+    expect(sentTexts[0]).toContain('The tulips are planted.');
+    expect(asked).not.toHaveBeenCalled(); // who sent it is not known, so nobody is held back
+    expect((await standdown()).body.entries).toEqual([]);
   });
 
   it('FIRE-TIME OWNERSHIP RE-CHECK: a returned owner lifts the muzzle at the send', async () => {

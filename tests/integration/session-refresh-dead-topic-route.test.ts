@@ -90,7 +90,7 @@ describe('POST /sessions/refresh — dead mapped topic session (integration)', (
     const { url, respawner, remove } = await boot({ ...dead, placement });
     const res = await post(url, { sessionName: 'echo-desk', fresh: true });
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: 'topic_elsewhere', error: expect.stringContaining('Pine') });
+    expect(await res.json()).toMatchObject({ code: 'topic_elsewhere', error: expect.stringMatching(/Pine.*It was not restarted here\. Restart it there, or move the conversation here first\.$/) });
     expect(placement.hardPin).toHaveBeenCalledWith('52075');
     expect(respawner).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
@@ -103,7 +103,7 @@ describe('POST /sessions/refresh — dead mapped topic session (integration)', (
     const { url, respawner, killSession, remove } = await boot({ ...dead, placement });
     const res = await post(url, { sessionName: 'echo-desk', fresh: true });
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: 'topic_elsewhere', error: expect.stringContaining('Pine') });
+    expect(await res.json()).toMatchObject({ code: 'topic_elsewhere', error: expect.stringMatching(/Pine.*It was not restarted here\. Restart it there, or move the conversation here first\.$/) });
     expect(placement[source]).toHaveBeenCalledTimes(1);
     expect(placement[source]).toHaveBeenCalledWith('52075');
     expect(respawner).not.toHaveBeenCalled();
@@ -117,7 +117,7 @@ describe('POST /sessions/refresh — dead mapped topic session (integration)', (
     const { url, respawner, remove } = await boot({ ...dead, placement });
     const res = await post(url, { sessionName: 'echo-desk', fresh: true });
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: 'topic_elsewhere', error: expect.stringContaining('Pine') });
+    expect(await res.json()).toMatchObject({ code: 'topic_elsewhere', error: expect.stringMatching(/Pine.*It was not restarted here\. Restart it there, or move the conversation here first\.$/) });
     expect(placement.activeOwner).toHaveBeenCalledTimes(2);
     expect(respawner).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();

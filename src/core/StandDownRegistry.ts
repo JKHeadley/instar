@@ -40,6 +40,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { mergeDefaults } from './mergeDefaults.js';
+import { resolveDevAgentGate } from './devAgentGate.js';
 
 /** Lifecycle states. `closed`/`released` are pruned from the live map on
  *  transition (history lives in the JSONL); `expired` is NOT — both enforcement
@@ -201,7 +202,25 @@ const MACHINE_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
 /** Session names are interpolated into a marker file the hook string-matches. */
 const SESSION_NAME_PATTERN = /^[A-Za-z0-9_.:@-]{1,200}$/;
 
+/** The stand-down settings as they are now. Practice mode unless `dryRun` is exactly `false`: refusing is the operator's own switch. */
+export function readStandDownConfig(live: { get<T>(key: string, fallback: T): T } | null | undefined,
+  agent: Parameters<typeof resolveDevAgentGate>[1]): { enabled: boolean; dryRun: boolean } {
+  try {
+    const sd = live?.get<{ enabled?: boolean; dryRun?: boolean }>('monitoring.standDown', {}) ?? {};
+    return { enabled: resolveDevAgentGate(sd.enabled, agent), dryRun: sd.dryRun !== false };
+  } catch { return { enabled: false, dryRun: true }; /* @silent-fallback-ok — unreadable settings: off, and practice mode */ }
+}
+
 export interface StandDownRegistryDeps {
+  /** Read-only evidence for a verified reply before the reaper registers a duplicate. */
+  leftover?: {
+    config(): { enabled: boolean; dryRun: boolean };
+    self(): string | null;
+    ownership(topic: number): { status: string; ownerMachineId: string } | null;
+    pinnedHere(topic: number): boolean;
+    runningTopic(sessionId: string): number | null;
+    remoteLive(topic: number, owner: string): { state: boolean | 'unknown' } | undefined;
+  };
   /** The agent's `.instar` directory (i.e. `config.stateDir`) — `state/` and
    *  `logs/` hang off it. NOT the agent home: the resolved marker path is
    *  `<agentHome>/.instar/state/standdown-active.json`, and any consumer that
@@ -283,6 +302,19 @@ export class StandDownRegistry {
       if (e.topicId === topicId && (e.state === 'standing-down' || e.state === 'drained' || e.state === 'expired')) return e;
     }
     return null;
+  }
+
+  /** Never infer a duplicate from ownership alone or create a lasting entry here. */
+  leftoverOwnerOf(topic: number, machine: string, sessionId: string): string | null {
+    const d = this.#deps.leftover;
+    if (!d || !machine || machine !== d.self()) return null;
+    const cfg = d.config();
+    if (!cfg.enabled || cfg.dryRun !== false) return null;
+    const record = d.ownership(topic);
+    if (record?.status !== 'active' || record.ownerMachineId === machine ||
+        !MACHINE_ID_PATTERN.test(record.ownerMachineId) || d.pinnedHere(topic)) return null;
+    const owner = record.ownerMachineId;
+    return d.runningTopic(sessionId) === topic && d.remoteLive(topic, owner)?.state === true ? owner : null;
   }
 
   /** Is this session muzzled RIGHT NOW (enforcing, not dry-run)? */

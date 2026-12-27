@@ -43,6 +43,10 @@ Three important refinements the review forced:
   again, either the message is diverted to the winner (with one short heads-up) or — if the
   winner is unreachable — the muzzle is lifted and this copy answers. An unreachable agent
   is always the worse outcome, so every tie breaks toward answering.
+- **The gap before the check runs is closed carefully.** Right after a conversation moves, the old copy
+  could still answer once more. Its reply is now held back only when the new copy has already answered the
+  person's last message and has received the old copy's text. If either is not certain, the reply goes out:
+  two answers are better than none. In practice mode nothing is held back.
 - **No loops.** Every repeat-cycle the reviewers could construct (muzzle-release-muzzle
   oscillation, hourly re-muzzling after a timeout) is blocked by a one-per-episode latch:
   once an episode is adjudicated, it can't repeat without genuinely new evidence.
