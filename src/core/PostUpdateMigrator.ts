@@ -23273,11 +23273,16 @@ except Exception:
 fi
 
 # For startup/resume/clear — output a compact orientation. It is collected first and
-# fitted at the end (same 10,000-character limit as the compact branch above).
+# fitted at the end (same 10,000-character limit as the compact branch above). Codex
+# cuts the middle out of a hook's output over 10,000 bytes, and this text is also what
+# it gets after a compaction, so it takes the same way. Other engines get it whole.
 SS_FULL=""
-if [ "\$HOOK_FRAMEWORK" = "claude-code" ] && [ -f "$INSTAR_DIR/hooks/instar/fit-recovery-output.mjs" ] && command -v node >/dev/null 2>&1; then
-  SS_FULL=\$(mktemp 2>/dev/null)
-fi
+case "\$HOOK_FRAMEWORK" in
+  claude-code|codex-cli)
+    if [ -f "$INSTAR_DIR/hooks/instar/fit-recovery-output.mjs" ] && command -v node >/dev/null 2>&1; then
+      SS_FULL=\$(mktemp 2>/dev/null)
+    fi ;;
+esac
 ss_briefing() {
 echo "=== SESSION START ==="
 
@@ -23967,7 +23972,7 @@ else
   ss_briefing > "\$SS_FULL"
   SS_ROOT="$INSTAR_DIR"
   if [ -n "\$INSTAR_AGENT_HOME" ] && [ -d "\$INSTAR_AGENT_HOME/.instar" ]; then SS_ROOT="\$INSTAR_AGENT_HOME/.instar"; fi
-  node "$INSTAR_DIR/hooks/instar/fit-recovery-output.mjs" 9000 "\$SS_ROOT/state/context-layers/_recovery/start-\$\$-\$(date +%s).txt" startup < "\$SS_FULL" || cat "\$SS_FULL"
+  node "$INSTAR_DIR/hooks/instar/fit-recovery-output.mjs" 9000 "\$SS_ROOT/state/context-layers/_recovery/start-\$\$-\$(date +%s).txt" startup "\$HOOK_FRAMEWORK" < "\$SS_FULL" || cat "\$SS_FULL"
   rm -f "\$SS_FULL" \${INSTAR_PREFS_OUT:+"\$INSTAR_PREFS_OUT"}
 fi
 `;
@@ -24929,7 +24934,8 @@ try {
    * recovery marker, the conversation context and Telegram session first, then
    * a short identity and memory head, and ends by telling the session to Read
    * the saved file. Under the limit, the block passes through unchanged.
-   * Usage: node fit-recovery-output.mjs <limitChars> <savePath>  (stdin = block)
+   * Usage: node fit-recovery-output.mjs <limitChars> <savePath> [startup [engine]]  (stdin = block)
+   * On Codex the limit counts bytes, because Codex does (measured on 0.180.0).
    */
   static getFitRecoveryOutput(): string {
     return String.raw`#!/usr/bin/env node
@@ -24942,7 +24948,10 @@ const limit = Math.max(2000, Number(process.argv[2]) || 9000);
 const dest = process.argv[3] || '';
 let input = '';
 try { input = fs.readFileSync(0, 'utf-8'); } catch { input = ''; }
-if (input.length <= limit) { process.stdout.write(input); process.exit(0); }
+// Codex counts bytes and cuts the MIDDLE out of what is over 10,000 of them; Claude Code counts characters.
+const codex = process.argv[5] === 'codex-cli';
+const size = (t) => (codex ? Buffer.byteLength(t, 'utf-8') : t.length);
+if (size(input) <= limit) { process.stdout.write(input); process.exit(0); }
 let saved = false;
 if (dest) {
   try {
@@ -25094,23 +25103,40 @@ if (process.argv[4] === 'startup') {
   };
   const ptr = [
     '--- STARTUP BRIEFING CONDENSED ---',
-    'The full briefing was ' + input.length + ' characters, over the size Claude Code passes to you.',
-    saved ? 'READ THE FULL BRIEFING with the Read tool before your first task: ' + dest : 'The full briefing could not be saved.',
+    'The full briefing was ' + input.length + ' characters, over the size ' + (codex ? 'Codex' : 'Claude Code') + ' passes to you.',
+    !saved ? 'The full briefing could not be saved.'
+      : codex ? 'READ THE FULL BRIEFING in parts with the shell (sed -n) before your first task: ' + dest
+        : 'READ THE FULL BRIEFING with the Read tool before your first task: ' + dest,
     'It also holds cross-session notes, organizational intent, self-knowledge, browser profiles, capabilities and any upgrade guide that needs action.',
     '=== END SESSION START ===',
   ].join('\n');
-  const must = [
-    take(/^<orders-for-this-conversation/, /<\/orders-for-this-conversation>/, 2000),
-    take(/^<topic-operator/, /<\/topic-operator>/, 700),
-    take(/^--- TELEGRAM SESSION/, /^--- END TELEGRAM SESSION ---/, 700),
-    list(found.own, 1200, ''),
-    list(found.pref, 2400, LEARNED),
-  ].filter(Boolean);
-  const top = ['=== SESSION START ===', ...must, ptr].join('\n');
-  const room = limit - top.length - 120;
-  // No conversation (a job or a new session): the room goes to the start of the briefing.
-  const conv = room <= 800 ? '' : c1 > 0 ? headTail(lines.slice(c0, c1 + 1).join('\n'), 600, room) : head(lines.slice(1).join('\n').trim(), room);
-  process.stdout.write(['=== SESSION START ===', ...must, conv, ptr].filter(Boolean).join('\n') + '\n');
+  // Codex gets this text after a compaction too, so it also says who the agent is. Read from the file itself:
+  // a quoted line in the briefing can never pose as the identity.
+  let ident = '';
+  if (codex) {
+    try { ident = short(fs.readFileSync(path.join(process.env.CLAUDE_PROJECT_DIR || '.', '.instar', 'AGENT.md'), 'utf-8'), 600); } catch { /* @silent-fallback-ok — no such file: the briefing has none either */ }
+    if (ident) ident = '--- Your Identity (from .instar/AGENT.md) ---\n' + ident + '\n--- End Identity ---';
+  }
+  const build = (n) => {
+    const part = (k) => Math.floor(k * n / limit);
+    const must = [
+      take(/^<orders-for-this-conversation/, /<\/orders-for-this-conversation>/, part(2000)),
+      take(/^<topic-operator/, /<\/topic-operator>/, part(700)),
+      take(/^--- TELEGRAM SESSION/, /^--- END TELEGRAM SESSION ---/, part(700)),
+      ident,
+      list(found.own, part(1200), ''),
+      list(found.pref, part(2400), LEARNED),
+    ].filter(Boolean);
+    const top = ['=== SESSION START ===', ...must, ptr].join('\n');
+    const room = n - top.length - 120;
+    // No conversation (a job or a new session): the room goes to the start of the briefing.
+    const conv = room <= 800 ? '' : c1 > 0 ? headTail(lines.slice(c0, c1 + 1).join('\n'), 600, room) : head(lines.slice(1).join('\n').trim(), room);
+    return ['=== SESSION START ===', ...must, conv, ptr].filter(Boolean).join('\n') + '\n';
+  };
+  let out = build(limit);
+  // Letters of more than one byte: every part gets smaller in the same measure until the whole fits.
+  if (codex) for (let n = limit; size(out) > limit && n > 1500;) { n -= Math.max(100, Math.ceil((size(out) - limit) / 4)); out = build(n); }
+  process.stdout.write(out);
   process.exit(0);
 }
 const MARKER = '=== IDENTITY RECOVERY (post-compaction) ===';
