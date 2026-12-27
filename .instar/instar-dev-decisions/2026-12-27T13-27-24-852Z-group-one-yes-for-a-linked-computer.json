@@ -1,0 +1,193 @@
+{
+  "ts": "2026-12-27T13:27:24.852Z",
+  "slug": "group-one-yes-for-a-linked-computer",
+  "headCommit": "554ccad3638437dbcf204757c7dedeffaedb3a79",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 11,
+  "loc": 680,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/docs/doc-page-model.js",
+      "dashboard/docs/doc-page.js",
+      "src/core/MobileDeviceKeys.ts",
+      "src/core/computerConsentText.ts",
+      "src/data/awareness/instar-documents.md",
+      "src/server/AgentServer.ts",
+      "src/server/computerConsent.ts",
+      "src/server/documentLinkRoutes.ts",
+      "src/server/linkedDashboard.ts",
+      "src/server/middleware.ts",
+      "src/server/mobilePairingRoutes.ts"
+    ],
+    "addedLines": 635,
+    "deletedLines": 45
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "81c1946895f83a08f55c1b4cec403fa35193c421b82be4e165276aa32f9e6bb5",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One yes opens three rights of the owner, so the text that is signed, the moment of writing and every end of it are touched and read twice.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T13-26-56-233Z-group-one-yes-for-a-linked-computer-cdb49f57.json",
+      "hash": "03c96697a0f609730ede0d6499dcf5eef31e9e62",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-yes-for-a-linked-computer.md",
+      "hash": "3c03b449948605496544975a4b5736c687e015b1",
+      "stagedHash": "3c03b449948605496544975a4b5736c687e015b1"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 129
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 125
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 156
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 262
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 171
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 140
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 171
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 329
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1482
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2562
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/docs/doc-page-model.js",
+        "added": 44,
+        "deleted": 3,
+        "baseBlob": "d78f69ccebf355cb1757a45192ecb968edbebb1a",
+        "stagedBlob": "b562c6f8b1d5302d83ea7f48c3de44806615b4f9"
+      },
+      {
+        "path": "dashboard/docs/doc-page.js",
+        "added": 83,
+        "deleted": 24,
+        "baseBlob": "3b1b246b9efec9618d379b826c0b32bcb7629bcf",
+        "stagedBlob": "e4160bc65dd4b890645408c559dce2dddc8dbc17"
+      },
+      {
+        "path": "src/core/MobileDeviceKeys.ts",
+        "added": 26,
+        "deleted": 0,
+        "baseBlob": "dcae189c9b0bd66f2efa459a34234565f598d721",
+        "stagedBlob": "1ad223e6ea885a17426f66d4353560ef16083edc"
+      },
+      {
+        "path": "src/core/computerConsentText.ts",
+        "added": 59,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d0305725e900e081a6d022b012e933872cfcb9df"
+      },
+      {
+        "path": "src/data/awareness/instar-documents.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f24cc8697cb37f523b1cf2448f853f6ac560a6ca",
+        "stagedBlob": "a63a28c4a0cef88a2a73234ee4628cfaeee7d19a"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "7b282cfeb988486138060d6dc3e0eb655a388c35",
+        "stagedBlob": "6d356efe98b3e09611e73fb59b733a24d9e99809"
+      },
+      {
+        "path": "src/server/computerConsent.ts",
+        "added": 371,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "daee632e88208c391f999a98cf6cffa24d1fbc57"
+      },
+      {
+        "path": "src/server/documentLinkRoutes.ts",
+        "added": 40,
+        "deleted": 15,
+        "baseBlob": "17164a78060bc9d5e29edce8a1110952113cb3de",
+        "stagedBlob": "0f5459f3eeaaac23d067bbaf76424c92d734fe60"
+      },
+      {
+        "path": "src/server/linkedDashboard.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "20b454c86bcb16f6d9b122d82e1f8a482d7d8877",
+        "stagedBlob": "bab00c2fa898a79910df337bd1c1e268c68be500"
+      },
+      {
+        "path": "src/server/middleware.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "77c14e57e477057529e8c3a0a07fdd7ba7d8af01",
+        "stagedBlob": "81c965658dcd5a82be11266d3b3a1fc6bdf1913a"
+      },
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "742a35c86b9108a1f2ab5225c46014eaa96c1b72",
+        "stagedBlob": "c296490cdf2956369e6d0a3c0bd41a19027381d6"
+      }
+    ]
+  }
+}

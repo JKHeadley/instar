@@ -475,12 +475,40 @@ export function linkDeadline({ expiresAt, serverDate, receivedAt }) {
  */
 export function linkPollDecision({ httpStatus, answer, nowMs, deadlineMs }) {
   const st = answer && typeof answer.state === 'string' ? answer.state : null;
-  if (httpStatus === 200 && st === 'linked' && typeof answer.deviceId === 'string' && answer.deviceId) return { next: 'linked', deviceId: answer.deviceId };
+  if (httpStatus === 200 && st === 'linked' && typeof answer.deviceId === 'string' && answer.deviceId) return { next: 'linked', deviceId: answer.deviceId, ...(answer.chatDeviceId ? { chatDeviceId: answer.chatDeviceId } : {}) };
   if (httpStatus === 200 && st === 'expired') return { next: 'expired' };
   if (httpStatus === 404 || httpStatus === 410) return { next: 'expired' }; // the nonce is unknown here (used, or the machine restarted)
   if (Number.isFinite(deadlineMs) && nowMs >= deadlineMs) return { next: 'expired' };
-  if (httpStatus === 200 && st === 'waiting') return { next: 'wait' };
+  if (httpStatus === 200 && st === 'waiting') return { next: 'wait', ...(answer.consent === 2 ? { both: true } : {}) };
   return { next: 'retry' };
+}
+
+/**
+ * Keeps what a finished link gave: the computer's key first, the conversations key only behind it. Another tab that
+ * linked meanwhile has a conversations key of its own, and writing here would retire it. A code replaced before the
+ * first write leaves everything as it is; the next code finds the pair and finishes it.
+ */
+export async function settleLink({ current, keepLink, keepChat }) {
+  if (!current()) return 'over';
+  if (!(await keepLink())) return current() ? 'other' : 'over';
+  await keepChat();
+  return current() ? 'done' : 'over';
+}
+
+/**
+ * May the next code carry the keys of the earlier one? Only while that code still lives or its fate cannot be told.
+ * Once it is over its keys may be linked or taken back already, and the agent would refuse them for good.
+ */
+export function linkKeepsKeys(decision) {
+  return decision.next === 'wait' || decision.next === 'retry';
+}
+
+/**
+ * Should the page go on with the earlier code instead of asking for another? Yes when a phone has asked about it, or
+ * when the agent cannot tell: a yes may be on its way to exactly that code, and a reload must not miss it.
+ */
+export function linkResumes(decision) {
+  return decision.both === true || decision.next === 'retry';
 }
 
 /**
@@ -497,9 +525,16 @@ export function linkSlot(rec) {
 
 /** The record once the phone linked it: the shape an active console record has. */
 export function linkedRecord(rec, { deviceId, host }) {
-  const { linkNonce, linkDeadline: _d, ...rest } = rec;
+  const { linkNonce, linkDeadline: _d, chat: _c, linkHost: _h, ...rest } = rec;
   return { ...rest, deviceId, host: String(host).toLowerCase(), status: 'active', linkedAt: new Date().toISOString() };
 }
+
+/**
+ * One yes for documents, dashboard and chats (§3.6c). What each of this browser's two keys signs, and
+ * what the key shown on both screens is made of (its first 16 hex characters, in groups of four).
+ */
+export const linkKeysText = ({ host, machineId, nonce, computerKeyHash, chatKeyHash }) => ['instar-link-keys-v2', host, machineId, nonce, computerKeyHash, chatKeyHash].join('\n');
+export const linkCompareText = (computerKeyHash, chatKeyHash) => ['instar-link-compare-v2', computerKeyHash, chatKeyHash].join('\n');
 
 // ── Document decisions (docs/specs/document-decisions.md §3.3) ──────────────────────────────────
 
@@ -638,6 +673,12 @@ export const LINK_WORDS = Object.freeze({
   fallback: 'No computer icon? Tap “Agent”, then “People”, then “Link a computer”. Or open any document in the app and tap “Open on a computer”.',
   codeLabel: 'Check code',
   codeHint: 'Your phone shows this same code after it scans.',
+  bothLead: 'Your phone now offers two choices for this computer, each for 30 days.',
+  bothLimits: '“Documents only” lets it open, read and comment on your documents. “Documents, dashboard and chats” also lets it use your dashboard and your chats. You can remove it from your phone at any time, under Agent → People → Linked computers.',
+  bothStep: 'Choose on your phone. Check that the code under that heading is the same here, then confirm with Face ID.',
+  bothLabel: 'Documents, dashboard and chats',
+  onlyLabel: 'Documents only',
+  twoCodesHint: 'Compare the code under the same heading as on your phone. Approve only if it matches.',
   qrLabel: 'Code to scan with the Instar app',
   waiting: 'Waiting for your phone…',
 });

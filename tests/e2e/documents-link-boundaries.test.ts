@@ -63,14 +63,17 @@ type Dev = ReturnType<typeof makeDevice>;
 let lastSignedAt = 0;
 const rid = () => `${Date.now()}-${crypto.randomUUID()}`;
 
-async function boot(opts: { privacy?: boolean } = {}) {
+async function boot(opts: { privacy?: boolean; from?: string } = {}) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'doclink-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
   for (const d of ['state/sessions', 'state/jobs', 'logs']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
-  fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
-  fs.writeFileSync(path.join(stateDir, 'users.json'), '[]');
-  await new MachineIdentityManager(stateDir).generateIdentity({ name: 'e2e machine' });
+  if (opts.from) fs.cpSync(opts.from, stateDir, { recursive: true }); // the same agent, started again on this disk
+  else {
+    fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
+    fs.writeFileSync(path.join(stateDir, 'users.json'), '[]');
+    await new MachineIdentityManager(stateDir).generateIdentity({ name: 'e2e machine' });
+  }
   const config = {
     projectName: 'doclink-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent: true,
     mobilePairing: { multiRoute: { enabled: false } }, tunnel: { enabled: true, type: 'named', token: 'x', hostname: HOST },
@@ -907,5 +910,294 @@ describe('the whole dashboard on the owner\'s own computer (§3.6b)', () => {
     // A PIN sign-in with a session of its own names no computer and is not mistaken for a lost one.
     const store = new DashboardSessionStore();
     expect([store.openerOf(store.issue().token), store.openerOf('e2e-token'), store.openerOf(`dst_${'x'.repeat(43)}`)]).toEqual([null, null, 'lost']);
+  }, scaled(60_000));
+});
+
+describe('one yes for documents, dashboard and chats (§3.6c)', () => {
+  const sha = (b: Buffer | string) => crypto.createHash('sha256').update(b).digest('hex');
+  const digest = (key: string) => sha(Buffer.from(key, 'base64url'));
+  type Offer = Record<string, string>;
+  /** The 14 lines as the phone builds them from what it was offered. */
+  const lines = (c: Offer) => ['instar-computer-link-v2', 'documents+dashboard+chats', c.requestId, c.linkId, c.chatDeviceId, c.computerKeyDigest, c.chatKeyDigest, c.comparisonKey,
+    c.machineId, c.approverId, c.host, c.nonce, c.expiresAt, c.appBuild];
+
+  async function consentWorld() {
+    const { dashboardActString } = await import('../../src/server/linkedDashboard.js');
+    const w = await ownerWorld();
+    w.config.dashboardPin = '482913';
+    const presence = makeDevice();
+    const mp = w.server.mobilePairing!;
+    markApproverForTest(mp, w.ownerId, presence.publicKey);
+    let caller = 0;
+    const page = (url: string, body: unknown, ip = '203.0.113.1', app = w.app) => request(app).post(url).set('Host', HOST).set('X-Instar-Request', '1').set('cf-connecting-ip', ip).set('User-Agent', 'Mozilla/5.0 (Macintosh) Firefox/132.0').send(body as object);
+    /** A code on the computer's screen, with both of its keys proven unless told otherwise. */
+    const code = async (keys = true) => {
+      const comp = makeDevice();
+      const chat = makeDevice();
+      const n = await page('/docs/_link/nonce', { browserPublicKey: comp.publicKey }, `203.0.113.${++caller}`);
+      const { nonce, machineId } = n.body as { nonce: string; machineId: string };
+      const text = ['instar-link-keys-v2', HOST, machineId, nonce, digest(comp.publicKey), digest(chat.publicKey)].join('\n');
+      const sendKeys = (over: Record<string, unknown> = {}) => page('/docs/_link/v2/keys', { nonce, chatPublicKey: chat.publicKey, proofComputer: comp.sign(text), proofChat: chat.sign(text), ...over });
+      if (keys) expect((await sendKeys()).body).toMatchObject({ state: 'ready' });
+      const look = (consent: unknown = { version: 2, appBuild: '151' }) => w.owner('POST', '/mobile/browsers/link/lookup', { nonce, browserPublicKey: comp.publicKey, consent });
+      const approveBody = (c: Offer, over: Record<string, unknown> = {}, statement = lines(c).join('\n')) =>
+        ({ version: 2, appBuild: c.appBuild, requestId: c.requestId, browserPublicKey: comp.publicKey, expiresAt: c.expiresAt, statement, presenceSig: presence.sign(statement), ...over });
+      const status = async (app = w.app) => (await page('/docs/_link/status', { nonce }, undefined, app)).body as Record<string, unknown>;
+      return { comp, chat, nonce, machineId, text, sendKeys, look, approveBody, status };
+    };
+    const yes = (body: unknown) => w.owner('POST', '/mobile/browsers/link/v2/approve', body);
+    const became = (requestId: string) => w.owner('POST', '/mobile/browsers/link/v2/status', { requestId });
+    /** What the computer can do: a dashboard session, reading its chats, starting one. */
+    const uses = async (c: Awaited<ReturnType<typeof code>>, ids: { linkId: string; chatDeviceId: string }, app = w.app) => {
+      const timeMs = String(Date.now());
+      const nonce = rid();
+      const session = await page('/docs/_dashboard/session', { deviceId: ids.linkId, timeMs, nonce, sig: c.comp.sign(dashboardActString('session', ids.linkId, HOST, timeMs, nonce)) }, undefined, app);
+      const chat = client(app, ids.chatDeviceId, c.chat);
+      return [session.status, (await chat('GET', '/mobile/conversations')).status, (await chat('POST', '/mobile/conversations', { requestId: rid(), title: 'Invented' })).status];
+    };
+    const link = async () => {
+      const c = await code();
+      const offer = (await c.look()).body.consent as Offer;
+      const r = await yes(c.approveBody(offer));
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return { c, offer, ids: r.body as { linkId: string; chatDeviceId: string }, answer: r.body };
+    };
+    /** Nothing of this code exists anywhere on the agent. */
+    const nothing = (c: { comp: Dev; chat: Dev }) => {
+      const keys = [c.comp, c.chat].map((d) => digest(d.publicKey));
+      return keys.every((k) => !mp.teamLog()!.state().browserLinks.has(k) && !mp.keyLedger!.rows().some((r) => r.keyHash === k)) && ![c.comp, c.chat].some((d) => mp.devices.holdsKey(d.publicKey));
+    };
+    return { ...w, mp, presence, code, yes, became, uses, link, nothing };
+  }
+
+  it('one Face ID yes opens all three, the answer can be asked for again, and Forget ends all three', async () => {
+    const w = await consentWorld();
+    const c = await w.code();
+    // An older phone, or one that names another version, is offered documents only.
+    for (const asked of [undefined, null, { version: 1, appBuild: '151' }, { version: 3, appBuild: '151' }, { version: 2 }, { version: 2, appBuild: '1.5' }]) {
+      const r = await w.owner('POST', '/mobile/browsers/link/lookup', { nonce: c.nonce, browserPublicKey: c.comp.publicKey, consent: asked });
+      expect([r.status, r.body.consent]).toEqual([200, undefined]);
+    }
+    expect(await c.status()).toEqual({ state: 'waiting' });
+    const offered = await c.look();
+    const offer = offered.body.consent as Offer;
+    expect(offered.body.fingerprint).toBe(linkFingerprint(c.comp.publicKey)); // today's field, for documents only
+    expect(offer).toMatchObject({ version: 2, scope: 'documents+dashboard+chats', computerKeyDigest: digest(c.comp.publicKey), chatKeyDigest: digest(c.chat.publicKey),
+      machineId: c.machineId, approverId: w.ownerId, host: HOST, nonce: c.nonce, appBuild: '151', computerName: 'Firefox on macOS' });
+    expect(offer.comparisonKey).toBe(sha(`instar-link-compare-v2\n${offer.computerKeyDigest}\n${offer.chatKeyDigest}`).slice(0, 16).toUpperCase().match(/.{4}/g)!.join('-'));
+    for (const t of [offer.expiresAt, offer.answerBy]) expect(t).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    expect(Date.parse(offer.expiresAt)).toBeLessThanOrEqual(Date.now() + 30 * 86_400_000);
+    expect((await c.look()).body.consent).toEqual(offer); // asked again: the same request
+    expect((await c.look({ version: 2, appBuild: '152' })).body.error).toBe('consent-changed');
+    expect(await c.status()).toEqual({ state: 'waiting', consent: 2 });
+    expect((await w.became(offer.requestId)).body).toEqual({ state: 'waiting', requestId: offer.requestId, answerBy: offer.answerBy });
+    expect(w.nothing(c)).toBe(true);
+
+    const body = c.approveBody(offer);
+    const [first, second] = await Promise.all([w.yes(body), w.yes(body)]); // two taps at once: one approval, one answer
+    const answer = { version: 2, requestId: offer.requestId, linkId: offer.linkId, chatDeviceId: offer.chatDeviceId, scope: 'documents+dashboard+chats', expiresAt: offer.expiresAt };
+    expect([first.status, first.body, second.status, second.body]).toEqual([201, answer, 201, answer]);
+    expect((await w.became(offer.requestId)).body).toEqual({ state: 'approved', ...answer });
+    expect(await c.status()).toEqual({ state: 'linked', deviceId: offer.linkId, chatDeviceId: offer.chatDeviceId });
+    expect(await w.uses(c, offer as never)).toEqual([200, 200, 200]);
+    expect((await w.owner('GET', '/mobile/browsers')).body.browsers).toEqual([expect.objectContaining({ id: offer.linkId, host: HOST, expiresAt: offer.expiresAt, fingerprint: linkFingerprint(c.comp.publicKey) })]);
+    // Documents, here and on a machine that holds no record of the computer and reads only the phone's signed yes.
+    const doc = (await w.auth(request(w.app).post('/docs')).send({ title: 'Invented plan', markdown: '# Plan\n\nA line.\n', primary: 'telegram:7' })).body.id as string;
+    const page = docpage(w.app, offer.linkId, c.comp);
+    expect(await page.open(doc)).toBeTruthy();
+    const remoteView = w.server as unknown as { documentBrowserLinkValid(hash: string): unknown };
+    expect(remoteView.documentBrowserLinkValid(offer.computerKeyDigest)).toEqual({ personKey: OWNER_LINKED, scope: 'documents' });
+
+    expect((await w.owner('POST', `/mobile/browsers/${offer.linkId}/forget`, {})).status).toBe(200);
+    expect(await w.uses(c, offer as never)).toEqual([401, 401, 401]);
+    expect(await page.open(doc)).toBeNull();
+    expect(remoteView.documentBrowserLinkValid(offer.computerKeyDigest)).toBeNull();
+    // The old answer says what was decided then; it opens nothing again.
+    expect((await w.yes(body)).body).toEqual(answer);
+    expect(await w.uses(c, offer as never)).toEqual([401, 401, 401]);
+  }, scaled(60_000));
+
+  it('a change in any of the 14 lines, or another key\'s signature, opens nothing', async () => {
+    // A phone may answer 12 times a minute; each changed line takes two of them here.
+    for (const from of [0, 5, 10]) {
+      const w = await consentWorld();
+      for (let i = from; i < Math.min(from + 5, 14); i++) {
+        const c = await w.code();
+        const offer = (await c.look()).body.consent as Offer;
+        const changed = lines(offer).map((l, n) => (n === i ? `${l}0` : l)).join('\n');
+        const r = await w.yes(c.approveBody(offer, {}, changed));
+        expect([i, r.status, r.body.reason, w.nothing(c)]).toEqual([i, 409, 'terms-changed', true]);
+        expect((await w.became(offer.requestId)).body).toEqual({ state: 'refused', requestId: offer.requestId, reason: 'terms-changed' });
+        expect((await w.yes(c.approveBody(offer))).status).toBe(410); // that request is over, also for the right text
+      }
+      const c = await w.code();
+      const offer = (await c.look()).body.consent as Offer;
+      const r = await w.yes(c.approveBody(offer, { presenceSig: makeDevice().sign(lines(offer).join('\n')) }));
+      expect([r.status, r.body.reason, w.nothing(c)]).toEqual([401, 'presence-invalid', true]);
+    }
+  }, scaled(90_000));
+
+  it('offers all three only for two proven keys and a phone that approves; one code gives one of the two choices', async () => {
+    const w = await consentWorld();
+    const c = await w.code(false);
+    expect((await c.look()).body.consent).toBeUndefined();
+    const other = makeDevice();
+    expect((await c.sendKeys({ proofChat: other.sign(c.text) })).status).toBe(401);
+    expect((await c.sendKeys({ proofComputer: other.sign(c.text) })).status).toBe(401);
+    expect((await c.sendKeys({ chatPublicKey: c.comp.publicKey })).status).toBe(400);
+    expect((await c.sendKeys()).status).toBe(200);
+    expect((await c.sendKeys()).status).toBe(200);
+    const text = c.text.split('\n').slice(0, 5).concat(digest(other.publicKey)).join('\n');
+    expect((await c.sendKeys({ chatPublicKey: other.publicKey, proofComputer: c.comp.sign(text), proofChat: other.sign(text) })).body.error).toBe('key-in-use');
+
+    // Documents only takes the code: the request for all three is over, and a later yes opens nothing.
+    const offer = (await c.look()).body.consent as Offer;
+    const only = await w.owner('POST', '/mobile/browsers/link', { browserPublicKey: c.comp.publicKey, nonce: c.nonce, machineId: c.machineId, host: HOST, expiresAt: offer.expiresAt });
+    expect(only.status, JSON.stringify(only.body)).toBe(201);
+    expect((await w.became(offer.requestId)).body).toEqual({ state: 'ended', requestId: offer.requestId, reason: 'documents-only' });
+    expect((await w.yes(c.approveBody(offer))).status).toBe(410);
+    expect(await w.uses(c, { linkId: only.body.id, chatDeviceId: offer.chatDeviceId })).toEqual([403, 401, 401]);
+    // The page learns that the dashboard was offered and not taken, also when it missed the wait or was loaded again.
+    expect(await c.status()).toEqual({ state: 'linked', deviceId: only.body.id, consent: 2 });
+    // The reverse: after the yes for all three the code links nothing more. A computer already linked proves no second pair.
+    const done = await w.link();
+    expect((await w.owner('POST', '/mobile/browsers/link', { browserPublicKey: done.c.comp.publicKey, nonce: done.c.nonce, machineId: done.c.machineId, host: HOST, expiresAt: offer.expiresAt })).status).toBe(410);
+
+    // A request nobody here made is not known, and a phone without a Face ID key is offered documents only.
+    expect((await w.became(crypto.randomUUID())).status).toBe(404);
+    const plain = await ownerWorld();
+    plain.config.dashboardPin = '482913';
+    expect((await plain.owner('POST', '/mobile/browsers/link/v2/approve', {})).body.error).toBe('approver-required');
+  }, scaled(60_000));
+
+  it('ends with Remove of the computer, another PIN and removal of the phone; a yes after a new PIN or too late opens nothing', async () => {
+    const w = await consentWorld();
+    const removed = await w.link();
+    const kept = await w.link();
+    expect((await w.owner('POST', `/mobile/devices/${removed.ids.linkId}/revoke`, {})).status).toBe(200);
+    expect(await w.uses(removed.c, removed.ids)).toEqual([401, 401, 401]);
+    expect(await w.uses(kept.c, kept.ids)).toEqual([200, 200, 200]);
+    const before = await w.code();
+    const offer = (await before.look()).body.consent as Offer;
+    w.config.dashboardPin = '593024';
+    expect((await w.yes(before.approveBody(offer))).body.reason).toBe('pin-changed');
+    expect(w.nothing(before)).toBe(true);
+    expect((await w.uses(kept.c, kept.ids)).slice(1)).toEqual([401, 401]);
+    const last = await w.link();
+    const late = await w.code();
+    const lateOffer = (await late.look()).body.consent as Offer;
+    expect(await late.status()).toEqual({ state: 'waiting', consent: 2 });
+    const real = Date.now;
+    Date.now = () => real() + 5 * 60_000 + 1_000;
+    try {
+      expect((await late.look()).body.consent).toBeUndefined();
+      // The code lives on without the offer: a page loaded again asks for a new code instead of staying on this one.
+      expect(await late.status()).toEqual({ state: 'waiting' });
+      expect((await w.became(lateOffer.requestId)).body).toEqual({ state: 'ended', requestId: lateOffer.requestId, reason: 'expired' });
+      expect((await w.yes(late.approveBody(lateOffer))).status).toBe(410);
+      expect(w.nothing(late)).toBe(true);
+      w.mp.devices.revoke(w.ownerId);
+      expect(await w.uses(last.c, last.ids)).toEqual([401, 401, 401]);
+    } finally { Date.now = real; lastSignedAt = 0; /* the next world signs with the real time again */ }
+  }, scaled(60_000));
+
+  it('a stop between the writes ends with all of it or none of it, and a removal in between wins', async () => {
+    const w = await consentWorld();
+    const { devices, dashboard } = w.mp;
+    const add = devices.addApprovedTogether.bind(devices);
+    const file = path.join(w.mp.deps.stateDir, 'state', 'computer-consents.json');
+    const rewind = (requestId: string) => {
+      const all = JSON.parse(fs.readFileSync(file, 'utf8')) as { consents: Array<{ requestId: string; phase: string }> };
+      for (const r of all.consents) if (r.requestId === requestId) r.phase = 'writing';
+      fs.writeFileSync(file, JSON.stringify(all));
+    };
+    // One of the writes fails: everything already written is taken back, and the phone is told so.
+    const c = await w.code();
+    const offer = (await c.look()).body.consent as Offer;
+    devices.addApprovedTogether = () => { throw new Error('invented: disk full'); };
+    const failed = await w.yes(c.approveBody(offer));
+    devices.addApprovedTogether = add;
+    expect([failed.status, failed.body.reason]).toEqual([503, 'not-recorded']);
+    expect((await w.became(offer.requestId)).body).toEqual({ state: 'refused', requestId: offer.requestId, reason: 'not-recorded' });
+    expect(await w.uses(c, offer as never)).toEqual([404, 401, 401]);
+    expect([offer.computerKeyDigest, offer.chatKeyDigest].map((k) => w.mp.keyLedger!.keyRevoked(k))).toEqual([true, true]);
+
+    // Stopped after the record was written: the next pass finishes it, and a second pass changes nothing.
+    const done = await w.link();
+    const rows = () => [w.mp.keyLedger!.rows().length, devices.list().length, w.mp.teamLog()!.allRows().length];
+    const stood = rows();
+    rewind(done.offer.requestId);
+    dashboard!.settleApprovals!();
+    expect((await w.became(done.offer.requestId)).body).toEqual({ state: 'approved', ...done.answer });
+    expect(rows()).toEqual(stood);
+    expect(await w.uses(done.c, done.ids)).toEqual([200, 200, 200]);
+    // Removed while it was half done: it stays removed, all of it.
+    devices.revoke(done.ids.chatDeviceId);
+    rewind(done.offer.requestId);
+    dashboard!.settleApprovals!();
+    expect(await w.uses(done.c, done.ids)).toEqual([401, 401, 401]);
+    expect((await w.became(done.offer.requestId)).body.state).toBe('refused');
+    // A record that cannot be read is never taken for "nothing was approved".
+    fs.writeFileSync(file, '{');
+    expect((await w.became(done.offer.requestId)).status).toBe(503);
+  }, scaled(60_000));
+
+  it('a yes that is finished later still reaches the page: after a restart in the middle, and in the same run', async () => {
+    const w = await consentWorld();
+    const { devices } = w.mp;
+    const add = devices.addApprovedTogether.bind(devices);
+    const stateDir = w.mp.deps.stateDir;
+    // The agent stops in the middle: this is its disk with the yes written down and no device stored yet.
+    const c = await w.code();
+    const offer = (await c.look()).body.consent as Offer;
+    const disk = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'doclink-disk-'));
+    dirs.push(disk);
+    devices.addApprovedTogether = (...a) => { fs.cpSync(stateDir, disk, { recursive: true }); return add(...a); };
+    expect((await w.yes(c.approveBody(offer))).status).toBe(201);
+    devices.addApprovedTogether = add;
+    const started = await boot({ from: disk });
+    started.config.dashboardPin = w.config.dashboardPin;
+    expect(started.server.mobilePairing!.devices.get(offer.linkId)).toBeNull();
+    expect(await c.status(started.app)).toEqual({ state: 'waiting', consent: 2 });
+    started.server.mobilePairing!.dashboard!.settleApprovals!();
+    expect(await c.status(started.app)).toEqual({ state: 'linked', deviceId: offer.linkId, chatDeviceId: offer.chatDeviceId });
+    expect(await w.uses(c, offer as never, started.app)).toEqual([200, 200, 200]);
+
+    // In the same run: the record cannot be written twice in a row, and the next pass finishes the yes.
+    const c2 = await w.code();
+    const offer2 = (await c2.look()).body.consent as Offer;
+    const blocked = path.join(stateDir, 'state', `computer-consents.json.${process.pid}.tmp`);
+    devices.addApprovedTogether = (...a) => { fs.mkdirSync(blocked); return add(...a); };
+    expect((await w.yes(c2.approveBody(offer2))).status).toBe(503);
+    devices.addApprovedTogether = add;
+    expect(await c2.status()).toEqual({ state: 'waiting', consent: 2 });
+    SafeFsExecutor.safeRmdirSync(blocked, { operation: 'tests/e2e/documents-link-boundaries.test.ts' });
+    w.mp.dashboard!.settleApprovals!();
+    expect(await c2.status()).toEqual({ state: 'linked', deviceId: offer2.linkId, chatDeviceId: offer2.chatDeviceId });
+    expect(await w.uses(c2, offer2 as never)).toEqual([200, 200, 200]);
+  }, scaled(60_000));
+
+  it('a half-finished yes is taken back when the computer was forgotten elsewhere, or when the stored devices are not the approved ones', async () => {
+    const w = await consentWorld();
+    const { devices, dashboard } = w.mp;
+    const file = path.join(w.mp.deps.stateDir, 'state', 'computer-consents.json');
+    const { c, offer, ids } = await w.link();
+    // The same two rows again are fine, also with another label. Another key or another approval is not.
+    const rows = [ids.linkId, ids.chatDeviceId].map((id) => devices.get(id)!);
+    const other = makeDevice().publicKey;
+    expect(devices.addApprovedTogether(rows, 'again')).toBe(true);
+    expect(devices.addApprovedTogether([{ ...rows[0]!, label: 'Desk' }, rows[1]!], 'again')).toBe(true);
+    expect(devices.addApprovedTogether([rows[0]!, { ...rows[1]!, browserPublicKey: other }], 'again')).toBe(false);
+    expect(devices.addApprovedTogether([rows[0]!, { ...rows[1]!, setUpUnder: { computerId: ids.linkId, grantId: crypto.randomUUID() } }], 'again')).toBe(false);
+    // Forget on another machine: its row in the team log is here before the row that ends the key.
+    w.mp.teamLog()!.appendMachineEvents([{ type: 'browser-unbind', keyHash: digest(c.comp.publicKey), deviceId: ids.linkId }]);
+    expect(w.mp.keyLedger!.keyRevoked(digest(c.comp.publicKey))).toBe(false);
+    const all = JSON.parse(fs.readFileSync(file, 'utf8')) as { consents: Array<{ phase: string }> };
+    for (const r of all.consents) r.phase = 'writing';
+    fs.writeFileSync(file, JSON.stringify(all));
+    dashboard!.settleApprovals!();
+    expect((await w.became(offer.requestId)).body.state).toBe('refused');
+    expect(await c.status()).toEqual({ state: 'expired' });
+    expect(await w.uses(c, ids)).toEqual([401, 401, 401]);
   }, scaled(60_000));
 });

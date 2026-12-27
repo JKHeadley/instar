@@ -91,6 +91,11 @@ export class LinkedDashboard {
     return { standing: 'ok', computer };
   }
 
+  /** The PIN mark in force; null when it cannot be read. */
+  mark(): string | null { return this.deps.pinMark(); }
+  /** Approvals of all three rights that a stop left half done (computerConsent.ts), settled before anything is ended. */
+  settleApprovals: (() => void) | null = null;
+
   private ending = false;
   private sweptAt = 0;
 
@@ -98,7 +103,7 @@ export class LinkedDashboard {
   sweep(): void {
     if (this.now() - this.sweptAt < 60_000) return;
     this.sweptAt = this.now();
-    this.endLostBrowsers();
+    try { this.settleApprovals?.(); } finally { this.endLostBrowsers(); }
   }
 
   private read(): DeviceRecord[] | null {

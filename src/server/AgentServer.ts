@@ -8652,6 +8652,7 @@ export class AgentServer {
         config: () => options.config, pairing: () => this.mobilePairing ?? null,
         machineId: () => this.meshSelfId ?? (options as { coordinator?: { identity?: { machineId?: string } | null } }).coordinator?.identity?.machineId ?? null,
         isOwnHost: pageDeps.isOwnHost,
+        onConsents: (c) => { if (this.mobilePairing?.dashboard) this.mobilePairing.dashboard.settleApprovals = () => c.sweep(); },
       }));
       setDocumentScopedSend((device, routePath, rawBody) => this.documentScopedSendOk(device, routePath, rawBody));
       // A member's computer joining from the owner's team invite (docs/specs/member-browser-any-computer.md).
