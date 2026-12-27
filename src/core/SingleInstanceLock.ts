@@ -511,8 +511,12 @@ export class SingleInstanceLock {
 /**
  * Wire release on every exit path (SIGTERM/SIGINT/exit). The caller's graceful
  * shutdown should ALSO call `lock.release()` directly (belt-and-suspenders); the
- * `exit` handler is the last-resort net for a hard exit. Returns a disposer that
- * removes the handlers (rarely needed; useful in tests).
+ * `exit` handler is the last-resort net for a hard exit.
+ *
+ * Until the caller has a shutdown of its own, SIGTERM and SIGINT END the process here:
+ * a listener takes away Node's own ending, so a server that hung in its start freed the
+ * lock and lived on (27 December 2026). Returns the hand-over: call it once the graceful
+ * shutdown listens; from then on a signal only frees the lock here, as before.
  */
 export function installReleaseHandlers(lock: SingleInstanceLock): () => void {
   const onExit = (): void => {
@@ -520,15 +524,13 @@ export function installReleaseHandlers(lock: SingleInstanceLock): () => void {
   };
   // 'exit' must be synchronous — release() is sync, so this is safe.
   process.on('exit', onExit);
-  // SIGTERM/SIGINT: the server already installs its own graceful shutdown that
-  // exits the process, which fires 'exit'. We add direct handlers too so the
-  // lock frees even if some other SIGTERM handler exits first.
-  const onSignal = (): void => { onExit(); };
+  // SIGTERM/SIGINT: the lock frees at once, also when the graceful shutdown then takes its time.
+  let shutdownListens = false;
+  const onSignal = (signal: NodeJS.Signals): void => {
+    onExit();
+    if (!shutdownListens) process.exit(signal === 'SIGINT' ? 130 : 143);
+  };
   process.on('SIGTERM', onSignal);
   process.on('SIGINT', onSignal);
-  return () => {
-    process.off('exit', onExit);
-    process.off('SIGTERM', onSignal);
-    process.off('SIGINT', onSignal);
-  };
+  return () => { shutdownListens = true; };
 }

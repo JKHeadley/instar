@@ -319,4 +319,67 @@ describe('ServerSupervisor — a booting server answering "starting"', () => {
     fetchSpy.mockResolvedValueOnce(new Response('{}', { status: 200 }));
     expect(await sup.probeHealth()).toBe('healthy');
   });
+
+  // ── A start that hangs (2026-12-27): free to answer, yet in the same step for minutes ──
+  /** A supervisor ten seconds after its spawn, a clock the case moves, and the server's answer to each probe. */
+  function hanging(answer: { step: string | null; tookMs?: number; kind?: 'starting' | 'down' | 'healthy' }) {
+    let clock = 1_800_000_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    const sup = makeSup();
+    sup.spawnedAt = clock;
+    vi.spyOn(sup, 'isServerSessionAlive').mockReturnValue(true);
+    vi.spyOn(sup, 'evaluateUnhealthyServer').mockImplementation(() => {});
+    const replaced: number[] = [];
+    vi.spyOn(sup, 'handleUnhealthy').mockImplementation(() => { sup.restartAttempts++; replaced.push(clock - sup.spawnedAt); });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      clock += answer.tookMs ?? 5;
+      if (answer.kind === 'down') throw new Error('no answer');
+      if (answer.kind === 'healthy') return new Response('{}', { status: 200 });
+      return new Response(JSON.stringify({ bootReadiness: { startedAt: '2027-01-15T08:00:00.000Z', phase: answer.step } }), { status: 503, headers: { 'x-instar-boot-state': 'starting' } });
+    });
+    const minutes = async (n: number) => { for (const end = clock + n * 60_000; clock < end;) { clock += 10_000; await sup.runHealthTick(); } };
+    return { sup, answer, replaced, minutes };
+  }
+
+  it('a start that hangs in one step is replaced after five minutes, inside the grace window, and only once in the episode', async () => {
+    const { replaced, minutes } = hanging({ step: 'messaging' });
+    await minutes(4);
+    expect(replaced).toEqual([]);
+    await minutes(2);
+    expect(replaced).toHaveLength(1);
+    expect(replaced[0]).toBeGreaterThanOrEqual(5 * 60_000);
+    // The next start hangs as well: from here the long bound decides, so no loop of restarts.
+    await minutes(3);
+    expect(replaced).toHaveLength(1);
+  });
+
+  it('past the grace window it is replaced too, and a server that came up starts a new episode', async () => {
+    const h = hanging({ step: 'messaging', tookMs: 2000 });
+    await h.minutes(11); // slow answers: past the grace window without a replacement
+    expect(h.replaced).toEqual([]);
+    h.answer.tookMs = 5;
+    await h.minutes(6);
+    expect(h.replaced).toHaveLength(1);
+    h.answer.kind = 'healthy';
+    await h.minutes(1);
+    h.answer.kind = 'starting';
+    await h.minutes(6);
+    expect(h.replaced).toHaveLength(2);
+  });
+
+  it('a start that moves on, answers late or misses an answer keeps the long bound', async () => {
+    const h = hanging({ step: 'multi-machine' });
+    await h.minutes(4);
+    h.answer.step = 'messaging';
+    await h.minutes(4);
+    h.answer.tookMs = 2000; // busy computing
+    await h.minutes(1);
+    h.answer.tookMs = 5;
+    await h.minutes(4);
+    h.answer.kind = 'down'; // blocked for one probe, also past the grace window
+    await h.minutes(0.1);
+    h.answer.kind = 'starting';
+    await h.minutes(4);
+    expect(h.replaced).toEqual([]);
+  });
 });
