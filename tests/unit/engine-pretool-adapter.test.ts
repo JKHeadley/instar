@@ -486,7 +486,7 @@ describe('engine pre-tool adapter: the real guards\' allow-with-guidance answers
 });
 
 describe('engine pre-tool adapter: gate token resolution', () => {
-  const SECRET_GET = "import fs from 'node:fs';\nfs.writeFileSync(new URL('./ran', import.meta.url), 'yes');\nprocess.stdout.write('resolved-token\\n');\n";
+  const SECRET_GET = "import fs from 'node:fs';\nfs.writeFileSync(new URL('./ran', import.meta.url), 'yes');\nfs.writeSync(3, 'resolved-token\\n');\n";
 
   it('INSTAR_AUTH_TOKEN unset and the config holds only a placeholder: the token is resolved for the gate', async () => {
     const dir = realProject('placeholder-agent', { authToken: { secret: true }, secretGet: SECRET_GET });

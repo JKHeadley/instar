@@ -29,6 +29,7 @@ describe('cross-model-review.mjs --all / --record rules', () => {
         const recorded = url.endsWith('/design/review/runs') && options.method === 'POST'
           && r.framework === 'codex-cli' && r.sessionId === 'example'
           && options.headers['X-Instar-Session-Id'] === r.sessionId && r.reviewerHome === process.env.CODEX_HOME
+          && (!process.env.EXPECT_BEARER || options.headers.Authorization === 'Bearer ' + process.env.EXPECT_BEARER)
           && !('account' in r) && !('answers' in r) && r.fingerprint === 'f'.repeat(64);
         return {status: 201, json: async () => ({recorded})};
       };
@@ -69,6 +70,16 @@ describe('cross-model-review.mjs --all / --record rules', () => {
   it('posts the session ID, inherited home and fingerprint without claiming an account', () => {
     const r = run(args, { STUB_SERVER: 'yes', CODEX_HOME: home });
     expect(r.status).toBe(0);
+    expect(JSON.parse(r.stdout).recorded).toBe(true);
+  });
+
+  it('without a session token, reports with the one secret-get gives through its private pipe', () => {
+    const getter = path.join(home, '.instar', 'scripts', 'secret-get.mjs');
+    fs.mkdirSync(path.dirname(getter), { recursive: true });
+    fs.writeFileSync(getter, "import fs from 'node:fs'; if (process.argv.slice(2).join(' ') !== 'authToken --pipe-fd3') process.exit(2); fs.writeSync(3, 'invented-vault-token');\n");
+    const r = run(args, { STUB_SERVER: 'yes', CODEX_HOME: home, INSTAR_AUTH_TOKEN: undefined, EXPECT_BEARER: 'invented-vault-token' });
+    SafeFsExecutor.safeRmSync(path.dirname(getter), { recursive: true, force: true, operation: 'tests/integration/design-review-driver.test.ts:getter' });
+    expect(r.status, r.stderr).toBe(0);
     expect(JSON.parse(r.stdout).recorded).toBe(true);
   });
 

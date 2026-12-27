@@ -64,7 +64,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 const ROOT = path.resolve(new URL('../../..', import.meta.url).pathname);
 const REVIEWER_TEMPLATE_PATH = path.join(
@@ -488,7 +488,8 @@ function resolveReportToken(stateDir) {
   const getter = path.join(stateDir, 'scripts', 'secret-get.mjs');
   let out = '';
   try {
-    out = execFileSync(process.execPath, [getter, 'authToken'], { encoding: 'utf-8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'], cwd: path.dirname(stateDir) }).trim();
+    const read = spawnSync(process.execPath, [getter, 'authToken', '--pipe-fd3'], { encoding: 'utf-8', timeout: 10_000, stdio: ['ignore', 'ignore', 'ignore', 'pipe'], cwd: path.dirname(stateDir) });
+    out = read.status === 0 && !read.error ? String(read.output?.[3] ?? '').trim() : '';
   } catch {
     out = '';
   }

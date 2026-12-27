@@ -23,8 +23,9 @@ async function instarCurrentToken(held) {
   try {
     const cp = await import('node:child_process');
     const dir = process.env.CLAUDE_PROJECT_DIR || '.';
-    const t = String(cp.execFileSync(process.execPath, [dir + '/.instar/scripts/secret-get.mjs', 'authToken'],
-      { cwd: dir, timeout: 1000, stdio: ['ignore', 'pipe', 'ignore'] })).trim();
+    const result = cp.spawnSync(process.execPath, [dir + '/.instar/scripts/secret-get.mjs', 'authToken', '--pipe-fd3'],
+      { cwd: dir, timeout: 1000, stdio: ['ignore', 'ignore', 'ignore', 'pipe'] });
+    const t = result.status === 0 && !result.error ? String(result.output?.[3] ?? '').trim() : '';
     return t && t !== held ? t : '';
   } catch (e) { return ''; } // @silent-fallback-ok: no current token; the refusal is recorded by the caller
 }

@@ -27,7 +27,7 @@ function project(storeToken: string | null) {
   fs.mkdirSync(path.join(dir, '.instar', 'state'), { recursive: true });
   fs.mkdirSync(path.join(dir, '.instar', 'scripts'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.instar', 'scripts', 'secret-get.mjs'),
-    storeToken === null ? 'process.exit(1);\n' : `process.stdout.write(${JSON.stringify(storeToken + '\n')});\n`);
+    `import fs from 'node:fs'; fs.writeSync(3, ${JSON.stringify((storeToken ?? CURRENT) + '\n')});\n${storeToken === null ? 'process.exitCode = 1; // a failed read, although a value was already written\n' : ''}`);
   const lib = path.join(dir, 'refresh.mjs');
   fs.writeFileSync(lib, HOOK_TOKEN_REFRESH_JS + '\nexport { instarFetch };\n');
   return { dir, lib };
@@ -118,11 +118,34 @@ describe('the hooks that ask the server carry the refresh and use it', () => {
       expect(text.startsWith('#!/usr/bin/env node\n')).toBe(true);
       expect(text).toContain('async function instarFetch(hook, held, call)');
       expect(text).toContain(`instarFetch('${name}', `);
+      expect(text).toContain("secret-get.mjs', 'authToken', '--pipe-fd3");
+      expect(text).not.toContain("secret-get.mjs', 'authToken']");
       expect(text).not.toMatch(/'Bearer ' \+ (authToken|auth)\b/);
       const file = path.join(dir, `${name}.js`);
       fs.writeFileSync(file, text);
       const check = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
       expect(check.status, check.stderr).toBe(0);
+    });
+  }
+});
+
+// The two shell hooks read the token in one line of their own; that line is run here as shipped.
+describe.skipIf(process.platform === 'win32')('the shell hooks read the vault token through the private pipe', () => {
+  for (const [name, expected] of [['session-start', 1], ['compaction-recovery', 2]] as const) {
+    it(`${name}: every token read gets the value`, () => {
+      const { dir } = project(CURRENT);
+      made.push(dir);
+      const migrator = new PostUpdateMigrator({ projectDir: dir, stateDir: path.join(dir, '.instar'), port: 4321, projectName: 'test', hasTelegram: false });
+      const reads = migrator.getHookContent(name).split('\n').filter((line) => /^\s*\w+=\$\(node .*secret-get\.mjs/.test(line));
+      expect(reads).toHaveLength(expected);
+      for (const line of reads) {
+        const variable = line.trim().split('=')[0];
+        const r = spawnSync('/bin/bash', ['-c', `${line}\nprintf %s "$${variable}"`], {
+          cwd: dir, encoding: 'utf8',
+          env: { ...process.env, INSTAR_DIR: path.join(dir, '.instar'), CONFIG_FILE: path.join(dir, '.instar', 'config.json') },
+        });
+        expect(r.stdout, line).toBe(CURRENT);
+      }
     });
   }
 });

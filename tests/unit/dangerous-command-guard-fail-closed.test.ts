@@ -19,10 +19,8 @@ import os from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
-import { SQL_COMMAND_CONTEXT_CHECK } from '../../src/core/sqlCommandContext.js';
-import { DANGEROUS_COMMAND_ANCHOR_CHECK } from '../../src/core/dangerousCommandAnchor.js';
 import { DEPLOYMENT_COHERENCE_GUARD } from '../../src/core/deploymentCoherenceGuard.js';
-import { PR_DESCRIPTION_GUARD } from '../../src/core/prDescriptionGuard.js';
+import { renderInitGuard } from '../helpers/renderInitGuard.js';
 import { guardWithoutLookupBudget } from '../helpers/guardWithoutLookupBudget.js';
 import { waitDeadlineMs } from '../helpers/loadScale.js';
 
@@ -37,18 +35,6 @@ function renderMigratorGuard(): string {
     sessions: { claudePath: 'claude' },
   } as never);
   return (m as unknown as { getDangerousCommandGuard(): string }).getDangerousCommandGuard();
-}
-
-function renderInitGuard(): string {
-  const src = fs.readFileSync(path.join(REPO_ROOT, 'src/commands/init.ts'), 'utf-8');
-  const open = src.indexOf("'dangerous-command-guard.sh'");
-  const start = src.indexOf('`#!/bin/bash', open);
-  const end = src.indexOf('`, { mode: 0o755 });', start);
-  // eslint-disable-next-line no-new-func
-  // The init template interpolates every guard constant init.ts imports; pass the real ones.
-  return new Function('SQL_COMMAND_CONTEXT_CHECK', 'DANGEROUS_COMMAND_ANCHOR_CHECK', 'PR_DESCRIPTION_GUARD', 'DEPLOYMENT_COHERENCE_GUARD', 'return ' + src.slice(start, end + 1))(
-    SQL_COMMAND_CONTEXT_CHECK, DANGEROUS_COMMAND_ANCHOR_CHECK, PR_DESCRIPTION_GUARD, DEPLOYMENT_COHERENCE_GUARD,
-  ) as string;
 }
 
 // The current folder: the installed copies' anchor check allows a scratch subfolder delete, never this.

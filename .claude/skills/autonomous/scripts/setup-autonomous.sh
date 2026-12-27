@@ -22,7 +22,7 @@ try:
 except Exception: print('')" 2>/dev/null || echo "")
   if [[ -n "$t" ]]; then printf '%s' "$t"; return 0; fi
   if [[ -f .instar/scripts/secret-get.mjs ]]; then
-    node .instar/scripts/secret-get.mjs authToken 2>/dev/null || true
+    node .instar/scripts/secret-get.mjs authToken --pipe-fd3 3>&1 >/dev/null 2>/dev/null || true
   fi
 }
 

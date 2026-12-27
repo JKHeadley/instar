@@ -15,11 +15,12 @@ import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   AUTONOMOUS_STOP_HOOK_PREPARATION_CARRIER_SHA256,
   PostUpdateMigrator,
 } from '../../src/core/PostUpdateMigrator.js';
+import { SecretStore } from '../../src/core/SecretStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import crypto from 'node:crypto';
 
@@ -126,6 +127,58 @@ describe('autonomous-stop-hook.sh VAULT_AUTH_RESOLVE exact-hash upgrade', () => 
   });
 });
 
+
+describe('installed autonomous files stop reading the token from ordinary output', () => {
+  const migratePlainRead = (projectDir: string): Result => {
+    const migrator = new PostUpdateMigrator({
+      projectDir, stateDir: path.join(projectDir, '.instar'), port: 4040, hasTelegram: false, projectName: 'test',
+    });
+    const result: Result = { upgraded: [], skipped: [], errors: [] };
+    (migrator as unknown as { migrateAutonomousPlainTokenRead(r: Result): void }).migrateAutonomousPlainTokenRead(result);
+    return result;
+  };
+  /** Runs the token function of an installed file against the shipped secret-get. */
+  const readToken = (projectDir: string, file: string): string => {
+    const text = fs.readFileSync(file, 'utf8');
+    const start = text.indexOf('resolve_auth_token() {');
+    const body = text.slice(start, text.indexOf('\n}\n', start) + 3);
+    return spawnSync('/bin/bash', ['-c', `${body}\nresolve_auth_token`], { cwd: projectDir, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: projectDir, VITEST: '1' } }).stdout;
+  };
+
+  it.skipIf(process.platform === 'win32')('an older copy, also a customized one and the Codex copy, gets the token again and keeps its other bytes', () => {
+    const projectDir = makeProject();
+    fs.mkdirSync(path.join(projectDir, '.instar', 'scripts'), { recursive: true });
+    fs.symlinkSync(path.resolve('dist'), path.join(projectDir, 'dist'));
+    fs.copyFileSync(path.resolve('src/templates/scripts/secret-get.mjs'), path.join(projectDir, '.instar', 'scripts', 'secret-get.mjs'));
+    new SecretStore({ stateDir: path.join(projectDir, '.instar') }).write({ authToken: 'synthetic-server-token' });
+    fs.writeFileSync(path.join(projectDir, '.instar', 'config.json'), JSON.stringify({ authToken: { secret: true } }));
+    const old = (rel: string) => { // the shipped file with the call it had before
+      const shipped = fs.readFileSync(path.resolve(rel), 'utf8');
+      const before = shipped.replace('secret-get.mjs authToken --pipe-fd3 3>&1 >/dev/null 2>/dev/null', 'secret-get.mjs authToken 2>/dev/null');
+      expect(before).not.toBe(shipped);
+      return before;
+    };
+    const files = [
+      deploy(projectDir, HOOK_REL, old(HOOK_REL) + '# operator customization\n'),
+      deploy(projectDir, SETUP_REL, old(SETUP_REL)),
+      deploy(projectDir, SETUP_REL.replace('.claude', '.agents'), old(SETUP_REL)),
+    ];
+    fs.chmodSync(files[0], 0o755);
+    const before = files.map((file) => fs.readFileSync(file, 'utf8'));
+    for (const file of files) expect(readToken(projectDir, file)).toBe('');
+
+    const first = migratePlainRead(projectDir);
+    expect(first.errors).toEqual([]);
+    expect(first.upgraded).toHaveLength(3);
+    files.forEach((file, index) => {
+      const after = fs.readFileSync(file, 'utf8');
+      expect(after.replace(' --pipe-fd3 3>&1 >/dev/null 2>/dev/null', ' 2>/dev/null')).toBe(before[index]);
+      expect(readToken(projectDir, file)).toBe('synthetic-server-token');
+    });
+    expect(fs.statSync(files[0]).mode & 0o111).not.toBe(0);
+    expect(migratePlainRead(projectDir).upgraded).toEqual([]);
+  });
+});
 
 describe('autonomous stop hook explicit deadline upgrade', () => {
   const predecessor = '7cb5d8b1f747df20d0e232bd93006f33fff6c581';
