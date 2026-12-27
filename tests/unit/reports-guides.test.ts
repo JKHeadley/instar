@@ -40,6 +40,19 @@ describe('guides about reports', () => {
     }
   });
 
+  it('adds the warning about message excerpts once to a guide already corrected for local reports', () => {
+    folder();
+    const previous = 'If the owner asks about the fault reports: they went to the people who build Instar. Agents sent them without asking. That has stopped, and the owner needs to do nothing. The newest reports are still in the list on this machine (`GET /feedback`; `forwarded: true` marks the ones that were sent).';
+    const patch = (text: string) => (migrator() as unknown as { patchClaudeMdContent(t: string, r: unknown): { content: string } }).patchClaudeMdContent(text, result()).content;
+    const once = patch(['# Agent', previous, previous + ' My note.'].join('\n'));
+    const wording = 'Agents sent them without asking. Some of them could contain parts of messages.';
+    expect(once.split(wording)).toHaveLength(2);
+    expect(once).toContain(previous + ' My note.');
+    expect(patch(once)).toBe(once);
+    expect(patch(ROUTE)).toContain(wording);
+    expect(generateClaudeMd('fixture', 'Fixture', 4042, true)).toContain(wording);
+  });
+
   it('an update corrects untouched lines in the instructions, leaves an edited line alone, and changes nothing the second time', () => {
     folder();
     const own = `${ROUTE} My own addition.`;
