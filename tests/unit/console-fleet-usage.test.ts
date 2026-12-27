@@ -1,6 +1,7 @@
 import { JSDOM } from 'jsdom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fleetUsageSection } from '../../dashboard/console/fleet-usage.js';
+import { forgetCardProof, rememberOperatorSession } from '../../dashboard/console/ui.js';
 
 const { askPin } = vi.hoisted(() => ({ askPin: vi.fn() }));
 vi.mock('../../dashboard/console/ui.js', async importOriginal => ({
@@ -9,12 +10,14 @@ vi.mock('../../dashboard/console/ui.js', async importOriginal => ({
 }));
 
 afterEach(() => {
+  forgetCardProof(); // tells the page, so it comes before the page goes
   vi.unstubAllGlobals();
   askPin.mockReset();
 });
 
 function mount(body: unknown) {
   const { window } = new JSDOM('', { url: 'https://dashboard.example.test' });
+  vi.stubGlobal('window', window);
   vi.stubGlobal('document', window.document);
   vi.stubGlobal('Node', window.Node);
   vi.stubGlobal('localStorage', window.localStorage);
@@ -32,7 +35,11 @@ describe('fleet usage dashboard section', () => {
       agents: [{ label: 'Studio', tokens: 90, coverage: 'partial' }, { label: 'Lab', tokens: null, coverage: 'unavailable' }],
     });
     expect(fetch).not.toHaveBeenCalled();
-    askPin.mockResolvedValue({ session: 'fixture-session' });
+    // The PIN sheet keeps the sign-in for the page (ui.js), and the read uses it.
+    askPin.mockImplementation(async () => {
+      rememberOperatorSession({ operatorSessionToken: 'fixture-session', operatorSessionExpiresAt: new Date(Date.now() + 900_000).toISOString() });
+      return { session: 'fixture-session' };
+    });
     button.click();
     await vi.waitFor(() => expect(section.textContent).toContain('90 tokens since 2026-11-19 (UTC) (partial total)'));
     expect(section.textContent).toContain('Lab · Usage unavailable');

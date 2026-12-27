@@ -118,6 +118,17 @@ async function tap(app: express.Express, phone: Phone, issue: Record<string, unk
 const bearer = (app: express.Express) => (p: string) => request(app).post(p).set('Authorization', 'Bearer tok-1').set('X-Instar-AgentId', 'echo');
 
 describe('the owner phone pauses, checks an item and finishes a project', () => {
+  it('does not fold a project awaiting the owner into background chats', async () => {
+    const c = setup();
+    const res = await request(c.app).get('/work/projects').set('Authorization', 'Bearer tok-1').set('X-Instar-AgentId', 'echo');
+    expect(res.status).toBe(200);
+    expect(res.body.projects[0]).toMatchObject({ conversationKey: CK, chatActivity: null });
+    const { projectChatTree } = await import('../../dashboard/console/chats-model.js');
+    const tree = projectChatTree([], res.body, null, null, 'recent', '');
+    expect(tree.visible.map(row => row.key)).toContain(CK);
+    expect(tree.links.get(tree.index.get(CK).key)?.href).toBe('#/work/board?project=' + encodeURIComponent(CK));
+  });
+
   it('pause and resume from the phone show on the row', async () => {
     const c = setup(); const owner = c.pair();
     const paused = await tap(c.app, owner, { action: 'project-pause', target: CK, value: 'pause' }, '/mobile/work/projects/pause', { key: CK, value: 'pause' }, `project-pause ${CK} pause none`);

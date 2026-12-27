@@ -1,0 +1,437 @@
+{
+  "ts": "2026-12-27T10:21:07.795Z",
+  "slug": "group-one-sign-in-and-conversations-by-inbox-and-project",
+  "headCommit": "91c978b9f088c61d929f93a355b8b2b68837bab9",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 45,
+  "loc": 1346,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/accounts.js",
+      "dashboard/console/agents.js",
+      "dashboard/console/allowed.js",
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css",
+      "dashboard/console/conversations.js",
+      "dashboard/console/development.js",
+      "dashboard/console/fleet-usage.js",
+      "dashboard/console/ideas.js",
+      "dashboard/console/learned.js",
+      "dashboard/console/machine-care.js",
+      "dashboard/console/machines.js",
+      "dashboard/console/mandates.js",
+      "dashboard/console/messages-model.js",
+      "dashboard/console/messages.js",
+      "dashboard/console/needs-strip.js",
+      "dashboard/console/notifications.js",
+      "dashboard/console/owner-send.js",
+      "dashboard/console/projects.js",
+      "dashboard/console/ui.js",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/RenderedPlanStore.ts",
+      "src/core/SubscriptionReloginOperatorConfig.ts",
+      "src/feedback-factory/triage/FeedbackTriageStore.ts",
+      "src/localVerify/lineSteward/lineStewardRoutes.ts",
+      "src/localVerify/localVerifyRoutes.ts",
+      "src/messaging/NotificationPreferences.ts",
+      "src/monitoring/SkillLearningSentinel.ts",
+      "src/monitoring/skillLearning/Retirer.ts",
+      "src/monitoring/skillLearning/types.ts",
+      "src/server/AgentServer.ts",
+      "src/server/ConversationGraphSurface.ts",
+      "src/server/conversationGraphViewer.ts",
+      "src/server/ecosystemIdeaRoutes.ts",
+      "src/server/everydayPages.ts",
+      "src/server/fleetUsageRoutes.ts",
+      "src/server/mandatePin.ts",
+      "src/server/notificationRoutes.ts",
+      "src/server/originDisplayPreferences.ts",
+      "src/server/projectAppsRoutes.ts",
+      "src/server/routes.ts",
+      "src/server/skillLearningRoutes.ts",
+      "src/server/telegramOriginRoutes.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 992,
+    "deletedLines": 354
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fcfebd12512a72b9de67f972012dc6eba3864bd3e1ca6f1682730086bbeec0d8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It changes which proof fifteen pages accept from the owner, so it was designed with and read by the session for identity and security; the other two members change how one page sorts its list.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T10-20-31-601Z-group-one-sign-in-and-conversations-by-inbox-and-project-d58f2eee.json",
+      "hash": "03e406175dfcf8bdaf67882c2ead11d982fe1a95",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-sign-in-and-conversations-by-inbox-and-project.md",
+      "hash": "fddd507c86edd01b99362da05e03ed5734aeb88b",
+      "stagedHash": "fddd507c86edd01b99362da05e03ed5734aeb88b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 504
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 4062
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 4695
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/accounts.js",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "6320381c8beb6902019b3bb61f0149be40fe6d44",
+        "stagedBlob": "9df85e15cf3a950f6dc1cd94f5f250aa19df97c9"
+      },
+      {
+        "path": "dashboard/console/agents.js",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "331a2dcd1405d1800f7621d65b510440ed7d3f62",
+        "stagedBlob": "9954d4451b3e1ac8cf39449fed1cf058ba4720f9"
+      },
+      {
+        "path": "dashboard/console/allowed.js",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "8911ab155fd3135d053ddbc29ff448eb04beecae",
+        "stagedBlob": "712a920a83b5b60216ef3baf692d986ab1c125ff"
+      },
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 106,
+        "deleted": 2,
+        "baseBlob": "8ac8adb56ea0da34ece611654b49b6adaa9a4df4",
+        "stagedBlob": "c9d243552a7115b0566b52cea0985109e2c865a2"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 199,
+        "deleted": 55,
+        "baseBlob": "bd431038b93b5b02195acc2a1b5cb30a7c226d66",
+        "stagedBlob": "e02e7f7395f1403604ea5919ad1446edb1766c45"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 20,
+        "deleted": 1,
+        "baseBlob": "751a363033016b79163a173cec4d9aa42f051f90",
+        "stagedBlob": "ab50cebce480aadbd8d067f0dde6d956bbae92b7"
+      },
+      {
+        "path": "dashboard/console/conversations.js",
+        "added": 39,
+        "deleted": 17,
+        "baseBlob": "8c6f8ec43b6b82c6c4797581b2fa478d8cce85a3",
+        "stagedBlob": "80bc8e81b0848b210773473ac22974b5263f925a"
+      },
+      {
+        "path": "dashboard/console/development.js",
+        "added": 28,
+        "deleted": 22,
+        "baseBlob": "df476d776d266f8221a70a40e03cb37286e7d858",
+        "stagedBlob": "0bf8079fccb74848d43569f4e59bed3181ca7725"
+      },
+      {
+        "path": "dashboard/console/fleet-usage.js",
+        "added": 6,
+        "deleted": 13,
+        "baseBlob": "716044825b79803e50c6c91e186fb41e936c696c",
+        "stagedBlob": "50e15c4360b4f274918ddb2c60e287af614e7f93"
+      },
+      {
+        "path": "dashboard/console/ideas.js",
+        "added": 26,
+        "deleted": 11,
+        "baseBlob": "83df464ce41813a9fcdd9e247538d2f45c0db213",
+        "stagedBlob": "215bde8b99600ee3a92b86d6c979e5f73b61ac79"
+      },
+      {
+        "path": "dashboard/console/learned.js",
+        "added": 39,
+        "deleted": 54,
+        "baseBlob": "44b95b6b8cb7c4cc03f1f24cff124c94148ef44c",
+        "stagedBlob": "8cd782733c1449ab04e9cca6d39a7fe2cd5686d3"
+      },
+      {
+        "path": "dashboard/console/machine-care.js",
+        "added": 15,
+        "deleted": 18,
+        "baseBlob": "5915d4fd7f27448cc32252dc990ee007ab603b78",
+        "stagedBlob": "651f7c3402617f4203c558b7dda8e455dba55a26"
+      },
+      {
+        "path": "dashboard/console/machines.js",
+        "added": 5,
+        "deleted": 9,
+        "baseBlob": "6c2c88300fdc9edfad488b0b37d8bef24357c5f7",
+        "stagedBlob": "6267aac5e89108876ffdc4cc44bea5d54daa1879"
+      },
+      {
+        "path": "dashboard/console/mandates.js",
+        "added": 19,
+        "deleted": 17,
+        "baseBlob": "16ed42e4841d3b046bfde4296108314b70ee5ade",
+        "stagedBlob": "51d1c56051db1f7224f7fee302fd40c5ee5ac1bb"
+      },
+      {
+        "path": "dashboard/console/messages-model.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a734a1ce3834e4e5672b06b4ad7b7a6850649dba",
+        "stagedBlob": "e0079a134e6ebfd5f4ef70b3f761bed452a248d3"
+      },
+      {
+        "path": "dashboard/console/messages.js",
+        "added": 12,
+        "deleted": 11,
+        "baseBlob": "80b82228fc0bfec53e63f3dcae47cefd84191590",
+        "stagedBlob": "aeba052262ebe0bdde5556d6727a5f91be29a11a"
+      },
+      {
+        "path": "dashboard/console/needs-strip.js",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "056d910e5bfc398ea22d9ad0a224bab909ed6366",
+        "stagedBlob": "787a3171577ca80a61469f952c787899d6d36840"
+      },
+      {
+        "path": "dashboard/console/notifications.js",
+        "added": 8,
+        "deleted": 9,
+        "baseBlob": "08f5f9f5c92b22d15f1feb638862e014bffee91e",
+        "stagedBlob": "44883e215e735b3b7854641c54cb281a5cb92ba7"
+      },
+      {
+        "path": "dashboard/console/owner-send.js",
+        "added": 43,
+        "deleted": 7,
+        "baseBlob": "76b940e0d692bb12f9399079279f612f28981c61",
+        "stagedBlob": "5087dedcb0f3091164dbe20467001058425ceb4a"
+      },
+      {
+        "path": "dashboard/console/projects.js",
+        "added": 11,
+        "deleted": 5,
+        "baseBlob": "2bd12c83042807f3a3a2b71d00be358e02ba31b7",
+        "stagedBlob": "8d0ec9ae1ebeeeb834804204650f60f8f8fa007b"
+      },
+      {
+        "path": "dashboard/console/ui.js",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "f840aa90e4a3827c887f21089f99be087e012edb",
+        "stagedBlob": "3702eedea126fd917d84793f8774709b20849cfd"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "ba7ef37b971c7fa7f655009fb85f7ef0ff6e3f66",
+        "stagedBlob": "70572b31fa548591f3fe03438bc3b06940c60178"
+      },
+      {
+        "path": "src/core/RenderedPlanStore.ts",
+        "added": 16,
+        "deleted": 6,
+        "baseBlob": "7121da547626752355dc808186ed57370d0b7229",
+        "stagedBlob": "aa34501a03b66fedacdecce638c3e7553d01c129"
+      },
+      {
+        "path": "src/core/SubscriptionReloginOperatorConfig.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "21d1657956b92d42572e78b1a6138a739e6f5668",
+        "stagedBlob": "b62451685617b9f1af754a10ff187cc57bdbcbdc"
+      },
+      {
+        "path": "src/feedback-factory/triage/FeedbackTriageStore.ts",
+        "added": 18,
+        "deleted": 7,
+        "baseBlob": "07f8ec256f26ac32a1efc202cf2e60b617a5c688",
+        "stagedBlob": "fbc9cf240b93c382b87e6da397d422e6c3c8c37f"
+      },
+      {
+        "path": "src/localVerify/lineSteward/lineStewardRoutes.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "b9e78dc7eb00d8ff8b66f8a637bb34318a44c243",
+        "stagedBlob": "e92d4f51a3d16c5c6310d1da3edcb59e5a2cccea"
+      },
+      {
+        "path": "src/localVerify/localVerifyRoutes.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "7e6dd5cf3e43be5f027b93c58a1091ee74a354bb",
+        "stagedBlob": "742065025fe0b6dfa621d8cd7edae2e271e33142"
+      },
+      {
+        "path": "src/messaging/NotificationPreferences.ts",
+        "added": 9,
+        "deleted": 6,
+        "baseBlob": "a24e1295189a861b040b1a99b7e1b93fa732a17d",
+        "stagedBlob": "cb9d2d922ac5e1de1dc2331290fbb7b24a277bd0"
+      },
+      {
+        "path": "src/monitoring/SkillLearningSentinel.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "b3117d56d5ed965eaaba52e451574d82f11b95af",
+        "stagedBlob": "93cf614d6d0c1c8cc72ee2d00040a7af453d5824"
+      },
+      {
+        "path": "src/monitoring/skillLearning/Retirer.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "e4f8bd874a9ae745293a03880ac09b906c97a6d5",
+        "stagedBlob": "1280d870df4ffc7b7a921366168bb49cb69dd905"
+      },
+      {
+        "path": "src/monitoring/skillLearning/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "bbf02ea8f7c0ede758a1d57da39686624998d7ec",
+        "stagedBlob": "a004e22bbb9b3848a157a5f4733f23608b777b58"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "830d5cf5dc73be8127b8931894f075e7b307551d",
+        "stagedBlob": "3154a4a85c92912cf436f73686f9c0ef7db9ba24"
+      },
+      {
+        "path": "src/server/ConversationGraphSurface.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "8f261b84af9125fa9aa30e7a0210a9703e8f9697",
+        "stagedBlob": "c3562e836f5796189c07dfdc50079b67edd6d5dd"
+      },
+      {
+        "path": "src/server/conversationGraphViewer.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "e14f3c6c362200ad8859cbc6e5ad88267d50ecf3",
+        "stagedBlob": "494a8eca94806ebb1c546de316400028789d6f95"
+      },
+      {
+        "path": "src/server/ecosystemIdeaRoutes.ts",
+        "added": 16,
+        "deleted": 4,
+        "baseBlob": "277c3db1d0e7fcb23c59ffaa1d38d35fc0b16a7f",
+        "stagedBlob": "5a509eac5e86a28cd1c8b471267acdd661ba3236"
+      },
+      {
+        "path": "src/server/everydayPages.ts",
+        "added": 109,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "37d00363c62ac97375037a93c884b616d0727252"
+      },
+      {
+        "path": "src/server/fleetUsageRoutes.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "ed27d4aaf3014ab8bb84f9a825925256c4cd27de",
+        "stagedBlob": "2053694b65817756d1cc6864d11f62ec2c14070a"
+      },
+      {
+        "path": "src/server/mandatePin.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "6f1c5b0e1f035a9b866eb8aaf75a25757a40f6dc",
+        "stagedBlob": "17a0f7409821a96f76e653833ba95c48339134a1"
+      },
+      {
+        "path": "src/server/notificationRoutes.ts",
+        "added": 8,
+        "deleted": 6,
+        "baseBlob": "9fad7fa98bba54bf3e21be02f073db5fee72fce7",
+        "stagedBlob": "1eef59a0ce4cf8033912e7dc152d9d2fe5c64e6e"
+      },
+      {
+        "path": "src/server/originDisplayPreferences.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "c7031248da97f9de2a9ceca8c05947646edc0d63",
+        "stagedBlob": "91baf98c74d88975fa7d5e82ebe217bf3dc3daf9"
+      },
+      {
+        "path": "src/server/projectAppsRoutes.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "0e7e8cd810e07fc5298fe4cd6e6e6e4585662796",
+        "stagedBlob": "c392a3c11dfb41fe87da9c61123959f6220462e8"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 58,
+        "deleted": 34,
+        "baseBlob": "10f12935598adf4878af100989456dfca9f730f0",
+        "stagedBlob": "1b2b36b6c4b5c2279fe14e821ab48ccb094ddecf"
+      },
+      {
+        "path": "src/server/skillLearningRoutes.ts",
+        "added": 56,
+        "deleted": 4,
+        "baseBlob": "8a7d4e8446bae578e56e8272b60f589382de80a8",
+        "stagedBlob": "080be4804af56bcf7a3dc26be4b343d9708aa93a"
+      },
+      {
+        "path": "src/server/telegramOriginRoutes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "222ec7bd450f107d0b05b1d5460ec05272297532",
+        "stagedBlob": "4ea0c7176efe26801f85100aab8d9c3b5d0a32fe"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 16,
+        "deleted": 4,
+        "baseBlob": "548316070b9c56c97c347455cfe1744d610acd1c",
+        "stagedBlob": "d3026ab734dd5cbbb2564d6a32be321d2f031b95"
+      }
+    ]
+  }
+}

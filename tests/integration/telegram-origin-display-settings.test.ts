@@ -20,7 +20,8 @@ beforeEach(() => {
   app = express(); app.use(express.json());
   app.use((req, res, next) => req.get('Authorization') === 'Bearer fixture' ? next() : res.sendStatus(401));
   context = { config: { stateDir: dir, messaging: original().messaging },
-    verifyDashboardOperatorSession: (value: string) => authority.verify(value) };
+    verifyDashboardOperatorSession: (value: string) => authority.verify(value),
+    verifyEverydayCardProof: (value: string, bearer: string) => value === 'phone-1' && bearer === 'fixture' };
   mountOriginDisplayPreferences(app as never, context);
 });
 afterEach(() => { vi.restoreAllMocks(); SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'origin-settings-test' }); });
@@ -32,6 +33,14 @@ describe('operator display settings HTTP authority', () => {
     await request(app).get('/telegram/origin-display').set('Authorization', 'Bearer fixture').expect(403);
     await request(app).post('/telegram/origin-display').set('Authorization', 'Bearer fixture').send({ display: { enabled: false } }).expect(403);
     const result = await get().expect(200); expect(JSON.stringify(result.body)).not.toContain('secret');
+  });
+  it('takes the sign-in from the owner\'s phone, and no other one', async () => {
+    const call = (value: string) => ({ Authorization: 'Bearer fixture', 'X-Instar-Everyday-Proof': value, 'X-Instar-Request': '1' });
+    await request(app).get('/telegram/origin-display').set(call('gone')).expect(403);
+    const { body } = await request(app).get('/telegram/origin-display').set(call('phone-1')).expect(200);
+    await request(app).post('/telegram/origin-display').set(call('gone')).send({ revision: body.revision, display: { model: false } }).expect(403);
+    await request(app).post('/telegram/origin-display').set(call('phone-1')).send({ revision: body.revision, display: { model: false } }).expect(200);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).messaging[0].config.messageOrigin.display.model).toBe(false);
   });
   it('changes only cosmetic bits, preserving permissions, secret placeholders, and siblings', async () => {
     const current = await get();

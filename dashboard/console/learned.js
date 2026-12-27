@@ -5,7 +5,7 @@
 // corrections (collapsed, paged with the ledger's own cursor), and the quiet line
 // "To change one, tell me in chat." Plus "What I've learned to do" (the Skill Learning
 // Sentinel, docs/specs/skill-learning-sentinel.md §3.10): proposals first, each with Agree /
-// Disagree (operator PIN in that request's body), then learned skills. "Waiting for your OK"
+// Disagree (the page's own sign-in, or the PIN), then learned skills. "Waiting for your OK"
 // (slice 2, spec §3.5): a skill written in live mode but not switched on until the Confirm /
 // Reject tap, above the proposals, with its description, paraphrases and the reason it waits on
 // the first screen. Drafter text (descriptions, paraphrases) is rendered as text, never as markup.
@@ -19,6 +19,7 @@ import {
   buildLearnedSkillsView, DISAGREE_REASONS, buildPending, buildRetired, buildLocked, retireAllWords,
 } from './learned-model.js';
 import { el, setKids, pageHead, section, sheet, story, details, note, cantTell, firstPaint, askLink, askPin, markNeed } from './ui.js';
+import { sendPageAct } from './owner-send.js';
 
 const PAGE = 20;
 // The last good preferences build, so a failed refresh shows it with its age (stale) instead of nothing.
@@ -126,6 +127,30 @@ function pendingBlock(view, deps) {
   return markNeed(wrap, 'learned-pending');
 }
 
+/** What the page says when the server did not take an answer; a skill kept on another computer is answered there. */
+function answerProblem(r) {
+  const where = typeof r.data?.computer === 'string' && r.data.computer ? r.data.computer : 'another computer';
+  if (r.data?.error === 'kept-elsewhere') {
+    const url = typeof r.data.url === 'string' && r.data.url.startsWith('https://') ? r.data.url : null;
+    return [el('span', { text: `This is kept on ${where}, so it can only be answered there. ` }),
+      url ? el('a', { class: 'btn-primary btn-inline', href: url, rel: 'noopener', text: `Open the page on ${where}` }) : null];
+  }
+  if (r.data?.error === 'lease-holder-unreachable') return [el('span', { text: `This is kept on ${where}, which I can’t reach right now. Nothing was changed.` })];
+  return [el('span', { text: r.reason || 'That did not work.' })];
+}
+
+/** One answer about one skill. The PIN is asked only when the server says it needs it. */
+async function answer({ path, body = {}, ask, status, buttons, done, deps }) {
+  for (const b of buttons) b.disabled = true;
+  status.textContent = 'Working…';
+  const r = await sendPageAct(path, body, ask);
+  if (r?.ok) { status.textContent = done; setTimeout(deps.refresh, 900); return; }
+  setKids(status, ...(r ? answerProblem(r) : []));
+  // Nothing can be answered here, so the way to the right page is the only thing left to tap.
+  if (r?.data?.error === 'kept-elsewhere') { buttons[0].closest('.sheet-actions')?.remove(); return; }
+  for (const b of buttons) b.disabled = false;
+}
+
 function pendingCard(p, deps) {
   const status = el('p', { class: 'action-status', role: 'status' });
   const card = el('div', { class: 'need-card skill-pending', 'data-pending': p.name },
@@ -137,21 +162,12 @@ function pendingCard(p, deps) {
   const path = (verb) => `/skills/learned/pending/${encodeURIComponent(p.name)}/${verb}`;
   const confirm = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Confirm', 'data-confirm': p.name });
   const reject = el('button', { class: 'btn-quiet', type: 'button', text: 'Reject', 'data-reject': p.name });
-  const tap = async (verb, ask, done) => {
-    const pin = await askPin({ ...ask, adapter: 'body' });
-    if (!pin) return;
-    confirm.disabled = true; reject.disabled = true; status.textContent = 'Working…';
-    const body = { pin: pin.pin }; pin.pin = '';
-    const r = await deps.post(path(verb), body);
-    body.pin = '';
-    status.textContent = r.ok ? done : (r.reason || 'That did not work.');
-    if (r.ok) setTimeout(deps.refresh, 900); else { confirm.disabled = false; reject.disabled = false; }
-  };
+  const tap = (verb, ask, done) => answer({ path: path(verb), ask, status, buttons: [confirm, reject], done, deps });
   confirm.addEventListener('click', () => tap('confirm',
-    { title: 'Switch this skill on?', explain: 'Confirming needs your PIN so an agent can never confirm for you. It goes in this one request and is not kept.' },
+    { title: 'Switch this skill on?', explain: 'I use it from the next conversation. An agent can never confirm for you.' },
     'Confirmed. I will use it from the next conversation.'));
   reject.addEventListener('click', () => tap('reject',
-    { title: 'Reject this skill?', explain: 'Rejecting needs your PIN too, so an agent can never answer for you. The skill goes back to being a proposal; it goes in this one request and is not kept.' },
+    { title: 'Reject this skill?', explain: 'It goes back to being a proposal. An agent can never answer for you.' },
     'Rejected. It is a proposal again and I will not use it.'));
   card.append(el('div', { class: 'sheet-actions' }, confirm, reject), status);
   return card;
@@ -255,16 +271,9 @@ function lockedCard(r, deps) {
     el('span', { class: 'need-sub', text: r.conflictWords }),
     el('span', { class: `need-sub skill-locked-where${r.stillRendered ? ' skill-still-rendered' : ''}`, text: r.renderedWords }));
   const unlock = el('button', { class: 'btn-quiet', type: 'button', text: 'Unlock', 'data-unlock': r.name });
-  unlock.addEventListener('click', async () => {
-    const pin = await askPin({ title: 'Unlock this skill?', explain: 'I will render it again and may patch it after corrections. This needs your PIN; it goes in this one request and is not kept.', adapter: 'body' });
-    if (!pin) return;
-    unlock.disabled = true; status.textContent = 'Working…';
-    const body = { pin: pin.pin }; pin.pin = '';
-    const r2 = await deps.post(`/skills/learned/${encodeURIComponent(r.name)}/unlock`, body);
-    body.pin = '';
-    status.textContent = r2.ok ? 'Unlocked. I will use it again from the next conversation.' : (r2.reason || 'That did not work.');
-    if (r2.ok) setTimeout(deps.refresh, 900); else unlock.disabled = false;
-  });
+  unlock.addEventListener('click', () => answer({ path: `/skills/learned/${encodeURIComponent(r.name)}/unlock`, status, buttons: [unlock], deps,
+    ask: { title: 'Unlock this skill?', explain: 'I will render it again and may patch it after corrections.' },
+    done: 'Unlocked. I will use it again from the next conversation.' }));
   card.append(el('div', { class: 'sheet-actions' }, unlock), status);
   return card;
 }
@@ -285,16 +294,9 @@ function retiredCard(r, deps) {
     el('span', { class: 'need-sub skill-retired-where', text: r.whereWords }));
   if (r.aside) return card; // interrupted: nothing to restore until the next check finishes the retire
   const restore = el('button', { class: 'btn-quiet', type: 'button', text: 'Restore', 'data-restore': r.name });
-  restore.addEventListener('click', async () => {
-    const pin = await askPin({ title: 'Restore this skill?', explain: `${r.harm ? 'It was retired for harm. ' : ''}I check it again and a different reviewer looks at it; then it waits for your OK before I use it. This needs your PIN; it goes in this one request and is not kept.`, adapter: 'body' });
-    if (!pin) return;
-    restore.disabled = true; status.textContent = 'Working…';
-    const body = { pin: pin.pin }; pin.pin = '';
-    const r2 = await deps.post(`/skills/learned/${encodeURIComponent(r.name)}/restore`, body);
-    body.pin = '';
-    status.textContent = r2.ok ? 'Restored. It waits for your OK above before I use it.' : (r2.reason || 'That did not work.');
-    if (r2.ok) setTimeout(deps.refresh, 900); else restore.disabled = false;
-  });
+  restore.addEventListener('click', () => answer({ path: `/skills/learned/${encodeURIComponent(r.name)}/restore`, status, buttons: [restore], deps,
+    ask: { title: 'Restore this skill?', explain: 'I check it again and a different reviewer looks at it; then it waits for your OK before I use it.' },
+    done: 'Restored. It waits for your OK above before I use it.' }));
   card.append(el('div', { class: 'sheet-actions' }, restore), status);
   return card;
 }
@@ -310,30 +312,13 @@ function proposalCard(p, deps) {
   if (!p.pending) { card.append(el('span', { class: 'need-sub', text: p.decided })); return card; }
   const path = (verdict) => `/skills/learned/proposals/${encodeURIComponent(p.name)}/${verdict}`;
   const agree = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Agree', 'data-agree': p.name });
-  agree.addEventListener('click', async () => {
-    const pin = await askPin({ title: 'Agree with this?', explain: 'Agreeing needs your PIN so an agent can never agree for you. It goes in this one request and is not kept.', adapter: 'body' });
-    if (!pin) return;
-    agree.disabled = true; disagree.disabled = true; status.textContent = 'Working…';
-    const body = { pin: pin.pin }; pin.pin = '';
-    const r = await deps.post(path('agree'), body);
-    body.pin = '';
-    status.textContent = r.ok ? 'Agreed. Noted for the next review.' : (r.reason || 'That did not work.');
-    if (r.ok) setTimeout(deps.refresh, 900); else { agree.disabled = false; disagree.disabled = false; }
-  });
+  agree.addEventListener('click', () => answer({ path: path('agree'), status, buttons: [agree, disagree], deps,
+    ask: { title: 'Agree with this?', explain: 'An agent can never agree for you.' }, done: 'Agreed. Noted for the next review.' }));
   const reason = el('select', { class: 'reason-select', 'aria-label': 'Why you disagree', 'data-reason': p.name },
     DISAGREE_REASONS.map((o) => el('option', { value: o.value, text: o.label })));
   const disagree = el('button', { class: 'btn-quiet', type: 'button', text: 'Disagree', 'data-disagree': p.name });
-  disagree.addEventListener('click', async () => {
-    const why = reason.value;
-    const pin = await askPin({ title: 'Disagree with this?', explain: `“${reason.options[reason.selectedIndex].textContent}” — disagreeing needs your PIN too, so an agent can never answer for you. It goes in this one request and is not kept.`, adapter: 'body' });
-    if (!pin) return;
-    agree.disabled = true; disagree.disabled = true; status.textContent = 'Working…';
-    const body = { pin: pin.pin, reason: why }; pin.pin = '';
-    const r = await deps.post(path('disagree'), body);
-    body.pin = '';
-    status.textContent = r.ok ? 'Noted. I will not draft this one again.' : (r.reason || 'That did not work.');
-    if (r.ok) setTimeout(deps.refresh, 900); else { agree.disabled = false; disagree.disabled = false; }
-  });
+  disagree.addEventListener('click', () => answer({ path: path('disagree'), body: { reason: reason.value }, status, buttons: [agree, disagree], deps,
+    ask: { title: 'Disagree with this?', explain: `“${reason.options[reason.selectedIndex].textContent}”. An agent can never answer for you.` }, done: 'Noted. I will not draft this one again.' }));
   card.append(el('div', { class: 'sheet-actions' }, agree, el('span', { class: 'disagree-with' }, reason, disagree)), status);
   return card;
 }

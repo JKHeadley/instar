@@ -110,29 +110,44 @@ describe('a restored pending card', () => {
 describe('the Learned page in a DOM — Retired, Locked, retire-all', () => {
   let dom: JSDOM;
   let reads: Record<string, unknown>;
+  let unlocks: string[];
+  let postAnswer: { ok: boolean; status?: number; reason?: string; data?: Record<string, unknown> };
   let posts: Array<{ url: string; body: Record<string, unknown>; sent: Record<string, unknown> }>;
   const answer = (p: string) => (p in reads ? reads[p] : fail());
-  beforeEach(() => {
+  beforeEach(async () => {
     dom = new JSDOM('<!doctype html><body></body></html>', { url: 'http://localhost/dashboard/console/#/settings/learned', pretendToBeVisual: true });
     const w: any = dom.window;
     for (const k of ['document', 'location', 'history', 'HTMLElement', 'Node', 'CSS', 'MutationObserver', 'getSelection', 'requestAnimationFrame', 'cancelAnimationFrame']) if (k in w) (globalThis as any)[k] = w[k];
     (globalThis as any).window = w;
+    (await import('../../dashboard/console/ui.js')).forgetCardProof();
     (globalThis as any).localStorage = w.localStorage;
     (globalThis as any).sessionStorage = w.sessionStorage;
-    (globalThis as any).fetch = vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}), text: async () => '' }));
+    // The server as everydayPages.ts answers: an everyday act without a sign-in is sent back, with one it is done. The PIN goes to /dashboard/unlock only.
+    unlocks = [];
+    (globalThis as any).fetch = vi.fn(async (url: string, opts: { method?: string; body?: string; headers?: Record<string, string> } = {}) => {
+      const reply = (status: number, data: unknown) => ({ ok: status < 300, status, json: async () => data, text: async () => JSON.stringify(data) });
+      const body = opts.body ? JSON.parse(opts.body) : {};
+      if (url === '/dashboard/unlock-check') return reply(200, { accepted: true });
+      if (url === '/dashboard/unlock') { unlocks.push(body.pin); return reply(200, { token: 'page', operatorSessionToken: 'signed-in', operatorSessionExpiresAt: new Date(Date.now() + 900_000).toISOString() }); }
+      if (opts.method !== 'POST') return reply(500, {});
+      if (opts.headers?.['X-Instar-Operator-Session'] !== 'signed-in') return reply(403, { error: 'Operator PIN required', proof: 'sign-in' });
+      posts.push({ url, body, sent: body });
+      return postAnswer.ok ? reply(200, { ok: true }) : reply(postAnswer.status ?? 409, { error: postAnswer.reason, ...postAnswer.data });
+    });
     w.scrollTo = vi.fn();
     w.HTMLElement.prototype.scrollIntoView = vi.fn();
     reads = { '/preferences': ok({ entries: [], total: 0, truncated: false, scope: 'local' }), '/preferences/session-context': ok({ present: false }), '/corrections?limit=20': ok({ records: [], count: 0, totalRecords: 0, nextBefore: null }), '/state/conflicts': off(), '/pool': ok({ enabled: false, machines: [] }) };
     posts = [];
   });
-  async function render(skillsRes: unknown, postResult: unknown = { ok: true, data: { ok: true } }) {
+  async function render(skillsRes: unknown, postResult: typeof postAnswer = { ok: true }) {
+    postAnswer = postResult;
     reads['/skills/learned'] = skillsRes;
     const { renderLearned, _resetLearnedState } = await import('../../dashboard/console/learned.js');
     _resetLearnedState();
     const main = document.createElement('main'); main.id = 'main'; document.body.replaceChildren(main);
     const ctx = {
       get: vi.fn(async (p: string) => answer(p)),
-      post: vi.fn(async (url: string, body: Record<string, unknown>) => { posts.push({ url, body, sent: JSON.parse(JSON.stringify(body)) }); return postResult; }),
+      post: vi.fn(async (url: string, body: Record<string, unknown>) => { posts.push({ url, body, sent: JSON.parse(JSON.stringify(body)) }); return { ok: true, data: { ok: true } }; }),
       getCommitments: vi.fn(async () => fail()),
     };
     await renderLearned(main, ctx);
@@ -174,28 +189,29 @@ describe('the Learned page in a DOM — Retired, Locked, retire-all', () => {
     expect(hostile.querySelector('#sec-retired .need-title')!.textContent).toContain('<img src=x onerror=alert(1)>');
   });
 
-  it('Restore asks for the PIN, sends exactly { pin } to the restore route, zeroes it after; a refusal shows the server’s words', async () => {
+  it('Restore asks for the PIN once to sign in and sends the answer without it; a refusal shows the server’s words', async () => {
     const main = await render(ok(status()));
     (main.querySelector('button[data-restore]') as HTMLButtonElement).click();
     await typePin('246810');
     expect(posts).toHaveLength(1);
     expect(posts[0].url).toBe('/skills/learned/ci-health-report/restore');
-    expect(posts[0].sent).toEqual({ pin: '246810' });
-    expect(posts[0].body).toEqual({ pin: '' });
+    expect(posts[0].body).toEqual({});
+    expect(unlocks).toEqual(['246810']);
     expect(main.querySelector('.skill-retired .action-status')!.textContent).toBe('Restored. It waits for your OK above before I use it.');
     const refused = await render(ok(status()), { ok: false, status: 409, reason: 'review-refused: the second step is ungrounded' });
     (refused.querySelector('button[data-restore]') as HTMLButtonElement).click();
-    await typePin('246810');
+    await tick(); await tick();
+    expect(document.querySelector('.pin-input')).toBeNull();
     expect(refused.querySelector('.skill-retired .action-status')!.textContent).toBe('review-refused: the second step is ungrounded');
     expect((refused.querySelector('button[data-restore]') as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('Unlock posts to the unlock route with the PIN; retire-all is a de-emphasised link under the skills that posts to retire-all and shows the re-arm line after', async () => {
+  it('Unlock rests on the sign-in; retire-all keeps the PIN, also right after it, and is a de-emphasised link under the skills that posts to retire-all and shows the re-arm line after', async () => {
     const main = await render(ok(status()));
     (main.querySelector('button[data-unlock]') as HTMLButtonElement).click();
     await typePin('246810');
     expect(posts.map((p) => p.url)).toEqual(['/skills/learned/release-notes/unlock']);
-    expect(posts[0].sent).toEqual({ pin: '246810' });
+    expect(posts[0].body).toEqual({});
     const all = main.querySelector('#sec-retire-all button[data-retire-all]')!;
     expect(main.querySelector('#sec-skills button[data-retire-all]')).toBeNull(); // never inside the skills section
     expect(all.className).toContain('link-btn'); // de-emphasised: a link, not a primary button

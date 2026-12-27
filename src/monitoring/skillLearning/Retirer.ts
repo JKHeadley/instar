@@ -169,7 +169,7 @@ export interface RestoreReviewInput { name: string; skillMd: string; flags: Revi
 export type RestoreReviewer = (input: RestoreReviewInput) => Promise<{ pass: boolean; reason: string; family: string } | 'one-family' | null>;
 
 export type RestoreOutcome =
-  | { ok: true; txId: string; version: number; pendingReason: 'restored' | 'one-family'; reviewerFamily?: string; harmReason?: string; description: string }
+  | { ok: true; txId: string; version: number; pendingReason: 'restored' | 'one-family'; reviewerFamily?: string; harmReason?: string; /** As the retire record says; absent when there is none. */ harm?: boolean; description: string }
   | { ok: false; error: string; detail?: string };
 
 // ─── Every-machine contracts ───────────────────────────────────────────
@@ -407,7 +407,7 @@ export class Retirer {
         reason: side?.reason ?? meta['instar-learned-retire-reason'] ?? 'retired',
         kind: side?.kind ?? 'operator',
         retiredAt: side?.retiredAt ?? meta['instar-learned-retired'] ?? '',
-        ...(side?.harm ? { harm: true } : {}),
+        ...(typeof side?.harm === 'boolean' ? { harm: side.harm } : {}), // left out when no record of the retirement says it: not known
         by: side?.by ?? 'operator',
         version: side?.version ?? Number.parseInt(meta['instar-learned-version'] ?? '0', 10) ?? 0,
         ...(side?.reviewerFamily ? { reviewerFamily: side.reviewerFamily } : {}),
@@ -885,7 +885,7 @@ export class Retirer {
       return { ok: false, error: `commit:${res.reason}${res.detail ? ` (${res.detail.slice(0, 160)})` : ''}` };
     }
     this.appendLog({ kind: 'restore', name, version: res.version, txId: res.txId, pendingReason, reviewerFamily: reviewerFamily ?? null, authorFamily: authorFamily ?? null, harm: Boolean(harmReason), history: history.dir ? path.relative(this.d.stateDir, history.dir) : null, actor: opts.actor ?? null });
-    return { ok: true, txId: res.txId, version: res.version, pendingReason, ...(reviewerFamily ? { reviewerFamily } : {}), ...(harmReason ? { harmReason } : {}), description: doc.description };
+    return { ok: true, txId: res.txId, version: res.version, pendingReason, ...(reviewerFamily ? { reviewerFamily } : {}), ...(harmReason ? { harmReason } : {}), ...(typeof side?.harm === 'boolean' ? { harm: side.harm } : {}), description: doc.description };
   }
 
   /**

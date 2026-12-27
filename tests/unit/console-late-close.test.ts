@@ -13,6 +13,7 @@ import { JSDOM } from 'jsdom';
 type Node = { textContent: string | null; click(): void; querySelector(q: string): Node | null; value: string; type: string };
 type Form = {
   page: string; hash: string; ms: number; says: string;
+  pin?: true; // the server keeps the PIN for this act and says so in its answer
   then?: string; // the address afterwards, where the form also leaves its page
   get: Record<string, unknown>; press: Array<[selector: string, text?: string]>;
 };
@@ -34,8 +35,9 @@ const FORMS: Form[] = [
   { page: 'Development', hash: '#/work/development?s=shipping', ms: 1200, says: 'Auto-merging is stopped; nothing new will be armed.',
     get: { '/green-pr-automerge': { lastTickAt: soon(-3), lastSuccessfulListAt: soon(-3), breaker: { open: false }, invariantOk: true, gate: { rollback: [], emergencyPause: [], poolArmed: true, mergeAllowed: true }, snapshot: { at: soon(-3), entries: [] }, episodes: [], armed: [], armedCount: 0, stuckRed: [] } },
     press: [['.dev-foot button', 'Stop auto-merging'], ['.sheet button', 'Stop auto-merging']] },
-  { page: 'Permission slips, after the PIN', hash: '#/people/mandates', ms: 1000, says: 'Revoked. Everything this slip allowed is refused from now on.',
-    get: { '/mandate': { mandates: [{ id: 'm1', scope: 'example', agents: ['a'.repeat(32), 'b'.repeat(32)], authorities: [], author: 'example', createdAt: soon(-60), expiresAt: soon(600), revoked: null, grants: [], authProof: 'x', authorshipValid: true }] }, '/mandate/audit?limit=200': { total: 0, chain: { ok: true }, entries: [] }, '/permissions/users': { users: [] } },
+  // This slip also removes a sign-in from a machine, so ending it needs the PIN itself (src/server/everydayPages.ts, 'slip.end').
+  { page: 'Permission slips, after the PIN', hash: '#/people/mandates', ms: 1000, pin: true, says: 'Revoked. Everything this slip allowed is refused from now on.',
+    get: { '/mandate': { mandates: [{ id: 'm1', scope: 'example', agents: ['a'.repeat(32), 'b'.repeat(32)], authorities: [{ action: 'account-follow-me', bounds: { accountId: 'example', targetMachineId: 'm1', mechanism: 're-mint' } }], author: 'example', createdAt: soon(-60), expiresAt: soon(600), revoked: null, grants: [], authProof: 'x', authorshipValid: true }] }, '/mandate/audit?limit=200': { total: 0, chain: { ok: true }, entries: [] }, '/permissions/users': { users: [] } },
     press: [['.slip-card'], ['.sheet button[data-revoke]'], ['.sheet button[data-revoke-confirm]'], ['.sheet .pin-form button[type="submit"]']] },
   { page: 'Promises', hash: '#/work/promises', ms: 700, says: 'Marked as done.',
     get: { '/commitments?scope=mesh': { enabled: true, scope: 'mesh', commitments: [{ id: 'CMT-1', status: 'pending', owner: 'agent', blockedOn: 'user-input', createdAt: soon(-60), agentResponse: 'Do X', userRequest: 'Please X', viewSource: 'own', originMachineId: 'm1' }] } },
@@ -79,8 +81,8 @@ async function answered(form: Form, press = form.press) {
     setTimeout: (fn: () => void, ms?: number) => (ms === form.ms ? late.push(fn) : later(fn, ms)),
     setInterval: () => 0, // the page's own clocks stand still
     WebSocket: class { readyState = 0; send() {} close() {} },
-    fetch: async (url: string, opts?: { method?: string }) => {
-      if (opts?.method && opts.method !== 'GET') return answer(200, {});
+    fetch: async (url: string, opts?: { method?: string; body?: string }) => {
+      if (opts?.method && opts.method !== 'GET') return form.pin && !JSON.parse(opts.body ?? '{}').pin ? answer(403, { error: 'Operator PIN required', proof: 'pin', why: 'removes' }) : answer(200, {});
       count.reads++;
       return url in table ? answer(200, table[url]) : answer(404, {});
     },

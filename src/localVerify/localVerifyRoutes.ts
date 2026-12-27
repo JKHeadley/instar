@@ -88,6 +88,8 @@ export interface LocalVerifyRouteDeps {
    * peer quarantine clear needs it; the Bearer token alone is never enough. Absent ⇒ 503.
    */
   verifyOperatorSession?: (token: string | undefined) => boolean;
+  /** The page's sign-in, for the one owner act here that only lets a machine take part again. */
+  ownerSignedIn?: (req: Request) => boolean;
   /**
    * The merge-side hold (the `[HOLD]` marker): the same function `POST /green-pr-automerge/hold`
    * calls. A queue hold with `blockMerge: true` applies it too. Absent ⇒ the answer says the
@@ -310,7 +312,7 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     if (!deps.verifyOperatorSession) { res.status(503).json({ error: 'operator-session-unavailable' }); return; }
     const token = req.headers['x-instar-operator-session'];
     let ok = false;
-    try { ok = typeof token === 'string' && deps.verifyOperatorSession(token); } catch { ok = false; } // @silent-fallback-ok — an unverifiable session is refused (401), never treated as the owner
+    try { ok = (typeof token === 'string' && deps.verifyOperatorSession(token)) || deps.ownerSignedIn?.(req) === true; } catch { ok = false; } // @silent-fallback-ok — an unverifiable session is refused (401), never treated as the owner
     if (!ok) { res.status(401).json({ error: 'operator-session-required' }); return; }
     const machineId = String(req.params.machineId ?? '');
     if (!MACHINE_ID_RE.test(machineId)) { res.status(400).json({ error: 'bad-machine-id' }); return; }

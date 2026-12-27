@@ -16,7 +16,7 @@ single-run-completable: true
 frontloaded-decisions: 8
 cheap-to-change-tags: 0
 contested-then-cleared: 1
-related-work-review-sha256: 49a00055ef71008cdc323fa26c844fba6ffbf09dbc6bd8b860e6817a096bf164
+related-work-review-sha256: d42a73bfadedb6b3a6afc22636bf41e413ce3d5ec52d2a58c2303a6ecb54437c
 ---
 
 ## 1. Problem
@@ -66,19 +66,42 @@ New public route `POST /dashboard/console-ticket {ticket}`, registered beside `/
 3. `400` when the body has no string `ticket` of at most 128 characters.
 4. Consume: look up the ticket's SHA-256 and **delete it before anything else**. A known ticket is always judged, whatever other callers are doing. Unknown or expired → a throughput limit applies to this path only (10 a minute per client address, 120 a minute in total, in memory; over it → `429`), then `401 ticket-invalid`; these refusals touch no disk except the aggregated row of §3.4. So an anonymous caller cannot crowd out the operator's real ticket. Behind the tunnel and Tailscale serve every remote caller shares the loopback address, so the per-address limit is effectively global there; that is harmless precisely because a known ticket is judged before any limit. The ticket must be redeemed through the Host it was minted for (the request's `Host` header and the signed Host, which is the Host the device signature was verified against: with multi-route, the request's own `Host` among this machine's proven names; otherwise the host stored when the phone paired, itself read from the pairing request's `Host`. Both fronts pass the original `Host` through, which pairing and multi-route already depend on; both normalized the way the device authenticator normalizes them: lowercase, `:443` and a trailing dot removed); another Host → `401 ticket-invalid`.
 5. Re-check the device **now**: pairing still on, the device still `active` in the registry, no revocation row in the device-key ledger, its person still the owner. Otherwise `401 device-not-active`.
-6. Audit `redeemed`; answer `200 { token, everydayProof }` with `Cache-Control: no-store`. The answer carries the API token, the value `/dashboard/unlock` returns, and (added later at the owner's request, §3.3a) a proof that counts for one everyday work card at a time. It never carries an operator session token, so every other PIN-confirmed action in the console still asks for the PIN.
+6. Audit `redeemed`; answer `200 { token, everydayProof }` with `Cache-Control: no-store`. The answer carries the API token, the value `/dashboard/unlock` returns, and (added later at the owner's request, §3.3a) a proof that counts for one everyday work card at a time and for the everyday acts of the other pages (§3.3b). It never carries an operator session token, so every other PIN-confirmed action in the console still asks for the PIN.
 
 ### 3.3a The everyday-card exception
 
-The owner asked later not to be asked for the PIN at every card after the phone was unlocked. The redeem therefore also returns `everydayProof: { token, expiresAt }`, in the ordinary and in the scoped answer. It is a random secret kept by the server in memory as a hash, lasts 15 minutes, is not renewed by use, and is tied to the phone and to the sign-in it was handed out with. The page holds it in memory only and sends it as `X-Instar-Everyday-Proof`, on the work board's routes alone. At every use the server checks again that the phone is active and may approve, and that the console-ticket switch is on. A new PIN ends every proof handed out before.
+The owner asked later not to be asked for the PIN at every card after the phone was unlocked. The redeem therefore also returns `everydayProof: { token, expiresAt }`, in the ordinary and in the scoped answer. It is a random secret kept by the server in memory as a hash, lasts 15 minutes, is not renewed by use, and is tied to the phone and to the sign-in it was handed out with. The page holds it in memory only and sends it as `X-Instar-Everyday-Proof`, on the work board's routes and on those of §3.3b. At every use the server checks again that the phone is active and may approve, and that the console-ticket switch is on. A new PIN ends every proof handed out before.
 
-What it opens is decided by the server from the stored card (`src/server/everydayCards.ts`), never by the page: one card that stays inside, asks for everyday work and is not marked for the phone or as an open decision. An inside card that names no act counts as everyday: the server judges the card's fields, not its text, and only named sensitive acts are kept out. The owner still sees what the tap covers, and an answer on the board gives no right to spend, to hand out a secret or to send something outside. A card that sends something outside or costs money, removing a card's text, "stop asking me about this", several cards at once and the board's settings keep the PIN. No other route of the server accepts this proof.
+What it opens is decided by the server from the stored card (`src/server/everydayCards.ts`), never by the page: one card that stays inside, asks for everyday work and is not marked for the phone or as an open decision. An inside card that names no act counts as everyday: the server judges the card's fields, not its text, and only named sensitive acts are kept out. The owner still sees what the tap covers, and an answer on the board gives no right to spend, to hand out a secret or to send something outside. A card that sends something outside or costs money, removing a card's text, "stop asking me about this", several cards at once and the board's settings keep the PIN. No route of the server outside this section and §3.3b accepts this proof.
 
 The proof follows the unlock of the app, not a fresh Face ID for each card. The app may reuse an unlock that is up to 5 minutes old, and the phone passcode counts as on every iPhone, so the last everyday tap can come about 20 minutes after the unlock. A page that is loaded again gets no new proof from an old ticket and asks for the PIN once.
 
 A page can also be open without a proof: it was open for more than 15 minutes, or the phone had a saved sign-in, which wins over a ticket at the start. For that case the page asks the app at the owner's tap, and only when the card would otherwise need the PIN: `window.webkit.messageHandlers.instarFreshSignIn.postMessage({})` answers with one single-use ticket or null. The page redeems it as at the start, keeps the proof only when it belongs to the sign-in the page already uses, and sends the tap again. This happens only after an answer that says nothing was done. No handler (an older app, or a browser), a refusal, no answer within a minute or a failed redeem all lead to the PIN box.
 
 The PIN box takes the place of the form a person was typing in. A typed answer, the note of a close and the fields of "Make a card" are therefore kept in the memory of the page until the act succeeded, the person cancels the form or signs out. Closing the PIN box sends nothing and keeps them. They come back for the same card and the same question only.
+
+### 3.3b Everyday acts on the other pages
+
+The same sign-in, a PIN typed once or the proof from the phone, also counts for everyday acts on the console's other pages. There is ONE list, on the server (`src/server/everydayPages.ts`). No page and no single route decides it, and an act that is not on the list keeps the PIN. The server judges the stored record or the plan it bound itself, never a sentence or a second action sent by the page. When the PIN stays, the answer names the reason and the page says it in one sentence.
+
+| Page | Everyday: the sign-in is enough | Keeps the PIN |
+|---|---|---|
+| Learned | agree or disagree with a proposal, use or reject one new skill, unlock or restore one skill | restoring or using a skill that was stopped for harm, retiring one or all, locking |
+| Ideas | decline, later, draft a spec, split, a read-only watch entry | lowering the class of an idea, an exception from its evidence |
+| Development | taking a model's authority back, sending ignores back to practice, letting a machine's checks count again, "seen" at a machine out of line | giving or restoring authority, raising limits, going live, publishing a held fix |
+| Conversations, Messages, Fleet usage | looking at them, and the footer under messages | removing a conversation, changing groups by a proof of the browser as before |
+| Notifications | choosing what is sent at once | nothing |
+| Chats | "I am still around", which names for how many more days the present work goes on, on a tap only | pairing a browser |
+| Projects | taking an app away from a project, declining an offered one | connecting or replacing an app |
+| Machines, Machine care | skipping, undoing, switching off, changing the window | offers to take part and restarts keep their own safeguards |
+| Permission slips | declining a request; ending a slip, after a sheet that names every permission that ends | giving, approving, and ending a slip whose end also signs an account out |
+| Agents, Allowed, Accounts | "that was not me" at a pairing code, ending an accepted risk, asking before each sign-in repair | everything that adds trust, removes a sign-in or lets a repair run by itself |
+
+A route that carried a PIN of its own still takes one, with the same shared limit on wrong PINs; a PIN in the request is always checked first. Without a sign-in the answer is `403` with `proof: "sign-in"`, after it ran out `401 operator-session-expired`, and for an act that keeps the PIN `403` with `proof: "pin"` and the reason. The page then opens one PIN box, signs in with it and repeats that one act. Where the PIN box takes the place of a small form, such as the reason for a no, that form is closed with it; leaving the page sends nothing. The agent's own token alone answers none of these acts.
+
+Learned skills are kept on one computer. The proof counts only on the computer that made it and is never passed on. A page opened elsewhere says "This is kept on" with the name of that computer and, where that computer has a lasting address, offers the button that opens the page there. When that computer cannot be reached it says so, and that nothing was changed. This is checked before the sign-in, so nobody signs in for an answer that cannot be given.
+
+A read of the owner's conversations with this proof reads only; it opens none of the writes behind the same page.
 
 ### 3.4 The audit trail
 
@@ -137,7 +160,7 @@ For the console home only: `ConsoleView` with `path == nil` **and** an agent who
 
 ## Security
 
-- **Authority equals a PIN unlock, minus the operator session.** The redeem returns the same API token `/dashboard/unlock` returns, to the operator's own approved phone, and beside it only the proof for everyday work cards (§3.3a): no operator session token, so all other PIN-confirmed actions still ask for the PIN. The PIN (something the operator knows) is replaced by the phone's owner authentication, which the server verifies through the presence key, plus possession of the paired device key.
+- **Authority equals a PIN unlock, minus the operator session.** The redeem returns the same API token `/dashboard/unlock` returns, to the operator's own approved phone, and beside it only the proof for everyday work cards and the everyday acts of §3.3b: no operator session token, so all other PIN-confirmed actions still ask for the PIN. The PIN (something the operator knows) is replaced by the phone's owner authentication, which the server verifies through the presence key, plus possession of the paired device key.
 - **Deliberate change to the device-keys rule.** `mobile-device-keys.md` promised that nothing a device receives outlives its revocation. The console web view already broke this whenever the PIN was typed in the app (and kept the token on disk). This spec makes the exception explicit and narrower: on a device-key agent the token reaches the phone's console only through an owner-authenticated ticket or a typed PIN (both as today's PIN unlock allows), lives only in memory while the console is open, and the stale on-disk copy is purged, except where a token agent in the app shares the same site (the purge would sign that agent out; that record is left and the skip is logged). A phone revoked while its console is open keeps its local copy of that token until the screen closes; the token itself stays valid on the server, for that copy or any copy taken from it, until the API token is rotated, exactly as for a PIN-unlocked browser tab. The inherited limit, that the console's whole authority is one unscoped token, is filed as feedback `fb-d588d77a-cf8` for a device-bound console session.
 - **Why a ticket, not the token straight from the mint.** The mint already proves everything the redeem re-checks, so the app could receive the token directly. The ticket keeps the token out of the app's native code entirely (no network-stack buffers, no user script carrying it, nothing to leak into logs or crash reports): it is created on the server and handed only to the console page on its own origin, through the same storage path the PIN unlock uses. The cost is one public route whose only input is a 256-bit single-use secret.
 - **Why not passkeys.** WebAuthn in the web view would need an associated-domains entitlement for every agent's hostname, which arbitrary agent hosts cannot provide.
@@ -158,6 +181,7 @@ Challenges and tickets are minted and redeemed on one machine, in that machine's
 
 - **Unit (server)** `tests/unit/mobile-console-ticket.test.ts`: challenge and ticket stores (43-character base64url, hashes only, single-use, 60 s expiry, Host and device binding, per-device 4 and total 64 caps); presence-signature verification (valid, wrong key, wrong challenge, wrong host, high-S, malformed); redeem logic refuses unknown, used, expired, other-Host tickets, a revoked device (registry and ledger), an MSP person and pairing off, and returns only `{ token }`; the rate limiter; audit rows never contain a secret, and unknown-ticket refusals aggregate.
 - **Unit (console)** `tests/unit/dashboard-console-ticket-model.test.ts`: the ticket is removed from session storage before the request; a valid stored token wins without a redeem; a ticket redeems and stores the token; every failure returns to the PIN path.
+- **The other pages (§3.3b)** `tests/unit/everyday-pages.test.ts` holds every act with, without and with an old sign-in, and every act that keeps the PIN. `tests/integration/everyday-pages-routes.test.ts`, `tests/unit/console-everyday-pages.test.ts` and `tests/e2e/everyday-pages-alive.test.ts` drive the routes, the pages and the booted server.
 - **Integration** `tests/integration/mobile-console-ticket-routes.test.ts`: on a real server with an owner device paired through the real flow: enroll a presence key (again with the same key → 200, another key → 409); challenge → mint → redeem returns the API token once and `401` the second time; the token opens `GET /sessions`; a bearer caller gets `403` at mint; an MSP phone gets `403`; a replayed mint (same signed request) gets `401`; a mint whose challenge came from a server instance before a restart gets `401`; a ticket redeemed on a second server instance gets `401`; revoking the device between mint and redeem gives `401`; a redeem over a non-loopback, non-TLS connection gets `403`; GET on the redeem path is not exempt from the bearer gate; a burst of unknown tickets past the limit does not stop a real ticket from redeeming; switch off between mint and redeem → `503`; switch off → `503`; a failing audit write is reported and does not fail the request; no secret appears in the audit file.
 - **E2E** `tests/e2e/mobile-console-ticket-lifecycle.test.ts`: on the production init path, the challenge, mint and redeem routes are alive (not 404/503) and a redeemed ticket's token opens `GET /sessions`.
 - **Migration** in the PostUpdateMigrator test: the sentence is replaced once, new and migrated text are identical, a second run changes nothing.
@@ -177,7 +201,7 @@ Challenges and tickets are minted and redeemed on one machine, in that machine's
 
 ## Frontloaded Decisions
 1. **Ticket and challenge lifetime 60 s, single use, 4 per device and 64 total.** The app redeems within seconds; anything longer widens exposure.
-2. **The redeem returns the API token and the everyday-card proof (§3.3a)**, never the operator session: strictly within a PIN unlock, and per-action PIN confirmation stays for everything that is not one everyday card.
+2. **The redeem returns the API token and the everyday proof (§3.3a, §3.3b)**, never the operator session: strictly within a PIN unlock, and per-action PIN confirmation stays for everything that is neither one everyday card nor on the list of §3.3b.
 3. **Owner phones only.** MSP phones keep the PIN box.
 4. **No attempt lockout on redeem**, only a throughput limit on the unknown-ticket path (10/min per address, 120/min total). A 256-bit secret is not guessable; a lockout, or a limit applied before the lookup, would let an attacker block the operator.
 5. **The presence key accepts the passcode as well as biometrics** (`.userPresence`), matching iOS's fallback and the app lock.
@@ -189,14 +213,19 @@ Challenges and tickets are minted and redeemed on one machine, in that machine's
 
 ```related-work-json
 {
-  "observedAt": "2026-12-27T00:52:00Z",
+  "observedAt": "2026-12-27T02:35:00Z",
   "paths": [
     "src/server/mobileConsoleTicket.ts",
     "src/server/PhoneDesktopSessionStore.ts",
     "src/server/workBoardRoutes.ts",
     "dashboard/console/ui.js",
     "dashboard/console/work.js",
-    "dashboard/console/make-card.js"
+    "dashboard/console/make-card.js",
+    "src/server/everydayPages.ts",
+    "src/server/skillLearningRoutes.ts",
+    "src/server/ecosystemIdeaRoutes.ts",
+    "dashboard/console/owner-send.js",
+    "dashboard/console/learned.js"
   ],
   "keywords": [
     "dashboard PIN",
@@ -204,9 +233,12 @@ Challenges and tickets are minted and redeemed on one machine, in that machine's
     "console ticket",
     "everyday card",
     "Face ID",
-    "passkey"
+    "passkey",
+    "learned skill",
+    "permission slip",
+    "everyday act"
   ],
-  "semanticScope": "A sign-in that was already checked (PIN unlock or the phone's console ticket) counts for single everyday work cards for 15 minutes instead of a PIN at every card",
+  "semanticScope": "A sign-in that was already checked (PIN unlock or the phone's console ticket) counts for single everyday work cards and for the everyday acts of the other console pages for 15 minutes instead of a PIN at every act",
   "mergedLookbackHours": 56,
   "sources": {
     "open-projects": {
@@ -234,9 +266,9 @@ Challenges and tickets are minted and redeemed on one machine, in that machine's
     },
     "open-specs": {
       "coverage": "checked",
-      "evidence": "git grep for console-ticket, dashboard PIN and operator session over docs/specs on main",
+      "evidence": "git grep for console-ticket, dashboard PIN and operator session over docs/specs on main; the documents of the changed pages were read at their PIN rules",
       "locator": "repo:docs/specs/work-board-asks.md",
-      "matchCount": 4,
+      "matchCount": 8,
       "matches": [
         {
           "ref": "docs/specs/work-board-asks.md",
@@ -257,6 +289,26 @@ Challenges and tickets are minted and redeemed on one machine, in that machine's
           "ref": "docs/specs/owner-authentication.md",
           "decision": "set-aside",
           "reason": "Plans passkeys in the browser; a larger piece of its own"
+        },
+        {
+          "ref": "docs/specs/skill-learning-sentinel.md",
+          "decision": "extend",
+          "reason": "Sets the PIN at the answers on learned skills; single everyday answers may rest on the sign-in, retiring and what was stopped for harm keep the PIN"
+        },
+        {
+          "ref": "docs/specs/ecosystem-idea-pipeline.md",
+          "decision": "extend",
+          "reason": "Sets the PIN at each decision; the plan bound by the server says which decision is a no or a look"
+        },
+        {
+          "ref": "docs/specs/feedback-triage-and-execution.md",
+          "decision": "extend",
+          "reason": "Sets the PIN at authority and going live; only taking back and going back to practice rest on the sign-in"
+        },
+        {
+          "ref": "docs/specs/coordination-mandate.md",
+          "decision": "extend",
+          "reason": "Sets the PIN at issuing and ending slips; ending one rests on the sign-in unless it also removes an account"
         }
       ]
     },

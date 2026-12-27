@@ -9,6 +9,7 @@ import {
   walkToEnabled, canTurnOff, canUndoOff, needsConsent, facts, applyText, refusalText, PROFILE_LABEL, PROFILE_SENTENCE, STATE_WORD,
 } from './allowed-model.js';
 import { buildServices } from './services-model.js';
+import { sendPageAct } from './owner-send.js';
 import { el, setKids, pageHead, section, sheet, closeSheet, closeSheetOf, story, details, note, cantTell, actionButton, askPin, operatorSession, forgetOperatorSession, firstPaint, arrivalScroll, markNeed, toast } from './ui.js';
 import { legacyHref } from './nav-model.js';
 
@@ -169,7 +170,7 @@ function openGuard(r, refresh) {
   if (r.actions.includes('accept')) blocks.push(acceptForm(r, refresh));
   if (r.actions.includes('stop-accepting')) {
     blocks.push(el('div', { class: 'sheet-actions' }, el('button', { class: 'btn-quiet', type: 'button', text: 'Stop accepting it',
-      onclick: () => guardWrite(r, 'DELETE', {}, `You stopped accepting the risk on ${r.where}. The check shows as a gap again.`, refresh) })));
+      onclick: () => endAcceptedRisk(r, `You stopped accepting the risk on ${r.where}. The check shows as a gap again.`, refresh) })));
   }
   blocks.push(details(g, ['key', 'effective', 'offClass', 'configEnabled', 'defaultEnabled', 'divergence', 'process', 'criticalPath', 'loadBearing', 'loadBearingGap', 'loadBearingSoaking', 'loadBearingAccepted']));
   sheet({ title: r.main }, ...blocks);
@@ -187,6 +188,17 @@ function acceptForm(r, refresh) {
   return el('div', { class: 'sheet-block' },
     el('p', { class: 'confirm-text', text: 'Nothing guards this right now. Accepting the risk records that you know, and stops the alarm on this machine.' }),
     reason, owner, go, status);
+}
+
+/** Ending an accepted risk makes the rules stricter again: the page's own sign-in is enough. Accepting one keeps the PIN. */
+async function endAcceptedRisk(r, okText, refresh) {
+  const status = el('p', { class: 'action-status', role: 'status', text: 'Working…' });
+  sheet({ title: r.main }, status);
+  const x = await sendPageAct(`/guards/${encodeURIComponent(r.guardKey)}/accept-fallback`, {}, { method: 'DELETE', title: r.main, explain: 'The check shows as a gap again.' });
+  if (!x) { closeSheetOf(status); return; }
+  if (!status.isConnected) sheet({ title: r.main }, status); // the PIN sheet took its place
+  status.textContent = x.ok ? okText : errWords(x);
+  if (x.ok) setTimeout(() => { closeSheetOf(status); refresh(); }, 1000);
 }
 
 async function guardWrite(r, method, body, okText, refresh) {

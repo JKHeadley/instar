@@ -1,9 +1,10 @@
 // Messages to you (docs/specs/console-features/people-settings.md, "Messages to you").
 // The newest messages lead; what waits or was not sent is one quiet line at the end.
-// Message records need an operator session (PIN adapter b).
+// Message records need the page's sign-in (the PIN once, or the phone inside the app).
 
 import { buildMessagesPage, displayModel, messageRows } from './messages-model.js';
-import { el, setKids, pageHead, section, sheet, closeSheet, story, note, cantTell, askPin, operatorSession, forgetOperatorSession, firstPaint } from './ui.js';
+import { el, setKids, pageHead, section, sheet, closeSheet, story, note, cantTell, cardProofHeaders, forgetCardProof, firstPaint } from './ui.js';
+import { signInToLook } from './owner-send.js';
 import { legacyHref } from './nav-model.js';
 import { verifiedDisplayName, uniqueNamedChoices } from './display-identity.js';
 import { topicNameMap, isRealTopicName } from './topic-names.js';
@@ -11,12 +12,12 @@ import { topicNameMap, isRealTopicName } from './topic-names.js';
 function bearer() { try { return localStorage.getItem('instar_token') || ''; } catch { return ''; } }
 
 async function opFetch(path, opts = {}) {
-  const session = operatorSession();
-  const headers = { Authorization: `Bearer ${bearer()}`, ...(session ? { 'X-Instar-Operator-Session': session } : {}), ...(opts.body ? { 'Content-Type': 'application/json' } : {}) };
+  const proof = cardProofHeaders();
+  const headers = { Authorization: `Bearer ${bearer()}`, ...proof, ...(opts.body ? { 'Content-Type': 'application/json' } : {}) };
   try {
     const r = await fetch(path, { ...opts, headers, cache: 'no-store' });
     const data = await r.json().catch(() => ({}));
-    if (r.status === 401 || r.status === 403) { if (session) forgetOperatorSession(); return { ok: false, status: r.status, reason: 'needs your PIN', needsUnlock: true }; }
+    if (r.status === 401 || r.status === 403) { if (proof) forgetCardProof(); return { ok: false, status: r.status, reason: 'locked', needsUnlock: true }; }
     if (!r.ok) return { ok: false, status: r.status, reason: data.error || `the server answered ${r.status}` };
     return { ok: true, status: r.status, data };
   } catch { return { ok: false, reason: 'the server could not be reached' }; }
@@ -60,10 +61,10 @@ export async function renderMessages(main, ctx) {
   const mine = ++run;
   if (first) { wanted = PAGE; reach = LOOK; }
   if (first) firstPaint(main, el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: 'People' }), el('h1', { class: 'page-title skeleton', text: 'Loading' })));
-  // A locked page is not re-polled against the PIN-gated routes every 30 s: only the
+  // A locked page is not re-polled against the locked routes every 30 s: only the
   // first render (and a render after an unlock) asks for the records.
-  const locked = !first && !operatorSession() && main.querySelector('.need-card');
-  const denied = { ok: false, status: 403, reason: 'needs your PIN', needsUnlock: true };
+  const locked = !first && !cardProofHeaders() && main.querySelector('.need-card');
+  const denied = { ok: false, status: 403, reason: 'locked', needsUnlock: true };
   const [status, health, display, topics] = await Promise.all([locked ? denied : opFetch('/telegram/origins/status'), get('/health'), locked ? denied : opFetch('/telegram/origin-display'), get('/telegram/topics?scope=pool')]);
   const dm = displayModel(display);
   const names = { ...(dm.ok ? Object.fromEntries(dm.topics.filter((t) => isRealTopicName(t.name, t.id)).map((t) => [String(t.id), t.name])) : {}), ...topicNameMap(topics) };
@@ -76,9 +77,9 @@ export async function renderMessages(main, ctx) {
   const heading = pageHead({ eyebrow: 'People', headline: 'Messages to you' });
   if (!page.ok) {
     const unlock = page.needsUnlock ? el('div', { class: 'need-card' },
-      el('span', { class: 'need-title', text: 'Message records need your PIN' }),
+      el('span', { class: 'need-title', text: 'Your message records are locked' }),
       el('span', { class: 'need-sub', text: 'Who wrote each message is private to you. One unlock lasts about 15 minutes in this page.' }),
-      el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Unlock', onclick: async () => { const a = await askPin({ title: 'Message records', explain: 'Unlock message records. Your PIN is not kept; the unlock lives in this page until it expires.', adapter: 'session' }); if (a) refresh(); } })) : null;
+      el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Unlock', onclick: async () => { const a = await signInToLook({ title: 'Message records', explain: 'Unlock message records. Your PIN is not kept; the unlock lives in this page until it expires.' }); if (a) refresh(); } })) : null;
     setKids(main, el('div', { class: 'msg-page' },
       heading, unlock || cantTell(page.reason), legacyLink(), waitingNote(page.waiting)));
     return;
@@ -139,7 +140,7 @@ function openSettings(dm, refresh, names = {}) {
     const display = { enabled: master.input.checked, machine: parts[0].input.checked, harness: parts[1].input.checked, model: parts[2].input.checked };
     lock(true); status.textContent = 'Saving…';
     let r = await opFetch('/telegram/origin-display', { method: 'POST', body: JSON.stringify({ ...(t ? { topicId: t.id } : {}), display, revision: t ? t.revision : dm.revision }) });
-    if (r.needsUnlock && await askPin({ title: 'Message footer', explain: 'Saving this needs a recent PIN unlock.', adapter: 'session' })) {
+    if (r.needsUnlock && await signInToLook({ title: 'Message footer', explain: 'The unlock of this page ran out. Enter your PIN once more to save.' })) {
       r = await opFetch('/telegram/origin-display', { method: 'POST', body: JSON.stringify({ ...(t ? { topicId: t.id } : {}), display, revision: t ? t.revision : dm.revision }) });
     }
     if (r.ok) { status.textContent = 'Saved. New messages use it; nothing already sent changes.'; setTimeout(() => { if (form.isConnected) closeSheet(); refresh(); }, 1000); }

@@ -99,31 +99,43 @@ describe('Home counts pending skills (needs-model source learned-pending)', () =
 describe('the Learned page in a DOM — Waiting for your OK', () => {
   let dom: JSDOM;
   let reads: Record<string, unknown>;
-  let posts: Array<{ url: string; body: Record<string, unknown>; sent: Record<string, unknown> }>;
+  let unlocks: string[];
+  let postAnswer: { ok: boolean; status?: number; reason?: string; data?: Record<string, unknown> };
+  let posts: Array<{ url: string; body: Record<string, unknown> }>;
   const answer = (p: string) => (p in reads ? reads[p] : fail());
-  beforeEach(() => {
+  beforeEach(async () => {
     dom = new JSDOM('<!doctype html><body></body></html>', { url: 'http://localhost/dashboard/console/#/settings/learned', pretendToBeVisual: true });
     const w: any = dom.window;
     for (const k of ['document', 'location', 'history', 'HTMLElement', 'Node', 'CSS', 'MutationObserver', 'getSelection', 'requestAnimationFrame', 'cancelAnimationFrame']) if (k in w) (globalThis as any)[k] = w[k];
     (globalThis as any).window = w;
+    (await import('../../dashboard/console/ui.js')).forgetCardProof();
     (globalThis as any).localStorage = w.localStorage;
     (globalThis as any).sessionStorage = w.sessionStorage;
-    // askPin asks /dashboard/unlock-check first; an unreadable check falls back to the PIN box.
-    (globalThis as any).fetch = vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}), text: async () => '' }));
+    // The server as everydayPages.ts answers: an everyday act without a sign-in is sent back, with one it is done. The PIN goes to /dashboard/unlock only.
+    unlocks = [];
+    (globalThis as any).fetch = vi.fn(async (url: string, opts: { method?: string; body?: string; headers?: Record<string, string> } = {}) => {
+      const reply = (status: number, data: unknown) => ({ ok: status < 300, status, json: async () => data, text: async () => JSON.stringify(data) });
+      const body = opts.body ? JSON.parse(opts.body) : {};
+      if (url === '/dashboard/unlock-check') return reply(200, { accepted: true });
+      if (url === '/dashboard/unlock') { unlocks.push(body.pin); return reply(200, { token: 'page', operatorSessionToken: 'signed-in', operatorSessionExpiresAt: new Date(Date.now() + 900_000).toISOString() }); }
+      if (opts.method !== 'POST') return reply(500, {});
+      if (opts.headers?.['X-Instar-Operator-Session'] !== 'signed-in') return reply(403, { error: 'Operator PIN required', proof: 'sign-in' });
+      posts.push({ url, body });
+      return postAnswer.ok ? reply(200, { ok: true }) : reply(postAnswer.status ?? 409, { error: postAnswer.reason, ...postAnswer.data });
+    });
     w.scrollTo = vi.fn();
     w.HTMLElement.prototype.scrollIntoView = vi.fn();
     reads = { '/preferences/session-context': ok({ present: false }), '/corrections?limit=20': ok({ records: [], count: 0, totalRecords: 0, nextBefore: null }), '/state/conflicts': off(), '/pool': ok({ enabled: false, machines: [] }) };
     posts = [];
   });
-  async function render(skillsRes: unknown, postResult: unknown = { ok: true, data: { ok: true } }) {
+  async function render(skillsRes: unknown, postResult: typeof postAnswer = { ok: true }) {
+    postAnswer = postResult;
     reads['/skills/learned'] = skillsRes;
     const { renderLearned, _resetLearnedState } = await import('../../dashboard/console/learned.js');
     _resetLearnedState();
     const main = document.createElement('main'); main.id = 'main'; document.body.replaceChildren(main);
     const ctx = {
       get: vi.fn(async (p: string) => answer(p)),
-      // Keeps the SAME body object the page handed over (`body`) beside a copy taken at send time (`sent`), so zeroing after the send is observable.
-      post: vi.fn(async (url: string, body: Record<string, unknown>) => { posts.push({ url, body, sent: JSON.parse(JSON.stringify(body)) }); return postResult; }),
       getCommitments: vi.fn(async () => fail()),
     };
     await renderLearned(main, ctx);
@@ -185,30 +197,56 @@ describe('the Learned page in a DOM — Waiting for your OK', () => {
     expect(posts).toEqual([]);
   });
 
-  it('Confirm asks for the PIN, sends exactly { pin } to the confirm route in that one request, and zeroes the PIN after', async () => {
+  it('Confirm asks for the PIN once to sign in; the answer itself goes without it, and the next one asks nothing', async () => {
     const main = await render(ok(status()));
     (main.querySelector('button[data-confirm]') as HTMLButtonElement).click();
     await typePin('246810');
     expect(posts).toHaveLength(1);
     expect(posts[0].url).toBe('/skills/learned/pending/ci-health-report/confirm');
-    expect(posts[0].sent).toEqual({ pin: '246810' });
-    expect(posts[0].body).toEqual({ pin: '' }); // zeroed after the send
+    expect(posts[0].body).toEqual({});
+    expect(unlocks).toEqual(['246810']);
     expect((document.querySelector('.sheet .pin-input') as HTMLInputElement | null)?.value ?? '').toBe('');
     expect(main.querySelector('.skill-pending .action-status')!.textContent).toBe('Confirmed. I will use it from the next conversation.');
     expect((main.querySelector('button[data-confirm]') as HTMLButtonElement).disabled).toBe(true);
+    const next = await render(ok(status()));
+    (next.querySelector('button[data-reject]') as HTMLButtonElement).click();
+    await tick(); await tick();
+    expect(document.querySelector('.pin-input')).toBeNull();
+    expect(posts.map((p) => p.url)).toEqual(['/skills/learned/pending/ci-health-report/confirm', '/skills/learned/pending/ci-health-report/reject']);
   });
 
-  it('Reject sends { pin } to the reject route; a refusal shows the server’s words and the buttons come back', async () => {
-    const main = await render(ok(status()), { ok: false, reason: 'Incorrect PIN' });
+  it('Reject goes to the reject route; a refusal shows the server’s words and the buttons come back', async () => {
+    const main = await render(ok(status()), { ok: false, reason: 'pending-changed' });
     (main.querySelector('button[data-reject]') as HTMLButtonElement).click();
-    await typePin('000000');
+    await typePin('246810');
     expect(posts).toHaveLength(1);
     expect(posts[0].url).toBe('/skills/learned/pending/ci-health-report/reject');
-    expect(posts[0].sent).toEqual({ pin: '000000' });
-    expect(posts[0].body).toEqual({ pin: '' });
-    expect(main.querySelector('.skill-pending .action-status')!.textContent).toBe('Incorrect PIN');
+    expect(posts[0].body).toEqual({});
+    expect(main.querySelector('.skill-pending .action-status')!.textContent).toBe('pending-changed');
     expect((main.querySelector('button[data-confirm]') as HTMLButtonElement).disabled).toBe(false);
     expect((main.querySelector('button[data-reject]') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('kept on another computer: says which one with a button that opens the page there; a computer that is off is said to be off, and nothing changed', async () => {
+    const url = 'https://laptop.example.test/dashboard/console/#/settings/learned';
+    const main = await render(ok(status()), { ok: false, status: 409, reason: 'kept-elsewhere', data: { computer: 'Laptop', url } });
+    (main.querySelector('button[data-confirm]') as HTMLButtonElement).click();
+    await typePin('246810');
+    const line = main.querySelector('.skill-pending .action-status')!;
+    expect(line.textContent).toBe('This is kept on Laptop, so it can only be answered there. Open the page on Laptop');
+    expect(line.querySelector('a')!.getAttribute('href')).toBe(url);
+    expect(main.querySelector('.skill-pending .sheet-actions')).toBeNull(); // nothing can be answered here: the way there is the only button
+    expect(line.querySelector('a')!.className).toContain('btn-primary');
+    const off = await render(ok(status()), { ok: false, status: 503, reason: 'lease-holder-unreachable', data: { computer: 'Laptop' } });
+    (off.querySelector('button[data-confirm]') as HTMLButtonElement).click();
+    await tick(); await tick();
+    expect(off.querySelector('.skill-pending .action-status')!.textContent).toBe('This is kept on Laptop, which I can’t reach right now. Nothing was changed.');
+    expect(off.querySelector('.skill-pending .action-status a')).toBeNull();
+    // An address that is not https is never offered as a button.
+    const odd = await render(ok(status()), { ok: false, status: 409, reason: 'kept-elsewhere', data: { computer: 'Laptop', url: 'javascript:alert(1)' } });
+    (odd.querySelector('button[data-confirm]') as HTMLButtonElement).click();
+    await tick(); await tick();
+    expect(odd.querySelector('.skill-pending .action-status a')).toBeNull();
   });
 
   it('closing the PIN sheet sends nothing', async () => {

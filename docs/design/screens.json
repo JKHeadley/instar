@@ -239,6 +239,7 @@
       "sources": [
         "dashboard/console/development-model.js",
         "dashboard/console/development.js",
+        "dashboard/console/owner-send.js",
         "dashboard/console/display-identity.js",
         "dashboard/console/topic-names.js",
         "dashboard/console/unreachable-model.js"
@@ -327,7 +328,8 @@
       "route": "/dashboard/console/#/work/ideas",
       "sources": [
         "dashboard/console/ideas-model.js",
-        "dashboard/console/ideas.js"
+        "dashboard/console/ideas.js",
+        "dashboard/console/owner-send.js"
       ],
       "shared": [
         "dashboard/console/agent-health-note.js",
@@ -471,6 +473,7 @@
         "dashboard/console/chat-message-actions.js",
         "dashboard/console/chats-model.js",
         "dashboard/console/chats.js",
+        "dashboard/console/owner-send.js",
         "dashboard/console/context-model.js",
         "dashboard/console/conversations-model.js",
         "dashboard/console/costs-model.js",
@@ -566,6 +569,7 @@
         "dashboard/console/display-identity.js",
         "dashboard/console/machines-model.js",
         "dashboard/console/machines.js",
+        "dashboard/console/owner-send.js",
         "dashboard/console/topic-names.js",
         "dashboard/console/unreachable-model.js"
       ],
@@ -607,7 +611,8 @@
       "route": "/dashboard/console/#/capacity/machine-care",
       "sources": [
         "dashboard/console/machine-care-model.js",
-        "dashboard/console/machine-care.js"
+        "dashboard/console/machine-care.js",
+        "dashboard/console/owner-send.js"
       ],
       "shared": [
         "dashboard/console/agent-health-note.js",
@@ -727,6 +732,7 @@
       "sources": [
         "dashboard/console/accounts-model.js",
         "dashboard/console/accounts.js",
+        "dashboard/console/owner-send.js",
         "dashboard/console/auto-repair-model.js",
         "dashboard/console/quota-forecast-model.js",
         "dashboard/console/quota-forecast.js",
@@ -777,6 +783,7 @@
         "dashboard/console/costs.js",
         "dashboard/console/display-identity.js",
         "dashboard/console/fleet-usage.js",
+        "dashboard/console/owner-send.js",
         "dashboard/console/topic-names.js",
         "dashboard/console/unreachable-model.js",
         "dashboard/console/usage-model.js",
@@ -822,6 +829,7 @@
         "dashboard/console/display-identity.js",
         "dashboard/console/messages-model.js",
         "dashboard/console/messages.js",
+        "dashboard/console/owner-send.js",
         "dashboard/console/projects-model.js",
         "dashboard/console/sessions-model.js",
         "dashboard/console/topic-names.js",
@@ -866,6 +874,7 @@
       "sources": [
         "dashboard/console/display-identity.js",
         "dashboard/console/notifications.js",
+        "dashboard/console/owner-send.js",
         "dashboard/glance.js",
         "dashboard/subscriptions.js"
       ],
@@ -908,6 +917,7 @@
       "sources": [
         "dashboard/console/agents-model.js",
         "dashboard/console/agents.js",
+        "dashboard/console/owner-send.js",
         "dashboard/console/display-identity.js",
         "dashboard/console/topic-names.js",
         "dashboard/console/unreachable-model.js"
@@ -994,6 +1004,7 @@
         "dashboard/console/display-identity.js",
         "dashboard/console/mandates-model.js",
         "dashboard/console/mandates.js",
+        "dashboard/console/owner-send.js",
         "dashboard/console/topic-names.js",
         "dashboard/console/unreachable-model.js"
       ],
@@ -1077,6 +1088,7 @@
       "sources": [
         "dashboard/console/allowed-model.js",
         "dashboard/console/allowed.js",
+        "dashboard/console/owner-send.js",
         "dashboard/console/display-identity.js",
         "dashboard/console/services-model.js",
         "dashboard/console/topic-names.js",
@@ -1122,6 +1134,7 @@
         "dashboard/console/display-identity.js",
         "dashboard/console/learned-model.js",
         "dashboard/console/learned.js",
+        "dashboard/console/owner-send.js",
         "dashboard/console/topic-names.js",
         "dashboard/console/unreachable-model.js"
       ],
@@ -1608,6 +1621,7 @@
       "sources": [
         "dashboard/console/development-model.js",
         "dashboard/console/development.js",
+        "dashboard/console/owner-send.js",
         "dashboard/console/display-identity.js",
         "dashboard/console/topic-names.js",
         "dashboard/console/unreachable-model.js"
@@ -1651,6 +1665,7 @@
       "sources": [
         "dashboard/console/development-model.js",
         "dashboard/console/development.js",
+        "dashboard/console/owner-send.js",
         "dashboard/console/display-identity.js",
         "dashboard/console/topic-names.js",
         "dashboard/console/unreachable-model.js"
@@ -1694,6 +1709,7 @@
       "sources": [
         "dashboard/console/development-model.js",
         "dashboard/console/development.js",
+        "dashboard/console/owner-send.js",
         "dashboard/console/display-identity.js",
         "dashboard/console/topic-names.js",
         "dashboard/console/unreachable-model.js"

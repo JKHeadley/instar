@@ -52,6 +52,17 @@ describe('Projects on the Work door — production wiring', () => {
     // Every project row carries its state words and, for "Not known yet", the tracker's reason (null otherwise).
     for (const p of r.body.projects) { expect(typeof p.stateWords).toBe('string'); expect(p).toHaveProperty('why'); }
 
+    const chats = await request(app).get('/dashboard/console/chats.js');
+    const chatModel = await request(app).get('/dashboard/console/chats-model.js');
+    expect(chats.status).toBe(200);
+    expect(chatModel.status).toBe(200);
+    expect(chats.text).toContain('inboxSections(');
+    expect(chats.text).toContain('projectChatTree(');
+    const strip = await request(app).get('/dashboard/console/needs-strip.js');
+    expect(strip.status).toBe(200);
+    expect(strip.text).toContain('export function chatRequestLinks(');
+    expect(chatModel.text).toContain('export function inboxSections(');
+
     // The console page that draws it ships with the server.
     const js = await request(app).get('/dashboard/console/projects.js');
     expect(js.status).toBe(200);

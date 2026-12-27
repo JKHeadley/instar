@@ -499,12 +499,13 @@ export function askPin({ title, explain, adapter = 'body', fresh = false, isCurr
       sheet({ title: title || 'Your PIN', onClose: () => resolve(null) }, refusedUnlock(check));
       return;
     }
-    const input = el('input', { class: 'pin-input', type: 'password', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '12', 'aria-label': 'Dashboard PIN' });
+    const input = el('input', { class: 'pin-input', type: 'password', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '12', id: 'pin-field' });
     const err = el('p', { class: 'unlock-error', role: 'alert' });
     const go = el('button', { class: 'btn-primary', type: 'submit', text: 'Continue' });
     let settled = false;
     const finish = (v) => { if (!settled) { settled = true; resolve(v); } };
-    const form = el('form', { class: 'pin-form' }, el('p', { class: 'confirm-text', text: explain || 'This needs your dashboard PIN.' }), input, go, err);
+    const form = el('form', { class: 'pin-form' }, el('p', { class: 'confirm-text', text: explain || 'This needs your dashboard PIN.' }),
+      el('label', { class: 'row-title', for: 'pin-field', text: 'Enter your PIN' }), input, go, err);
     const stillOpen = () => isCurrent() && panel.isConnected;
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();

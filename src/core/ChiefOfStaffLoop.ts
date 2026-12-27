@@ -1203,6 +1203,7 @@ export class ChiefOfStaffLoop {
       ...this.statusFrom(() => recent),
       projects: this.summarizeProjects(complete ?? recent, (key) => enrolled.has(key) ? pacing : null),
       coverageComplete: complete !== null,
+      checkInHours: this.d.config().operatorLeaseHours,
     };
     this.dashboardProjections.set(union, { at, value });
     return value;
