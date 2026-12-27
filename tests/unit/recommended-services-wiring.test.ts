@@ -36,10 +36,12 @@ describe('recommended services wiring', () => {
 
   it('the server gives the routes a real reach check, a strand check and a key remover', () => {
     const routes = read('src/server/routes.ts');
-    // Telegram's own setup needs no Telegram yet; every other service needs it. The lease holds either way.
-    expect(routes).toContain("canReachOwner: (service) => { try { return (!!ctx.telegram || service === 'telegram') && (ctx.coordinator?.enabled ? ctx.coordinator.holdsLease() : true); }");
-    // With no Telegram, only the Telegram recipe starts, as a session the dashboard lists.
-    expect(routes).toContain("if (service !== 'telegram') throw new Error('setup needs a Telegram conversation to reach the person');");
+    expect(routes).toContain('appOfferDestination(ctx.appConversations, ctx.mobilePairingService)');
+    expect(routes).toContain("return holdsOfferLease() && (!!ctx.telegram || service === 'telegram' || !!appOffer());");
+    expect(routes).toContain("if (service !== 'telegram' && !appOffer()) throw new Error('setup needs a private owner conversation');");
+    expect(routes).toContain("if (!holdsOfferLease()) throw new Error('setup needs the serving lease');");
+    expect(routes).toContain('rememberAppReply(ctx.config.stateDir, key, eventId, messageId)');
+    expect(read('src/server/mobileConversationRoutes.ts')).toContain('noteAppDisplay(svc, deps.pairing, req, marks, results)');
     // Telegram added after install (this recipe) gets its reply script at the restart the key route asks for; an existing script is never replaced.
     const server = read('src/commands/server.ts');
     expect(server).toContain("if (telegramConfig && !fs.existsSync(path.join(config.projectDir, '.claude', 'scripts', 'telegram-reply.sh'))");

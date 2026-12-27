@@ -3,7 +3,7 @@
  * precondition holds, written pending before and offered after the platform's message id; the buttons under it;
  * the switch; and what the list route says about it.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -124,6 +124,96 @@ describe('recommended services: the first list', () => {
     expect(ledger.offerState(available[0]!, '42')).toBe('offered');
     // The same list id throughout: one list, delivered on the second try.
     expect(new Set(ledger.offerRows('42').map((r) => r.listId)).size).toBe(1);
+  });
+
+  const appReady = () => {
+    markNewAgent(dir);
+    fs.writeFileSync(path.join(dir, 'state', 'offer-prerequisites', 'first-result.json'), JSON.stringify({
+      carrier: 'app', messageId: 'am-paper', userId: null, at: new Date(clock).toISOString(),
+      conversationKey: '10000000-0000-4000-8000-000000000001',
+    }));
+  };
+
+  it('offers once in the app and keeps its ledger identity when Telegram arrives', async () => {
+    appReady();
+    owner = null;
+    linkBase = null;
+    const lists: string[] = [];
+    const app = build({ appOffer: () => ({ send: (text) => { lists.push(text); return 'am-list'; } }) });
+    await tick!();
+    expect(lists).toHaveLength(1);
+    expect(lists[0]).toContain('Outside services');
+    expect(lists[0]).not.toContain('/dashboard/service-yes');
+    expect(lists[0]).not.toContain('button below');
+    expect(ledger.offerRows('owner').some(r => r.messageId === 'am-list')).toBe(true);
+    expect(started).toEqual([]);
+    const page = await request(app).get('/recommended-services/jev/confirm').expect(200);
+    expect(started).toEqual([]);
+    await request(app).post('/recommended-services/jev/confirm').set('X-Instar-Request', '1')
+      .send({ token: page.body.token, pin: '1', answer: 'yes' }).expect(200);
+    expect(ledger.effective('jev').choice).toBe('yes');
+    await vi.waitFor(() => expect(started).toContain('jev'));
+    owner = '42';
+    clock += 8 * 86_400_000;
+    build();
+    await tick!();
+    expect(sent).toEqual([]);
+  });
+
+  it('uses the app without a Telegram topic and retries the same pending list after a missing receipt', async () => {
+    appReady();
+    const attempts: string[] = [];
+    build({ appOffer: () => ({ send: (_text, id) => { attempts.push(id); return attempts.length === 1 ? null : 'am-ok'; } }) });
+    reach = false;
+    await tick!();
+    expect(attempts).toEqual([]);
+    reach = true;
+    await tick!();
+    expect(attempts).toHaveLength(1);
+    expect(ledger.pendingOffers('owner', clock).length).toBeGreaterThan(0);
+    clock += OFFER_RESEND_AFTER_MS + 1;
+    await tick!();
+    expect(attempts).toEqual([attempts[0], attempts[0]]);
+    expect(ledger.pendingOffers('owner', clock)).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it('recovers the saved app receipt before a retry can send the same list to Telegram', async () => {
+    appReady();
+    owner = null;
+    let stored = '';
+    build({ appOffer: () => ({ send: (_text, id) => { stored = id; return null; } }) });
+    await tick!();
+    expect(stored).toBeTruthy();
+    owner = '42';
+    clock += OFFER_RESEND_AFTER_MS + 1;
+    build({ appListReceipt: id => id === stored ? 'am-saved' : null });
+    await tick!();
+    expect(sent).toEqual([]);
+    expect(ledger.offerRows('owner').some(r => r.messageId === 'am-saved')).toBe(true);
+  });
+
+  it('keeps the existing Telegram topic and buttons when a topic is available', async () => {
+    appReady();
+    build({ appOffer: () => null });
+    await tick!();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.buttons.length).toBeGreaterThan(0);
+  });
+
+  it('keeps an earlier Telegram list when the app first result arrives on another machine', async () => {
+    ready();
+    build();
+    await tick!();
+    expect(sent).toHaveLength(1);
+    appReady();
+    owner = null;
+    const calls: string[] = [];
+    build({ appOffer: () => ({ send: text => { calls.push(text); return 'am-other'; } }) });
+    clock += 8 * 86_400_000;
+    await tick!();
+    expect(calls).toEqual([]);
+    expect(ledger.offerRows('owner')).toEqual([]);
   });
 
   it('two overlapping ticks send one list, not two', async () => {
