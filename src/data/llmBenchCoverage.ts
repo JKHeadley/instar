@@ -37,7 +37,6 @@ export const LLM_BENCH_COVERAGE: Readonly<Record<string, BenchCoverage>> = {
   'purpose-daily': { pending: 'wave-3' }, // Owner corrections and paired prototype verdicts are available rollout evidence; a benchmark task remains pending.
   'purpose-window': { pending: 'wave-3' }, // Owner corrections and paired prototype verdicts are possible rollout evidence; a benchmark task remains pending.
   'purpose-self-review': { pending: 'wave-3' }, // Owner corrections and the independent lead comparison are possible rollout evidence; a benchmark task remains pending.
-  'telegram-origin-recovery': { exempt: 'Produces an advisory diagnostic string only, with no parsed verdict, write capability, or influence on dispatch/retry authority. As with DashboardInsightEngine, model quality is not safety-load-bearing; it remains on the shared fast tier without a benchmark-derived routing-nature claim.' },
   // ── Covered by the critical set (Wave 1 — authored 2026-07-02) ──
   MessageSentinel: { task: 'sentinel-classify' },
   // The zombie-classify benchmark IS this classifier's bench task (operator-approved; it is the
@@ -216,7 +215,6 @@ export const LLM_UNTRUSTED_INPUT: Readonly<Record<string, UntrustedInputFlag>> =
   'purpose-window': true, // owner messages, session messages and evidence excerpts, all fenced as untrusted
   'purpose-self-review': true, // owner messages, session messages and evidence excerpts, all fenced as untrusted
   'momentum-wait-check': true, // reads messages from the project's own topic (person and agent text)
-  'telegram-origin-recovery': true, // delivery identifiers/reasons may originate across a signed mesh boundary
   // The external-hog classifier judges a process's attacker-controllable name + full argv
   // (wrapped as untrusted data in ExternalHogClassifierPrompt) → judges untrusted content.
   ExternalHogClassifier: true,
@@ -404,7 +402,6 @@ export const LLM_JUDGES_CLAIMS: Readonly<Record<string, JudgesClaimsFlag>> = {
   'purpose-window': false, // judges direction against the owner's words; never credits or refuses a completion claim (delivery rests only on trusted shipped evidence)
   'purpose-self-review': false, // judges direction against the owner's words; never credits or refuses a completion claim (delivery rests only on trusted shipped evidence)
   'momentum-wait-check': false, // whether a waited-on exchange has moved, never a completion/authorship/receipt verdict
-  'telegram-origin-recovery': false, // advisory explanation, never a completion/authorship/receipt verdict
   'subscription-relogin-supervisor': false, // selects a permitted browser action; does not credit a completion/health claim
   // The dashboard insight engine summarizes a page's own data into awareness-only
   // observations; it never credits or refuses a completion/progress/health claim
@@ -569,7 +566,6 @@ export const LLM_PARSER_CONTRACT: Readonly<Record<string, ParserContractFlag>> =
   'purpose-window': { contractTest: 'tests/unit/PurposeVerdict.test.ts' }, // strict JSON; a project missing or malformed is couldn't-check, never a guessed value
   'purpose-self-review': { contractTest: 'tests/unit/PurposeVerdict.test.ts' }, // strict JSON; a project missing or malformed is couldn't-check, never a guessed value
   'momentum-wait-check': { contractTest: 'tests/unit/MomentumSmallModelCheck.test.ts' }, // closed answer still-waiting / resolved / couldnt-check; strict parse, anything else is couldn't-check
-  'telegram-origin-recovery': { false: 'The result is an opaque advisory string written to diagnostics; no output parser, closed verdict vocabulary, retry grant, or receipt claim consumes it.' },
   'subscription-relogin-supervisor': {
     contractTest: 'tests/unit/anthropic-relogin-browser-driver.test.ts',
   },
@@ -939,7 +935,6 @@ export const LLM_ROUTING_INJECTION_EXPOSURE: Readonly<Record<string, InjectionEx
   'purpose-window': exposed(EXPOSED_USER_MODEL), // owner and session messages and the model's own answer
   'purpose-self-review': exposed(EXPOSED_USER_MODEL), // owner and session messages and the model's own answer
   'momentum-wait-check': exposed(EXPOSED_USER_MODEL), // person and agent messages in the project's own topic
-  'telegram-origin-recovery': exposed(EXPOSED_TOOL),
   // ── Sentinels ──
   ExternalHogClassifier: exposed(EXPOSED_TOOL), // attacker-controllable process name + argv
   InputGuard: exposed(EXPOSED_USER),

@@ -621,7 +621,7 @@ export function createDocumentPageRoutes(deps: DocPageDeps): Router {
 }
 
 /** The HTML shell. No document content, no inline script or style (the CSP forbids both). */
-const PAGE_SHELL = `<!doctype html>
+export const PAGE_SHELL = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">

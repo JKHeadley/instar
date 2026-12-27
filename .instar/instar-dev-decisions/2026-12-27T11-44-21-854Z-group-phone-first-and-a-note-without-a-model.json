@@ -1,0 +1,191 @@
+{
+  "ts": "2026-12-27T11:44:21.854Z",
+  "slug": "group-phone-first-and-a-note-without-a-model",
+  "headCommit": "0ad9073e7fe8e0f2558ea4cd2ac3e713d9ed283e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 14,
+  "loc": 279,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/linked-dashboard.js",
+      "dashboard/docs/doc-page-model.js",
+      "dashboard/docs/doc-page.css",
+      "dashboard/docs/doc-page.js",
+      "scripts/gemini-payg-live-test.mjs",
+      "src/commands/server.ts",
+      "src/core/componentCategories.ts",
+      "src/data/awareness/instar-documents.md",
+      "src/data/llmBenchCoverage.ts",
+      "src/data/provenanceCoverage.ts",
+      "src/messaging/telegram-origin/UnknownDeliveryReason.ts",
+      "src/server/documentLinkRoutes.ts",
+      "src/server/documentPageRoutes.ts",
+      "src/server/middleware.ts"
+    ],
+    "addedLines": 225,
+    "deletedLines": 54
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2e1160b75a8a992485d1a52d84d2f9ce508b8fff08adfeb1a875338ede7f658e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It is the front door of the dashboard, so every way in, back and out of it was read by two sessions and walked in a real browser. One address with a fixed page answers without a sign-in; no right is new. The second change takes a question to a model away.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T11-43-56-563Z-group-phone-first-and-a-note-without-a-model-f0a686fb.json",
+      "hash": "4cc5a0451aa3374464fe8c09d667e9883edf7466",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-phone-first-and-a-note-without-a-model.md",
+      "hash": "b0a402012101c29503a40491bcb705fc33688bea",
+      "stagedHash": "b0a402012101c29503a40491bcb705fc33688bea"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 250
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 602
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 786
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/linked-dashboard.js",
+        "added": 79,
+        "deleted": 8,
+        "baseBlob": "7a75cf7ac379fe923425784fd0945586a2f69691",
+        "stagedBlob": "c41da4932df23f296976d4419a16b0f8053d52f5"
+      },
+      {
+        "path": "dashboard/docs/doc-page-model.js",
+        "added": 48,
+        "deleted": 0,
+        "baseBlob": "d92a0d1ab671b77e4d8a625083bb6ae75cf4995e",
+        "stagedBlob": "d78f69ccebf355cb1757a45192ecb968edbebb1a"
+      },
+      {
+        "path": "dashboard/docs/doc-page.css",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "e44368325e02a41cda373dfc67d940c14ab50e80",
+        "stagedBlob": "bb6125af32a6a2cf562c675c23951291136a9a68"
+      },
+      {
+        "path": "dashboard/docs/doc-page.js",
+        "added": 49,
+        "deleted": 7,
+        "baseBlob": "bb0c45b6e99b96885a70d4322c3dfd21a162862f",
+        "stagedBlob": "3b1b246b9efec9618d379b826c0b32bcb7629bcf"
+      },
+      {
+        "path": "scripts/gemini-payg-live-test.mjs",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "a1c9aefb08ea820c051ca4f47630f4810a1655ba",
+        "stagedBlob": "da55038d68812974775703a0c4ff412a8fbedb67"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 18,
+        "baseBlob": "26fcabeff35896f52e9d4a6d52393daf2b0484f8",
+        "stagedBlob": "11cb70070fb1f7b5fe484e2f8f22e0e7ef9f0bec"
+      },
+      {
+        "path": "src/core/componentCategories.ts",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "5c8d87872ead933b5d7bbabf134c3ce935377588",
+        "stagedBlob": "bac6b00589a1403dba53297d9dc4197614c138f9"
+      },
+      {
+        "path": "src/data/awareness/instar-documents.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "44ed06e93a099030f8c35b234bc77cfed7b0e750",
+        "stagedBlob": "f24cc8697cb37f523b1cf2448f853f6ac560a6ca"
+      },
+      {
+        "path": "src/data/llmBenchCoverage.ts",
+        "added": 0,
+        "deleted": 5,
+        "baseBlob": "1d1e258aa52e290483ffb9ced590a477f2ffb446",
+        "stagedBlob": "493f4078907e26220541df2a98008406e178a8d9"
+      },
+      {
+        "path": "src/data/provenanceCoverage.ts",
+        "added": 0,
+        "deleted": 13,
+        "baseBlob": "4f332ce9d8768caf5a7ac30b36b75f78cb35ccf9",
+        "stagedBlob": "170763ba83f5fdfcf8ca4e2e1ae846f7de5bd44d"
+      },
+      {
+        "path": "src/messaging/telegram-origin/UnknownDeliveryReason.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d485b8ae244bfbe86e38b503b63e0cc3eb185468"
+      },
+      {
+        "path": "src/server/documentLinkRoutes.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "4d2f009b686c35c5863cd5d1319024bfdf3d8990",
+        "stagedBlob": "17164a78060bc9d5e29edce8a1110952113cb3de"
+      },
+      {
+        "path": "src/server/documentPageRoutes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4fac2f48beb5e2356853f6c9be10acc22a5b4cc0",
+        "stagedBlob": "4ccf47f89aa65aea5106a26e54fc03122edfbd32"
+      },
+      {
+        "path": "src/server/middleware.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "56e3cdcb438a59bb82cb0db66e586816189d2a5e",
+        "stagedBlob": "77c14e57e477057529e8c3a0a07fdd7ba7d8af01"
+      }
+    ]
+  }
+}

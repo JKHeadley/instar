@@ -356,6 +356,8 @@ const VIEWPORTS = { narrow: { width: 390, height: 844 }, wide: { width: 1280, he
 
 async function openDashboard(browser, a, vp) {
   const ctx = await browser.newContext({ viewport: VIEWPORTS[vp] });
+  // A computer that is not linked gets the code to scan first; this check signs in with the PIN.
+  await ctx.addInitScript(() => sessionStorage.setItem('instar_link', JSON.stringify({ pin: true })));
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));

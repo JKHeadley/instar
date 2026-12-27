@@ -1,6 +1,7 @@
 /**
  * Instar Documents — linking a person's computer from their phone, a member's or the owner's (spec §3.6a).
  *
+ *   GET  /docs/_computer           (public, page)  the same page without a document: the way into the dashboard (§3.6d)
  *   POST /docs/_link/nonce         (public, page)  a single-use 10-minute nonce bound to the browser's key
  *   POST /docs/_link/status        (public, page)  waiting | linked | expired, for the nonce in the body
  *   POST /mobile/browsers/link/lookup (paired phone) who asked for this code: browser, address, age
@@ -31,6 +32,7 @@ import { admittedAtComputer, canonicalString, deviceKeyOf, isStrictLowSDer, pars
 import { OWNER_LINKED, type MachineEvent } from '../core/TeamAccessEvents.js';
 import type { MobilePairingService } from './mobilePairingRoutes.js';
 import { isDocumentsEnabled } from './documentRoutes.js';
+import { DOC_PAGE_CSP, PAGE_SHELL } from './documentPageRoutes.js';
 import { isLoopbackPeer } from '../core/desktopTransport.js';
 import { browserLimits, hasForwardingHeaders, isLoopbackHost } from './mobileBrowserDevices.js';
 import type { InstarConfig } from '../core/types.js';
@@ -343,6 +345,20 @@ export function createDocumentLinkRoutes(deps: DocumentLinkDeps): Router {
     const nonce = crypto.randomBytes(24).toString('base64url');
     nonces.set(nonce, { key, host, expiresAt: t + LINK_NONCE_TTL_MS, state: 'waiting', client, browser: describeBrowser(req.headers['user-agent']), issuedAt: t });
     res.json({ nonce, machineId, host, expiresAt: new Date(t + LINK_NONCE_TTL_MS).toISOString() });
+  });
+
+  // The dashboard sends a computer that is not linked here. The fixed shell only, for every caller alike: it does not
+  // say whether a phone is paired. The header tells the dashboard that this page, and not some other answer, is here.
+  router.get('/docs/_computer', (req, res) => {
+    if (off(res)) return;
+    const host = String(req.headers.host ?? '').toLowerCase();
+    if (!deps.machineId() || !deps.pairing()?.browserOn() || !(deps.isOwnHost(host) || ownLoopbackHost(req, host, (deps.config() as { port?: unknown }).port))) { res.status(404).json({ error: 'no-computer-link-here' }); return; }
+    res.setHeader('Content-Security-Policy', DOC_PAGE_CSP);
+    res.setHeader('Cache-Control', 'no-store, no-transform');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Instar-Computer-Link', '1');
+    res.type('html').send(PAGE_SHELL.replace('Opening the document…', 'Preparing the code…').replace('<title>Document<', '<title>Open the dashboard<'));
   });
 
   // POST with the nonce in the body, so the code never sits in a URL (logs, history, referrers).

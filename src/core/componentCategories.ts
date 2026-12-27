@@ -155,7 +155,6 @@ export const COMPONENT_CATEGORY: Readonly<Record<string, ComponentCategory>> = {
   'correction-learning': 'reflector',    // distill recurring corrections → preference (server:correction-learning)
   'correction-class-review': 'reflector', // standards/process class review proposal for each correction
   'completion-claim-verify': 'reflector', // observe-only completion evidence assessment
-  'telegram-origin-recovery': 'reflector', // diagnose unknown acceptance; never authorizes retries
   'momentum-judge': 'sentinel',          // Project Momentum judge: wait real?, check proves result?, node done? (signal records; docs/specs/project-momentum-registry-additions.md §5)
   'momentum-priority': 'sentinel',       // Project Momentum daily priority suggestions for the owner (signal only; docs/specs/project-momentum-registry-additions.md §2)
   'momentum-wait-check': 'sentinel',     // Project Momentum: has a referenced exchange changed? (signal only; docs/specs/project-momentum-registry-additions.md §4.2)

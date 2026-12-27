@@ -1276,6 +1276,7 @@ const DOC_PAGE_POST = new RegExp(`^/docs/${DOC_UUID}/(?:session|w/[a-z]+(?:-[a-z
 export function DOC_PAGE_PATH(method: string, p: string): boolean {
   // Linking a member's computer starts from a page with no credential yet (documentLinkRoutes.ts).
   if (method === 'POST' && p === '/docs/_link/status') return true;
+  if (method === 'GET' && p === '/docs/_computer') return true; // the page that shows the code, without a document
   if (method === 'POST' && p === '/docs/_link/nonce') return true;
   // The whole dashboard on a linked computer: each act is signed with that computer's key (linkedDashboard.ts).
   if (method === 'POST' && /^\/docs\/_dashboard\/(?:request|status|session)$/.test(p)) return true;

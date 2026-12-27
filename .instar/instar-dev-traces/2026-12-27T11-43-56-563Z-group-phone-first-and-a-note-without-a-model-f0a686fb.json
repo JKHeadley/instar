@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "slug": "group-phone-first-and-a-note-without-a-model",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T11:43:56.563Z",
+  "artifactPath": "upgrades/side-effects/group-phone-first-and-a-note-without-a-model.md",
+  "artifactSha256": "e3f09dba1508395f000ce4eea7d49686ca701132bfd63069616e62b85613aa3c",
+  "coveredFiles": [
+    "dashboard/console/linked-dashboard.js",
+    "dashboard/docs/doc-page-model.js",
+    "dashboard/docs/doc-page.css",
+    "dashboard/docs/doc-page.js",
+    "docs/design/screens.json",
+    "scripts/gemini-payg-live-test.mjs",
+    "src/commands/server.ts",
+    "src/core/componentCategories.ts",
+    "src/data/awareness/instar-documents.md",
+    "src/data/llmBenchCoverage.ts",
+    "src/data/provenanceCoverage.ts",
+    "src/messaging/telegram-origin/UnknownDeliveryReason.ts",
+    "src/server/documentLinkRoutes.ts",
+    "src/server/documentPageRoutes.ts",
+    "src/server/middleware.ts",
+    "tests/e2e/documents-join.test.ts",
+    "tests/unit/html-site-ratchet.test.ts",
+    "tests/unit/linked-dashboard-page.test.ts",
+    "tests/unit/llm-bench-coverage-ratchet.test.ts",
+    "tests/unit/parser-contract-classification-ratchet.test.ts",
+    "tests/unit/telegram-origin/origin-service.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It is the front door of the dashboard, so every way in, back and out of it was read by two sessions and walked in a real browser. One address with a fixed page answers without a sign-in; no right is new. The second change takes a question to a model away.",
+  "eli16Path": "upgrades/side-effects/phone-first-and-a-note-without-a-model.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-phone-first-and-a-note-without-a-model.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2e1160b75a8a992485d1a52d84d2f9ce508b8fff08adfeb1a875338ede7f658e",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-27T11:43:58.006Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

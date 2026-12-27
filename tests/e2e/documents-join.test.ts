@@ -312,10 +312,23 @@ describe('a computer joins from the owner\'s team invite — feature is alive on
     expect(await list()).toEqual([`https://${HOST}`]);
   });
 
+  it('the dashboard\'s way in by phone needs no sign-in, is the same for everyone, and is only on this agent\'s own address', async () => {
+    const w = await world();
+    const page = await request(w.app).get('/docs/_computer').set('Host', HOST);
+    expect([page.status, page.headers['x-instar-computer-link'], page.headers['cache-control']]).toEqual([200, '1', 'no-store, no-transform']);
+    expect(page.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+    expect(page.text).toContain('/docs/_assets/doc-page.js');
+    const { devices } = w.server.mobilePairing!;
+    for (const d of devices.list()) devices.revoke(d.id); // no phone is left that could approve
+    expect((await request(w.app).get('/docs/_computer').set('Host', HOST)).text).toBe(page.text);
+    expect((await request(w.app).get('/docs/_computer').set('Host', 'elsewhere.example.com')).headers['x-instar-computer-link']).toBeUndefined();
+  });
+
   it('with documents off, the join routes answer 503 and team links carry no j=1', async () => {
     const w = await world();
     (w.config as unknown as { documents?: { enabled?: boolean } }).documents = { enabled: false };
     expect((await request(w.app).get('/docs/_join').set('Host', HOST)).status).toBe(503);
+    expect((await request(w.app).get('/docs/_computer').set('Host', HOST)).status).toBe(503);
     expect((await request(w.app).post('/docs/_join/redeem').set('Host', HOST).set('X-Instar-Request', '1').send({})).status).toBe(503);
     const inv = await w.owner('POST', '/mobile/team/invites', { existingPersonKey: 'mia' });
     expect(String(inv.body.link)).not.toContain('&j=1');
