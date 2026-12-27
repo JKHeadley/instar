@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-local-receipt-and-test-bar",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T17:28:04.687Z",
+  "artifactPath": "upgrades/side-effects/group-local-receipt-and-test-bar.md",
+  "artifactSha256": "59a1250d194b221c54e02c2e1236945c8bf3f46c387229f0f1a30e96f6dbedc4",
+  "coveredFiles": [
+    "CLAUDE.md",
+    "src/monitoring/A2ARedeliverySentinel.ts",
+    "src/server/routes.ts",
+    "src/threadline/A2ADeliveryTracker.ts",
+    "src/threadline/localHandoffReceipt.ts",
+    "tests/e2e/threadline/local-handoff-receipt-alive.test.ts",
+    "tests/integration/threadline/a2a-local-route-signed-envelope.test.ts",
+    "tests/unit/A2ARedeliverySentinel.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A signed receipt between two servers on one machine with one added column, and a rule in two documents; no setting or screen changes.",
+  "eli16Path": "upgrades/side-effects/local-receipt-and-test-bar.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-local-receipt-and-test-bar.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5b28c84c1639de424415ae256eb5e3e98dbb4cc775fa485397c34f75e23a49b6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T17:28:05.199Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

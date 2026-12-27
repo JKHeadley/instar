@@ -349,7 +349,9 @@ export class A2ARedeliverySentinel {
       // Under the cap → re-attempt delivery (subject to the per-tick cap).
       if (redelivered >= this.cfg.maxRedrivesPerTick) continue;
       let accepted = false;
-      if (this.deps.redeliver) {
+      // A live session on the same machine already has it: not sent again. Its attempts still
+      // count, so a peer that takes everything and answers nothing is reported as before.
+      if (this.deps.redeliver && !entry.handedOffAt) {
         try {
           accepted = await Promise.resolve(this.deps.redeliver(entry));
         } catch (err) {

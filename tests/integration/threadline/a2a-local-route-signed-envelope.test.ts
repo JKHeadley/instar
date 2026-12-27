@@ -448,6 +448,103 @@ describe('/messages/relay-agent — signed envelope (real route)', () => {
     });
   });
 
+  // ── handoff receipts ─────────────────────────────────────────────────────
+  describe('handoff receipt (localHandoffReceipt.ts)', () => {
+    const waiting = (threadId = crypto.randomUUID(), id = crypto.randomUUID(), transport: string | null = 'local') => {
+      tracker.recordSent({ messageId: id, peerFp: alice.fingerprint, threadId, transport, sentAt: '2020-01-01T00:00:00.000Z' });
+      return { id, threadId };
+    };
+    const receiptFor = (m: { id: string; threadId: string }, over: { to?: string; from?: string; body?: unknown } = {}) => {
+      const env = makeLocalEnvelope(over.from ?? alice.name, over.to ?? NAME, { threadId: m.threadId, body: over.body ?? { type: 'ack', localHandoffReceiptVersion: 1 } });
+      return { ...env, message: { ...env.message, inReplyTo: m.id } };
+    };
+    const modes = [['off', { enabled: false }], ['dry-run', { enabled: true, dryRun: true }], ['enforcing', { enabled: true, dryRun: false }]] as const;
+    const nowhere = async (env: { message: { id: string } }) => {
+      expect(await inInbox(env.message.id)).toBe(false);
+      expect(handleInboundMessage).not.toHaveBeenCalled();
+    };
+
+    it.each(modes)('%s: a proven receipt ends the repeats of its message and moves nothing else', async (_name, mode) => {
+      setMode(mode);
+      const m = waiting();
+      const other = waiting(m.threadId);
+      const clocks = () => { const h = tracker.peerHealth(alice.fingerprint); return [h.lastAckedAt, h.lastInboundAt]; };
+      const before = clocks();
+      const env = signEnvelope(receiptFor(m), alice);
+      await post(env).expect(200);
+      expect(tracker.get(m.id)).toMatchObject({ state: 'awaiting-ack', ackedAt: null, handedOffAt: expect.any(String) });
+      expect(tracker.get(other.id)?.handedOffAt).toBeNull();
+      expect(clocks()).toEqual(before);
+      await nowhere(env);
+    });
+
+    it.each(modes)('%s: a receipt without proof from this peer gives nothing and goes nowhere', async (_name, mode) => {
+      setMode(mode);
+      const m = waiting();
+      const bruno = createLocalSender('bruno');
+      registerKnownAgent(project.stateDir, bruno);
+      const wrong = [
+        receiptFor(m),
+        signEnvelope(receiptFor(m, { to: 'somebody-else' }), alice),
+        signEnvelope(receiptFor(m), bruno),
+        signEnvelope(receiptFor(m, { from: 'bruno' }), bruno),
+        signEnvelope(receiptFor({ ...m, threadId: 'another-thread' }), alice),
+        signEnvelope(receiptFor(m, { body: { type: 'ack', localHandoffReceiptVersion: 2 } }), alice),
+        signEnvelope(receiptFor(m, { body: { localHandoffReceiptVersion: 1 } }), alice),
+      ];
+      for (const env of wrong) {
+        await post(env);
+        await nowhere(env);
+      }
+      expect(tracker.get(m.id)).toMatchObject({ state: 'awaiting-ack', handedOffAt: null });
+    });
+
+    it.each(modes)('%s: a receipt that is sent a second time gives nothing', async (_name, mode) => {
+      setMode(mode);
+      const m = { id: crypto.randomUUID(), threadId: crypto.randomUUID() };
+      const env = signEnvelope(receiptFor(m), alice);
+      await post(env).expect(200);
+      waiting(m.threadId, m.id);
+      await post(env);
+      expect(tracker.get(m.id)?.handedOffAt).toBeNull();
+    });
+
+    it.each(['relay', null])('a receipt does not touch a message that did not go the local way (%s), nor its recorded copy', async (transport) => {
+      setMode({ enabled: true, dryRun: false });
+      const m = waiting(undefined, undefined, transport);
+      const copy = crypto.randomUUID();
+      expect(tracker.recordRedeliveryCopy(m.id, copy, alice.fingerprint, m.threadId, '2020-01-01T00:01:00.000Z')).toBe(true);
+      for (const id of [m.id, copy]) await post(signEnvelope(receiptFor({ ...m, id }), alice)).expect(200);
+      expect(tracker.get(m.id)).toMatchObject({ state: 'awaiting-ack', handedOffAt: null });
+    });
+
+    it('a receipt for the recorded copy of a local message counts for that message', async () => {
+      setMode({ enabled: true, dryRun: false });
+      const m = waiting();
+      const copy = crypto.randomUUID();
+      expect(tracker.recordRedeliveryCopy(m.id, copy, alice.fingerprint, m.threadId, '2020-01-01T00:01:00.000Z')).toBe(true);
+      await post(signEnvelope(receiptFor({ ...m, id: copy }), alice)).expect(200);
+      expect(tracker.get(m.id)?.handedOffAt).toBeTruthy();
+    });
+
+    it('a receipt that comes after the answer leaves the message answered', async () => {
+      setMode({ enabled: true, dryRun: false });
+      const m = waiting();
+      tracker.recordAck(m.id);
+      await post(signEnvelope(receiptFor(m), alice)).expect(200);
+      expect(tracker.get(m.id)).toMatchObject({ state: 'acked', handedOffAt: null });
+    });
+
+    it('a real answer after the receipt settles the message as before', async () => {
+      setMode({ enabled: true, dryRun: false });
+      const m = waiting();
+      await post(signEnvelope(receiptFor(m), alice)).expect(200);
+      const answer = makeLocalEnvelope(alice.name, NAME, { threadId: m.threadId, body: 'fictional finished work' });
+      await post(signEnvelope({ ...answer, message: { ...answer.message, inReplyTo: m.id } }, alice)).expect(200);
+      expect(tracker.get(m.id)?.state).toBe('acked');
+    });
+  });
+
   // ── read surfaces ────────────────────────────────────────────────────────
   it('authed /health carries the block; the unauthenticated /health does not', async () => {
     const b = await block();

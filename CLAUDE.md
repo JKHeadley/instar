@@ -150,6 +150,7 @@ This toolkit is meant to be tested against real Claude Code projects. The flow:
   - **Wiring integrity tests** are required for every dependency-injected component — verify deps are not null, not no-ops, and delegate to real implementations
   - **Semantic correctness tests** must cover both sides of every decision boundary with realistic inputs
   - The Phase 1 "feature is alive" E2E test is the single most important test for any feature with API routes
+  - **The bar for one more test** (all three tiers stay required; a few cases in an existing file can meet a tier): name the realistic fault that only this test catches (every bug fix keeps a test that fails without it); run the real code, never a copy or a search through its source text; put a new route's cases into the existing file of its area; do not wait for real seconds. Tests against losing data, money, access or messages, against access or actions without the right, for secrets, migrations and lists that must agree, and the one test that walks the user's real way always stay. Details: `docs/E2E-TESTING-STANDARD.md`, "The Bar for a New Test"
   - Full spec: `docs/specs/TESTING-INTEGRITY-SPEC.md` | E2E template: `docs/E2E-TESTING-STANDARD.md`
 
 - **Zero-Failure Standard** (NON-NEGOTIABLE): The test suite MUST be green at all times. There is no such thing as a "pre-existing failure."

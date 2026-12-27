@@ -204,10 +204,35 @@ npx vitest run --config vitest.e2e.config.ts tests/e2e/semantic-memory-lifecycle
 npx vitest run
 ```
 
+## The Bar for a New Test
+
+Every change waits for one full test run, so every test is paid for with each landing. The three tiers say WHICH
+kinds of proof a feature needs, and every significant feature still needs all three. This bar says when one more case or
+file is worth its place. It never replaces a tier: a tier is often met by a few cases in a file that is already there.
+
+1. **Name the fault.** Say which realistic fault only this test would catch. If another test already turns red for it,
+   do not add the case; if there is no such fault, there is no test. Another way through the program that can break on
+   its own is another fault. A repaired bug always gets a test that fails without the repair, unless an existing test
+   already does; that bug is the named fault.
+2. **Run the real code.** No copy of a function inside the test, and no search through source text where the behavior
+   itself can be run. A copy stays green while the real code breaks.
+3. **Join the file of the area.** A new route or page gets its cases in the existing file that already starts a server
+   for that area. A file with a server of its own needs a reason, written at its top.
+4. **Do not wait for real seconds** when a controlled clock or a stand-in for `sleep` proves the same.
+
+**Always kept, whatever they cost:** tests that guard against losing data, money, access or messages; tests that
+keep somebody out who has no right or refuse an action nobody approved; secrets; migrations; lists that must agree with
+each other. The one test that walks the user's real way through a feature also stays, and is not counted as a repetition
+of the smaller ones.
+
+A test that no longer meets this bar may be removed. The change names what still covers the behavior. A test written for
+a real bug goes only if another test turns red for the same bug, shown once.
+
 ## Checklist for New Features
 
 Before a feature is considered complete:
 
+- [ ] Each new case meets the bar above: it names a fault nothing else catches and runs the real code
 - [ ] Unit tests pass (Tier 1)
 - [ ] Integration tests pass (Tier 2)
 - [ ] E2E lifecycle test exists and passes (Tier 3)
