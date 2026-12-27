@@ -546,6 +546,39 @@ describe('SenderNotifier', () => {
     n.stop();
   });
 
+  it('a sender that does not run is told when it runs again, not in the minute it starts, and never after eight hours', async () => {
+    const running = new Set<string>();
+    const { n, typed, marks, advance } = make(running);
+    const tick = async () => { advance(NOTICE_GROUP_WINDOW_MS); await n.flushDue(); };
+    await n.onFailure(env('a', { session: 'echo-sender', machine: 'm1' }), 'r1');
+    await n.onFailure(env('b', { session: 'echo-sender', machine: 'm1' }), 'r2');
+    await tick();
+    expect(typed).toEqual([]);
+    expect(marks).toEqual([['a', { noticePending: true }], ['b', { noticePending: true }]]);
+    running.add('echo-sender');
+    await tick();
+    expect(typed).toEqual([]);
+    await tick();
+    expect(typed).toHaveLength(1);
+    expect(typed[0].t).toContain('2 messages you sent were not delivered');
+    // A mark that a start of the server still finds for a letter taken up already is no second notice.
+    const again = env('a', { session: 'echo-sender', machine: 'm1' });
+    again.delivery.noticePending = true;
+    await n.recover([again]);
+    await tick();
+    expect(typed).toHaveLength(1);
+    running.clear();
+    await n.onFailure(env('c', { session: 'echo-sender', machine: 'm1' }), 'r3');
+    advance(8 * 60 * 60_000);
+    await n.flushDue();
+    expect(marks.at(-1)).toEqual(['c', { noticePending: false }]);
+    running.add('echo-sender');
+    await tick();
+    await tick();
+    expect(typed).toHaveLength(1);
+    n.stop();
+  });
+
   it('a long reason keeps its end, so the stop and its time reach the sender; the middle is cut', async () => {
     const { n, typed } = make();
     const stop = 'The owner stopped this conversation at 2026-01-02 03:04. Do not open another session for it; send again after they have written there';
