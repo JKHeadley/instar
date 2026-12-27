@@ -314,6 +314,8 @@ export const DOC_DELIVERY_ROW_PRODUCE = '- I produce **research, a report, a pla
  */
 export const DOC_DELIVERY_ROW_PRODUCE_SHORT = '- I produce **research, a report, a plan, or any markdown artifact for a person** → Make it a document (`POST /docs`) and send its link, never a GitHub link to a committed file. Research without an accessible link is incomplete delivery (→ Lookup details).';
 /** The Private Viewing section's closing line, document-first. */
+export const INBOX_SUMMARY_LINE = '- **Catch me up** in a dashboard conversation summarizes the complete unread text on tap using a subscription. If a summary is unavailable, use Jump to first new message. Only the button should call POST /inbox/summary.';
+
 export const PRIVATE_VIEWS_SENTENCE = '**Where documents serve, anything a person should read is a document (`POST /docs`); private views are for agents where documents are off. Use Telegraph for public content.**';
 /** Identity principles 6 and 9 as new agents get them; also written into existing AGENT.md files. */
 export const AGENT_PRINCIPLE_TOOLS_PHRASE = 'documents for anything a person should read (Private Viewer where documents are off, Telegraph for public), and more.';
@@ -1063,6 +1065,7 @@ Inspect \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/quota/m
 - Status: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/status\`
 
 **Dashboard** — Visual web interface for monitoring and managing sessions. Accessible from any device (phone, tablet, laptop) via tunnel.
+${INBOX_SUMMARY_LINE}
 - Local: \`http://localhost:${port}/dashboard\`
 - Remote: When a tunnel is running, the dashboard is accessible at \`{tunnelUrl}/dashboard\`
 - Authentication: Uses a 6-digit PIN (auto-generated in \`dashboardPin\` in \`.instar/config.json\`). NEVER mention "bearer tokens" or "auth tokens" to users. The owner gets the PIN by writing "fix dashboard" in the Attention topic; it comes to their private chat. NEVER write the PIN into a group or a shared chat.
