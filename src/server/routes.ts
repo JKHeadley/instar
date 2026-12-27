@@ -14775,7 +14775,8 @@ export function createRoutes(ctx: RouteContext): Router {
           );
           entry.emptyState = { kind: state.kind, text: state.text, lastSeen: state.lastSeen };
         }
-        if (!isSelf && peerFetchReason.get(machineId)) entry.reach = reachFieldsOf(poolRows().find((r) => r.machineId === machineId));
+        // A machine known to be away is not asked at all; it says for how long, and what is being done, just the same.
+        if (!isSelf && (peerFetchReason.get(machineId) || capacity?.online === false)) entry.reach = reachFieldsOf(poolRows().find((r) => r.machineId === machineId));
         machines.push(entry);
       }
 

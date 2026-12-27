@@ -90,6 +90,35 @@ describe('machines page model', () => {
     expect(stateOf(mach({ liveness: { state: 'struggling', evidenceAt: minsAgo(3) } }), NOW)).toMatchObject({ state: 'attn', label: 'struggling', estimated: false });
     expect(stateOf(mach({}), NOW).estimated).toBe(true);
   });
+  describe('a machine that does not answer: for how long, and whether anything is fixing it', () => {
+    const away = (over: Record<string, unknown>) => mach({ machineId: 'm2', nickname: 'Laptop', liveness: { state: 'unreachable', shape: 'silent', source: 'direct', evidenceAt: minsAgo(180) }, ...over });
+    const page = (m: unknown) => buildMachinesPage(ok({ selfMachineId: 'm1', machines: [mach({}), m] }), null, NOW);
+    it('silent for three hours and reconnecting', () => {
+      const p = page(away({ reconnect: { state: 'retrying' } }));
+      expect(p.headline).toBe("Laptop isn't answering.");
+      expect(p.sub).toContain('Laptop: not answering for 3 hours; reconnecting by itself.');
+      expect(p.machines[0]).toMatchObject({ name: 'Laptop', state: 'bad', absence: 'not answering for 3 hours; reconnecting by itself' });
+    });
+    it('silent for three hours and nothing known to be fixing it', () => {
+      expect(page(away({})).machines[0].absence).toBe('not answering for 3 hours; not known whether anything is fixing it');
+    });
+    it('one known only from a relayed note keeps the time of that note', () => {
+      expect(page(away({ liveness: { state: 'unreachable', shape: 'silent', source: 'relayed', evidenceAt: minsAgo(180) } })).machines[0].absence).toBe('not answering (for how long is not known); not known whether anything is fixing it; last evidence 3 hours ago');
+    });
+    it('one that refuses the connection does not answer either', () => {
+      expect(page(away({ liveness: { state: 'unreachable', shape: 'refusing', source: 'direct', evidenceAt: minsAgo(180) } })).machines[0]).toMatchObject({ state: 'bad', absence: expect.stringContaining('for 3 hours') });
+    });
+    it.each([
+      ['struggling', { state: 'unreachable', shape: 'struggling', source: 'direct', evidenceAt: minsAgo(3) }, 'attn', 'struggling'],
+      ['not checked recently', { state: 'stale', source: 'relayed', evidenceAt: minsAgo(50) }, 'stale', 'stale'],
+      ['without any evidence', { state: 'unknown', source: 'none', evidenceAt: null }, 'unknown', 'unknown'],
+      ['answering', { state: 'live', source: 'direct', evidenceAt: minsAgo(0.3) }, 'ok', 'live'],
+    ])('one that is %s is not said to be away', (_what, liveness, state, label) => {
+      const row = page(away({ liveness })).machines.find((m: { name: string; absence?: string | null }) => m.name === 'Laptop');
+      expect(row).toMatchObject({ state, label });
+      expect(row!.absence ?? null).toBeNull();
+    });
+  });
   it('load verdicts', () => {
     expect(loadVerdict(0.5)).toBe('ok'); expect(loadVerdict(1.5)).toBe('busy'); expect(loadVerdict(3)).toBe('overloaded'); expect(loadVerdict(undefined)).toBeNull();
   });
@@ -136,6 +165,26 @@ describe('machines page in a DOM', () => {
       expect(detail.textContent).toContain('no resource reading here');
       expect(detail.textContent).not.toContain('Local task');
     }
+  });
+  it('says one absence one way on the card and in its sheet, and keeps the evidence line of a machine that answers', async () => {
+    dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: 'http://localhost:4040/dashboard/console/#/capacity/machines' });
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document, location: dom.window.location, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
+    const { renderMachines } = await import('../../dashboard/console/machines.js');
+    const at = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+    const pool = { selfMachineId: 'm1', machines: [
+      mach({ liveness: { state: 'live', source: 'self', evidenceAt: at(0) } }),
+      mach({ machineId: 'm2', nickname: 'Laptop', liveness: { state: 'unreachable', shape: 'silent', source: 'direct', evidenceAt: at(185) }, reconnect: { state: 'retrying' } }),
+    ] };
+    const doc = dom.window.document;
+    await renderMachines(doc.querySelector('main'), { get: async (url: string) => url === '/pool' ? ok(pool) : { ok: false, reason: 'off' } });
+    const card = (name: string) => [...doc.querySelectorAll<HTMLButtonElement>('.machine-card')].find((c) => c.querySelector('.mc-name')?.textContent === name)!;
+    expect(card('Laptop').textContent).toContain('not answering for 3 hours; reconnecting by itself');
+    expect(card('Laptop').textContent).not.toContain('last evidence');
+    expect(card('Mac Studio').textContent).toContain('last evidence');
+    card('Laptop').click();
+    const sheetText = doc.querySelector('.sheet-body')!.textContent!;
+    expect(sheetText).toContain('not answering for 3 hours; reconnecting by itself');
+    expect(sheetText).not.toContain('Last evidence');
   });
   it('renders cards without stray text and opens a machine sheet', async () => {
     dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost:4040/dashboard/console/#/capacity/machines' });

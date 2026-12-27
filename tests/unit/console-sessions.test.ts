@@ -111,6 +111,18 @@ describe('the list', () => {
     expect(merged.remote).toHaveLength(1);
     expect(mergeSessions({ sessions: [sess()] }, null).local).toHaveLength(1);
   });
+  it('a machine known to be away is said the same way as one that did not answer; an unchecked one keeps its own words', () => {
+    const machines = [
+      { machineId: 'm-studio', nickname: 'Mac Studio', isSelf: true, sessionCount: 1 },
+      { machineId: 'm-mini', nickname: 'Mac Mini', sessionCount: 0, emptyState: { kind: 'unreachable', text: 'own words', lastSeen: null },
+        reach: { liveness: { state: 'unreachable', source: 'direct', evidenceAt: iso(NOW - 180 * 60_000) }, reconnect: { state: 'retrying' } } },
+      { machineId: 'm-laptop', nickname: 'Laptop', sessionCount: 0, emptyState: { kind: 'stale', text: 'own words', lastSeen: null },
+        reach: { liveness: { state: 'stale', source: 'relayed', evidenceAt: iso(NOW - 50 * 60_000) } } },
+    ];
+    const m = buildSessions(poolOf([sess()], { enabled: true, machines, failed: [] }), { now: NOW });
+    if (!m.ok) throw new Error('model failed');
+    expect(m.idleMachines.map((x: { words: string }) => x.words)).toEqual(['not answering for 3 hours; reconnecting by itself', 'own words']);
+  });
   it('multi-machine: a machine that did not answer is named; idle machines get one line each', () => {
     const machines = [
       { machineId: 'm-studio', nickname: 'Mac Studio', isSelf: true, sessionCount: 1 },

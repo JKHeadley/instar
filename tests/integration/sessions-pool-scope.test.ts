@@ -247,6 +247,8 @@ describe('GET /sessions — pool-wide aggregation', () => {
       expect(dark.sessionCount).toBe(0);
       expect(dark.emptyState.kind).toBe('offline');
       expect(dark.emptyState.text).toMatch(/^offline since /);
+      // It is not asked, but the page still needs its reachability facts to say for how long and what is being done.
+      expect(dark.reach).toEqual({});
     });
 
     it("an UNREACHABLE peer (registry online, live fetch fails) → 'unreachable (last seen <t>)'", async () => {

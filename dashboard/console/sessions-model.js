@@ -8,7 +8,7 @@
 
 import { verifiedDisplayName, uniqueNamedChoices } from './display-identity.js';
 import { sessionTopicName } from './topic-names.js';
-import { unreachableClause } from './unreachable-model.js';
+import { absentRowClause, unreachableClause } from './unreachable-model.js';
 
 /**
  * What a person reads for a "door" (an AI tool a session runs on: Claude Code, Codex...). One place,
@@ -221,7 +221,7 @@ export function buildSessions(sessionsRes, { ws = null, now = Date.now(), topicN
   });
   const idleMachines = multi ? machines.filter((m) => m.sessionCount === 0 && !failedIds.has(m.machineId)).map((m) => ({
     machineId: m.machineId, name: verifiedDisplayName(m.nickname, m.machineId) || 'another machine',
-    words: m.emptyState && m.emptyState.text ? (m.emptyState.kind === 'online' ? 'answering, nothing running' : m.emptyState.text) : 'state unknown',
+    words: m.emptyState && m.emptyState.text ? (m.emptyState.kind === 'online' ? 'answering, nothing running' : absentRowClause(m, null, now) || m.emptyState.text) : 'state unknown',
     ok: Boolean(m.emptyState && m.emptyState.kind === 'online'),
   })) : [];
   const machineCount = multi ? machines.length : 1;

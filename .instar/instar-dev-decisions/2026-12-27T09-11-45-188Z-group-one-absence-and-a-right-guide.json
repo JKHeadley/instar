@@ -1,0 +1,144 @@
+{
+  "ts": "2026-12-27T09:11:45.188Z",
+  "slug": "group-one-absence-and-a-right-guide",
+  "headCommit": "de8f365b50cb3754ee583cf12831765246d6d6c5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 8,
+  "loc": 69,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/machines-model.js",
+      "dashboard/console/machines.js",
+      "dashboard/console/sessions-model.js",
+      "dashboard/console/unreachable-model.js",
+      "dashboard/index.html",
+      "src/core/PostUpdateMigrator.ts",
+      "src/scaffold/templates.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 56,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c27f3ae89a60b373edd6e5b2388a0b82eaaad2339fd9817193b3b25e5ae91b30",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two pages use an existing sentence, one existing field is filled in one more case, and one sentence of the guide is corrected; no authority, route, timer or setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T09-11-19-792Z-group-one-absence-and-a-right-guide-9dd6c81e.json",
+      "hash": "abeb1ec514c224a98309d61e6a26473b4a251e7f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-absence-and-a-right-guide.md",
+      "hash": "49ee2cec7635439d4899ccb2e2d31b2f095ef709",
+      "stagedHash": "49ee2cec7635439d4899ccb2e2d31b2f095ef709"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 333
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 2025
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2114
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/machines-model.js",
+        "added": 8,
+        "deleted": 4,
+        "baseBlob": "b5b888a60712d853708e43603b359c2e37b5e87d",
+        "stagedBlob": "1536f1e620f1e4f2d3f4f5d1c88205620592be3c"
+      },
+      {
+        "path": "dashboard/console/machines.js",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "6c2c88300fdc9edfad488b0b37d8bef24357c5f7",
+        "stagedBlob": "ecc45838029eb9b540e0c845926920d325d53bd2"
+      },
+      {
+        "path": "dashboard/console/sessions-model.js",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "f3dc15b8ca0481b5b133b23d2103ddc2e62dc202",
+        "stagedBlob": "ddbec410f81f86dc958d2666235c61e57eb3d73a"
+      },
+      {
+        "path": "dashboard/console/unreachable-model.js",
+        "added": 24,
+        "deleted": 1,
+        "baseBlob": "579ce72542fe3eea1fb1dbc48f1bd868926a3815",
+        "stagedBlob": "936ceb1484dcce9b91ba742faa34404348d86770"
+      },
+      {
+        "path": "dashboard/index.html",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "fc68a4b52f3357c8ea84525703d0902472ef1503",
+        "stagedBlob": "38fa2892d8a2774b531232fbf93b572593f081f8"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "3a5e1061bf24b36cc61ed60828450b6e1feafb0c",
+        "stagedBlob": "e2a8a5ef438d3a596513af0c9fd2f581570ba4bd"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a7d2a76318af81d13a3cbb72e4e4f6a2e022df39",
+        "stagedBlob": "2a7b6165365eeccde0096bcc3310f182c27b0df5"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "46a922af80545d8e8068badfd5795ee684585b9d",
+        "stagedBlob": "dd96a5e43a0af08a64f6ddf57be5555307fa0910"
+      }
+    ]
+  }
+}

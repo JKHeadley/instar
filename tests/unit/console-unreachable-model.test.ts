@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error — plain ES module from the dashboard
-import { unreachableSentence, unreachableClause, sinceWords, fixWords, poolMachine, lastReachedAt } from '../../dashboard/console/unreachable-model.js';
+import { unreachableSentence, unreachableClause, sinceWords, fixWords, poolMachine, lastReachedAt, absentRowClause } from '../../dashboard/console/unreachable-model.js';
 // @ts-expect-error — plain ES module from the dashboard
 import { unreachedLine, machineNames } from '../../dashboard/console/home-model.js';
 // @ts-expect-error — plain ES module from the dashboard
@@ -13,6 +13,36 @@ import { buildReachPage } from '../../dashboard/console/reach-model.js';
 const NOW = Date.parse('2026-11-09T12:00:00Z');
 const minsAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
 const direct = (m: number) => ({ state: 'unreachable', source: 'direct', evidenceAt: minsAgo(m) });
+
+describe('a machine row of the pooled sessions answer', () => {
+  const row = (kind: string, reach?: unknown) => ({ machineId: 'l', emptyState: { kind, text: 'own words' }, ...(reach ? { reach } : {}) });
+  const away = { liveness: direct(180), reconnect: { state: 'retrying' } };
+  it.each(['unreachable', 'offline'])('%s: the shared words', (kind) => {
+    expect(absentRowClause(row(kind, away), null, NOW)).toBe('not answering for 3 hours; reconnecting by itself');
+  });
+  it.each(['stale', 'unknown', 'online'])('%s is not "not answering"', (kind) => {
+    expect(absentRowClause(row(kind, away), null, NOW)).toBeNull();
+  });
+  it('a struggling machine still answers now and then and keeps its own words', () => {
+    const slow = { liveness: { ...direct(17), state: 'unreachable', shape: 'struggling' }, reconnect: { state: 'connected' } };
+    expect(absentRowClause(row('unreachable', slow), null, NOW)).toBeNull();
+    expect(absentRowClause(row('unreachable', { ...slow, liveness: { ...slow.liveness, shape: 'silent' } }), null, NOW)).toContain('not answering for 17 min');
+  });
+  it('one known only from a relayed note keeps the time of that note', () => {
+    expect(absentRowClause(row('unreachable', { liveness: { ...direct(180), source: 'relayed' } }), null, NOW)).toMatch(/for how long is not known.*; last evidence 3 hours ago$/);
+  });
+  it.each(['HTTP 401', 'HTTP 403'])('a list refused with %s is a refusal, not a busy machine', (error) => {
+    const up = { liveness: direct(3), reconnect: { state: 'connected' } };
+    expect(absentRowClause(row('unreachable', up), { error }, NOW)).toContain('it answered but refused this machine');
+    expect(absentRowClause(row('unreachable', up), { error: 'HTTP 503' }, NOW)).toContain('it may just be busy');
+  });
+  it('without a fact about the machine its own words stay, and a refusal is said as one', () => {
+    expect(absentRowClause(row('unreachable'), null, NOW)).toBeNull();
+    expect(absentRowClause(row('unreachable', {}), null, NOW)).toBeNull();
+    expect(absentRowClause(null, null, NOW)).toBeNull();
+    expect(absentRowClause(row('unreachable', away), { error: 'unauthorized' }, NOW)).toContain('refused this machine');
+  });
+});
 
 describe('unreachable notice words', () => {
   it('names the duration from the last direct contact', () => {

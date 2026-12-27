@@ -6,7 +6,7 @@
 
 import { machineState, ago } from './home-model.js';
 import { verifiedDisplayName } from './display-identity.js';
-import { unreachableClause, poolMachine } from './unreachable-model.js';
+import { absenceClause, poolMachine, unreachableClause } from './unreachable-model.js';
 
 const STATE_ORDER = { bad: 0, attn: 1, stale: 2, unknown: 3, ok: 4 };
 
@@ -21,9 +21,11 @@ export function loadVerdict(perCore) {
 export function stateOf(m, now = Date.now()) {
   const lv = m && m.liveness;
   if (lv && typeof lv.state === 'string') {
-    const map = { live: 'ok', struggling: 'attn', refusing: 'attn', silent: 'bad', stale: 'stale', unknown: 'unknown' };
+    // The server says `unreachable` and names the form beside it: one that struggles still answers now and then, the others do not.
+    const map = { live: 'ok', struggling: 'attn', unreachable: 'bad', stale: 'stale', unknown: 'unknown' };
+    const state = lv.state === 'unreachable' && lv.shape === 'struggling' ? 'struggling' : lv.state;
     const age = lv.evidenceAt ? ago(lv.evidenceAt, now) : null;
-    return { state: map[lv.state] || 'unknown', label: lv.state, age, estimated: false, source: lv.source || null };
+    return { state: map[state] || 'unknown', label: state, age, estimated: false, source: lv.source || null };
   }
   return { ...machineState(m, now), estimated: true };
 }
@@ -54,6 +56,8 @@ export function buildMachinesPage(poolRes, healthRes, now = Date.now(), extras =
       sessions,
       hardware: m.hardware || null,
       rope: m.ropeCondition || null,
+      // One absence, said as on every other page: for how long, and whether anything is fixing it.
+      absence: st.state === 'bad' ? absenceClause(m, null, now) : null,
       record: m,
     };
   // Order never depends on which machine served the page: trouble first, then the leading machine.
@@ -74,7 +78,7 @@ export function buildMachinesPage(poolRes, healthRes, now = Date.now(), extras =
   const taps = Array.isArray(extras.breakers) ? extras.breakers : [];
   if (taps.length) headline = `${headline} ${taps.length === 1 ? `${taps[0].name} needs one tap.` : `${taps.length} machines need one tap each.`}`;
   const subParts = [];
-  if (dark.length) subParts.push(dark.map((r) => `${r.name}: last heard ${r.age || 'never since the agent last started'}`).join('; ') + '.');
+  if (dark.length) subParts.push(dark.map((r) => `${r.name}: ${r.absence}`).join('; ') + '.');
   if (struggling.length) subParts.push(struggling.map((r) => `${r.name} is ${r.verdict === 'overloaded' ? 'overloaded' : 'slow to answer'}`).join('; ') + '.');
   if (rows.some((r) => r.estimated) && !single) subParts.push('States are estimated from heartbeat age and load until the new live checks ship.');
   const busiest = rows.filter((r) => typeof r.perCore === 'number').sort((a, b) => b.perCore - a.perCore)[0];

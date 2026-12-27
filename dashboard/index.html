@@ -4572,6 +4572,9 @@
     // per-machine empty-state strip. Populated only when the pool is enabled with
     // 2+ machines — single-machine agents never see the strip (strict no-op).
     let poolMachinesView = [];
+    // The words of the new console for a machine that does not answer; until they are loaded the server's own text stands.
+    let absentRowClause = null;
+    import('/dashboard/console/unreachable-model.js').then((m) => { absentRowClause = m.absentRowClause; }).catch(() => { /* the server's text stays */ });
     // Session-listing hygiene (CMT-1936 part c): conversations the server
     // flagged as GENUINE cross-machine duplicates (the SAME conversation live on
     // >=2 machines at once). Same recurring job on each machine is benign and is
@@ -4976,7 +4979,7 @@
         // 'online' is calm; 'offline'/'unreachable' read as offline styling;
         // 'stale'/'unknown' (honest-evidence kinds) read as the muted offline
         // styling too, but their TEXT never says offline (trustworthy-machine-load A5).
-        return { cls: es.kind === 'online' ? 'online' : 'offline', text: es.text };
+        return { cls: es.kind === 'online' ? 'online' : 'offline', text: (absentRowClause && absentRowClause(m, m.failure)) || es.text };
       }
       // No server-computed empty-state present (shouldn't happen for a 0-session
       // machine, but never fabricate "online" — surface the honest unknown).
@@ -6087,6 +6090,10 @@
         poolMachinesView = (j.pool && j.pool.enabled && Array.isArray(j.pool.machines) && j.pool.machines.length >= 2)
           ? j.pool.machines
           : [];
+        for (const f of (j.pool && Array.isArray(j.pool.failed) ? j.pool.failed : [])) {
+          const row = poolMachinesView.find((m) => m.machineId === f.machineId);
+          if (row) row.failure = f; // why it did not answer: "refused this machine" does not fix itself
+        }
         // Genuine cross-machine duplicates (server-computed): collect the flagged
         // conversation pairs so both local (WS-fed) and remote tiles can badge — the
         // local row never carries the flag itself (it arrives via WebSocket).
