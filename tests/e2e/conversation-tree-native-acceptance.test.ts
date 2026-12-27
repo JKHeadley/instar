@@ -9,7 +9,7 @@ import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 
-it('keeps conversation tree and card reads open for a simulator-signed owner', async () => {
+it('shows the parent on the first simulator-signed owner list and keeps card reads open', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tree-fixture-key-'));
   const key = path.join(dir, 'pub');
   const device = makeDevice();

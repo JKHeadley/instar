@@ -1068,6 +1068,14 @@ export class SemanticMemory {
         'SemanticMemory.createSchema: PRAGMA foreign_keys is OFF — entity_evidence cascade-delete will silently fail. open() must set it ON.',
       );
     }
+
+    // findByName: without this index a lookup reads every memory of the type on the server's main thread.
+    try {
+      db.exec('CREATE INDEX IF NOT EXISTS idx_entities_name_lower ON entities(LOWER(name), created_at)');
+    } catch (error) {
+      // @silent-fallback-ok: only the speed depends on it; every lookup still answers without the index.
+      console.warn('[SemanticMemory] Could not build the name index; lookups by name stay slow.', error);
+    }
   }
 
   /**

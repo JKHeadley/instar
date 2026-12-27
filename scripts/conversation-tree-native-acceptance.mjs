@@ -16,7 +16,6 @@ import { ConversationGraphReadModel } from '../dist/core/conversationGraphRead.j
 import { MachineIdentityManager } from '../dist/core/MachineIdentity.js';
 import { MobileDeviceKeyLedger } from '../dist/core/MobileDeviceKeyLedger.js';
 import { SafeFsExecutor } from '../dist/core/SafeFsExecutor.js';
-import { AppCreationHierarchyProjection } from '../dist/server/appCreationHierarchy.js';
 import { createConversationGraphRouter } from '../dist/server/conversationGraphRoutes.js';
 import { createConversationGraphViewerResolver } from '../dist/server/conversationGraphViewer.js';
 import { authMiddleware } from '../dist/server/middleware.js';
@@ -110,16 +109,13 @@ try {
   const source = { version: 'fixture', complete: true, parents, confirmedProjects: new Set(['telegram:42']),
     cardEvidence: [{ conversationKey: cardConversation, cardId: card.id, creationContext: cardContext, conflict: false }],
     resolveRef: (ref) => parents.has(ref) || topics.some(([id]) => ref === `telegram:${id}`) ? ref : null };
-  const creationProjection = new AppCreationHierarchyProjection(service.store, () => source);
-  const authorizationVersion = 'disposable-single-owner';
   const listPins = new ConversationListPinStore({ stateDir });
   const app = express();
   app.use(authMiddleware(() => config.authToken, config.projectName, undefined, deviceAuthenticator(pairing)));
   app.use(createMobileConversationRouter({ config, pairing, service, machineId, listPins,
     chiefOfStaff: () => ({ pinnedKey: 'telegram:41', parents }),
     telegramTopics: () => topics.map(([topicId, topicName]) => ({ topicId, topicName, lastActivity: at })),
-    creationHierarchySource: () => source, creationHierarchyProjection: creationProjection,
-    creationAuthorizationVersion: () => authorizationVersion,
+    creationHierarchySource: () => source,
   }));
   const projects = express.Router();
   mountProjectsRoutes(projects, { bearerOk: () => false, projects: () => [project], boardFor: () => ({ status: 200, body: { lanes: [{ lane: card.lane, cards: [card] }] } }) });
@@ -158,10 +154,6 @@ try {
   const reader = readerKeyFor(pairing.personOfDevice(device), pairing.machineId());
   if (!reader || listPins.setPinned(reader, `app:${child}`, true).outcome !== 'changed')
     throw new Error('Cannot pin disposable project descendant');
-  // Make the first simulator read deterministic. The single fixture owner
-  // can read all seeded topics; the hidden worker is excluded from discovery.
-  await creationProjection.settled({ key: `device:${device.id}`, source, authorizationVersion,
-    mayRead: (ref) => source.resolveRef(ref) !== null && ref !== `app:${hidden}` });
   process.once('SIGTERM', clean);
   process.once('SIGINT', clean);
   ready = true;

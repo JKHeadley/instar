@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-quick-names-and-a-complete-first-list",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T18:58:54.625Z",
+  "artifactPath": "upgrades/side-effects/group-quick-names-and-a-complete-first-list.md",
+  "artifactSha256": "18cfe67d4fb48eab10d10b53bd26775dea0538f7e12b0b604c879ee98833932c",
+  "coveredFiles": [
+    "scripts/conversation-tree-native-acceptance.mjs",
+    "src/memory/SemanticMemory.ts",
+    "src/server/appCreationHierarchy.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "tests/e2e/conversation-tree-native-acceptance.test.ts",
+    "tests/integration/app-creation-hierarchy.test.ts",
+    "tests/unit/SessionActivitySentinel-entity-extraction.test.ts",
+    "tests/unit/app-creation-hierarchy.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One index in the memory of the agent and one wait of at most a second before a list; no new route, setting or right is added.",
+  "eli16Path": "upgrades/side-effects/quick-names-and-a-complete-first-list.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-quick-names-and-a-complete-first-list.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dbfdc0c77aab999dea4d530e0f91227d93d60f6db30188a8ddc973dbb33d07d9",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T18:58:55.113Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One wait of at most one second before the first list; no loop, no repeated job and no retry is added."
+  }
+}

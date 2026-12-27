@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-27T18:59:16.652Z",
+  "slug": "group-quick-names-and-a-complete-first-list",
+  "headCommit": "e69a4331fbe7870785804e30c31fcc5c44156115",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 33,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/conversation-tree-native-acceptance.mjs",
+      "src/memory/SemanticMemory.ts",
+      "src/server/appCreationHierarchy.ts",
+      "src/server/mobileConversationRoutes.ts"
+    ],
+    "addedLines": 24,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dbfdc0c77aab999dea4d530e0f91227d93d60f6db30188a8ddc973dbb33d07d9",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One wait of at most one second before the first list; no loop, no repeated job and no retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One index in the memory of the agent and one wait of at most a second before a list; no new route, setting or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T18-58-54-625Z-group-quick-names-and-a-complete-first-list-2ea021db.json",
+      "hash": "93a0004e7bc6ac56d224d263532e91c0b0fcf56e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-quick-names-and-a-complete-first-list.md",
+      "hash": "f242148fd6a0a85d2c5af94d37ac01619b075bd9",
+      "stagedHash": "f242148fd6a0a85d2c5af94d37ac01619b075bd9"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 73
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/conversation-tree-native-acceptance.mjs",
+        "added": 1,
+        "deleted": 9,
+        "baseBlob": "75bf30ede0c12764cb97c9f202bead7ce5a462f6",
+        "stagedBlob": "a4562cefe7ba700cef5cfd386c3011c95d0ee8e9"
+      },
+      {
+        "path": "src/memory/SemanticMemory.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "badd5cf9406b3282648c9a37106cc56316e9f54f",
+        "stagedBlob": "4c095ec81249dfdbf50e3b173feceb47d60b9409"
+      },
+      {
+        "path": "src/server/appCreationHierarchy.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "0d5d9c13254934e6206282437b9b0f7d7d15a62b",
+        "stagedBlob": "2a14534eb82e02625fa6753be33b7296aede35e6"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "df55520b5df7a327c9f5b494b327113e4e70fb27",
+        "stagedBlob": "5c795cfaae7b0401066deb5f6b66368ecb2c097a"
+      }
+    ]
+  }
+}

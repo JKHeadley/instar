@@ -32,6 +32,24 @@ function setup() {
 const generated = (parent?: string | null): AppCreationContext => ({ v: 1, source: { kind: 'session', requestId: 'session-request', originMachineId: 'm1' }, ...(parent !== undefined ? { parentConversationKey: parent, parentBasis: 'explicit' } : {}) });
 
 describe('reader scoped App hierarchy projection', () => {
+  it('bounds the cold list wait and lets one shared refresh finish after timeout', async () => {
+    const e = setup();
+    const key = e.add({ v: 1, source: { kind: 'person' }, parentConversationKey: null, parentBasis: 'explicit' });
+    const scope = { ...e.scope, source: e.source() };
+    let release!: () => void;
+    const delay = new Promise<void>(resolve => { release = resolve; });
+    const refresh = e.projection.refresh.bind(e.projection);
+    const worker = vi.spyOn(e.projection, 'refresh').mockImplementation(async s => { await delay; await refresh(s); });
+    try {
+      await Promise.all([e.projection.waitForFirstList(scope, 5), e.projection.waitForFirstList(scope, 5)]);
+      expect(e.projection.fields(key, scope).hierarchyState).toBe('unknown');
+    } finally { release(); }
+    await e.projection.settled(scope);
+    await e.projection.waitForFirstList(scope);
+    expect(worker).toHaveBeenCalledTimes(1);
+    expect(e.projection.fields(key, scope).hierarchyState).toBe('root');
+  });
+
   it('distinguishes explicit person roots, verified children, generated unplaced and legacy unknown', async () => {
     const e = setup();
     const root = e.add({ v: 1, source: { kind: 'person' }, parentConversationKey: null, parentBasis: 'explicit' });
