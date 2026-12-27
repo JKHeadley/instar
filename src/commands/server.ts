@@ -41656,9 +41656,13 @@ export async function startServer(options: StartOptions): Promise<void> {
     const cliPath = path.resolve(__dirname, '../cli.js');
     const projectDir = path.resolve(config.projectDir);
 
-    // Keep the launcher's Node runtime and project directory in the detached process.
-    // tmux can have an older PATH, and directory discovery can select an enclosing checkout.
-    const nodeCmd = [process.execPath, cliPath, 'server', 'start', '--foreground', '--dir', projectDir]
+    // Native modules target the agent's Node. Use the launcher's absolute path when that Node does not run,
+    // and pass the project directory explicitly, since tmux can have a different PATH and cwd.
+    const serverNode = resolveStableNodeBinary({
+      agentBundledNode: path.join(config.stateDir, 'bin', 'node'),
+      preferAgentBundledNode: true,
+    })?.path ?? process.execPath;
+    const nodeCmd = [serverNode, cliPath, 'server', 'start', '--foreground', '--dir', projectDir]
       .map(arg => `'${arg.replace(/'/g, "'\\''")}'`)
       .join(' ');
 

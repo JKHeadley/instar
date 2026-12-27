@@ -44,6 +44,8 @@ import { spawnSync } from 'node:child_process';
 export interface ResolveOptions {
   /** Optional path to the agent's bundled Node (e.g. <stateDir>/bin/node). */
   agentBundledNode?: string;
+  /** Detached server starts should match the runtime used to build the agent's native modules. */
+  preferAgentBundledNode?: boolean;
   /** Override the in-process execPath. For testing only. */
   execPathOverride?: string;
   /** Override the platform string. For testing only. */
@@ -111,6 +113,23 @@ export function resolveStableNodeBinary(
   const existsSync = opts.existsSyncOverride ?? fs.existsSync;
   const platform = opts.platformOverride ?? os.platform();
   const execPath = opts.execPathOverride ?? process.execPath;
+
+  if (opts.preferAgentBundledNode && opts.agentBundledNode) {
+    const candidate = opts.agentBundledNode;
+    if (isExecutableFile(candidate, existsSync)) {
+      try {
+        if (!existsSync(execPath) || fs.realpathSync(candidate) !== fs.realpathSync(execPath)) {
+          const probe = spawnSync(candidate, ['--version'], {
+            encoding: 'utf8', timeout: 3000, killSignal: 'SIGKILL', maxBuffer: 4096,
+          });
+          if (probe.status === 0 && /^v\d+\.\d+\.\d+/.test(probe.stdout)) {
+            return { path: candidate, source: 'agent-bundled' };
+          }
+        }
+      } catch { /* @silent-fallback-ok — a link replaced during launch leaves the launcher in use */ }
+    }
+    return { path: execPath, source: 'execPath' };
+  }
 
   // 1. process.execPath as-is. Cheapest and almost always right.
   if (isExecutableFile(execPath, existsSync)) {

@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-27T17:43:32.085Z",
+  "slug": "group-opening-page-and-sent-texts",
+  "headCommit": "e69a4331fbe7870785804e30c31fcc5c44156115",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 77,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.js",
+      "dashboard/console/index.html",
+      "dashboard/console/outbox-runner.js",
+      "src/commands/server.ts",
+      "src/utils/resolveNodeBinary.ts"
+    ],
+    "addedLines": 69,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "faf6f341cbcc20fd75e75cba717af1747be05034508d144590819526a499e370",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of what the dashboard shows and of the program that a start by hand uses; no new route, setting, store or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T17-43-11-197Z-group-opening-page-and-sent-texts-83deead2.json",
+      "hash": "3addcfbae566c1f201cfc0d5d2fde057c4fce436",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-opening-page-and-sent-texts.md",
+      "hash": "5d27978fb4b324405bf1b942b035226b0820448a",
+      "stagedHash": "5d27978fb4b324405bf1b942b035226b0820448a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 362
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1204
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1559
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.js",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "5e83043a59fdd7642c15d3dde6007ad865fb3894",
+        "stagedBlob": "549eb9581e0ea0889aaa954df2132e3629d0c575"
+      },
+      {
+        "path": "dashboard/console/index.html",
+        "added": 19,
+        "deleted": 1,
+        "baseBlob": "22c085c147a6d2256d4663f3e83c4a9a41e1e1eb",
+        "stagedBlob": "f74f09a3a998fb4d9632c7b291ca68461f9357b6"
+      },
+      {
+        "path": "dashboard/console/outbox-runner.js",
+        "added": 15,
+        "deleted": 2,
+        "baseBlob": "30274cc9c80eff7a39c69b1c39a1253754132f36",
+        "stagedBlob": "082e71e566a679ee0981aba86023f06b22eda65a"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "4fc46e43d32940e7478f7198f8bb8b95eb0b82c5",
+        "stagedBlob": "f8636372a38ad69f34135003055db0d813374e26"
+      },
+      {
+        "path": "src/utils/resolveNodeBinary.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "58b2ac21b16db1a59852254b123144089d7dbe6f",
+        "stagedBlob": "15cfc7bd5f9f2f518aa29cc032cceb93eb4ac35a"
+      }
+    ]
+  }
+}

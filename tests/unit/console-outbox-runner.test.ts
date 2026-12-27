@@ -56,6 +56,34 @@ function fixture({ entry = {}, status = {}, response = { ok: true, status: 200, 
 }
 
 describe('durable browser send recovery decisions', () => {
+  const telegram = { ref: 'telegram:4', path: '/mobile/chat/4', finalPath: '/mobile/chat/4' };
+  const receipt = { ok: true, outcome: 'delivered', eventId: 'op-trail', mirrored: true };
+
+  it('retires a Telegram text send with the event identifier from its final receipt', async () => {
+    const f = fixture({ entry: telegram, response: { ok: true, status: 200, data: receipt } });
+    expect(await f.runner.process(f.entry(), true)).toBe(true);
+    expect(f.store.remove.mock.calls[0][3].messageId).toBe(receipt.eventId);
+    expect(f.runner.snapshot().accepted.data.messageId).toBe(receipt.eventId);
+    expect(f.current()).toBeNull();
+  });
+
+  it('recognizes a direct Telegram stop with only an event identifier', async () => {
+    const f = fixture({ response: { ok: true, status: 200, data: { ...receipt, outcome: 'sentinel-kill' } } });
+    f.store.admit.mockRejectedValue(new DOMException('full', 'QuotaExceededError'));
+    const result = await f.runner.submit({ record: actor, status: { telegramSend: true, outbox: { recoveryGeneration: '1', stopPhrases: ['stop'] } }, ref: telegram.ref, text: 'stop' });
+    expect(result.direct.messageId).toBe(receipt.eventId);
+    expect(f.requests).toHaveLength(1);
+  });
+
+  it('keeps provisional, incomplete and unrelated receipts out of Telegram acceptance', async () => {
+    for (const [entry, status, data] of [[telegram, 202, receipt], [telegram, 200, { ...receipt, ok: false }],
+      [telegram, 200, { ok: true }], [{}, 200, receipt]]) {
+      const f = fixture({ entry, response: { ok: true, status, data } });
+      await f.runner.process(f.entry(), true);
+      expect(f.store.remove).not.toHaveBeenCalled();
+    }
+  });
+
   it('replays the frozen final request before looking at an expired upload', async () => {
     const f = fixture({ entry: { files: [{ uploadId: 'expired', complete: true }] } });
     expect(await f.runner.process(f.entry(), true)).toBe(true);
