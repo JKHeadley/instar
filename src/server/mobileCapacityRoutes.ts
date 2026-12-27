@@ -867,7 +867,7 @@ export interface MobileResourceMachine {
   key: string; name: string; leading: boolean;
   /** answering: a reading came back; off: the machine answered but does not record resource use; not-answering: no answer. */
   state: 'answering' | 'off' | 'not-answering';
-  /** Short: "43% CPU · 6.1 GB", "Last read 12 min ago: …", "Not answering", "Not recorded there". */
+  /** Short: "43% CPU · 6.1 GB", "Last read 12 min ago: …", "Figures unavailable", "Not recorded there". */
   line: string;
   headline: string | null;
   total: MobileProcess | null;
@@ -909,7 +909,7 @@ function useWords(p: MobileProcess, now: number): string {
 export function summarizeResourceMachines(inputs: Array<{ info: ResourceMachineInfo; answer: ResourceAnswer }>, now: number): { machines: MobileResourceMachine[]; combined: MobileResourcesCombined } {
   const machines = inputs.map(({ info, answer }): MobileResourceMachine => {
     const base = { key: info.key, name: phoneText(info.name, 60) ?? 'A machine with no name yet', leading: info.leading, runningSessions: info.sessions, maxSessions: info.maxSessions, version: info.version };
-    if (!answer.ok) return { ...base, state: 'not-answering', line: answer.reason === 'offline' ? 'Offline' : 'Not answering', headline: null, total: null, server: null, sessions: [], sessionsShownOf: 0 };
+    if (!answer.ok) return { ...base, state: 'not-answering', line: answer.reason === 'offline' ? 'Offline' : 'Figures unavailable', headline: null, total: null, server: null, sessions: [], sessionsShownOf: 0 };
     const b = rec(answer.body);
     if (b.enabled !== true) return { ...base, state: 'off', line: 'Not recorded there', headline: null, total: null, server: null, sessions: [], sessionsShownOf: 0 };
     const all = (Array.isArray(b.sessions) ? b.sessions : []).map(peerProcess).filter((x): x is MobileProcess => !!x);

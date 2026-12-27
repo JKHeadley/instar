@@ -98,6 +98,20 @@ describe('runChecks against the baseline', () => {
     expect((await runChecks(r, proof(), before())).coResidentAgents).toMatchObject({ state: 'fail', detail: { missing: 'sagemind' } });
   });
 
+  it.each([
+    ['relay', { relay: async () => ({ state: 'fail' as const, reason: 'relay-not-configured', connected: false }) }],
+    ['tunnel', { tunnel: async () => ({ state: 'fail' as const, reason: 'tunnel-no-url', configured: true }) }],
+    ['lifeline', { lifelineProofAt: () => null }],
+  ] as const)('%s: never there since the last boot is not this restart\'s failure; there once and missing after is, and so is a record that does not say', async (part, readers) => {
+    const r = healthyReaders(readers, { lifelineAt: 10 * DAY + MIN });
+    const all = { lifeline: true, relay: true, tunnel: true };
+    const never = (await runChecks(r, proof(), before({ workedThisBoot: { ...all, [part]: false } })))[part];
+    expect(never).toMatchObject({ state: 'not-applicable', reason: expect.stringMatching(/-nor-before-restart$/) });
+    expect((await runChecks(r, proof(), before({ workedThisBoot: all })))[part]?.state).toBe('fail');
+    expect((await runChecks(r, proof(), before({ relayConnected: false })))[part]?.state).toBe('fail');
+    expect((await runChecks(r, proof(), null))[part]?.state).toBe('fail');
+  });
+
   it('a reader that throws is unknown, never a pass', async () => {
     const r = healthyReaders({ relay: async () => { throw new Error('x'); } });
     expect((await runChecks(r, proof(), before())).relay).toMatchObject({ state: 'unknown' });
@@ -171,6 +185,59 @@ describe('PostRestartProof lifecycle', () => {
     for (let i = 0; i < 6; i++) { await p.tick(); clock += PROOF_ATTEMPT_GAP_MS; }
     expect((p.status() as any).lastProof).toMatchObject({ verdict: 'failed', attempts: 5 });
     expect((p.status() as any).lastProof.checks.tunnel.state).toBe('fail');
+  });
+
+  it('a machine that never had a lifeline, a relay or a tunnel passes after a real reboot', async () => {
+    const readers = healthyReaders({
+      relay: async () => ({ state: 'fail', reason: 'relay-not-configured', connected: false }),
+      tunnel: async () => ({ state: 'fail', reason: 'tunnel-no-url', configured: true }),
+    });
+    await make(readers).tick();
+    clock += 5 * DAY; bootAt = clock - 2 * MIN;
+    const after = make(readers);
+    for (let i = 0; i < 6; i += 1) { await after.tick(); clock += PROOF_ATTEMPT_GAP_MS; }
+    expect((after.status() as { lastProof: RestartProofRecord }).lastProof).toMatchObject({ verdict: 'passed' });
+  });
+
+  it('a part that worked once in this boot is still expected when it was down at the last reading before the restart', async () => {
+    let up = true;
+    const readers = healthyReaders({
+      lifelineProofAt: () => (up ? 95 * DAY : null),
+      relay: async () => (up ? { state: 'pass', reason: 'relay-connected', connected: true } : { state: 'fail', reason: 'relay-disconnected', connected: false }),
+      tunnel: async () => (up ? { state: 'pass', reason: 'tunnel-200', configured: true } : { state: 'fail', reason: 'tunnel-unreachable', configured: true }),
+    });
+    await make(readers).tick();
+    // The server starts again, forgets the lifeline, and the other two are down when the next reading is taken.
+    up = false; clock += BASELINE_EVERY_MS;
+    await make(readers).tick();
+    clock += DAY; bootAt = clock - 2 * MIN;
+    const after = make(readers);
+    for (let i = 0; i < 6; i += 1) { await after.tick(); clock += PROOF_ATTEMPT_GAP_MS; }
+    expect((after.status() as { lastProof: RestartProofRecord }).lastProof).toMatchObject({
+      verdict: 'failed', checks: { lifeline: { state: 'fail' }, relay: { state: 'fail' }, tunnel: { state: 'fail' } },
+    });
+  });
+
+  it.each([
+    ['never there: passes', false, 'passed'],
+    ['worked once: fails', true, 'failed'],
+  ] as const)('a server that starts again cannot read relay and tunnel at first; that changes nothing (%s)', async (_n, once, verdict) => {
+    let now: 'pass' | 'fail' | 'unknown' = once ? 'pass' : 'fail';
+    const lifeline = { lifelineAt: 95 * DAY as number | null };
+    const readers = healthyReaders({
+      relay: async () => ({ state: now, reason: `relay-${now}`, connected: now === 'pass' }),
+      tunnel: async () => ({ state: now, reason: `tunnel-${now}`, configured: true }),
+    }, lifeline);
+    await make(readers).tick();
+    now = 'unknown'; clock += BASELINE_EVERY_MS;
+    const again = make(readers);
+    await again.tick();
+    now = 'fail'; clock += BASELINE_EVERY_MS;
+    await again.tick();
+    clock += DAY; bootAt = clock - 2 * MIN; lifeline.lifelineAt = clock;
+    const after = make(readers);
+    for (let i = 0; i < 6; i += 1) { await after.tick(); clock += PROOF_ATTEMPT_GAP_MS; }
+    expect((after.status() as { lastProof: RestartProofRecord }).lastProof).toMatchObject({ verdict });
   });
 
   it('a non-maintainer agent proves its own parts but writes no host ledger row', async () => {

@@ -505,7 +505,7 @@ describe('resources across every machine', () => {
     expect(r.combined.headline).toBe('2 of 3 machines · 8.1 GB of memory · 19 sessions');
     expect(r.combined.busiest).toBe('Busiest: Mac Studio, 43% CPU');
     const mama = r.machines.find((m) => m.name === 'Mama PC')!;
-    expect(mama).toMatchObject({ state: 'not-answering', line: 'Not answering', total: null, server: null, sessions: [] });
+    expect(mama).toMatchObject({ state: 'not-answering', line: 'Figures unavailable', total: null, server: null, sessions: [] });
     // Not answering first, so the warning is on top; then the leading machine.
     expect(r.machines.map((m) => m.name)).toEqual(['Mama PC', 'Mac Studio', 'Laptop']);
     const studio = r.machines.find((m) => m.name === 'Mac Studio')!;

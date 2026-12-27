@@ -8,6 +8,9 @@ import { el, setKids, pageHead, sheet, closeSheet, story, note, cantTell, firstP
 import { sendPageAct, PAGE_SIGN_IN } from './owner-send.js';
 import { legacyHref } from './nav-model.js';
 
+/** "Using 43% CPU · 6.1 GB"; a line that is no reading of now ("Figures unavailable", "No reading yet") says what it is about. */
+const usingWords = (line) => (/^\d/.test(line) ? `Using ${line}` : `Resource use: ${line}`);
+
 const STATE_DOT = { ok: 'dot live', attn: 'dot attn', bad: 'dot bad', stale: 'dot unknown', unknown: 'dot unknown' };
 
 export async function renderMachines(main, ctx) {
@@ -44,7 +47,7 @@ export async function renderMachines(main, ctx) {
         el('span', { class: 'mc-state', text: m.label })),
       el('span', { class: 'mc-line', text: [m.verdict ? `${m.verdict}${typeof m.perCore === 'number' ? ` · load ${m.perCore.toFixed(1)} per core` : ''}` : 'no load reading', typeof m.sessions === 'number' ? `${m.sessions} ${m.sessions === 1 ? 'session' : 'sessions'}` : null].filter(Boolean).join(' · ') }),
       el('span', { class: 'mc-evidence', text: m.absence ? m.absence : m.age ? `last evidence ${m.age}${m.estimated && !page.single ? ' (estimated)' : ''}` : 'no evidence since the agent last started' }),
-      reading ? el('span', { class: 'mc-evidence', text: `Using ${reading.line}` }) : null,
+      reading ? el('span', { class: 'mc-evidence', text: usingWords(reading.line) }) : null,
       careFor(m) ? el('span', { class: 'mc-evidence', text: `Restart care: ${careFor(m)}` }) : null,
     );
     card.addEventListener('click', () => openMachine(m, { get, health, guards, names, usage, reading }));

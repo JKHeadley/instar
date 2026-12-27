@@ -14,7 +14,7 @@ Justin looks at his agent from his phone. The phone talks to the agent, which ha
 
 - Machine rows now read the same whichever machine answered: "Live · load normal · 3 of 15 sessions". The leading machine keeps a small "leading" tag. The longer "how do we know" sentence moved to the machine's own page and names the machine that checked ("Checked 3 s ago by Mac Studio").
 - Resource usage asks every machine for its numbers and shows a combined line at the top (for example "4 of 5 machines · 11.9 GB of memory · 22 sessions", with the busiest machine), then one row per machine.
-- A machine that does not answer says "Not answering". It never shows zeros, because zeros would look like "idle" when the truth is "unknown".
+- A machine whose figures cannot be had says "Figures unavailable", because the machine itself may well be answering. It never shows zeros, because zeros would look like "idle" when the truth is "unknown".
 - Tapping a machine opens its page: its state, its CPU and memory, its busiest sessions, its Instar version, and a Remote Desktop button for that machine.
 - The web dashboard gets the same treatment: no "this one" tag, and every machine shows what is using it and a Remote desktop link.
 

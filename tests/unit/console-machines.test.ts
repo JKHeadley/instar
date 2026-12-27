@@ -166,6 +166,32 @@ describe('machines page in a DOM', () => {
       expect(detail.textContent).not.toContain('Local task');
     }
   });
+  it('a machine that answers without resource figures is not called silent, and "Using" stands before figures only', async () => {
+    dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: 'http://localhost:4040/dashboard/console/#/capacity/machines' });
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document, location: dom.window.location, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
+    const { renderMachines } = await import('../../dashboard/console/machines.js');
+    const { summarizeResourceMachines } = await import('../../src/server/mobileCapacityRoutes.js');
+    const now = Date.now(), seen = new Date(now).toISOString();
+    const total = { key: 'total', name: 'Total', cpuPercent: 30, memoryBytes: 2e9, newestAt: seen };
+    const answers = [
+      ['Machine A', { ok: false, reason: 'not-answering' }, 'Resource use: Figures unavailable'],
+      ['Machine B', { ok: true, body: { enabled: false } }, 'Resource use: Not recorded there'],
+      ['Machine C', { ok: true, body: { enabled: true, sessions: [] } }, 'Resource use: No reading yet'],
+      ['Machine D', { ok: true, body: { enabled: true, total: { ...total, stale: true }, sessions: [] } }, 'Resource use: Last read 1 min ago: 30% CPU · 2.0 GB'],
+      ['Machine E', { ok: true, body: { enabled: true, total, sessions: [] } }, 'Using 30% CPU · 2.0 GB'],
+    ] as const;
+    const info = (name: string) => ({ key: name, name, isSelf: false, leading: false, sessions: 0, maxSessions: 5, version: null });
+    const resources = summarizeResourceMachines(answers.map(([name, answer]) => ({ info: info(name), answer })), now);
+    const pool = { selfMachineId: 'm0', machines: answers.map(([nickname], i) => mach({ machineId: `m${i}`, nickname, routerReceivedAt: seen, liveness: { state: 'live', source: 'direct', evidenceAt: seen } })) };
+    const doc = dom.window.document;
+    await renderMachines(doc.querySelector('main'), { get: async (url: string) => url === '/pool' ? ok(pool) : url === '/mobile/resources' ? ok(resources) : { ok: false, reason: 'off' } });
+    const cards = [...doc.querySelectorAll<HTMLButtonElement>('.machine-card')];
+    expect(cards.map((c) => [c.querySelector('.mc-name')!.textContent, [...c.querySelectorAll('.mc-evidence')][1]!.textContent]).sort()).toEqual(answers.map(([name, , words]) => [name, words]));
+    expect(doc.querySelector('main')!.textContent).not.toMatch(/not answering/i);
+    cards.find((c) => c.querySelector('.mc-name')!.textContent === 'Machine A')!.click();
+    expect(doc.querySelector('.sheet-body')!.textContent).toContain('Figures unavailable.');
+    expect(doc.querySelector('.sheet-body')!.textContent).not.toMatch(/not answering/i);
+  });
   it('says one absence one way on the card and in its sheet, and keeps the evidence line of a machine that answers', async () => {
     dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: 'http://localhost:4040/dashboard/console/#/capacity/machines' });
     Object.assign(globalThis, { window: dom.window, document: dom.window.document, location: dom.window.location, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });

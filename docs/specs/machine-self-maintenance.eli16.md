@@ -32,7 +32,8 @@ on a regular, automatic schedule, as a built-in part of what an agent does for i
 
 **Proof that it came back.** After restarting, the agent checks that the machine really rebooted and
 that its server, messaging, tunnel, desktop access and logins all work, and it tells Justin in one
-line. If a machine does not come back at all, another machine notices and says so.
+line. A helper, a relay or a tunnel that never worked before the restart is named, but does not count
+as lost. If a machine does not come back at all, another machine notices and says so.
 
 **Rescue when a machine wedges.** The agent watches for several different kinds of trouble. One bad
 reading never counts: it takes two different kinds, lasting at least 20 minutes. A model then chooses

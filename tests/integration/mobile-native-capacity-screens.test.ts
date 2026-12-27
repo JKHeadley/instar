@@ -211,7 +211,7 @@ describe('owner phone: served, trimmed', () => {
     expect(r.body.combined).toMatchObject({ machines: 3, answering: 2, notAnswering: ['Mama PC'], runningSessions: null, busiest: 'Busiest: Laptop, 20% CPU' });
     expect(r.body.combined.headline).toBe('2 of 3 machines · 3.4 GB of memory');
     expect(r.body.machines.map((m: { name: string; state: string }) => [m.name, m.state])).toEqual([['Mama PC', 'not-answering'], ['Studio', 'answering'], ['Laptop', 'answering']]);
-    expect(r.body.machines[0]).toMatchObject({ total: null, line: 'Not answering' });
+    expect(r.body.machines[0]).toMatchObject({ total: null, line: 'Figures unavailable' });
     expect(r.body.machines[2].sessions[0]).toMatchObject({ name: 'laptop-build', cpuPercent: 9 });
     const text = JSON.stringify(r.body);
     for (const leak of [...LEAKS, '"pid"']) expect(text, leak).not.toContain(leak);

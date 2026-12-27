@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-restart-check-and-the-words-about-resource-use",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T12:37:39.268Z",
+  "artifactPath": "upgrades/side-effects/group-restart-check-and-the-words-about-resource-use.md",
+  "artifactSha256": "c04905738b9f833a325fff61ca85b73bddad95f65bc74b647a4211b83862e356",
+  "coveredFiles": [
+    "dashboard/console/machines.js",
+    "src/monitoring/machineMaintenance/PostRestartProof.ts",
+    "src/server/mobileCapacityRoutes.ts",
+    "tests/integration/mobile-native-capacity-screens.test.ts",
+    "tests/unit/console-machines.test.ts",
+    "tests/unit/machine-restart-proof.test.ts",
+    "tests/unit/mobile-native-capacity-screens.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections without a new right, timer or route. The check after a restart decides whether a machine may restart by itself again, so it stays strict whenever its record does not say otherwise; the other change is words only.",
+  "eli16Path": "upgrades/side-effects/restart-check-and-the-words-about-resource-use.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-restart-check-and-the-words-about-resource-use.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "16a7ea576338a9730303befeec3faa0df44e4dbed415c407ab513a03f3afcd8d",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-27T12:37:40.078Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

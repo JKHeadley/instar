@@ -25,7 +25,7 @@ The app gets a "Capacity" section on the agent's page with three screens: Accoun
 - **The accounts answer** — each account once, by name and email (the email the console already shows you), signed in or needing sign-in on each machine, its usage windows highest first with reset times, and how old the reading is. It reads every machine that answers, and names any that didn't.
 - **The spend answer** — recorded cost with how each figure was worked out (estimated, reported by the provider, covered by a subscription, or not priced), added up across your machines (each machine's ledger is read on that machine, and any machine that is off, unreadable or offline is named, so a partial total never looks complete), conversation token totals the same way, and this machine's paid routes with spend against their limits and whether the limits are actually enforcing.
 - **Honest time windows** — spend is recorded in whole days (UTC), so "Today" can include part of yesterday; the screen says exactly what each figure covers instead of pretending.
-- **The resources answer** — CPU and memory for the whole agent, the server and each session, now and at the peak in the last hour.
+- **The resources answer** — CPU and memory for the whole agent, the server and each session, now and at the peak in the last hour. If a machine's figures cannot be had, its line says "Figures unavailable"; that is not a claim that the machine is gone.
 - **The three screens** — plain words, no buttons that change anything. An older server gets "update the agent to see this here".
 
 ## The safeguards
