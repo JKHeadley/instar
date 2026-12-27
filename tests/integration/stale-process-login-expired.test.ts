@@ -81,6 +81,20 @@ describe('stale-process login expired (integration)', () => {
 
   const signal = { session: 'echo-topic-1', sessionName: 'echo-topic-1', configHome: '', accountId: 'sa', matchedLine: 'Login expired · Please run /login', protected: false };
 
+  it.each([
+    ['ok.stream.jsonl', false, 'not-confirmed', 'active', []],
+    ['not-logged-in.stream.jsonl', true, 'swapped', 'needs-reauth', ['echo-topic-1']],
+  ] as const)('D7, a judged wording with %s: refused=%s, %s', async (fixture, refused, outcome, status, moved) => {
+    const { poller, recovery, refreshed, swapped } = build(fixture);
+    expect(await poller.storedLoginRefusal(home) !== null).toBe(refused);
+    const r = await recovery.handle({ ...signal, configHome: home, matchedLine: 'Your access has lapsed', onlyIfRefused: true });
+    expect(r.outcome).toBe(outcome);
+    expect(pool.get('sa')!.status).toBe(status);
+    expect(refreshed).toEqual([]); // a working login never restarts a conversation on a judged wording
+    expect(swapped).toEqual(moved);
+    expect(loadFreshProbeState(dir).sa.spawns).toHaveLength(1);
+  });
+
   it('the 2026-11-20 timeline: the stored login answers, the account stays usable, the session restarts on its own account', async () => {
     const { recovery, refreshed, swapped } = build('ok.stream.jsonl');
     const r = await recovery.handle({ ...signal, configHome: home });

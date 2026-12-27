@@ -19445,6 +19445,22 @@ export async function startServer(options: StartOptions): Promise<void> {
       },
     });
     sessionManager.setInteractiveLoginExpiredSink((signal) => interactiveLoginExpiredRecovery.handle(signal));
+    // Spec stale-process-login-expired D7: a dead login in a wording the fixed phrases do not know. Jev reads the
+    // last short line of a still screen once; only a stored login that is then refused has consequences.
+    {
+      const { LoginLineJudge } = await import('../core/LoginLineJudge.js');
+      const { SecretStore: LoginLineSecretStore } = await import('../core/SecretStore.js');
+      const loginLineJudge = new LoginLineJudge({
+        readJevKey: () => {
+          const v = new LoginLineSecretStore({ stateDir: config.stateDir, forceFileKey: config.secrets?.forceFileKey }).get('typesafe_api_key');
+          return typeof v === 'string' && v ? v : null;
+        },
+      });
+      sessionManager.setLoginLineCheck({
+        saysSignedOut: (line) => loginLineJudge.saysSignedOut(line),
+        storedLoginRefusal: (configHome, currentOnly) => quotaPoller.storedLoginRefusal(configHome, currentOnly),
+      });
+    }
     // Codex device-limit tripwire (spec codex-device-limit-tripwire): Jev (Luna referee on another
     // account) judges the Codex app-server's own refusal text; only two such judgements 5–60 min
     // apart, with another account here reading clean, bench an account ON THIS MACHINE. Screens and
@@ -21861,27 +21877,12 @@ export async function startServer(options: StartOptions): Promise<void> {
     }
 
     // ── Never-Silent Conversation (docs/specs/never-silent-conversation.md) ──────────
-    // Every inbound conversation message ends in a reply or a plain Instar notice. Dev-gated;
+    // Every inbound conversation message ends in a reply or a plain Instar notice. On for every agent;
     // the actions that change anything (swap, engine move) are separately switched and off.
     try {
-      const nsCfg = () => {
-        const raw = liveConfig.get<Record<string, unknown> | undefined>('monitoring.neverSilent',
-          (config.monitoring as { neverSilent?: Record<string, unknown> } | undefined)?.neverSilent) ?? {};
-        const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : d);
-        return {
-          enabled: resolveDevAgentGate(typeof raw.enabled === 'boolean' ? raw.enabled : undefined, config),
-          judge: raw.judge !== false,
-          actions: raw.actions === true,
-          // Switch record: SEC-183 (an agent-signed waiting message re-driven by an engine move lost its
-          // "written by agent" label) is fixed: the obligation keeps the ingress label and the re-drive
-          // frames through path G. It no longer blocks turning this on, but waiting messages saved before
-          // the SEC-183 upgrade carry no label: let them close (or clear them) before switching it on.
-          frameworkFallback: raw.frameworkFallback === true,
-          confidenceFloor: typeof raw.confidenceFloor === 'number' ? raw.confidenceFloor : 0.8,
-          noticeAfterMs: num(raw.noticeAfterSeconds, 120) * 1000,
-        };
-      };
-      const { buildNeverSilent } = await import('../monitoring/neverSilent/neverSilentWiring.js');
+      const { buildNeverSilent, neverSilentConfig } = await import('../monitoring/neverSilent/neverSilentWiring.js');
+      const nsCfg = () => neverSilentConfig(liveConfig.get<Record<string, unknown> | undefined>('monitoring.neverSilent',
+        (config.monitoring as { neverSilent?: Record<string, unknown> } | undefined)?.neverSilent));
       const { setNeverSilentInstance } = await import('../server/neverSilentRoutes.js');
       const { sendNeverSilentTelegramNotice } = await import('../messaging/telegram-origin/OriginDeterministicSend.js');
       const { classifyTopicSendError } = await import('../messaging/topicGone.js');

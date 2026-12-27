@@ -1,0 +1,193 @@
+{
+  "ts": "2026-12-27T08:07:20.297Z",
+  "slug": "group-late-answers-are-told-and-sign-ins-seen",
+  "headCommit": "1125e970d28c49e0465bffc932fcc5483b5b6568",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 14,
+  "loc": 467,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/InteractiveLoginExpiredRecovery.ts",
+      "src/core/LoginLineJudge.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/QuotaPoller.ts",
+      "src/core/SessionManager.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/data/feature-ladders.json",
+      "src/monitoring/neverSilent/ConversationSilenceJudge.ts",
+      "src/monitoring/neverSilent/NeverSilentPolicy.ts",
+      "src/monitoring/neverSilent/NeverSilentStore.ts",
+      "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+      "src/monitoring/neverSilent/neverSilentWiring.ts",
+      "src/server/mobileOpsRoutes.ts"
+    ],
+    "addedLines": 360,
+    "deletedLines": 107
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6909cc0d4b7e51d1c43ec49d4dcf91da4da77d33423a3e83b75f5f3c89c058aa",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Existing notes now come on every agent, a known repair starts also when a sign-in message is worded in a new way, and one second copy goes; no route, timer or new authority is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T08-06-55-122Z-group-late-answers-are-told-and-sign-ins-seen-b2664ae9.json",
+      "hash": "58ea5b5d01c18f3c129ff1d3f6f0b74ff80b71ba",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-late-answers-are-told-and-sign-ins-seen.md",
+      "hash": "3675445733b1087f1801dfa9088060d3cfbe960b",
+      "stagedHash": "3675445733b1087f1801dfa9088060d3cfbe960b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 132
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 164
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 20,
+        "deleted": 19,
+        "baseBlob": "e22215f353a9393b3e4b4eccb835d9f7e9d34d9f",
+        "stagedBlob": "f9bf1f0fcdaba20c920c03603c37399ddd04a7cb"
+      },
+      {
+        "path": "src/core/InteractiveLoginExpiredRecovery.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "90ff5a784caabdfc78a68ee63947962fe8c709d5",
+        "stagedBlob": "b0fc41abd24dfa29de0d1531bbc306e9d1962155"
+      },
+      {
+        "path": "src/core/LoginLineJudge.ts",
+        "added": 118,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1f49a29908ec73894b652b98fbc114e67ad308dd"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 12,
+        "deleted": 4,
+        "baseBlob": "d8699a74ca07f99ca77dfea7019cc6ca7aeee503",
+        "stagedBlob": "03588987080cef4f3e06d30436f83863706563c9"
+      },
+      {
+        "path": "src/core/QuotaPoller.ts",
+        "added": 44,
+        "deleted": 11,
+        "baseBlob": "66a4267769804efb48b48dd0544ca1bf60810fc0",
+        "stagedBlob": "3a7731883b08a0b6f04971558f56b2eb26b2adb3"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 87,
+        "deleted": 9,
+        "baseBlob": "2e6b4d8bee798b255ae53cd85e60875f9ada00fe",
+        "stagedBlob": "dbc82c3d3f4e330295684e4a2b8732010af0c109"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 6,
+        "baseBlob": "8fa119b4107844af7b62ff2dcaad1c09ad89e5bf",
+        "stagedBlob": "0134f46a2eeda4e38b8aeae6b296f4d8f7174cb6"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "e8fc0d92ce59bcc127d6cf89542ab8530f5fc24e",
+        "stagedBlob": "8534f2288589c5e573c2873ed30faf3710204560"
+      },
+      {
+        "path": "src/monitoring/neverSilent/ConversationSilenceJudge.ts",
+        "added": 23,
+        "deleted": 9,
+        "baseBlob": "3696eaa18f1f5e14f1787edaaafff1d7f83f3e94",
+        "stagedBlob": "43ebcb379f0c2b28dd005890654c226a1c036901"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentPolicy.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "8306296dd1accea29411ff8163dc0c5a33c56c72",
+        "stagedBlob": "f81e43df6f75f692d6aaf3d2e6efe18e21675202"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentStore.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "0898af427be5dae97d86a7d25fb769de82b82487",
+        "stagedBlob": "d95b9e19eff2bf277af5bb36a3ce609687a646e4"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+        "added": 13,
+        "deleted": 10,
+        "baseBlob": "4121ac7347e0aacb366e38be35a3875213996424",
+        "stagedBlob": "52629af3951352300695c828ef5eef7a8d966543"
+      },
+      {
+        "path": "src/monitoring/neverSilent/neverSilentWiring.ts",
+        "added": 28,
+        "deleted": 3,
+        "baseBlob": "e2b4d332685ef99393c19fea9685cd3f21feca17",
+        "stagedBlob": "aff22d2fc6668aefe9580a17f98d6036fbf96297"
+      },
+      {
+        "path": "src/server/mobileOpsRoutes.ts",
+        "added": 3,
+        "deleted": 30,
+        "baseBlob": "7c78b5847f2671c5e1c0c8feb0d8cefe09a06253",
+        "stagedBlob": "b8010e50d1ceb8a3033ce95b2784f3c8868aa0ea"
+      }
+    ]
+  }
+}

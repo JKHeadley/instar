@@ -193,6 +193,16 @@ new evidence buys a new judgment. Failed calls retry with the referee transport'
 timeout). A call that does not return by its deadline is a failed call. Judge unavailable (no
 route, all calls failed, spend cap reached) ⇒ verdict `undetermined`.
 
+**Changed 2026-12-26.** When the first referee gives no answer, one more is asked: another engine
+first, then another signed-in account. Both together get the time one had before (30 s each instead
+of 60 s; a lone referee keeps the full time), and the first call is ended before the second begins.
+An agent with one account and no Jev key has nobody to ask, because the session's own account is
+never asked about itself. The judge uses only what the agent already has: no paid key is added as a
+fallback, and an account at its limit is not asked. When nobody could be asked and the session is
+running, the person is told ten minutes after the message arrived, once per message: "I haven't
+answered your last message yet. The session is still running." It names no cause, because none is
+known. A session that has stopped needs no judge and is told as stopped.
+
 ### 3.3 Act — existing funnels only
 
 The judge decides the class; a deterministic policy maps class → action through funnels that
@@ -341,6 +351,12 @@ shows `signed-out` next to the status at once. Engine-specific parts live in
 - Maturation path: throwaway test agent first (the §6 live proof and the judge corpus run), then
   dev-gated live on development agents (Echo), then the fleet on graduation; registered in
   `devGatedFeatures.ts` with justification.
+- **Fleet decision for telling (2026-12-26):** telling is on for every agent. A missing
+  `monitoring.neverSilent.enabled` means on; an explicit `false` stays off. The actions stay off
+  until each class has passed its own measurement (above). **Counted again** after 30 notices or 14
+  days: more than 1 wrong notice in 20 switches telling off for the others with the next release.
+  Notices sent without a judge are counted apart. The limit of that count: it covers only the agents
+  the maintainers run themselves; nobody reads the notices of other people's agents.
 
 ### 3.8 Migration Parity
 
@@ -445,7 +461,7 @@ same rule, not a dropped rule.
   to restart.
 - **Config (§3.8).** No `ConfigDefaults` block: every `monitoring.neverSilent` key has its
   default in code (absent ⇒ judge on, actions and engine moves off, floor 0.8, notice after 120 s)
-  and `enabled` is dev-gated, so existing agents need no config migration. The CLAUDE.md section
+  and telling is on (since 2026-12-26 for every agent), so existing agents need no config migration. The CLAUDE.md section
   reaches existing agents through `migrateClaudeMd` as specified.
 - **Spend bound.** Judge calls for one incident back off: 60 s, doubling, up to 10 minutes,
   whatever changes on screen.

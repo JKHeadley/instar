@@ -19,6 +19,8 @@ Today the agent treats that one screen as proof the whole login is dead. It mark
 - If the fresh request fails, or can't be run, nothing changes from today: the account is benched, exactly as it is now.
 - The "conversation went quiet" watcher waits at most 3 minutes for that restart, and sends a plain note saying what's happening. After 3 minutes it handles the conversation exactly as it does today.
 
+- Added 2026-12-26: Claude can say "please sign in again" in words the agent has never seen. When a screen has stood still for a minute and ends with a short line, a small judge reads that one line, once. If it means the login has ended, the saved sign-in is tested. Only if that is really refused does the agent end the stuck job or move the conversation. If the sign-in works, or nobody can tell, it does nothing.
+
 ## The safeguards, in plain terms
 
 - The agent only relaxes on positive proof. A timeout, a network hiccup or anything unclear keeps today's careful behaviour.

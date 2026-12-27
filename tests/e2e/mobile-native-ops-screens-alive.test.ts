@@ -56,7 +56,8 @@ async function boot(jobs?: Array<{ job: Record<string, unknown>; state: Record<s
   let scheduler: JobScheduler | undefined;
   if (jobs) {
     const jobsFile = path.join(stateDir, 'jobs.json');
-    fs.writeFileSync(jobsFile, JSON.stringify(jobs.map((x) => x.job)));
+    const description = `Weekly note. token=${'z'.repeat(20)} ${'x'.repeat(300)}`; // long, with an invented secret
+    fs.writeFileSync(jobsFile, JSON.stringify(jobs.map((x) => ({ ...x.job, description }))));
     for (const x of jobs) state.saveJobState({ slug: x.job.slug, consecutiveFailures: 0, ...x.state } as Parameters<StateManager['saveJobState']>[0]);
     scheduler = new JobScheduler({ jobsFile, enabled: true, maxParallelJobs: 1 } as ConstructorParameters<typeof JobScheduler>[0], sessionManager, state, stateDir);
     scheduler.refreshJobs();
@@ -149,6 +150,8 @@ describe('native ops screens — production wiring', () => {
     const { server } = await boot([{ job: job('one-time', '2026-01-05T16:30:00Z'), state: ran }, { job: job('yearly', '0 0 1 1 *'), state: ran }]);
     const r = await request(server.getApp()).get('/mobile/jobs').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'ops-screens-e2e');
     expect(r.status).toBe(200);
+    // The long description reaches the phone cut to 200 characters and without the secret in it.
+    expect(r.body.jobs[0].description).toMatch(/^Weekly note\. token=REDACTED x{171}…$/);
     expect(r.body.schedulerRunning).toBe(true);
     const lines = r.body.jobs.map((j: { slug: string; status: string; statusLine: string; needsLook: boolean }) => [j.slug, j.status, j.statusLine, j.needsLook]);
     expect(lines).toEqual([['yearly', 'next-unknown', 'Next run unknown', false], ['one-time', 'ok', 'Finished, runs only once', false]]);

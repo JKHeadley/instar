@@ -2188,16 +2188,19 @@ instar opens a short-lived detached tmux session (\`instar-codex-arm-<id>\`) to 
 `;
 }
 
+const OLD_NEVER_SILENT_OFF_LINE = '503 = off on this agent (`monitoring.neverSilent.enabled`; on for development agents)';
+const NEVER_SILENT_OFF_LINE = '503 = off on this agent (`monitoring.neverSilent.enabled` is false; without a setting it is on)';
+
 /**
  * The Never-Silent Conversation section, one definition for fresh agents and updated ones.
- * Sniff key for the migrator: `/never-silent/incidents`. Spec: docs/specs/never-silent-conversation.md
+ * Sniff key for the migrator: the heading; other sections name the route too. Spec: docs/specs/never-silent-conversation.md
  */
 export function NEVER_SILENT_CLAUDEMD_SECTION(port: number | string): string {
   return `
 ## Never-silent conversations
 
 A message someone sends to a conversation ends in exactly one of two things: a reply from me, or a plain message from Instar in that conversation saying what went wrong and what is being done. Each inbound message is recorded until it is answered; one that is still unanswered after about two minutes is looked at by a judge that runs on a DIFFERENT engine from the stuck one (Jev first, then a Codex or Claude referee), from the screen since the message, the engine's own login check and the account list. Instar then tells the person, from fixed wording, even when the judge is down. When actions are on, an expired login moves the conversation to another signed-in account or to the other engine and re-delivers the waiting message; a conversation the operator set to an engine is asked first, with one "Move to …" button, and is never moved without that tap. A Codex session also starts with its own folder already trusted, so it cannot stall at "Trust this folder?".
-- Read it, never guess: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/never-silent/incidents\` (\`?open=1\` for what is waiting now): each conversation's waiting messages, the judged reason, the action and every notice sent. 503 = off on this agent (\`monitoring.neverSilent.enabled\`; on for development agents). Log: \`logs/never-silent.jsonl\`.
+- Read it, never guess: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/never-silent/incidents\` (\`?open=1\` for what is waiting now): each conversation's waiting messages, the judged reason, the action and every notice sent. ${NEVER_SILENT_OFF_LINE}. Log: \`logs/never-silent.jsonl\`.
 - **When to use** (PROACTIVE): someone asks "why did that conversation go quiet?", "why didn't you answer?", or says a reply never came → read \`/never-silent/incidents\` first and answer from it in plain words.
 - Actions that change anything (\`monitoring.neverSilent.actions\`, \`.frameworkFallback\`) are off until the judge has been measured against real screens; with them off, Instar still tells the person the reason.
 `;
@@ -16586,11 +16589,16 @@ Every session shutoff — and every REFUSED shutoff (protected, not-lease-holder
       result.skipped.push('CLAUDE.md: orphaned codex-arm sessions section already present');
     }
 
-    // Never-Silent Conversation (never-silent-conversation spec). Idempotent via the route path.
-    if (!content.includes('/never-silent/incidents')) {
+    // Never-Silent Conversation (never-silent-conversation spec). Idempotent via the heading: sections added before this
+    // one name the route as well, so the route does not show that this section is there.
+    if (!content.includes('## Never-silent conversations')) {
       content += '\n' + NEVER_SILENT_CLAUDEMD_SECTION(this.config.port ?? 4040);
       patched = true;
       result.upgraded.push('CLAUDE.md: added never-silent conversations section');
+    } else if (content.includes(OLD_NEVER_SILENT_OFF_LINE)) {
+      content = content.replace(OLD_NEVER_SILENT_OFF_LINE, NEVER_SILENT_OFF_LINE);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: never-silent conversations are on for every agent');
     } else {
       result.skipped.push('CLAUDE.md: never-silent conversations section already present');
     }

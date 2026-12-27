@@ -1027,6 +1027,194 @@ describe('monitorTick interactive branch — expired login (CMT-1008)', () => {
   });
 });
 
+// ── stale-process-login-expired D7: a dead login in a wording no phrase knows ──
+describe('monitorTick — dead login in an unknown wording', () => {
+  let tmpDir: string;
+  const PANE = 'hello?\n\n⏺ Your access has lapsed, authenticate again\n❯ \n';
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-login-line-'));
+    mockTmuxSessions.clear();
+    newSessionArgvs.length = 0;
+  });
+  afterEach(() => { SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/headless-spawn-reroute.test.ts' }); });
+
+  interface World { pane: string; busy: boolean; home: string | undefined; login: string | null }
+  const JOB = { jobSlug: 'job-x', launchLane: 'rerouted-interactive', completionMode: 'pattern', completionPatterns: ['INSTAR_JOB_COMPLETE_never'], maxLifetimeMinutes: 480 };
+  function seed(id: string, answers: { says?: boolean | Promise<boolean>; refused?: boolean; afterTest?: (world: World) => void }, extra: Record<string, unknown> = {}) {
+    const { manager, state, maintenanceTick } = makeManager({}, tmpDir);
+    state.saveSession({ id, name: id, status: 'running', tmuxSession: `proj-${id}`, startedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+      framework: 'claude-code', subscriptionAccountId: 'acct-a', ...extra } as never);
+    mockTmuxSessions.add(`proj-${id}`);
+    const world: World = { pane: PANE, busy: false, home: '/home/x/.claude-a', login: (answers.refused ?? true) ? 'acct-a|v1' : null };
+    const m = manager as unknown as {
+      isSessionAliveAsync: () => Promise<boolean>; recordBuildContext: () => void; captureOutput: () => string; configHomeForSession: () => string | undefined;
+      hasActiveProcessesMaybeAsync: () => Promise<boolean>; interactiveLoginLastCheckAt: Map<string, number>;
+      loginLineState: Map<string, { since: number; checkedAt?: number }>;
+    };
+    m.isSessionAliveAsync = async () => true;
+    m.recordBuildContext = () => {};
+    m.captureOutput = () => world.pane;
+    m.configHomeForSession = () => world.home;
+    m.hasActiveProcessesMaybeAsync = async () => world.busy;
+    const asked: string[] = [];
+    const tested: string[] = [];
+    const signals: unknown[] = [];
+    const sightings: unknown[] = [];
+    manager.setInteractiveLoginExpiredSink((s) => { signals.push(s); });
+    manager.setLoginExpiredSink((s) => { sightings.push(s); });
+    manager.setLoginLineCheck({
+      saysSignedOut: async (line) => { asked.push(line); return answers.says ?? true; },
+      storedLoginRefusal: async (home, currentOnly) => {
+        if (currentOnly) return world.login;
+        tested.push(home);
+        const refusal = world.login;
+        answers.afterTest?.(world);
+        return refusal;
+      },
+    });
+    /** One monitor round; what it started beside itself is given time to end. */
+    const round = async () => { m.interactiveLoginLastCheckAt.clear(); await maintenanceTick(); await new Promise((r) => setImmediate(r)); };
+    const still = (ms = 61_000) => { const s = m.loginLineState.get(`proj-${id}`); if (s) { s.since -= ms; if (s.checkedAt !== undefined) s.checkedAt -= ms; } };
+    return { m, state, round, still, asked, tested, signals, sightings, world };
+  }
+
+  it('a conversation is handed over once the stored login was refused and the screen still stands', async () => {
+    const env = seed('ll-1', {});
+    await env.round();
+    expect(env.asked).toEqual([]); // first sighting only starts the minute
+    env.still();
+    await env.round();
+    expect(env.asked).toEqual(['Your access has lapsed, authenticate again']);
+    expect(env.tested).toEqual(['/home/x/.claude-a']);
+    expect(env.signals).toEqual([expect.objectContaining({ session: 'proj-ll-1', accountId: 'acct-a', matchedLine: 'a sign-in problem in a wording not seen before', onlyIfRefused: true })]);
+    await env.round();
+    expect(env.signals).toHaveLength(1);
+    expect(env.asked).toHaveLength(1);
+    expect(env.state.getSession('ll-1')!.status).toBe('running');
+  });
+
+  it('a job session is ended, and its account reported only-if-refused', async () => {
+    const env = seed('ll-2', {}, JOB);
+    await env.round();
+    expect(env.state.getSession('ll-2')!.status).toBe('running');
+    env.still(); await env.round();
+    expect(env.state.getSession('ll-2')).toMatchObject({ status: 'killed', endedReason: 'rerouted-login-expired' });
+    expect(env.sightings).toEqual([{ configHome: '/home/x/.claude-a', session: 'proj-ll-2', messageLed: true, onlyIfRefused: true }]);
+  });
+
+  it.each([['a conversation', {}], ['a job', JOB]])('%s stays when the line means something else: one question, no test', async (_n, extra) => {
+    const env = seed('ll-3', { says: false }, extra);
+    await env.round(); env.still();
+    for (let i = 0; i < 3; i++) { await env.round(); env.still(11 * 60_000); }
+    expect(env.asked).toHaveLength(1);
+    expect(env.tested).toEqual([]);
+    expect(env.signals).toEqual([]);
+    expect(env.state.getSession('ll-3')!.status).toBe('running');
+  });
+
+  it.each([['a conversation', {}], ['a job', JOB]])('%s stays when the stored login is not refused; it is tested again only after ten minutes, without a new question', async (_n, extra) => {
+    const env = seed('ll-4', { refused: false }, extra);
+    await env.round(); env.still(); await env.round(); await env.round();
+    expect(env.tested).toHaveLength(1);
+    env.still(11 * 60_000);
+    await env.round();
+    expect(env.tested).toHaveLength(2);
+    expect(env.asked).toHaveLength(1);
+    expect(env.signals).toEqual([]);
+    expect(env.state.getSession('ll-4')!.status).toBe('running');
+  });
+
+  it.each([['a conversation', {}], ['a job', JOB]])('%s stays when anything changed while the login was tested', async (_n, extra) => {
+    const changes: Array<[string, (w: World, env: () => ReturnType<typeof seed>, id: string) => void]> = [
+      ['the login was renewed, same account', (w) => { w.login = null; }],
+      ['a renewed login is refused as well', (w) => { w.login = 'acct-a|v2'; }],
+      ['another folder', (w) => { w.home = '/home/x/.claude-b'; }],
+      ['a folder that cannot be read', (w) => { w.home = undefined; }],
+      ['a moved screen', (w) => { w.pane = `${PANE}one more line\n`; }],
+      ['a running command', (w) => { w.busy = true; }],
+      ['another account', (_w, env, id) => { env().state.saveSession({ ...env().state.getSession(id)!, subscriptionAccountId: 'acct-b' }); }],
+    ];
+    for (const [i, [name, change]] of changes.entries()) {
+      const id = `ll-5-${i}`;
+      const env: ReturnType<typeof seed> = seed(id, { afterTest: (w) => change(w, () => env, id) }, extra);
+      await env.round(); env.still(); await env.round(); await env.round();
+      expect(env.tested, name).toHaveLength(1);
+      expect(env.signals, name).toEqual([]);
+      expect(env.sightings, name).toEqual([]);
+      expect(env.state.getSession(id)!.status, name).toBe('running');
+    }
+  });
+
+  it('a login renewed during a busy spell ends no job afterwards', async () => {
+    const env = seed('ll-9', { afterTest: (w) => { w.busy = true; } }, JOB);
+    await env.round(); env.still(); await env.round();
+    env.world.busy = false;
+    env.world.login = null;
+    await env.round(); env.still(11 * 60_000); await env.round();
+    expect(env.tested).toHaveLength(2); // tested anew, the first refusal is not remembered
+    expect(env.state.getSession('ll-9')!.status).toBe('running');
+  });
+
+  it.each([['a conversation', {}], ['a job', JOB]])('%s: a known phrase in between starts the minute and the question anew', async (_n, extra) => {
+    const env = seed('ll-10', { refused: false }, extra);
+    await env.round(); env.still(); await env.round();
+    env.world.pane = 'hello?\n\n⏺ Login expired · Please run /login\n❯ \n';
+    await env.round();
+    env.world.pane = PANE;
+    env.world.login = 'acct-a|v1';
+    await env.round(); env.still(30_000); await env.round();
+    expect(env.asked).toHaveLength(1);
+    expect(env.signals).toEqual([]);
+    expect(env.state.getSession('ll-10')!.status).toBe('running');
+    env.still(); await env.round();
+    expect(env.asked).toHaveLength(2);
+  });
+
+  it('a job of another engine is never asked about', async () => {
+    const env = seed('ll-11', {}, { ...JOB, framework: 'codex-cli' });
+    await env.round(); env.still(); await env.round();
+    expect(env.m.loginLineState.size).toBe(0);
+    expect(env.asked).toEqual([]);
+    expect(env.state.getSession('ll-11')!.status).toBe('running');
+  });
+
+  it.each([['a conversation', {}], ['a job', JOB]])('%s: the judged line stays out of logs, signals and reports', async (_n, extra) => {
+    const { DegradationReporter } = await import('../../src/monitoring/DegradationReporter.js');
+    const reports = vi.spyOn(DegradationReporter.getInstance(), 'report');
+    const outputs = (['log', 'warn', 'error'] as const).map((k) => vi.spyOn(console, k));
+    const env = seed('ll-12', {}, extra);
+    env.world.pane = '⏺ Access of someone@example.test has lapsed\n❯ \n';
+    await env.round(); env.still(); await env.round();
+    expect(env.asked).toHaveLength(1);
+    expect(env.signals.length + env.sightings.length).toBe(1);
+    const said = JSON.stringify([env.signals, env.sightings, reports.mock.calls, ...outputs.map((o) => o.mock.calls)]);
+    for (const spy of [reports, ...outputs]) spy.mockRestore();
+    expect(said).toContain('a sign-in problem in a wording not seen before');
+    expect(said).not.toContain('someone@example.test');
+  });
+
+  it('nothing is asked while a command runs, or for an ordinary waiting screen', async () => {
+    const busy = seed('ll-6', {});
+    busy.world.busy = true;
+    await busy.round(); busy.still(); await busy.round();
+    const waiting = seed('ll-7', {});
+    waiting.world.pane = '⏺ One\n  two\n  three\n  four\n\n❯ \n';
+    await waiting.round(); waiting.still(); await waiting.round();
+    expect([...busy.asked, ...waiting.asked]).toEqual([]);
+  });
+
+  it('the round does not wait for the answer', async () => {
+    let answer!: (yes: boolean) => void;
+    const env = seed('ll-8', { says: new Promise<boolean>((r) => { answer = r; }) });
+    await env.round(); env.still(); await env.round(); await env.round(); // both rounds end with the question open
+    expect(env.asked).toHaveLength(1);
+    expect(env.signals).toEqual([]);
+    answer(true);
+    await env.round();
+    expect(env.signals).toHaveLength(1);
+  });
+});
+
 // ── Boot reconciliation: surviving rerouted job session is killed (O3) ──
 describe('purgeDeadSessions — rerouted-job boot reconciliation', () => {
   let tmpDir: string;

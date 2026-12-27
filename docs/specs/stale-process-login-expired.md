@@ -131,6 +131,35 @@ Change in `InteractiveLoginExpiredRecovery`:
 - Each probe is one `fast`-tier turn with no tools, metered in the feature-metrics ledger.
 - At most 3 in-place session refreshes per account per 10 min, plus the existing per-session cooldown.
 
+### D7. A dead login in an unknown wording (added 2026-12-26)
+
+`LoginExpiredSignature` knows fixed phrases. A new wording of the CLI went unseen: a rerouted job held its slot up to
+its lifetime, a conversation stayed unanswered. The phrases stay the fast path and are unchanged. Beside them:
+
+1. **When.** A Claude Code session shows no known phrase, its screen has not changed for the dwell (60 s), and the last
+   thing on it is a short message of the program (at most 3 lines and 300 characters, not a tool call). An ordinary
+   waiting screen, with a longer answer or none, costs nothing. A session with a command, helper or watch still running
+   in it is left alone. Sign-in helper sessions are skipped.
+2. **What is asked.** One question to Jev per still screen: does the program itself say its login no longer works? Only
+   that line is sent, after recognized patterns of secrets, e-mail addresses, names and ids are masked (a name in no
+   such pattern stays); if masking fails, nothing is sent. No
+   second model, at most 200 questions a day, counted under `SessionManager.loginLineJudge`. No key, no answer, or less than
+   0.7 certainty reads as "no".
+3. **What decides.** On a "yes" the STORED login is tested by D1's call, within its limits (D1b). Only `refused` acts.
+   `ok` proves the login works and cannot tell a stale process from a healthy conversation, so nothing is
+   restarted; `pending` and `inconclusive` change nothing and are tried again after 10 minutes. This is stricter than
+   D2, where the phrase itself is evidence.
+4. **When it acts.** Everything runs beside the monitor's round and nothing is remembered as refused. Right before
+   acting, the same session, account, login folder and unchanged screen must be found again with nothing running, and
+   the refusal must still hold for the credential stored at that moment (account and credential version). A renewed
+   login, another folder or one that cannot be read stops it. Then the existing paths take over: a job session is
+   ended (`rerouted-login-expired`), a conversation goes to the recovery, and the account is marked only while
+   the call still reads `refused` (`onlyIfRefused`). A known phrase in between starts all of it anew.
+5. **What is written down.** Logs, signals and reports name a fixed reason, never the judged line.
+
+**Limits.** A login whose stored token has under 15 minutes left, or has expired, is not tested (D1a), so there it stays
+as before. `freshLoginProbe.enabled: false` switches this off too, since without the call nothing reads `refused`.
+
 ### D6. Switch and rollout
 
 `subscriptionPool.freshLoginProbe.enabled`, read on every call through `liveConfig`. **Default on everywhere** (User-Facing Fixes Ship Live): this is the fix for an operator-visible fault (a working account benched, a sign-in restarting itself), and every failure path of the probe falls back to today's behaviour. Its cost is bounded (at most 12 one-turn calls per account per day, only while an account shows an expired screen). The CMT-1438 dev-gate convention is for new capabilities; this change only narrows an existing false positive. `false` ⇒ nothing is probed, no cached verdict is read, and D4's new branch is never reached, which is exactly today's behaviour. The key is not registered in `devGatedFeatures.ts`. Like the neighbouring `subscriptionPool.loginExpiredSwap.enabled`, its default lives in code (an absent key reads as on), so existing agents get it with the update and no config migration is needed; an operator `false` in config is honoured live.

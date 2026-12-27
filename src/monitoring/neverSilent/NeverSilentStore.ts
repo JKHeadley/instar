@@ -78,7 +78,7 @@ export interface PendingNoticeRender {
   outcome?: 'started' | 'succeeded' | 'refused' | 'exhausted' | null;
   target?: string | null;
   askReason?: 'pinned' | 'replay';
-  waitingReason?: 'restarting-sign-in';
+  waitingReason?: 'restarting-sign-in' | 'nobody-asked';
 }
 export type PhoneRouteState = 'none' | 'dispatching' | 'accepted' | 'queued' | 'fanned' | 'unconfirmed' | 'suppressed' | 'over-ceiling' | 'unrouted';
 export interface PendingNotice {

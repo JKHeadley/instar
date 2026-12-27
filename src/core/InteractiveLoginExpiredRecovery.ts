@@ -37,6 +37,8 @@ export interface InteractiveLoginExpiredSignal {
   matchedLine: string;
   /** `protectedSessions` member — never moved automatically. */
   protected: boolean;
+  /** The wording was judged, not known (spec stale-process-login-expired D7): act only while the stored login reads refused. */
+  onlyIfRefused?: boolean;
 }
 
 export type InteractiveLoginExpiredOutcome =
@@ -69,7 +71,7 @@ export interface InteractiveLoginExpiredResult {
 
 export interface InteractiveLoginExpiredRecoveryDeps {
   /** QuotaPoller.observeCliLoginExpired — the pool authority. `opts.awaitProbeMs` lets it test the stored login first. */
-  observe: (input: { configHome: string; session: string }, opts?: { awaitProbeMs?: number }) => Promise<{
+  observe: (input: { configHome: string; session: string; onlyIfRefused?: boolean }, opts?: { awaitProbeMs?: number }) => Promise<{
     accountId: string | null; marked: boolean; accountStatus?: string | null;
     probe?: 'ok' | 'refused' | 'pending' | 'inconclusive'; staleProcess?: boolean;
   }>;
@@ -151,7 +153,7 @@ export class InteractiveLoginExpiredRecovery {
     let observeFailed = false;
     if (signal.configHome) {
       const staleOn = Boolean(this.deps.staleProcessEnabled?.() && this.deps.refreshInPlace);
-      try { observed = await this.deps.observe({ configHome: signal.configHome, session: signal.session }, staleOn ? { awaitProbeMs: STALE_PROCESS_PROBE_WAIT_MS } : undefined); }
+      try { observed = await this.deps.observe({ configHome: signal.configHome, session: signal.session, ...(signal.onlyIfRefused ? { onlyIfRefused: true } : {}) }, staleOn ? { awaitProbeMs: STALE_PROCESS_PROBE_WAIT_MS } : undefined); }
       catch (err) { // @silent-fallback-ok — the swap below does not depend on the marking succeeding
         observeFailed = true;
         this.logger.warn(`[LoginExpiredRecovery] pool marking for ${signal.session} failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -159,6 +161,7 @@ export class InteractiveLoginExpiredRecovery {
     }
     const accountId = signal.accountId ?? observed.accountId;
     const base = { accountId, marked: observed.marked };
+    if (signal.onlyIfRefused && observed.probe !== 'refused') return { ...base, outcome: 'not-confirmed' };
 
     if (signal.protected) return { ...base, outcome: 'protected' };
     const staleOn = Boolean(this.deps.staleProcessEnabled?.() && this.deps.refreshInPlace);

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  ConversationSilenceJudge, preparePane, scrubPane, parseRefereeVerdict, PANE_BUDGET_CHARS, type SilenceEvidence,
+  ConversationSilenceJudge, NOBODY_ASKED, preparePane, scrubPane, parseRefereeVerdict, PANE_BUDGET_CHARS, type SilenceEvidence,
 } from '../../src/monitoring/neverSilent/ConversationSilenceJudge.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 
@@ -65,7 +65,7 @@ describe('ConversationSilenceJudge', () => {
   it('no Jev key and no independent referee ⇒ undetermined (which is still told)', async () => {
     const j = new ConversationSilenceJudge({ readJevKey: () => null, pickReferee: () => null });
     const v = await j.judge(evidence());
-    expect(v).toMatchObject({ silenceClass: 'undetermined', route: 'none', actionsSinceMessage: 'unknown' });
+    expect(v).toMatchObject({ silenceClass: 'undetermined', route: NOBODY_ASKED, calls: 0, actionsSinceMessage: 'unknown' });
   });
 
   it('a referee that throws or answers garbage ⇒ undetermined', async () => {
@@ -74,6 +74,54 @@ describe('ConversationSilenceJudge', () => {
     const b = await new ConversationSilenceJudge({ readJevKey: () => null, pickReferee: () => ({ name: 'r', provider: referee('I think it is a login problem') }) }).judge(evidence());
     expect(a.silenceClass).toBe('undetermined');
     expect(b.silenceClass).toBe('undetermined');
+  });
+
+  it('an unsure Jev with no referee was asked: that is not "nobody"', async () => {
+    const j = new ConversationSilenceJudge({ readJevKey: () => 'k', fetchImpl: jevFetch({ choice: 'crashed', p: 0.4 }), pickReferee: () => null });
+    expect(await j.judge(evidence())).toMatchObject({ silenceClass: 'undetermined', route: 'none', calls: 1 });
+  });
+
+  describe('a second referee', () => {
+    const answer = '{"class":"working-slow","confidence":0.9,"actions":"none"}';
+    const pair = (first: IntelligenceProvider, second: IntelligenceProvider | null, refereeTimeoutMs?: number) => new ConversationSilenceJudge({
+      readJevKey: () => null, ...(refereeTimeoutMs ? { refereeTimeoutMs } : {}),
+      pickReferee: (_stuck, failed) => (!failed ? { name: 'one:a', provider: first } : failed.name === 'one:a' && second ? { name: 'two:b', provider: second } : null),
+    });
+    const recording = (log: string[], name: string, reply: string | null): IntelligenceProvider => ({
+      evaluate: (_prompt: string, options?: { timeoutMs?: number; signal?: AbortSignal }) => {
+        log.push(`${name} ${options?.timeoutMs}`);
+        if (reply !== null) return Promise.resolve(reply);
+        return new Promise<string>((_resolve, reject) => {
+          setTimeout(() => reject(new Error('timed out')), options!.timeoutMs);
+          options!.signal!.addEventListener('abort', () => log.push(`${name} ended`), { once: true });
+        });
+      },
+    } as unknown as IntelligenceProvider);
+
+    it('is asked when the first gives no answer, in the same time overall and after the first call has ended', async () => {
+      const log: string[] = [];
+      const v = await pair(recording(log, 'first', null), recording(log, 'second', answer), 80).judge(evidence());
+      expect(v).toMatchObject({ silenceClass: 'working-slow', route: 'two:b', calls: 2 });
+      expect(log.slice(0, 3)).toEqual(['first 40', 'first ended', 'second 40']);
+    });
+
+    it('is not asked when the first answers', async () => {
+      const log: string[] = [];
+      const v = await pair(recording(log, 'first', answer), recording(log, 'second', answer)).judge(evidence());
+      expect(v).toMatchObject({ route: 'one:a', calls: 1 });
+      expect(log.filter((l) => l.startsWith('second'))).toEqual([]);
+    });
+
+    it('is not there: the only one keeps the whole time', async () => {
+      const log: string[] = [];
+      await pair(recording(log, 'first', answer), null).judge(evidence());
+      expect(log[0]).toBe('first 60000');
+    });
+
+    it('gives no answer either: undetermined after two calls', async () => {
+      const down = { evaluate: async () => { throw new Error('down'); } } as unknown as IntelligenceProvider;
+      expect(await pair(down, down).judge(evidence())).toMatchObject({ silenceClass: 'undetermined', route: 'two:b', calls: 2 });
+    });
   });
 
   it('a referee that never returns is bounded by its deadline', async () => {
