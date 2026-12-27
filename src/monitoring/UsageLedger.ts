@@ -29,6 +29,7 @@ import { registerSqliteHandle } from '../core/SqliteRegistry.js';
 import { NativeModuleHealer } from '../memory/NativeModuleHealer.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import type { UsageSnapshotInput } from './UsageLedgerSnapshot.worker.js';
+import { SqliteReadOffThread, type SqliteQuery } from './sqliteReadOffThread.js';
 import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK, ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
 import type { ServedAccountResolver, ServedAttribution, ServedBasis } from './servedAccount.js';
 
@@ -444,6 +445,7 @@ export interface AggregateRow {
   reportedActualUsd: number;
   reportedPlanRateUsd: number;
 }
+interface ServedFilter { identity?: string; bases?: readonly ServedBasis[]; fableOnly?: boolean }
 export interface ServedAggregateRow {
   bucket: number;
   model: string | null;
@@ -601,6 +603,7 @@ export class UsageLedger {
   private readonly db: BetterSqliteDatabase;
   private readonly opts: Required<Omit<UsageLedgerOptions, 'databaseFactory' | 'otherAgentHomes' | 'poolHomes' | 'servedAccount'>> & { otherAgentHomes: string[] };
   private readonly served: UsageLedgerOptions['servedAccount'];
+  private readonly reads: SqliteReadOffThread;
   private readonly roots = new Map<string, CoverageRoot>();
   private readonly codexRoots = new Map<string, CoverageRoot>();
   private readonly poolHomes: UsageLedgerOptions['poolHomes'];
@@ -618,6 +621,7 @@ export class UsageLedger {
   constructor(opts: UsageLedgerOptions) {
     this.poolHomes = opts.poolHomes;
     this.served = opts.servedAccount;
+    this.reads = new SqliteReadOffThread(opts.dbPath, 'Usage ledger');
     this.refreshPoolRoots();
     this.opts = {
       maxDepth: 3,
@@ -2035,33 +2039,48 @@ export class UsageLedger {
    * rollups: transcript/rollout rows `counted`; invocation rows `counted` with their tokens, and
    * `paired` invocations for their call only (their tokens moved to the transcript rows).
    */
-  servedAggregate(sinceMs: number, untilMs: number, filter: { identity?: string; bases?: readonly ServedBasis[]; fableOnly?: boolean } = {}): ServedAggregateRow[] {
+  private servedAggregateQuery(sinceMs: number, untilMs: number, filter: ServedFilter): SqliteQuery {
     const where: string[] = ['ts >= @since', 'ts < @until', `(status = 'counted' OR (grain = 'invocation' AND status = 'paired'))`];
     const params: Record<string, unknown> = { since: sinceMs, until: untilMs };
     if (filter.identity !== undefined) { where.push('served_identity = @identity'); params.identity = filter.identity; }
-    if (filter.bases && filter.bases.length) {
-      where.push(`COALESCE(served_basis, 'before-attribution') IN (${filter.bases.map((_, i) => `@b${i}`).join(', ')})`);
-      filter.bases.forEach((b, i) => { params[`b${i}`] = b; });
-    }
+    if (filter.bases && filter.bases.length) { where.push(`COALESCE(served_basis, 'before-attribution') IN (${filter.bases.map((_, i) => `@b${i}`).join(', ')})`); filter.bases.forEach((b, i) => { params[`b${i}`] = b; }); }
     if (filter.fableOnly) where.push(`LOWER(COALESCE(model, '')) LIKE '%fable%'`);
     const paired = `(grain = 'invocation' AND status = 'paired')`;
-    const rows = this.db.prepare(`SELECT
-        (ts / ${DAY_MS}) * ${DAY_MS} AS bucket, model, framework,
-        COALESCE(served_basis, 'before-attribution') AS basis, served_identity AS identity,
-        served_account_id AS served, account_id AS tagged,
-        COUNT(*) AS calls,
-        SUM(CASE WHEN ${paired} THEN 0 ELSE COALESCE(tok_input, 0) END) AS input,
-        SUM(CASE WHEN ${paired} THEN 0 ELSE COALESCE(tok_cache_read, 0) END) AS cache_read,
-        SUM(CASE WHEN ${paired} THEN 0 ELSE COALESCE(tok_cache_write, 0) END) AS cache_write,
-        SUM(CASE WHEN ${paired} THEN 0 ELSE COALESCE(tok_output, 0) END) AS output
-      FROM usage_events WHERE ${where.join(' AND ')}
-      GROUP BY bucket, model, framework, basis, identity, served, tagged`).all(params) as Array<Record<string, unknown>>;
-    return rows.map(r => ({
-      bucket: Number(r.bucket), model: (r.model as string) ?? null, framework: r.framework as string,
-      basis: r.basis as ServedBasis, identity: (r.identity as string) ?? null, served: (r.served as string) ?? null,
-      tagged: (r.tagged as string) ?? null, calls: Number(r.calls),
-      input: Number(r.input), cacheRead: Number(r.cache_read), cacheWrite: Number(r.cache_write), output: Number(r.output),
-    }));
+    return { sql: `SELECT (ts / ${DAY_MS}) * ${DAY_MS} AS bucket, model, framework, COALESCE(served_basis, 'before-attribution') AS basis, served_identity AS identity, served_account_id AS served, account_id AS tagged, COUNT(*) AS calls, SUM(CASE WHEN ${paired} THEN 0 ELSE COALESCE(tok_input, 0) END) AS input, SUM(CASE WHEN ${paired} THEN 0 ELSE COALESCE(tok_cache_read, 0) END) AS cache_read, SUM(CASE WHEN ${paired} THEN 0 ELSE COALESCE(tok_cache_write, 0) END) AS cache_write, SUM(CASE WHEN ${paired} THEN 0 ELSE COALESCE(tok_output, 0) END) AS output FROM usage_events WHERE ${where.join(' AND ')} GROUP BY bucket, model, framework, basis, identity, served, tagged`, params };
+  }
+
+  private mapServedAggregateRows(rows: Array<Record<string, unknown>>): ServedAggregateRow[] {
+    return rows.map(r => ({ bucket: Number(r.bucket), model: (r.model as string) ?? null, framework: r.framework as string, basis: r.basis as ServedBasis, identity: (r.identity as string) ?? null, served: (r.served as string) ?? null, tagged: (r.tagged as string) ?? null, calls: Number(r.calls), input: Number(r.input), cacheRead: Number(r.cache_read), cacheWrite: Number(r.cache_write), output: Number(r.output) }));
+  }
+
+  /** One answer per range, all read by one worker away from the server thread. */
+  async servedAggregatesAsync(ranges: ReadonlyArray<{ start: number; end: number }>, filter: ServedFilter = {}): Promise<ServedAggregateRow[][]> {
+    if (this.opts.dbPath === ':memory:') return ranges.map(r => this.servedAggregate(r.start, r.end, filter));
+    if (!ranges.length) return [];
+    const answers = await this.reads.read(ranges.map(r => this.servedAggregateQuery(r.start, r.end, filter)));
+    return answers.map(rows => this.mapServedAggregateRows(rows as Array<Record<string, unknown>>));
+  }
+
+  private accountMismatchesQueries(sinceMs: number, limit: number, after: { lastTs: number; sessionId: string } | null): SqliteQuery[] {
+    const base = `FROM usage_events WHERE ts >= @since AND account_id IS NOT NULL AND served_account_id IS NOT NULL AND account_id <> served_account_id AND served_basis IN ('ledger-verified', 'enrollment-confirmed', 'identity-unconfirmed') AND status = 'counted'`;
+    const params = { since: sinceMs, limit, afterTs: after?.lastTs ?? null, afterSession: after?.sessionId ?? '' };
+    return [{ sql: `SELECT COUNT(*) AS n FROM (SELECT session_id ${base} GROUP BY session_id, account_id, served_account_id, served_basis)`, params }, { sql: `SELECT * FROM (SELECT session_id AS sessionId, account_id AS tagged, served_account_id AS served, served_basis AS servedBasis, COUNT(*) AS requests, MIN(ts) AS firstTs, MAX(ts) AS lastTs ${base} GROUP BY session_id, account_id, served_account_id, served_basis) WHERE (@afterTs IS NULL OR lastTs < @afterTs OR (lastTs = @afterTs AND sessionId > @afterSession)) ORDER BY lastTs DESC, sessionId ASC LIMIT @limit`, params }];
+  }
+
+  private mapAccountMismatchRows(totalRows: Array<{ n: number }>, rows: AccountMismatch[]): { rows: AccountMismatch[]; total: number } {
+    return { rows: rows.map(r => ({ ...r, confirmed: r.servedBasis !== 'identity-unconfirmed' })), total: Number(totalRows[0]?.n ?? 0) };
+  }
+
+  async accountMismatchesAsync(sinceMs: number, limit: number, after: { lastTs: number; sessionId: string } | null): Promise<{ rows: AccountMismatch[]; total: number }> {
+    if (this.opts.dbPath === ':memory:') return this.accountMismatches(sinceMs, limit, after);
+    const queries = this.accountMismatchesQueries(sinceMs, limit, after);
+    const [totalRows, rows] = await this.reads.read(queries);
+    return this.mapAccountMismatchRows(totalRows as Array<{ n: number }>, rows as AccountMismatch[]);
+  }
+
+  servedAggregate(sinceMs: number, untilMs: number, filter: ServedFilter = {}): ServedAggregateRow[] {
+    const query = this.servedAggregateQuery(sinceMs, untilMs, filter);
+    return this.mapServedAggregateRows(this.db.prepare(query.sql).all(query.params) as Array<Record<string, unknown>>);
   }
 
   /**
@@ -2069,19 +2088,10 @@ export class UsageLedger {
    * Only rows whose basis can name an account count. Paged by `(lastTs desc, sessionId)`.
    */
   accountMismatches(sinceMs: number, limit: number, after: { lastTs: number; sessionId: string } | null): { rows: AccountMismatch[]; total: number } {
-    const base = `FROM usage_events WHERE ts >= @since AND account_id IS NOT NULL AND served_account_id IS NOT NULL
-      AND account_id <> served_account_id AND served_basis IN ('ledger-verified', 'enrollment-confirmed', 'identity-unconfirmed')
-      AND status = 'counted'`;
-    const total = (this.db.prepare(`SELECT COUNT(*) AS n FROM (SELECT session_id ${base} GROUP BY session_id, account_id, served_account_id, served_basis)`)
-      .get({ since: sinceMs }) as { n: number }).n;
-    const rows = this.db.prepare(`SELECT * FROM (
-        SELECT session_id AS sessionId, account_id AS tagged, served_account_id AS served, served_basis AS servedBasis,
-          COUNT(*) AS requests, MIN(ts) AS firstTs, MAX(ts) AS lastTs ${base}
-        GROUP BY session_id, account_id, served_account_id, served_basis)
-      WHERE (@afterTs IS NULL OR lastTs < @afterTs OR (lastTs = @afterTs AND sessionId > @afterSession))
-      ORDER BY lastTs DESC, sessionId ASC LIMIT @limit`)
-      .all({ since: sinceMs, limit, afterTs: after?.lastTs ?? null, afterSession: after?.sessionId ?? '' }) as AccountMismatch[];
-    return { rows: rows.map(r => ({ ...r, confirmed: r.servedBasis !== 'identity-unconfirmed' })), total };
+    const [totalQuery, rowsQuery] = this.accountMismatchesQueries(sinceMs, limit, after);
+    const totalRows = this.db.prepare(totalQuery.sql).all(totalQuery.params) as Array<{ n: number }>;
+    const rows = this.db.prepare(rowsQuery.sql).all(rowsQuery.params) as AccountMismatch[];
+    return this.mapAccountMismatchRows(totalRows, rows);
   }
 
   // ── Slice 4: backed-up snapshot ─────────────────────────────────────
@@ -2333,6 +2343,7 @@ export class UsageLedger {
     if (this.closed) return;
     this.closed = true;
     void this.transcriptReader?.close().catch(error => console.warn('[UsageLedger] transcript worker shutdown failed:', error));
+    this.reads.close();
     try { this.db.close(); } catch { /* @silent-fallback-ok: filesystem race: the file is re-examined on the next tick */ /* already closed */ }
   }
 }

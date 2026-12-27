@@ -111,7 +111,7 @@ export function mountUsageAccountRoutes(router: Router, get: () => UsageRouteDep
       const defaultSince = switchOnSince(history) ?? t - 7 * DAY_MS;
       const sinceMs = req.query.since ? parseSince(req.query.since, t, 90 * DAY_MS, 7 * DAY_MS).sinceMs : Math.max(defaultSince, t - 90 * DAY_MS);
       const untilMs = parseUntil(req.query.until, t);
-      const local = localAccountsReport(d.ledger, d.prices, { sinceMs, untilMs, switchHistory: history });
+      const local = await localAccountsReport(d.ledger, d.prices, { sinceMs, untilMs, switchHistory: history });
       if (req.query.scope === 'local') { res.json(local); return; }
       const { got, notAnswered } = await fanOut<LocalAccountsReport>(s, `/usage/accounts?scope=local&since=${sinceMs}&until=${untilMs}`,
         (body) => (body.schema === 'usage-accounts/1' && Array.isArray(body.logins) && Array.isArray(body.unidentified) ? body as unknown as LocalAccountsReport : null));
@@ -128,14 +128,14 @@ export function mountUsageAccountRoutes(router: Router, get: () => UsageRouteDep
   });
 
   // One machine's interval spend for one login (the size-of-a-point fan-out target).
-  router.get('/usage/accounts/spend', (req, res) => {
+  router.get('/usage/accounts/spend', async (req, res) => {
     const x = deps(res); if (!x) return;
     const { d, s } = x;
     try {
       const account = typeof req.query.account === 'string' && ACCOUNT_ID_RE.test(req.query.account) ? req.query.account : null;
       if (!account) throw new UsageQueryError('account must be a pool account id');
       const identity = typeof req.query.identity === 'string' && /^[a-z]+:[0-9a-f]{16}$/.test(req.query.identity) ? req.query.identity : null;
-      res.json({ schema: 'usage-interval-spend/1', ...localIntervalSpend(d.ledger, d.prices, {
+      res.json({ schema: 'usage-interval-spend/1', ...await localIntervalSpend(d.ledger, d.prices, {
         identity, accountId: account, intervals: parseIntervals(req.query.intervals), fableOnly: req.query.fable === '1', switchHistory: s.switchHistory.list(),
       }) });
     } catch (err) { fail(res, '/usage/accounts/spend', err); }
@@ -166,7 +166,7 @@ export function mountUsageAccountRoutes(router: Router, get: () => UsageRouteDep
         for (const c of cycles) {
           const intervals = c.segments.map(sg => `${sg.start}-${sg.end}`).join(',');
           const fable = w === 'fable';
-          const local = localIntervalSpend(d.ledger, d.prices, { identity, accountId: account, intervals: c.segments, fableOnly: fable, switchHistory: s.switchHistory.list() });
+          const local = await localIntervalSpend(d.ledger, d.prices, { identity, accountId: account, intervals: c.segments, fableOnly: fable, switchHistory: s.switchHistory.list() });
           let parts: IntervalSpend[] = [local];
           let notAnswered: string[] = [];
           if (intervals) {
@@ -195,13 +195,13 @@ export function mountUsageAccountRoutes(router: Router, get: () => UsageRouteDep
       if (req.query.scope === 'local') {
         const after = typeof req.query.after === 'string' && /^\d+:[\w.:-]{1,128}$/.test(req.query.after)
           ? { lastTs: Number(req.query.after.split(':')[0]), sessionId: req.query.after.slice(req.query.after.indexOf(':') + 1) } : null;
-        const page = d.ledger.accountMismatches(sinceMs, limit, after);
+        const page = await d.ledger.accountMismatchesAsync(sinceMs, limit, after);
         res.json({ schema: 'usage-mismatches/1', machineId: d.ledger.machineId, total: page.total, rows: page.rows, full: page.rows.length === limit });
         return;
       }
       const cursor = decodeCursor(req.query.cursor);
       const selfCur = cursor[d.ledger.machineId] ?? null;
-      const selfPage = d.ledger.accountMismatches(sinceMs, limit, selfCur);
+      const selfPage = await d.ledger.accountMismatchesAsync(sinceMs, limit, selfCur);
       const pages: Array<{ machineId: string; rows: MismatchRow[]; full: boolean; total: number }> = [
         { machineId: d.ledger.machineId, rows: selfPage.rows, full: selfPage.rows.length === limit, total: selfPage.total },
       ];

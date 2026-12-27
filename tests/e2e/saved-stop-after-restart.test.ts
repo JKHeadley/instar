@@ -335,4 +335,40 @@ describe('a stop still counts after a server restart', () => {
     expect(res.body).toEqual({ ok: false, topic: key });
     expect(stops).toEqual(recorded);
   });
+
+  it('a stop that cannot be saved is answered as an error; the wish to stop is recorded and queued starts are cancelled', async () => {
+    vi.useRealTimers();
+    const file = path.join(dir, 'autonomous', `${TOPIC}.local.md`);
+    const record = `---\nactive: true\npaused: false\ngoal: "an invented goal"\nreport_topic: "${TOPIC}"\n---\n\ntask\n`;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, record);
+    const stops: Array<number | null> = [], cancelled: number[] = [];
+    const app = express();
+    app.use(createRoutes({
+      config: { projectName: 'test', projectDir: dir, stateDir: dir, port: 0 }, startTime: new Date(), sessionManager: { listRunningSessions: () => [] }, telegram: null, sentinel: null,
+      state: { getCoherenceJournal: () => undefined, getJobState: () => null, getSession: () => null, queryEvents: () => [] },
+      operatorStopRecorder: (topicId: number | null) => { stops.push(topicId); },
+      resumeQueue: { cancelByTopic: (topicId: number) => { cancelled.push(topicId); } },
+    } as never));
+    // Only the writes to the run's record are cut short: 20 bytes, then the disk is full.
+    const real = { open: fs.openSync, write: fs.writeSync as (...a: unknown[]) => number };
+    let record0 = -1, first = true;
+    const open = vi.spyOn(fs, 'openSync').mockImplementation(((p: fs.PathLike, ...rest: never[]) => {
+      const fd = real.open(p, ...rest);
+      if (String(p).includes(`${TOPIC}.local.md`) && rest[0] === 'w') record0 = fd;
+      return fd;
+    }) as typeof fs.openSync);
+    const write = vi.spyOn(fs, 'writeSync').mockImplementation(((fd: number, data: string | Uint8Array, ...rest: unknown[]) => {
+      if (fd !== record0) return real.write(fd, data, ...rest);
+      if (!first) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+      first = false;
+      return real.write(fd, Buffer.from(data as Uint8Array), 0, 20);
+    }) as typeof fs.writeSync);
+    let res: request.Response;
+    try { res = await request(app).post(`/autonomous/sessions/${TOPIC}/stop`); } finally { write.mockRestore(); open.mockRestore(); }
+    expect(res.status).toBe(500);
+    expect(res.body).toMatchObject({ ok: false, topic: String(TOPIC) });
+    expect([stops, cancelled]).toEqual([[TOPIC], [TOPIC]]);
+    expect(fs.readFileSync(file, 'utf8')).toBe(record);
+  });
 });

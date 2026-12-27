@@ -1,0 +1,162 @@
+{
+  "ts": "2026-12-27T00:51:11.863Z",
+  "slug": "group-closed-orders-and-long-reports",
+  "headCommit": "d4d15017522a9e2d74eddaae8665ceb32a22730b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/SafeFsExecutor.ts matches SafeFsExecutor (destructive-fs funnel)",
+    "safety-invariant proximity: src/monitoring/TokenLedger.ts matches token handling",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 10,
+  "loc": 308,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/AutonomousSessions.ts",
+      "src/core/SafeFsExecutor.ts",
+      "src/data/awareness/orders-come-back.md",
+      "src/monitoring/SqliteRead.worker.ts",
+      "src/monitoring/TokenLedger.ts",
+      "src/monitoring/UsageLedger.ts",
+      "src/monitoring/servedAccountReport.ts",
+      "src/monitoring/sqliteReadOffThread.ts",
+      "src/server/routes.ts",
+      "src/server/usageAccountRoutes.ts"
+    ],
+    "addedLines": 197,
+    "deletedLines": 111
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4882bd55dde26e02ffc414e0e49d5cc5315624d8934b6bd19f4be9ee54c53267",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T00-50-45-159Z-group-closed-orders-and-long-reports-afca3f96.json",
+      "hash": "37eb2b2112cdb43c887a17785f6211248fc7cbed",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-closed-orders-and-long-reports.md",
+      "hash": "1f9a75eb01933c67990d8716aaf9ca8266471f16",
+      "stagedHash": "1f9a75eb01933c67990d8716aaf9ca8266471f16"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 82
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/AutonomousSessions.ts",
+        "added": 17,
+        "deleted": 39,
+        "baseBlob": "e30d48a76184de028d85fd970424b7198d744f40",
+        "stagedBlob": "d8a6caff208376588f8a6206c99a96cd229f5041"
+      },
+      {
+        "path": "src/core/SafeFsExecutor.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "521ae0e1337e69efa724ddefd8e893c3aa44c969",
+        "stagedBlob": "5461d96904ec906bdb63d3255b95dd9cb3d74db2"
+      },
+      {
+        "path": "src/data/awareness/orders-come-back.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "01afbe6846e2f48e9c056a9eae09f59033d25fa1",
+        "stagedBlob": "dab025eae18c69bc9aaa731e642d1a6771fd5c90"
+      },
+      {
+        "path": "src/monitoring/SqliteRead.worker.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ff8a28ca9abbc941ed9137d35e5283840e0348b5"
+      },
+      {
+        "path": "src/monitoring/TokenLedger.ts",
+        "added": 24,
+        "deleted": 19,
+        "baseBlob": "851971f0d8a65331b2a8cc81710443474d4b6548",
+        "stagedBlob": "a9f2871eafa73baf10298fd2f2df0905474b9998"
+      },
+      {
+        "path": "src/monitoring/UsageLedger.ts",
+        "added": 46,
+        "deleted": 35,
+        "baseBlob": "f05d8e10f2a68ccac58e6efabfaead96c71e5840",
+        "stagedBlob": "bf3d83853aafac81f8886a5de1ddfac5a3f4921a"
+      },
+      {
+        "path": "src/monitoring/servedAccountReport.ts",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "af2861f454fba107b9b664544fd5ca4ed2a0d87b",
+        "stagedBlob": "c6cc6bdf5ce6eeb5953665adcd127695d58588b0"
+      },
+      {
+        "path": "src/monitoring/sqliteReadOffThread.ts",
+        "added": 59,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "52b95f3f1bc6567797441e0ad9fe4e7f18e84841"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 21,
+        "deleted": 5,
+        "baseBlob": "4b21659ce0e06b9728e85922fec444f11594b3a6",
+        "stagedBlob": "b22f59a0cd95a78158308675237c3a720fd8b6ee"
+      },
+      {
+        "path": "src/server/usageAccountRoutes.ts",
+        "added": 6,
+        "deleted": 6,
+        "baseBlob": "71035fb7bbf213f402d272148550296750583a7d",
+        "stagedBlob": "81d5dbd4fd257b2936460434793297ea79601170"
+      }
+    ]
+  }
+}

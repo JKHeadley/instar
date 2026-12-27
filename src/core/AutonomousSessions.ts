@@ -101,19 +101,11 @@ export function setAutonomousPreparationState(
     ? content.replace(/^preparation_state:.*$/m, line)
     : content.replace(/^active:.*$/m, (match) => `${match}\n${line}`);
   if (next === content) return readField(content, 'preparation_state') === target;
-  const tmp = `${file}.${process.pid}.preparation.tmp`;
   try {
-    const fd = fs.openSync(tmp, 'w', 0o600);
-    try { fs.writeSync(fd, next, null, 'utf8'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-    fs.renameSync(tmp, file);
+    SafeFsExecutor.atomicWriteFileSync(file, next, { operation: 'AutonomousSessions.setPreparationState', mode: 0o600 });
     return true;
   } catch {
     // @silent-fallback-ok — the caller receives false; no preparation transition is claimed.
-    try {
-      if (fs.existsSync(tmp)) SafeFsExecutor.safeUnlinkSync(tmp, { operation: 'AutonomousSessions.setPreparationState.cleanup' });
-    } catch {
-      // @silent-fallback-ok — a stale temp file is non-authoritative and never becomes the carrier.
-    }
     return false;
   }
 }
@@ -450,16 +442,7 @@ export function suspendAutonomousTopicForMove(
   // refresh re-emits nothing; the scanner's op-key dedupe would collapse it
   // anyway). Before the rewrite, so listAutonomousJobs reads the live file.
   if (wasActive) emitStopped(journal, stateDir, topic, f);
-  // Atomic snapshot: temp file in the SAME directory, fsync'd, renamed over.
-  const tmp = `${f}.tmp-move`;
-  const fd = fs.openSync(tmp, 'w');
-  try {
-    fs.writeSync(fd, next, null, 'utf8');
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-  fs.renameSync(tmp, f);
+  SafeFsExecutor.atomicWriteFileSync(f, next, { operation: 'AutonomousSessions.suspendForMove' });
   return { suspended: true, file: f };
 }
 
@@ -483,15 +466,7 @@ export function markAutonomousInterruptedMidTask(stateDir: string, topic: string
     ? content.replace(/^interrupted_mid_task:.*$/m, line)
     : content.replace(/^active:.*$/m, (m) => `${m}\n${line}`);
   if (next === content) return /^interrupted_mid_task:\s*true\s*$/m.test(content);
-  const tmp = `${f}.tmp-interrupt`;
-  const fd = fs.openSync(tmp, 'w');
-  try {
-    fs.writeSync(fd, next, null, 'utf8');
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-  fs.renameSync(tmp, f);
+  SafeFsExecutor.atomicWriteFileSync(f, next, { operation: 'AutonomousSessions.markInterrupted' });
   return true;
 }
 
@@ -518,15 +493,7 @@ function markStoppedPreservingRecord(file: string): boolean {
     ? next.replace(/^stopped_at:.*$/m, stoppedAt)
     : next.replace(/^active:.*$/m, (m) => `${m}\n${stoppedAt}`);
   if (next === content) return true;
-  const tmp = `${file}.tmp-stop`;
-  const fd = fs.openSync(tmp, 'w');
-  try {
-    fs.writeSync(fd, next, null, 'utf8');
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-  fs.renameSync(tmp, file);
+  SafeFsExecutor.atomicWriteFileSync(file, next, { operation: 'AutonomousSessions.markStopped' });
   return true;
 }
 
@@ -545,6 +512,17 @@ export interface StopAllResult {
   flagWritten: boolean;
 }
 
+/** One record could not be saved: it is not named as stopped, the others still stop, and the flag stops this one too. */
+function reportUnsavedStop(err: unknown): void {
+  DegradationReporter.getInstance().report({
+    feature: 'AutonomousSessions.stopAll.record',
+    primary: 'Save every run record as inactive when all runs are stopped',
+    fallback: 'The other records are saved, and the emergency-stop flag is still written',
+    reason: err instanceof Error ? err.message : String(err),
+    impact: 'One run record still says active. Its session stands down by the emergency-stop flag.',
+  });
+}
+
 /**
  * Stop every autonomous job. Preserves per-topic and legacy state files while
  * marking them inactive, and writes the emergency-stop flag so any session whose
@@ -559,7 +537,7 @@ export function stopAllAutonomousJobs(stateDir: string, journal?: AutonomousJour
       const topic = name.replace(/\.local\.md$/, '');
       const file = path.join(dir, name);
       emitStopped(journal, stateDir, topic, file);
-      if (markStoppedPreservingRecord(file)) stoppedTopics.push(topic);
+      try { if (markStoppedPreservingRecord(file)) stoppedTopics.push(topic); } catch (err) { reportUnsavedStop(err); }
     }
   } catch {
     /* dir absent */
@@ -567,7 +545,7 @@ export function stopAllAutonomousJobs(stateDir: string, journal?: AutonomousJour
   let stoppedLegacy = false;
   const legacy = legacyFile(stateDir);
   if (fs.existsSync(legacy)) {
-    stoppedLegacy = markStoppedPreservingRecord(legacy);
+    try { stoppedLegacy = markStoppedPreservingRecord(legacy); } catch (err) { reportUnsavedStop(err); }
   }
   let flagWritten = false;
   try {

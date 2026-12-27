@@ -3,12 +3,14 @@
  * AutonomousSessions — multi-session control surface (cap, quota, stop).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
   suspendAutonomousTopicForMove,
+  setAutonomousPreparationState,
+  markAutonomousInterruptedMidTask,
   listAutonomousJobs,
   reportableAutonomousJobs,
   activeAutonomousJobs,
@@ -220,7 +222,7 @@ describe('WS1.4 — suspendAutonomousTopicForMove (MULTI-MACHINE-SEAMLESSNESS-SP
     // The body (tasks) is preserved verbatim.
     expect(content).toContain('task');
     // No torn temp file left behind (atomic rename).
-    expect(fs.existsSync(`${f}.tmp-move`)).toBe(false);
+    expect(fs.readdirSync(path.dirname(f))).toEqual(['13481.local.md']);
     // The job drops out of the active set — the stop hook releases the session.
     expect(activeAutonomousJobs(stateDir).find((j) => j.topic === '13481')).toBeUndefined();
   });
@@ -366,5 +368,49 @@ describe('structuralLongWorkActive (ReapGuard buildOrAutonomousActive)', () => {
     const old = new Date(Date.now() - 31 * 60_000);
     fs.utimesSync(file, old, old);
     expect(structuralLongWorkActive(stateDir, null)).toBe(false);
+  });
+});
+
+describe('a write that takes only a part (a nearly full disk) never replaces the record of a run', () => {
+  /** The first write takes 20 bytes and the next one fails; after that there is room again. */
+  const diskFullOnce = () => {
+    const real = fs.writeSync as (...a: unknown[]) => number;
+    let n = 0;
+    return vi.spyOn(fs, 'writeSync').mockImplementation(((fd: number, data: string | Uint8Array, offset?: unknown, length?: unknown) => {
+      n += 1;
+      if (n === 2) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+      const bytes = Buffer.from(data as Uint8Array);
+      const from = typeof offset === 'number' ? offset : 0;
+      return real(fd, bytes, from, n === 1 ? 20 : typeof length === 'number' ? length : bytes.length - from);
+    }) as typeof fs.writeSync);
+  };
+
+  it.each([
+    ['stop', () => stopAutonomousTopic(stateDir, '7')],
+    ['move', () => suspendAutonomousTopicForMove(stateDir, '7', 'm_elsewhere')],
+    ['interrupted', () => markAutonomousInterruptedMidTask(stateDir, '7')],
+    ['prepared', () => setAutonomousPreparationState(stateDir, '7', 'promoted')],
+  ])('%s: the record is still whole', (_name, change) => {
+    writeJob('7', { goal: 'an invented goal' });
+    const file = path.join(stateDir, 'autonomous', '7.local.md');
+    const before = fs.readFileSync(file, 'utf8');
+    const spy = diskFullOnce();
+    // The caller hears it: an error, or "false" from the one that reports that way.
+    let outcome: unknown;
+    try { outcome = change(); } catch (err) { outcome = (err as NodeJS.ErrnoException).code; } finally { spy.mockRestore(); }
+    expect(fs.readFileSync(file, 'utf8')).toBe(before);
+    expect(['ENOSPC', false]).toContain(outcome);
+  });
+
+  it('stop all: one record that cannot be written stays whole, the others stop, and the stop flag is set', () => {
+    writeJob('7'); writeJob('8');
+    const file = (topic: string) => fs.readFileSync(path.join(stateDir, 'autonomous', `${topic}.local.md`), 'utf8');
+    const before = file('7');
+    const spy = diskFullOnce();
+    let result: ReturnType<typeof stopAllAutonomousJobs>;
+    try { result = stopAllAutonomousJobs(stateDir); } finally { spy.mockRestore(); }
+    expect(file('7')).toBe(before);
+    expect(file('8')).toContain('active: false');
+    expect(result).toMatchObject({ stoppedTopics: ['8'], flagWritten: true });
   });
 });

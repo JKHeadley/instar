@@ -104,7 +104,7 @@ import { registerWorkBoardRoutes, performOwnerTap, type WorkBoardRouteDeps } fro
 import { resolveCallerSession } from './callerConversation.js';
 import { registerOrderRoutes } from './orderRoutes.js';
 import { buildOrderRuntime, buildPeerOrderReader, buildPeerLedgerReader, locateFromPoolListing, type PeerOrderReaderDeps } from '../orders/orderWiring.js';
-import { captureRetryId, cleanOrderText, projectCommitmentDeadlines, readOrderDueAt } from '../orders/orderModel.js';
+import { captureRetryId, cleanOrderText, isClosed, projectCommitmentDeadlines, readOrderDueAt } from '../orders/orderModel.js';
 import { projectQuestionRoute, projectQuestionReadRoute } from './chiefOfStaffQuestionRoute.js';
 import { agentItemReportRoute, measureReviewRoute, classifyRoute, designateRoute, moveNoticeRoute, agentWaitRoute, restoreCheckRoute, restoreRoute, restorePage } from './chiefOfStaffAgentItemRoute.js';
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
@@ -11518,7 +11518,12 @@ export function createRoutes(ctx: RouteContext): Router {
 
   router.post('/autonomous/sessions/:topic/stop', (req, res) => {
     const topic = req.params.topic;
-    const stopped = stopAutonomousTopic(ctx.config.stateDir, topic, ctx.state.getCoherenceJournal());
+    let stopped = false;
+    let notSaved: string | undefined;
+    try { stopped = stopAutonomousTopic(ctx.config.stateDir, topic, ctx.state.getCoherenceJournal()); } catch (err) {
+      // @silent-fallback-ok — answered as an error below, after the person's stop is recorded and queued starts are cancelled.
+      notSaved = err instanceof Error ? err.message : String(err);
+    }
     // An explicit per-topic stop cancels that topic's queued resumes (R2.7).
     try {
       const topicNum = Number(topic);
@@ -11527,6 +11532,11 @@ export function createRoutes(ctx: RouteContext): Router {
       // machine). Any other key ends its own run above and is no stop of everything (`null`).
       if (Number.isSafeInteger(topicNum) && topicNum !== 0) ctx.operatorStopRecorder?.(topicNum);
     } catch { /* @silent-fallback-ok — an operator STOP must never fail because queue-cancel bookkeeping raised; an uncancelled entry is still recoverable via TTL + the cancel lever */ }
+    if (notSaved !== undefined) {
+      console.warn(`[autonomous] the stop of ${topic} could not be saved: ${notSaved}`);
+      res.status(500).json({ ok: false, topic, error: 'The stop could not be saved. The run may still be going.' });
+      return;
+    }
     res.status(stopped ? 200 : 404).json({ ok: stopped, topic });
   });
 
@@ -22299,13 +22309,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.json({ sinceMs, untilMs, limit, sessions: ctx.tokenLedger.topSessions({ limit, sinceMs, untilMs: untilMs ?? undefined }) });
   });
 
-  router.get('/tokens/by-project', (req, res) => {
+  router.get('/tokens/by-project', async (req, res) => {
     if (!ctx.tokenLedger) {
       res.status(503).json({ error: 'token ledger unavailable' });
       return;
     }
-    const sinceMs = parseSinceMs(req.query.since);
-    res.json({ sinceMs, projects: ctx.tokenLedger.byProject({ sinceMs }) });
+    try {
+      const sinceMs = parseSinceMs(req.query.since);
+      res.json({ sinceMs, projects: await ctx.tokenLedger.byProjectAsync({ sinceMs }) });
+    } catch (error) {
+      res.status(500).json({ error: operatorError(error, res.app?.locals?.stateDir) });
+    }
   });
 
   router.get('/tokens/orphans', (req, res) => {
@@ -44280,6 +44294,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           { session: m.fromSession, conversationKey: issuer, verified: false },
           { sourceMessageId: m.messageId, localOnly: true },
         );
+        // The same letter finds the order it made before, whatever became of it.
+        if (isClosed(out.view)) return { orderNotRecorded: `the same letter made order ${out.block.orderId} before, and that one is ${out.view.state}; change the text or the date for a new order` };
         return { orderRecorded: out.block.orderId };
       };
       if (ordersBridge) {

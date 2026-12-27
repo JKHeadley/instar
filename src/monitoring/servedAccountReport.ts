@@ -121,10 +121,10 @@ export interface LocalAccountsReport {
   switchHistory: SwitchEvent[];
 }
 
-export function localAccountsReport(ledger: UsageLedger, prices: ListPriceSource | null, q: { sinceMs: number; untilMs: number; switchHistory: SwitchEvent[] }): LocalAccountsReport {
+export async function localAccountsReport(ledger: UsageLedger, prices: ListPriceSource | null, q: { sinceMs: number; untilMs: number; switchHistory: SwitchEvent[] }): Promise<LocalAccountsReport> {
   const logins = new Map<string, { accounts: Set<string>; total: Money; byBasis: Map<ServedBasis, Money> }>();
   const unid = new Map<string, UnidentifiedSpend>();
-  for (const r of ledger.servedAggregate(q.sinceMs, q.untilMs)) {
+  for (const r of (await ledger.servedAggregatesAsync([{ start: q.sinceMs, end: q.untilMs }])).flat()) {
     if (r.identity) {
       const l = logins.get(r.identity) ?? { accounts: new Set<string>(), total: zero(), byBasis: new Map<ServedBasis, Money>() };
       if (r.served) l.accounts.add(r.served);
@@ -202,10 +202,10 @@ export interface IntervalSpend {
  * (`accountId`): confirmed spend, unconfirmed spend served from that account, binding-only rows
  * tagged with it, and rows with no served account at all (an upper bound on what is missing).
  */
-export function localIntervalSpend(ledger: UsageLedger, prices: ListPriceSource | null, q: { identity: string | null; accountId: string; intervals: readonly Interval[]; fableOnly: boolean; switchHistory: SwitchEvent[] }): IntervalSpend {
+export async function localIntervalSpend(ledger: UsageLedger, prices: ListPriceSource | null, q: { identity: string | null; accountId: string; intervals: readonly Interval[]; fableOnly: boolean; switchHistory: SwitchEvent[] }): Promise<IntervalSpend> {
   const out: IntervalSpend = { machineId: ledger.machineId, costServed: zero(), costUnconfirmed: zero(), costBindingOnly: zero(), unattributed: zero(), oldestRawTs: ledger.oldestRawTs(), switchHistory: q.switchHistory };
-  for (const iv of q.intervals) {
-    for (const r of ledger.servedAggregate(iv.start, iv.end, { fableOnly: q.fableOnly })) {
+  for (const rows of await ledger.servedAggregatesAsync(q.intervals, { fableOnly: q.fableOnly })) {
+    for (const r of rows) {
       if (CONFIRMED_BASES.has(r.basis) && q.identity && r.identity === q.identity) addMoney(out.costServed, r, prices);
       else if (r.basis === 'identity-unconfirmed' || r.basis === 'ledger-unverified') { if (r.served === q.accountId) addMoney(out.costUnconfirmed, r, prices); }
       else if (r.basis === 'no-transcript') { if (r.tagged === q.accountId) addMoney(out.costBindingOnly, r, prices); }
