@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "slug": "group-a-word-at-closing-a-true-pause-one-list",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T20:19:47.593Z",
+  "artifactPath": "upgrades/side-effects/group-a-word-at-closing-a-true-pause-one-list.md",
+  "artifactSha256": "9adad6a227ef7162f7d6e101d54f9301f72fb48d8d433e71c7859191e6d7a8ba",
+  "coveredFiles": [
+    "dashboard/console/promises.js",
+    "dashboard/index.html",
+    "src/data/awareness/agent-work-cards.md",
+    "src/data/awareness/overdue-promise-follow-through.md",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/scaffold/templates.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/routes.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/agent-work-cards-alive.test.ts",
+    "tests/e2e/commitments-api-lifecycle.test.ts",
+    "tests/e2e/commitments-deliver-same-origin-lifecycle.test.ts",
+    "tests/e2e/console-home-lifecycle.test.ts",
+    "tests/e2e/work-door-project-rows-alive.test.ts",
+    "tests/integration/commitments-deliver-same-origin.test.ts",
+    "tests/unit/commitment-routes.test.ts",
+    "tests/unit/console-promises.test.ts",
+    "tests/unit/crash-recovery-ux.test.ts",
+    "tests/unit/work-projects-quiet-stalled.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One refusal in an existing route, one line of words on a page and one more use of a shared cleaning step; no setting, store or right is added.",
+  "eli16Path": "upgrades/side-effects/a-word-at-closing-a-true-pause-one-list.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-word-at-closing-a-true-pause-one-list.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "39ddef224995820c6b8b7e0182feb0882a3616c56cfc0ddfe7ec44c04ca1c0cd",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T20:19:48.881Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

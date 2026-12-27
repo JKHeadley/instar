@@ -128,6 +128,9 @@ describe('Commitments API lifecycle', () => {
       .expect(200);
     expect(activeBefore.body.commitments.map((c: any) => c.id)).toContain(id);
 
+    const bare = await request(app).post(`/commitments/${id}/deliver`).set(auth()).send({}).expect(400);
+    expect(bare.body.error).toBe('proof-needed');
+
     const delivered = await request(app)
       .post(`/commitments/${id}/deliver`)
       .set(auth())

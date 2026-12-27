@@ -65,7 +65,7 @@ describe('commitments deliver same-origin lifecycle (AgentServer)', () => {
     const res = await request(app)
       .post(`/commitments/${id}/deliver?origin=${SELF}`)
       .set({ Authorization: `Bearer ${AUTH}`, 'X-Instar-AgentId': 'cdso-e2e' })
-      .send({});
+      .send({ evidence: 'The file was sent.' });
     expect(res.status).toBe(200);
     expect(res.body.delivered).toBe(true);
     expect(tracker.getAll().find((c) => c.id === id)?.status).toBe('delivered');

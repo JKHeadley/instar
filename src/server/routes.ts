@@ -45572,6 +45572,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   /**
    * POST /commitments/:id/deliver
    * Marks a beacon-enabled commitment as `delivered` (distinct from `verified`).
+   * Needs `evidence` (one sentence) or `deliveryMessageId`; without either: 400 `proof-needed`.
    * Stops the PromiseBeacon timer for this commitment. Per PROMISE-BEACON-SPEC.md
    * Round 3 #18: `delivered` is a terminal status meaning "the agent actually
    * came back with the promised update," separate from `verified` which means
@@ -45671,8 +45672,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     if (itemId !== undefined && !(typeof itemId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(itemId))) { res.status(400).json({ error: 'itemId must name a done item on the card' }); return; }
+    // A close says why: without a word nobody can check it later. Only "not empty" is asked; nothing judges the words.
+    const says = (v: unknown): boolean => (typeof v === 'string' || typeof v === 'number') && String(v).trim() !== '';
+    if (!says(evidence) && !says(deliveryMessageId) && (typeof route === 'object' || ctx.commitmentTracker.get(req.params.id)?.status === 'pending')) {
+      res.status(400).json({
+        error: 'proof-needed',
+        detail: 'Not closed. Send it again with one sentence on what was done and where it can be seen: {"evidence":"<sentence with a message number, change or page>"}. {"deliveryMessageId":"<number>"} alone is enough too.',
+      });
+      return;
+    }
     if (typeof route === 'object') {
-      const args = { ...(deliveryMessageId ? { deliveryMessageId } : {}), ...(evidence ? { evidence } : {}), ...(itemId ? { itemId } : {}) };
+      const args = { ...(says(deliveryMessageId) ? { deliveryMessageId: String(deliveryMessageId) } : {}), ...(evidence ? { evidence } : {}), ...(itemId ? { itemId } : {}) };
       await forwardMutation(res, route.forward.owner, mutatePayload(req, route.forward.owner, 'deliver', Object.keys(args).length ? args : undefined));
       return;
     }

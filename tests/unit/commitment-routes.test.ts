@@ -370,6 +370,25 @@ describe('Commitment API routes (enabled)', () => {
       expect(active.body.commitments.map((c: any) => c.id)).not.toContain(id);
     });
 
+    it('closes nothing without a sentence or a message number, says what to send, and keeps the sentence', async () => {
+      const created = await request(app).post('/commitments').send({ type: 'one-time-action', userRequest: 'Send the list', agentResponse: 'I will send it', topicId: 458, beaconEnabled: true, nextUpdateDueAt: '2099-01-01T00:00:00.000Z' });
+      expect(created.status).toBe(201);
+      const url = `/commitments/${created.body.id}/deliver`;
+      for (const body of [{}, { evidence: '  ' }, { deliveryMessageId: '' }]) {
+        const res = await request(app).post(url).send(body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+        expect(res.body.error).toBe('proof-needed');
+        expect(res.body.detail).toContain('"evidence"');
+      }
+      expect((await request(app).get(`/commitments/${created.body.id}`)).body.status).toBe('pending');
+
+      const done = await request(app).post(url).send({ evidence: 'The list went out in message 12.' });
+      expect(done.status).toBe(200);
+      expect(done.body.commitment.resolution).toBe('The list went out in message 12.');
+      // Closed already: the old answer, not a wish for proof.
+      expect((await request(app).post(url).send({})).status).toBe(404);
+    });
+
     it('rejects deliver for unknown commitments', async () => {
       const res = await request(app).post('/commitments/CMT-999/deliver').send({});
       expect(res.status).toBe(404);

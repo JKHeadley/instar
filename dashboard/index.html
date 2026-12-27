@@ -10594,7 +10594,7 @@
             await apiFetch(`/commitments/${encodeURIComponent(id)}/deliver`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({}),
+              body: JSON.stringify({ evidence: 'Closed by hand on the page.' }),
             });
             await loadCommitments();
           } catch (err) {

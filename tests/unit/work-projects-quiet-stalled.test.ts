@@ -101,6 +101,16 @@ describe('settleState: a verdict the judge could not call', () => {
     expect(row(proj({ lastVerdict: 'stalled' }))).toMatchObject({ state: 'stalled', stateWords: 'Stalled since Nov 13' });
     expect(settleState(proj({ lastVerdict: 'stalled', lastEvidenceChangeAt: null }), 'stalled', [], ctx).stateWords).toBe('Stalled');
   });
+  it('a pause in the project\'s own record is no stall: stalled and quiet read "Paused since …", moving stays moving', () => {
+    const words = (over: Partial<CosProjectRow>, paused?: { at: string | null }) => composeProjects([proj(over)], null, ctx,
+      { topics: [{ conversationKey: 'telegram:138345', title: null, ...(paused ? { paused } : {}) }], couldNotCheck: [] }).projects.map((p) => [p.state, p.stateWords]);
+    const at = { at: '2026-11-10T18:00:00.000Z' };
+    expect(words({ lastVerdict: 'stalled' }, at)).toEqual([['paused', 'Paused since Nov 10']]);
+    expect(words({ lastEvidenceChangeAt: iso(30 * H) }, at)).toEqual([['paused', 'Paused since Nov 10']]);
+    expect(words({ lastVerdict: 'stalled' })).toEqual([['stalled', 'Stalled since Nov 13']]);
+    expect(words({ lastEvidenceChangeAt: iso(3 * H) }, at)).toEqual([['moving', 'Moving']]);
+  });
+
   it('moving needs evidence: a verdict only carried forward reads Quiet since …, then Stalled since …', () => {
     const moving = (over: Partial<CosProjectRow>) => row(proj({ lastVerdict: 'moving', ...over }));
     expect(moving({ lastEvidenceChangeAt: iso(1 * H) }).stateWords).toBe('Moving'); // the newest check itself saw it

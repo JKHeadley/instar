@@ -1301,7 +1301,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
         'GET /commitments/:id — fetch a single commitment',
         'POST /commitments — open a new commitment',
         'PATCH /commitments/:id — update status/details',
-        'POST /commitments/:id/deliver — mark delivered',
+        'POST /commitments/:id/deliver — mark delivered (needs evidence, one sentence, or deliveryMessageId)',
         'POST /commitments/:id/withdraw — withdraw the commitment',
         'POST /commitments/:id/resume — resume a paused commitment',
         'GET /commitments/active-context — assemble active-commitment context',

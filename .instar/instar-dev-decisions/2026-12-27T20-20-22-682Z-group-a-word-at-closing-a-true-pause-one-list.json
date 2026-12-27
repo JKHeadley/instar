@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-27T20:20:22.682Z",
+  "slug": "group-a-word-at-closing-a-true-pause-one-list",
+  "headCommit": "ae61861386efb2ddb0ab33c47ec753af04683905",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 60,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/promises.js",
+      "dashboard/index.html",
+      "src/data/awareness/agent-work-cards.md",
+      "src/data/awareness/overdue-promise-follow-through.md",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/scaffold/templates.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/routes.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 41,
+    "deletedLines": 19
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "39ddef224995820c6b8b7e0182feb0882a3616c56cfc0ddfe7ec44c04ca1c0cd",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One refusal in an existing route, one line of words on a page and one more use of a shared cleaning step; no setting, store or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T20-19-47-593Z-group-a-word-at-closing-a-true-pause-one-list-48897350.json",
+      "hash": "a1caf0f69b53d9eb232ca106512967945a46f9ed",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-word-at-closing-a-true-pause-one-list.md",
+      "hash": "c46c61e0b74db7dfa1b5379d8968f7699819898f",
+      "stagedHash": "c46c61e0b74db7dfa1b5379d8968f7699819898f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 191
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 265
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/promises.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3a36f49524fd038bcd5a6ab2fab3d1d8a9387de9",
+        "stagedBlob": "b209cb88bd984e0e582cc520111640a1df564292"
+      },
+      {
+        "path": "dashboard/index.html",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8b6eb96ea87bda5323f157cf75f91249fd5fc0af",
+        "stagedBlob": "e9ce25266afc8d86d5d62f339f0139c48f94454a"
+      },
+      {
+        "path": "src/data/awareness/agent-work-cards.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ad2f9710965d94fd56506dce7ecc15758b6dfdf9",
+        "stagedBlob": "cadbf27c2e974a451a4d5f66fbcb6adaaecd4be9"
+      },
+      {
+        "path": "src/data/awareness/overdue-promise-follow-through.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "e6a97024ac5f7d0454c7e71ef8ef401fcc93f337",
+        "stagedBlob": "cc558e38298279f0ddc025d4cc802d7b13484819"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 19,
+        "deleted": 11,
+        "baseBlob": "95d7a8cb08d5b07f6fc60993ae74ab43f0850675",
+        "stagedBlob": "048d00e3601c9a7dc1da58fe035dff4fd800e36d"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "7486baf66df340a6aa8daae73f738c94cd99e3e8",
+        "stagedBlob": "9b76464183969f1442825d55f1011ef63fc836bb"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5f7a627e73c4e44dc21af5fe1e81d3a8863dfb27",
+        "stagedBlob": "3407835db8e351e66bccddd7cb597f2206fabb8f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "daa3bcb4a840eeb7b35efd76606f8bcb53342adc",
+        "stagedBlob": "0eba63ff204f083c83c0a9af6ae2e457bac346dd"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "3faeca5611dc4fb8d1b7f7bfeaef5934420c6388",
+        "stagedBlob": "b3b87e241448db8eeb33b86166411e7467b8c989"
+      }
+    ]
+  }
+}

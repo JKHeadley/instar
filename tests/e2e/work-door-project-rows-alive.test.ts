@@ -15,6 +15,7 @@ import { StateManager } from '../../src/core/StateManager.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
+import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, type ChiefOfStaffLoopDeps } from '../../src/core/ChiefOfStaffLoop.js';
 import { chiefOfStaffRecordStoreSchema, buildBindingPut, buildCheckEvent, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
@@ -55,7 +56,7 @@ function loopWithOneProject(carried?: { lastMessageAt: string }): ChiefOfStaffLo
   return new ChiefOfStaffLoop(deps);
 }
 
-async function boot(chiefOfStaffLoop: ChiefOfStaffLoop | null) {
+async function boot(chiefOfStaffLoop: ChiefOfStaffLoop | null, pausedAt?: string) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'wdpr-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -68,7 +69,10 @@ async function boot(chiefOfStaffLoop: ChiefOfStaffLoop | null) {
   } as unknown as InstarConfig;
   const sessionManager = createMockSessionManager() as any;
   sessionManager.on = () => undefined;
-  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), chiefOfStaffLoop } as never);
+  const initiativeTracker = pausedAt ? new InitiativeTracker(stateDir) : undefined;
+  await initiativeTracker?.create({ id: 'rows', kind: 'project', title: 'Rows', description: 'd', phases: [{ id: 'p', name: 'P' }] });
+  await initiativeTracker?.update('rows', { telegramTopicId: CK.slice('telegram:'.length), status: 'paused', pausedAt });
+  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), chiefOfStaffLoop, ...(initiativeTracker ? { initiativeTracker } : {}) } as never);
   servers.push(server);
   return server.getApp();
 }
@@ -108,6 +112,11 @@ describe('project rows — production wiring', () => {
     const r = await request(app).get('/work/projects').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'wdpr-e2e');
     expect(r.status).toBe(200);
     expect(r.body.projects[0]).toMatchObject({ state: 'quiet', stateWords: 'Quiet since Jan 15', stateSince: lastMessageAt });
+
+    // The same project, paused in its own record: the page says so.
+    const paused = await request(await boot(loopWithOneProject({ lastMessageAt }), '2026-01-10T18:00:00Z')).get('/work/projects').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'wdpr-e2e');
+    expect(paused.status).toBe(200);
+    expect(paused.body.projects.map((p: { key: string; state: string; stateWords: string }) => [p.key, p.state, p.stateWords])).toEqual([[CK, 'paused', 'Paused since Jan 10']]);
   });
   it('without a Chief of Staff the check route answers chief-of-staff-off, not 404', async () => {
     const app = await boot(null);

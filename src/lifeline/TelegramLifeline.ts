@@ -54,6 +54,7 @@ import { loadConfig, ensureStateDir, detectTmuxPath, getInstarVersion, readClaud
 import { claudeAuthShellPrefix, configureClaudeChildAuth, removeClaudeAuthEnvFile, writeClaudeAuthEnvFile } from '../core/claudeChildAuth.js';
 import { registerAgent, unregisterAgent, startHeartbeat } from '../core/AgentRegistry.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import { scrubForStore } from '../core/durableSecretScrub.js';
 import {
   readLifelineRestartSignal,
   clearLifelineRestartSignal,
@@ -2989,23 +2990,30 @@ export class TelegramLifeline {
     // Strip ANSI escape codes
     sanitized = sanitized.replace(/\x1b\[[0-9;]*m/g, '');
 
-    // Redact common secret patterns
-    const secretPatterns = [
-      // API keys and tokens
-      /(?:api[_-]?key|token|secret|password|credential|auth)\s*[=:]\s*['"]?[^\s'"]{8,}/gi,
+    const redact = (patterns: RegExp[]): void => {
+      for (const pattern of patterns) sanitized = sanitized.replace(pattern, '[REDACTED]');
+    };
+
+    // Two shapes go whole, before the shared list can take only their first part away.
+    redact([
       // Connection strings with credentials
       /(?:postgres|mysql|mongodb|redis):\/\/[^\s]+@[^\s]+/gi,
+      // Generic long hex/base64 strings that look like secrets (sk-ant-api03-..., pk-test-..., etc.)
+      /(?:sk-|pk-|key-)[a-zA-Z0-9_-]{20,}/g,
+    ]);
+
+    // The shared, maintained list: Bearer headers, JSON keys, bot addresses, key blocks.
+    sanitized = scrubForStore(sanitized).text;
+
+    // Shapes this list draws wider than the shared one
+    redact([
+      // API keys and tokens
+      /(?:api[_-]?key|token|secret|password|credential|auth)\s*[=:]\s*['"]?[^\s'"]{8,}/gi,
       // AWS-style keys
       /(?:AKIA|ASIA)[A-Z0-9]{16}/g,
       // JWT tokens
       /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
-      // Generic long hex/base64 strings that look like secrets (sk-ant-api03-..., pk-test-..., etc.)
-      /(?:sk-|pk-|key-)[a-zA-Z0-9_-]{20,}/g,
-    ];
-
-    for (const pattern of secretPatterns) {
-      sanitized = sanitized.replace(pattern, '[REDACTED]');
-    }
+    ]);
 
     // Redact email addresses
     sanitized = sanitized.replace(
