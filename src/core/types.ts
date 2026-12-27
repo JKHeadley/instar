@@ -9045,6 +9045,16 @@ export interface AgentRegistry {
 
 // ── Backup System ───────────────────────────────────────────────────
 
+/** What a snapshot holds of the job definitions and their programs, and what it does not. */
+export interface BackupJobFiles {
+  /** Files saved from `jobs/` and `scripts/` */
+  saved: number;
+  /** Files (or whole cache folders) left out of those two folders, by reason */
+  leftOut: Record<string, number>;
+  /** Active jobs that use a program file this snapshot does not hold, inside or outside the state folder */
+  jobsWithFileNotSaved: number;
+}
+
 export interface BackupSnapshot {
   /** Timestamp-based ID (ISO format, filesystem-safe) */
   id: string;
@@ -9058,6 +9068,8 @@ export interface BackupSnapshot {
   totalBytes: number;
   /** SHA-256 integrity hash for manifest validation */
   integrityHash?: string;
+  /** Absent in snapshots made before the two job folders were saved */
+  jobFiles?: BackupJobFiles;
 }
 
 export interface BackupConfig {

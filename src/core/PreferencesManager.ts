@@ -90,6 +90,11 @@ export interface PreferencesStore {
    * of stranding behind a backward seq. Absent on a legacy store ⇒ minted.
    */
   storeIncarnation?: string;
+  /**
+   * When this file was started anew because there was none (or an unreadable one). A preference recorded
+   * earlier and missing here was lost with the old file, not taken back. Absent on files from before.
+   */
+  startedAt?: string;
 }
 
 /** Input payload for `recordPreference()`. */
@@ -323,6 +328,7 @@ export class PreferencesManager {
       preferences,
       replicationSeq,
       storeIncarnation,
+      ...(typeof store.startedAt === 'string' ? { startedAt: store.startedAt } : {}),
     };
   }
 
@@ -394,6 +400,7 @@ export class PreferencesManager {
     // the advert incarnation would never stabilize.
     if (typeof store.storeIncarnation !== 'string' || !store.storeIncarnation) {
       store.storeIncarnation = randomUUID();
+      store.startedAt = now;
     }
     const nextSeq = (typeof store.replicationSeq === 'number' ? store.replicationSeq : 1) + 1;
     store.replicationSeq = nextSeq;

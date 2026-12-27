@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-27T09:35:22.414Z",
+  "slug": "group-wishes-everywhere-and-jobs-in-the-backup",
+  "headCommit": "91c978b9f088c61d929f93a355b8b2b68837bab9",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 365,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/BackupManager.ts",
+      "src/core/PeerMemoryReads.ts",
+      "src/core/PreferencesManager.ts",
+      "src/core/jobFilesForBackup.ts",
+      "src/core/types.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 339,
+    "deletedLines": 26
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9759a81deaf7ad95b03e1b2ee8914da6028427262062baafc9dd1963396d7558",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two gaps are closed: records that arrived are read, and a backup holds what its list already names; no route, timer, setting or authority is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T09-34-57-332Z-group-wishes-everywhere-and-jobs-in-the-backup-96c96e25.json",
+      "hash": "0d2866db4bca8f02c40b757c053349f43cfebc2d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-wishes-everywhere-and-jobs-in-the-backup.md",
+      "hash": "d1815f077ea5a76d78d70c1c274a227b278f7561",
+      "stagedHash": "d1815f077ea5a76d78d70c1c274a227b278f7561"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 138
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 36,
+        "deleted": 23,
+        "baseBlob": "44fb4012ebabb46247e9da0be1bb33b989346892",
+        "stagedBlob": "585e81ab9244fe667e570160e3c228f9e23ddd0a"
+      },
+      {
+        "path": "src/core/BackupManager.ts",
+        "added": 24,
+        "deleted": 2,
+        "baseBlob": "3bcf7defb3a7686ade3e1c212ad44d4ef35815df",
+        "stagedBlob": "8e3d19d58f11dd19b21c7867816b9ff8e0e59665"
+      },
+      {
+        "path": "src/core/PeerMemoryReads.ts",
+        "added": 129,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "72803effc799f78d5ba77032fad9c4bd86e4cfee"
+      },
+      {
+        "path": "src/core/PreferencesManager.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "c4b046c9e0a44e745a5b8773adda5d2aeca7f0f7",
+        "stagedBlob": "4ba4d3503d7ec15a7c94bd2178b0dd70849984f2"
+      },
+      {
+        "path": "src/core/jobFilesForBackup.ts",
+        "added": 123,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f39ce410303bd49761fe569b2ca0628daceefb6d"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "e916ecc359c1edd1f5019ecfe652c7131d271be9",
+        "stagedBlob": "3cbac01fb329d7ae0541d1659322a75b1af50a59"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "830d5cf5dc73be8127b8931894f075e7b307551d",
+        "stagedBlob": "a8f5af40430b6a0d5ebc0fa2993af5b82b427b4d"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "10f12935598adf4878af100989456dfca9f730f0",
+        "stagedBlob": "56055391e09385ceed5e366b519ac52376565961"
+      }
+    ]
+  }
+}

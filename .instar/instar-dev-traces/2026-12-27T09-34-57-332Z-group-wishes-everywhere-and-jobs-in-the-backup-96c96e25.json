@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-wishes-everywhere-and-jobs-in-the-backup",
+  "sessionId": "e4e370f0-3d17-436a-b742-d4f1b5fca349",
+  "timestamp": "2026-12-27T09:34:57.332Z",
+  "artifactPath": "upgrades/side-effects/group-wishes-everywhere-and-jobs-in-the-backup.md",
+  "artifactSha256": "14ca563b0bc4eb7646062f926cbfb8d24573fa3a85919e36acb578f8c7663d54",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/BackupManager.ts",
+    "src/core/PeerMemoryReads.ts",
+    "src/core/PreferencesManager.ts",
+    "src/core/jobFilesForBackup.ts",
+    "src/core/types.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/peer-memory-two-homes.test.ts",
+    "tests/unit/BackupManager-staged-sources.test.ts",
+    "tests/unit/backup-manager.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two gaps are closed: records that arrived are read, and a backup holds what its list already names; no route, timer, setting or authority is added.",
+  "eli16Path": "upgrades/side-effects/wishes-everywhere-and-jobs-in-the-backup.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-wishes-everywhere-and-jobs-in-the-backup.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9759a81deaf7ad95b03e1b2ee8914da6028427262062baafc9dd1963396d7558",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T09:34:58.073Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

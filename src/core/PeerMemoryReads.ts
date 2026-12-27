@@ -1,0 +1,129 @@
+/**
+ * What this machine may read from the replicated records of the agent's other machines about the
+ * person it works for: learned preferences (hints) and whom a conversation belongs to (context).
+ * server.ts injects the stores; nothing here writes a peer's record into a local store.
+ */
+import { HybridLogicalClock } from './HybridLogicalClock.js';
+import type { BuildRecordData } from './ReplicatedRecordEmitter.js';
+import type { OwnOriginRecord } from './ReplicatedPeerStreamReader.js';
+import type { OriginRecord } from './UnionReader.js';
+import type { PreferenceEntry } from './PreferencesManager.js';
+import { buildPrefRecordData, prefEntryToOriginRecord, PREF_STORE_KEY } from './PreferencesReplicatedStore.js';
+import { deriveTopicOperatorRecordKey, renderForeignTopicOperatorContext, TOPIC_OPERATOR_STORE_KEY } from './TopicOperatorReplicatedStore.js';
+import { TOPIC_NAMES_STORE_KEY } from '../messaging/TelegramTopicNameReplication.js';
+
+/** The part of ReplicatedPeerStreamReader used here. */
+export interface PeerStreams {
+  loadOriginRecords(store: string, recordKey: string): OriginRecord[];
+  listRecordKeys(store: string): string[];
+  loadPeerOriginRecords(store: string): Map<string, OriginRecord[]>;
+}
+
+export interface PeerMemoryDeps {
+  /** Absent while the journal is off: only this machine's own records are read then. */
+  streams: () => PeerStreams | undefined;
+  /** This agent's active, not revoked machines whose records for the store are in use. */
+  activePeers: (store: string) => Set<string>;
+}
+
+const newest = (records: OriginRecord[]): OriginRecord | undefined => records.reduce<OriginRecord | undefined>(
+  (max, r) => (!max || HybridLogicalClock.compare(r.envelope.hlc, max.envelope.hlc) > 0 ? r : max), undefined);
+
+/** A damaged machine list or journal must not cost the caller what this machine knows by itself. */
+function readPeers<T>(what: string, read: () => T, alone: () => T): T {
+  try { return read(); } catch (err) {
+    console.warn(`[peer-memory] ${what}: the other machines are left out, only this machine's own records count: ${err instanceof Error ? err.message : String(err)}`);
+    return alone();
+  }
+}
+
+/**
+ * The preferences to use here, at most one record per key, so the same wish learned on two
+ * machines opens no conflict for the owner to settle. Per key: a withdrawal that is the newest word
+ * on any machine wins; then the entry recorded last, so every machine follows the same wording. A
+ * wish this machine held once and its file no longer does is not brought back by a peer.
+ */
+export function readPreferenceRecords(selfId: string, own: PreferenceEntry[], deps: PeerMemoryDeps): Map<string, OriginRecord[]> {
+  const mineAs = (p: PreferenceEntry): OriginRecord[] => [prefEntryToOriginRecord(p, selfId)];
+  return readPeers('preferences', () => {
+    const streams = deps.streams();
+    const active = deps.activePeers(PREF_STORE_KEY);
+    const ownByKey = new Map(own.map((p) => [p.dedupeKey, p]));
+    const out = new Map<string, OriginRecord[]>();
+    for (const key of new Set([...ownByKey.keys(), ...(streams?.listRecordKeys(PREF_STORE_KEY) ?? [])])) {
+      const held = (streams?.loadOriginRecords(PREF_STORE_KEY, key) ?? []).filter((r) => r.origin === selfId || active.has(r.origin));
+      const last = newest(held);
+      const mine = ownByKey.get(key);
+      if (last?.envelope.op === 'delete') continue;
+      if (mine) out.set(key, last && last.origin !== selfId && String(last.data.recordedAt) > mine.recordedAt ? [last] : mineAs(mine));
+      else if (last && !held.some((r) => r.origin === selfId)) out.set(key, [last]);
+    }
+    return out;
+  }, () => new Map(own.map((p) => [p.dedupeKey, mineAs(p)])));
+}
+
+/**
+ * Tell the other machines which wishes were taken out of this machine's file. The file has no delete
+ * method, so a withdrawal is a wish this machine once published that a readable file no longer holds.
+ * A missing or unreadable file says nothing, and a file started anew after a loss says nothing about
+ * wishes older than itself: it knows when it was started, a file from before that field by its oldest wish.
+ */
+export async function announceWithdrawnPreferences(deps: {
+  readFile: () => string;
+  loadOwn: () => Promise<Map<string, OwnOriginRecord>>;
+  emit: (recordKey: string, build: BuildRecordData) => void;
+  now: () => Date;
+}): Promise<number> {
+  // The journal first: a preference saved while it is read is in the file by then, so it is not taken for a missing one.
+  const published = await deps.loadOwn();
+  let held: Set<unknown>;
+  let since: string | undefined;
+  try {
+    const parsed = JSON.parse(deps.readFile()) as { startedAt?: unknown; preferences?: Array<{ dedupeKey?: unknown; recordedAt?: unknown }> };
+    const entries = parsed.preferences ?? [];
+    held = new Set(entries.map((p) => p.dedupeKey));
+    since = typeof parsed.startedAt === 'string' ? parsed.startedAt : entries.map((p) => String(p.recordedAt)).sort()[0];
+  } catch { return 0; /* @silent-fallback-ok: an unreadable or missing file is no withdrawal. */ }
+  if (since === undefined) return 0;
+  const gone = [...published].filter(([key, record]) => record.op === 'put' && !held.has(key) && String(record.storeFields.recordedAt) >= since).map(([key]) => key);
+  for (const dedupeKey of gone) {
+    // The text goes with the withdrawal: the record only has to say which wish is gone.
+    const entry = { learning: '(withdrawn)', confidence: 0, dedupeCount: 1, provenance: 'correction-loop', recordedAt: deps.now().toISOString(), dedupeKey } as PreferenceEntry;
+    deps.emit(dedupeKey, (hlc, origin, observed) => buildPrefRecordData({ entry, hlc, op: 'delete', origin, observed }));
+  }
+  return gone.length;
+}
+
+/**
+ * Whom another machine of this agent recorded for a Telegram conversation, as quoted context for a
+ * machine that has no record of its own. It binds nobody: approvals keep asking the local store.
+ * Null unless the peer knows the conversation in this same Telegram group, every active peer with a
+ * word on it names the same person, and none withdrew it later.
+ */
+export function peerOperatorContext(topicId: string, chat: string, deps: PeerMemoryDeps): string | null {
+  return readPeers('conversation owner', () => readPeerOperator(topicId, chat, deps), () => null);
+}
+
+function readPeerOperator(topicId: string, chat: string, deps: PeerMemoryDeps): string | null {
+  const streams = deps.streams();
+  if (!streams || !/^[1-9][0-9]{0,15}$/.test(topicId)) return null;
+  const active = deps.activePeers(TOPIC_OPERATOR_STORE_KEY);
+  let found: OriginRecord | undefined;
+  for (const [recordKey, all] of streams.loadPeerOriginRecords(TOPIC_OPERATOR_STORE_KEY)) {
+    const records = all.filter((r) => active.has(r.origin));
+    // The key is a digest of conversation and verified id: a record speaks only for its own conversation.
+    if (!records.some((r) => typeof r.data.uid === 'string' && deriveTopicOperatorRecordKey(topicId, r.data.uid) === recordKey)) continue;
+    const last = newest(records);
+    if (!last || last.envelope.op === 'delete') continue;
+    if (found) return null; // two people named for one conversation
+    found = last;
+  }
+  if (!found) return null;
+  const origin = found.origin;
+  // Conversation numbers restart in another group, so the peer must have named this one in ours.
+  const sameGroup = [...streams.loadPeerOriginRecords(TOPIC_NAMES_STORE_KEY).values()].flat().some((r) => {
+    const row = r.data.row as { chat?: unknown; topicId?: unknown } | undefined;
+    return r.origin === origin && r.envelope.op !== 'delete' && row?.chat === chat && String(row?.topicId) === topicId;
+  });
+  return sameGroup ? renderForeignTopicOperatorContext({ recordKey: found.envelope.recordKey, origin, data: found.data, conflicted: false }) : null;
+}

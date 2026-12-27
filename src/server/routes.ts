@@ -2472,6 +2472,8 @@ export interface RouteContext {
    *  multiMachine.stateSync.preferences.enabled is true. Null/absent ⇒ the route
    *  keeps its legacy own-only / seamlessness-merge path, byte-identical. */
   preferencesUnionReader?: import('../core/ReplicatedStoreReader.js').ReplicatedStoreReader | null;
+  /** Whom another machine recorded for a conversation, as quoted context (PeerMemoryReads). Never a verified operator. */
+  peerOperatorContext?: ((topicId: string) => string | null) | null;
   /** Jev memory picker (docs/specs/jev-memory-picker.md). Null/absent ⇒
    *  POST /memory-picker/session-context answers 503. */
   jevMemoryPicker?: import('../core/JevMemoryPicker.js').JevMemoryPicker | null;
@@ -12860,7 +12862,9 @@ export function createRoutes(ctx: RouteContext): Router {
       res.status(400).json({ error: 'Required: topicId (query param)' });
       return;
     }
-    const block = ctx.topicOperatorStore.sessionContextBlock(String(topicId));
+    const block = ctx.topicOperatorStore.sessionContextBlock(String(topicId))
+      // No record of our own: say whom another of our machines recorded. Context only; it binds nobody.
+      ?? (ctx.topicOperatorStore.getBinding(String(topicId)) ? null : ctx.peerOperatorContext?.(String(topicId)) ?? null);
     if (!block) {
       res.json({ present: false });
       return;
