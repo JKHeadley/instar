@@ -369,7 +369,7 @@ while :; do
     '') [ "$(lock_age)" -ge "$PIDLESS_AGE" ] && rmdir "$LOCK_DIR" 2>/dev/null && continue ;;
     *[!0-9]*) # a file that is not a pid (junk): removed only once the lock is older than the wait
       if [ "$(lock_age)" -ge "$PIDLESS_AGE" ]; then rm -f -- "$LOCK_DIR/pid.$owner" 2>/dev/null; rmdir "$LOCK_DIR" 2>/dev/null && continue; fi ;;
-    *) if ! kill -0 "$owner" 2>/dev/null; then
+    *) if [ "$LOCK_WAIT" -eq 0 ] || ! kill -0 "$owner" 2>/dev/null; then
          rm -f -- "$LOCK_DIR/pid.$owner" 2>/dev/null
          rmdir "$LOCK_DIR" 2>/dev/null && { LOCK_RECLAIMED=1; continue; }
        fi ;;
