@@ -29,6 +29,10 @@
  * A server restart mid-countdown loses no state: the countdown is a host file, re-armed at
  * start, and an episode reserved on an earlier boot is never dispatched (claimRung's
  * wrong-boot check).
+ *
+ * A restart by itself (`startByItself`) goes the same way after the reservation. It differs in
+ * three things: the episode has an automatic kind, so every brake holds; there is no card and no
+ * tap; and all its cases (AutomaticRestart.ts) are asked at the start and again before each command.
  */
 
 import type { TapAnswer } from '../../messaging/settledCard.js';
@@ -36,23 +40,32 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFileSync } from '../../core/hostSemaphoreCore.js';
-import type { BrakeId, HostMaintenanceStore } from './HostMaintenanceStore.js';
+import { AUTOMATIC_DRAIN_MS, AUTOMATIC_MOVE_LOOK_MS, AUTOMATIC_MOVE_MAX_MS, type AutomaticKind, type AutomaticMode, type AutomaticRefusal } from './AutomaticRestart.js';
+import { checkBrakes, type BrakeId, type HostMaintenanceStore } from './HostMaintenanceStore.js';
 import type { DispatchResult } from './RestartActuator.js';
 import type { SafetyHoldId } from './planner.js';
 import type { HoldReading } from './readings.js';
 
 const MIN = 60_000;
 export const RESTART_NOW_OFFER_TTL_MS = 15 * MIN;
+export const DUE_OFFER_TTL_MS = 30 * 24 * 60 * MIN;
 export const SHORT_DRAIN_MS = 5 * MIN;
 export const RUNG2_AFTER_MS = 8 * MIN;
 export const UNKNOWN_AFTER_MS = 8 * MIN;
 /** The episode outlives the drain and both rungs, with room for a slow boot. */
 export const RESTART_NOW_EPISODE_TTL_MS = SHORT_DRAIN_MS + RUNG2_AFTER_MS + UNKNOWN_AFTER_MS + 10 * MIN;
+export const AUTOMATIC_EPISODE_TTL_MS = AUTOMATIC_DRAIN_MS + AUTOMATIC_MOVE_MAX_MS + RUNG2_AFTER_MS + UNKNOWN_AFTER_MS + 10 * MIN;
 const RECENT_BOOT_MS = 6 * 60 * MIN;
+/** The start time is read from the clock, which may be set right by a little. */
+export const SAME_BOOT_MS = 5 * MIN;
 
-export interface RestartNowOffer { nonce: string; at: number; expiresAt: number; named: SafetyHoldId[]; recentBoot: boolean; used: boolean }
+export interface RestartNowOffer { nonce: string; at: number; expiresAt: number; named: SafetyHoldId[]; recentBoot: boolean; used: boolean;
+  /** The card for a restart that is due: good until the machine has started again. */
+  dueSince?: number }
 export type RestartNowPhase = 'countdown' | 'rung1-sent' | 'rung2-sent';
-export interface RestartNowActive { nonce: string; episodeId: string; generation: number; bootAt: number; restartAt: number; phase: RestartNowPhase; phaseAt: number; by: string }
+export interface RestartNowActive { nonce: string; episodeId: string; generation: number; bootAt: number; restartAt: number; phase: RestartNowPhase; phaseAt: number; by: string;
+  /** Set for a restart by itself. */
+  automatic?: { kind: AutomaticKind; /** The time told at the start; a landing may move `restartAt` a little past it. */ firstAt: number; toldOwner: boolean } }
 interface RestartNowState { offers: RestartNowOffer[]; active: RestartNowActive | null }
 
 export interface RestartNowDeps {
@@ -73,6 +86,18 @@ export interface RestartNowDeps {
   sendOwner: (text: string, buttons: Array<{ text: string; data: string }>) => Promise<number | null>;
   /** Tells each running session of this agent to save its place; resolves to how many were told. */
   noticeSessions: (text: string) => Promise<number>;
+  /** What a restart by itself needs beside the above. Absent: this agent never starts one. */
+  automatic?: {
+    mode: () => AutomaticMode;
+    /** Every case, read fresh. Asked at the start; the server asks it again before each command. */
+    refusal: (kind: AutomaticKind) => Promise<AutomaticRefusal | null>;
+    proofFailed: () => boolean;
+    /** A landing in its last step runs here now. Only a positive reading moves the time. */
+    landing: () => Promise<boolean>;
+    /** Tell the owner before it happens: by day, or when the machine is stuck. */
+    tellFirst: (kind: AutomaticKind) => boolean;
+    record: (row: Record<string, unknown>) => void;
+  };
   now?: () => number;
   /** Timers, injected in tests. Returns a cancel function. */
   setTimer?: (fn: () => void, ms: number) => () => void;
@@ -131,7 +156,7 @@ export class RestartNowController {
    * Sends the owner the Restart now card, naming first whatever the tap would pass.
    * Returns what happened; `refused` carries the plain reason.
    */
-  async offer(): Promise<{ result: 'offered'; named: SafetyHoldId[]; recentBoot: boolean } | { result: 'refused'; reason: string } | { result: 'not-delivered' }> {
+  async offer(due = false): Promise<{ result: 'offered'; named: SafetyHoldId[]; recentBoot: boolean } | { result: 'refused'; reason: string } | { result: 'not-delivered' }> {
     const holds = await this.deps.readHolds().catch(() => null);
     const reason = await this.refusal(holds);
     if (reason) return { result: 'refused', reason };
@@ -142,6 +167,7 @@ export class RestartNowController {
     const lines = [
       `Restart ${this.deps.machineLabel()} now?`,
       '',
+      ...(due ? ['It is due for its regular restart. I couldn\'t tell from your messages whether I may do it by myself.', ''] : []),
       'Running work gets 5 minutes to save its place, then the machine restarts and picks up afterward. Anything open and unsaved in ordinary apps may be lost.',
     ];
     for (const h of named) lines.push('', h.id === 'S3' ? `Someone is using it right now${h.evidence ? ` (${h.evidence})` : ''}.` : `It is on battery (${h.evidence ?? 'under 50%'}).`);
@@ -153,7 +179,7 @@ export class RestartNowController {
     ]);
     if (id === null) return { result: 'not-delivered' };
     const s = this.read();
-    s.offers.push({ nonce, at: this.now(), expiresAt: this.now() + RESTART_NOW_OFFER_TTL_MS, named: named.map((h) => h.id), recentBoot, used: false });
+    s.offers.push({ nonce, at: this.now(), expiresAt: this.now() + (due ? DUE_OFFER_TTL_MS : RESTART_NOW_OFFER_TTL_MS), named: named.map((h) => h.id), recentBoot, used: false, ...(due ? { dueSince: bootAt } : {}) });
     this.write(s);
     return { result: 'offered', named: named.map((h) => h.id), recentBoot };
   }
@@ -186,6 +212,7 @@ export class RestartNowController {
     }
     const bootAt = await this.deps.readBootAt().catch(() => null);
     if (bootAt === null) return 'I couldn\'t read when this machine last started, so I won\'t restart it.';
+    if (offer.dueSince !== undefined && bootAt > offer.dueSince + SAME_BOOT_MS) return { text: 'It has restarted since this card, so there is nothing to do.' };
     const r = this.deps.store.reserveEpisode({ kind: 'operator', by, bootAt, ttlMs: RESTART_NOW_EPISODE_TTL_MS, overrideRecentBoot: offer.recentBoot });
     const s = this.read();
     const o = s.offers.find((x) => x.nonce === offer.nonce);
@@ -208,6 +235,73 @@ export class RestartNowController {
     ).catch(() => null);
     this.timer(() => this.step(), SHORT_DRAIN_MS);
     return { text: `Restarting at ${clock(restartAt)}.`, line: `You said yes to a restart on ${new Date(restartAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })} at ${clock(restartAt)}.` };
+  }
+
+  /**
+   * A planned restart that is due, or a stuck machine, without a tap. In `dry-run` it asks
+   * everything and writes down what it would have done; nothing is reserved and nobody is told.
+   */
+  async startByItself(input: { kind: AutomaticKind; reason: string }): Promise<{ result: 'started'; restartAt: number } | { result: 'would-start' } | { result: 'refused'; id: string; reason: string }> {
+    const auto = this.deps.automatic;
+    const no = (id: string, reason: string) => {
+      auto?.record({ event: 'refused', kind: input.kind, id, reason });
+      return { result: 'refused' as const, id, reason };
+    };
+    if (!auto) return no('off', 'restarting by itself is not set up here');
+    const mode = auto.mode();
+    if (mode === 'off' || !this.deps.enabled()) return no('off', 'restarting by itself is switched off');
+    if (this.read().active) return no('episode-open', 'a restart is already counting down');
+    const bootAt = await this.deps.readBootAt().catch(() => null);
+    if (bootAt === null) return no('unread', 'when this machine last started could not be read');
+    const proofFailed = auto.proofFailed();
+    // Before the owner's words are read: a brake costs nothing to look at. The reservation looks again.
+    const ledger = this.deps.store.readLedger();
+    const brake = ledger === null ? 'ledger-unreadable' : checkBrakes(ledger, { kind: input.kind, now: this.now(), bootAt, proofFailed });
+    if (brake) return no(brake, 'too soon after another restart, or one is still open');
+    const refusal = await auto.refusal(input.kind).catch((): AutomaticRefusal => ({ id: 'unread', reason: 'the machine could not be read' }));
+    if (refusal) return no(refusal.id, refusal.reason);
+    if (mode === 'dry-run') {
+      auto.record({ event: 'would-restart', kind: input.kind, reason: input.reason });
+      return { result: 'would-start' };
+    }
+    const restartAt = this.now() + AUTOMATIC_DRAIN_MS;
+    const by = `itself:${this.deps.agent}`;
+    const r = this.deps.store.reserveEpisode({ kind: input.kind, by, bootAt, ttlMs: AUTOMATIC_EPISODE_TTL_MS, proofFailed, restartAt });
+    if (!r.ok) return no(r.brake, 'too soon after another restart, or one is still open');
+    const nonce = crypto.randomBytes(12).toString('hex');
+    const told = auto.tellFirst(input.kind);
+    const s = this.read();
+    // Kept as a used offer, so a late press of Cancel is told the countdown is over.
+    s.offers.push({ nonce, at: this.now(), expiresAt: restartAt, named: [], recentBoot: false, used: true });
+    s.active = { nonce, episodeId: r.episodeId, generation: r.generation, bootAt, restartAt, phase: 'countdown', phaseAt: this.now(), by, automatic: { kind: input.kind, firstAt: restartAt, toldOwner: told } };
+    this.write(s);
+    auto.record({ event: 'started', kind: input.kind, reason: input.reason, episodeId: r.episodeId, restartAt });
+    this.timer(() => this.step(), AUTOMATIC_DRAIN_MS);
+    await this.deps.noticeSessions(restartNotice(restartAt)).catch(() => 0);
+    if (told) {
+      const label = this.deps.machineLabel();
+      await this.deps.sendOwner(
+        `${label} ${input.kind === 'wedge' ? 'is stuck, so I am restarting it' : 'is due for a restart, so I am restarting it'} at ${clock(restartAt)}. Running work is saving its place.`,
+        [{ text: 'Cancel', data: `mc:rnc:${nonce}` }],
+      ).catch(() => null);
+    }
+    return { result: 'started', restartAt };
+  }
+
+  /** A restart by itself is counting down here. */
+  countingByItself(): boolean { const a = this.read().active; return !!a?.automatic && a.phase === 'countdown'; }
+
+  /** The yes was taken back: a countdown that began by itself ends at once. True when one did. */
+  async stopByItself(by: string): Promise<boolean> {
+    const s = this.read();
+    const a = s.active;
+    if (!a?.automatic || a.phase !== 'countdown') return false;
+    this.stop();
+    this.deps.store.transitionEpisode({ episodeId: a.episodeId, generation: a.generation, state: 'aborted', by, reason: 'yes-taken-back' });
+    s.active = null;
+    this.write(s);
+    await this.deps.noticeSessions('[machine-maintenance] The restart was cancelled. Carry on.').catch(() => 0);
+    return true;
   }
 
   private async cancel(nonce: string, by: string): Promise<TapAnswer> {
@@ -234,9 +328,14 @@ export class RestartNowController {
     if (!a) return;
     const bootAt = await this.deps.readBootAt().catch(() => null);
     if (bootAt !== null && Math.abs(bootAt - a.bootAt) > 60_000) {
-      // The machine restarted: the boot observer attributes it. Nothing left to do here.
+      // The machine restarted: the boot observer attributes it. A restart by itself is always told afterwards.
       s.active = null;
       this.write(s);
+      if (a.automatic && a.phase !== 'countdown') {
+        const why = a.automatic.kind === 'wedge' ? 'It was stuck' : 'It was due for its regular restart';
+        await this.deps.sendOwner(`${this.deps.machineLabel()} restarted by itself at ${clock(bootAt)} and is back. ${why}; the work that was running is picked up again.`, []).catch(() => null);
+        this.deps.automatic?.record({ event: 'back', kind: a.automatic.kind, bootAt });
+      }
       return;
     }
     const due = a.phase === 'countdown' ? a.restartAt : a.phaseAt + (a.phase === 'rung1-sent' ? RUNG2_AFTER_MS : UNKNOWN_AFTER_MS);
@@ -256,6 +355,15 @@ export class RestartNowController {
       await this.deps.sendOwner(`${label} was told to restart and hasn't. I can't tell whether it still will. Nothing more will be sent to it on its own; ask me if you want another try.`, []).catch(() => null);
       return;
     }
+    if (a.automatic && a.phase === 'countdown' && this.now() + AUTOMATIC_MOVE_LOOK_MS <= a.automatic.firstAt + AUTOMATIC_MOVE_MAX_MS
+      && await this.deps.automatic?.landing().catch(() => false)) {
+      const now = this.read().active; // read again: Cancel may have come while the landing was looked at
+      if (now?.nonce !== a.nonce) return;
+      s.active = { ...a, restartAt: this.now() + AUTOMATIC_MOVE_LOOK_MS };
+      this.write(s);
+      this.timer(() => this.step(), AUTOMATIC_MOVE_LOOK_MS);
+      return;
+    }
     const rung: 1 | 2 = a.phase === 'countdown' ? 1 : 2;
     const res = await this.deps.dispatch({ episodeId: a.episodeId, generation: a.generation, rung });
     this.deps.log?.(`restart now: rung ${rung} ${res.dispatched ? res.outcome : `not dispatched (${res.reason})`}`);
@@ -266,7 +374,9 @@ export class RestartNowController {
         s.active = null;
         this.write(s);
         await this.deps.noticeSessions('[machine-maintenance] The restart did not happen. Carry on.').catch(() => 0);
-        await this.deps.sendOwner(`I didn't restart ${label}: ${plainReason(res)} Nothing restarted.`, []).catch(() => null);
+        // At night nobody was told of it, so nobody is told that it did not happen.
+        if (!a.automatic || a.automatic.toldOwner) await this.deps.sendOwner(`I didn't restart ${label}: ${plainReason(res)} Nothing restarted.`, []).catch(() => null);
+        if (a.automatic) this.deps.automatic?.record({ event: 'not-dispatched', kind: a.automatic.kind, reason: res.dispatched ? 'refused' : res.reason });
         return;
       }
       // Rung 2 not sent: rung 1 may still land. Wait the same interval, then read unknown.
@@ -288,6 +398,11 @@ function plainReason(res: DispatchResult): string {
     case 'wrong-boot': return 'the machine already restarted.';
     default: return /S1|S2|update|disk|off/i.test(res.reason) ? `${res.reason}.` : 'a safety check refused it at the last moment.';
   }
+}
+
+/** What every running session on this machine is told, whichever agent it belongs to. */
+export function restartNotice(restartAt: number): string {
+  return `[machine-maintenance] This machine restarts at ${clock(restartAt)}, in 10 minutes. Save your place now: commit or write down what you are doing and where you are. Don't start anything long. You will be resumed after the restart.`;
 }
 
 let active: RestartNowController | null = null;

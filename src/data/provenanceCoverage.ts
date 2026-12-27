@@ -350,6 +350,9 @@ export const DP_WATCHDOG_STUCK_JUDGE = 'watchdog-stuck-judge';
 /** Structured wedge evidence → a proposed ladder entry point (machine self-maintenance, Part E). */
 export const DP_MACHINE_WEDGE_JUDGE = 'machine-wedge-judge';
 
+/** The owner's own messages → whether this machine may restart by itself (machine self-maintenance, Part C). */
+export const DP_RESTART_GRANT_READER = 'restart-grant-reader';
+
 /** User/agent exchange set → detected durable commitment kinds. */
 export const DP_COMMITMENT_DETECT = 'commitment-detect';
 
@@ -828,6 +831,20 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
       'proposal beside its structured evidence for the graduation benchmark.',
     reason:
       'Wedge judge over structured family results, ages, uptime and a session count; never window titles, dialog text or command output.',
+  },
+  {
+    decisionPoint: DP_RESTART_GRANT_READER,
+    component: 'RestartGrantReader',
+    status: 'wired',
+    // One reading per planned restart (about weekly) and when a yes is recorded; a few calls each.
+    volumeClass: 'budget:20',
+    contentClass: 'content-bearing',
+    gradingPosture: 'measurement-only',
+    gradingReason:
+      'The reading can only refuse a restart. The owner\'s Cancel or a later no is the only outside label and is too rare ' +
+      'to grade by; rows bank the answer beside counts of the messages read.',
+    reason:
+      'Reads the owner\'s proven messages for a permission; the record keeps counts and a digest of the prompt, never the words.',
   },
   {
     decisionPoint: DP_RESUME_SANITY_CHECK,

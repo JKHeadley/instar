@@ -30,6 +30,7 @@ import { AttributionService, type CheckContext, type CheckResult, type ClaimFind
 import { isInScope, listScopeFiles, realpathLoose, withoutManagedRegion, type ScopeOptions } from './attributionScope.js';
 import { ChannelReaders } from './channelReaders.js';
 import type { SourceChannel } from './marker.js';
+import { ownerWordsHere, ownerWordsPage, parseOwnerWordsPage, type OwnerWordRow, type OwnerWordsPage } from './ownerWords.js';
 import { findLocal, findSources, type FindCandidate, type FindOptions, type FindResult } from './findSources.js';
 import { AttributionIdentity } from './identity.js';
 import { parseMarkers, quoteIsInRecord, type SourceRef } from './marker.js';
@@ -151,6 +152,9 @@ function firstCommitHolding(file: string, text: string): Promise<string | null> 
     });
   });
 }
+
+/** A machine busy with tests can stand still for 20 seconds; nobody waits for this answer. */
+const OWNER_WORDS_DEADLINE_MS = 25_000;
 
 export class AttributionRuntime {
   readonly ledger: AttributionLedger;
@@ -505,6 +509,60 @@ export class AttributionRuntime {
         ? ((answer.json as { candidates: FindCandidate[] }).candidates).filter((c) => typeof c?.text === 'string' && typeof c?.marker === 'string')
         : [],
     }));
+  }
+
+  private leadHistory: (() => unknown) | null = null;
+  /** Machine care keeps which machine led when; other machines read it together with the words. */
+  bindLeadHistory(fn: () => unknown): void { this.leadHistory = fn; }
+
+  private async ownerWordsLocal(since: string) {
+    return ownerWordsHere({
+      stateDir: this.deps.stateDir,
+      telegramOwner: () => { const uid = this.deps.configuredOwnerUid?.(); return uid === undefined || uid === null || uid === '' ? null : String(uid); },
+      slackOwner: () => this.deps.slackOwnerUserId?.() ?? null,
+      appStore: this.deps.appStore,
+      authorshipOf: (row) => this.readers.authorshipOf(row),
+    }, since);
+  }
+
+  /** What this machine answers another one. Null: it cannot tell who the owner is. */
+  async ownerWordsForPeer(since: string, round: number): Promise<OwnerWordsPage | null> {
+    const all = await this.ownerWordsLocal(since);
+    if (!all) return null;
+    let page = ownerWordsPage(all, 0);
+    for (let skip = page.words.length, n = 0; n < round && page.more; n += 1, skip += page.words.length) page = ownerWordsPage(all, skip);
+    return { ...page, ...(round === 0 && this.leadHistory ? { lead: this.leadHistory() } : {}) };
+  }
+
+  /**
+   * Everything the owner wrote since, on every machine. `peers`: where the Telegram log of each
+   * one that answered to the end begins (null without one); the others are left out.
+   */
+  async ownerWordsSince(since: string): Promise<{ words: OwnerWordRow[]; from: string | null; peers: Array<{ machine: string; from: string | null }>; lead: unknown[] } | null> {
+    const local = await this.ownerWordsLocal(since);
+    if (!local) return null;
+    const words = new Map(local.words.map((w) => [w.id, w]));
+    const done = new Set<string>();
+    const answered = new Map<string, string | null>();
+    const lead: unknown[] = [];
+    for (let more = !!this.deps.peers, round = 0; more; round += 1) {
+      more = false;
+      // Pages have one size limit each, so every machine is asked for the same page number's worth in turn.
+      const answers = await this.peers.getAll(`/attribution/owner-words?${new URLSearchParams({ scope: 'local', since, round: String(round) }).toString()}`, OWNER_WORDS_DEADLINE_MS);
+      for (const a of answers) {
+        if (done.has(a.machine)) continue;
+        const page = a.answered ? parseOwnerWordsPage(a.json) : null;
+        if (!page) { answered.delete(a.machine); done.add(a.machine); continue; }
+        // The log can lose its beginning between two pages: then the later one counts.
+        const from = answered.get(a.machine);
+        answered.set(a.machine, from === null || page.from === null ? null : from && from > page.from ? from : page.from);
+        if (page.lead) lead.push(page.lead);
+        for (const w of page.words) if (!words.has(w.id)) words.set(w.id, w);
+        if (page.more) more = true; else done.add(a.machine);
+      }
+      if (more && round >= 20) return null;
+    }
+    return { words: [...words.values()].sort((a, b) => (a.at < b.at ? -1 : 1)), from: local.from, peers: [...answered].filter(([machine]) => done.has(machine)).map(([machine, from]) => ({ machine, from })), lead };
   }
 
   /** This machine's rows matching a query, whole lineages included. What a peer answers with. */

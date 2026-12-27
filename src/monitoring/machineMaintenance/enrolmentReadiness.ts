@@ -223,6 +223,9 @@ export class EnrolmentStatusReader {
     now?: () => number;
   }) {}
 
+  /** Read now, whatever is kept. */
+  async readFresh(): Promise<EnrolmentStatus> { this.cached = null; return this.read(); }
+
   async read(): Promise<EnrolmentStatus> {
     const now = (this.deps.now ?? Date.now)();
     if (this.cached && now - this.cached.at < (this.deps.cacheMs ?? 10 * 60_000)) return this.cached.value;

@@ -28,6 +28,7 @@ single-run-completable: true
 frontloaded-decisions: 16
 cheap-to-change-tags: 0
 contested-then-cleared: 4
+related-work-review-sha256: bd44ade54424427ae815ea9c6ecfb839de700292a9e64991a118d6f6c182ed8d
 ---
 
 # Machine self-maintenance
@@ -495,6 +496,30 @@ The judge chooses the entry point: `gentle` runs 1–3. `restart-next-window` ru
 
 A boot loop cannot arise from Instar because each attempt is on disk before it happens and the ledger is checked before actuating. A boot loop from another cause is met by the agent doing nothing but the proof; it is not this feature's to fix. Corrupt or unreadable ledger: automatic restart refused (fail closed) and one attention item. An operator request sets the bad file aside and starts a new ledger, so `reserve()` still commits first.
 
+### One yes for restarts by itself
+
+A planned restart (Part D) and a restart after the judge's `restart-now` (Part E) need no new tap once the owner has said yes for that machine. One method, `RestartNowController.startByItself`, takes the same way as the owner's tap: the same reservation with every brake, the same lock, the same command. It is ruled by `machineMaintenance.byItself`, read live: `off`, `dry-run` (the default: one line says what would have happened, nothing is reserved and nobody is told) or `on`.
+
+**Never, whatever the yes says.** Each of these is read before the countdown and again directly before the command, and a reading that fails counts against the restart:
+
+1. A person uses the machine, another person is logged in, or other people work on it (`shared`).
+2. A system update or a disk or firmware operation runs, or the machine is on a battery under half.
+3. It cannot come back alone (`attended`). That is read again each time, never taken from an old record.
+4. No yes stands for this machine, it was taken back, or this is a test copy.
+5. A planned restart waits while another machine of the agent is in a countdown or no other one is well enough to take over. A stuck machine only gives way to a machine that is already in a countdown. Of two in a countdown, the one with the smaller id goes on. An agent with one machine skips this rule.
+
+**Time to save.** Sessions get ten minutes; other agents on the machine tell theirs from the shared record. Work that has not ended does not hold the restart. Only a counted test run in progress moves it, by at most 30 minutes in all.
+
+**The yes.** `~/.instar/host-maintenance/restart-grant.json` names the owner's evidence: his tap on this agent's own card for the machine, or one to eight of his own messages. The file itself proves nothing. Before every restart the evidence is checked in the logs again (written by the owner, not forwarded, with a certain time), together with the machine, the agent and the owner on file. Then everything the owner wrote since is read, in every Telegram topic and in the app, with the message each one answers. A model decides by meaning: `yes`, `not-now`, `withdrawn` or `unclear`. Only `yes` allows the restart, and no answer is no. The reading is used again at the command only if the record, the tap or messages it rests on and the later messages are unchanged; the card is looked at once more in the lock. A new word of any person in that last moment stops the command.
+
+**How much is read, and how often.** The words come in parts of 200,000 characters, at most twelve new parts in one look; what is left is read at the next look. A first pass says of each message whether it could bear on the yes. That answer is kept as a digest and one bit, for one yes, one machine and the same question, so each week only new or changed messages are read. When the picked ones alone fill more than one part, a second pass keeps those that decide about this machine. The decision itself is made anew before every restart. In one window an unchanged refusal, and an unchanged `yes` in `dry-run`, is not asked again, also after a new start of the server; a new word, a withdrawal, a brake and the state of the machine are looked at every time. Another window, for example a practice run by day, is another question.
+
+**Which machine received his messages.** A message is logged on the machine that led at that time. From the installation on each machine keeps for which stretch who led. What the owner wrote is read from the first message the yes rests on, so a pause between two of them counts until he lifts it. Who received is asked only from the newest one: a later no can only have come after it. In that time every machine that led must be read in full. It is not when it is silent, when its message log is missing or begins later, or when it was taken out of the group before its successor was seen. A missing number in the record counts as "it may have led". Each of these blocks, and the refusal names the machine. A machine that surely did not lead may sleep. The time before anybody kept a record is written down and stops nothing.
+
+**Taking it back** needs no proof. `POST /machine-maintenance/by-itself/withdraw`, Off on the Machine care page, or the owner's words do it. The withdrawal is written first, under the host lock; then the countdown ends and the restart rule is removed, unless the owner's card still stands. Evidence older than the withdrawal never counts again, in an old record or in a new one.
+
+**What the owner hears.** By day, or when the machine is stuck, one message before with Cancel; at night only the one after. When the mode is `on` and his words could not be read or are unclear, he gets the Restart now card, which says so: one card for one due restart, by day, after the window has passed. It is good until the machine has started again. A new one comes only after that, or when other messages bear on it. A pause, a withdrawal and `dry-run` bring no card, and his silence is no yes. A machine that is not back after 20 minutes is reported by the one that leads.
+
 ### Part F: operator controls
 
 Three controls, from the dashboard, the app and the question's own buttons:
@@ -517,6 +542,7 @@ Config, read live:
   "drain": { "maxMoves": 6 },
   "scheduledRestart": { "dryRun": true },
   "wedgeRestart": { "dryRun": true },
+  "byItself": "dry-run",
   "browserCare": { "enabled": true, "dryRun": true, "maxPerAgent": 4, "maxPerHost": 8, "idleMinutes": 30, "ttlMinutes": 120 },
   "dialogCare": { "enabled": true, "dryRun": true }
 }
@@ -524,7 +550,7 @@ Config, read live:
 
 `enabled` is omitted so it resolves through the development-agent gate until Phase 5; `migrateConfig` adds the block without it. Enrolment is the machine's on switch. `enabled:false` is the off switch for the whole feature, re-read immediately before actuation.
 
-Routes: `GET /machine-maintenance` (mode, readiness, last boot, next due, committed T-0, phase, active delays with minutes used, safety holds, yields, plan, brakes, last proof, last rehearsal, browser counts; `?scope=pool` merges with dark-peer-tolerant `failed` rows), `GET /machine-maintenance/lock-state`, `POST /machine-maintenance/enrol`, `/skip`, `/unskip`, `/window`, `/restart-now`, `/remove`, `/do-not-maintain` (all operator session, remote targets by signed mandate), `POST /machine-maintenance/tick` (Bearer, lease-free, single-flight). All are registered in `WriteDomainRegistry` as machine-local.
+Routes: `GET /machine-maintenance` (mode, readiness, last boot, next due, committed T-0, phase, active delays with minutes used, safety holds, yields, plan, brakes, last proof, last rehearsal, browser counts; `?scope=pool` merges with dark-peer-tolerant `failed` rows), `GET /machine-maintenance/lock-state`, `POST /machine-maintenance/enrol`, `/skip`, `/unskip`, `/window`, `/restart-now`, `/remove`, `/do-not-maintain` (all operator session, remote targets by signed mandate), `POST /machine-maintenance/by-itself/yes` and `/by-itself/withdraw` (Bearer: the yes counts only through the owner's checked messages, and taking it back only stops), `POST /machine-maintenance/tick` (Bearer, lease-free, single-flight). All are registered in `WriteDomainRegistry` as machine-local.
 
 Surfaces: the dashboard "Machine care" page, reachable from the console's home, shows one sentence per machine ("Restarts weekly. Last clean start 3 days ago.") with Skip once, Change window, Restart now, Off. It works on a phone. `GET /guards` carries rows for the monitor and sweep.
 
@@ -705,6 +731,8 @@ Three tiers, all with an injected actuator. `RestartActuator`'s real path has on
 - A restart is a remedy, not a diagnosis. The ledger, wedge samples and "restart did not fix it" brake keep the unknown cause visible.
 - Everything here runs as one OS user, so operator proof is cooperative: a session deliberately reading the protected ingress secret could forge a press, and a session can run the sudo rule. Reboots are detected at the next boot, not prevented.
 - Linux without passwordless sudo cannot be restarted by Instar in v1.
+- An app message that is only on a machine that sleeps cannot be seen from another one, so a pause written there does not count until that machine answers. A pause or withdrawal is confirmed only once it is on the disk of the machine it is meant for.
+- The program that decides a restart may run is the one that reads the messages. It protects against a mistake and an old record, not against a program that can already write as this login.
 - After `outcome-unknown`, automatic work on that machine stays paused until a reboot, a proven cancellation or the owner's reply. A person's own sessions still start.
 - A live owner that declared a disposable lifetime and then keeps background work in that browser can lose it when the lifetime ends. The unsaved-input check sees ordinary form fields. Text held only in a page's own memory or drawn on a canvas reads as no input. A browser kept as unreadable is reported, and it can hold the cap until someone looks.
 - A foreign process the owner has not answered about is ended by the final night's restart. That is the operator's chosen default, stated on the card, in the question and in the notices.
@@ -718,6 +746,80 @@ Three tiers, all with an injected actuator. `RestartActuator`'s real path has on
 ## Side effects and rollback
 
 `enabled:false` stops everything, read live, and leaves the sudoers file inert. Reverting the release leaves: an inert sudoers file, inert host files, and browser-ledger files. The `screenLocked` field stays so a rollback changes nothing for old dashboards. After a revert no code reads the plan, so a stale plan does nothing. A restart that has happened cannot be rolled back; the brakes bound how many can.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-27T09:57:28Z",
+  "paths": [
+    "src/monitoring/machineMaintenance/RestartNowController.ts",
+    "src/monitoring/machineMaintenance/AutomaticRestart.ts",
+    "src/monitoring/machineMaintenance/RestartGrant.ts",
+    "src/monitoring/automaticRestartWiring.ts",
+    "src/core/attribution/ownerWords.ts",
+    "src/core/cosOwnerPauseSource.ts",
+    "src/server/routes.ts",
+    "src/commands/server.ts"
+  ],
+  "keywords": ["restart by itself", "machine maintenance", "standing yes", "owner's words", "wedge restart", "reboot"],
+  "semanticScope": "Restarting a machine without a new tap after its owner's one yes, and how that yes is proved, read again and taken back.",
+  "mergedLookbackHours": 648,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "GET /projects on the authoring agent (2 projects) searched for restart and machine care; none matched.",
+      "locator": "evidence:authoring-agent/projects-2026-12-27T09:57Z",
+      "matchCount": 0,
+      "matches": []
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "docs/specs on main listed by name for restart, reboot, wedge, maintenance, owner pause and attribution; four bear on this.",
+      "locator": "repo:docs/specs",
+      "matchCount": 4,
+      "matches": [
+        { "ref": "docs/specs/machine-self-maintenance-fleet.eli16.md", "decision": "extend", "reason": "Every agent watches; only development agents build the parts that act. The restart by itself is one of those parts." },
+        { "ref": "docs/specs/cos-owner-pause-record.md", "decision": "reuse", "reason": "Its check that a cited message is the owner's own is used unchanged." },
+        { "ref": "docs/specs/attribution-paper-trail.md", "decision": "extend", "reason": "One more read-only question between machines: what the owner wrote since a moment." },
+        { "ref": "docs/specs/planned-restart-keeps-lead.md", "decision": "set-aside", "reason": "Restarts of the server program, not of the machine." }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "Open pull requests searched for restart by itself, machine maintenance and reboot; none.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 0,
+      "matches": []
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "Pull requests merged since 2026-12-01 searched for machine maintenance, restart now, attribution and wedge; three touch machine restarts.",
+      "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Amerged",
+      "matchCount": 3,
+      "matches": [
+        { "ref": "https://github.com/JKHeadley/instar/pull/4211", "decision": "extend", "reason": "The owner's restart card; its way through the lock and the command is the one used here." },
+        { "ref": "https://github.com/JKHeadley/instar/pull/4950", "decision": "reuse", "reason": "Which agents build the acting parts; unchanged." },
+        { "ref": "https://github.com/JKHeadley/instar/pull/4994", "decision": "reuse", "reason": "Status answers when a reading is missing; unchanged." }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "GET /initiatives on the authoring agent searched by title for machine maintenance, machine care and stewardship.",
+      "locator": "evidence:authoring-agent/initiatives-2026-12-27T09:59Z",
+      "matchCount": 2,
+      "matches": [
+        { "ref": "machine-self-maintenance", "decision": "extend", "reason": "This design's own entry; the restart by itself is its next part." },
+        { "ref": "machine-stewardship", "decision": "reuse", "reason": "The project that switches it on machine by machine and watches the first restart." }
+      ]
+    }
+  }
+}
+```
+
+Smallest useful result: a due restart happens without a tap. The simpler ways were looked at first. Treating the machine's card record as the yes fails, because the record is a file that says nothing about words written later. A list of stop words fails, because "leave it running tonight" holds none of them.
+
+Existing code this relies on: `reserveEpisode`, `claimRung` and the brakes (`HostMaintenanceStore.ts`), `RestartActuator`, `readSafetyHolds`, `isDue` and `windowFor` (`planner.ts`), `checkOwnerPauseSource`, and the attribution readers.
 
 ## Open questions
 

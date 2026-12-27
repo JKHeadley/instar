@@ -1,0 +1,304 @@
+{
+  "ts": "2026-12-27T12:08:23.440Z",
+  "slug": "group-a-machine-restarts-by-itself-after-one-yes",
+  "headCommit": "bee0e53875356d581f168746d4f5fd8f8f6aa649",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 26,
+  "loc": 1619,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/WriteDomainRegistry.ts",
+      "src/core/attribution/attributionRuntime.ts",
+      "src/core/attribution/ownerWords.ts",
+      "src/core/attribution/peerFanout.ts",
+      "src/core/componentCategories.ts",
+      "src/core/types.ts",
+      "src/data/awareness/machine-restart-now.md",
+      "src/data/llmBenchCoverage.ts",
+      "src/data/provenanceCoverage.ts",
+      "src/monitoring/RestartGrantReader.ts",
+      "src/monitoring/automaticRestartWiring.ts",
+      "src/monitoring/machineMaintenance/AutomaticRestart.ts",
+      "src/monitoring/machineMaintenance/AutomaticRestartRunner.ts",
+      "src/monitoring/machineMaintenance/DrainRehearsal.ts",
+      "src/monitoring/machineMaintenance/HostMaintenanceStore.ts",
+      "src/monitoring/machineMaintenance/ReceiverHistory.ts",
+      "src/monitoring/machineMaintenance/RestartActuator.ts",
+      "src/monitoring/machineMaintenance/RestartGrant.ts",
+      "src/monitoring/machineMaintenance/RestartNowController.ts",
+      "src/monitoring/machineMaintenance/WedgeMonitor.ts",
+      "src/monitoring/machineMaintenance/enrolmentReadiness.ts",
+      "src/monitoring/machineMaintenance/readings.ts",
+      "src/server/AgentServer.ts",
+      "src/server/attributionRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 1590,
+    "deletedLines": 29
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d9d0749f00802ff8d36f0347083d05533d3521643807d033fa9d8d425021ae02",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A restart ends whatever runs on the machine, so the decision, the yes and the last look are read twice and tried in both directions.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T12-07-51-978Z-group-a-machine-restarts-by-itself-after-one-yes-3dbe061f.json",
+      "hash": "bc7fb728e3a23597d963a0e717625eff2c4b9890",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-machine-restarts-by-itself-after-one-yes.md",
+      "hash": "80db42307249eb635aab6eb80425c79e8cf0c3b7",
+      "stagedHash": "80db42307249eb635aab6eb80425c79e8cf0c3b7"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 232
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 187
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 160
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 1011
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 378
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 519
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 364
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 176
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1439
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 83,
+        "deleted": 8,
+        "baseBlob": "b16eba1ddd70e1cf6da4f11a6a88c71551a04b5a",
+        "stagedBlob": "cfccc4db5ca236deb0ea9ab459285d59c397a7ad"
+      },
+      {
+        "path": "src/core/WriteDomainRegistry.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "63cf6111e11db793f0c33dfef32081a742eda231",
+        "stagedBlob": "a43150dc5db8df7e434fde4ff868090c90542db3"
+      },
+      {
+        "path": "src/core/attribution/attributionRuntime.ts",
+        "added": 58,
+        "deleted": 0,
+        "baseBlob": "d09715be51188f34950785a8b37088a49dea34f1",
+        "stagedBlob": "1b755535bbdf0188a5a85b02f96a98fe75403329"
+      },
+      {
+        "path": "src/core/attribution/ownerWords.ts",
+        "added": 158,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "75cb2a98655c7afedac9fee3052ef57315a2d97c"
+      },
+      {
+        "path": "src/core/attribution/peerFanout.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "568fe7e1b901ccac37c8f3276a06f29a03fb1c02",
+        "stagedBlob": "e86740d560171362e476e6f3239821c6c372ef4a"
+      },
+      {
+        "path": "src/core/componentCategories.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "5c8d87872ead933b5d7bbabf134c3ce935377588",
+        "stagedBlob": "1563b9c08153f123f478d2500c017ccdb5d2d8e1"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "3cbac01fb329d7ae0541d1659322a75b1af50a59",
+        "stagedBlob": "cec0425308d30faa6f09a85da72820423ce74fb8"
+      },
+      {
+        "path": "src/data/awareness/machine-restart-now.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ffcc574073cf108630a28d8b55bf1c40d4883109",
+        "stagedBlob": "2aa7547fe88c373138bc58c1226905be96421d71"
+      },
+      {
+        "path": "src/data/llmBenchCoverage.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "1d1e258aa52e290483ffb9ced590a477f2ffb446",
+        "stagedBlob": "51215bbd8127dc9a535c1c20dce700d3e895aa8a"
+      },
+      {
+        "path": "src/data/provenanceCoverage.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "4f332ce9d8768caf5a7ac30b36b75f78cb35ccf9",
+        "stagedBlob": "2a8c19c9589704564aebc65cf21e9eb6c42a127b"
+      },
+      {
+        "path": "src/monitoring/RestartGrantReader.ts",
+        "added": 170,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8fb162e7e2812947b621564d02dbe0ad140ed176"
+      },
+      {
+        "path": "src/monitoring/automaticRestartWiring.ts",
+        "added": 141,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8bd75a6159dee312d212446b16187e463ad4686d"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/AutomaticRestart.ts",
+        "added": 103,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "0f26eb1fa4f5aefde01a74d2a73c1336d768e53d"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/AutomaticRestartRunner.ts",
+        "added": 312,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ea5a720315d1a19499cd023f33815ffe8e342998"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/DrainRehearsal.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "e3c877e84a8b862a444e5bc61e3148af98bf9450",
+        "stagedBlob": "26d82d0e9443a8bc456c45abdc6c17b18cfc1c71"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/HostMaintenanceStore.ts",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "415ecabb31d3ee01266d65da29ef1cc14ae6d946",
+        "stagedBlob": "bfdce058eb4a343f39c853304f3bde04beb3a0e3"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/ReceiverHistory.ts",
+        "added": 127,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f669f955ec1570fadacb34dbc8a831abc1fa0f93"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/RestartActuator.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "5bff7b2664f1b652890d14766c7b36c0a938d0e1",
+        "stagedBlob": "1eb16b1d275ffd3b1f6e47d607807f6fea477b59"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/RestartGrant.ts",
+        "added": 193,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d95b6b2b0dec184be2b7900d32f3d12a3fa8727f"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/RestartNowController.ts",
+        "added": 122,
+        "deleted": 7,
+        "baseBlob": "ce0df6d4765b42985ec381b1a91b8ca55489b78b",
+        "stagedBlob": "37824e3036e6f5ecbf4dea5615ad8d22a0ea471a"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/WedgeMonitor.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "aacdad49b17f08442fc5bf7fa53a8f876b17bc89",
+        "stagedBlob": "b0586151490067f378c83ab09380c511c63a6fa8"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/enrolmentReadiness.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "373c77c04b9a117d155c042498f46a0c69734bfd",
+        "stagedBlob": "5fe74fd33bd9f519e6ec8565a9b3689f9ae299d9"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/readings.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "9508c646b9dbd513d23075e2fac143ea3d7e9827",
+        "stagedBlob": "afcd93ec2409dd5ff8263512ade76d218bd4c5e4"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "bf2d45ec373a7df5fe586ae1803e0339d931ea71",
+        "stagedBlob": "706b37fad48eb6bae4fdb49538421b40c2f42015"
+      },
+      {
+        "path": "src/server/attributionRoutes.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "d21a998620e560262ce2c452e01377f9dbfdce95",
+        "stagedBlob": "a92edcd47b06b0526540487b762a39ac4ad53915"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 35,
+        "deleted": 4,
+        "baseBlob": "e0304ff2eee4e3fdb0a28771c88d5bcb1e6bb69e",
+        "stagedBlob": "5e348128af16524407bcb881539f2e0cd0a4706b"
+      }
+    ]
+  }
+}

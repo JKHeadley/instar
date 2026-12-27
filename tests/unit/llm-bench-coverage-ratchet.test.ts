@@ -56,6 +56,8 @@ const PENDING_BASELINE = [
   'EcosystemIdeaReview',
   // machine-self-maintenance Part E (CMT-1202): dry-run wedge proposal; the spec requires a 30-fixture benchmark before restart-now graduates.
   'MachineWedgeJudge',
+  // machine-self-maintenance Part C: whether the owner's words allow restarts by itself; about one reading a week, and it can only refuse.
+  'RestartGrantReader',
   // job-cost-reduction §5.6.5 (2026-10-26): the daily script-job review; graded by its must-flag canary until a bench task lands.
   'ScriptJobSupervisor',
   'JobTriageBackupCheck', // outage-only sampled classifier pending a dedicated bench task

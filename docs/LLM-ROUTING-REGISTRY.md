@@ -149,6 +149,7 @@ Legend: **OC(tier)** = off-Claude via `codex-cli→pi-cli→gemini-cli→claude-
 | InputGuard / InputDetector | src/core/InputGuard.ts:321 | prompt-injection / stuck-session | **B** safety | OC(fast) | ✅ |
 | TemporalCoherenceChecker | src/core/TemporalCoherenceChecker.ts:182 | time-claim contradiction | A | OC(fast) | ⚠ small fits |
 | MachineWedgeJudge | src/monitoring/MachineWedgeJudge.ts | is this machine wedged and what would the ladder do (leave/gentle/restart-next-window/restart-now)? Dry-run: recorded only | A | OC(balanced) | ✅ at most one call per wedge condition and 6 per 24 h; structured readings only; the deterministic fallback covers no answer |
+| RestartGrantReader | src/monitoring/RestartGrantReader.ts | do the owner's own words allow this machine to restart by itself (yes/not-now/withdrawn/unclear)? Two steps: pick the later messages that could bear on it, then decide | A | OC(balanced) | ✅ only before a restart that is due and that nothing else stands against, about once a week per machine; up to 12 calls for the later messages and one to decide; no answer means no restart |
 | TopicIntentArcCheck | src/core/TopicIntentArcCheck.ts:262 | intent drift | A/B | OC(fast) | ~ |
 | ProjectDriftChecker | src/core/ProjectDriftChecker.ts:351 | project/topic drift | B | OC(balanced) | ✅ |
 | PresenceProxy | src/monitoring/PresenceProxy.ts:1809 | standby status / tier message | A | OC(fast/balanced) | ⚠ |

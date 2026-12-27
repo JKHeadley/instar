@@ -184,6 +184,7 @@ import { getActivePostRestartProof, noteLifelineProof } from '../monitoring/mach
 import { getActiveEnrolmentStatusReader } from '../monitoring/machineMaintenance/enrolmentReadiness.js';
 import { getActiveEnrolmentController, setEnrolmentTapsProvable } from '../monitoring/machineMaintenance/EnrolmentController.js';
 import { getActiveRestartNowController } from '../monitoring/machineMaintenance/RestartNowController.js';
+import { getActiveAutomaticRestartRunner } from '../monitoring/machineMaintenance/AutomaticRestartRunner.js';
 import { getActiveMachineLockStateReader } from '../core/MachineLockStateReader.js';
 import {
   fetchMaintenancePool,
@@ -18585,6 +18586,31 @@ export function createRoutes(ctx: RouteContext): Router {
     } catch (err) { res.status(500).json({ error: 'restart-now-offer-failed', detail: operatorError(err, res.app?.locals?.stateDir) }); }
   });
 
+  // Restarts by itself (Part C): records the owner's yes from his own logged messages. The caller only
+  // names messages; every one is checked, and what they allow is read before anything is written.
+  router.post('/machine-maintenance/by-itself/yes', async (req, res) => {
+    const c = getActiveAutomaticRestartRunner();
+    if (!c) { res.status(503).json({ error: 'restarting by itself is not set up on this agent' }); return; }
+    const messages = (req.body as { messages?: unknown } | undefined)?.messages;
+    if (!Array.isArray(messages) || messages.length === 0 || messages.length > 8 || messages.some((m) => typeof m !== 'string')) {
+      res.status(400).json({ error: 'messages must name one to eight of the owner\'s messages' });
+      return;
+    }
+    try {
+      const r = await c.give({ kind: 'owner-messages', refs: messages as string[] });
+      res.status(r.ok ? 200 : 409).json(r);
+    } catch (err) { res.status(500).json({ error: 'yes-not-recorded', detail: operatorError(err, res.app?.locals?.stateDir) }); }
+  });
+  // Taking it back needs no proof: it can only stop a restart. Answered only once it stands on this machine's disk.
+  router.post('/machine-maintenance/by-itself/withdraw', async (_req, res) => {
+    const c = getActiveAutomaticRestartRunner();
+    if (!c) { res.status(503).json({ error: 'restarting by itself is not set up on this agent' }); return; }
+    try {
+      const r = await c.withdraw('agent-request');
+      res.status(r.ok ? 200 : 409).json(r);
+    } catch (err) { res.status(500).json({ error: 'not-taken-back', detail: operatorError(err, res.app?.locals?.stateDir) }); }
+  });
+
   // Operator controls (Part F, CMT-1203): Skip once, Unskip and Change window for THIS machine.
   // Each needs a recent dashboard PIN unlock. All are in the safe direction: none can start a
   // restart, and a night already announced keeps its time.
@@ -18612,7 +18638,12 @@ export function createRoutes(ctx: RouteContext): Router {
     }
     const c = getActiveEnrolmentController();
     if (!c) { res.status(503).json({ error: 'machine maintenance enrolment not enabled on this agent' }); return; }
-    try { res.json(await c.remove('dashboard')); }
+    try {
+      // The yes first: from here on nothing restarts by itself, whatever the clean-up does.
+      const back = await getActiveAutomaticRestartRunner()?.withdraw('dashboard');
+      if (back && !back.ok) { res.status(409).json({ error: 'host-store-busy', detail: 'another agent on this machine holds the maintenance lock; try again' }); return; }
+      res.json(await c.remove('dashboard'));
+    }
     catch (err) { /* @silent-fallback-ok — not silent: the dashboard gets the 500 with the reason */ res.status(500).json({ error: 'remove-failed', detail: operatorError(err, res.app?.locals?.stateDir) }); }
   });
 
@@ -18636,7 +18667,7 @@ export function createRoutes(ctx: RouteContext): Router {
     res.json(await maintenancePoolView('status', async () => {
       const local = getActiveDrainRehearsal();
       return local
-        ? { body: { ...local.status(), enrolment: await readEnrolmentStatus(), restartNow: getActiveRestartNowController()?.readActive() ?? null } as Record<string, unknown> }
+        ? { body: { ...local.status(), enrolment: await readEnrolmentStatus(), restartNow: getActiveRestartNowController()?.readActive() ?? null, byItself: getActiveAutomaticRestartRunner()?.status() ?? null } as Record<string, unknown> }
         : { reason: 'not-enabled' };
     }));
   });
@@ -18674,7 +18705,7 @@ export function createRoutes(ctx: RouteContext): Router {
       res.json(await maintenancePoolView('status', async () => {
         const local = getActiveDrainRehearsal();
         return local
-          ? { body: { ...local.status(), browserCare: getActiveBrowserCare()?.status() ?? null, wedge: getActiveWedgeMonitor()?.status() ?? null, restartProof: getActivePostRestartProof()?.status() ?? null, enrolment: await readEnrolmentStatus(), restartNow: getActiveRestartNowController()?.readActive() ?? null } as Record<string, unknown> }
+          ? { body: { ...local.status(), browserCare: getActiveBrowserCare()?.status() ?? null, wedge: getActiveWedgeMonitor()?.status() ?? null, restartProof: getActivePostRestartProof()?.status() ?? null, enrolment: await readEnrolmentStatus(), restartNow: getActiveRestartNowController()?.readActive() ?? null, byItself: getActiveAutomaticRestartRunner()?.status() ?? null } as Record<string, unknown> }
           : { reason: 'not-enabled' };
       }));
       return;
@@ -18686,7 +18717,7 @@ export function createRoutes(ctx: RouteContext): Router {
     }
     // Browser care (Part B) rides the same status, watch-only: null where it does not run (off macOS).
     // Wedge detection (Part E) rides it too, dry-run: null where the sampler is not wired, never a guessed value.
-    res.json({ ...r.status(), browserCare: getActiveBrowserCare()?.status() ?? null, wedge: getActiveWedgeMonitor()?.status() ?? null, restartProof: getActivePostRestartProof()?.status() ?? null, enrolment: await readEnrolmentStatus(), restartNow: getActiveRestartNowController()?.readActive() ?? null });
+    res.json({ ...r.status(), browserCare: getActiveBrowserCare()?.status() ?? null, wedge: getActiveWedgeMonitor()?.status() ?? null, restartProof: getActivePostRestartProof()?.status() ?? null, enrolment: await readEnrolmentStatus(), restartNow: getActiveRestartNowController()?.readActive() ?? null, byItself: getActiveAutomaticRestartRunner()?.status() ?? null });
   });
 
   // Honest lock reading (Part A): the verdict from the spec's table with every input beside

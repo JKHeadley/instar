@@ -630,6 +630,9 @@ export class AgentServer {
   /** Meaning search over conversations (conversation-search §4): the index and its background feeder, when the model is here. */
   conversationEmbeddings: { index: ConversationEmbeddingIndex; feeder: ConversationEmbeddingFeeder } | null = null;
   private attribution: AttributionRuntime | null = null;
+  /** For machine care: the owner's messages behind a standing yes, and the app's own conversations. */
+  getAttribution(): AttributionRuntime | null { return this.attribution; }
+  getAppConversationStore() { return this.appConversations?.store ?? null; }
   private readonly dashboardOperatorSessions = new DashboardOperatorSessionStore();
   /** SEC-002b: the scoped dashboard session (dst_) token store — the browser's primary bearer in
    *  place of the master token. Ships DARK (opt-in) until the full live dashboard proof passes.

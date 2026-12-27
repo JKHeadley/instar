@@ -22,7 +22,7 @@
  */
 
 import { execFile } from 'node:child_process';
-import type { HostMaintenanceStore, DispatchOutcome } from './HostMaintenanceStore.js';
+import type { HostMaintenanceStore, DispatchOutcome, EpisodeKind } from './HostMaintenanceStore.js';
 
 export type RestartPlatform = 'darwin' | 'linux' | 'wsl';
 
@@ -84,8 +84,8 @@ export interface RestartActuatorDeps {
   platform: RestartPlatform;
   agent: string;
   readBootAt: () => Promise<number | null>;
-  /** Off switch, S1 and S2, read live inside claimRung. Returns the refusal reason or null. */
-  freshCheck: () => string | null;
+  /** Off switch, S1 and S2, read live inside claimRung; for a restart by itself all its cases. The refusal reason or null. */
+  freshCheck: (kind: EpisodeKind) => string | null;
   isThrowaway: () => boolean;
   /** `sudo -n -l` output, for telling a sudo refusal (nothing asked of the OS) from a failed restart. Null: unread. */
   sudoList?: () => Promise<string | null>;

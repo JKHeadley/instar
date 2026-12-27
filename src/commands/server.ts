@@ -30238,6 +30238,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             return w.restartAt > now ? w.restartAt : windowFor(w.end + 1, cfg.window).restartAt;
           },
           judge: makeMachineWedgeJudge(sharedIntelligence),
+          restartByItself: (reason) => { void import('../monitoring/machineMaintenance/AutomaticRestartRunner.js').then((m) => m.getActiveAutomaticRestartRunner()?.wedge(reason)).catch(() => undefined); }, // @silent-fallback-ok — nothing restarts; the verdict itself is on record
           raiseNotice: makeWedgeNoticeSender({
             createAttentionItem: telegram ? async (item) => telegram!.createAttentionItem(item) : null,
             machineLabel: () => coordinator.identity?.name || os.hostname(),
@@ -30441,6 +30442,9 @@ export async function startServer(options: StartOptions): Promise<void> {
           const platformForRestart = process.platform === 'darwin' ? 'darwin' : isWslHost() ? 'wsl' : process.platform === 'linux' ? 'linux' : null;
           if (platformForRestart) {
             const rn = await import('../monitoring/machineMaintenance/RestartNowController.js');
+            const { automaticMode } = await import('../monitoring/machineMaintenance/AutomaticRestart.js');
+            const { getActivePostRestartProof } = await import('../monitoring/machineMaintenance/PostRestartProof.js');
+            const lastProofFailed = () => (getActivePostRestartProof()?.status() as { lastProof?: { verdict?: string } | null } | undefined)?.lastProof?.verdict === 'failed';
             const { RestartActuator } = await import('../monitoring/machineMaintenance/RestartActuator.js');
             const { makeReadOnlyRunner: rnRunner, readMachineSignals: rnSignals, readSafetyHolds: rnHolds } = await import('../monitoring/machineMaintenance/readings.js');
             const restartStore = new HostMaintenanceStore();
@@ -30460,8 +30464,10 @@ export async function startServer(options: StartOptions): Promise<void> {
               platform: platformForRestart,
               agent: config.projectName,
               readBootAt: restartBootAt,
-              freshCheck: () => {
+              freshCheck: (kind) => {
                 if (!mmEnabled()) return 'machine care switched off';
+                // By itself: every case was read just before; here only what may have changed since.
+                if (kind !== 'operator') return automatic.runner.inLock();
                 // Off (CMT-1203) removes the record: a countdown already running is refused here, in the lock.
                 if (!fs.existsSync(path.join(os.homedir(), '.instar', 'host-maintenance', 'enrolment.json'))) return 'machine not signed up';
                 if (holdsBeforeDispatch === null) return 'safety holds unread';
@@ -30471,12 +30477,71 @@ export async function startServer(options: StartOptions): Promise<void> {
               isThrowaway: () => throwaway,
               sudoList: async () => { const r = await runCmd('sudo', ['-n', '-l']); return r.code === 0 ? r.stdout : null; },
             });
+            const { wireAutomaticRestart, tellFirst } = await import('../monitoring/automaticRestartWiring.js');
+            const { setActiveAutomaticRestartRunner } = await import('../monitoring/machineMaintenance/AutomaticRestartRunner.js');
+            const { PeerFanout } = await import('../core/attribution/peerFanout.js');
+            const maintenancePeers = new PeerFanout({ peers: () => (_resolvePeerUrls?.() ?? []).filter((p) => !!p.url), authToken: () => config.authToken, recordRope: (...a) => _recordRopeResult?.(...a), deadlineMs: 25_000 });
+            const readNow = er2.makeReadCommand();
+            const tellOwner = async (text: string) => { const topic = tg.getLifelineTopicId(); return topic === undefined ? null : withNotificationEnvelope(stampNotification(), async () => tg.sendToTopic(topic, text)); };
+            const noticeOwnSessions = async (text: string) => {
+              let n = 0;
+              for (const s of sessionManager.listRunningSessions()) if (sessionManager.injectInternalMessage(s.tmuxSession, text, 'machine-restart-now')) n += 1;
+              return n;
+            };
+            const automatic = wireAutomaticRestart({
+              hostDir: path.join(os.homedir(), '.instar', 'host-maintenance'),
+              stateDir: config.stateDir,
+              logPath: path.join(config.stateDir, '..', 'logs', 'machine-maintenance.jsonl'),
+              agent: config.projectName,
+              store: restartStore,
+              throwaway: () => throwaway || !!(process.env.VITEST || process.env.CI),
+              ownUser: os.userInfo().username,
+              modeSetting: () => liveConfig.get<unknown>('machineMaintenance.byItself', undefined),
+              machineId: () => coordinator.identity?.machineId ?? null,
+              machineLabel: () => coordinator.identity?.name || os.hostname(),
+              ownerUid: () => tg.getVerifiedOwner() ?? null,
+              attribution: () => _agentServerRef?.getAttribution() ?? null,
+              appStore: () => _agentServerRef?.getAppConversationStore() ?? null,
+              intelligence: sharedIntelligence,
+              lead: () => { const s = coordinator.getSyncStatus(); return { epoch: s.leaseEpoch, holder: s.leaseHolder }; },
+              leads: () => !coordinator.enabled || coordinator.holdsLease(),
+              registry: () => new MachineIdentityManager(config.stateDir).loadRegistry(),
+              askPeers: () => maintenancePeers.getAll('/machine-maintenance'),
+              peerCanLead: (id) => machinePoolRegistry?.isPlacementEligible(id) === true,
+              peerName: (id) => machinePoolRegistry?.getCapacity(id)?.nickname ?? 'Another machine',
+              signals: () => rnSignals(rnRunner(config.sessions.tmuxPath)),
+              otherUsers: async () => er2.otherUsersFromWho(await readNow('/usr/bin/who', []), os.userInfo().username),
+              shared: () => { const id = coordinator.identity?.machineId; return !!id && liveConfig.get<string | undefined>(`machineMaintenance.ownershipByMachine.${id}`, undefined) === 'shared'; },
+              // Read again every time: the status reader keeps its answer for ten minutes.
+              readiness: async () => (await reader?.readFresh())?.readiness ?? null,
+              dueWindow: (lead, need) => mmParts.rehearsal?.dueWindow(lead, need) ?? null,
+              bootAt: restartBootAt,
+              controller: () => rn.getActiveRestartNowController(),
+              noticeSessions: noticeOwnSessions,
+              // The rule stays while the owner's own card still needs it: without the yes nothing uses it by itself.
+              removeRule: async () => (fs.existsSync(path.join(os.homedir(), '.instar', 'host-maintenance', 'enrolment.json')) ? { ok: true } : controller.removeRule()),
+              tellOwner,
+            });
             const restartNow = new rn.RestartNowController({
               hostDir: path.join(os.homedir(), '.instar', 'host-maintenance'),
               agent: config.projectName,
               machineLabel: () => coordinator.identity?.name || os.hostname(),
               store: restartStore,
-              dispatch: async (input) => { holdsBeforeDispatch = await readHolds(); return actuator.dispatch(input); },
+              dispatch: async (input) => {
+                holdsBeforeDispatch = await readHolds();
+                const kind = rn.getActiveRestartNowController()?.readActive()?.automatic?.kind;
+                if (kind) await automatic.runner.prepare(kind);
+                return actuator.dispatch(input);
+              },
+              automatic: {
+                mode: () => automaticMode(liveConfig.get<unknown>('machineMaintenance.byItself', undefined)),
+                refusal: (kind) => automatic.runner.refusal(kind),
+                proofFailed: () => lastProofFailed(),
+                // A counted test run in progress here belongs to a landing.
+                landing: async () => !!localVerifyService?.snapshot()?.inFlight,
+                tellFirst: (kind) => tellFirst(kind, new Date()),
+                record: (row) => automatic.runner.record(row),
+              },
               enrolled: async () => { if (!reader) return null; const st = await reader.read(); return st.enrolled; },
               enabled: mmEnabled,
               ingressArmed: ec.enrolmentTapsProvable,
@@ -30487,20 +30552,30 @@ export async function startServer(options: StartOptions): Promise<void> {
                 if (topic === undefined) return null;
                 return buttons.length ? tg.sendOfferList(topic, text, buttons) : withNotificationEnvelope(stampNotification(), async () => tg.sendToTopic(topic, text)).then(() => 0);
               },
-              noticeSessions: async (text) => {
-                let n = 0;
-                for (const s of sessionManager.listRunningSessions()) if (sessionManager.injectInternalMessage(s.tmuxSession, text, 'machine-restart-now')) n += 1;
-                return n;
-              },
+              noticeSessions: noticeOwnSessions,
               log: (line) => console.log(pc.yellow(`  [machine-maintenance] ${line}`)),
             });
             rn.setActiveRestartNowController(restartNow);
+            setActiveAutomaticRestartRunner(automatic.runner);
+            coordinator.on('leaseEpochChange', automatic.onLeadChange);
+            automatic.onLeadChange();
+            const byItselfTimer = setInterval(timedTick('server:machineRestartByItself', () => {
+              void automatic.runner.tick().catch((err) => console.log(pc.yellow(`  [machine-maintenance] by itself: ${err instanceof Error ? err.message : String(err)}`)));
+            }), 60_000);
+            byItselfTimer.unref?.();
             void restartNow.resume();
           }
 
           tg.setMachineCareTapHandler((tap) => {
             const restartNow = /^mc:rn[xc]?:/.test(tap.data) ? (async () => (await import('../monitoring/machineMaintenance/RestartNowController.js')).getActiveRestartNowController())() : null;
-            if (!restartNow) return controller.onTap(tap);
+            if (!restartNow) {
+              return controller.onTap(tap).then(async (answer) => {
+                // His yes on the card is also the yes to restarts by itself; without a full check nothing is recorded.
+                const nonce = /^mc:enrol:([0-9a-f]{24})$/.exec(tap.data)?.[1];
+                if (nonce && tap.fromIsOwner) void import('../monitoring/machineMaintenance/AutomaticRestartRunner.js').then((m) => m.getActiveAutomaticRestartRunner()?.give({ kind: 'tap', refs: [nonce] })).catch(() => undefined); // @silent-fallback-ok — without a record nothing restarts by itself
+                return answer;
+              });
+            }
             return restartNow.then((c) => (c ? c.onTap(tap) : 'That button is no longer active.'));
           });
         }
