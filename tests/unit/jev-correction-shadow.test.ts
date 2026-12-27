@@ -21,6 +21,7 @@ import {
   MAX_TOPICS,
   type JevCorrectionShadowDeps,
 } from '../../src/core/JevCorrectionShadow.js';
+import { TopicMemory } from '../../src/memory/TopicMemory.js';
 import { HumanAsDetectorLog } from '../../src/monitoring/HumanAsDetectorLog.js';
 
 const realLayer0 = (t: string) => HumanAsDetectorLog.getInstance().classify(t);
@@ -593,5 +594,95 @@ describe('JevCorrectionShadow — only the owner\'s own words', () => {
     m.shadow.observe({ ...USER, senderRole: 'owner', forwarded: false, text: 'You removed the wrong one, put it back.' }, 111);
     await m.shadow.lastCheck;
     expect(m.fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('stored owner messages without a completed check', () => {
+  const now = Date.parse('2026-11-03T12:00:00Z');
+  const stored = (messageId: number, minutes = 5) => ({
+    ...USER, messageId, forwarded: false, text: 'Please shorten the invented example ' + messageId,
+    timestamp: new Date(now - minutes * 60_000).toISOString(), sessionName: 'sample',
+  });
+
+  async function setup() {
+    const logPath = tmpLog();
+    const memory = new TopicMemory(path.dirname(path.dirname(logPath)));
+    await memory.open();
+    const deps = {
+      logPath, now: () => now, memory, ownerId: () => 111, layer0: () => null,
+      getConfig: () => ({ enabled: true, feedSentinel: true }),
+    };
+    return { memory, deps };
+  }
+
+  it('retries a timeout once after restart with the original preceding message', async () => {
+    const { memory, deps } = await setup();
+    try {
+      memory.insertMessage({ ...stored(100, 6), fromUser: false, text: 'Earlier context' });
+      memory.insertMessage(stored(101));
+      memory.insertMessage({ ...stored(102, 4), fromUser: false, text: 'Later context' });
+      const first = make({ ...deps, fetchImpl: async () => { throw Object.assign(new Error(), { name: 'AbortError' }); } });
+      first.shadow.observe(stored(101), 111);
+      await first.shadow.lastCheck;
+      const restarted = make(deps);
+      const feed = vi.fn();
+      restarted.shadow.setSentinelFeed(feed);
+      await restarted.shadow.lastCheck;
+      expect(restarted.fetchImpl).toHaveBeenCalledTimes(1);
+      const [, init] = restarted.fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+      expect(JSON.parse(String(init.body)).state).toBe(renderCorrectionState(stored(101).text, 'Earlier context'));
+      expect(feed).toHaveBeenCalledWith(expect.objectContaining({ topicId: 7, messageId: 101, text: stored(101).text }));
+      expect(first.rows()[0]).toMatchObject({ reason: 'timeout', messageId: 101 });
+      const again = make(deps);
+      again.shadow.setSentinelFeed(feed);
+      await again.shadow.lastCheck;
+      expect(again.fetchImpl).not.toHaveBeenCalled();
+    } finally { memory.close(); }
+  });
+
+  it('finds a message with no log row and excludes other authors, forwards and out-of-window text', async () => {
+    const { memory, deps } = await setup();
+    try {
+      memory.insertMessage({ ...stored(1), telegramUserId: 222 });
+      memory.insertMessage({ ...stored(2), telegramUserId: undefined });
+      memory.insertMessage({ ...stored(3), forwarded: true });
+      memory.insertMessage({ ...stored(4), origin: 'imported' });
+      memory.insertMessage(stored(5, 60 * 48 + 1));
+      memory.insertMessage(stored(6, 1));
+      memory.insertMessage(stored(7));
+      const m = make(deps);
+      m.shadow.setSentinelFeed(vi.fn());
+      await m.shadow.lastCheck;
+      expect(m.rows().map(r => r.messageId)).toEqual([7]);
+    } finally { memory.close(); }
+  });
+
+  it('counts three failed calls across restarts and never makes a fourth', async () => {
+    const { memory, deps } = await setup();
+    try {
+      memory.insertMessage(stored(1));
+      const fail = vi.fn(async () => { throw new Error('offline'); });
+      for (let i = 0; i < 4; i++) {
+        const m = make({ ...deps, fetchImpl: fail });
+        m.shadow.setSentinelFeed(vi.fn());
+        await m.shadow.lastCheck;
+      }
+      expect(fail).toHaveBeenCalledTimes(3);
+    } finally { memory.close(); }
+  });
+
+  it('reads five oldest first and resumes after a new message within the daily cap', async () => {
+    const { memory, deps } = await setup();
+    try {
+      for (let i = 1; i <= 7; i++) memory.insertMessage(stored(i, i + 2));
+      const m = make({ ...deps, getConfig: () => ({ ...deps.getConfig(), maxChecksPerDay: 7 }) });
+      m.shadow.setSentinelFeed(vi.fn());
+      await m.shadow.lastCheck;
+      expect(m.rows().map(r => r.messageId)).toEqual([7, 6, 5, 4, 3]);
+      m.shadow.observe(stored(8, 0), 111);
+      await m.shadow.lastCheck;
+      expect(m.rows().filter(r => r.kind === 'check').map(r => r.messageId)).toEqual([7, 6, 5, 4, 3, 8, 2]);
+      expect(m.fetchImpl).toHaveBeenCalledTimes(7);
+    } finally { memory.close(); }
   });
 });

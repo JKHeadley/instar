@@ -2,7 +2,7 @@
 
 Before any change is merged, a machine runs every test we have. That is thousands of test files, and a few of them are "flaky": now and then they fail for no good reason, such as a timer running out on a busy machine.
 
-To stop flaky tests from blocking good changes, the test line has a second-chance rule. If only one to three test files fail, each is run again by itself. If it passes alone, the first failure is treated as a fluke, written down so someone fixes the test, and the change goes through.
+To stop flaky tests from blocking good changes, the test line has a second-chance rule. If only one to three test files fail, each is run again by itself. If it passes alone, the first failure is treated as a fluke and counted, and the change goes through. One fluke sends nobody a notice. If the same test file needs its second chance three times in a week, a notice is raised so someone fixes it.
 
 There is one exception. If the failing test uses any code the change touched, it gets no second chance. The reasoning is sound: maybe the change itself made the test unreliable, and one lucky pass would hide that.
 

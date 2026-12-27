@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-lucky-retry-and-later-check",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T17:54:33.830Z",
+  "artifactPath": "upgrades/side-effects/group-lucky-retry-and-later-check.md",
+  "artifactSha256": "f0926ace8df8a98331e81f432d4554a8932ee0fb01fe69336415a744393698a3",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/JevCorrectionShadow.ts",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/memory/TopicMemory.ts",
+    "tests/unit/jev-correction-shadow.test.ts",
+    "tests/unit/localVerify/mainHealth.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One removed notice of the test line and one bounded second look at stored messages of the owner; no new route, setting or right is added.",
+  "eli16Path": "upgrades/side-effects/lucky-retry-and-later-check.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-lucky-retry-and-later-check.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d80a3f6c20c4f1632adaf67d881bf4ed9071e02e159f162aaa96476225ad7686",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T17:54:34.378Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "At most five messages in one pass and three tries for one message, within two days and the daily limit; there is no list and no timer that could grow."
+  }
+}

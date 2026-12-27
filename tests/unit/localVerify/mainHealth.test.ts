@@ -916,14 +916,15 @@ describe('flaky files, main run-detail (ACT-151)', () => {
     expect(red.detail.runDetail).toMatchObject({ outcome: 'failure', failures: [expect.objectContaining({ file: 'tests/e2e/x.test.ts' })] });
   });
 
-  it('a record with flakyRetried raises ONE signal per file (deduped) and counts it in flakyFiles; PR and main alike', async () => {
+  it('main and pull request retries count in flakyFiles without opening a notice for each file', async () => {
     const s = svcSetup({ views: { 4: view(4, sha('c')) } });
     s.svc.noteMainHead(sha('1'));
     await s.finish(0, ok({ ...mainRecord(sha('1'), 'success'), flakyRetried: flaky('tests/e2e/stop-gate.test.ts') }));
+    expect(s.signals).not.toContain('local-verify:flaky:tests/e2e/stop-gate.test.ts');
     s.advance(3 * 60 * MIN);
     await s.svc.request(4);
     await s.finish(1, ok(record({ pr: 4, headSha: sha('c'), finishedAt: '2026-10-21T15:00:00.000Z', flakyRetried: flaky('tests/e2e/stop-gate.test.ts') })));
-    expect(s.signals.filter((k) => k === 'local-verify:flaky:tests/e2e/stop-gate.test.ts')).toHaveLength(1);
+    expect(s.signals).not.toContain('local-verify:flaky:tests/e2e/stop-gate.test.ts');
     expect(s.svc.flakyFiles()).toEqual({ 'tests/e2e/stop-gate.test.ts': { count: 2, lastSeen: '2026-10-21T15:00:00.000Z', lane: 'e2e' } });
     expect(s.svc.snapshot().flakyFiles).toHaveProperty(['tests/e2e/stop-gate.test.ts']);
     // A main verify whose only failures were flakes is green: main health never moved.
@@ -1056,7 +1057,7 @@ describe('green main record feeds PR isolation; repeat flakes escalate', () => {
     await s.svc.request(4);
     expect((s.inputOf(2) as unknown as { isolation: unknown }).isolation).toEqual({ allowed: true, notCleanOnGreenMain: ['tests/e2e/x.test.ts'], importRelatedRerun: false, flakyOnMain: [] });
   });
-  it('the same file re-run-passed 3 times within 7 days re-raises its item as a new episode, with the count; once per window', async () => {
+  it('three passes on retry in seven days raise one repeat notice without a separate first retry notice', async () => {
     const views: Record<number, PrView> = {};
     for (let i = 1; i <= 6; i++) views[i] = view(i, (i.toString(16).padStart(2, '0')).repeat(20));
     const s = svcSetup({ views });
@@ -1066,7 +1067,7 @@ describe('green main record feeds PR isolation; repeat flakes escalate', () => {
       await s.finish(s.spawned.length - 1, ok(record({ pr: i, headSha: views[i].headRefOid, finishedAt: new Date(Date.parse('2026-10-21T12:00:00.000Z') + i * 60 * MIN).toISOString(), flakyRetried: fl })));
       s.advance(60 * MIN);
     }
-    expect(s.signals.filter((k) => k === 'local-verify:flaky:tests/e2e/f.test.ts')).toHaveLength(1);
+    expect(s.signals).not.toContain('local-verify:flaky:tests/e2e/f.test.ts');
     const repeats = s.signalDetails.filter((x) => x.key.startsWith('local-verify:flaky:tests/e2e/f.test.ts:repeat-'));
     expect(repeats).toHaveLength(1); // the 3rd pass escalates; 4th–6th are inside the same window
     expect(repeats[0].detail).toMatchObject({ count: 3, windowDays: 7 });

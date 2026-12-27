@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-27T17:55:03.547Z",
+  "slug": "group-lucky-retry-and-later-check",
+  "headCommit": "ae2b3ad434c6ba3d5c66714fc8260a87ae87eb45",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 113,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/JevCorrectionShadow.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/memory/TopicMemory.ts"
+    ],
+    "addedLines": 92,
+    "deletedLines": 21
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d80a3f6c20c4f1632adaf67d881bf4ed9071e02e159f162aaa96476225ad7686",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "At most five messages in one pass and three tries for one message, within two days and the daily limit; there is no list and no timer that could grow."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One removed notice of the test line and one bounded second look at stored messages of the owner; no new route, setting or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T17-54-33-830Z-group-lucky-retry-and-later-check-13f6450f.json",
+      "hash": "c8514acef440b471e512618e548240780760e8eb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-lucky-retry-and-later-check.md",
+      "hash": "ddf329ee59596ccefcc01edd61960fcb7e16db13",
+      "stagedHash": "ddf329ee59596ccefcc01edd61960fcb7e16db13"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 74
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "06ee4569cf9317aca5b7ca65947b2caa426c132b",
+        "stagedBlob": "c3ca67b9f0b203106bfa57cd1c635518dc1736e8"
+      },
+      {
+        "path": "src/core/JevCorrectionShadow.ts",
+        "added": 78,
+        "deleted": 12,
+        "baseBlob": "dc5f7cb89cb1fc90e1481b75a6bfeb15ab2e8a1c",
+        "stagedBlob": "1fba655ba4cdab977b872bb9aa95e90ed0e6f26b"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 1,
+        "deleted": 9,
+        "baseBlob": "dd8d60d6137eb69277ebbfab1041fea8569eefb1",
+        "stagedBlob": "7f56a2c6ac9d4db36f2a33a6b79f29862aab7f36"
+      },
+      {
+        "path": "src/memory/TopicMemory.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "e26ebf25671853d926d6cc503a3238e570b8e871",
+        "stagedBlob": "9629fbd616c78a099bb5630f28b2e4ce8ff0bd72"
+      }
+    ]
+  }
+}

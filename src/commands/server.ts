@@ -20347,6 +20347,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         const { getFeatureMetricsRecorder } = await import('../core/CircuitBreakingIntelligenceProvider.js');
         const { SecretStore } = await import('../core/SecretStore.js');
         const correctionShadow = buildJevCorrectionShadow({
+          memory: topicMemory, ownerId: () => telegram?.getLearningOwner(),
           readLiveIntelligence: () => liveConfig.get<Record<string, unknown>>('intelligence', undefined as never),
           bootBlock: config.intelligence?.jevCorrectionShadow,
           developmentAgent: config.developmentAgent === true,
