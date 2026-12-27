@@ -1,0 +1,127 @@
+{
+  "ts": "2026-12-27T04:52:18.089Z",
+  "slug": "group-one-approved-report-text-can-be-sent-and-taken-back",
+  "headCommit": "ad85dcd55ad28499139018d814d9c4906f481d0f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 224,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/canonicalFeedback.ts",
+      "src/threadline/ReportTextOutbox.ts",
+      "src/threadline/ThreadlineBootstrap.ts"
+    ],
+    "addedLines": 222,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "18b8ce507283c1d0b3b7e36248cd663972aa7b1d21b997fe96979c7598347b6a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It is the first code that can send the words of a report, so it stays without a caller and without a receiver until the question to the owner exists.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T04-51-54-734Z-group-one-approved-report-text-can-be-sent-and-taken-back-b62bd368.json",
+      "hash": "f9eef423a5e0b0d70eb4827760025e135beeedbc",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-approved-report-text-can-be-sent-and-taken-back.md",
+      "hash": "c964673fe7a94aca4541604b1f6dbfd4a0706b44",
+      "stagedHash": "c964673fe7a94aca4541604b1f6dbfd4a0706b44"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 265
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 202
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 100
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 152
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 52
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 127
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 161
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 657
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "e22215f353a9393b3e4b4eccb835d9f7e9d34d9f",
+        "stagedBlob": "54d7c8951f94ca6b7f11598ea5556c8b6aa4bdf7"
+      },
+      {
+        "path": "src/core/canonicalFeedback.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "0188884a47d6dcc8e7e981acb4750151dd8ecf52",
+        "stagedBlob": "ce968658b4c65d5dc9b7723722bd2523a31745f8"
+      },
+      {
+        "path": "src/threadline/ReportTextOutbox.ts",
+        "added": 196,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "111a400357e61b4d039888939c5484e99b7db4e7"
+      },
+      {
+        "path": "src/threadline/ThreadlineBootstrap.ts",
+        "added": 16,
+        "deleted": 2,
+        "baseBlob": "daa83ee0e759cbdf4af660eee219d17979d9e657",
+        "stagedBlob": "ffa9110caa0601c046b8decc549eb8bbdc95c61f"
+      }
+    ]
+  }
+}

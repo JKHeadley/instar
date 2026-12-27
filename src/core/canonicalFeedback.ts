@@ -29,3 +29,9 @@ export const CANONICAL_FEEDBACK_URL = 'https://feedback.dawn-tunnel.dev/api/feed
 export const LEGACY_FEEDBACK_URLS: readonly string[] = [
   'https://dawn.bot-me.ai/api/instar/feedback',
 ];
+
+/**
+ * The identity key of the one agent that collects approved report texts (ReportTextOutbox). While it is null no text
+ * can be approved for sending anywhere, and no setting changes that.
+ */
+export const REPORT_TEXT_COLLECTOR_KEY: string | null = null;

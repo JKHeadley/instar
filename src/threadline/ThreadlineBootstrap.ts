@@ -49,6 +49,7 @@ import { decodePlaintextPayload } from './autoAck.js';
 import { detectJoinedMesh } from './client/JoinedMeshDetector.js';
 import { REPORT_TEXT_OPS, REPORT_TEXT_RECEIPT_OP } from './reportTextWire.js';
 import { ReportTextInbox } from './ReportTextInbox.js';
+import type { ReportTextOutbox } from './ReportTextOutbox.js';
 import {
   handleRelayUnknownSender,
   newFingerprintProfileLevel,
@@ -151,6 +152,8 @@ export interface ThreadlineBootstrapConfig {
   getVerifiedPairingConfig?: () => { enabled: boolean; dryRun: boolean; credentialShareEnforced: boolean };
   /** This agent collects approved report texts. Off: they are dropped unanswered. */
   receiveReportTexts?: boolean;
+  /** Offers approved report texts and takes them back. It decides nothing about who approves. */
+  reportTextOutbox?: ReportTextOutbox;
   /**
    * Live reader for the relay unknown-sender trust check
    * (docs/specs/a2a-relay-unknown-sender-trust.md). Supplied by server.ts. When
@@ -505,6 +508,9 @@ export async function bootstrapThreadline(
   endOldReportTexts();
   const reportTextTimer = setInterval(endOldReportTexts, 24 * 60 * 60_000);
   reportTextTimer.unref();
+  const reportTextOutbox = config.reportTextOutbox;
+  const reportTextOfferTimer = reportTextOutbox && setInterval(() => reportTextOutbox.tick(), 30 * 60_000);
+  reportTextOfferTimer?.unref();
   let trustManager: AgentTrustManager | undefined;
   let pairingInvites: ThreadlineBootstrapResult['pairingInvites'];
   // Relay unknown-sender trust: the live mode (off when server.ts supplies no reader).
@@ -738,9 +744,13 @@ export async function bootstrapThreadline(
         });
       },
       onReportText: (op, fromFp, sealed) => {
-        // Only the collecting agent opens one. A receipt is for a sender, and nothing here sends yet.
-        if (!config.receiveReportTexts || op === REPORT_TEXT_RECEIPT_OP) return;
         try {
+          if (op === REPORT_TEXT_RECEIPT_OP) {
+            const receipt = reportTextOutbox && relayClient?.openReportMessage(fromFp, op, sealed);
+            if (receipt) reportTextOutbox.receipt(receipt.keyHex, receipt.body);
+            return;
+          }
+          if (!config.receiveReportTexts) return; // Only the collecting agent opens a text.
           const opened = relayClient?.openReportMessage(fromFp, op, sealed);
           const receipt = opened && reportTexts.take(fromFp, op, opened.body);
           if (receipt) relayClient!.sendReportMessage(opened.keyHex, REPORT_TEXT_RECEIPT_OP, { ...receipt });
@@ -751,6 +761,9 @@ export async function bootstrapThreadline(
         }
       },
     });
+
+    reportTextOutbox?.connect((receiverKey, op, body) => { relayClient!.sendReportMessage(receiverKey, op, body); });
+    if (reportTextOutbox) relayClient.on('connected', () => reportTextOutbox.tick());
 
     // Only wire inbound message handling and connect if daemon is NOT handling relay.
     // When daemon handles inbound, the server only uses the relay client for outbound sends.
@@ -1110,6 +1123,7 @@ export async function bootstrapThreadline(
     shutdown: async () => {
       stopHeartbeat();
       clearInterval(reportTextTimer);
+      clearInterval(reportTextOfferTimer);
       pairingInvites?.handshake.dispose();
       if (relayOwnerTimer) {
         clearInterval(relayOwnerTimer);

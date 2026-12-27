@@ -259,6 +259,8 @@ import { SUPPORTED_FRAMEWORKS } from '../core/TopicFrameworksStore.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
 import { flushInternalCodexCalls, isInternalCodexAccountHeld, lastInternalCodexAccountId, recordInternalCodexCall, resolveInternalCodexAccount, setInternalCodexAccountSource, setInternalCodexCallSink } from '../core/internalCodexAccount.js';
 import { FeedbackManager } from '../core/FeedbackManager.js';
+import { REPORT_TEXT_COLLECTOR_KEY } from '../core/canonicalFeedback.js';
+import { ReportTextOutbox } from '../threadline/ReportTextOutbox.js';
 import { FeedbackAnomalyDetector } from '../monitoring/FeedbackAnomalyDetector.js';
 import { lifelineOwnsPoll as lifelineOwnsTelegramPoll } from '../lifeline/TelegramPollOwnerLease.js';
 import { readRecent409 as lifelineSawRecent409 } from '../lifeline/TelegramPollOwnerLease.js';
@@ -24761,6 +24763,8 @@ export async function startServer(options: StartOptions): Promise<void> {
         visibility: config.threadline?.visibility,
         capabilities: config.threadline?.capabilities,
         receiveReportTexts: config.feedback?.receiveTexts === true,
+        reportTextOutbox: new ReportTextOutbox({ stateDir: config.stateDir, version: startupVersion, receiver: () => REPORT_TEXT_COLLECTOR_KEY,
+          report: (id) => feedback?.get(id) ?? null, maySend: () => config.feedback?.enabled === true }),
         // Secure A2A Verified Pairing (spec §3.10). Live reader so credentialShareEnforced
         // takes effect without a restart. `enabled` rides the developmentAgent gate when
         // omitted (dev-live, dark-fleet); when off the inbound gate is a pass-through.
