@@ -1,0 +1,55 @@
+# TRIAL, lives only on its own branch and is never merged. One landed commit, two of ten parts of the whole test set on
+# two machines, one Node version. It reports nothing to a pull request and is no required check.
+name: Hosted parts trial
+on:
+  push:
+    branches: ['echo/hosted-parts-*']
+permissions:
+  contents: read
+env:
+  TESTED: 91ad83702a4ff06dd07625baed168b179d7676eb
+  PARTS: 10
+jobs:
+  part:
+    name: part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [4, 8] # only the two that measure the dead window; ten parts wait for free machines
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TESTED }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Ensure tmux
+        run: bash .github/scripts/setup-ci-tmux.sh
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm run build
+      - name: tmux 3.8a beside the usual one, for the measurement in two parts
+        if: matrix.part == 4 || matrix.part == 8
+        run: |
+          git show "$GITHUB_SHA:.github/hosted-parts/tmux38a-beside.sh" > "$RUNNER_TEMP/tmux38a.sh"
+          bash "$RUNNER_TEMP/tmux38a.sh" || echo "3.8a was not built"
+      - name: Test files of this part
+        env:
+          AUDIT_CHANGE_KIND: push
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools"
+          for f in plan.mjs run.sh secs.json deadpane-text2.py; do git show "$GITHUB_SHA:.github/hosted-parts/$f" > "$RUNNER_TEMP/tools/$f"; done
+          export AUDIT_CHANGE_HEAD_SHA=$TESTED AUDIT_CHANGE_BASE_SHA=$(git rev-parse "$TESTED^")
+          bash "$RUNNER_TEMP/tools/run.sh" ${{ matrix.part }} "$PARTS" "$RUNNER_TEMP/tools"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: part-${{ matrix.part }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
