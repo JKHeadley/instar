@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-one-letter-per-order-and-no-late-write",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T05:12:26.015Z",
+  "artifactPath": "upgrades/side-effects/group-one-letter-per-order-and-no-late-write.md",
+  "artifactSha256": "a68ec6611a40fdb0b05bee9b97e0c2e295cbbe0d828f845c6592352331a277ed",
+  "coveredFiles": [
+    "src/core/SubscriptionAccountEmailRepair.ts",
+    "src/orders/OrderService.ts",
+    "src/orders/OrderStore.ts",
+    "src/server/routes.ts",
+    "tests/e2e/orders-come-back-alive.test.ts",
+    "tests/integration/orders-routes.test.ts",
+    "tests/unit/orders-store-service.test.ts",
+    "tests/unit/subscription-account-email-repair.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added. One line at the end of a letter, one more condition before a write.",
+  "eli16Path": "upgrades/side-effects/one-letter-per-order-and-no-late-write.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-letter-per-order-and-no-late-write.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a364479a84bed6f79dc6916d220a6f06aae26bbf2fe4c1aac1000493817beef8",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T05:12:26.518Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

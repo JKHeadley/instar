@@ -166,6 +166,7 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
       const given = await send({ orderDueAt: new Date(Date.now() + 4 * 60 * 60_000).toISOString() });
       expect(given.status).toBe(201);
       expect(await owed()).toEqual([expect.objectContaining({ orderId: given.body.orderRecorded, state: 'open' })]);
+      expect(routed[routed.length - 1].body).toContain(`This letter is order ${given.body.orderRecorded}, due `);
       const closed = await request(app).post(`/orders/${given.body.orderRecorded}/withdraw`).set(auth()).set('X-Instar-Session', 'echo-cos').send({ reason: 'end of the case' });
       expect(closed.status).toBe(200);
     } finally {

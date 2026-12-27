@@ -38,7 +38,7 @@ export async function repairMissingSubscriptionEmails(
         continue;
       }
       try {
-        await registrar.repairLegacy(account.accountId, { canCommit: () => Date.now() < deadline });
+        await registrar.repairLegacy(account.accountId, { canCommit: () => acceptingResults && Date.now() < deadline });
         if (acceptingResults) result.repaired.push(account.accountId);
       } catch (error) {
         if (acceptingResults) result.unresolved.push({

@@ -44192,6 +44192,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   /** Set below: records the order of a letter sent with `orderDueAt`, or says why there is none. */
   let recordOrderOfLetter: ((m: { messageId: string; fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string; dueAt: string }) => Promise<{ orderRecorded: string } | { orderNotRecorded: string }>) | null = null;
+  /** Set below: stores the order of a letter before it leaves, so the letter can name it. Null: the way above, after the send. */
+  let holdOrderOfLetter: ((m: { fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string; dueAt: string }) => Promise<{ orderId: string; line: string; confirm: (sent: { messageId: string; told: boolean }) => Promise<void> } | null>) | null = null;
   // ── Orders come back (docs/specs/orders-come-back.md, proposal 1) ──
   // Built whenever a commitment store exists; every route and the timer read
   // `followThrough.enabled` live, so turning it off takes effect without a restart.
@@ -44332,6 +44334,26 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         },
       });
       ctx.orderRuntime = runtime;
+      // The letter may be gone when the order falls due, so its beginning is kept (redacted before the cut).
+      const orderOfLetter = (m: { subject: string; body: string; dueAt: string }, assignee: string) => ({
+        assignee, softDeadlineAt: m.dueAt, expectedResult: m.subject, kind: 'routine', retryId: captureRetryId(m.subject, m.body, m.dueAt, assignee), body: cleanOrderText(scrubCorrectionSecrets(m.body), 500),
+      });
+      // Only a receiver running here is known without a lookup, and a letter never waits for one.
+      holdOrderOfLetter = async (m) => {
+        const local = !m.to.machine || m.to.machine === 'local' || m.to.machine === selfId();
+        if (!local || !m.to.session || m.to.session === m.fromSession || ftCfg<boolean>('enabled', true) === false) return null;
+        const issuer = conversationOfTmux(m.fromSession);
+        const assignee = conversationOfTmux(m.to.session);
+        if (!issuer || !assignee) return null;
+        const caller = { session: m.fromSession, conversationKey: issuer, verified: false };
+        const { block, view } = await runtime.service.create(orderOfLetter(m, assignee), caller, { unconfirmed: true, localOnly: true });
+        if (isClosed(view)) return null;
+        return {
+          orderId: block.orderId,
+          line: `This letter is order ${block.orderId}, due ${view.dueAt}. Close it: POST /orders/${block.orderId}/deliver {evidence}, /reschedule {newTime, reason}, or ask its sender to withdraw it.`,
+          confirm: (sent) => runtime.service.confirmLetter(block.orderId, sent, caller),
+        };
+      };
       // The sender asked for an order with `orderDueAt`; a time in the text never makes one.
       recordOrderOfLetter = async (m) => {
         if (ftCfg<boolean>('enabled', true) === false) return { orderNotRecorded: 'orders are switched off on this agent' };
@@ -44347,8 +44369,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
         if (!assignee) return { orderNotRecorded: 'no conversation was found for the receiving session; POST /orders takes the conversation itself' };
         const out = await runtime.service.create(
-          // The letter may be gone when the order falls due, so its beginning is kept (redacted before the cut).
-          { assignee, softDeadlineAt: m.dueAt, expectedResult: m.subject, kind: 'routine', retryId: captureRetryId(m.subject, m.body, m.dueAt, assignee), body: cleanOrderText(scrubCorrectionSecrets(m.body), 500) },
+          orderOfLetter(m, assignee),
           // The field says that this is an order, never who sent it.
           { session: m.fromSession, conversationKey: issuer, verified: false },
           { sourceMessageId: m.messageId, localOnly: true },
@@ -49701,13 +49722,19 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // unverified so the receiver sees it. Never refused; the send only.
       const forcedFrom = ctx.messageRouter.forceLocalSender(from);
       const sender = (await ctx.messageRouter.markUnverifiedSender?.(forcedFrom, to, options?.inReplyTo)) ?? forcedFrom;
+      const fromSession = String((forcedFrom as { session?: unknown }).session ?? '');
+      // The letter names its order, so no second letter has to. Not stored: it leaves without a number.
+      const held = orderDue && holdOrderOfLetter
+        ? await holdOrderOfLetter({ fromSession, to, subject: String(subject), body: String(body), dueAt: orderDue.dueAt }).catch(() => null)
+        // @silent-fallback-ok — the order is then recorded after the send, which answers with the reason when it cannot be.
+        : null;
       const result = await ctx.messageRouter.send(
         sender,
         to,
         type as MessageType,
         priority as MessagePriority,
         subject,
-        body,
+        held ? `${body}\n\n${held.line}` : body,
         report === true ? { ...options, report: true } : options,
       );
       // Honest outcome (messages-send-cross-machine-honest): a cross-machine
@@ -49720,12 +49747,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // The letter is sent; its order is recorded now, and the answer says when it was not.
       let order: { orderRecorded: string } | { orderNotRecorded: string } | null = null;
       if (orderDue) {
-        const fromSession = (forcedFrom as { session?: unknown }).session;
         const failed = (err: unknown) => ({ orderNotRecorded: `the letter was sent, but its order was not recorded: ${operatorError(err, res.app?.locals?.stateDir)}` });
-        order = !recordOrderOfLetter
+        order = held
+          ? await held.confirm({ messageId: String(result.messageId), told: result.phase === 'delivered' || result.phase === 'read' }).then(() => ({ orderRecorded: held.orderId }), failed)
+          : !recordOrderOfLetter
           ? { orderNotRecorded: 'this agent keeps no orders' }
           : await Promise.race([
-            recordOrderOfLetter({ messageId: String(result.messageId), fromSession: String(fromSession ?? ''), to, subject: String(subject), body: String(body), dueAt: orderDue.dueAt }).catch(failed),
+            recordOrderOfLetter({ messageId: String(result.messageId), fromSession, to, subject: String(subject), body: String(body), dueAt: orderDue.dueAt }).catch(failed),
             // A receiver on another machine is looked up there; the answer waits 5 s for it at most.
             new Promise<{ orderNotRecorded: string }>((r) => { setTimeout(() => r({ orderNotRecorded: 'not known yet: the receiver is still being looked up; read GET /orders' }), 5_000).unref?.(); }),
           ]);

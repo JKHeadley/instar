@@ -87,6 +87,38 @@ describe('creating an order', () => {
   });
 });
 
+describe('an order that a letter names', () => {
+  const held = async (over: Partial<OrderServiceDeps> = {}) => {
+    const { svc, store } = service(over);
+    const { block } = await svc.create(input, issuer, { unconfirmed: true, localOnly: true });
+    return { svc, store, id: block.orderId };
+  };
+
+  it.each([[true, 'sent'], [false, 'pending']] as const)('counts once its letter has left; told %s leaves the notice %s', async (told, notice) => {
+    const { svc, store, id } = await held();
+    await svc.confirmLetter(id, { messageId: 'msg-1', told }, issuer);
+    // The same letter sent again changes nothing.
+    await svc.confirmLetter(id, { messageId: 'msg-2', told: !told }, issuer);
+    const row = store.findLocal(id)!;
+    expect(row.view).toMatchObject({ state: 'open', unconfirmed: false });
+    expect(row.block).toMatchObject({ creationNotice: notice, sourceMessageId: 'msg-1', expectedResult: 'report filed', kind: 'routine' });
+    expect(row.block.history.map((e) => e.kind)).toEqual(['create', 'confirm']);
+    expect(row.commitment.autoExpiryHold?.reason).toBe('open order');
+  });
+
+  it('that another machine took over meanwhile is confirmed there, with the ordinary notice', async () => {
+    const forward = vi.fn(async (): Promise<ForwardOutcome> => ({ kind: 'applied', block: theirs }));
+    const { svc, store, id } = await held({
+      forward,
+      readPeers: async () => ({ copies: [{ block: theirs, machineId: 'm_holder', local: false }], unreadable: [] }),
+    });
+    const theirs = store.findLocal(id)!.block;
+    await store.appendEvents(id, [], { adoptedBy: 'm_holder' });
+    await svc.confirmLetter(id, { messageId: 'msg-1', told: true }, issuer);
+    expect(forward).toHaveBeenCalledWith('m_holder', expect.objectContaining({ op: 'events', events: [expect.objectContaining({ kind: 'confirm' })], patch: expect.objectContaining({ creationNotice: 'pending' }) }));
+  });
+});
+
 describe('acting on an order', () => {
   it('deliver needs evidence, closes the row and drops the hold; a closed order answers 409', async () => {
     const { svc } = service();
