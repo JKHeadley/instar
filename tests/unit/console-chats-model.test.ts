@@ -739,6 +739,11 @@ describe('conversation inbox', () => {
 });
 
 describe('Projects in Chats', () => {
+  it('a chat with no verified name shows the unnamed label instead of its project title', () => {
+    const projects = [{ conversationKey: 'telegram:99', title: 'Library project', conversationName: 'topic-99' }];
+    const tree = m.projectChatTree([], { projects }, null, null, 'recent', '');
+    expect(tree.visible[0].title).toBe('Unnamed conversation');
+  });
   it('keeps the full project tree and associates a deep question with just its real project', () => {
     const rows = m.listRows({ conversations: [
       { platform: 'telegram', id: 12, title: '💧 Water', parentConversationKey: 'telegram:11', lastActivity: '2026-12-11T04:00:00Z' },
