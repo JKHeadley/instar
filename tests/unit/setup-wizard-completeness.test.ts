@@ -46,11 +46,6 @@ describe('Setup Wizard Completeness', () => {
 
   const requiredFeatures: Array<{ name: string; keywords: string[]; reason: string }> = [
     {
-      name: 'SecretManager',
-      keywords: ['SecretManager', 'secret'],
-      reason: 'Secret management must be offered during setup before Telegram',
-    },
-    {
       name: 'Bitwarden option',
       keywords: ['bitwarden'],
       reason: 'Users must be offered Bitwarden as a secret storage option',

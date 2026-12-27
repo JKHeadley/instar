@@ -1,41 +1,14 @@
 /**
- * Tests for TelegramAdapter message log rotation.
- *
- * Verifies that the JSONL message log is automatically rotated
- * when it exceeds 100,000 lines, keeping only the last 75,000.
- * Limits are intentionally high — message history is core agent memory.
+ * Tests for TelegramAdapter message log rotation: how the log is rewritten and the size
+ * below which it is not counted. The line limits (100,000 down to 75,000) are run for
+ * real in telegram-log-rotation-count.test.ts.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
-import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 describe('TelegramAdapter — log rotation', () => {
-  let tmpDir: string;
-  let logPath: string;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tg-log-'));
-    logPath = path.join(tmpDir, 'telegram-messages.jsonl');
-  });
-
-  afterEach(() => {
-    SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/telegram-log-rotation.test.ts:25' });
-  });
-
-  function createLogLine(i: number): string {
-    return JSON.stringify({
-      messageId: i,
-      topicId: 1,
-      text: `Message ${i}`,
-      fromUser: true,
-      timestamp: new Date().toISOString(),
-      sessionName: null,
-    });
-  }
-
   it('source file implements maybeRotateLog with 100k threshold', () => {
     const source = fs.readFileSync(
       path.join(process.cwd(), 'src/messaging/TelegramAdapter.ts'),

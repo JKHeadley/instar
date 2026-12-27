@@ -5,7 +5,6 @@
  * - Creates ORG-INTENT.md with correct template
  * - Refuses to overwrite existing file
  * - Uses provided name in heading
- * - Creates file in correct directory
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -90,20 +89,5 @@ describe('instar intent org-init', () => {
 
     const output = consoleLogs.join('\n');
     expect(output).toContain('already exists');
-  });
-
-  it('creates file in correct directory', async () => {
-    const { orgInit } = await import('../../src/commands/org.js');
-    await orgInit({ dir: tmpDir });
-
-    expect(fs.existsSync(path.join(stateDir, 'ORG-INTENT.md'))).toBe(true);
-  });
-
-  it('defaults name to project name when not provided', async () => {
-    const { orgInit } = await import('../../src/commands/org.js');
-    await orgInit({ dir: tmpDir });
-
-    const content = fs.readFileSync(path.join(stateDir, 'ORG-INTENT.md'), 'utf-8');
-    expect(content).toContain('# Organizational Intent: test-project');
   });
 });

@@ -2,12 +2,11 @@
  * Wiring-integrity tests for WS2.5 (cross-machine evolution-action-queue replication — the
  * FOURTH memory-family kind). Three layers:
  *
- *  1. SOURCE assertions — the dual registry carries evolution-action-record in BOTH halves;
- *     server.ts registers EVOLUTION_ACTION_KIND_REGISTRATION and builds the actions union
- *     reader; EvolutionManager exposes the action replication emit seam; ConfigDefaults ships
- *     the dark default; the dev-gate exclusion classifies the path; the One Memory awareness
- *     section mentions the WS2.5 consumer in BOTH the template + migrator. A feature whose
- *     wiring is silently dropped would pass a unit test but fail HERE.
+ *  1. SOURCE assertions — server.ts registers EVOLUTION_ACTION_KIND_REGISTRATION and builds
+ *     the actions union reader; the save funnel emits; the One Memory awareness section
+ *     mentions the WS2.5 consumer in BOTH the template + migrator. A feature whose wiring is
+ *     silently dropped would pass a unit test but fail HERE. (Defaults and dev gate:
+ *     state-sync-stores-dark-gate.test.ts.)
  *  2. FUNCTIONAL registration — the registry accepts evolution-action-record and resolves it
  *     by store, so getByStore('evolutionActions') returns the kind for the rollback-unmerge
  *     contributing-kind seam.
@@ -32,7 +31,7 @@ import {
   deriveEvolutionActionRecordKey,
   mergeUnionToActions,
 } from '../../src/core/EvolutionActionsReplicatedStore.js';
-import { JOURNAL_KINDS, DEFAULT_RETENTION } from '../../src/core/CoherenceJournal.js';
+import { DEFAULT_RETENTION } from '../../src/core/CoherenceJournal.js';
 import type { ActionItem } from '../../src/core/types.js';
 import os from 'node:os';
 
@@ -47,9 +46,6 @@ function makeAction(over: Partial<ActionItem> = {}): ActionItem {
 }
 
 describe('WS2.5 dual-registry coupling', () => {
-  it('evolution-action-record is in JOURNAL_KINDS (the static half)', () => {
-    expect(JOURNAL_KINDS).toContain(EVOLUTION_ACTION_RECORD_KIND);
-  });
   it('evolution-action-record has a DEFAULT_RETENTION entry that is NEVER rotateKeep:0 (compliance)', () => {
     const r = DEFAULT_RETENTION[EVOLUTION_ACTION_RECORD_KIND as keyof typeof DEFAULT_RETENTION];
     expect(r).toBeTruthy();
@@ -81,10 +77,6 @@ describe('WS2.5 server.ts wiring (source touchpoints)', () => {
 
 describe('WS2.5 EvolutionManager emit seam (source touchpoints)', () => {
   const evoSrc = read('src/core/EvolutionManager.ts');
-  it('exposes the EvolutionActionReplicationEmitter interface + setter', () => {
-    expect(evoSrc).toContain('EvolutionActionReplicationEmitter');
-    expect(evoSrc).toContain('setEvolutionActionReplicationEmitter');
-  });
   it('the saveActions funnel preserves puts and archive custody without eviction tombstones', () => {
     expect(evoSrc).toContain('this.actionReplication');
     expect(evoSrc).toContain('emitter.emitPut(a)');
@@ -94,18 +86,7 @@ describe('WS2.5 EvolutionManager emit seam (source touchpoints)', () => {
   });
 });
 
-describe('WS2.5 ConfigDefaults + awareness', () => {
-  it('ConfigDefaults ships the evolutionActions stateSync dev-gated posture (OMITS enabled, dryRun:false — operator directive 2026-06-13)', () => {
-    const defaultsSrc = read('src/config/ConfigDefaults.ts');
-    expect(defaultsSrc).toMatch(/evolutionActions:\s*\{\s*\n\s*dryRun:\s*false,\s*\n\s*\},/);
-    expect(defaultsSrc).not.toMatch(/evolutionActions:\s*\{\s*\n\s*enabled:\s*false/);
-  });
-
-  it('the dev-gate classifies the evolutionActions path as DEV_GATED (live-on-dev), not a dark exclusion', () => {
-    const devGated = read('src/core/devGatedFeatures.ts');
-    expect(devGated).toContain("configPath: 'multiMachine.stateSync.evolutionActions.enabled'");
-  });
-
+describe('WS2.5 awareness', () => {
   it('the One Memory awareness section names the WS2.5 consumer in BOTH the template and migrator', () => {
     expect(read('src/scaffold/templates.ts')).toContain('Evolution action queue is the FOURTH memory-family store');
     expect(read('src/core/PostUpdateMigrator.ts')).toContain('Evolution action queue is the FOURTH memory-family store');

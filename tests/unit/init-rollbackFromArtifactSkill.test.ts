@@ -8,7 +8,7 @@
  * (does not overwrite a user's customized copy).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -24,22 +24,25 @@ function cleanup(dir: string): void {
 }
 
 describe('installBuiltinSkills — rollback-from-artifact', () => {
+  // One real install, read by every case. The case that writes works on its own copy.
+  let root: string;
   let skillsDir: string;
 
-  beforeEach(() => {
-    skillsDir = createTempDir();
+  beforeAll(() => {
+    root = createTempDir();
+    skillsDir = path.join(root, 'fresh');
+    fs.mkdirSync(skillsDir);
+    installBuiltinSkills(skillsDir, 4042);
   });
 
-  afterEach(() => cleanup(skillsDir));
+  afterAll(() => cleanup(root));
 
   it('installs rollback-from-artifact/SKILL.md on fresh setup', () => {
-    installBuiltinSkills(skillsDir, 4042);
     const skillFile = path.join(skillsDir, 'rollback-from-artifact', 'SKILL.md');
     expect(fs.existsSync(skillFile)).toBe(true);
   });
 
   it('SKILL.md carries valid frontmatter with name and description', () => {
-    installBuiltinSkills(skillsDir, 4042);
     const content = fs.readFileSync(
       path.join(skillsDir, 'rollback-from-artifact', 'SKILL.md'),
       'utf-8',
@@ -50,7 +53,6 @@ describe('installBuiltinSkills — rollback-from-artifact', () => {
   });
 
   it('is marked not user-invocable', () => {
-    installBuiltinSkills(skillsDir, 4042);
     const content = fs.readFileSync(
       path.join(skillsDir, 'rollback-from-artifact', 'SKILL.md'),
       'utf-8',
@@ -59,7 +61,6 @@ describe('installBuiltinSkills — rollback-from-artifact', () => {
   });
 
   it('mentions the required sections (when-to-fire, procedure, hard rules)', () => {
-    installBuiltinSkills(skillsDir, 4042);
     const content = fs.readFileSync(
       path.join(skillsDir, 'rollback-from-artifact', 'SKILL.md'),
       'utf-8',
@@ -73,12 +74,13 @@ describe('installBuiltinSkills — rollback-from-artifact', () => {
   });
 
   it('is idempotent — re-run does not overwrite a customized copy', () => {
-    installBuiltinSkills(skillsDir, 4042);
-    const skillFile = path.join(skillsDir, 'rollback-from-artifact', 'SKILL.md');
+    const ownDir = path.join(root, 'customized');
+    fs.cpSync(skillsDir, ownDir, { recursive: true });
+    const skillFile = path.join(ownDir, 'rollback-from-artifact', 'SKILL.md');
     const customMarker = '\n\n<!-- USER CUSTOMIZATION MARKER -->\n';
     fs.writeFileSync(skillFile, fs.readFileSync(skillFile, 'utf-8') + customMarker);
 
-    installBuiltinSkills(skillsDir, 4042);
+    installBuiltinSkills(ownDir, 4042);
     const content = fs.readFileSync(skillFile, 'utf-8');
     expect(content).toContain('USER CUSTOMIZATION MARKER');
   });

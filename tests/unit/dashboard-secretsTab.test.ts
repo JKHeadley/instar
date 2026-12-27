@@ -40,10 +40,6 @@ describe('dashboard: Secrets tab', () => {
     expect(reg).not.toContain('startSecretsTicker()');
   });
 
-  it('defines async function loadSecrets', () => {
-    expect(HTML).toMatch(/async function loadSecrets\(\)/);
-  });
-
   it('fetches /secrets/pending', () => {
     const start = HTML.indexOf('async function loadSecrets()');
     const body = HTML.slice(start, start + 6000);

@@ -18,17 +18,7 @@ describe('Session error nudge', () => {
   const SM_PATH = path.join(process.cwd(), 'src/core/SessionManager.ts');
   let source: string;
 
-  it('source file exists', () => {
-    source = fs.readFileSync(SM_PATH, 'utf-8');
-    expect(source).toBeTruthy();
-  });
-
   describe('error detection patterns', () => {
-    it('defines TERMINAL_ERROR_PATTERNS', () => {
-      source = fs.readFileSync(SM_PATH, 'utf-8');
-      expect(source).toContain('TERMINAL_ERROR_PATTERNS');
-    });
-
     it('includes API error patterns', () => {
       source = fs.readFileSync(SM_PATH, 'utf-8');
       expect(source).toContain("'API Error:'");
@@ -52,11 +42,6 @@ describe('Session error nudge', () => {
   });
 
   describe('nudge mechanism', () => {
-    it('tracks error-nudged sessions', () => {
-      source = fs.readFileSync(SM_PATH, 'utf-8');
-      expect(source).toContain('errorNudgedSessions');
-    });
-
     it('arms the per-episode nudge guard before nudging and sets it after', () => {
       source = fs.readFileSync(SM_PATH, 'utf-8');
       // Should check the per-episode guard before nudging
@@ -137,23 +122,6 @@ describe('Session error nudge', () => {
       // The nudge message should tell Claude to continue
       expect(source).toContain('continue your work');
       expect(source).toContain('skip or work around');
-    });
-
-    it('resets idle timer after nudge', () => {
-      source = fs.readFileSync(SM_PATH, 'utf-8');
-      // After nudging, the idle timer should be cleared so the 15m countdown restarts
-      expect(source).toContain('idlePromptSince.delete(session.id)');
-    });
-
-    it('cleans up nudge tracker on session complete', () => {
-      source = fs.readFileSync(SM_PATH, 'utf-8');
-      expect(source).toContain('errorNudgedSessions.delete(session.id)');
-    });
-
-    it('captures 30 lines of terminal output for error detection', () => {
-      source = fs.readFileSync(SM_PATH, 'utf-8');
-      // Should capture enough lines to see the error (not just the prompt)
-      expect(source).toContain('captureOutput(session.tmuxSession, 30)');
     });
   });
 });

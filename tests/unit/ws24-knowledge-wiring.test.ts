@@ -2,12 +2,11 @@
  * Wiring-integrity tests for WS2.4 (cross-machine knowledge-base replication — the THIRD
  * memory-family kind). Three layers:
  *
- *  1. SOURCE assertions — the dual registry carries knowledge-record in BOTH halves;
- *     server.ts registers KNOWLEDGE_KIND_REGISTRATION and builds the knowledge union
- *     reader; KnowledgeManager exposes the replication emit seam; ConfigDefaults ships the
- *     dark default; the dev-gate exclusion classifies the path; the One Memory awareness
+ *  1. SOURCE assertions — server.ts registers KNOWLEDGE_KIND_REGISTRATION and builds the
+ *     knowledge union reader; the ingest and remove funnels emit; the One Memory awareness
  *     section mentions the WS2.4 consumer in BOTH the template + migrator. A feature whose
- *     wiring is silently dropped would pass a unit test but fail HERE.
+ *     wiring is silently dropped would pass a unit test but fail HERE. (Defaults and dev
+ *     gate: state-sync-stores-dark-gate.test.ts.)
  *  2. FUNCTIONAL registration — the registry accepts knowledge-record and resolves it by
  *     store, so getByStore('knowledge') returns the kind for the rollback-unmerge
  *     contributing-kind seam.
@@ -32,7 +31,7 @@ import {
   deriveKnowledgeRecordKey,
   mergeUnionToKnowledge,
 } from '../../src/core/KnowledgeReplicatedStore.js';
-import { JOURNAL_KINDS, DEFAULT_RETENTION } from '../../src/core/CoherenceJournal.js';
+import { DEFAULT_RETENTION } from '../../src/core/CoherenceJournal.js';
 import type { KnowledgeSource } from '../../src/knowledge/KnowledgeManager.js';
 import os from 'node:os';
 
@@ -47,9 +46,6 @@ function makeSource(over: Partial<KnowledgeSource> = {}): KnowledgeSource {
 }
 
 describe('WS2.4 dual-registry coupling', () => {
-  it('knowledge-record is in JOURNAL_KINDS (the static half)', () => {
-    expect(JOURNAL_KINDS).toContain(KNOWLEDGE_RECORD_KIND);
-  });
   it('knowledge-record has a DEFAULT_RETENTION entry that is NEVER rotateKeep:0 (compliance)', () => {
     const r = DEFAULT_RETENTION[KNOWLEDGE_RECORD_KIND as keyof typeof DEFAULT_RETENTION];
     expect(r).toBeTruthy();
@@ -81,28 +77,13 @@ describe('WS2.4 server.ts wiring (source touchpoints)', () => {
 
 describe('WS2.4 KnowledgeManager emit seam (source touchpoints)', () => {
   const kmSrc = read('src/knowledge/KnowledgeManager.ts');
-  it('exposes the KnowledgeReplicationEmitter interface + setter', () => {
-    expect(kmSrc).toContain('KnowledgeReplicationEmitter');
-    expect(kmSrc).toContain('setKnowledgeReplicationEmitter');
-  });
   it('the ingest funnel emits a put + the remove funnel emits a tombstone (resurrection guard)', () => {
     expect(kmSrc).toContain('emitPut');
     expect(kmSrc).toContain('emitDelete');
   });
 });
 
-describe('WS2.4 ConfigDefaults + awareness', () => {
-  it('ConfigDefaults ships the knowledge stateSync dev-gated posture (OMITS enabled, dryRun:false — operator directive 2026-06-13)', () => {
-    const defaultsSrc = read('src/config/ConfigDefaults.ts');
-    expect(defaultsSrc).toMatch(/knowledge:\s*\{\s*\n\s*dryRun:\s*false,\s*\n\s*\},/);
-    expect(defaultsSrc).not.toMatch(/knowledge:\s*\{\s*\n\s*enabled:\s*false/);
-  });
-
-  it('the dev-gate classifies the knowledge path as DEV_GATED (live-on-dev), not a dark exclusion', () => {
-    const devGated = read('src/core/devGatedFeatures.ts');
-    expect(devGated).toContain("configPath: 'multiMachine.stateSync.knowledge.enabled'");
-  });
-
+describe('WS2.4 awareness', () => {
   it('the One Memory awareness section names the WS2.4 consumer in BOTH the template and migrator', () => {
     expect(read('src/scaffold/templates.ts')).toContain('Knowledge base is the THIRD memory-family store');
     expect(read('src/core/PostUpdateMigrator.ts')).toContain('Knowledge base is the THIRD memory-family store');

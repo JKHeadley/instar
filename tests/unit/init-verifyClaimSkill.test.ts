@@ -7,31 +7,34 @@
  * user-customized copy).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { installBuiltinSkills } from '../../src/commands/init.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
+// One real install, read by every case. The case that writes works on its own copy.
+let root: string;
 let skillsDir: string;
 
-beforeEach(() => {
-  skillsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-verify-claim-skill-'));
+beforeAll(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-verify-claim-skill-'));
+  skillsDir = path.join(root, 'fresh');
+  fs.mkdirSync(skillsDir);
+  installBuiltinSkills(skillsDir, 4042);
 });
 
-afterEach(() => {
-  SafeFsExecutor.safeRmSync(skillsDir, { recursive: true, force: true, operation: 'tests/unit/init-verifyClaimSkill.test.ts' });
+afterAll(() => {
+  SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'tests/unit/init-verifyClaimSkill.test.ts' });
 });
 
 describe('installBuiltinSkills — verify-claim', () => {
   it('installs verify-claim/SKILL.md on fresh setup', () => {
-    installBuiltinSkills(skillsDir, 4042);
     expect(fs.existsSync(path.join(skillsDir, 'verify-claim', 'SKILL.md'))).toBe(true);
   });
 
   it('SKILL.md carries valid frontmatter with name + description', () => {
-    installBuiltinSkills(skillsDir, 4042);
     const content = fs.readFileSync(path.join(skillsDir, 'verify-claim', 'SKILL.md'), 'utf-8');
     expect(content).toMatch(/^---\n/);
     expect(content).toContain('name: verify-claim');
@@ -39,13 +42,11 @@ describe('installBuiltinSkills — verify-claim', () => {
   });
 
   it('is marked user-invocable', () => {
-    installBuiltinSkills(skillsDir, 4042);
     const content = fs.readFileSync(path.join(skillsDir, 'verify-claim', 'SKILL.md'), 'utf-8');
     expect(content).toMatch(/user_invocable:\s*"true"/);
   });
 
   it('documents all four verification levels', () => {
-    installBuiltinSkills(skillsDir, 4042);
     const content = fs.readFileSync(path.join(skillsDir, 'verify-claim', 'SKILL.md'), 'utf-8');
     expect(content).toContain('EXISTENCE');
     expect(content).toContain('SUBSTANTIVE');
@@ -54,7 +55,6 @@ describe('installBuiltinSkills — verify-claim', () => {
   });
 
   it('documents the status taxonomy', () => {
-    installBuiltinSkills(skillsDir, 4042);
     const content = fs.readFileSync(path.join(skillsDir, 'verify-claim', 'SKILL.md'), 'utf-8');
     for (const status of ['VERIFIED', 'HOLLOW', 'ORPHANED', 'STUB', 'MISSING']) {
       expect(content).toContain(status);
@@ -62,10 +62,11 @@ describe('installBuiltinSkills — verify-claim', () => {
   });
 
   it('is idempotent — does not overwrite a customized copy', () => {
-    installBuiltinSkills(skillsDir, 4042);
-    const skillFile = path.join(skillsDir, 'verify-claim', 'SKILL.md');
+    const ownDir = path.join(root, 'customized');
+    fs.cpSync(skillsDir, ownDir, { recursive: true });
+    const skillFile = path.join(ownDir, 'verify-claim', 'SKILL.md');
     fs.writeFileSync(skillFile, 'CUSTOMIZED BY USER');
-    installBuiltinSkills(skillsDir, 4042);
+    installBuiltinSkills(ownDir, 4042);
     expect(fs.readFileSync(skillFile, 'utf-8')).toBe('CUSTOMIZED BY USER');
   });
 });

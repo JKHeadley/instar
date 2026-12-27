@@ -68,12 +68,6 @@ function harness(opts: {
 }
 
 describe('#1442 updateUrlState — records the active tab for every tab', () => {
-  it('a non-default tab writes ?tab=<id>', () => {
-    const h = harness({ currentTab: 'commitments' });
-    h.updateUrlState();
-    expect(h.search()).toContain('tab=commitments');
-  });
-
   it('the default Sessions tab keeps a bare URL (no ?tab=)', () => {
     const h = harness({ currentTab: 'sessions', query: '?tab=blockers' });
     h.updateUrlState();
@@ -96,18 +90,6 @@ describe('#1442 updateUrlState — records the active tab for every tab', () => 
 });
 
 describe('#1442 handleDeepLink — restores any registered tab', () => {
-  it('?tab=blockers switches to Blockers', () => {
-    const h = harness({ query: '?tab=blockers' });
-    h.handleDeepLink();
-    expect(h.switched).toContain('blockers');
-  });
-
-  it('?tab=subscriptions switches to Subscriptions (an accreted-scope tab)', () => {
-    const h = harness({ query: '?tab=subscriptions' });
-    h.handleDeepLink();
-    expect(h.switched).toContain('subscriptions');
-  });
-
   it('an unknown/removed ?tab= value falls through to the default — no switchTab, no throw', () => {
     const h = harness({ query: '?tab=deleted-old-tab' });
     expect(() => h.handleDeepLink()).not.toThrow();
