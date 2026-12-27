@@ -312,6 +312,8 @@ export class JobScheduler {
   /** Retry state for skipped jobs: slug → { retries, lastAttempt, timer } */
   private retryState: Map<string, { retries: number; timer: ReturnType<typeof setTimeout> | null }> = new Map();
   private missedJobStartupTimer: ReturnType<typeof setTimeout> | null = null;
+  /** True once the server answers. Missed jobs wait for it, since their scripts and gates call the server. */
+  serverReady: (() => boolean) | null = null;
   private catchUpNoticeTimer: ReturnType<typeof setInterval> | null = null;
   private catchUpAlertsInFlight = new Set<string>();
   private silenceCheckTimer: ReturnType<typeof setInterval> | null = null;
@@ -558,7 +560,12 @@ export class JobScheduler {
     for (const job of scopedJobs) {
       if (this.cronTasks.has(job.slug)) continue;
       try {
+        // Until its first run croner works out "how long" and "which time" from two looks at the
+        // clock; a due second between them loses that run without a trace. One empty run now makes
+        // it count from here instead.
+        let arming = true;
         const task = new Cron(job.schedule, async () => {
+          if (arming) return;
           if (this.promotionCatchUpPending) {
             this.blockedCronDuringPromotion.add(job.slug);
             return; // the promotion sweep owns admission until it finishes
@@ -576,6 +583,8 @@ export class JobScheduler {
             console.error(`[scheduler] Scheduled trigger failed for "${job.slug}": ${err}`);
           }
         });
+        void task.trigger();
+        arming = false;
         this.cronSchedules.set(task, job.schedule);
         this.cronTasks.set(job.slug, task);
 
@@ -1010,23 +1019,27 @@ export class JobScheduler {
 
     // Check for missed jobs — any enabled job overdue by >1.5x its interval, or
     // whose scheduled time passed and whose next one is more than an hour away.
-    // Delay the first evaluation by startupGraceMs (default 5s) so the HTTP
-    // server is ready before health-check gates run.  Without this, gate
-    // checks fail on startup and jobs wait for the next cron window.
+    // Delay the first evaluation by startupGraceMs (default 5s) and then until the
+    // server is ready, 5 minutes at most.  Without this, gate checks and scripts that
+    // call the server fail on startup and jobs wait for the next cron window.
     const graceMs = this.config.startupGraceMs ?? 5000;
-    if (graceMs > 0) {
-      console.log(`[scheduler] Startup grace period: ${graceMs}ms before missed-job evaluation`);
-      this.missedJobStartupTimer = setTimeout(() => {
-        this.missedJobStartupTimer = null;
-        if (!this.running) return;
-        this.checkMissedJobs(scopedJobs).catch((err) => {
-          console.error(`[scheduler] Missed-job startup evaluation failed: ${err}`);
-        });
-      }, graceMs);
-    } else {
+    const readyBy = Date.now() + graceMs + 5 * 60_000;
+    const evaluateWhenReady = () => {
+      this.missedJobStartupTimer = null;
+      if (!this.running) return;
+      if (this.serverReady && !this.serverReady() && Date.now() < readyBy) {
+        this.missedJobStartupTimer = setTimeout(evaluateWhenReady, 1000);
+        return;
+      }
       this.checkMissedJobs(scopedJobs).catch((err) => {
         console.error(`[scheduler] Missed-job startup evaluation failed: ${err}`);
       });
+    };
+    if (graceMs > 0) {
+      console.log(`[scheduler] Startup grace period: ${graceMs}ms before missed-job evaluation`);
+      this.missedJobStartupTimer = setTimeout(evaluateWhenReady, graceMs);
+    } else {
+      evaluateWhenReady();
     }
 
     // A missed-work prompt remains durable even if messaging is unavailable at boot.
@@ -4991,9 +5004,12 @@ export class JobScheduler {
         this.savePendingRetry(job.slug);
       }
 
+      // Its regular time came while this waited for the server, and that run counts.
+      if (!promotion && (task.nextRun(new Date(this.startedAtMs ?? now))?.getTime() ?? Infinity) <= now) continue;
+
       // Get expected interval from next two runs
       const nextRun = task.nextRun();
-      const nextNextRun = task.nextRuns(2)[1];
+      const nextNextRun = nextRun && task.nextRun(nextRun);
       if (!nextRun || !nextNextRun) continue;
 
       const intervalMs = nextNextRun.getTime() - nextRun.getTime();

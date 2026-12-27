@@ -264,6 +264,71 @@ describe('JobScheduler edge cases', () => {
       expect(mockSM._lastSpawnArgs?.name).toContain('never-ran');
     });
 
+    it('catches a missed job up only once the server is ready, and after five minutes in any case', async () => {
+      const missed = (slug: string) => project.state.saveJobState({
+        slug, lastRun: new Date(Date.now() - 3 * 24 * 3_600_000).toISOString(), lastResult: 'success', consecutiveFailures: 0,
+      });
+      let ready = false;
+      Object.assign(createScheduler([makeJob('waits')], { startupGraceMs: 0 }), { serverReady: () => ready });
+      missed('waits');
+      scheduler.start();
+      await new Promise(r => setTimeout(r, 50)); // fixed-wait-ok: observe no missed-job spawn before the server is ready
+      expect(mockSM._spawnCount).toBe(0);
+      ready = true;
+      await waitFor(() => mockSM._spawnCount === 1, 3000);
+      scheduler.stop();
+
+      Object.assign(createScheduler([makeJob('never-ready')], { startupGraceMs: 0 }), { serverReady: () => false });
+      missed('never-ready');
+      scheduler.start();
+      expect(mockSM._spawnCount).toBe(1);
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 6 * 60_000 });
+      try { await waitFor(() => mockSM._spawnCount === 2, 3000); } finally { vi.useRealTimers(); }
+    });
+
+    it('starts the first run after a start even when its second begins while the timer is being set', async () => {
+      const due = new Date(2026, 11, 27, 11, 13).getTime();
+      vi.useFakeTimers({ now: due - 20_000 });
+      try {
+        createScheduler([makeJob('first-run', { schedule: '13 1-23/2 * * *' })], { startupGraceMs: 3_600_000 });
+        const runs = vi.spyOn(scheduler, 'triggerJob').mockResolvedValue('skipped');
+        scheduler.start();
+        // The timer wakes 1 ms early, and the clock reaches the due second at the third look at it.
+        vi.setSystemTime(due - 20_001);
+        const Clock = Date;
+        let looks = 0;
+        vi.stubGlobal('Date', new Proxy(Clock, {
+          construct(target, args) {
+            if (args.length === 0 && Clock.now() === due - 1 && ++looks === 3) vi.setSystemTime(due);
+            return Reflect.construct(target, args);
+          },
+        }));
+        vi.advanceTimersByTime(30_000);
+        expect(runs.mock.calls).toEqual([['first-run', 'scheduled']]);
+      } finally {
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+      }
+    });
+
+    it('runs a missed job only once when its regular time falls into the wait for the server', async () => {
+      const due = new Date(2026, 11, 27, 9, 30).getTime();
+      vi.useFakeTimers({ now: due - 2_000 });
+      try {
+        createScheduler([makeJob('once', { schedule: '30 9 * * *' })]);
+        project.state.saveJobState({
+          slug: 'once', lastRun: new Date(due - 2 * 24 * 3_600_000).toISOString(), lastResult: 'success', consecutiveFailures: 0,
+        });
+        // Still running: a script job writes its last run when it ends.
+        const runs = vi.spyOn(scheduler, 'triggerJob').mockResolvedValue('triggered');
+        scheduler.start();
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(runs.mock.calls).toEqual([['once', 'scheduled']]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('does NOT trigger a never-run job whose first window has not arrived', async () => {
       // The other side of the boundary, which nothing asserted before: a job
       // registered moments ago waits for its schedule instead of firing now.
