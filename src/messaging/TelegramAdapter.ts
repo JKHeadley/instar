@@ -14,7 +14,7 @@ import { NotificationSelectivityGate, QuietRecordedError, requireTelegramDeliver
 import type { OutboundEnvelope, QuietReceipt } from './NotificationSelectivityGate.js';
 /** cos-owner-decision-delivery: trusted owner offers; profile proposals use their own registered producer. */
 const OWNER_DECISION_ENVELOPE: OutboundEnvelope = Object.freeze({ origin: 'automated', category: 'owner-decision', sourceContext: 'owner-decision-offer' });
-import { TelegramOriginHoldError, OriginForwardSettledLocallyError, relayNothingPrepared, type HubNoticeClass } from './telegram-origin/types.js';
+import { TelegramOriginHoldError, OriginForwardSettledLocallyError, relayNothingPrepared, sessionAuthored, type HubNoticeClass } from './telegram-origin/types.js';
 import { hubRepostDecision, type HubRepostState } from './telegram-origin/TokenlessNoticeBrakes.js';
 import { consolePageUrl } from '../server/dashboardPaths.js';
 import { recordTelegramEditRejection, takeTelegramEditRejection } from './TelegramEditRejection.js';
@@ -2087,13 +2087,13 @@ export class TelegramAdapter implements MessagingAdapter {
 
   /** A durable origin recovery bypasses sendToTopic, so mirror its confirmed
    * Telegram receipt into the same history used by normal session replies. */
-  logRecoveredOriginMessage(entry: { chatId: string; threadId: number | null; messageId: number; text: string; acceptedAt: number; producerKind: string }): void {
+  logRecoveredOriginMessage(entry: { chatId: string; threadId: number | null; messageId: number; text: string; acceptedAt: number; producerKind: string; sessionId?: string | null }): void {
     if (!Number.isSafeInteger(entry.messageId) || entry.messageId <= 0) return;
     const topicId = inboundTopicId(entry.chatId, entry.threadId, this.topicSpace());
     this.appendToLog({ messageId: entry.messageId, topicId, text: entry.text,
       fromUser: false, forwarded: false, timestamp: new Date(entry.acceptedAt).toISOString(),
       sessionName: this.topicToSession.get(topicId) ?? null,
-      provenance: entry.producerKind === 'session' ? 'agent' : 'automation' });
+      provenance: sessionAuthored(entry) ? 'agent' : 'automation' });
   }
 
 

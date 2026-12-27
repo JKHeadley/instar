@@ -118,10 +118,14 @@ export interface RecommendedServiceRouteDeps {
   /** Tests supply their own rows; real servers use the catalog, plus any recipe this agent is proving. */
   catalog?: readonly CatalogRow[];
   now?: () => number;
-  /** The kill switch for the first list (`recommendedServices.offers.enabled`). Off means no offer is ever sent. */
+  /** The kill switch for the first list (`recommendedServices.offers.enabled`), on by default only for new agents. Off means no offer is ever sent. */
   offersEnabled?: () => boolean;
-  /** Rollout step 4 (`recommendedServices.reoffers.enabled`): asking again after a no when a real problem shows up. Off records and sends nothing. */
-  reoffersEnabled?: () => boolean;
+  /**
+   * Rollout step 4 (`recommendedServices.reoffers.enabled`): asking again after a no when a real problem shows up.
+   * False records and sends nothing. Not set: on for an agent created with the first list, off for one created
+   * before, also when its owner was admitted to the list later.
+   */
+  reoffersEnabled?: () => boolean | undefined;
   /**
    * The `secret-lost` source: the config paths that still hold a `{ "secret": true }` placeholder after the
    * encrypted store was merged (a secret the config refers to is missing). Read once per server start.
@@ -228,6 +232,9 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
     return !!deps.offersEnabled?.() && !!deps.sendOfferList && !!ledger && owner !== null
       && isMigrationComplete(deps.stateDir, owner) && readDeliveredFirstResult(deps.stateDir) !== null && reach();
   };
+  const reoffersOn = (): boolean => {
+    return deps.reoffersEnabled?.() ?? (deps.owner() !== null && isMigrationComplete(deps.stateDir)); // no owner named: a new agent only
+  };
   let mintLimitReported = false;
   const starting = new Set<string>();
   const stopping = new Set<string>();
@@ -247,6 +254,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       feature, primary, fallback,
       reason: err instanceof Error ? err.message : String(err), impact,
     });
+    if (feature === 'RecommendedServices.reoffer') featureEvidence.record('recommendedServices.reoffers', { kind: 'error', reason: primary });
   };
   const hasGrant = (service: string): boolean => {
     const ledger = deps.ledger();
@@ -705,7 +713,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
   // Any machine records a problem; only a machine that can reach the person (it holds the lease) reserves and sends.
   handle.recordProblem = (kind: string, evidenceRef: string): void => {
     try {
-      if (!deps.reoffersEnabled?.() || !isProblemKind(kind)) return;
+      if (!reoffersOn() || !isProblemKind(kind)) return;
       const ledger = deps.ledger();
       const owner = deps.owner();
       if (!ledger || owner === null) return;
@@ -723,7 +731,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
   // owner to record against. A no on Bitwarden (or an unanswered offer) is what the floor then requires.
   let secretCheckDone = false;
   const checkSecretsOnce = (): void => {
-    if (secretCheckDone || !deps.reoffersEnabled?.() || !deps.unresolvedSecrets) return;
+    if (secretCheckDone || !reoffersOn() || !deps.unresolvedSecrets) return;
     if (!deps.ledger() || deps.owner() === null) return;
     secretCheckDone = true;
     let missing: readonly string[];
@@ -742,7 +750,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
   const checkRestoreOnce = (): void => {
     if (restoreCheckDone || !deps.ledger() || deps.owner() === null) return;
     restoreCheckDone = true;
-    const on = !!deps.reoffersEnabled?.();
+    const on = reoffersOn();
     const fail = (what: string, err: unknown): void => report(what, err, 'This start is not checked; the next start is.', 'RecommendedServices.reoffer', 'No re-offer goes out on this path; the choice is unchanged.');
     // The marker is read and cleared even with the switch off, so turning it on later never digs up an old restore.
     const marker = readRestoreMarker(deps.stateDir);
@@ -766,7 +774,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
   // machine (an address belongs to one machine), so a restart doesn't forget the day's count.
   handle.recordAddressOutage = (): void => {
     try {
-      if (!deps.reoffersEnabled?.()) return;
+      if (!reoffersOn()) return;
       const file = path.join(deps.stateDir, 'state', 'recommended-service-setup', 'address-outages.json');
       let times: number[] = [];
       try {
@@ -791,7 +799,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
   let lastReofferAttemptAt = 0;
   let reoffering = false;
   const maybeReoffer = async (ledger: RecommendedServicesLedger, nowMs: number): Promise<void> => {
-    if (reoffering || !deps.reoffersEnabled?.() || !deps.sendOfferList || !reach()) return;
+    if (reoffering || !reoffersOn() || !deps.sendOfferList || !reach()) return;
     const owner = deps.owner();
     if (owner === null) return;
     if (nowMs - lastReofferAttemptAt < OFFER_RESEND_AFTER_MS) return;
@@ -834,6 +842,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       if (messageId === null || messageId === undefined || messageId === '') return;
       try {
         ledger.recordReofferDelivered(pending, messageId);
+        featureEvidence.record('recommendedServices.reoffers', { kind: 'fired', reason: `asked again: ${pending.kind}` });
       } catch (err) {
         report('Record the delivered re-offer', err, 'The re-offer was sent; the record is missing, so one repeat is possible.', 'RecommendedServices.reoffer', 'No re-offer goes out on this path; the choice is unchanged.');
       }

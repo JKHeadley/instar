@@ -39,9 +39,9 @@ The list of services now exists in code, each with what you get, what leaves the
 
 The confirm page takes either answer, with your PIN. A no stops the agent setting a service up or offering it, and cancels any earlier yes. If the service is already running, it stays on, and the page tells you that before you tap. The way to stop a running service has to ship before any service can be chosen.
 
-## Still to settle before offers go live
+## Known limits of the first list
 
-The groundwork can tell when a platform first accepted a reply, but that reply might only be a quick "got it", not useful work. A reply sent from another machine may not be seen by the machine that would send the offer. WhatsApp and the app can't prove delivery yet. These values also stay on one machine for now. Step 3 of the rollout settles all four before any offer relies on them, so until then nothing reads them.
+The groundwork can tell when a platform first accepted a reply, but that reply might only be a quick "got it", not useful work. A reply sent from another machine may not be seen by the machine that would send the offer. WhatsApp and the app can't prove delivery yet. These values also stay on one machine for now. The list is on for new agents with these limits, so it can follow a quick "got it", and it does not come where delivery cannot be proven. One setting, `recommendedServices.offers.enabled` set to false, turns it off.
 
 ## Stopping setup
 
@@ -51,4 +51,4 @@ Some services cost money before they work at all. Jev is one: TypeSafe won't giv
 
 ## Asking again after a real problem (rollout step 4)
 
-The "real problem" part is being built, switched off by default. Problems that can bring a no back once so far: a voice note nothing on the machine can read (asks about voice transcription again), a password or key the settings point at that is missing with no vault (asks about Bitwarden again), a restore from a backup kept on the same machine with no copy anywhere else (asks about the GitHub backup again), and the web address going down three times in a day (asks about Tailscale, or a Cloudflare fixed address once Tailscale is set up). The details are in `recommended-services-reoffers.eli16.md`. The judged part (a change that matters to you, or a long cool-off) comes next.
+The "real problem" part is on for new agents. Agents created before the first list stay out unless it is turned on there. Problems that can bring a no back once so far: a voice note nothing on the machine can read (asks about voice transcription again), a password or key the settings point at that is missing with no vault (asks about Bitwarden again), a restore from a backup kept on the same machine with no copy anywhere else (asks about the GitHub backup again), and the web address going down three times in a day (asks about Tailscale, or a Cloudflare fixed address once Tailscale is set up). The details are in `recommended-services-reoffers.eli16.md`. The judged part (a change that matters to you, or a long cool-off) comes next.

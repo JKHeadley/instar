@@ -318,8 +318,9 @@ function scheduleRetryOrEscalate(
   }
   // The schedule index is `attempts - 1` so attempt 1 → 30s wait,
   // attempt 2 → 60s wait, ..., attempt 9 → 4h wait. After attempt 9
-  // returns, the NEXT decision goes to "exhausted" above.
-  const waitMs = BACKOFF_SCHEDULE_MS[Math.min(input.attempts - 1, MAX_ATTEMPTS - 1)];
+  // returns, the NEXT decision goes to "exhausted" above. A row whose first
+  // send never reached the server has 0 attempts and waits the first step.
+  const waitMs = BACKOFF_SCHEDULE_MS[Math.max(0, Math.min(input.attempts - 1, MAX_ATTEMPTS - 1))];
   // But cap nextAttemptAt to within the TTL — we don't schedule beyond
   // the wall-clock budget.
   const remainingTtlMs = TTL_MS - input.timeSinceFirstMs;

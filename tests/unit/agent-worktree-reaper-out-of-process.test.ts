@@ -158,6 +158,29 @@ describe('AgentWorktreeReaper with an out-of-process reclaim runner', () => {
     expect(rep.enumerationFailures).toBe(1);
   });
 
+  it('a run renews the time of the last cleanup only when it ended, with a complete list of its own; not when it died before its removals were done', async () => {
+    const report = (at: number, enumerationOk: boolean, phase: 'evaluated' | 'final' = 'final'): ReclaimReportFile => ({ runId: `r${at}`, at, phase, enumerationOk, worktrees: [], archiveBytes: null, removed: [] });
+    const alive = vi.fn();
+    const deps = syncDepsThatMustNotRun();
+    const f = fakeRunner();
+    f.runner.markCleanupAlive = alive;
+    const reaper = new AgentWorktreeReaper({ ...deps, reclaimRunner: f.runner }, { enabled: true, dryRun: false });
+    for (const r of [null, report(5, true), report(Date.now() + 1_000, false), report(Date.now() + 1_500, true, 'evaluated')]) {
+      await reaper.reap();
+      await f.finishWith([], r);
+    }
+    expect(alive).not.toHaveBeenCalled();
+    alive.mockImplementation(() => { throw new Error('disk full'); });
+    await reaper.reap();
+    await f.finishWith([], report(Date.now() + 2_000, true));
+    expect(alive).toHaveBeenCalledTimes(1);
+    await reaper.reap(); // a refused mark does not stop the next run
+    expect(f.starts).toHaveLength(6);
+
+    await new AgentWorktreeReaper({ ...deps, reclaimRunner: f.runner }, { enabled: true, dryRun: true }).reap();
+    expect(alive).toHaveBeenCalledTimes(1);
+  });
+
   it('a run the runner refuses (unresolved ownership) starts nothing and is surfaced', async () => {
     const deps = syncDepsThatMustNotRun();
     const runner: ReclaimRunnerPort = {

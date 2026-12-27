@@ -28,8 +28,8 @@ A new kind of row in the saved record of choices, for "a problem was seen", "abo
 
 ## Safeguards
 
-Everything ships switched off: `recommendedServices.reoffers.enabled`, off by default. With it off, nothing is recorded and nothing is sent. No AI model decides anything here; the later parts of the plan that do use one (asking again after a price drop, or after a long time) are still to come and will run in a watch-only mode first.
+It is on for new agents. An agent created before the first list of services existed stays out, unless you ask your agent to turn it on. Setting `recommendedServices.reoffers.enabled` to false turns it off: then nothing is recorded and nothing is sent. No AI model decides anything here; the later parts of the plan that do use one (asking again after a price drop, or after a long time) are still to come and will run in a watch-only mode first.
 
 ## What you need to decide
 
-Nothing. It follows the approved plan (rollout step 4) and stays off until it's turned on.
+Nothing. If you never want to be asked again, tell your agent; it sets that one switch to off.

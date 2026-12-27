@@ -27,6 +27,7 @@ import { promisify } from 'node:util';
 import type { ReclaimAttemptOutcome, ReclaimReportFile, ReclaimRunnerPort } from './AgentWorktreeReaper.js';
 import { appendDurableRow, parseRows, type ReclaimChildInput, type ReclaimRow } from './agentWorktreeReclaimMain.js';
 import { WORKTREE_TRASH_DIRNAME } from './agentWorktreeGit.js';
+import { cleanupMarkDir, markCleanupAlive } from './diskSteward/cleanupMark.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -294,6 +295,10 @@ export class AgentWorktreeReclaimRunner implements ReclaimRunnerPort {
   private async writeConsumed(ids: Set<string>): Promise<void> {
     const arr = [...ids].slice(-5_000);
     this.seams.writeDurable(this.consumedFile, JSON.stringify(arr));
+  }
+
+  markCleanupAlive(): void {
+    markCleanupAlive(cleanupMarkDir(path.dirname(this.cfg.configPath)), 'work-copies', this.seams.now());
   }
 
   async readReport(): Promise<ReclaimReportFile | null> {

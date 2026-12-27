@@ -14,6 +14,7 @@ import { StateManager } from '../../src/core/StateManager.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import { createMockSessionManager, waitFor } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { markNewAgent } from '../../src/recommended/offerPrerequisites.js';
 import { RecommendedServicesLedger } from '../../src/recommended/RecommendedServicesLedger.js';
 import { reportVoiceUnreadable } from '../../src/core/VoiceTranscription.js';
 import { readRestoreMarker, writeRestoreMarker } from '../../src/core/restoreMarker.js';
@@ -45,7 +46,7 @@ function boot(withLedger: boolean, extra: Record<string, unknown> = {}, prep?: (
   } as unknown as InstarConfig;
   const sessionManager = createMockSessionManager() as any;
   sessionManager.on = () => undefined;
-  const makeLedger = () => new RecommendedServicesLedger({ stateDir, signer, keyLookup: (() => ({ status: 'unknown' })) as unknown as MachineKeyLookup });
+  const makeLedger = (now?: () => Date) => new RecommendedServicesLedger({ stateDir, signer, now, keyLookup: (() => ({ status: 'unknown' })) as unknown as MachineKeyLookup });
   const server = new AgentServer({
     config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir),
     ...(withLedger ? { recommendedServicesLedger: makeLedger() } : {}),
@@ -225,11 +226,15 @@ describe('recommended services: production wiring', () => {
     expect(key.status).toBe(409);
   });
 
-  it('re-offers (rollout step 4) are wired but dark: with the switch off, a voice note nothing can read records nothing', async () => {
-    const { makeLedger } = boot(true, { monitoring: { promptGate: { ownerId: 42 } } });
-    makeLedger().recordNo({ service: 'voice-transcription', shutdown: 'none', reason: 'cost', origin: 'first-offer' });
+  it.each([
+    ['an agent created before the offer, nothing set', {}, false, 0],
+    ['a new agent with the switch set to false', { recommendedServices: { reoffers: { enabled: false } } }, true, 0],
+    ['a new agent, nothing set', {}, true, 1],
+  ] as const)('re-offers (rollout step 4), a voice note nothing can read: %s', async (_what, settings, isNew, count) => {
+    const { makeLedger } = boot(true, { monitoring: { promptGate: { ownerId: 42 } }, ...settings }, (d) => { if (isNew) markNewAgent(d); });
+    makeLedger(() => new Date(Date.now() - 1000)).recordNo({ service: 'voice-transcription', shutdown: 'none', reason: 'cost', origin: 'first-offer' });
     reportVoiceUnreadable('telegram');
-    expect(makeLedger().reofferRows()).toEqual([]);
+    expect(makeLedger().reofferRows()).toHaveLength(count);
   });
 
   it('with recommendedServices.reoffers.enabled, the real voice-unreadable source reaches the real ledger, and the no stands', async () => {

@@ -52,6 +52,16 @@ describe('evaluatePolicy — success / non-recoverable', () => {
   });
 });
 
+describe('evaluatePolicy — a reply whose first send never reached the server', () => {
+  it('waits the first step at 0 attempts, as at 1', () => {
+    for (const attempts of [0, 1]) {
+      const d = evaluatePolicy({ httpCode: 0, attempts, timeSinceFirstMs: 0, now });
+      expect(d.action).toBe('retry');
+      expect(new Date(d.nextAttemptAt!).getTime()).toBe(FROZEN_NOW + BACKOFF_SCHEDULE_MS[0]);
+    }
+  });
+});
+
 describe('evaluatePolicy — 403 branching', () => {
   it('403 / agent_id_mismatch → retry on first attempt', () => {
     const d = evaluatePolicy({

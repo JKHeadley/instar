@@ -18,6 +18,7 @@
  */
 import path from 'node:path';
 import type { PruneSeams } from './pruneCategories.js';
+import { CLEANERS, readCleanup, type AgentCleanup } from './cleanupMark.js';
 
 export const MAC_NOT_OPENED = new Set(['Documents', 'Desktop', 'Downloads', 'Library', 'Pictures', 'Movies', 'Music', '.Trash']);
 /** How deep a folder is opened to find the agents inside it (~/.instar/agents/<name> is two below home). */
@@ -44,6 +45,8 @@ export interface WholeDiskResult {
   owners: WholeDiskOwner[];
   /** Folders whose walk ran out of time or could not be read, home-relative (at most 5); their counts are lower bounds. */
   unfinished?: string[];
+  /** Per agent on this machine: are its two automatic cleanups alive (cleanupMark.ts)? */
+  cleanups?: AgentCleanup[];
 }
 
 function inside(child: string, parent: string): boolean {
@@ -142,6 +145,9 @@ export async function measureWholeDisk(
       }
     }
   };
+  // Before the long walk: it can take minutes, and these times are judged against one moment.
+  const readAt = opts.now();
+  const cleanups = opts.agents.slice(0, 50).flatMap((a) => CLEANERS.map((c) => ({ agent: a.name, ...readCleanup(seams.lstat, a.path, c, readAt) })));
   await visit(opts.home, 1);
 
   const measuredBytes = measured.reduce((a, m) => a + m.bytes, 0);
@@ -150,5 +156,6 @@ export async function measureWholeDisk(
     notOpenedBytes: Math.max(0, opts.usedBytes - measuredBytes),
     owners: groupOwners(opts.home, measured, opts.agents).slice(0, 8),
     ...(unfinished.length ? { unfinished: unfinished.slice(0, 5) } : {}),
+    ...(cleanups.length ? { cleanups } : {}),
   };
 }

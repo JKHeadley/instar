@@ -11,6 +11,7 @@ import { createDiskSteward } from '../../src/monitoring/diskSteward/wiring.js';
 import { PruneRunner } from '../../src/monitoring/diskSteward/pruneRunner.js';
 import { realPruneSeams } from '../../src/monitoring/diskSteward/pruneCategories.js';
 import { parseArgs, runPruneChild, type PruneChildResult } from '../../src/monitoring/diskStewardMain.js';
+import { cleanupMarkDir, readCleanup } from '../../src/monitoring/diskSteward/cleanupMark.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const GiB = 1024 ** 3;
@@ -67,6 +68,109 @@ function harness(o: { holder?: boolean; prune?: boolean; freeAfterPrune?: number
     async tickAll(s: DiskSteward) { await s.tick(); await s.settle(); await s.tick(); },
   };
 }
+
+describe('is the automatic cleanup alive, as seen from outside', () => {
+  const DAY = 24 * 60 * MIN;
+  const lstat = (p: string) => { try { return fs.lstatSync(p); } catch { return null; } };
+  function watched(o: Parameters<typeof harness>[0] = { prune: true }) {
+    const h = harness(o);
+    h.deps.stateFile = path.join(cleanupMarkDir(path.join(dir, '.instar')), 'm_studio.json');
+    const s = h.make();
+    return {
+      h, s,
+      state: (cleaner: 'caches' | 'work-copies' = 'caches') => readCleanup(lstat, dir, cleaner, h.deps.now()).state,
+      async days(n: number) { for (let i = 0; i < n * 4; i++) { h.advance(6 * 60 * MIN); await s.tick(); await s.settle(); } },
+    };
+  }
+
+  it('is alive on a disk with room, although nothing had to be cleaned for days', async () => {
+    const w = watched();
+    await w.days(4);
+    expect(w.h.runs.filter((r) => !r.dryRun)).toHaveLength(0);
+    expect(w.state()).toBe('alive');
+  });
+
+  it('has stopped when the disk is low and every run fails for more than two days', async () => {
+    const w = watched();
+    await w.days(1);
+    const start = w.h.deps.runner.start;
+    w.h.deps.runner.start = (req) => {
+      const run = start(req)!;
+      return { ...run, done: run.done.then((r) => (r ? { ...r, categories: r.categories.map((c) => ({ ...c, error: 'example failure' })) } : r)) };
+    };
+    w.h.setFree(80);
+    await w.days(1);
+    expect(w.state()).toBe('alive');
+    await w.days(2);
+    expect(w.h.runs.some((r) => !r.dryRun)).toBe(true);
+    expect(w.state()).toBe('stopped');
+  });
+
+  it('has stopped when a run never ends', async () => {
+    const w = watched();
+    await w.days(1);
+    const start = w.h.deps.runner.start;
+    w.h.deps.runner.start = (req) => ({ ...start(req)!, done: new Promise(() => {}) });
+    w.h.setFree(80);
+    for (let i = 0; i < 12; i++) { w.h.advance(6 * 60 * MIN); await w.s.tick(); }
+    expect(w.state()).toBe('stopped');
+  });
+
+  it('is not called stopped by its own first run after the server was off for days', async () => {
+    for (const cleanedBefore of [true, false]) {
+      const w = watched({ prune: true, freeAfterPrune: 80 * GiB });
+      await w.days(1);
+      if (cleanedBefore) { w.h.setFree(80); await w.days(1); }
+      w.h.setFree(300);
+      await w.days(1);
+      const again = w.h.make(); // a new start, three days later, on a low disk
+      w.h.advance(3 * DAY);
+      w.h.setFree(80);
+      expect(w.state()).toBe('stopped');
+      let read = '';
+      const start = w.h.deps.runner.start;
+      w.h.deps.runner.start = (req) => { read = w.state(); return start(req); };
+      await again.tick();
+      await again.settle();
+      expect(read).toBe('alive');
+    }
+  });
+
+  it('is alive while it waits on purpose after a run that ended well', async () => {
+    const w = watched({ prune: true, freeAfterPrune: 80 * GiB });
+    await w.days(1);
+    w.h.setFree(80);
+    await w.days(5);
+    expect(w.h.runs.some((r) => !r.dryRun)).toBe(true);
+    expect(w.state()).toBe('alive');
+  });
+
+  it('says off while it is off or only a preview, and alive again after it is switched on', async () => {
+    const w = watched({ prune: false });
+    await w.days(1);
+    expect(w.state()).toBe('off');
+    w.h.deps.pruneEnabled = () => true;
+    await w.days(1);
+    expect(w.state()).toBe('alive');
+    w.h.deps.pruneDryRun = () => true;
+    await w.days(1);
+    expect(w.state()).toBe('off');
+    expect(w.state('work-copies')).toBe('off');
+    w.h.deps.reaperArmed = () => true; // the cleaner of work copies is on by itself, and only its own run may call it alive
+    await w.days(1);
+    expect(w.state()).toBe('off');
+    expect(w.state('work-copies')).toBe('never-seen');
+  });
+
+  it('goes on watching when the mark cannot be written, and says so in its log', async () => {
+    const w = watched();
+    fs.mkdirSync(path.join(path.dirname(w.h.deps.stateFile), 'last-cleanup-caches'), { recursive: true });
+    await w.days(1);
+    expect(w.h.logs.some((l) => l.event === 'cleanup-mark-failed')).toBe(true);
+    expect(w.s.status().measured).toBe(true);
+    expect(w.state()).toBe('never-seen');
+  });
+});
 
 describe('DiskSteward', () => {
   it('posts a manual cache cleanup even when automatic runs are disabled or preview only', async () => {

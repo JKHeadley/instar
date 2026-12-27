@@ -78,6 +78,7 @@ function runScript(opts: {
       env: {
         ...process.env,
         PATH: `${shimDir}:${process.env.PATH}`,
+        INSTAR_AGENT_HOME: dir, // inside a live session the queue row would land in the real agent's queue
         INSTAR_PORT: '4099',
         INSTAR_AUTH_TOKEN: 'tok',
         ...(opts.env ?? {}),
@@ -348,14 +349,28 @@ describe('send failure outcome contract', () => {
     expect(meta.jobSlug).toBe('evolution-overdue-check');
   });
 
-  it('curl failure / HTTP 000 → exits 0 with AMBIGUOUS and does not enqueue', async () => {
+  it('connection refused (curl 7) → nothing was sent, so the reply is queued with 0 attempts', async () => {
+    await expect(
+      runScript({
+        env: AUTOMATED_ENV,
+        text: 'Your weekly check finished — all clear.',
+        curl: { preflightBody: '{"advisories":[]}', sendExit: 7 },
+      }),
+    ).rejects.toMatchObject({ code: 1, stdout: '', stderr: expect.stringContaining('QUEUED, will be sent') });
+    const dbPath = path.join(dir, '.instar', 'state', 'pending-relay.echo.sqlite');
+    const { stdout: row } = await execFileAsync('python3', ['-c',
+      `import sqlite3; print(sqlite3.connect('${dbPath}').execute('select state, attempts, http_code from entries').fetchall())`]);
+    expect(row.trim()).toBe("[('queued', 0, 0)]");
+  });
+
+  it('curl failure after the request began → exits 0 with AMBIGUOUS and does not enqueue', async () => {
     const { stdout, stderr } = await runScript({
       env: AUTOMATED_ENV,
       text: 'Your weekly check finished — all clear.',
-      curl: { preflightBody: '{"advisories":[]}', sendExit: 7 },
+      curl: { preflightBody: '{"advisories":[]}', sendExit: 52 },
     });
     expect(stdout).toContain('AMBIGUOUS: no HTTP outcome — hold pending authoritative receipt/outbox resolution');
-    expect(stderr).toContain('AMBIGUOUS: Telegram relay transport ended without an HTTP outcome (curl 7).');
+    expect(stderr).toContain('AMBIGUOUS: Telegram relay transport ended without an HTTP outcome (curl 52).');
     const dbPath = path.join(dir, '.instar', 'state', 'pending-relay.echo.sqlite');
     expect(fs.existsSync(dbPath)).toBe(false);
   });

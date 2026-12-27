@@ -26,6 +26,16 @@ export interface TelegramOriginProducer {
   authorContributors?: Array<{ model: OriginEvidence; harness: OriginEvidence }>;
   omittedAuthorContributors?: number;
 }
+/** Who may hold the reply floor. A direct session send proves itself with its
+ * credential. An imported queue row names a session only when recovery matched
+ * the digest the reply script recorded to a credential this registry issued to
+ * a still-live session (attributeLegacy); a row with no digest, a foreign
+ * digest, or a dead session stays unattributed and automated. Job sessions
+ * are excluded from the server's own session record in both cases. The history
+ * row of a recovered send follows the same rule. */
+export function sessionAuthored(producer: { producerKind: string; sessionId?: string | null }): boolean {
+  return producer.producerKind === 'session' || producer.producerKind === 'imported-legacy' && !!producer.sessionId;
+}
 export interface OriginDisplaySettings {
   enabled: boolean;
   machine: boolean;

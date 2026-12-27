@@ -121,7 +121,7 @@ export interface TelegramOriginRuntimeOptions {
   onLeaseHoldObserved?: (row: import('./StoreTypes.js').HeldOperationRow) => Promise<void> | void;
   /** Mirror a recovered, receipt-confirmed Bot API message into topic history.
    * native-conversation-base §3a item 2 — `firstPreparedAt` and `lateMarkedAt` travel beside `preparedAt`. */
-  onRecoveredMessage?: (input: { operationId: string; chatId: string; threadId: number | null; messageId: number; text: string; acceptedAt: number; preparedAt: number; producerKind: string;
+  onRecoveredMessage?: (input: { operationId: string; chatId: string; threadId: number | null; messageId: number; text: string; acceptedAt: number; preparedAt: number; producerKind: string; sessionId?: string | null;
     firstPreparedAt?: number; lateMarkedAt?: number | null }) => Promise<void> | void;
   /** native-conversation-base §3a items 5, 7, 8 — type one line into the running session
    * bound to a reply on THIS machine. True only when the line was injected. */
@@ -1098,7 +1098,7 @@ export class TelegramOriginRuntime {
                 text: originMessageHistoryText(request, { firstPreparedAt, lateMarkedAt,
                   footer: originFooter(sending.record, sending.record.display) }) ?? body.text,
                 acceptedAt,
-                preparedAt: sending.admission.preparedAt, producerKind: sending.record.producerKind, firstPreparedAt, lateMarkedAt });
+                preparedAt: sending.admission.preparedAt, producerKind: sending.record.producerKind, sessionId: sending.record.sessionId, firstPreparedAt, lateMarkedAt });
               await this.noteRecoveredDelivery({ operationId: sending.record.operationId, reportedId: operation.record.operationId, record: sending.record,
                 firstPreparedAt, acceptedAt, marked: !!lateMarkedAt });
             }

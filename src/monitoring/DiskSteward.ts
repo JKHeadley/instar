@@ -19,6 +19,7 @@ import {
 } from './diskSteward/levels.js';
 import type { PruneChildResult, WorktreePlan } from './diskStewardMain.js';
 import type { PruneRequest, RunRecord } from './diskSteward/pruneRunner.js';
+import { markCleanupAlive, markCleanupOff, CLEANUP_RENEW_MS } from './diskSteward/cleanupMark.js';
 import type { WholeDiskResult } from './diskSteward/wholeDisk.js';
 
 const HOUR = 3_600_000;
@@ -103,6 +104,8 @@ interface PersistedState {
   criticalFirstDone: boolean;
   cadence: CadenceState;
   lastPruneAt: number | null;
+  /** A real run was started and has not ended well since: the cleanup may not call itself alive. */
+  realRunUnproven?: boolean;
   lastPrune: PruneSummary | null;
   breaker: number;
   due: DuePost | null;
@@ -189,6 +192,7 @@ export class DiskSteward {
   private lastReading: { plainFree: number; source: 'important-usage' | 'plain' } | null = null;
   private lastThresholds: Thresholds | null = null;
   private stateWriteFailed = false;
+  private lastMarkedAt: number | null = null;
   private sendFailureReported = false;
 
   constructor(private readonly deps: DiskStewardDeps) {
@@ -289,6 +293,9 @@ export class DiskSteward {
         this.state.healedAt = null;
       }
 
+      // Before a cycle starts: its own child reads these times.
+      this.markCleanup(now, th.warnBelow > m.free);
+
       if (episodeActive && !this.cycleRunning && !this.state.due) {
         const firstCritical = step.criticalEntered && !this.state.criticalFirstDone;
         const urgentRise = (step.rose && step.level === 'escalate') || firstCritical;
@@ -309,6 +316,32 @@ export class DiskSteward {
     } finally {
       this.persist();
       this.ticking = false;
+    }
+  }
+
+  /**
+   * Keep the outside marks true (cleanupMark.ts): both off files, and the time of the cache cleanup. (The
+   * cleaner of work copies renews its own time.) The time is renewed once a day when the cache cleanup
+   * is on and either had no reason to run (disk above the warning line) or waits on purpose after a
+   * run that ended well (the longest planned pause is seven days, levels.ts repeatInterval).
+   */
+  private markCleanup(now: number, belowWarn: boolean): void {
+    const dir = path.dirname(this.deps.stateFile);
+    const on = this.deps.pruneEnabled() && !this.deps.pruneDryRun();
+    try {
+      markCleanupOff(dir, 'caches', !on, now);
+      markCleanupOff(dir, 'work-copies', this.deps.reaperArmed() !== true, now);
+      if (!on) return;
+      // The first look after a start counts too: a server that was off is no cleanup that failed.
+      const pausing = !this.state.realRunUnproven
+        && (this.lastMarkedAt === null || (this.state.lastPruneAt !== null && now - this.state.lastPruneAt <= 8 * DAY));
+      if (belowWarn && !pausing) return;
+      if (now - (this.lastMarkedAt ?? 0) < CLEANUP_RENEW_MS) return;
+      markCleanupAlive(dir, 'caches', now);
+      this.lastMarkedAt = now;
+    } catch (e) {
+      // @silent-fallback-ok — a full disk may refuse the mark; it is logged and the next tick tries again.
+      this.deps.log({ event: 'cleanup-mark-failed', detail: e instanceof Error ? e.message : String(e) });
     }
   }
 
@@ -357,6 +390,7 @@ export class DiskSteward {
         wholeDisk: wantsWholeDisk, requestedBy: opts.manual?.requestedBy ?? null,
       });
       if (!started) { this.deps.log({ event: 'prune-busy' }); if (!opts.manual) this.queueAlert(now, opts.firstCritical); return { runId: null }; }
+      if (!dryRun) this.state.realRunUnproven = true;
       this.deps.evidence?.('fired', `${trigger}${dryRun ? ' dry-run' : ''}`);
       const backstop = new Promise<'timeout'>((r) => { const t = setTimeout(() => r('timeout'), 45 * 60_000); t.unref?.(); });
       const outcome = await Promise.race([started.done, backstop]);
@@ -403,6 +437,8 @@ export class DiskSteward {
     };
     if (!r.dryRun) {
       this.state.lastPruneAt = this.state.lastPrune.at;
+      this.state.realRunUnproven = r.categories.some((c) => c.error);
+      if (!this.state.realRunUnproven) this.lastMarkedAt = null; // ended well: the next tick renews the time
       if (observed && this.state.samples.length) {
         const last = this.state.samples[this.state.samples.length - 1];
         last.recovered = (last.recovered ?? 0) + observed;

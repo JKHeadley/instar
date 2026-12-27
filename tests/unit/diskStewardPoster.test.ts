@@ -50,6 +50,18 @@ describe('renderPost', () => {
     const text = renderPost({ ...base, biggest: [{ name: 'evil\nline', bytes: GiB }] }, NOW);
     expect(text).not.toContain('evil');
   });
+  it('names only a cleanup that went silent, and nothing when all is well', () => {
+    const whole = (cleanups: unknown) => ({ ...base, wholeDisk: { at: NOW, partial: false, usedBytes: 800 * GiB, measuredBytes: 700 * GiB, notOpenedBytes: 100 * GiB, owners: [], cleanups } } as unknown as DuePost);
+    const text = renderPost(whole([
+      { agent: 'example-a', cleaner: 'caches', state: 'stopped', at: 1 }, { agent: 'example-b', state: 'alive', at: NOW },
+      { agent: 'example-c', state: 'off' }, { agent: 'example-d', state: 'never-seen' }, { agent: 'evil\nline', state: 'stopped' },
+    ]), NOW);
+    expect(text).toContain('No automatic cleanup for over two days: caches of agent example-a.');
+    expect(text).not.toMatch(/example-[bcd]|evil/);
+    for (const quiet of [[{ agent: 'example-b', state: 'alive' }, { agent: 'example-c', state: 'off' }], [], undefined, 'broken']) {
+      expect(renderPost(whole(quiet), NOW)).not.toContain('No automatic cleanup');
+    }
+  });
   it('a recovery is one short line', () => {
     expect(renderPost({ ...base, kind: 'recovery', free: 200 * GiB }, NOW)).toBe('Mac Studio: back to normal, 200 GiB free of 926 GiB (22%).');
   });

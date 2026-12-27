@@ -55,6 +55,57 @@ const AGENTS = [
   { name: 'sagemind', path: `${HOME}/Projects/sagemind` },
 ];
 
+describe('the last cleanup of every agent', () => {
+  const DAY = 86_400_000;
+  const NOW = 100 * DAY;
+  const mark = (agent: string, name: string) => `${agent}/.instar/state/disk-steward/${name}`;
+  async function cleanupsOf(marks: Record<string, { at: number; link?: boolean }>) {
+    const f = fakeSeams(TREE);
+    const lstat = (p: string) => (p in marks
+      ? ({ isSymbolicLink: () => !!marks[p].link, isFile: () => true, isDirectory: () => false, mtimeMs: marks[p].at } as unknown as fs.Stats)
+      : f.seams.lstat(p));
+    const r = await measureWholeDisk({ ...f.seams, lstat }, { home: HOME, agents: AGENTS, usedBytes: 400 * GiB, budgetMs: 600_000, now: () => NOW });
+    return r.cleanups ?? [];
+  }
+  const statesOf = async (cleaner: string, marks: Parameters<typeof cleanupsOf>[0]) =>
+    Object.fromEntries((await cleanupsOf(marks)).filter((c) => c.cleaner === cleaner).map((c) => [c.agent, c.state]));
+  const [ECHO, GROKY, SAGEMIND] = AGENTS.map((a) => a.path);
+
+  it('is read from file times only, for each of its two cleaners: alive, stopped after two days, off, or never seen', async () => {
+    for (const cleaner of ['caches', 'work-copies']) {
+      expect(await statesOf(cleaner, {
+        [mark(ECHO, `last-cleanup-${cleaner}`)]: { at: NOW - 2 * DAY },
+        [mark(GROKY, `last-cleanup-${cleaner}`)]: { at: NOW - 2 * DAY - 1 },
+        [mark(SAGEMIND, `last-cleanup-${cleaner}`)]: { at: NOW - 30 * DAY },
+        [mark(SAGEMIND, `cleanup-off-${cleaner}`)]: { at: NOW - 30 * DAY },
+      })).toEqual({ echo: 'alive', groky: 'stopped', sagemind: 'off' });
+      expect(await statesOf(cleaner, {})).toEqual({ echo: 'never-seen', groky: 'never-seen', sagemind: 'never-seen' });
+    }
+  });
+
+  it('does not trust a link or a time in the future', async () => {
+    expect(await statesOf('caches', {
+      [mark(ECHO, 'last-cleanup-caches')]: { at: NOW, link: true },
+      [mark(GROKY, 'last-cleanup-caches')]: { at: NOW + DAY },
+    })).toMatchObject({ echo: 'never-seen', groky: 'never-seen' });
+  });
+
+  it('a living cache cleaner does not hide a dead cleaner of work copies; one that is off is not named', async () => {
+    const post = (cleanups: unknown) => renderPost({
+      postId: 'p1', machineId: 'm_example', machineName: 'Example Mac', kind: 'alert', level: 'ok', critical: false, episodeStart: NOW, stage: 0,
+      createdAt: NOW, free: 300 * GiB, total: 926 * GiB, change24h: null, daysToFloor: null, cleared: [], cacheReclaimableBytes: 0,
+      reaperArmed: null, pruneEnabled: true, cleanupNotHelping: false, failures: 0, nextAttemptAt: NOW,
+      wholeDisk: { at: NOW, partial: false, usedBytes: 600 * GiB, measuredBytes: 600 * GiB, notOpenedBytes: 0, owners: [], cleanups },
+    } as unknown as DuePost, NOW);
+    const marks = {
+      [mark(ECHO, 'last-cleanup-caches')]: { at: NOW },
+      [mark(ECHO, 'last-cleanup-work-copies')]: { at: NOW - 3 * DAY },
+    };
+    expect(post(await cleanupsOf(marks))).toContain('No automatic cleanup for over two days: work copies of agent echo.');
+    expect(post(await cleanupsOf({ ...marks, [mark(ECHO, 'cleanup-off-work-copies')]: { at: NOW - 3 * DAY } }))).not.toContain('No automatic cleanup');
+  });
+});
+
 describe('measureWholeDisk', () => {
   it('names agents as owners, groups the rest by top-level folder, and never opens the privacy folders on macOS', async () => {
     const f = fakeSeams(TREE);
