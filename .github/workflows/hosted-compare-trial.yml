@@ -1,0 +1,90 @@
+# TRIAL, lives only on its own branch and is never merged. The open parts of four landed changes the test Mac has judged, each joined
+# with the same commit of main, the test set in ten parts, the same Node version. Reports nothing to a pull request.
+name: Hosted compare trial
+on:
+  push:
+    branches: ['echo/hosted-parts-*']
+permissions:
+  contents: read
+jobs:
+  part:
+    name: ${{ matrix.case.pr }} part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 5 # 20 machines run at once for this repository; with 8 here a release waited 76 s (27 Dec 01:40)
+      matrix:
+        include:
+          - { case: { pr: 5360, head: ad239d6e8fdf75324ec625752e50be2c1e71951b, base: 70da64c009ebf12a3f1c27ff68341ca559f4dd0f, tree: ee7413780ca0b0d1e070f5cfce8cb9dd7d0d5fc6 }, part: 10 }
+          - { case: { pr: 5402, head: eb81eba79c9f14ae1102fb369e5f6993f6a6de6b, base: 92b5e57e6c801866f7f7542cd258462b98877c5c, tree: 217bbfeb8c2a828970f90f57cf11ac4f5a4cbc57 }, part: 1 }
+          - { case: { pr: 5402, head: eb81eba79c9f14ae1102fb369e5f6993f6a6de6b, base: 92b5e57e6c801866f7f7542cd258462b98877c5c, tree: 217bbfeb8c2a828970f90f57cf11ac4f5a4cbc57 }, part: 2 }
+          - { case: { pr: 5402, head: eb81eba79c9f14ae1102fb369e5f6993f6a6de6b, base: 92b5e57e6c801866f7f7542cd258462b98877c5c, tree: 217bbfeb8c2a828970f90f57cf11ac4f5a4cbc57 }, part: 3 }
+          - { case: { pr: 5402, head: eb81eba79c9f14ae1102fb369e5f6993f6a6de6b, base: 92b5e57e6c801866f7f7542cd258462b98877c5c, tree: 217bbfeb8c2a828970f90f57cf11ac4f5a4cbc57 }, part: 4 }
+          - { case: { pr: 5402, head: eb81eba79c9f14ae1102fb369e5f6993f6a6de6b, base: 92b5e57e6c801866f7f7542cd258462b98877c5c, tree: 217bbfeb8c2a828970f90f57cf11ac4f5a4cbc57 }, part: 5 }
+          - { case: { pr: 5402, head: eb81eba79c9f14ae1102fb369e5f6993f6a6de6b, base: 92b5e57e6c801866f7f7542cd258462b98877c5c, tree: 217bbfeb8c2a828970f90f57cf11ac4f5a4cbc57 }, part: 6 }
+          - { case: { pr: 5402, head: eb81eba79c9f14ae1102fb369e5f6993f6a6de6b, base: 92b5e57e6c801866f7f7542cd258462b98877c5c, tree: 217bbfeb8c2a828970f90f57cf11ac4f5a4cbc57 }, part: 7 }
+          - { case: { pr: 5402, head: eb81eba79c9f14ae1102fb369e5f6993f6a6de6b, base: 92b5e57e6c801866f7f7542cd258462b98877c5c, tree: 217bbfeb8c2a828970f90f57cf11ac4f5a4cbc57 }, part: 8 }
+          - { case: { pr: 5402, head: eb81eba79c9f14ae1102fb369e5f6993f6a6de6b, base: 92b5e57e6c801866f7f7542cd258462b98877c5c, tree: 217bbfeb8c2a828970f90f57cf11ac4f5a4cbc57 }, part: 9 }
+          - { case: { pr: 5402, head: eb81eba79c9f14ae1102fb369e5f6993f6a6de6b, base: 92b5e57e6c801866f7f7542cd258462b98877c5c, tree: 217bbfeb8c2a828970f90f57cf11ac4f5a4cbc57 }, part: 10 }
+          - { case: { pr: 5262, head: 849ffa3a3cd4e1d1dcca9ecc775a20a93df92c6f, base: 4f0d0d2fa748f43625efd9989e3ae8155abf8366, tree: 0a3d2b3013b1e04d9a2d84cee3df666df7843016 }, part: 1 }
+          - { case: { pr: 5262, head: 849ffa3a3cd4e1d1dcca9ecc775a20a93df92c6f, base: 4f0d0d2fa748f43625efd9989e3ae8155abf8366, tree: 0a3d2b3013b1e04d9a2d84cee3df666df7843016 }, part: 2 }
+          - { case: { pr: 5262, head: 849ffa3a3cd4e1d1dcca9ecc775a20a93df92c6f, base: 4f0d0d2fa748f43625efd9989e3ae8155abf8366, tree: 0a3d2b3013b1e04d9a2d84cee3df666df7843016 }, part: 3 }
+          - { case: { pr: 5262, head: 849ffa3a3cd4e1d1dcca9ecc775a20a93df92c6f, base: 4f0d0d2fa748f43625efd9989e3ae8155abf8366, tree: 0a3d2b3013b1e04d9a2d84cee3df666df7843016 }, part: 4 }
+          - { case: { pr: 5262, head: 849ffa3a3cd4e1d1dcca9ecc775a20a93df92c6f, base: 4f0d0d2fa748f43625efd9989e3ae8155abf8366, tree: 0a3d2b3013b1e04d9a2d84cee3df666df7843016 }, part: 5 }
+          - { case: { pr: 5262, head: 849ffa3a3cd4e1d1dcca9ecc775a20a93df92c6f, base: 4f0d0d2fa748f43625efd9989e3ae8155abf8366, tree: 0a3d2b3013b1e04d9a2d84cee3df666df7843016 }, part: 6 }
+          - { case: { pr: 5262, head: 849ffa3a3cd4e1d1dcca9ecc775a20a93df92c6f, base: 4f0d0d2fa748f43625efd9989e3ae8155abf8366, tree: 0a3d2b3013b1e04d9a2d84cee3df666df7843016 }, part: 7 }
+          - { case: { pr: 5262, head: 849ffa3a3cd4e1d1dcca9ecc775a20a93df92c6f, base: 4f0d0d2fa748f43625efd9989e3ae8155abf8366, tree: 0a3d2b3013b1e04d9a2d84cee3df666df7843016 }, part: 8 }
+          - { case: { pr: 5262, head: 849ffa3a3cd4e1d1dcca9ecc775a20a93df92c6f, base: 4f0d0d2fa748f43625efd9989e3ae8155abf8366, tree: 0a3d2b3013b1e04d9a2d84cee3df666df7843016 }, part: 9 }
+          - { case: { pr: 5262, head: 849ffa3a3cd4e1d1dcca9ecc775a20a93df92c6f, base: 4f0d0d2fa748f43625efd9989e3ae8155abf8366, tree: 0a3d2b3013b1e04d9a2d84cee3df666df7843016 }, part: 10 }
+          - { case: { pr: 5392, head: 033648f60d224963d02a7fae98408bd33efd2035, base: ad85dcd55ad28499139018d814d9c4906f481d0f, tree: c602589b8f3320919f491f45f7b0b60995869b85 }, part: 1 }
+          - { case: { pr: 5392, head: 033648f60d224963d02a7fae98408bd33efd2035, base: ad85dcd55ad28499139018d814d9c4906f481d0f, tree: c602589b8f3320919f491f45f7b0b60995869b85 }, part: 2 }
+          - { case: { pr: 5392, head: 033648f60d224963d02a7fae98408bd33efd2035, base: ad85dcd55ad28499139018d814d9c4906f481d0f, tree: c602589b8f3320919f491f45f7b0b60995869b85 }, part: 3 }
+          - { case: { pr: 5392, head: 033648f60d224963d02a7fae98408bd33efd2035, base: ad85dcd55ad28499139018d814d9c4906f481d0f, tree: c602589b8f3320919f491f45f7b0b60995869b85 }, part: 4 }
+          - { case: { pr: 5392, head: 033648f60d224963d02a7fae98408bd33efd2035, base: ad85dcd55ad28499139018d814d9c4906f481d0f, tree: c602589b8f3320919f491f45f7b0b60995869b85 }, part: 5 }
+          - { case: { pr: 5392, head: 033648f60d224963d02a7fae98408bd33efd2035, base: ad85dcd55ad28499139018d814d9c4906f481d0f, tree: c602589b8f3320919f491f45f7b0b60995869b85 }, part: 6 }
+          - { case: { pr: 5392, head: 033648f60d224963d02a7fae98408bd33efd2035, base: ad85dcd55ad28499139018d814d9c4906f481d0f, tree: c602589b8f3320919f491f45f7b0b60995869b85 }, part: 7 }
+          - { case: { pr: 5392, head: 033648f60d224963d02a7fae98408bd33efd2035, base: ad85dcd55ad28499139018d814d9c4906f481d0f, tree: c602589b8f3320919f491f45f7b0b60995869b85 }, part: 8 }
+          - { case: { pr: 5392, head: 033648f60d224963d02a7fae98408bd33efd2035, base: ad85dcd55ad28499139018d814d9c4906f481d0f, tree: c602589b8f3320919f491f45f7b0b60995869b85 }, part: 9 }
+          - { case: { pr: 5392, head: 033648f60d224963d02a7fae98408bd33efd2035, base: ad85dcd55ad28499139018d814d9c4906f481d0f, tree: c602589b8f3320919f491f45f7b0b60995869b85 }, part: 10 }
+    env:
+      HEAD: ${{ matrix.case.head }}
+      BASE: ${{ matrix.case.base }}
+      TREE: ${{ matrix.case.tree }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Keep the tools, then join the change with main as the test Mac did
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"; cp -R .github/hosted-parts "$RUNNER_TEMP/tools"
+          git merge-base --is-ancestor "$BASE" origin/main
+          git fetch -q origin "$HEAD"
+          [ "$(git merge-tree --write-tree "$BASE" "$HEAD")" = "$TREE" ]
+          export GIT_AUTHOR_NAME=outside GIT_AUTHOR_EMAIL=outside@invalid GIT_COMMITTER_NAME=outside GIT_COMMITTER_EMAIL=outside@invalid
+          git checkout -q --detach "$(git commit-tree "$TREE" -p "$BASE" -p "$HEAD" -m outside)"
+          git branch -f main "$BASE"; git update-ref refs/remotes/origin/main "$BASE"
+          git ls-files tests > "$RUNNER_TEMP/out/files.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.14.1
+      - name: Ensure tmux
+        run: bash .github/scripts/setup-ci-tmux.sh
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm run build
+      - name: Test files of this part
+        env:
+          AUDIT_CHANGE_KIND: pull_request
+          AUDIT_CHANGE_BASE_SHA: ${{ matrix.case.base }}
+          AUDIT_CHANGE_HEAD_SHA: ${{ matrix.case.head }}
+        run: bash "$RUNNER_TEMP/tools/run.sh" ${{ matrix.part }} 10 "$RUNNER_TEMP/tools"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cmp-${{ matrix.case.pr }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
