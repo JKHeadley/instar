@@ -205,6 +205,7 @@ export function bubble(kind, row, opts = {}) {
     text: typeof row.text === 'string' ? row.text : '',
     at: iso(row.at) || iso(row.timestamp),
     attachments: Array.isArray(row.attachments) ? row.attachments.filter((a) => a && typeof a.sha256 === 'string').map(attachmentView) : [],
+    ...(row.deliveryState ? { deliveryState: row.deliveryState } : {}),
     delivery: side === 'right' && kind !== 'telegram' ? deliveryLabel(row.deliveryState, row.deliveryDetail) : side === 'right' && row.deliveryState ? deliveryLabel(row.deliveryState, row.deliveryDetail) : null,
     mark: side === 'right' ? originMark(row, own) : null,
     originLine: agent && row.origin?.recorded === true && row.origin.display?.enabled === true && originDisplayKey(row) !== 'off' ? originLineOf(row) : null,
@@ -375,7 +376,7 @@ export function applyEvents(prev, events, opts = {}) {
   }
   if (msgs.length) list = mergeBubbles(list, bubbles('app', msgs, opts));
   for (const d of deliveries) {
-    list = list.map((b) => (b.messageId && b.messageId === String(d.messageId) && b.side === 'right' ? { ...b, delivery: deliveryLabel(d.state, d.detail) } : b));
+    list = list.map((b) => (b.messageId && b.messageId === String(d.messageId) && b.side === 'right' ? { ...b, deliveryState: d.state, delivery: deliveryLabel(d.state, d.detail) } : b));
   }
   return list;
 }

@@ -296,7 +296,7 @@ import type { OwnerChatSurface } from '../messaging/ownerChatTap.js';
 import { MobilePairingService, mountPublicMobilePairingRoutes, createMobilePairingRouter, deviceAuthenticator, DEVICE_ALLOWLIST, isMobileNativeEnabled, isMobileMediaEnabled, isMobileUnreadEnabled, personOfReaderKey, readerRemovedHere, fanOutPushTrigger, isMobilePushEnabled, APPROVE_REFUSAL, principalOf } from './mobilePairingRoutes.js';
 import { createOrgPackRouter, mountPublicOrgPackRoutes } from './orgPackRoutes.js';
 import { ConversationUnreadService, type TelegramRowLike } from '../core/ConversationUnreadService.js';
-import type { ConversationReadMarkerStore } from '../core/ConversationReadMarkers.js';
+import { ConversationReadMarkerStore } from '../core/ConversationReadMarkers.js';
 import { ConversationListPinStore } from '../core/ConversationListPins.js';
 import { isAppConversationKey } from '../core/appConversationText.js';
 import { HistoryAcquisitionChat } from './historyAcquisitionRoutes.js';
@@ -7700,6 +7700,7 @@ export class AgentServer {
       get autonomousLivenessReconciler() {
         return options.getAutonomousLivenessReconciler?.() ?? options.autonomousLivenessReconciler ?? null;
       },
+      inboxMarkers: options.readMarkers === undefined ? new ConversationReadMarkerStore({ stateDir: this.config.stateDir }) : options.readMarkers,
       ownerNeedsCandidate: options.ownerNeedsCandidate,
       ownerNeedsWithdrawalJournalFor: options.ownerNeedsWithdrawalJournalFor,
       chiefOfStaffLoop: options.chiefOfStaffLoop ?? null,

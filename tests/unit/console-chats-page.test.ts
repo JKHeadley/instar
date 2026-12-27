@@ -884,6 +884,105 @@ describe('Conversations page', () => {
     primaryPath: [{ ref: effort, title: '<b>App work</b>' }], visibleChildCount: 0, source: { platform: 'telegram', conversationId: topicId, title: `T${topicId}` } });
   const GRAPH = { items: [worker(2), worker(4)], partial: false, nextCursor: null };
 
+  async function questionPage(ids: number[], post: () => Promise<string>, history?: () => Promise<unknown[]>) {
+    const { idb } = await seeded();
+    const link = (id: number) => '#/work/chats?c=telegram%3A' + id;
+    const { doc } = await boot(async c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: LIST() };
+      if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [] } };
+      if (c.url.split('?')[0] === '/needs') return { status: 200, body: { complete: true, count: ids.length,
+        items: ids.map((id, i) => ({ title: 'Which day for trip ' + (i + 1) + '?', action: { kind: 'href', href: link(id) } })) } };
+      if (c.url.startsWith('/telegram/topics/4/messages')) return { status: 200, body: { topicId: 4, messages: await history?.() ?? [] } };
+      if (c.url === '/mobile/chat/4' && c.method === 'POST') return { status: 200, body: { ok: true, outcome: await post(), eventId: 'op-trail', mirrored: true } };
+    }, link(4), idb);
+    const inbox = () => [...doc.querySelectorAll<HTMLButtonElement>('.chat-view-toggle button')].find(b => b.textContent === 'Inbox');
+    await vi.waitFor(() => expect(inbox()?.hidden).toBe(false));
+    inbox()!.click();
+    // Opening the Inbox reads the questions anew; the button is hidden until they are known.
+    await vi.waitFor(() => expect(doc.querySelector<HTMLElement>('.chat-question-actions')?.hidden).toBe(false));
+    const box = doc.querySelector<HTMLTextAreaElement>('.chat-compose')!;
+    box.value = 'Try Friday';
+    box.dispatchEvent(new dom.window.Event('input'));
+    const button = () => doc.querySelector<HTMLButtonElement>('.chat-advance');
+    const posts = () => calls.filter(c => c.url === '/mobile/chat/4' && c.method === 'POST').length;
+    return { button, box, link, posts, doc };
+  }
+
+  it('previews the visible question when the next conversation is missing from the list', async () => {
+    const { doc } = await questionPage([4, 87], async () => 'delivered');
+    await vi.waitFor(() => expect(doc.querySelector('.chat-next-label')?.textContent).toContain('Which day for trip 2?'));
+  });
+
+  it('waits for delivery before advancing and sends once on a double tap', async () => {
+    let release!: (state: string) => void;
+    const pending = new Promise<string>(resolve => { release = resolve; });
+    const { button, box, link, posts, doc } = await questionPage([4, 3], () => pending);
+    await vi.waitFor(() => expect(button()?.textContent).toBe('Send and next'));
+    expect(doc.querySelector('.chat-next-label')?.textContent).toContain('Loose');
+    button()!.click();
+    button()!.click();
+    await vi.waitFor(() => expect(posts()).toBe(1));
+    expect(location.hash).toBe(link(4));
+    expect(box.value).toBe('Try Friday');
+    release('delivered');
+    await vi.waitFor(() => expect(location.hash).toBe(link(3)));
+    expect(posts()).toBe(1);
+  });
+
+  it('returns to the inbox on delivery of the last answer', async () => {
+    const { button } = await questionPage([4], async () => 'delivered');
+    await vi.waitFor(() => expect(button()?.textContent).toBe('Send and return'));
+    button()!.click();
+    await vi.waitFor(() => expect(location.hash).toBe('#/work/chats'));
+  });
+
+  it('keeps the draft and destination on a refused answer', async () => {
+    const { button, box, link } = await questionPage([4, 3], async () => 'refused');
+    await vi.waitFor(() => expect(button()?.textContent).toBe('Send and next'));
+    button()!.click();
+    await vi.waitFor(() => expect(button()?.textContent).toContain('Retry'));
+    expect(location.hash).toBe(link(4));
+    expect(box.value).toBe('Try Friday');
+  });
+
+  it('does not treat an accepted answer with unknown delivery as delivered', async () => {
+    const { button, box, link, posts, doc } = await questionPage([4], async () => 'unknown');
+    await vi.waitFor(() => expect(button()?.textContent).toBe('Send and return'));
+    button()!.click();
+    await vi.waitFor(() => expect(posts()).toBe(1));
+    await vi.waitFor(() => expect(doc.querySelector('.chat-next-label')?.textContent).toContain('unconfirmed'));
+    button()!.click();
+    expect(location.hash).toBe(link(4));
+    expect(box.value).toBe('Try Friday');
+    expect(posts()).toBe(1);
+  });
+
+  it('stays on an intercepted request and clears the accepted draft without a warning', async () => {
+    const { button, box, link, doc } = await questionPage([4, 3], async () => 'intercepted');
+    await vi.waitFor(() => expect(button()?.textContent).toBe('Send and next'));
+    button()!.click();
+    await vi.waitFor(() => expect(box.value).toBe(''));
+    expect(location.hash).toBe(link(4));
+    expect(doc.querySelector('.chat-next-label')?.textContent).not.toContain('unconfirmed');
+  });
+
+  it('shows sending for a forwarded reply until its own delivery arrives', async () => {
+    let forwarded = false;
+    let release!: (rows: unknown[]) => void;
+    const history = new Promise<unknown[]>(resolve => { release = resolve; });
+    const { button, link, doc } = await questionPage([4, 3], async () => {
+      forwarded = true;
+      return 'forwarded';
+    }, async () => forwarded ? history : []);
+    await vi.waitFor(() => expect(button()?.textContent).toBe('Send and next'));
+    button()!.click();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-next-label')?.textContent).toBe('Sending…'));
+    expect(location.hash).toBe(link(4));
+    release([{ eventId: 'op-trail', messageId: 91, timestamp: new Date().toISOString(), fromUser: true, text: 'Try Friday', deliveryState: 'delivered' }]);
+    await vi.waitFor(() => expect(location.hash).toBe(link(3)), { timeout: 5000 });
+  });
+
   it('Inbox keeps the Chief visible and folds Working and Waiting without creating another needs strip', async () => {
     const { idb } = await seeded();
     const list = LIST();
@@ -919,6 +1018,61 @@ describe('Conversations page', () => {
     expect(doc.querySelector('.chat-inbox-toggle')).toBeNull();
     expect(titles()).toHaveLength(4);
   });
+  it('shows a settled result only under Settled with search, and a newer message in Recent', async () => {
+    const { idb } = await seeded();
+    const list = LIST();
+    const closedAt = at();
+    list.conversations[1].unreadCount = 0;
+    let missing = true;
+    const projects = [2, 3].map(id => ({ conversationKey: 'telegram:' + id, state: 'done', chatActivity: null }));
+    const settlements = projects.map(p => ({ key: p.conversationKey, ref: 'settled:' + p.conversationKey,
+      closedAt, changedMs: Date.now(), throughMs: p.conversationKey === 'telegram:2' ? null : Date.parse(list.conversations[2].lastActivity) }));
+    const { doc, page } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { ...list, listCoverageComplete: !missing, pool: { failed: missing ? [{ machineId: 'm_12345678901234' }] : [] } } };
+      if (c.url === '/needs?inbox=active') return { status: 200, body: { complete: true, count: 1,
+        items: [{ title: 'Choose a time', action: { kind: 'href', href: '#/work/chats?c=telegram%3A9' },
+          reminder: { ref: 'reminder-9', until: Date.now() + 60000 } }] } };
+      if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [], settlements } };
+    }, '#/work/chats', idb);
+    const chip = () => [...doc.querySelectorAll<HTMLButtonElement>('.chat-view-toggle button')].find(b => b.textContent === 'Inbox');
+    await vi.waitFor(() => expect(chip()?.hidden).toBe(false), { interval: 10 });
+    chip()!.click();
+    // The inbox switch itself fetches and replaces the strip. Open the real picker after that read.
+    const openPicker = () => doc.querySelector<HTMLDetailsElement>('#needsStrip .needs-reminder details');
+    await vi.waitFor(() => expect(openPicker()).toBeTruthy());
+    const picker = openPicker()!;
+    picker.open = true;
+    const done = doc.querySelector<HTMLButtonElement>('[data-section="done"]')!;
+    await page.loadList(false, true);
+    expect(picker.isConnected && picker.open).toBe(true);
+    expect(done.isConnected).toBe(true);
+    done.click();
+    expect(doc.body.textContent).toContain('Build');
+    expect(doc.querySelector('[aria-label^="Settle "]')).toBeTruthy();
+    picker.open = false;
+    doc.querySelector<HTMLButtonElement>('[data-section="settled"]')!.click();
+    expect(doc.body.textContent).toContain('Loose');
+    const search = doc.querySelector<HTMLInputElement>('[aria-label="Search Settled"]')!;
+    search.focus();
+    search.value = 'no match';
+    search.dispatchEvent(new doc.defaultView!.Event('input'));
+    await page.loadList(false, true);
+    expect(doc.activeElement).toBe(search);
+    expect(search.value).toBe('no match');
+    expect(doc.body.textContent).toContain('No matching chats');
+    search.blur();
+    missing = false;
+    list.conversations[1].lastActivity = new Date(Date.parse(closedAt) + 1).toISOString();
+    await page.loadList(false, true);
+    expect(doc.querySelector('[data-section="done"]')).toBeNull();
+    doc.querySelector<HTMLButtonElement>('[data-section="other"]')!.click();
+    expect(doc.body.textContent).toContain('Build');
+    page.inboxProjects = { ...page.inboxProjects, complete: false };
+    page.paintList();
+    expect(doc.querySelector('[data-section="settled"]')).toBeNull();
+  });
+
 
   it('a chat beyond the first page shows its own name and keeps the folded project question reachable', async () => {
     const { idb } = await seeded();
@@ -928,7 +1082,7 @@ describe('Conversations page', () => {
       if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: {
         ...LIST(), conversations: LIST().conversations.map(r => r.id === 4 ? { ...r, parentConversationKey: 'telegram:3' } : r),
       } };
-      if (c.url === '/needs') return { status: 200, body: { complete: true, count: 1, items: [{ title: 'Which day?', action: { kind: 'href', href } }] } };
+      if (c.url.split('?')[0] === '/needs') return { status: 200, body: { complete: true, count: 1, items: [{ title: 'Which day?', action: { kind: 'href', href } }] } };
       if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [
         { conversationKey: 'telegram:3', title: 'Old name' }, { conversationKey: 'telegram:99', title: 'Library project', conversationName: '📚 Books' },
       ] } };

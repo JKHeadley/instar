@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { homeNeedsModel, mountNeedsStrip, needGroups, stripModel, STRIP_REFRESH_MS } from '../../dashboard/console/needs-strip.js';
+import { reminderTimes, chatRequestLinks, setInboxMode, homeNeedsModel, mountNeedsStrip, needGroups, stripModel, STRIP_REFRESH_MS } from '../../dashboard/console/needs-strip.js';
 import { readHeaders } from '../../dashboard/console/needs-actions.js';
 
 const next = 'next+?=/';
@@ -64,6 +64,68 @@ describe('paging the Needs-you strip', () => {
     control!.click();
     await Promise.resolve();
   }
+  it('offers only future distinct local times on Sunday and Monday', () => {
+    const sunday = new Date(2026, 11, 27, 14);
+    expect(reminderTimes(sunday).map(([, t]) => t)).toEqual([new Date(2026, 11, 27, 17).getTime(), new Date(2026, 11, 28, 9).getTime()]);
+    expect(reminderTimes(new Date(2026, 11, 28, 9)).at(-1)[1]).toBe(new Date(2027, 0, 4, 9).getTime());
+  });
+  it('counts Later apart, keeps its question reachable, and shows the original row on a rejected change', async () => {
+    vi.stubGlobal('localStorage', dom.window.localStorage);
+    dom.window.localStorage.setItem('instar_token', 'synthetic');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503, json: async () => ({}) }));
+    await mount(async path => {
+      const later = path.includes('inbox=later');
+      const item = { title: later ? 'Which pot?' : 'Which plant?', action: { kind: 'href', href: '#/garden' },
+        reminder: { ref: 'later:' + '1'.repeat(64), until: later ? Date.now() + 60000 : null, changedMs: 0 } };
+      return { ok: true, data: { complete: true, count: 1, items: [item], inbox: { active: 1, later: 1, available: true, showingLater: later } } };
+    });
+    setInboxMode(host, true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chatRequestLinks(host)).toHaveLength(1);
+    await press('Remind me');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.textContent).toContain('Couldn’t save');
+    expect(host.textContent).toContain('Which plant?');
+    await press('Later · 1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.textContent).toContain('Which pot?');
+    expect(host.textContent).toContain('Undo');
+    expect(host.textContent).toContain('Change');
+    expect(chatRequestLinks(host)).toHaveLength(0);
+    const picker = host.querySelector('details')!;
+    picker.open = true;
+    const date = picker.querySelector('input')!;
+    date.value = '2031-03-03T16:00';
+    await vi.advanceTimersByTimeAsync(STRIP_REFRESH_MS);
+    expect(host.querySelector('details[open] input')).toBe(date);
+    expect(date.value).toBe('2031-03-03T16:00');
+  });
+  it('keeps Undo beside its own sentence, never beside the result of another request', async () => {
+    vi.stubGlobal('localStorage', dom.window.localStorage);
+    dom.window.localStorage.setItem('instar_token', 'synthetic');
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: { body: string }) => {
+      const { ref, until } = JSON.parse(init.body);
+      return { ok: true, status: 200, json: async () => ({ reminder: { ref, until, changedMs: 1 } }) };
+    }));
+    let off = false;
+    const row = (n: string) => ({ title: 'Which pot ' + n + '?', action: { kind: 'approval', requestId: 'request-' + n },
+      reminder: { ref: 'later:' + n.repeat(64), until: null, changedMs: 0 } });
+    stop = mountNeedsStrip(host, { open: true, signedAdapters: { approval: vi.fn().mockResolvedValue('completed') },
+      get: async () => ({ ok: true, data: { schemaVersion: 2, complete: true, count: off ? 1 : 2, items: off ? [row('2')] : [row('1'), row('2')],
+        inbox: { active: off ? 1 : 2, later: off ? 1 : 0, available: true, showingLater: false } } }) });
+    setInboxMode(host, true);
+    await vi.advanceTimersByTimeAsync(0);
+    off = true;
+    await press('Remind me');
+    await vi.advanceTimersByTimeAsync(0);
+    const undo = () => [...host.querySelectorAll('button')].filter(b => b.textContent === 'Undo').length;
+    expect(host.textContent).toContain('Which pot 1? will return on');
+    expect(undo()).toBe(1);
+    await press('Review approval');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.textContent).toContain('The request was completed.');
+    expect(undo()).toBe(0);
+  });
   it('shows an explicit link from each legacy row to its own request', async () => {
     const href = cardHref(1);
     await mount(async () => ({ ok: true, data: { schemaVersion: 1, count: 2, complete: true, items: [

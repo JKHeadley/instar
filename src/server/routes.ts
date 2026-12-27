@@ -1440,6 +1440,7 @@ export interface RouteContext {
   };
   plannedRestartLeaseAdmission?: (request: { requestedBy: string; requestedAt: string }) => 'ready' | 'wait' | 'not-applicable';
 
+  inboxMarkers?: import('./needsRoutes.js').NeedsDeps['inboxMarkers'];
   ownerNeedsCandidate?: import('./needsRoutes.js').NeedsDeps['ownerCardCandidate'];
   ownerNeedsWithdrawalJournalFor?: import('./needsRoutes.js').NeedsDeps['withdrawalJournalFor'];
   /** Actual signed post-spawn capture; absent until graph storage is configured. */
@@ -3778,7 +3779,16 @@ export function createRoutes(ctx: RouteContext): Router {
     void needsCanary.tick();
     setInterval(() => { void needsCanary.tick(); }, NEEDS_CANARY_INTERVAL_MS).unref();
   }, NEEDS_CANARY_FIRST_DELAY_MS).unref();
+  const inboxOwner = (req: import('express').Request) => {
+    const proof = pageProofOf(req, {
+      unlock: token => ctx.verifyDashboardOperatorSession?.(token) === true,
+      phone: (token, bearer) => ctx.verifyEverydayCardProof?.(token, bearer) === true,
+    });
+    return proof === 'pin' || proof === 'presence';
+  };
   mountNeedsRoutes(router, {
+    inboxOwner,
+    inboxMarkers: ctx.inboxMarkers,
     ownerCardCandidate: ownerNeedsCandidate,
     replayCandidate: gatedNeedsProvider,
     // Schema 2 keeps pending owner-approved actions as typed legacy rows (needs-you-owner-source-adapters appendix).
@@ -3800,6 +3810,8 @@ export function createRoutes(ctx: RouteContext): Router {
   const projectTopicName = (id: number) => ctx.telegram?.getTopicName(id) ?? null;
   const _projectsRoute = mountProjectsRoutes(router, {
     topicName: projectTopicName,
+    inboxMarkers: ctx.inboxMarkers, inboxOwner,
+    verifiedClosings: () => ctx.chiefOfStaffLoop?.verifiedClosings() ?? [],
     projects: () => {
       if (!ctx.chiefOfStaffLoop) return null;
       return ctx.chiefOfStaffLoop.projectsOverview() ?? 'failed';
