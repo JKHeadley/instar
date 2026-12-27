@@ -49,27 +49,3 @@ describe('Bootstrap message file threshold (source analysis)', () => {
     expect(SERVER_SRC).toContain('bootstrapFilepath = path.join(tmpDir');
   });
 });
-
-describe('Bootstrap message file threshold (behavioral)', () => {
-  it('messages at or below 500 chars stay inline', () => {
-    // The threshold check is: if (bootstrapMessage.length > BOOTSTRAP_FILE_THRESHOLD)
-    // A message of exactly 500 chars should NOT be redirected
-    const threshold = 500;
-    const shortMessage = 'x'.repeat(threshold);
-    expect(shortMessage.length).toBeLessThanOrEqual(threshold);
-    // Logic: shortMessage.length > threshold is false → stays inline
-    expect(shortMessage.length > threshold).toBe(false);
-  });
-
-  it('messages over 500 chars trigger file redirect', () => {
-    const threshold = 500;
-    const longMessage = 'x'.repeat(threshold + 1);
-    expect(longMessage.length > threshold).toBe(true);
-  });
-
-  it('typical CONTINUATION context (19KB) triggers file redirect', () => {
-    const threshold = 500;
-    const typicalBootstrap = 'x'.repeat(19000);
-    expect(typicalBootstrap.length > threshold).toBe(true);
-  });
-});

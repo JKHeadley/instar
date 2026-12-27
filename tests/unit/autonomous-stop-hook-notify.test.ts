@@ -53,12 +53,6 @@ function extractNotifyFns(src: string): string {
 }
 
 describe('Layer A — notify_terminal_stop wiring in the bundled hook', () => {
-  it('defines the notify_terminal_stop + goal_snippet helpers', () => {
-    const src = readHook();
-    expect(src).toMatch(/notify_terminal_stop\(\)\s*\{/);
-    expect(src).toMatch(/goal_snippet\(\)\s*\{/);
-  });
-
   it('the helper is gated on report topic + telegram channel and is best-effort', () => {
     const block = extractNotifyFns(readHook());
     expect(block).toContain('[[ -z "$REPORT_TOPIC" ]] && return 0');

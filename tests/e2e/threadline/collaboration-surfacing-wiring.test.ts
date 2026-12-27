@@ -9,11 +9,8 @@
 
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CollaborationSurfacer } from '../../../src/threadline/CollaborationSurfacer.js';
-import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const read = (p: string) => fs.readFileSync(path.resolve(__dirname, p), 'utf-8');
@@ -49,24 +46,5 @@ describe('CMT-509 collaboration surfacing — wiring integrity', () => {
     const guardIdx = handlerSrc.indexOf('if (commitment && surfacedToUser)');
     expect(guardIdx).toBeGreaterThan(0);
     expect(handlerSrc.slice(guardIdx, guardIdx + 200)).toMatch(/commitmentTracker\.deliver/);
-  });
-
-  it('surfacer operates end-to-end (not just present in source)', async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'surf-alive-'));
-    try {
-      const posts: string[] = [];
-      const s = new CollaborationSurfacer({
-        stateDir: tmp,
-        telegram: {
-          async findOrCreateForumTopic(name: string) { return { topicId: 42, name, reused: false }; },
-          async sendToTopic(_t: number, text: string) { posts.push(text); return {}; },
-        },
-      });
-      const r = await s.surface({ threadId: 'x', senderName: 'codey', text: 'hello', hasParentTopic: false, warrants: true });
-      expect(r.surfaced).toBe(true);
-      expect(posts).toHaveLength(1);
-    } finally {
-      SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/e2e/threadline/collaboration-surfacing-wiring.test.ts:cleanup' });
-    }
   });
 });

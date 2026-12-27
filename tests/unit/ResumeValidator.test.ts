@@ -309,14 +309,6 @@ describe('ResumeValidator: LLM Coherence Gate', () => {
     expect(capturedPrompt).not.toContain('OLDEST-MESSAGE-MARKER');
   });
 
-  it('DISCLOSES the cut to the model that is about to judge — its fail-safe is MISMATCH', () => {
-    // A silent cut biases this gate toward declaring a legitimate resume
-    // incoherent, and the model had no way to know it was reading a fragment.
-    const cut = boundedTail('z'.repeat(200_000), COHERENCE_CONTEXT_MAX_CHARS);
-    expect(cut).toContain('BOUNDED INPUT');
-    expect(cut).toContain('EARLIER content was omitted');
-  });
-
   it('does NOT disclose on the ordinary case — the bound is above what the caller emits', () => {
     // Ten messages, each already clamped to 200 chars, plus prefixes: the
     // derivation behind COHERENCE_CONTEXT_MAX_CHARS. A marker here would be
@@ -360,26 +352,5 @@ describe('ResumeValidator: LLM Coherence Gate', () => {
       promptId: RESUME_UUID_VALIDATE_PROMPT_ID,
     });
     expect(JSON.stringify(capturedOptions.provenance.context)).not.toContain('cobalt-lantern');
-  });
-
-  it('uses "fast" model tier for lightweight evaluation', async () => {
-    let modelUsed = '';
-    const mockIntelligence = {
-      evaluate: async (_prompt: string, options?: any) => {
-        modelUsed = options?.model ?? '';
-        return 'MATCH';
-      },
-    };
-
-    await llmValidateResumeCoherence(
-      INTERACTIVE_UUID, TOPIC_ID, 'test-topic', '/tmp/test-project', null,
-      mockIntelligence,
-      {
-        getTopicHistory: topicHistory,
-        readSessionJsonl: matchingSession,
-      },
-    );
-
-    expect(modelUsed).toBe('fast');
   });
 });

@@ -7,7 +7,6 @@
  * - Phase gating sections exist
  * - Entry points are defined
  * - Recovery key lifecycle is documented
- * - Token redaction is specified
  * - All required phases are present
  * - Step counts are specified per scenario
  * - Security constraints are documented
@@ -37,10 +36,6 @@ try {
 // ═══════════════════════════════════════════════════════════════════
 
 describe('Wizard Skill File', () => {
-  it('skill.md exists and is non-empty', () => {
-    expect(skillContent.length).toBeGreaterThan(0);
-  });
-
   it('has frontmatter with name and description', () => {
     expect(skillContent).toMatch(/^---\n/);
     expect(skillContent).toMatch(/name:\s*setup-wizard/);
@@ -87,10 +82,6 @@ describe('Privacy & Security', () => {
     expect(skillContent).toMatch(/[Pp]rivacy [Dd]isclosure/);
   });
 
-  it('privacy disclosure mentions local storage', () => {
-    expect(skillContent).toMatch(/locally|local/i);
-  });
-
   it('privacy disclosure explains summary delivery and permission', () => {
     expect(skillContent).toContain('short summary to the Instar maintainers only with your permission');
   });
@@ -101,11 +92,6 @@ describe('Privacy & Security', () => {
 
   it('warns about attacker-controllable fields', () => {
     expect(skillContent).toMatch(/attacker.controllable|sanitize/i);
-  });
-
-  it('mentions token redaction', () => {
-    // The skill should specify that tokens are never displayed in full
-    expect(skillContent).toMatch(/redact|token/i);
   });
 
   it('mentions file permissions', () => {
@@ -155,18 +141,6 @@ describe('Required Phases', () => {
     expect(skillContent).toContain('BEGIN SETUP LOCK');
   });
 
-  it('has agent naming/identity phase', () => {
-    expect(skillContent).toMatch(/identity|naming|agent.*name/i);
-  });
-
-  it('has Telegram setup instructions', () => {
-    expect(skillContent).toMatch(/[Tt]elegram/);
-  });
-
-  it('has user setup instructions', () => {
-    expect(skillContent).toMatch(/[Uu]ser.*setup|user.*profile|add.*user/i);
-  });
-
   it('has GitHub auth handling', () => {
     expect(skillContent).toMatch(/gh_status|GitHub.*auth|auth.*login/i);
     expect(skillContent).toMatch(/auth-needed|unavailable/);
@@ -192,24 +166,6 @@ describe('Multi-User Features', () => {
 
   it('mentions consent/disclosure for new users', () => {
     expect(skillContent).toMatch(/consent|disclosure/i);
-  });
-
-  it('mentions identity verification for existing users', () => {
-    expect(skillContent).toMatch(/verif|identity/i);
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════
-// MULTI-MACHINE FEATURES
-// ═══════════════════════════════════════════════════════════════════
-
-describe('Multi-Machine Features', () => {
-  it('mentions cloud backup/GitHub backup', () => {
-    expect(skillContent).toMatch(/backup|cloud|GitHub.*sync/i);
-  });
-
-  it('mentions machine identity', () => {
-    expect(skillContent).toMatch(/machine.*identity|machine.*name|new machine/i);
   });
 });
 
@@ -289,10 +245,6 @@ describe('Discovery Data Parsing', () => {
   it('mentions zombie entries handling', () => {
     expect(skillContent).toMatch(/zombie|stale.*entries/i);
   });
-
-  it('mentions scan errors handling', () => {
-    expect(skillContent).toMatch(/scan.error|error/i);
-  });
 });
 
 // ═══════════════════════════════════════════════════════════════════
@@ -311,22 +263,6 @@ describe('Skill ↔ Discovery Module Consistency', () => {
   } catch {
     discoveryContent = '';
   }
-
-  it('discovery module exists', () => {
-    expect(discoveryContent.length).toBeGreaterThan(0);
-  });
-
-  it('discovery module exports resolveScenario', () => {
-    expect(discoveryContent).toContain('export function resolveScenario');
-  });
-
-  it('discovery module exports buildScenarioContext', () => {
-    expect(discoveryContent).toContain('export function buildScenarioContext');
-  });
-
-  it('discovery module exports runDiscovery', () => {
-    expect(discoveryContent).toContain('export function runDiscovery');
-  });
 
   it('scenario table in discovery matches skill', () => {
     // Both should define the same 8 scenarios

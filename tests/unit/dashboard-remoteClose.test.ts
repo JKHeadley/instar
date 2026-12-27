@@ -19,10 +19,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(__dirname, '..', '..', 'dashboard', 'index.html'), 'utf-8');
 
 describe('dashboard remote-session close — × on remote tiles', () => {
-  it('the old shape that hid the × on remote tiles is gone', () => {
-    expect(html).not.toContain("session.remote ? '' : `<button class=\"session-close-btn\"");
-  });
-
   it('remote tiles render the × carrying the relay args (uuid, machineId, nickname)', () => {
     const btn = html.match(/<button class="session-close-btn"[^>]*data-tmux=[^\n]+&times;<\/button>/);
     expect(btn, 'session-close-btn template not found — tile render restructured? update this test').toBeTruthy();

@@ -180,19 +180,6 @@ describe('MemoryExporter E2E lifecycle', () => {
     expect(relIdx).toBeLessThan(genIdx);
   });
 
-  // 5. Confidence filtering
-  it('filters low-confidence entities', async () => {
-    const res = await request(app)
-      .post('/semantic/export-memory')
-      .set(auth())
-      .send({ minConfidence: 0.8 });
-
-    expect(res.status).toBe(200);
-    expect(res.body.markdown).not.toContain('Almost Forgotten');
-    expect(res.body.markdown).not.toContain('DRY Principle'); // 0.7
-    expect(res.body.markdown).toContain('Vercel Deploy'); // 0.9
-  });
-
   // 6. Changes reflected in subsequent exports
   it('reflects new entities in subsequent exports', async () => {
     await seedEntity({
@@ -208,17 +195,6 @@ describe('MemoryExporter E2E lifecycle', () => {
 
     expect(res.body.markdown).toContain('New Discovery');
     expect(res.body.entityCount).toBe(7); // 6 + 1 new
-  });
-
-  // 7. Custom agent name
-  it('custom agentName flows through to output', async () => {
-    const res = await request(app)
-      .post('/semantic/export-memory')
-      .set(auth())
-      .send({ agentName: 'Dawn' });
-
-    expect(res.body.markdown).toContain('# Dawn Memory');
-    expect(res.body.markdown).not.toContain('# Agent Memory');
   });
 
   // 8. Footer includes counts

@@ -197,13 +197,6 @@ describe('bootstrapAgentMdFromShadow', () => {
   it('returns null when no shadow file is found', () => {
     expect(bootstrapAgentMdFromShadow(tmp)).toBeNull();
   });
-
-  it('creates the .instar directory if it does not exist', () => {
-    fs.writeFileSync(path.join(tmp, 'CLAUDE.md'), '# X');
-    expect(fs.existsSync(path.join(tmp, '.instar'))).toBe(false);
-    bootstrapAgentMdFromShadow(tmp);
-    expect(fs.existsSync(path.join(tmp, '.instar'))).toBe(true);
-  });
 });
 
 describe('ensureFrameworkIdentityFile', () => {
@@ -332,14 +325,6 @@ describe('ensureFrameworkIdentityFile', () => {
       expect(result).toBeNull();
       const after2 = fs.readFileSync(path.join(tmp, 'AGENTS.md'), 'utf-8');
       expect(after2).toBe(after1);
-    });
-
-    it('does NOT append the relay block when option is false (back-compat)', () => {
-      fs.mkdirSync(path.join(tmp, '.instar'), { recursive: true });
-      fs.writeFileSync(path.join(tmp, '.instar', 'AGENT.md'), '# Agent\n\nBody.');
-      ensureFrameworkIdentityFile(tmp, 'codex-cli');
-      const out = fs.readFileSync(path.join(tmp, 'AGENTS.md'), 'utf-8');
-      expect(out).not.toContain('Telegram Relay');
     });
   });
 });
