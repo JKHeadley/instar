@@ -92,6 +92,47 @@ describe('ThreadlineClient — pinned credential send (FD4 v2)', () => {
   });
 });
 
+describe('ThreadlineClient — the simple delivery receipt is read whether or not we hold the sender\'s keys', () => {
+  /** A receiver that knows `a` in one of three ways; `got` lists what became of each envelope. */
+  function receiver(keys: 'all keys' | 'identity key only' | 'no key') {
+    const a = makeAgent();
+    const b = makeAgent();
+    const { client, internals } = clientFor(b, []);
+    if (keys !== 'no key') internals.knownAgents.set(a.fp, { agentId: a.fp, name: 'a', publicKey: a.pub, ...(keys === 'all keys' ? { x25519PublicKey: deriveX25519PublicKey(a.priv) } : {}) });
+    const got: string[] = [];
+    for (const e of ['message', 'unknown-sender', 'decrypt-error']) client.on(e, () => got.push(e));
+    return { a, b, got, internals };
+  }
+
+  it.each(['all keys', 'identity key only', 'no key'] as const)('sent by a paired peer, we hold %s: it goes on to the receipt stage', (keys) => {
+    const { a, b, got, internals } = receiver(keys);
+    const sent: unknown[] = [];
+    const { client: sender } = clientFor(a, sent);
+    sender.setEncryptToResolver(() => b.pub);
+    sender.sendAck(b.fp, 'Message received.', 'thread-ack');
+    internals.handleIncomingMessage(sent[0]);
+    expect(got).toEqual(['unknown-sender']);
+  });
+
+  it.each([
+    ['ordinary chat', { text: 'hello', type: 'chat' }],
+    ['a text without a kind', { text: 'Message received. Composing response...' }],
+    ['a kind that only starts the same', { text: 'x', type: 'ack-extra' }],
+    ['a detailed receipt', { text: 'x', type: 'ack', ack: { kind: 'receipt', state: 'read', refMessageIds: ['m'] } }],
+    ['a receipt with a malformed detail', { text: 'x', type: 'ack', ack: 'broken' }],
+    ['a receipt with an empty detail', { text: 'x', type: 'ack', ack: null }],
+    ['a receipt without a text', { type: 'ack' }],
+    ['a kind that is a number', { text: 'x', type: 7 }],
+  ])('%s in plaintext is still dropped while we hold the sender\'s keys', (_name, body) => {
+    const { a, b, got, internals } = receiver('all keys');
+    expect(() => internals.handleIncomingMessage({
+      from: a.fp, to: b.fp, threadId: 'thread-1', messageId: 'm-1', timestamp: new Date().toISOString(),
+      payload: Buffer.from(JSON.stringify(body)).toString('base64'),
+    })).not.toThrow();
+    expect(got).toEqual(['decrypt-error']);
+  });
+});
+
 describe('ThreadlineClient — the pinned key is the authority after a restart (FD4a)', () => {
   it('the receiver opens a credential with an EMPTY cache by asking the pinned-key resolver', () => {
     const a = makeAgent();

@@ -22,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { RelayServer } from '../../../src/threadline/relay/RelayServer.js';
 import { generateIdentityKeyPair } from '../../../src/threadline/ThreadlineCrypto.js';
+import { deriveX25519PublicKey } from '../../../src/threadline/client/MessageEncryptor.js';
 import { bootstrapThreadline } from '../../../src/threadline/ThreadlineBootstrap.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { createRelayAckNode, type RelayAckNode } from '../../helpers/relayAckNode.js';
@@ -186,4 +187,50 @@ describe('an ack is never acked — production relay path', () => {
     // The undelivered message is still unacknowledged — the later ack was matched to its own thread.
     expect(nodeA.tracker.get(lostId)?.state).toBe('awaiting-ack');
   });
+
+  /** Runs `fn` while A holds B's keys in memory, and puts A's memory back afterwards. */
+  async function whileAHoldsKeysOfB(fn: () => Promise<void>): Promise<void> {
+    const known = (bootA.relayClient as unknown as { knownAgents: Map<string, unknown> }).knownAgents;
+    const keysOfB = (bootB.relayClient as unknown as { identity: { publicKey: Buffer; privateKey: Buffer } }).identity;
+    const before = known.get(fpB);
+    known.set(fpB, { agentId: fpB, name: 'b', publicKey: keysOfB.publicKey, x25519PublicKey: deriveX25519PublicKey(keysOfB.privateKey) });
+    try { await fn(); } finally { if (before === undefined) known.delete(fpB); else known.set(fpB, before); }
+  }
+
+  it('a sender that holds the peer\'s keys still gets its receipt: exactly that message is confirmed, and nothing else happens', () => whileAHoldsKeysOfB(async () => {
+    const trust = bootA.trustManager!;
+    trust.setTrustLevelByFingerprint(fpB, 'verified', 'user-granted', 'the operator of the test agent');
+    const held = () => { const p = trust.getProfileByFingerprint(fpB); return [p?.level, p?.source, p?.pairingState, p?.allowedOperations]; };
+    const before = { trust: held(), gated: nodeA.gated.length, routed: nodeA.routed.length, sent: nodeA.acksSent.length, acksFromB: nodeB.acksSent.length };
+
+    const otherThread = `thread-other-${Date.now()}`;
+    nodeA.tracker.recordSent({ messageId: 'other-thread-message', peerFp: fpB, threadId: otherThread, transport: 'relay' });
+    const threadId = `thread-keys-held-${Date.now()}`;
+    const sentId = bootA.relayClient!.sendPlaintext(fpB, 'Please compare the two backup reports and tell me which one is newer', threadId);
+    nodeA.tracker.recordSent({ messageId: sentId, peerFp: fpB, threadId, transport: 'relay' });
+
+    await expect.poll(() => nodeB.acksSent.slice(before.acksFromB), { timeout: 10_000 }).toEqual([{ to: fpA, threadId }]);
+    await expect.poll(() => nodeA.tracker.get(sentId)?.state, { timeout: 5_000 }).toBe('acked');
+    expect(seen.A.at(-1)?.type).toBe('ack');
+    expect(nodeA.tracker.get('other-thread-message')?.state).toBe('awaiting-ack');
+    expect({ trust: held(), gated: nodeA.gated.length, routed: nodeA.routed.length, sent: nodeA.acksSent.length })
+      .toEqual({ trust: before.trust, gated: before.gated, routed: before.routed, sent: before.sent });
+  }), 30_000);
+
+  it('while it holds the peer\'s keys, plaintext chat and detailed or malformed receipts confirm nothing; the simple receipt after them does', () => whileAHoldsKeysOfB(async () => {
+    const raw = bootB.relayClient as unknown as { sendPlaintextRaw(type: string, to: string, text: string, threadId: string, id?: string, resend?: boolean, ack?: unknown): string };
+    const inbound = { seen: seen.A.length, gated: nodeA.gated.length, routed: nodeA.routed.length };
+    const open = (name: string): string => {
+      const threadId = `thread-${name}-${Date.now()}`;
+      nodeA.tracker.recordSent({ messageId: name, peerFp: fpB, threadId, transport: 'relay' });
+      return threadId;
+    };
+    raw.sendPlaintextRaw('chat', fpA, 'Message received. Composing response...', open('chat'));
+    raw.sendPlaintextRaw('ack', fpA, 'x', open('detailed'), undefined, false, { kind: 'receipt', state: 'read', refMessageIds: ['detailed'] });
+    raw.sendPlaintextRaw('ack', fpA, 'x', open('malformed'), undefined, false, 'broken');
+    bootB.relayClient!.sendAck(fpA, 'Message received.', open('simple')); // sent last: once it counts, the others have been handled
+    await expect.poll(() => nodeA.tracker.get('simple')?.state, { timeout: 5_000 }).toBe('acked');
+    expect(['chat', 'detailed', 'malformed'].map((id) => nodeA.tracker.get(id)?.state)).toEqual(['awaiting-ack', 'awaiting-ack', 'awaiting-ack']);
+    expect({ seen: seen.A.length, gated: nodeA.gated.length, routed: nodeA.routed.length }).toEqual({ seen: inbound.seen + 1, gated: inbound.gated, routed: inbound.routed });
+  }), 20_000);
 });

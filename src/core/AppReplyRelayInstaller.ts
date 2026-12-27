@@ -19,6 +19,8 @@ export const PRIOR_SHIPPED_APP_RELAY_SHA256: ReadonlySet<string> = new Set<strin
   'a61c426218ecbc4d4d2080c8a5fccdf79360cb544ca678ab8f42b5c578d9d50c',
   // Before the tone-reaction flags (attribution live test, 2026-11-06).
   '4aaa5d366db94eb2282fa1e4bce4e717c0c84618aec8f4c653d56c8c5bb39a39',
+  // Shipped 6 to 18 November 2026, before the organization policy refusal had its own answer.
+  '989a677291ac3c066d5063e91f5f43dea6a5c105fdec39309e38c6d56fc5b815',
   // Version shipped through v1.3.2230, before the vault fallback for a stale or
   // missing session token and all credential headers on stdin (reply-vault-fallback).
   'c12c2d464a43248b0f1ec0a877b5c56cc67f9ea102d2afc8faec0e15d63307a2',

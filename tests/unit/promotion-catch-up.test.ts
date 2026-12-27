@@ -18,6 +18,8 @@ describe('promotion catch-up policy', () => {
   let scheduler: JobScheduler;
   beforeEach(() => { project = createTempProject(); mockSM = createMockSessionManager(); });
   afterEach(() => { scheduler?.stop(); project.cleanup(); });
+  /** The jobs are due every minute: a full minute inside a case must not start one. A paused timer still names its next time. */
+  const startWithoutTimers = () => { scheduler.start(); for (const task of (scheduler as any).cronTasks.values()) task.pause(); };
 
   it('asks by default, skips explicit skip, and requests explicit run-once once', async () => {
     const jobs = [job('ask-default'), job('skip-explicit', 'skip'), job('run-once-explicit', 'run-once')];
@@ -30,7 +32,7 @@ describe('promotion catch-up policy', () => {
     scheduler = new JobScheduler(config, mockSM as any, project.state, project.stateDir);
     scheduler.setPromotionLeaseProvider(() => ({ leaseEpoch: 3,
       machineId: 'm_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', holdsLease: true, runOnceWitness: true }));
-    scheduler.start();
+    startWithoutTimers();
     for (const row of jobs) project.state.saveJobState({ slug: row.slug, consecutiveFailures: 0,
       firstSeenAt: new Date(Date.now() - 10 * 60_000).toISOString() });
     const trigger = vi.spyOn(scheduler, 'triggerJob').mockResolvedValue('triggered');
@@ -58,7 +60,7 @@ describe('promotion catch-up policy', () => {
       mockSM as any, project.state, project.stateDir);
     scheduler.setPromotionLeaseProvider(() => ({ leaseEpoch: 3,
       machineId: 'm_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', holdsLease: true, runOnceWitness: false }));
-    scheduler.start();
+    startWithoutTimers();
     project.state.saveJobState({ slug: jobs[0].slug, consecutiveFailures: 0,
       firstSeenAt: new Date(Date.now() - 10 * 60_000).toISOString() });
     const trigger = vi.spyOn(scheduler, 'triggerJob').mockResolvedValue('triggered');
@@ -122,7 +124,7 @@ describe('promotion catch-up policy', () => {
     scheduler = new JobScheduler({ jobsFile, enabled: true, maxParallelJobs: 1,
       quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } },
       mockSM as any, project.state, project.stateDir);
-    scheduler.start();
+    startWithoutTimers();
     const clear = vi.fn();
     scheduler.setTelegram({ clearAttentionCondition: clear } as any);
     const now = new Date();
@@ -140,7 +142,7 @@ describe('promotion catch-up policy', () => {
     scheduler = new JobScheduler({ jobsFile, enabled: true, maxParallelJobs: 1,
       quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } },
       mockSM as any, project.state, project.stateDir);
-    scheduler.start();
+    startWithoutTimers();
     const send = vi.fn().mockResolvedValue(undefined);
     const clear = vi.fn();
     scheduler.setTelegram({ createAttentionItemConfirmed: send, clearAttentionCondition: clear } as any);
@@ -171,7 +173,7 @@ describe('promotion catch-up policy', () => {
     scheduler = new JobScheduler(config, mockSM as any, project.state, project.stateDir);
     scheduler.setPromotionLeaseProvider(() => ({ leaseEpoch: 3,
       machineId: 'm_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', holdsLease: true }));
-    scheduler.start();
+    startWithoutTimers();
     project.state.saveJobState({ slug: jobs[0].slug, consecutiveFailures: 0,
       firstSeenAt: new Date(Date.now() - 10 * 60_000).toISOString() });
     const trigger = vi.spyOn(scheduler, 'triggerJob').mockResolvedValue('triggered');
@@ -198,7 +200,7 @@ describe('promotion catch-up policy', () => {
       mockSM as any, project.state, project.stateDir);
     scheduler.setPromotionLeaseProvider(() => ({ leaseEpoch: 4,
       machineId: 'm_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', holdsLease: true }));
-    scheduler.start();
+    startWithoutTimers();
     project.state.saveJobState({ slug: jobs[0].slug, consecutiveFailures: 0,
       firstSeenAt: new Date(Date.now() - 10 * 60_000).toISOString() });
     const trigger = vi.spyOn(scheduler, 'triggerJob').mockResolvedValue('triggered');

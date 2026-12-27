@@ -17,6 +17,7 @@ import { AUTO_ACK_TYPE, dropRefusalNotice, dropRefusalNoticePayload, encodePlain
 import { REPORT_TEXT_OPS, openReportMessage, sealReportMessage } from '../reportTextWire.js';
 import { ACK_KINDS_VERSION, type KindedAckWire } from '../requiredAck.js';
 import { RelayClient } from './RelayClient.js';
+import { isPlainReceiptPayload } from '../autoAck.js';
 import { RelayWithheldByPolicyError, createPolicyRelayPredicate } from './relayPolicyGate.js';
 import { peekPairingPolicy } from '../MachineLocalPairingPolicy.js';
 import { reportUnheardRelayError } from './relayErrorReport.js';
@@ -1602,10 +1603,11 @@ export class ThreadlineClient extends EventEmitter {
       } catch (err) {
         // Narrow exception: an invite-pairing accept is deliberately PLAINTEXT (the inviter can't
         // decrypt before it learns our key), so a sender whose keys we already cache must not have
-        // it dropped as undecryptable. Only plaintext envelopes typed pair-invite-* take this path, and
-        // report texts, which carry their own seal inside.
+        // it dropped as undecryptable. The simple delivery receipt is plaintext by design as well:
+        // dropped here, our message would stay unconfirmed and be sent again. Only these kinds of
+        // plaintext envelope take this path, and report texts, which carry their own seal inside.
         const plain = decodePlaintextPayload(envelope.payload);
-        if (plain?.type && (plain.type.startsWith('pair-invite-') || REPORT_TEXT_OPS.has(plain.type))) {
+        if (isPlainReceiptPayload(envelope.payload) || (typeof plain?.type === 'string' && (plain.type.startsWith('pair-invite-') || REPORT_TEXT_OPS.has(plain.type)))) {
           this.emit('unknown-sender', envelope);
           return;
         }

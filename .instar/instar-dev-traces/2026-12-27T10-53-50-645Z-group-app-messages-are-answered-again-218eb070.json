@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-app-messages-are-answered-again",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T10:53:50.645Z",
+  "artifactPath": "upgrades/side-effects/group-app-messages-are-answered-again.md",
+  "artifactSha256": "e2eee53ad80af28f9f4c538a601ba0fdb71dd6ad4a6f750a5a01d93aabd484fc",
+  "coveredFiles": [
+    "scripts/lint-template-sha-history.ts",
+    "src/commands/server.ts",
+    "src/core/AppReplyRelayInstaller.ts",
+    "src/monitoring/SessionReaper.ts",
+    "src/threadline/autoAck.ts",
+    "src/threadline/client/ThreadlineClient.ts",
+    "tests/e2e/threadline/ack-never-acked-alive.test.ts",
+    "tests/integration/standdown-producer-wiring.test.ts",
+    "tests/unit/ThreadlineClient-pinned-credential.test.ts",
+    "tests/unit/job-continuity-alert.test.ts",
+    "tests/unit/job-scheduler-standby-startup.test.ts",
+    "tests/unit/lint-template-sha-history.test.ts",
+    "tests/unit/promotion-catch-up.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/app-messages-are-answered-again.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-app-messages-are-answered-again.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4065057d1f8220bc36a54e9196625bfc157bdd3b89c2ae76a1d417ad79df4a5f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T10:53:51.474Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

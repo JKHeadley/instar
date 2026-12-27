@@ -26,6 +26,7 @@ import {
 } from '../../scripts/lint-template-sha-history.js';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { PRIOR_SHIPPED_SLACK_RELAY_SHA256 } from '../../src/core/SlackReplyRelayInstaller.js';
+import { PRIOR_SHIPPED_APP_RELAY_SHA256 } from '../../src/core/AppReplyRelayInstaller.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -67,6 +68,13 @@ describe('lint-template-sha-history', () => {
     expect(lintSlackTemplateShaHistory(withoutPrior).missing).toEqual(
       expect.arrayContaining([expect.objectContaining({ sha: missingSha })]),
     );
+  });
+  it('knows every shipped app relay, so an update replaces an old one', () => {
+    expect(PRIOR_SHIPPED_APP_RELAY_SHA256.has('989a677291ac3c066d5063e91f5f43dea6a5c105fdec39309e38c6d56fc5b815')).toBe(true);
+    if (!gitAvailable() || isShallowClone()) return;
+    const app = lintSlackTemplateShaHistory(PRIOR_SHIPPED_APP_RELAY_SHA256, 'src/templates/scripts/app-reply.sh');
+    expect(app.missing).toEqual([]);
+    expect(app.scannedCommits).toBeGreaterThan(0);
   });
   it('passes against the current PostUpdateMigrator.TELEGRAM_REPLY_PRIOR_SHIPPED_SHAS', () => {
     if (!gitAvailable() || isShallowClone()) {

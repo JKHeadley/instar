@@ -1,0 +1,128 @@
+{
+  "ts": "2026-12-27T10:54:16.469Z",
+  "slug": "group-app-messages-are-answered-again",
+  "headCommit": "91c978b9f088c61d929f93a355b8b2b68837bab9",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/AppReplyRelayInstaller.ts matches relay / delivery path",
+    "safety-invariant proximity: src/monitoring/SessionReaper.ts matches session reaper"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 69,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-template-sha-history.ts",
+      "src/commands/server.ts",
+      "src/core/AppReplyRelayInstaller.ts",
+      "src/monitoring/SessionReaper.ts",
+      "src/threadline/autoAck.ts",
+      "src/threadline/client/ThreadlineClient.ts"
+    ],
+    "addedLines": 58,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4065057d1f8220bc36a54e9196625bfc157bdd3b89c2ae76a1d417ad79df4a5f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T10-53-50-645Z-group-app-messages-are-answered-again-218eb070.json",
+      "hash": "30cc65a2ab30b5f7f07306b20e2796c5c1240e8d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-app-messages-are-answered-again.md",
+      "hash": "276ce8a83db4cb981558ceb778d02d23fd78400a",
+      "stagedHash": "276ce8a83db4cb981558ceb778d02d23fd78400a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 51
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 214
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-template-sha-history.ts",
+        "added": 6,
+        "deleted": 4,
+        "baseBlob": "b89dc4cdb644f1689d49b9769f0569f4541a5645",
+        "stagedBlob": "9ed9a6a09c9c7b69f25b511dac0d83deaaaa882e"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "44fb4012ebabb46247e9da0be1bb33b989346892",
+        "stagedBlob": "6385ab639ecd065f64a6332af382ab45acf245bb"
+      },
+      {
+        "path": "src/core/AppReplyRelayInstaller.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "c3b56c5603d87b7563c67237a045bb8189164f48",
+        "stagedBlob": "8c60f5ef44276d54a7463246705d31e47798376d"
+      },
+      {
+        "path": "src/monitoring/SessionReaper.ts",
+        "added": 30,
+        "deleted": 4,
+        "baseBlob": "6666146d1f169233beb27a53054c65a1d0491153",
+        "stagedBlob": "e143e267da167fc17c9e9d410a4f4a7e9405060a"
+      },
+      {
+        "path": "src/threadline/autoAck.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "e1ff79d8d159ddd21349d5be278df1e5f8909e54",
+        "stagedBlob": "1f78ca00a5298598c2bcb1806f878a599a600239"
+      },
+      {
+        "path": "src/threadline/client/ThreadlineClient.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "b0a23c441da1623acdba072f6524ceba4d94742c",
+        "stagedBlob": "f8420dfad87b0acc60beb5b5b923879caf67b3aa"
+      }
+    ]
+  }
+}

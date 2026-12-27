@@ -25,7 +25,7 @@ describe('JobScheduler read-only standby startup containment', () => {
       slug: 'startup-miss',
       name: 'Startup Miss',
       description: 'A job missed while the machine was offline',
-      schedule: '* * * * *',
+      schedule: '0 0 1 1 *', // never due while the case runs: a real timed start would add a second skip
       priority: 'medium',
       expectedDurationMinutes: 5,
       model: 'sonnet',
