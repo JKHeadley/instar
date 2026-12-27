@@ -113,6 +113,19 @@ describe('MessageFormatter', () => {
         expect(result).not.toContain('to.machine "m_abc123"');
       });
 
+      it('keeps local routing and the sanitizer boundary in a compact frame', () => {
+        const msg = makeMessage({
+          from: { ...makeMessage().from, machine: 'm_abc123' },
+          body: ['━'.repeat(9), '━'.repeat(10)].join('\n'),
+        });
+        const lines = here.formatInline(msg).split('\n');
+        expect(lines).toContain('━'.repeat(9));
+        expect(lines).toContain('---');
+        expect(lines.filter(line => /^━{10,}$/.test(line))).toEqual(Array(4).fill('━'.repeat(12)));
+        expect(lines).toContain('Reply: POST /messages/send to session "deploy-job" with to.machine "local" (type handoff). Add "report": true if it asks nothing and nobody waits for it. Never answer this in a user topic.');
+        expect(lines).toContain(`Message ID: ${msg.id}`);
+      });
+
       it('same agent, another machine: keeps the full id', () => {
         const msg = makeMessage({ from: { agent: 'dawn-portal', session: 'deploy-job', machine: 'm_other' } });
         expect(here.formatInline(msg)).toContain('with to.machine "m_other" (type handoff).');
