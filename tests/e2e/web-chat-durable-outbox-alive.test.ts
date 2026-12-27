@@ -109,7 +109,11 @@ async function open(fixture: Fixture, profile?: string, noLocks = false) {
     browsers.push(made);
     return made;
   }, (failed) => failed.close(), (ms) => console.info('[durable-outbox] Chrome started a second time after ms', ms));
-  const browser = await start(`${fixture.origin}/dashboard/console/`);
+  // Without a sign-in the console leads to the code for the phone. These cases work inside the page, so its tab
+  // has chosen the PIN; an address without the console is opened first to keep that choice (a second tab inherits it).
+  const browser = await start(`${fixture.origin}/dashboard/console/chat-outbox.js`);
+  await browser.runInPage(`sessionStorage.setItem('instar_link','{"pin":true}')`);
+  await browser.navigateTo(`${fixture.origin}/dashboard/console/`);
   await initialize(browser, noLocks);
   return { browser, dir };
 }
@@ -233,6 +237,8 @@ describe('durable web outbox — real Chrome and production native HTTP lifecycl
     expect(await unlock()).toBe(true);
     expect(await stored()).toBe(1);
 
+    // Without the choice of the PIN too: a page in use never leaves for the code by itself, so its words are read.
+    await browser.runInPage(`sessionStorage.removeItem('instar_link')`);
     fixture.config.authToken = 'outbox-browser-fixture-second-token';
     const locked = await browser.runInPage<any>(`(async()=>{
       location.hash='#/work/promises';const end=Date.now()+20000;
@@ -242,6 +248,7 @@ describe('durable web outbox — real Chrome and production native HTTP lifecycl
     expect(locked).toMatchObject({ main: false, token: null });
     expect(locked.text).toContain('Unlock to continue. Messages you already sent from here are saved in this browser until they go out.');
     expect(locked.text).not.toContain('only typed');
+    expect(await browser.runInPage<boolean>(`(async()=>{const end=Date.now()+20000;while(!document.querySelector('.linked-open')&&Date.now()<end)await new Promise(r=>setTimeout(r,50));return location.pathname==='/dashboard/console/'&&!!document.querySelector('.linked-open')&&!!document.querySelector('.pin-input')})()`)).toBe(true);
     expect(await stored()).toBe(1);
     expect(fixture.targetRequests).toHaveLength(0);
 

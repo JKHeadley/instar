@@ -3,7 +3,9 @@
  * against a stand-in agent. What no server test sees: a page that stays open renews its own sign-in and repeats the
  * refused request once, keeps the sign-in while the agent cannot check, and gives it up only when the link has ended.
  */
+import { JSDOM } from 'jsdom';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { COMPUTER_PATH, LINK_NOTE, dashboardReturn, heldLink, putUnlessHeld } from '../../dashboard/docs/doc-page-model.js';
 
 const HOST = 'agent.example.dev';
 type Page = typeof import('../../dashboard/console/linked-dashboard.js');
@@ -95,5 +97,154 @@ describe('a dashboard page signed in by its link', () => {
     store.set('instar_token', 'pin-sign-in');
     expect((await fetch('/sessions', { headers: { Authorization: 'Bearer pin-sign-in' } })).status).toBe(401);
     expect([calls, store.get('instar_token'), page.isLinkedToken('pin-sign-in')]).toEqual([['/sessions Bearer pin-sign-in'], 'pin-sign-in', false]);
+  });
+});
+
+describe('the sign-in page: the phone first (§3.6d)', () => {
+  /** What this browser keeps for the address: `'the key'` stands for the linked, active one. */
+  let records: unknown[];
+  let tab: Map<string, string>;
+  let went: string[];
+  /** What the agent answers for the page with the code. */
+  let linkPage: () => Response;
+  const here = '/docs/_computer';
+  const code = () => new Response('<!doctype html>', { status: 200, headers: { 'X-Instar-Computer-Link': '1' } });
+
+  /** The sign-in page is shown: a PIN box, and what `phoneOffer` puts above it. */
+  async function signIn(typed = '', stay = false) {
+    const { document } = new JSDOM('<main><input></main>').window;
+    vi.stubGlobal('document', document);
+    const pin = document.querySelector('input')!;
+    pin.value = typed;
+    const opened: string[] = [];
+    calls.length = 0; went.length = 0;
+    const box = await page.phoneOffer({ opened: (t: string) => { opened.push(t); }, pinParts: () => [pin], stay });
+    if (box) document.body.append(box);
+    await vi.waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 20)); // signing runs outside the event loop: a question to the phone would show here
+    return { text: box?.textContent ?? null, opened, asked: calls.filter((c) => c.startsWith('/docs/_dashboard/request')).length, pinShown: pin.style.display !== 'none' };
+  }
+
+  beforeEach(() => {
+    records = []; tab = new Map(); went = []; linkPage = code;
+    const withKey = (globalThis as any).indexedDB;
+    vi.stubGlobal('indexedDB', { open: (...a: [string, number]) => (records[0] === 'the key' ? withKey.open(...a) : request({ close() {}, transaction: () => ({ objectStore: () => ({ getAll: () => request(records) }) }) })) });
+    vi.stubGlobal('sessionStorage', { getItem: (k: string) => tab.get(k) ?? null, setItem: (k: string, v: string) => { tab.set(k, v); } });
+    vi.stubGlobal('location', { host: HOST, origin: `https://${HOST}`, href: `https://${HOST}/dashboard?tab=jobs&token=dst_secret#/work/chats`, replace: (to: string) => { went.push(to); } });
+    const agent = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url === here) { calls.push(url); return linkPage(); }
+      if (url === '/docs/_dashboard/request') { calls.push(url); return json(201, { requestId: 'r-1', fingerprint: 'AAAA-BBBB', until: '2027-01-26T00:00:00.000Z', expiresAt: new Date(Date.now() + 600_000).toISOString() }); }
+      return agent(url, init);
+    });
+  });
+
+  it('a computer that is not linked goes to the code to scan; no phone is asked and no sign-in is kept or sent along', async () => {
+    expect(await signIn()).toMatchObject({ text: null, asked: 0, pinShown: true });
+    expect([went, calls]).toEqual([[here], [here]]);
+    expect(JSON.parse(tab.get(LINK_NOTE)!)).toEqual({ back: '/dashboard?tab=jobs#/work/chats' });
+    expect([page.LINK_PAGE, page.LINK_NOTE]).toEqual([COMPUTER_PATH, LINK_NOTE]);
+  });
+
+  it('stays with the PIN when the owner chose it, is typing it, or the page with the code cannot help', async () => {
+    tab.set(LINK_NOTE, JSON.stringify({ pin: true }));
+    expect(await signIn()).toMatchObject({ text: 'Open with your phone', pinShown: true });
+    expect(await signIn()).toMatchObject({ text: 'Open with your phone' }); // a reload keeps the choice
+    expect(went).toEqual([]);
+    tab.clear();
+    expect(await signIn('12')).toMatchObject({ text: 'Open with your phone' });
+    expect(went).toEqual([]);
+    expect(await signIn('', true)).toMatchObject({ text: 'Open with your phone', pinShown: true }); // in use until now: nothing on it may be lost
+    expect(went).toEqual([]);
+    for (const answer of [() => json(503, { error: 'documents-off' }), () => new Response('<html>', { status: 200 }), () => { throw new TypeError('offline'); }]) {
+      linkPage = answer;
+      expect(await signIn()).toMatchObject({ text: null, pinShown: true });
+      expect(went).toEqual([]);
+    }
+    linkPage = code;
+    vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => { throw new Error('blocked'); } }); // could not remember the PIN: never a loop
+    expect(await signIn()).toMatchObject({ text: 'Open with your phone', pinShown: true });
+    expect(went).toEqual([]);
+  });
+
+  it('says "no longer linked" only when the agent refused the key of a computer that had opened the dashboard', async () => {
+    records = ['the key'];
+    store.set(page.LINKED_KEY, JSON.stringify({ token: 'dst_old', expiresAt: '2026-01-01T00:00:00.000Z' }));
+    for (const [status, body] of [[503, { error: 'try-again' }], [404, { error: 'unknown-computer' }], [403, { error: 'dashboard-not-approved' }], [401, { error: 'bad-signature' }]] as Array<[number, unknown]>) {
+      session = () => [status, body];
+      expect((await signIn()).text).not.toContain('no longer linked');
+      expect([went, tab.size]).toEqual([[], 0]);
+    }
+    session = () => [401, { error: 'link-ended' }];
+    await signIn();
+    expect([went, JSON.parse(tab.get(LINK_NOTE)!)]).toEqual([[here], { back: '/dashboard?tab=jobs#/work/chats', ended: true, refused: 'computer-one' }]);
+    linkPage = () => json(503, { error: 'documents-off' });
+    expect(await signIn()).toMatchObject({ text: 'This computer is no longer linked to your phone. Enter your PIN.', pinShown: true });
+    linkPage = code;
+    // A document was opened first after Forget: its page already keeps a new key that waits to be linked.
+    tab.clear();
+    records = [{ host: HOST, status: 'linking' }];
+    await signIn();
+    expect([went, JSON.parse(tab.get(LINK_NOTE)!).ended]).toEqual([[here], true]);
+    // The browser's key store says nothing: no claim about the link.
+    tab.clear();
+    records = [];
+    await signIn();
+    expect([went, JSON.parse(tab.get(LINK_NOTE)!).ended]).toEqual([[here], undefined]);
+  });
+
+  it('right after the link the phone is asked once by itself; a page merely opened, or a choice of documents only, never asks it', async () => {
+    records = ['the key'];
+    session = () => [403, { error: 'dashboard-not-approved' }];
+    expect((await signIn()).asked).toBe(0);
+    tab.set(LINK_NOTE, JSON.stringify({ done: 'chosen' }));
+    expect(await signIn()).toMatchObject({ asked: 0, text: 'Open with your phone' });
+    tab.set(LINK_NOTE, JSON.stringify({ done: 'ask' }));
+    expect((await signIn()).opened).toEqual([]);
+    await vi.waitFor(() => expect(calls).toContain('/docs/_dashboard/request'));
+    expect((await signIn()).asked).toBe(0);
+  });
+
+  it('the page with the code never replaces a key that works, only the one whose link the agent called over', () => {
+    const mine = { deviceId: 'computer-one', status: 'active', host: HOST.toUpperCase(), linkedAt: '2027-01-01T00:00:00.000Z', keyPair: { privateKey: {} } };
+    expect(heldLink([mine], HOST, undefined)).toBe(true); // opened directly, or a tab left open from before
+    expect(heldLink([mine], HOST, 'computer-one')).toBe(false);
+    const newer = { ...mine, deviceId: 'computer-two', linkedAt: '2027-01-02T00:00:00.000Z' };
+    expect(heldLink([mine, newer], HOST, 'computer-one')).toBe(true); // linked again in another tab
+    expect(heldLink([mine, newer], HOST, 'computer-two')).toBe(false); // the dashboard signs with the newest: no way back and forth
+    expect(heldLink([{ ...mine, status: 'linking' }, { ...mine, host: 'other.example.dev' }], HOST, undefined)).toBe(false);
+  });
+
+  it('a key that another tab linked while this one waited stays, at the first write and at a late finish', () => {
+    const place = new Map<string, any>();
+    const write = (rec: any, refused?: string) => {
+      let kept: boolean | undefined;
+      const q: any = {};
+      putUnlessHeld({ get: (id: string) => { q.id = id; return q; }, put: (r: any) => { place.set(r.machineId, r); } }, rec, refused, (yes: boolean) => { kept = yes; });
+      q.result = place.get(q.id); // what stands there when the transaction reads, not when the page began
+      q.onsuccess();
+      return [kept, place.get('m_page')?.deviceId ?? place.get('m_page')?.status];
+    };
+    const mine = { machineId: 'm_page', status: 'linking' };
+    expect(write(mine)).toEqual([true, 'linking']);
+    expect(write({ ...mine, status: 'active', deviceId: 'computer-one' })).toEqual([true, 'computer-one']);
+    expect(write(mine)).toEqual([false, 'computer-one']);
+    expect(write({ ...mine, status: 'active', deviceId: 'computer-two' })).toEqual([false, 'computer-one']);
+    expect(write(mine, 'computer-two')).toEqual([false, 'computer-one']);
+    expect(write(mine, 'computer-one')).toEqual([true, 'linking']); // its link is over: makes room
+  });
+
+  it('comes back to the very page that was opened, without a sign-in in its address', () => {
+    const back = (a: string) => page.returnAddress(`https://${HOST}${a}`);
+    for (const a of ['/dashboard?session=echo-one', '/dashboard#/work/sessions?s=abc%20d', '/dashboard#/people/secrets?s=waiting', '/dashboard/legacy?tab=jobs#top']) expect(back(a)).toBe(a);
+    expect(back('/dashboard?token=dst_x&tab=jobs%20a&pin=123456&t%6Fken=dst_y')).toBe('/dashboard?tab=jobs%20a');
+    expect(back('/dashboard#/work/chats?access_token=dst_x&s=1')).toBe('/dashboard#/work/chats?s=1');
+    expect(back('/dashboard#token=dst_x')).toBe('/dashboard');
+  });
+
+  it('goes back only to this dashboard', () => {
+    const o = `https://${HOST}`;
+    expect(dashboardReturn('/dashboard/legacy?tab=jobs#x', o)).toBe('/dashboard/legacy?tab=jobs#x');
+    for (const bad of ['https://elsewhere.example/dashboard', '//elsewhere.example/dashboard', '/dashboard/../docs/x', '/dashboards', 'javascript:alert(1)', undefined, 7]) expect(dashboardReturn(bad, o)).toBe('/dashboard');
   });
 });

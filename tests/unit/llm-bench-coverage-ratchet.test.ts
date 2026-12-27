@@ -83,7 +83,6 @@ const PENDING_BASELINE = [
 ].sort();
 
 const EXEMPT_BASELINE = [
-  'telegram-origin-recovery', // advisory-only, no parsed decision or routing-nature claim; same posture as DashboardInsightEngine
   'JobAnomalyNarrator', // job-cost-reduction §5.4: wording-only beside a verbatim evidence block; decides nothing
   'InteractivePoolCanaryJudge',
   // HubIntentClassifier (2026-07-04): ships its OWN dedicated discrimination

@@ -222,8 +222,7 @@ import { activatedAtPairing, readPairDecision } from '../core/sessionPoolPairAct
 import { liveCopyInList, probeLiveCopyOnPeer } from '../core/sessionLiveProbe.js';
 import type { IdleReading } from '../core/classifyProfileChange.js';
 import { closeAllSqlite } from '../core/SqliteRegistry.js';
-import { DP_SUBSCRIPTION_RELOGIN_ACTION, DP_TELEGRAM_ORIGIN_RECOVERY } from '../data/provenanceCoverage.js';
-import { buildBoundedContext, buildStructuredSha256Identity } from '../core/JudgmentProvenanceLog.js';
+import { DP_SUBSCRIPTION_RELOGIN_ACTION } from '../data/provenanceCoverage.js';
 import { SessionManager, type SessionTerminateAuthority, IDLE_PROMPT_PATTERNS } from '../core/SessionManager.js';
 import { restartRefusalText } from '../core/restartRefusalText.js';
 import type { AgyTopicEntry } from '../core/AgyTopicSessions.js';
@@ -8706,22 +8705,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const { checkToneLocally } = await import('../messaging/local-tone-check.js');
           return (await checkToneLocally(messagingToneGate ?? null, text, { channel: 'telegram' })).passed;
         },
-        diagnoseUnknown: async (originId, reason, diagnosticSignal) => {
-          if (!sharedIntelligence) throw new Error('origin diagnostic intelligence unavailable');
-          const prompt = `Diagnose an uncertain Telegram delivery. Never authorize retries or invent receipts. Origin=${originId}; reason=${reason}. Return a brief read-only diagnostic.`;
-          const diagnosis = await sharedLlmQueue.enqueue('background', signal => sharedIntelligence!.evaluate(
-            prompt,
-            { model: 'fast', maxTokens: 150, signal, attribution: { component: 'telegram-origin-recovery' },
-              provenance: { decisionPoint: DP_TELEGRAM_ORIGIN_RECOVERY, promptId: 'telegram-origin-recovery-v1',
-                optionsPresented: ['read-only-diagnosis'], context: buildBoundedContext({
-                  promptIdentitySha256: buildStructuredSha256Identity(prompt), promptChars: prompt.length,
-                  originIdentitySha256: buildStructuredSha256Identity(originId),
-                  reasonIdentitySha256: buildStructuredSha256Identity(reason),
-                }) } }), 1, diagnosticSignal);
-          diagnosticSignal.throwIfAborted();
-          console.info('[telegram-origin] delivery diagnosis', { originId, reason, diagnosis });
-          return diagnosis;
-        },
+        diagnoseUnknown: (await import('../messaging/telegram-origin/UnknownDeliveryReason.js')).describeUnknownDelivery,
         onNoticeState: notice => console.info('[telegram-origin] notification state', notice),
         onBrowserRecoveryAttention: async input => {
           if (!telegram) throw new Error('origin attention authority unavailable');
