@@ -18,6 +18,7 @@ cross-model-review: "codex-cli:gpt-6-astra"
 single-run-completable: true
 frontloaded-decisions: 4
 cheap-to-change-tags: 1
+related-work-review-sha256: f3602fc075ccf2cbd48a2164d240ebecf925b7d241412b87d048bed7a75f8f36
 contested-then-cleared: 6
 ---
 
@@ -94,13 +95,14 @@ C builds on PR 3451's persisted holding record (`peer-trust.json`, `holding`, de
    - **This machine holds the lease, holding is `keep` and caught up, and all of these hold:** adopt.
      - `Number.isSafeInteger(holding.since)` and `Number.isSafeInteger(m.leaseEpoch)`, and `holding.since <= m.leaseEpoch`;
      - the setting is on;
-     - the entry is still queued with the same PR, head, base SHA and base ref;
-     - the running `verifierVersion` and `policyHash` equal the dispatched ones;
-     - `kind` is not `main`.
+     - the entry is still queued with the same kind (a pull request or `main`), PR, head, base SHA and base ref;
+     - the running `verifierVersion` and `policyHash` equal the dispatched ones.
+
+     A `main` verify is kept by these checks since 27 December 2026. Until then it was always abandoned, because this change left main's own rules alone. Those rules stay where they were, at the import: the result counts only while main is healthy, only for the commit it ran on, and never as this machine's own check of main.
 
      To adopt: set `m.adoptedEpoch = lease.epoch`, save the queue before the next await, and audit `peer-attempt-adopted { pr, attemptId, fromEpoch, toEpoch }` once. A later restart makes the same decision against the new epoch.
-   - **Anything else:** abandon and cancel, as today. The audit reason is one of `lease-changed:holding-broken`, `lease-changed:entry-moved`, `lease-changed:verifier`, `lease-changed:main` or `lease-changed:disabled`.
-4. **Refund.** An abandon with reason `lease-changed:verifier` gives back the entry's `remoteAttempts`, as `peer-busy` already does. Restarts that change the verifier were spending half of a PR's two peer attempts. `holding-broken`, `entry-moved`, `main` and `disabled` are not refunded.
+   - **Anything else:** abandon and cancel, as today. The audit reason is one of `lease-changed:holding-broken`, `lease-changed:entry-moved`, `lease-changed:verifier` or `lease-changed:disabled`.
+4. **Refund.** An abandon with reason `lease-changed:verifier` gives back the entry's `remoteAttempts`, as `peer-busy` already does. Restarts that change the verifier were spending half of a PR's two peer attempts. `holding-broken`, `entry-moved` and `disabled` are not refunded.
    - At most one refund per entry for its whole stay in the queue (`peerRefunded: true`, persisted on the entry and reset only when its head changes). A second verifier-change abandon of the same entry spends the attempt as today, so the two-attempt ceiling holds and the entry falls back to a local run.
    - The audit carries `refunds` per entry, and the existing starved signal covers an entry that never finishes.
 5. **Import after adoption.** If the epoch moves again between adoption and import, the import is not counted as a peer failure. The attempt goes back to step 3.
@@ -214,7 +216,9 @@ The 10-window count in the Maturation plan triggers a review; it does not limit 
 
 ## Parent spec change
 
-This spec amends the "Lease moves" clause of `docs/specs/local-verify-capacity.md`. That clause says a coordinator that regained the lease at a new epoch imports nothing from earlier dispatches. After this spec, with the setting on, the coordinator imports a result from an earlier epoch only when the dispatch was made inside the same unbroken holding (C.3). A different holder in between still means nothing is imported. The same PR adds an amendment note under that clause.
+This spec amends the "Lease moves" clause of `docs/specs/local-verify-capacity.md`. That clause says a coordinator that regained the lease at a new epoch imports nothing from earlier dispatches. After this spec, with the setting on, the coordinator imports a result from an earlier epoch only when the dispatch was made inside the same unbroken holding (C.3). A different holder in between still means nothing is imported.
+
+Since 27 December 2026 the same holds for a `main` verify. This replaces the words "never a `main` verify" in that clause, and the last sentence of rule 11 in `docs/specs/local-verify-main-on-peer.md` for a restart within one unbroken holding. It fulfils rule 13 of that page, which already says that a restart of the coordinator goes on asking for the same attempt. The same PR adds an amendment note under that clause.
 
 ## Frontloaded Decisions
 
@@ -226,3 +230,111 @@ This spec amends the "Lease moves" clause of `docs/specs/local-verify-capacity.m
 ## Open questions
 
 *(none)*
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-27T10:18:00Z",
+  "paths": [
+    "src/localVerify/peer.ts"
+  ],
+  "keywords": [
+    "lease-changed",
+    "restart",
+    "adopt",
+    "main verify",
+    "peer attempt"
+  ],
+  "semanticScope": "What happens to a run of main on another machine when the server that asked for it restarts.",
+  "mergedLookbackHours": 336,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "GET /projects on the development agent, read by title 2026-12-27.",
+      "locator": "evidence:get-projects-20261227",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "project:scaling-the-test-line",
+          "decision": "reuse",
+          "reason": "Named the line that ends the run of main."
+        }
+      ]
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "limit": "Other specifications of the test line were not read in full.",
+      "evidence": "The specifications of the test line that name both a restart and a run of main.",
+      "locator": "repo:docs/specs",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "docs/specs/local-verify-peer-works-through-restart.md",
+          "decision": "extend",
+          "reason": "This specification: its rule for pull requests now also covers main."
+        },
+        {
+          "ref": "docs/specs/local-verify-main-on-peer.md",
+          "decision": "reuse",
+          "reason": "Its rule 13 already promises that a restart goes on asking for the same attempt."
+        },
+        {
+          "ref": "docs/specs/local-verify-capacity.md",
+          "decision": "reuse",
+          "reason": "The clause on a changed lease stays; only the words that leave main out are replaced here."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "partial",
+      "limit": "Entries were read by id; those that came from a report were not opened.",
+      "evidence": "GET /initiatives was searched by id for the test line and for restarts.",
+      "locator": "evidence:initiatives-read-20261227",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "local-verify-peer-works-through-restart",
+          "decision": "extend",
+          "reason": "The initiative of this specification."
+        },
+        {
+          "ref": "local-verify-main-on-peer",
+          "decision": "reuse",
+          "reason": "Its rule 13 is kept by this change."
+        },
+        {
+          "ref": "local-verify-survives-restart",
+          "decision": "set-aside",
+          "reason": "Keeps a run on the leading machine itself; there a run of main is still started anew."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "Both open pull requests were read by changed file. Neither changes src/localVerify.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 0,
+      "matches": []
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "git log of src/localVerify/peer.ts and of this specification for 14 days, read by title.",
+      "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Amerged",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "PR 4829",
+          "decision": "set-aside",
+          "reason": "Takes a pull request back from a machine that went away; no rule for a restart."
+        },
+        {
+          "ref": "PR 5061",
+          "decision": "set-aside",
+          "reason": "Fetches a finished result sooner; the result is judged by the same rules."
+        }
+      ]
+    }
+  }
+}
+```

@@ -1,0 +1,111 @@
+{
+  "ts": "2026-12-27T11:52:19.221Z",
+  "slug": "group-next-change-at-once-and-main-outlives-a-restart",
+  "headCommit": "bee0e53875356d581f168746d4f5fd8f8f6aa649",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 93,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/local-verify-main-on-peers.md",
+      "src/data/awareness/verify-peer-takes-work-when-busy.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/peer.ts"
+    ],
+    "addedLines": 81,
+    "deletedLines": 12
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e6086dd0ca63c276bdd8885d313ef025137a50bc51287b612317d5f2d68d6f92",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It touches which machine is asked for the next test and which result of main counts after a restart, so a session that did not write it reads the code. No authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T11-51-55-189Z-group-next-change-at-once-and-main-outlives-a-restart-4106fff6.json",
+      "hash": "fce2075f9626df7867b2c85fcab395358a59cb09",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-next-change-at-once-and-main-outlives-a-restart.md",
+      "hash": "c1fe07939d5bcabcbbb38741a456f29e4c4173c7",
+      "stagedHash": "c1fe07939d5bcabcbbb38741a456f29e4c4173c7"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 176
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/local-verify-main-on-peers.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5fcba06535d88d80791d8de0b4c7124476d3e23f",
+        "stagedBlob": "a325302bb1cdd76b346c0b676de5bf29a705cce0"
+      },
+      {
+        "path": "src/data/awareness/verify-peer-takes-work-when-busy.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "d1d82c0988a7496865977d6b9754dedbee9b69c0",
+        "stagedBlob": "f02e90856eeab7cf1fbc89839bacd1f724e2cb3b"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 76,
+        "deleted": 7,
+        "baseBlob": "26e0f10d0ae65e855966104c91f0340c01ae8656",
+        "stagedBlob": "1e25af2dd59b3d02757a83d539baf612a01b57b6"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "9b2a9188790fa3d4b9a26d3209af6169a8d358a4",
+        "stagedBlob": "585ec28ced804806d7570fe91bb9967bfd1a2f96"
+      }
+    ]
+  }
+}

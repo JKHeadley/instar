@@ -16,6 +16,7 @@ import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { LocalVerifyService, pauseDispatchAllowed, runSlowdown, type LocalVerifyServiceSeams, type PrView } from '../../../src/localVerify/LocalVerifyService.js';
 import { computePolicyHash, LOCAL_VERIFY_DEADLINES } from '../../../src/localVerify/policy.js';
 import type { LocalVerifyRecord } from '../../../src/localVerify/record.js';
+import { LANES } from '../../../src/localVerify/inventory.js';
 import { verifyPaths } from '../../../src/localVerify/orchestrator.js';
 import {
   PEER_LIMITS, cleanMarkerExtras, dispatchedAtEpoch, importRefusal, judgePeerAttempt, laneOfKey, markerCurrent, markerEpochDecision, parsePeerProgress, stallWindowMs,
@@ -314,7 +315,15 @@ describe('C.2/C.3: markerCurrent and the adoption decision (pure)', () => {
     expect(d({ entry: null })).toEqual({ action: 'abandon', reason: 'lease-changed:entry-moved' });
     expect(d({ verifierVersion: '2.0.0' })).toEqual({ action: 'abandon', reason: 'lease-changed:verifier' });
     expect(d({ policyHash: 'f'.repeat(64) })).toEqual({ action: 'abandon', reason: 'lease-changed:verifier' });
-    expect(d({}, marker({ dispatched: { ...marker().dispatched, pr: 0, headSha: sha('b'), kind: 'main' } }))).toEqual({ action: 'abandon', reason: 'lease-changed:main' });
+    // A run of main is kept by the same checks, and never mistaken for a pull request's (or the other way round).
+    const main = marker({ dispatched: { ...marker().dispatched, pr: 0, headSha: sha('b'), kind: 'main' } });
+    const mainEntry = { kind: 'main' as const, pr: 0, headSha: sha('b'), baseSha: sha('b'), baseRefName: 'main' };
+    expect(d({ entry: mainEntry }, main)).toEqual({ action: 'adopt', fromEpoch: 7, toEpoch: 8 });
+    expect(d({ entry: { ...mainEntry, headSha: sha('c') } }, main)).toEqual({ action: 'abandon', reason: 'lease-changed:entry-moved' });
+    expect(d({ entry: { ...mainEntry, kind: undefined } }, main)).toEqual({ action: 'abandon', reason: 'lease-changed:entry-moved' });
+    expect(d({ entry: { ...base.entry!, kind: 'main' } })).toEqual({ action: 'abandon', reason: 'lease-changed:entry-moved' });
+    expect(d({ entry: mainEntry, verifierVersion: '2.0.0' }, main)).toEqual({ action: 'abandon', reason: 'lease-changed:verifier' });
+    expect(d({ entry: mainEntry, holding: { holder: 'coord', epoch: 8, since: 8 } }, main)).toEqual({ action: 'abandon', reason: 'lease-changed:holding-broken' });
     expect(d({ enabled: false })).toEqual({ action: 'abandon', reason: 'lease-changed:disabled' });
     expect(d({ enabled: false }, marker({ adoptedEpoch: 8 }))).toEqual({ action: 'abandon', reason: 'lease-changed:disabled' });
     expect(d({ enabled: false, lease: { holds: true, epoch: 7, holder: 'coord' } })).toEqual({ action: 'current' });
@@ -624,6 +633,57 @@ describe('C: a peer attempt survives this coordinator\'s own restart', () => {
     await c2.svc.tick();
     expect(c2.svc.getRecord(2, sha('c'), 'main')).toMatchObject({ outcome: 'success', machineId: 'peer1' });
     expect(c2.peer.cancels()).toEqual([]);
+  });
+
+  // The run that proves two landings together (main-landing-proof): lost at every restart, it left them untested.
+  it.each([['stays where it was', false], ['moves on meanwhile', true]] as const)('a run of main is kept too, its result counts once and empties the saved list, and a restart after it starts no other; main %s', async (_what, moves) => {
+    const mainOnPeers = () => true;
+    const landing = (c: ReturnType<typeof coordinator>) => {
+      c.svc.setPeerWiring({ mainOnPeers });
+      c.seams.landingOf = async () => ({ state: 'merged', sha: sha('b') });
+      c.seams.mergedPrOnMain = async (pr, on) => pr === 7 && on === sha('b');
+      c.views[7] = view({ headRefOid: sha('7') });
+    };
+    const open = (dir: string) => (JSON.parse(fs.readFileSync(path.join(dir, 'state', 'local-verify', 'peer-trust.json'), 'utf-8')) as { openSurvivors?: number[] }).openSurvivors;
+    const c = coordinator();
+    landing(c);
+    fs.writeFileSync(path.join(c.stateDir, 'state', 'local-verify', 'peer-trust.json'), JSON.stringify({
+      ...emptyPeerTrust(), holding: { holder: 'coord', epoch: 7, since: 7 }, anchor: { head: sha('b'), finishedAt: new Date(T0 - 60 * MIN).toISOString() },
+      locallyVerified: [sha('b')], durations: Array.from({ length: 10 }, () => 10 * MIN), openSurvivors: [7], survivorLandings: { 7: { at: T0 - 11 * MIN, mainSha: sha('b') } },
+    }));
+    (c.svc as unknown as { localMainBaselineAt: number }).localMainBaselineAt = T0;
+    c.setForeignHolders([9001]); // this machine is busy: main goes to the other one
+    c.svc.noteMainHead(sha('b'), false);
+    for (let i = 0; i < 2; i++) { await c.svc.tick(); await c.runTimers(); c.advance(MIN); }
+    const req = c.peer.runs()[0]!;
+    expect(req).toMatchObject({ pr: 0, kind: 'main', headSha: sha('b'), leaseEpoch: 7 });
+
+    const c2 = await restarted(c);
+    landing(c2);
+    c2.setForeignHolders([9001]);
+    await c2.svc.tick();
+    expect(c2.peer.cancels()).toEqual([]);
+    expect(c2.audits('peer-attempt-adopted')).toEqual([expect.objectContaining({ pr: 0, attemptId: req.attemptId, fromEpoch: 7, toEpoch: 8 })]);
+    c2.svc.noteMainHead(sha(moves ? '9' : 'b'), false);
+    const lanes = LANES.filter((l) => l.gating).map((l) => ({ ...record().lanes[0]!, name: l.name }));
+    c2.peer.setResult(() => ({ state: 'done', record: peerRecord(req, { kind: 'main', lanes, finishedAt: new Date(T0 + 5 * MIN).toISOString() }) }));
+    c2.advance(6 * MIN);
+    await c2.svc.tick();
+    await c2.flush();
+    expect(c2.audits('main-record')).toEqual([expect.objectContaining({ headSha: sha('b'), outcome: 'success', source: 'peer' })]);
+    expect(c2.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: sha('b') });
+    expect(open(c2.stateDir)).toEqual([]);
+
+    const c3 = await restarted(c2, { epoch: 9 });
+    landing(c3);
+    c3.setForeignHolders([9001]);
+    c3.svc.noteMainHead(sha(moves ? '9' : 'b'), false);
+    c3.advance(30 * MIN);
+    await c3.svc.tick();
+    await c3.runTimers();
+    expect(c3.peer.runs()).toEqual([]);
+    expect(c3.audits('main-landing-proof')).toHaveLength(1); // one log for all three: the first run
+    expect(c3.audits('main-record')).toHaveLength(1);
   });
 
   it('the first tick after boot with no holder yet waits (no cancel); the next tick adopts', async () => {
