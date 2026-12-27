@@ -30,7 +30,7 @@ These unlock capabilities that need persistent infrastructure:
 | [instar-session](https://github.com/JKHeadley/instar/tree/main/skills/instar-session) | Spawn parallel background sessions |
 | [instar-telegram](https://github.com/JKHeadley/instar/tree/main/skills/instar-telegram) | Two-way Telegram messaging |
 | [instar-identity](https://github.com/JKHeadley/instar/tree/main/skills/instar-identity) | Identity that survives compaction via hooks |
-| [instar-feedback](https://github.com/JKHeadley/instar/tree/main/skills/instar-feedback) | Report issues to Instar maintainers |
+| [instar-feedback](https://github.com/JKHeadley/instar/tree/main/skills/instar-feedback) | Write down problems with Instar as reports on your machine |
 
 ## The On-Ramp
 

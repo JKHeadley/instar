@@ -67,7 +67,7 @@ describe('feedback receipt E2E', () => {
       source: { kind: 'agent' },
     });
     expect(res.status).toBe(201);
-    expect(res.body.message).toMatch(/^Report fb-[0-9a-f-]+, filed on Instar 1\.3\.1944\./);
+    expect(res.body.message).toMatch(/^Report fb-[0-9a-f-]+, filed on Instar 1\.3\.1944\. Kept on this machine and not sent\.$/);
     const stored = JSON.parse(fs.readFileSync(feedbackFile, 'utf-8')) as Array<{ id: string; instarVersion: string }>;
     expect(stored.find((f) => f.id === res.body.id)?.instarVersion).toBe('1.3.1944');
   });

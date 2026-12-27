@@ -1,0 +1,53 @@
+{
+  "version": 2,
+  "slug": "group-guides-say-reports-stay",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T11:06:00.565Z",
+  "artifactPath": "upgrades/side-effects/group-guides-say-reports-stay.md",
+  "artifactSha256": "035ef870c2a87d24ff3a7778228c2c832b5d0ad652d28f3a74503ab5e6a80f39",
+  "coveredFiles": [
+    ".claude/skills/setup-wizard/SKILL.md",
+    "README.md",
+    "site/src/content/docs/architecture/the-living-system.md",
+    "site/src/content/docs/features/correction-preference-learning.md",
+    "site/src/content/docs/features/observability.md",
+    "site/src/content/docs/features/skills.md",
+    "skills/instar-feedback/SKILL.md",
+    "src/cli.ts",
+    "src/commands/init.ts",
+    "src/core/FeatureDefinitions.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/feedbackReceipt.ts",
+    "src/data/awareness/feedback-receipt-lookup.md",
+    "src/data/reportsGuideLines.ts",
+    "src/monitoring/CorrectionLoopDriver.ts",
+    "src/scaffold/templates.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/routes.ts",
+    "tests/e2e/feedback-receipt-alive.test.ts",
+    "tests/unit/CorrectionLoopDriver.test.ts",
+    "tests/unit/feedback-receipt.test.ts",
+    "tests/unit/feedback-routes.test.ts",
+    "tests/unit/reports-guides.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The answer about earlier reports is one more sentence in the same replaced line. Texts, one small function for the receipt and one update step for whole untouched lines. No setting and no change in what is sent.",
+  "eli16Path": "upgrades/side-effects/guides-say-reports-stay.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-guides-say-reports-stay.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c7422dc93914159662436502368420da8d00339978ce654a53ea2d795f0ce9a4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T11:06:01.723Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

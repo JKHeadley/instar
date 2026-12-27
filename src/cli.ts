@@ -1259,9 +1259,8 @@ program
       });
 
       if (response.ok) {
-        const result = await response.json() as { id: string; forwarded: boolean };
-        console.log(`Feedback submitted: ${result.id}`);
-        console.log(`Forwarded upstream: ${result.forwarded ? 'yes' : 'no (will retry later)'}`);
+        const result = await response.json() as { message: string };
+        console.log(result.message);
       } else {
         console.error(`Failed to submit feedback: ${response.statusText}`);
         console.error('Is the instar server running? Try: instar server start');

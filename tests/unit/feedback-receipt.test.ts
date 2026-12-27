@@ -7,7 +7,7 @@ const local = (over: Partial<FeedbackItem> = {}): FeedbackItem => ({
   id: ID, type: 'bug', title: 'The lead does not stay', description: 'Details', agentName: 'agent', instarVersion: '1.3.1944',
   nodeVersion: 'v24.0.0', os: 'darwin arm64', submittedAt: '2026-11-21T09:54:18.000Z', forwarded: false, ...over,
 });
-const build = (s: Partial<Parameters<typeof buildFeedbackReceipt>[1]>) => buildFeedbackReceipt(ID, { local: null, intake: null, sendingOn: true, fixedIn: null, running: null, ...s });
+const build = (s: Partial<Parameters<typeof buildFeedbackReceipt>[1]>) => buildFeedbackReceipt(ID, { local: null, intake: null, sendingOn: true, allowed: true, fixedIn: null, running: null, ...s });
 
 describe('normalizeReportNumber', () => {
   it.each([['fb-135e3043-add', ID], ['  FB-135E3043-ADD ', ID], ['135e3043-add', ID]])('reads %j', (raw, id) => expect(normalizeReportNumber(raw)).toBe(id));
@@ -19,6 +19,7 @@ describe('buildFeedbackReceipt', () => {
 
   it.each([
     ['stored only', { local: local() }, 'stored-here', 'waiting'],
+    ['stored, and it may not be sent', { local: local(), allowed: false }, 'stored-here', 'stays-here'],
     ['stored, sending switched off', { local: local(), sendingOn: false }, 'stored-here', 'off'],
     ['stored and sent', { local: local({ forwarded: true }) }, 'stored-here', 'sent'],
     ['stored and received', { local: local({ forwarded: true }), intake: { title: 'x' } }, 'stored-here', 'received'],

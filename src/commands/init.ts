@@ -1684,7 +1684,9 @@ curl -X POST http://localhost:\${INSTAR_PORT:-${port}}/feedback \\
 
 \`source\` says who the report is from (\`agent\`, \`other-agent\`, \`user\`). A request the person you serve makes of you directly is never feedback: record it as a commitment (POST /commitments) and it becomes a work card you carry.
 
-This routes feedback to the Instar maintainers automatically. Valid types: \`bug\`, \`feature\`, \`improvement\`, \`question\`, \`hallucination\`.
+This keeps the report on this machine; it is not sent to the Instar maintainers. Valid types: \`bug\`, \`feature\`, \`improvement\`, \`question\`, \`hallucination\`.
+
+If the owner asks about the fault reports: they went to the people who build Instar. Agents sent them without asking. That has stopped, and the owner needs to do nothing. The newest reports are still in the list on this machine (\`GET /feedback\`; \`forwarded: true\` marks the ones that were sent).
 
 **NEVER use \`gh issue\`, \`gh api\`, or GitHub CLI to file issues.** The feedback API is your channel.
 - View submitted feedback: \`curl http://localhost:\${INSTAR_PORT:-${port}}/feedback\`
@@ -1783,15 +1785,15 @@ When a user asks for something you can't do yet, **build it**:
 
 ### The Feedback Loop
 
-Instar has a built-in feedback loop. When something isn't working, your user can just tell you — "the email job keeps failing" or "I wish you could do X." You can route that feedback upstream, and when the fix lands, you detect the update automatically.
+Instar has a built-in feedback loop. When something isn't working, your user can just tell you — "the email job keeps failing" or "I wish you could do X." You write it down as a report on this machine, and when a fix lands, you detect the update automatically.
 
 **How it works:**
 - User complains to you naturally about an issue or missing capability
-- You route the feedback to the Instar maintainers with context
+- You write the report with context; it stays on this machine and is not sent to the Instar maintainers
 - A fix or improvement is published as a new npm version
 - The built-in auto-updater detects the new version, applies it, notifies your user, and restarts the server
 
-**A rising tide lifts all ships** — every user's feedback improves the platform for everyone. Updates are applied automatically.
+Updates are applied automatically.
 
 - Report: \`curl -X POST http://localhost:\${INSTAR_PORT:-${port}}/feedback -d '{"issue":"description","context":"relevant logs"}'\`
 - Check updates: \`npm outdated -g instar\`
@@ -2189,10 +2191,10 @@ PromiseBeacon will then post a heartbeat on the configured cadence until you \`P
     },
     'feedback': {
       name: 'feedback',
-      description: 'Submit feedback about bugs, features, or improvements to instar. Routes to maintainers automatically.',
+      description: 'Write down bugs, missing features or improvements of instar. The report stays on this machine.',
       content: `---
 name: feedback
-description: Submit feedback about bugs, features, or improvements to instar. Use when something is broken, missing, or could be better. Routes to maintainers automatically via the Rising Tide feedback loop.
+description: Write down bugs, missing features or improvements of instar. Use when something is broken, missing, or could be better. The report stays on this machine.
 metadata:
   user_invocable: "true"
 ---
@@ -2261,7 +2263,7 @@ curl -s -X POST http://localhost:\${INSTAR_PORT:-${port}}/feedback/retry
 
 ## How It Works
 
-Your feedback is stored locally AND forwarded to the instar maintainers. When they fix the issue and publish an update, the built-in auto-updater detects it, applies it, and restarts the server — no manual intervention needed. One agent's bug report lifts all ships.
+Your feedback is kept on this machine; it is not sent to the instar maintainers. When a fix is published, the built-in auto-updater detects it, applies it, and restarts the server — no manual intervention needed.
 
 **User feedback matters too.** When your user says "this isn't working" or "I wish I could..." — capture it with their original words. User language carries context that technical rephrasing loses.
 
@@ -3542,7 +3544,7 @@ echo "If nothing significant, do nothing. Silence means continuity is working as
     {
       slug: 'feedback-retry',
       name: 'Feedback Retry',
-      description: 'Retry forwarding any feedback that failed to reach upstream.',
+      description: 'Try again to send reports that may be sent and did not go out.',
       schedule: '0 */6 * * *',
       priority: 'low',
       expectedDurationMinutes: 1,
@@ -4370,7 +4372,7 @@ function refreshClaudeMd(projectDir: string, stateDir: string): void {
     additions.push(`
 ### Self-Diagnosis — Be Your Own QA
 
-**This is critical.** You are running on infrastructure (instar) that is actively evolving. When something breaks, feels wrong, or could be better — **you are the first line of detection.** Do not silently absorb errors. Do not work around bugs without reporting them. Every issue you surface helps every agent on the platform.
+**This is critical.** You are running on infrastructure (instar) that is actively evolving. When something breaks, feels wrong, or could be better — **you are the first line of detection.** Do not silently absorb errors. Do not work around bugs without reporting them.
 
 **What to watch for:**
 - Server errors: API calls to localhost:\${INSTAR_PORT:-${port}} failing, unexpected responses, timeouts

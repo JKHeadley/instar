@@ -176,7 +176,7 @@ Instar ships fifteen skills total — thirteen user-facing, plus two internal sk
 | [instar-session](skills/instar-session/) | Spawn parallel background sessions for deep work |
 | [instar-telegram](skills/instar-telegram/) | Two-way Telegram messaging -- your agent reaches out to you |
 | [instar-identity](skills/instar-identity/) | Identity that survives context compaction -- grounding hooks, not just files |
-| [instar-feedback](skills/instar-feedback/) | Report issues directly to the Instar maintainers from inside your agent |
+| [instar-feedback](skills/instar-feedback/) | Write down problems with Instar as reports on your machine, from inside your agent |
 
 Browse all skills: [agent-skills.md/authors/sagemindai](https://agent-skills.md/authors/sagemindai)
 

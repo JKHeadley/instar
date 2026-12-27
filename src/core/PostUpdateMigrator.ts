@@ -23,6 +23,7 @@ import { beginRecoveryFleetUpdate } from '../recovery/RecoveryFleetUpdate.js';
 import { recoveryAwareness } from '../recovery/RecoveryAwareness.js';
 import { ACCOUNT_ACTION_SAFETY, ACCOUNT_ACTION_SAFETY_HEADING } from '../data/accountActionSafety.js';
 import { PROBLEM_FIRST_FEEDBACK_CLAUSE } from '../data/builtinSkillContent.js';
+import { correctReportsGuideLines } from '../data/reportsGuideLines.js';
 const NEW_JOB_REPORT_LINE = '2. **Need periodic checks?** Create a job in `.instar/jobs.json`.';
 const NEW_JOB_REPORT_ASK = ' If it reports to the user, ask whether they want to see its reports; otherwise they stay quiet.';
 const SCHEDULER_REPORT_CHOICE_HEADING = "## Who sees this job's reports";
@@ -3695,6 +3696,7 @@ export class PostUpdateMigrator {
     this.migrateSkillPortHardcoding(result);
     this.migrateTelegramIntegrityCheck(result);
     this.migrateFeedbackSkillSource(result);
+    this.migrateFeedbackSkillReportsWords(result);
     this.migrateSchedulerSkillReportChoice(result);
     this.migrateBuildSkillMethodology(result);
     this.migrateSubscriptionSigninByHand(result);
@@ -8060,6 +8062,27 @@ Report bloated files and prune where safe.`;
     }
   }
 
+  /** The feedback skill no longer says that reports go to the maintainers by themselves. Untouched whole lines only; idempotent. */
+  private migrateFeedbackSkillReportsWords(result: MigrationResult): void {
+    for (const root of ['.instar', '.claude', '.agents']) {
+      const relative = `${root}/skills/feedback/SKILL.md`;
+      const file = path.join(this.config.projectDir, relative);
+      try {
+        if (!fs.existsSync(file)) continue;
+        const current = fs.readFileSync(file, 'utf8');
+        let next = correctReportsGuideLines(current);
+        if (next === current) continue;
+        const stamp = current.match(SKILL_FRONTMATTER_RE)?.[1].match(SKILL_STAMP_LINE_RE)?.[1];
+        // A rendering that still matched its stamp keeps matching it.
+        if (stamp && stamp === skillBodyHash(current)) next = next.replace(SKILL_STAMP_LINE_RE, `${SKILL_STAMP_KEY}: ${skillBodyHash(next)}`);
+        fs.writeFileSync(file, next);
+        result.upgraded.push(`${relative} (reports stay on this machine)`);
+      } catch (err) {
+        result.errors.push(`${relative} reports wording: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
   private migrateSkillPortHardcoding(result: MigrationResult): void {
     const defaultSkills = [
       'evolve', 'learn', 'gaps', 'commit-action', 'feedback',
@@ -12369,6 +12392,15 @@ setTimeout(() => process.exit(0), 2000);
       else content += `\n${addition}`;
       patched = true;
       result.upgraded.push('CLAUDE.md: added phone-complete Playwright profile provisioning awareness');
+    }
+    // Reports stay on this machine: untouched whole lines only.
+    {
+      const next = correctReportsGuideLines(content);
+      if (next !== content) {
+        content = next;
+        patched = true;
+        result.upgraded.push('CLAUDE.md: reports stay on this machine');
+      }
     }
     // The dashboard provisioning form was removed: swap each exact shipped text that pointed at it
     // (both bullet wordings + the Registry-First row answer) for the agent-does-it text. Only the

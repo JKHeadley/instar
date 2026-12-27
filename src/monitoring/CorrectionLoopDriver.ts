@@ -328,7 +328,7 @@ export class CorrectionLoopDriver {
           const slug = rec.dedupeKey.replace(/[^a-z0-9]+/gi, '-').toLowerCase().slice(0, 50);
           this.deps.addAction({
             title: `Infra-gap proposal: ${rec.scrubbedSummary}`,
-            description: `Recurring friction (${verdict.qualifyingOccurrences} support / ${verdict.distinctDays} days). Consider filing /feedback so Dawn can close the gap fleet-wide. Record ${rec.id}.`,
+            description: `Recurring friction (${verdict.qualifyingOccurrences} support / ${verdict.distinctDays} days). Consider writing it down with /feedback; the report stays on this machine. Record ${rec.id}.`,
             priority: 'medium',
             source: 'correction-preference-loop',
             tags: ['correction-learning', 'infra-gap'],
@@ -336,10 +336,10 @@ export class CorrectionLoopDriver {
           await this.deps.createInitiative({
             id: `correction-infra-gap-${slug}`,
             title: `Infra-gap: ${rec.scrubbedSummary.slice(0, 80)}`,
-            description: `The Correction & Preference Learning Sentinel detected a recurring infra-gap (record ${rec.id}). Approve to file /feedback (Rising Tide) so it helps every agent.`,
+            description: `The Correction & Preference Learning Sentinel detected a recurring infra-gap (record ${rec.id}). Approve to write it down as a report with /feedback. The report stays on this machine.`,
             phases: [{ name: 'Approve + file /feedback', status: 'pending' }],
             needsUser: true,
-            needsUserReason: 'Recurring infra-gap correction; human approval required before fleet-wide feedback.',
+            needsUserReason: 'Recurring infra-gap correction; the report is written only after you approve.',
           });
         }
       } catch (err) {

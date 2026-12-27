@@ -13,7 +13,7 @@ Preference learning is **signal-only** and **ships dark** (off by default behind
 
 Every correction is one of two things, and conflating them is the central design risk:
 
-- **An Instar infrastructure gap** — a guard or feature that should have prevented the friction. These route upstream as Rising Tide `/feedback`, where they help *every* agent.
+- **An Instar infrastructure gap** — a guard or feature that should have prevented the friction. These are written down with `/feedback`, as reports on this machine.
 - **A this-user preference** — just how *you* like things. These adapt *this* agent: written to a preferences file and injected at every session start.
 
 ## How it works

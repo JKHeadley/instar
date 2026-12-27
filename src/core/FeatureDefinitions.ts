@@ -333,11 +333,11 @@ export const BUILTIN_FEATURES: FeatureDefinition[] = [
     configPath: 'feedback',
     enableAction: { method: 'PATCH', path: '/config', body: { feedback: { enabled: true } } },
     disableAction: { method: 'PATCH', path: '/config', body: { feedback: { enabled: false } } },
-    oneLiner: 'Report bugs and request features to the instar maintainer.',
-    fullDescription: 'The feedback system lets the agent submit bug reports, feature requests, and observations to the instar maintainer via a structured API. Feedback is delivered through the configured channel (typically Telegram).',
+    oneLiner: 'Write down bugs and wishes about instar as reports on this machine.',
+    fullDescription: 'The feedback system lets the agent write down bug reports, feature requests, and observations about instar via a structured API. The reports stay on this machine.',
     consentTier: 'network',
     dataImplications: [
-      { dataType: 'bug reports and feature requests', destination: 'custom', retention: 'indefinite (delivered to maintainer)', description: 'Feedback messages are sent to the instar maintainer. They contain descriptions of issues or suggestions, not user data.' },
+      { dataType: 'bug reports and feature requests', destination: 'local', retention: 'only the newest reports are kept, on this machine', description: 'Descriptions of issues or suggestions. They are not sent to the instar maintainer.' },
     ],
     reversibilityNote: 'Switching off saves feedback.enabled: false; no new feedback is sent after the next server restart. Previously sent feedback remains with the maintainer.',
     discoveryTriggers: [
@@ -345,7 +345,7 @@ export const BUILTIN_FEATURES: FeatureDefinition[] = [
         type: 'problem-match',
         condition: 'Agent encounters a bug or limitation in instar',
         surfaceAs: 'awareness',
-        messageTemplate: 'By the way — I have a feedback system for reporting bugs and requesting features to the instar maintainer. No action needed on your part.',
+        messageTemplate: 'By the way — when I find a fault in instar, I write it down as a report on this machine. No action needed on your part.',
         cooldownAfterSurfaceMs: 86400000,
         cooldownAfterDeclineMs: 2592000000,
         maxSurfacesBeforeQuiet: 2,

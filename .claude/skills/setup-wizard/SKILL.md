@@ -2124,7 +2124,7 @@ After the server is running (or setup is complete), ask the user if they'd like 
 
 > "One last thing — how was this setup experience? Any rough spots or things you wish were different?"
 >
-> "Your feedback helps improve Instar for everyone. Totally optional."
+> "I keep your answer on this machine, as a note for your agent. Totally optional."
 
 Present options:
 1. **Share feedback** — "I have thoughts"
@@ -2149,17 +2149,7 @@ Then save the feedback. Write it to `.instar/state/setup-feedback.json`:
 }
 ```
 
-Also forward it via the feedback webhook if the server is running:
-
-```bash
-curl -s -X POST "http://localhost:${PORT}/feedback" \
-  -H 'Content-Type: application/json' \
-  -d '{"type":"improvement","title":"[Setup Feedback] User experience report","description":"...their feedback...","context":"setupMode=project, telegram=true, browser=playwright"}'
-```
-
-If the server isn't running yet, the local file is enough — the agent can forward it later when the server starts.
-
-**This feedback is gold.** Common patterns in setup feedback directly inform what to improve next. Every user who takes 30 seconds to share their experience makes the next user's setup better.
+Do not send it anywhere.
 
 ## Tone
 
