@@ -1,9 +1,10 @@
 // "Make a card" from a message (docs/specs/work-front-doors.md §7 stage 2, bullet 2): the owner turns one
 // message in a conversation into a work card that records where it came from (`source`). The same owner
-// write as any card made on the console: the dashboard PIN proves it; nothing is approved by making it.
+// write as any card made on the console: the page's sign-in or the PIN proves it; nothing is approved by making it.
 // SAFETY: every value goes through textContent via el().
 
-import { el, sheet, closeSheet, askPin, note } from './ui.js';
+import { el, sheet, closeSheet, note, toast, keepDraft, draftFor, dropDraft } from './ui.js';
+import { sendAsOwner } from './owner-send.js';
 
 /** The conversation key a card's `source` uses, matching the Chief of Staff's keys ("telegram:<topic>", "app:<key>"). */
 export function sourceKeyFor(ref) {
@@ -61,36 +62,51 @@ function bearer() { try { return localStorage.getItem('instar_token') || ''; } c
 /** Open the "Make a card" sheet for one message. `onMade(cardId)` runs after the card is saved. */
 export function openMakeCard(message, ref, { onMade } = {}) {
   const draft = makeCardDraft(message);
-  const title = el('input', { class: 'reason-input', type: 'text', maxlength: '300', 'aria-label': 'Card title', value: draft.title });
-  const need = el('textarea', { class: 'paste-text', maxlength: String(NEED_MAX), 'aria-label': 'What is needed' });
-  need.value = draft.need;
+  const key = `make:${sourceKeyFor(ref)}:${messageIdFor(message)}`;
+  const kept = draftFor(key);
+  const typed = kept && kept.about === message?.text ? kept.value : draft;
+  const title = el('input', { class: 'reason-input', type: 'text', maxlength: '300', 'aria-label': 'Card title', value: typed.title });
+  const need = el('textarea', { class: 'reason-input', rows: '4', maxlength: String(NEED_MAX), 'aria-label': 'What is needed' });
+  need.value = typed.need;
   const done = el('input', { class: 'reason-input', type: 'text', maxlength: '500', 'aria-label': 'Done when', placeholder: 'For example: the date is chosen' });
+  done.value = typed.doneWhen;
   const status = el('p', { class: 'need-sub', role: 'status', 'aria-live': 'polite' });
-  const cancel = el('button', { class: 'btn-quiet', type: 'button', text: 'Cancel', onclick: () => closeSheet() });
+  const cancel = el('button', { class: 'btn-quiet', type: 'button', text: 'Cancel', onclick: () => { dropDraft(key); closeSheet(); } });
   const go = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Make the card' });
   go.addEventListener('click', async () => {
-    const built = makeCardBody({ title: title.value, need: need.value, doneWhen: done.value }, ref, message);
+    const words = { title: title.value, need: need.value, doneWhen: done.value };
+    const built = makeCardBody(words, ref, message);
     if (!built.ok) { status.textContent = built.reason; return; }
-    const pin = await askPin({ title: 'Make a card', explain: 'Making a card needs your dashboard PIN. It goes to the work board; nothing is approved by making it.' });
-    if (!pin || !pin.pin) { status.textContent = ''; return; }
+    const mine = keepDraft(key, message?.text, words); // the PIN sheet takes the place of this form
+    const say = (words) => { status.textContent = words; if (words && !status.isConnected) toast(words); };
+    go.disabled = true;
     status.textContent = 'Making the card…';
-    let res;
-    try {
-      const r = await fetch('/work-board/cards', { method: 'POST', headers: { Authorization: `Bearer ${bearer()}`, 'Content-Type': 'application/json', 'X-Instar-Request': '1' }, body: JSON.stringify({ ...built.body, pin: pin.pin }) });
-      res = { status: r.status, data: await r.json().catch(() => ({})) };
-    } catch { res = { status: 0, data: {} }; }
-    pin.pin = '';
+    const post = async (proof, headers) => {
+      try {
+        const r = await fetch('/work-board/cards', { method: 'POST', headers: { ...headers, Authorization: `Bearer ${bearer()}`, 'Content-Type': 'application/json', 'X-Instar-Request': '1' }, body: JSON.stringify({ ...built.body, ...proof }) });
+        return { status: r.status, data: await r.json().catch(() => ({})) };
+      } catch { return { status: 0, data: {} }; }
+    };
+    // Without a proof this request would make the agent's own card, so the sign-in comes first.
+    const res = await sendAsOwner(post, { title: 'Make a card', explain: 'It goes to the work board; nothing is approved by making it.', signInFirst: true, stillWanted: () => status.isConnected });
+    go.disabled = false;
+    if (!res) {
+      status.textContent = '';
+      if (draftFor(key) === mine) toast('Not made. Your card is kept while this page stays open.');
+      return;
+    }
     if (res.status === 201 && typeof res.data.cardId === 'string') {
+      dropDraft(key, mine);
       closeSheet();
       if (onMade) onMade(res.data.cardId);
       return;
     }
-    status.textContent = res.status === 0 ? 'The server could not be reached.'
+    say(res.status === 0 ? 'The server could not be reached.'
       : res.status === 503 ? 'The work board is not switched on for this agent.'
-        : res.data && typeof res.data.message === 'string' ? res.data.message : 'The card could not be made. Try again.';
+        : res.data && typeof res.data.message === 'string' ? res.data.message : 'The card could not be made. Try again.');
   });
   sheet({ title: 'Make a card' },
-    el('p', { class: 'need-sub', text: 'The card links back to this message.' }),
+    el('p', { class: 'need-sub', text: 'This makes a card for work inside your team. It sends nothing outside and spends nothing. The card links back to this message.' }),
     el('label', { class: 'need-sub', text: 'Title' }), title,
     el('label', { class: 'need-sub', text: 'What is needed' }), draft.leftOut ? note(leftOutWords(draft.leftOut)) : null, need,
     el('label', { class: 'need-sub', text: 'Done when' }), done,

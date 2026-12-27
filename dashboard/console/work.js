@@ -2,13 +2,14 @@
 // The first screen is the lane Waiting on you: one row per card with what is needed and its
 // buttons. Then With the agent, Waiting on others, Done (paged) and Archived, then the owner's
 // settings. Opening a card shows everything a tap covers. Every tap first shows exactly what it
-// covers (§4), then asks for the dashboard PIN, then sends the card's own binding fields.
+// covers (§4), then sends the card's own binding fields; the PIN is asked for only when the server says so.
 //
 // SAFETY: every value from the server goes through textContent via el(), except a card's need,
 // which is light Markdown: it only reaches the page as a DOM fragment DOMPurify produced from a
 // short allow-list (no images, no raw HTML). Without the formatter it is shown as plain text.
 
-import { el, setKids, pageHead, sheet, closeSheet, note, cantTell, firstPaint, markNeed, askPin, toast } from './ui.js';
+import { el, setKids, pageHead, sheet, closeSheet, note, cantTell, firstPaint, markNeed, askPin, toast, keepDraft, draftFor, dropDraft } from './ui.js';
+import { sendAsOwner } from './owner-send.js';
 import { cardAppLinkControl, cardCopyLinkControl } from './work-app-link.js';
 import { hashFor } from './chats-model.js';
 import { projectsSection } from './projects.js';
@@ -30,8 +31,8 @@ const workRenders = new WeakMap();
 function bearer() { try { return localStorage.getItem('instar_token') || ''; } catch { return ''; } }
 
 /** POST with the bearer token; the full refusal body comes back so a stale card can say why. */
-async function send(path, body, signal) {
-  const headers = { Authorization: `Bearer ${bearer()}`, 'Content-Type': 'application/json', 'X-Instar-Request': '1' };
+async function send(path, body, signal, extraHeaders) {
+  const headers = { ...extraHeaders, Authorization: `Bearer ${bearer()}`, 'Content-Type': 'application/json', 'X-Instar-Request': '1' };
   try {
     const r = await fetch(path, { method: 'POST', headers, body: JSON.stringify(body), signal });
     return { status: r.status, data: await r.json().catch(() => ({})) };
@@ -273,20 +274,24 @@ function answerControl(card, status, refresh) {
     }));
   }
   const input = el('input', { class: 'reason-input', type: 'text', placeholder: 'Your answer', 'aria-label': `Your answer to: ${q.text}` });
+  const kept = draftFor(typedKey(card, 'answer'));
+  const same = kept && kept.about === typedAbout(card, 'answer');
+  if (same) input.value = kept.value;
   const go = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Send answer' });
   go.addEventListener('click', () => confirmTap(card, 'answer', { answer: input.value }, status, refresh));
-  return el('div', { class: 'confirm-row work-answer' }, input, go);
+  return el('div', { class: 'confirm-row work-answer' },
+    kept && !same ? el('p', { class: 'need-sub', text: 'The question changed, so your earlier answer was not carried over.' }) : null, input, go);
 }
 
 /** Done or Not important: the note comes first (the server refuses a close without one), then the usual confirm step. */
-function closeStep(card, action, status, refresh, { note = '', refused = '' } = {}) {
+function closeStep(card, action, status, refresh, { note = keptNote(card, action), refused = '' } = {}) {
   const words = CLOSE_WORDS[action];
   const id = `close-note-${action}`;
   const input = el('textarea', { class: 'reason-input work-close-note', id, rows: '3', maxlength: String(CLOSE_NOTE_MAX), 'aria-describedby': `${id}-hint` });
   input.value = note;
   // A refused close comes back here with the note kept, so the person can reword it (a credential, a stale card).
   const problem = el('p', { class: 'need-sub', role: 'status', text: refused });
-  const cancel = el('button', { class: 'btn-quiet', type: 'button', text: 'Cancel', onclick: () => closeSheet() });
+  const cancel = el('button', { class: 'btn-quiet', type: 'button', text: 'Cancel', onclick: () => { dropDraft(typedKey(card, action)); closeSheet(); } });
   const next = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Continue' });
   input.addEventListener('input', () => { if (input.value.trim()) problem.textContent = ''; });
   next.addEventListener('click', () => {
@@ -321,18 +326,43 @@ function coversNode(lines) {
   ]));
 }
 
-/** Show exactly what the tap covers, then the PIN, then send it. */
+/** What the person typed for this act: an answer in the text field, or the note of a close. A button's own words are not typed. */
+function typedWords(card, action, extra) {
+  if (action === 'answer') return card.question?.options?.length ? '' : String(extra.answer || '').trim() && extra.answer;
+  return CLOSE_WORDS[action] && !yesNoProjectQuestion(card) ? String(extra.note || '').trim() && extra.note : '';
+}
+const typedKey = (card, action) => `${card.id}:${action}`;
+const typedAbout = (card, action) => (action === 'answer' ? JSON.stringify([card.question?.id, card.question?.text]) : card.materialHash);
+function keptNote(card, action) {
+  const kept = draftFor(typedKey(card, action));
+  return kept && kept.about === typedAbout(card, action) ? kept.value : '';
+}
+
+/** Cards whose tap is on its way: a second tap meanwhile is not sent a second time. */
+const onItsWay = new Set();
+
+/** Show exactly what the tap covers, then send it; the PIN only when the sign-in of this page is not enough. */
 function confirmTap(card, action, extra, status, refresh, onRefused = null) {
   const built = tapBody(card, action, extra);
   if (!built.ok) { status.textContent = built.reason; return; }
-  const cancel = el('button', { class: 'btn-quiet', type: 'button', text: 'Cancel', onclick: () => closeSheet() });
+  const typed = typedWords(card, action, extra);
+  const draft = typed ? keepDraft(typedKey(card, action), typedAbout(card, action), typed) : null;
+  const cancel = el('button', { class: 'btn-quiet', type: 'button', text: 'Cancel', onclick: () => { if (draft) dropDraft(typedKey(card, action), draft); closeSheet(); } });
+  const waiting = el('p', { class: 'need-sub', role: 'status', 'aria-live': 'polite' });
   const go = el('button', { class: action === 'redact' ? 'btn-danger' : 'btn-primary btn-inline', type: 'button', text: 'Continue' });
   go.addEventListener('click', async () => {
-    const pin = await askPin({ title: tapWordsTitle(action, card), explain: pinExplain(card, action) });
-    if (!pin || !pin.pin) { status.textContent = ''; return; }
+    if (onItsWay.has(card.id)) { waiting.textContent = 'Your earlier tap on this card is still being sent. Please try again in a moment.'; return; }
+    closeSheet();
     status.textContent = 'Working…';
-    const res = await send(`/work-board/cards/${encodeURIComponent(card.id)}/tap`, { ...built.body, pin: pin.pin });
-    pin.pin = '';
+    onItsWay.add(card.id);
+    const res = await sendAsOwner((proof, headers) => send(`/work-board/cards/${encodeURIComponent(card.id)}/tap`, { ...built.body, ...proof }, undefined, headers),
+      { title: tapWordsTitle(action, card), explain: pinExplain(card, action) }).finally(() => onItsWay.delete(card.id));
+    if (!res) {
+      status.textContent = '';
+      if (draft && draftFor(typedKey(card, action)) === draft) toast(`Not sent. Your ${action === 'answer' ? 'answer' : 'note'} is kept while this page stays open.`);
+      return;
+    }
+    if (res.status === 200 && draft) dropDraft(typedKey(card, action), draft);
     // The steps above took the place of an opened card, so its own line is no longer on the page.
     const say = (words, elsewhere = false) => { status.textContent = words; if (!status.isConnected && !elsewhere) toast(words); };
     if (res.status === 200) { say(action === 'ask-again' ? askAgainLine(card, true) : action === 'approve-kind' ? stopAskingLine(res.data?.card) || 'Approved. Your wish not to be asked again was not recorded, so agents may still ask.' : 'Done.'); setTimeout(refresh, 600); return; }
@@ -342,7 +372,7 @@ function confirmTap(card, action, extra, status, refresh, onRefused = null) {
   });
   sheet({ title: `${tapWordsTitle(action, card)}: what this covers` },
     coversNode(tapCovers(card, action, extra)),
-    el('div', { class: 'confirm-row' }, cancel, go));
+    el('div', { class: 'confirm-row' }, cancel, go), waiting);
 }
 
 function tapWordsTitle(action, card) {

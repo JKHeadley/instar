@@ -15,14 +15,16 @@ export function takeTicket(storage) {
   return typeof t === 'string' && t.length > 0 && t.length <= 128 ? t : '';
 }
 
-/** POSTs the ticket; resolves to the token, or '' on any failure. */
-export async function redeemTicket(fetchFn, ticket) {
+/** POSTs the ticket; resolves to the token, or '' on any failure. `keep` gets the whole answer of a good redeem. */
+export async function redeemTicket(fetchFn, ticket, keep = () => {}) {
   if (!ticket) return '';
   try {
     const r = await fetchFn(REDEEM_PATH, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticket }), cache: 'no-store' });
     if (!r || !r.ok) return '';
     const data = await r.json().catch(() => ({}));
-    return data && typeof data.token === 'string' && data.token.length > 0 ? data.token : '';
+    if (!data || typeof data.token !== 'string' || data.token.length === 0) return '';
+    keep(data);
+    return data.token;
   } catch { return ''; }
 }
 
@@ -41,9 +43,9 @@ export async function validToken(token, unreachableOk = false, fetchFn = globalT
  * The boot decision: a valid stored token wins; else a ticket is redeemed; else the PIN box.
  * Returns { token, via: 'stored' | 'ticket' | 'pin' }.
  */
-export async function signInAtBoot({ storedToken, ticket, fetchFn, validToken: checkStored = (token) => validToken(token, true, fetchFn) }) {
+export async function signInAtBoot({ storedToken, ticket, fetchFn, keep, validToken: checkStored = (token) => validToken(token, true, fetchFn) }) {
   if (storedToken && await checkStored(storedToken)) return { token: storedToken, via: 'stored' };
-  const t = await redeemTicket(fetchFn, ticket);
+  const t = await redeemTicket(fetchFn, ticket, keep);
   if (t) return { token: t, via: 'ticket' };
   return { token: '', via: 'pin' };
 }

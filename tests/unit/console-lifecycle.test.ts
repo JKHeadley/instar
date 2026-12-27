@@ -323,6 +323,21 @@ describe('console routing lifecycle (jsdom)', () => {
     expect(doc.querySelector('.unlock-error')?.textContent).toBe('Your sign-in has ended. Unlock to continue. Text you had only typed is lost.');
   });
 
+  it('an ended sign-in drops the everyday proof and words kept behind a PIN box, and says so', async () => {
+    fakeStore();
+    const doc = await boot('#/work');
+    const ui = await import('../../dashboard/console/ui.js');
+    ui.rememberCardProof({ everydayProof: { token: 'proof-of-this-phone', expiresAt: new Date(Date.now() + 60_000).toISOString() } });
+    ui.keepDraft('card-1', 'the question', 'words typed before the PIN box opened');
+    expect(ui.cardProofHeaders()).toEqual({ 'X-Instar-Everyday-Proof': 'proof-of-this-phone' });
+    expect(doc.querySelector('textarea')).toBeNull(); // the form is gone while the PIN box is open
+    answerFrom(401, {});
+    await go('#/work/promises');
+    expect(doc.querySelector('.unlock-error')?.textContent).toBe('Your sign-in has ended. Unlock to continue. Text you had only typed is lost.');
+    expect(ui.cardProofHeaders()).toBeNull();
+    expect(ui.draftFor('card-1')).toBeNull();
+  });
+
   it.each([{ error: 'step-up-required' }, { error: 'not-available-to-this-session' }, {}])('one refused read (%j) leaves the sign-in, the page and the saved sends alone', async (body) => {
     fakeStore();
     const doc = await boot('#/work');

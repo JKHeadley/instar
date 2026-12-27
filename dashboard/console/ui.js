@@ -29,6 +29,13 @@ export function askLink(subject, text = 'Ask the agent about this') {
 }
 const isWarning = (tone) => tone === 'attn' || tone === 'bad';
 
+/** Does this answer end the sign-in? 403 is also the refusal of one read, and that ends nothing. Reads the body of a 403. */
+export async function signInRefused(response) {
+  if (response.status !== 403) return response.status === 401;
+  const why = await response.json().catch(() => null);
+  return why?.error === 'Invalid auth token';
+}
+
 /** 1. The feature page head: eyebrow, headline sentence, context line, facts. A warning here always has a way to ask. */
 export function pageHead({ eyebrow, headline, sub, tone, facts = [], noAsk = false }) {
   const toned = facts.filter((f) => isWarning(f.tone));
@@ -414,6 +421,33 @@ export function rememberOperatorSession(data) {
   opSession = { token: data.operatorSessionToken, expiresAt: data.operatorSessionExpiresAt };
   return true;
 }
+
+// What a sign-in from the owner's phone proves here: everyday work cards, nothing else. Page memory only, like the unlock.
+let cardProof = null; // { token, expiresAt }
+export function rememberCardProof(data) {
+  const p = data?.everydayProof;
+  if (typeof p?.token === 'string' && p.token && Number.isFinite(Date.parse(p.expiresAt))) cardProof = { token: p.token, expiresAt: p.expiresAt };
+}
+/** The header that shows the work board this page's sign-in, or null when it holds none. */
+export function cardProofHeaders() {
+  const unlock = operatorSession();
+  if (unlock) return { 'X-Instar-Operator-Session': unlock };
+  return cardProof && Date.parse(cardProof.expiresAt) > Date.now() + 5000 ? { 'X-Instar-Everyday-Proof': cardProof.token } : null;
+}
+/** Both sign-ins of this page: it was signed out, or the server no longer takes the one it sent. */
+export function forgetCardProof() { cardProof = null; forgetOperatorSession(); }
+
+/**
+ * Words the person typed before a PIN sheet took the place of their form, in the memory of this page only. `about` is what
+ * they were an answer to: another question gets an empty field. Gone after success, after Cancel in the form, at sign-out.
+ */
+const drafts = new Map();
+export function keepDraft(key, about, value) { const draft = { about, value }; drafts.set(key, draft); return draft; }
+export function draftFor(key) { return drafts.get(key) || null; }
+/** `draft`: only if it is still that one; newer words for the same card stay. */
+export function dropDraft(key, draft = drafts.get(key)) { if (drafts.get(key) === draft) drafts.delete(key); }
+export function hasDrafts() { return drafts.size > 0; }
+export function forgetDrafts() { drafts.clear(); }
 
 /**
  * Asks the server whether a PIN typed on this connection can be accepted.

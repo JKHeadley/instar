@@ -5,7 +5,8 @@
  * authenticator), and its owner has just authenticated on it (a second Secure Enclave key, the
  * "presence key", that cannot sign without Face ID / Touch ID / the passcode). It then receives a
  * one-minute, single-use ticket, which the console page redeems for exactly what the dashboard
- * PIN unlock returns as its console credential: the API token. Never the operator session.
+ * PIN unlock returns as its console credential: the API token. Never the operator session; only a
+ * proof of its own that counts for everyday work cards and nothing else (everydayCards.ts).
  *
  * Challenges and tickets live only in this process's memory, bound to the device and the Host
  * the request was signed for (machine-local by design: spec, Multi-machine posture).
@@ -345,7 +346,7 @@ export function mountConsoleTicketDeviceRoutes(router: Router, svc: MobilePairin
 
 /**
  * The public redeem, registered before the bearer gate (and exempted in authMiddleware by exact
- * method + path). Answers only `{ token }`.
+ * method + path). Answers `{ token }`, and the everyday-card proof where the server issues one.
  */
 export function mountConsoleTicketRedeemRoute(
   app: Application,
@@ -356,6 +357,8 @@ export function mountConsoleTicketRedeemRoute(
    *  permanent master token — otherwise the console ticket is a second sign-in path outside the
    *  scoped model. Returns null when the feature is dark (→ master token, byte-identical to today). */
   issueScopedToken?: () => { token: string; expiresAt: string; familyExpiresAt: string } | null,
+  /** The everyday-card proof of this sign-in, bound to the phone and to the bearer handed out with it. */
+  issueEverydayProof?: (deviceId: string, bearer: string) => { token: string; expiresAtMs: number } | null,
 ): void {
   app.post(CONSOLE_REDEEM_PATH, (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -396,10 +399,12 @@ export function mountConsoleTicketRedeemRoute(
     // SEC-046: hand back a scoped dst_ session token when the feature is on, exactly like
     // /dashboard/unlock; fall back to the master token when it is dark (byte-identical to today).
     const scoped = issueScopedToken?.() ?? null;
+    const proof = issueEverydayProof?.(t.deviceId, scoped?.token ?? token) ?? null;
+    const everyday = proof ? { everydayProof: { token: proof.token, expiresAt: new Date(proof.expiresAtMs).toISOString() } } : {};
     if (scoped) {
-      res.json({ token: scoped.token, sessionExpiresAt: scoped.expiresAt, sessionFamilyExpiresAt: scoped.familyExpiresAt });
+      res.json({ ...everyday, token: scoped.token, sessionExpiresAt: scoped.expiresAt, sessionFamilyExpiresAt: scoped.familyExpiresAt });
       return;
     }
-    res.json({ token });
+    res.json({ ...everyday, token });
   });
 }

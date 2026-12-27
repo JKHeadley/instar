@@ -100,7 +100,8 @@ describe('console ticket — production wiring', () => {
     // The public redeem: no bearer, mounted before the gate.
     const redeemed = await request(app).post('/dashboard/console-ticket').set('Host', HOST).send({ ticket: minted.body.ticket });
     expect(redeemed.status).toBe(200);
-    expect(redeemed.body).toEqual({ token: 'e2e-token' });
+    // The token and a proof for everyday work cards; never the operator session.
+    expect(redeemed.body).toEqual({ token: 'e2e-token', everydayProof: { token: expect.any(String), expiresAt: expect.any(String) } });
     const sessions = await request(app).get('/sessions').set('Authorization', `Bearer ${redeemed.body.token}`).set('X-Instar-AgentId', 'console-ticket-e2e');
     expect(sessions.status).toBe(200);
     expect((await request(app).post('/dashboard/console-ticket').set('Host', HOST).send({ ticket: minted.body.ticket })).status).toBe(401);

@@ -1,0 +1,181 @@
+{
+  "ts": "2026-12-27T03:36:17.336Z",
+  "slug": "group-one-pin-and-a-sign-in-that-stays",
+  "headCommit": "c2c15ea3bcc66f576afec21ceaf71acd210069af",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 13,
+  "loc": 461,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.js",
+      "dashboard/console/make-card.js",
+      "dashboard/console/owner-send.js",
+      "dashboard/console/ticket-model.js",
+      "dashboard/console/ui.js",
+      "dashboard/console/work.js",
+      "dashboard/maturation/app.js",
+      "src/server/AgentServer.ts",
+      "src/server/PhoneDesktopSessionStore.ts",
+      "src/server/everydayCards.ts",
+      "src/server/mobileConsoleTicket.ts",
+      "src/server/routes.ts",
+      "src/server/workBoardRoutes.ts"
+    ],
+    "addedLines": 381,
+    "deletedLines": 80
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e6f3fcd91d109b5140802b45ad11ef381565d1c377f7c29a0f75f80492c9f4ef",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps. What a sign-in may do on the work board was designed with and read by the session for identity and security; no timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T03-35-45-981Z-group-one-pin-and-a-sign-in-that-stays-5f823832.json",
+      "hash": "821e40ce7c410ebc5383cd04a7a180b2fcbf2779",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-pin-and-a-sign-in-that-stays.md",
+      "hash": "7c50470d4864a3d78faa0c6aa67433405501aa59",
+      "stagedHash": "7c50470d4864a3d78faa0c6aa67433405501aa59"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 443
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 3721
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3340
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.js",
+        "added": 5,
+        "deleted": 8,
+        "baseBlob": "f596d8d04690e0ed398ec393caba90ef01f69606",
+        "stagedBlob": "120d672b70da5adbea12092e8f5e6a5979df18c5"
+      },
+      {
+        "path": "dashboard/console/make-card.js",
+        "added": 34,
+        "deleted": 18,
+        "baseBlob": "43cdd142563aa864da04dc83f5c45e2e8df54d04",
+        "stagedBlob": "94ee7ba9c48438eac369f11f6b1b4602f0f162c0"
+      },
+      {
+        "path": "dashboard/console/owner-send.js",
+        "added": 82,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "76b940e0d692bb12f9399079279f612f28981c61"
+      },
+      {
+        "path": "dashboard/console/ticket-model.js",
+        "added": 7,
+        "deleted": 5,
+        "baseBlob": "7d310183dd240f0fefe354b5b099c96c5f541e59",
+        "stagedBlob": "518a5d38fbda12d52e8fd281607bbf9275001aca"
+      },
+      {
+        "path": "dashboard/console/ui.js",
+        "added": 34,
+        "deleted": 0,
+        "baseBlob": "21ba55a9e04810c0f44a2553f4035673d4ea6932",
+        "stagedBlob": "f840aa90e4a3827c887f21089f99be087e012edb"
+      },
+      {
+        "path": "dashboard/console/work.js",
+        "added": 44,
+        "deleted": 14,
+        "baseBlob": "3bef89e47412bef107a4ba74706328691214bfa2",
+        "stagedBlob": "22eed2e5bfabdb05d00901f5eb0dd32fb3d00448"
+      },
+      {
+        "path": "dashboard/maturation/app.js",
+        "added": 32,
+        "deleted": 8,
+        "baseBlob": "c439b568ae64b9650af4699e5930f8a965922512",
+        "stagedBlob": "43e74c4bde9e8c1bb05dc4f75bfffcc770d21f17"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 15,
+        "deleted": 2,
+        "baseBlob": "b373f579d5f2121ab857e6232b5fc48a5d8b1afb",
+        "stagedBlob": "ad6f51835e75cdf45645a9698cc55f726839fc5f"
+      },
+      {
+        "path": "src/server/PhoneDesktopSessionStore.ts",
+        "added": 14,
+        "deleted": 8,
+        "baseBlob": "38d397fa3f6219eced5b528e4b2b492ccbae68a9",
+        "stagedBlob": "08fc26c6c85c94277b6bc7ec497a2fad7c66d00a"
+      },
+      {
+        "path": "src/server/everydayCards.ts",
+        "added": 57,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d595de39598cc74921a48a7da24f76cc0958ab24"
+      },
+      {
+        "path": "src/server/mobileConsoleTicket.ts",
+        "added": 9,
+        "deleted": 4,
+        "baseBlob": "09f9570fb768291e2d7a07e26a4e452a3dacc93c",
+        "stagedBlob": "55c664f35bdd20065abc6481f1b52b0ee5bbc18e"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "47fcf3f0b04866f21f7dbf3a7bbe3d5ced629733",
+        "stagedBlob": "a06656db56325f9c5bd8674502e2ff527fc81c1f"
+      },
+      {
+        "path": "src/server/workBoardRoutes.ts",
+        "added": 41,
+        "deleted": 13,
+        "baseBlob": "3ba9d9d6111bae3b0cf66ac8da3306b3310b1447",
+        "stagedBlob": "42423df20cbd67261487324e8b6e45132a2bef88"
+      }
+    ]
+  }
+}

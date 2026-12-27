@@ -18,7 +18,8 @@
         "dashboard/console/conversation-write-continuity.js",
         "dashboard/console/conversations-model.js",
         "dashboard/console/conversations.js",
-        "dashboard/console/make-card.js"
+        "dashboard/console/make-card.js",
+        "dashboard/console/owner-send.js"
       ],
       "shared": [
         "dashboard/console/agent-health-note.js",
@@ -371,6 +372,7 @@
         "dashboard/console/conversations-model.js",
         "dashboard/console/display-identity.js",
         "dashboard/console/mandates-model.js",
+        "dashboard/console/owner-send.js",
         "dashboard/console/projects-model.js",
         "dashboard/console/projects.js",
         "dashboard/console/topic-names.js",
