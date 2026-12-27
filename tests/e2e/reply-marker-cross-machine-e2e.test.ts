@@ -14,6 +14,9 @@ import os from 'node:os';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { MultiMachineCoordinator } from '../../src/core/MultiMachineCoordinator.js';
 import { MachineIdentityManager, generateMachineId, generateSigningKeyPair, generateEncryptionKeyPair } from '../../src/core/MachineIdentity.js';
+import { PeerEndpointResolver } from '../../src/core/PeerEndpointResolver.js';
+import { ReplyMarkerTransport } from '../../src/core/ReplyMarkerTransport.js';
+import { machineSendPeers } from '../../src/core/resolveMeshPeerUrl.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import { MessageProcessingLedger, computeReplyIdempotencyKey } from '../../src/messaging/MessageProcessingLedger.js';
@@ -135,6 +138,36 @@ describe('Cross-machine reply-marker → dedup (real HTTP + machine-auth)', () =
     const fwdBody = (await fwd.json()) as { ok: boolean; deduped?: boolean; reason?: string };
     expect(fwdBody.deduped).toBe(true);
     expect(fwdBody.reason).toBe('already-replied');
+  });
+
+  it('a machine that only announced an address gets the marker, and a revoked one does not', async () => {
+    const announced = 'https://b.dawn-tunnel.dev';
+    peer.mgr.registerMachine(recv.identity as any, 'standby');
+    peer.mgr.storeRemoteIdentity(recv.identity as any);
+    peer.mgr.updateMachineEndpoints(recv.machineId, [{ kind: 'cloudflare', url: announced }]);
+    const resolver = new PeerEndpointResolver({
+      config: {
+        enabled: true, hedgeDelayMs: 1500, priorityTailscale: 10, priorityLan: 20, priorityCloudflare: 30, tailscaleEnabled: true, lanSubnetGate: true,
+        unhealthyAfterFailures: 3, endpointEvictionMs: 60_000, maxProbeBackoffMs: 60_000, requestTimeoutMs: 5000,
+      },
+    });
+    const holder = new ReplyMarkerTransport({
+      selfMachineId: peer.machineId,
+      signingKeyPem: peer.signingKeys.privateKey,
+      peers: () => machineSendPeers(peer.mgr, peer.machineId, resolver),
+      // The test server listens on this computer only: the announced address leads there.
+      fetchImpl: ((url: string, init: RequestInit) => fetch(url.replace(announced, base), init)) as typeof fetch,
+    });
+    const marker = (n: number) => {
+      const dedupeKey = dedupeKeyFor('telegram', TOPIC, n);
+      return { dedupeKey, platform: 'telegram', replyIdempotencyKey: computeReplyIdempotencyKey(dedupeKey, 0), epoch: 1, topic: String(TOPIC) };
+    };
+    await holder.broadcast(marker(MSG_ID + 1));
+    expect(ledger.isActedOn(marker(MSG_ID + 1).dedupeKey)).toBe(true);
+
+    peer.mgr.revokeMachine(recv.machineId, peer.machineId, 'test');
+    await holder.broadcast(marker(MSG_ID + 2));
+    expect(ledger.isActedOn(marker(MSG_ID + 2).dedupeKey)).toBe(false);
   });
 
   it('rejects an UNSIGNED marker (machine-auth)', async () => {

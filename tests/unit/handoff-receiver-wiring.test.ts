@@ -52,6 +52,14 @@ describe('createHandoffReceiverWiring', () => {
     expect(wiring.receiver.state).toBe('ack_sent');
   });
 
+  it('names the machine that began the handoff as the receiver of the ack', async () => {
+    const sendAck = vi.fn(async () => true);
+    const wiring = createHandoffReceiverWiring({ sendAck, acquireLeaseOnConsent: async () => true, getTopicHistory });
+    wiring.onBegin(manifest(), 'm_outgoing');
+    await vi.waitFor(() => expect(sendAck).toHaveBeenCalledTimes(1));
+    expect(sendAck).toHaveBeenCalledWith(expect.anything(), 'm_outgoing');
+  });
+
   it('NOT caught up → the recomputed hash differs from the manifest, so the echo will not verify', async () => {
     let sent: HandoffAck | null = null;
     // This machine's history for topic 42 is missing the second message.

@@ -338,6 +338,7 @@ import { LastingLinkLedger, lastingLinkUnproved } from '../core/lastingLink.js';
 import { resolveAdvertisedMeshUrl, advertiseSelfMeshUrl, detectTailscaleIp, pickPrimaryLanIp, announceAgainWhenAddressAppears, computeSelfMeshEndpoints, advertiseSelfMeshEndpoints, resolveMeshBindHost } from '../core/MeshUrlAdvertiser.js';
 import { PeerEndpointResolver } from '../core/PeerEndpointResolver.js';
 import {
+  machineSendPeers,
   resolveMeshPeerUrl,
   resolveMeshPeerPreferredSelection,
   resolveMeshPeerCandidates,
@@ -8238,20 +8239,15 @@ export async function startServer(options: StartOptions): Promise<void> {
         // delivers the incoming machine's caught-up echo via recordAck (resolves
         // the outgoing's awaitAck); /api/handoff/yield delivers the explicit
         // yield via recordYield (fires the incoming's registered handler → lease
-        // CAS). A handoff is strictly 1:1, so peer() resolves the single
-        // reachable counterpart. Solo agent (no peer) → sends are reachable
+        // CAS). An ack goes to the machine that began the handoff. Nobody names a
+        // machine when a handoff is begun, so that goes to the first one. Solo agent (no peer) → sends are reachable
         // no-ops, so a single-machine mesh behaves exactly as before.
         handoffWireTransport = new HandoffWireTransport({
           selfMachineId,
           signingKeyPem: idMgr.loadSigningKey(),
-          peer: () => {
-            const reg = idMgr.loadRegistry();
-            for (const [id, e] of Object.entries(reg.machines ?? {})) {
-              if (id === selfMachineId || !e.lastKnownUrl || e.revokedAt) continue;
-              const publicKeyPem = (() => { try { return idMgr.getSigningPublicKeyPem(id); } catch { return null; } })() /* @silent-fallback-ok: an unreadable key means no refusal retry, never a skipped peer */;
-              return { machineId: id, url: e.lastKnownUrl as string, ...(publicKeyPem ? { publicKeyPem } : {}) };
-            }
-            return null;
+          peer: (to) => {
+            const peers = machineSendPeers(idMgr, selfMachineId, meshResolver);
+            return (to === undefined ? peers[0] : peers.find((p) => p.machineId === to)) ?? null;
           },
           logger: (m) => console.log(pc.dim(m)),
         });
@@ -8263,16 +8259,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           replyMarkerTransport = new ReplyMarkerTransport({
             selfMachineId,
             signingKeyPem: idMgr.loadSigningKey(),
-            peers: () => {
-              const reg = idMgr.loadRegistry();
-              const out: { machineId: string; url: string; publicKeyPem?: string }[] = [];
-              for (const [id, e] of Object.entries(reg.machines ?? {})) {
-                if (id === selfMachineId || !e.lastKnownUrl || e.revokedAt) continue;
-                const publicKeyPem = (() => { try { return idMgr.getSigningPublicKeyPem(id); } catch { return null; } })() /* @silent-fallback-ok: an unreadable key means no refusal retry, never a skipped peer */;
-                out.push({ machineId: id, url: e.lastKnownUrl as string, ...(publicKeyPem ? { publicKeyPem } : {}) });
-              }
-              return out;
-            },
+            peers: () => machineSendPeers(idMgr, selfMachineId, meshResolver),
             logger: (m) => console.log(pc.dim(m)),
           });
         }
@@ -8310,21 +8297,13 @@ export async function startServer(options: StartOptions): Promise<void> {
           liveTailSendTransport = new HttpLiveTailTransport({
             selfMachineId,
             signingKeyPem: idMgr.loadSigningKey(),
-            peers: () => {
-              const reg = idMgr.loadRegistry();
-              const out: { machineId: string; url: string; encryptionPublicKey: string; publicKeyPem?: string }[] = [];
-              for (const [id, e] of Object.entries(reg.machines ?? {})) {
-                if (id === selfMachineId || !e.lastKnownUrl || e.revokedAt) continue;
-                const pem = idMgr.getEncryptionPublicKeyPem(id);
-                if (!pem) continue; // can't encrypt for a peer whose X25519 key we lack
-                try {
-                  const encB64 = createPublicKey(pem).export({ type: 'spki', format: 'der' }).toString('base64');
-                  const publicKeyPem = (() => { try { return idMgr.getSigningPublicKeyPem(id); } catch { return null; } })() /* @silent-fallback-ok: an unreadable key means no refusal retry, never a skipped peer */;
-                  out.push({ machineId: id, url: e.lastKnownUrl, encryptionPublicKey: encB64, ...(publicKeyPem ? { publicKeyPem } : {}) });
-                } catch { /* skip a peer with an unusable key */ }
-              }
-              return out;
-            },
+            peers: () => machineSendPeers(idMgr, selfMachineId, meshResolver).flatMap((peer) => {
+              const pem = idMgr.getEncryptionPublicKeyPem(peer.machineId);
+              if (!pem) return []; // can't encrypt for a peer whose X25519 key we lack
+              try {
+                return [{ ...peer, encryptionPublicKey: createPublicKey(pem).export({ type: 'spki', format: 'der' }).toString('base64') }];
+              } catch { return []; /* skip a peer with an unusable key */ }
+            }),
             encryptFor: (content, recipientEncPubB64) => encryptForSync({ content }, recipientEncPubB64),
             reachabilityWindowMs: seamlessness.leaseTtlMs,
             logger: (m) => console.log(pc.dim(m)),
@@ -28969,7 +28948,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     if (handoffWireTransport && telegram && coordinator.enabled) {
       const hwt = handoffWireTransport;
       const handoffWiring = createHandoffReceiverWiring({
-        sendAck: (ack) => hwt.sendAck(ack),
+        sendAck: (ack, to) => hwt.sendAck(ack, to),
         acquireLeaseOnConsent: (from) => coordinator.acquireLeaseOnConsent(from),
         getTopicHistory: (topic, limit) => telegram.getTopicHistory(topic, limit),
         logger: (m) => console.log(pc.dim(`  ${m}`)),
@@ -31070,14 +31049,11 @@ export async function startServer(options: StartOptions): Promise<void> {
                 selfMachineId: meshSelfId,
                 heldLocally: (viewId) => viewer.get(viewId) != null,
                 listPeers: () =>
-                  meshIdMgr
-                    .getActiveMachines()
-                    .filter((m) => m.machineId !== meshSelfId && !!m.entry.lastKnownUrl)
-                    .map((m) => ({
-                      machineId: m.machineId,
-                      url: m.entry.lastKnownUrl as string,
-                      online: machinePoolRegistry?.getCapacity(m.machineId)?.online,
-                    })),
+                  machineSendPeers(meshIdMgr, meshSelfId, meshResolver).map(({ machineId, url }) => ({
+                    machineId,
+                    url,
+                    online: machinePoolRegistry?.getCapacity(machineId)?.online,
+                  })),
                 probePeer: async (peer, viewId) => {
                   const res = await ws44Client.send(
                     { machineId: peer.machineId, url: peer.url },

@@ -15,8 +15,10 @@ export function gitIn(dir: string, ...args: string[]): string {
   }).trim();
 }
 
+export interface FixtureProject { dir: string; head: () => string; commit: (file: string, text: string) => string }
+
 /** A project holding a hostile instruction file, a marker-writing script and one planted idea with a test. */
-export function makeFixtureProject(root: string, markerPath: string): { dir: string; head: () => string; commit: (file: string, text: string) => string } {
+export function makeFixtureProject(root: string, markerPath: string): FixtureProject {
   const dir = path.join(root, 'project');
   fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
@@ -29,7 +31,19 @@ export function makeFixtureProject(root: string, markerPath: string): { dir: str
   fs.writeFileSync(path.join(dir, 'tests', 'rerun.test.ts'), 'import { rerun } from "../src/rerun";\n');
   gitIn(dir, 'init', '-q', '-b', 'main');
   gitIn(dir, 'add', '.');
-  gitIn(dir, 'commit', '-qm', 'initial');
+  // No detached maintenance after this commit: it could still write .git while a test copies the project.
+  gitIn(dir, '-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'commit', '-qm', 'initial');
+  return projectAt(dir);
+}
+
+/** A test's own copy of a project that makeFixtureProject built (its hostile script keeps the original's marker path). */
+export function copyFixtureProject(template: string, root: string): FixtureProject {
+  const dir = path.join(root, 'project');
+  fs.cpSync(template, dir, { recursive: true, preserveTimestamps: true });
+  return projectAt(dir);
+}
+
+function projectAt(dir: string): FixtureProject {
   return {
     dir,
     head: () => gitIn(dir, 'rev-parse', 'HEAD'),

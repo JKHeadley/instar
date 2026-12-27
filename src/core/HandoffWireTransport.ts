@@ -18,7 +18,7 @@
  *
  * All POSTs ride the authenticated machine channel (signedMachineFetch +
  * machineAuthMiddleware on the receiver). Injected fetch/clock for testability.
- * A handoff is strictly 1:1 with the single peer, resolved by the caller.
+ * An ack names the machine that began the handoff; begin and yield go to the peer the caller resolves.
  */
 
 import { signedMachineFetch } from '../server/machineAuth.js';
@@ -35,8 +35,8 @@ export interface HandoffWirePeer {
 export interface HandoffWireTransportDeps {
   selfMachineId: string;
   signingKeyPem: string;
-  /** Resolve the single counterpart machine for a handoff (excludes self). */
-  peer: () => HandoffWirePeer | null;
+  /** Resolve the counterpart machine for a handoff (excludes self): the named one, or the caller's choice when none is named. */
+  peer: (machineId?: string) => HandoffWirePeer | null;
   /** @deprecated ignored: each attempt's sequence comes from signedMachineFetch. */
   nextSequence?: () => number;
   fetchImpl?: typeof fetch;
@@ -59,8 +59,8 @@ export class HandoffWireTransport {
   private fetchImpl(): typeof fetch {
     return this.d.fetchImpl ?? fetch;
   }
-  private async post(path: string, body: unknown): Promise<boolean> {
-    const peer = this.d.peer();
+  private async post(path: string, body: unknown, to?: string): Promise<boolean> {
+    const peer = this.d.peer(to);
     if (!peer) {
       this.log(`no peer for ${path}`);
       return false;
@@ -127,9 +127,9 @@ export class HandoffWireTransport {
 
   // ── INCOMING side ──────────────────────────────────────────────
 
-  /** Send this machine's "caught up" ack to the outgoing machine. */
-  async sendAck(ack: HandoffAck): Promise<boolean> {
-    return this.post('/api/handoff/ack', { ack });
+  /** Send this machine's "caught up" ack to the machine that began the handoff. */
+  async sendAck(ack: HandoffAck, to: string): Promise<boolean> {
+    return this.post('/api/handoff/ack', { ack }, to);
   }
 
   /** Register the handler the /api/handoff/yield route invokes (incoming side). */

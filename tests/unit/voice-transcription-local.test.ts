@@ -5,7 +5,7 @@
  * captured whisper.cpp 1.9.5 output in tests/fixtures/voice/. Where the real programs are installed
  * (the Studio), a few cases also run them on the real Opus fixtures.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -72,6 +72,19 @@ function makeRig(opts: { whisper?: string | null; ffmpeg?: string | null; model?
   fs.writeFileSync(audio, 'not really ogg; the fake ffmpeg ignores it');
   const env: NodeJS.ProcessEnv = { PATH: bin };
   return { root, home, bin, models, lockDir, audio, env, local: { env, homeDir: home, fixedDirs: [], lockDir, noCache: true } };
+}
+
+/**
+ * A whisper that runs until the test lets it go, instead of for a fixed time: it says it is running, then
+ * waits for `release()`. It also ends by itself when its rig is removed, or after about 30 s.
+ */
+const HELD_WHISPER = `touch "$0.started"; n=0; while [ -e "$0" ] && [ ! -e "$0.release" ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n+1)); done; cat "${REAL_SPEECH_STDOUT}"`;
+function held(r: Rig): { running: () => Promise<void>; release: () => void } {
+  const program = path.join(r.bin, 'whisper-cli');
+  return {
+    running: () => vi.waitFor(() => expect(fs.existsSync(`${program}.started`)).toBe(true), { timeout: 15_000, interval: 10 }),
+    release: () => fs.writeFileSync(`${program}.release`, ''),
+  };
 }
 
 let rigs: Rig[] = [];
@@ -226,9 +239,18 @@ describe('transcribeLocally', () => {
   });
 
   it('kills a stuck whisper at the deadline and reports took too long', async () => {
-    const r = rig({ whisper: 'sleep 30' });
+    // Once the audio is converted the clock moves on to half a second before the deadline: the real kill of
+    // the real `sleep 30` is what this waits for, without waiting out the time before it.
+    const r = rig({ whisper: 'sleep 30', ffmpeg: 'for a; do out="$a"; done; cp "$(dirname "$0")/../source.wav" "$out"; touch "$0.converted"' });
     const started = Date.now();
-    const err = await transcribeLocally(r.audio, { ...r.local, deadline: Date.now() + 1_500 }).catch((e) => e);
+    const deadline = started + 30_000;
+    const converted = path.join(r.bin, 'ffmpeg.converted');
+    let skipped = 0;
+    const now = () => {
+      if (!skipped && fs.existsSync(converted)) skipped = deadline - 500 - Date.now();
+      return Date.now() + skipped;
+    };
+    const err = await transcribeLocally(r.audio, { ...r.local, deadline, now }).catch((e) => e);
     expect(err.kind).toBe('timeout');
     // A whisper that is NOT killed runs the full 30 s of `sleep 30`; being well under half of that proves
     // the deadline kill. A fixed 5 s cap measured the verifier's load, not the kill (see the hold-back
@@ -238,21 +260,25 @@ describe('transcribeLocally', () => {
   });
 
   it('fails fast as busy when a note cannot fit behind the running job', async () => {
-    const r = rig({ wav: wavBuffer(30, 8000), whisper: `sleep 2; cat "${REAL_SPEECH_STDOUT}"` });
+    const r = rig({ wav: wavBuffer(30, 8000), whisper: HELD_WHISPER });
+    const whisper = held(r);
     const long = transcribeLocally(r.audio, { ...r.local, deadline: Date.now() + 120_000 });
-    await new Promise((res) => setTimeout(res, 400)); // let it measure and publish its estimate
+    await whisper.running(); // it has measured the audio and published its estimate
     const err = await transcribeLocally(r.audio, { ...r.local, deadline: Date.now() + 10_000 }).catch((e) => e);
+    whisper.release();
     expect(err.kind).toBe('busy');
     await long;
   });
 
   it('serves waiting notes earliest deadline first', async () => {
-    const r = rig({ wav: wavBuffer(1, 8000), whisper: `sleep 0.3; cat "${REAL_SPEECH_STDOUT}"` });
+    const r = rig({ wav: wavBuffer(1, 8000), whisper: HELD_WHISPER });
+    const whisper = held(r);
     const order: string[] = [];
     const first = transcribeLocally(r.audio, { ...r.local, deadline: Date.now() + 60_000 }).then(() => order.push('first'));
-    await new Promise((res) => setTimeout(res, 50));
+    await whisper.running();
     const late = transcribeLocally(r.audio, { ...r.local, deadline: Date.now() + 120_000 }).then(() => order.push('long-deadline'));
     const soon = transcribeLocally(r.audio, { ...r.local, deadline: Date.now() + 50_000 }).then(() => order.push('short-deadline'));
+    whisper.release(); // both notes are queued: a note takes its place in line inside the call itself
     await Promise.all([first, late, soon]);
     expect(order).toEqual(['first', 'short-deadline', 'long-deadline']);
   });

@@ -188,7 +188,7 @@ describe('Planned handoff E2E (two real servers, full conductor)', () => {
     // acquisition is spied (the lease CAS itself is covered by the FencedLease
     // tests in PR #419); here we prove the yield TRIGGERS it with A's id.
     const receiverWiringB = createHandoffReceiverWiring({
-      sendAck: (ack) => handoffWireB.sendAck(ack),
+      sendAck: (ack, to) => handoffWireB.sendAck(ack, to),
       acquireLeaseOnConsent: async (from) => { acquireCalls.push(from); return true; },
       getTopicHistory: () => bHistory,
       logger: () => {},

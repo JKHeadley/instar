@@ -23,7 +23,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { countRegistryArticles, sha256, resolveStandardsRegistry, earnsVerified, registryMirrorPaths, holdsAuthoredConstitution } from '../../src/core/standardsRegistryPath.js';
-import { computeCoverage } from '../../src/core/StandardsEnforcementAuditor.js';
+import { computeCoverage, stripComments } from '../../src/core/StandardsEnforcementAuditor.js';
 import { ensureRegistryAsset } from '../setup/ensure-registry-asset.globalSetup.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -579,6 +579,27 @@ function registryCode(file: string): string {
   return code;
 }
 
+/**
+ * The src/ files that settle every marker of the packed index: for each one, the first file whose code (as
+ * the auditor reads it, without comments) names it. Null when one is not found, so the caller takes all of src/.
+ */
+function filesNamingMarkers(markers: string[]): string[] | null {
+  const open = new Set(markers);
+  const files: string[] = [];
+  for (const file of registrySourceFiles()) {
+    if (open.size === 0) break;
+    const code = registryCode(file);
+    const maybe = [...open].filter((marker) => code.includes(marker));
+    if (maybe.length === 0) continue;
+    const audited = stripComments(fs.readFileSync(file, 'utf-8'));
+    const named = maybe.filter((marker) => new RegExp(`\\b${marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(audited));
+    if (named.length === 0) continue;
+    files.push(file);
+    for (const marker of named) open.delete(marker);
+  }
+  return open.size === 0 ? files : null;
+}
+
 describe('the test-only override cannot become a production path', () => {
   /**
    * Cross-model review round 1, finding 2: `resolveStandardsRegistry(explicitPath?)`
@@ -843,14 +864,29 @@ describe('a REAL resolution earns verified end-to-end — no hand-built literals
     try {
       // Preserve the real source inputs used by marker and route discovery,
       // plus the packed index's file refs. Copy no working-tree or home state.
+      // Of src/ the audit needs the server files (routes), one file per marker and
+      // the file refs, not all of it: `before` below is verified only when this tree
+      // reproduces the packed index exactly, so a missing input fails the case.
       fs.mkdirSync(path.join(fixture, '.git'));
       fs.mkdirSync(path.join(fixture, 'docs', 'specs'), { recursive: true });
-      fs.cpSync(path.join(ROOT, 'src'), path.join(fixture, 'src'), { recursive: true });
       const index = JSON.parse(fs.readFileSync(GUARD_INDEX, 'utf-8')) as {
-        guards: Array<{ kind: string; ref: string }>;
+        guards: Array<{ kind: string; ref: string; refResolves: boolean }>;
       };
+      const naming = filesNamingMarkers(index.guards.filter((g) => g.kind === 'marker' && g.refResolves).map((g) => g.ref));
+      if (naming === null) {
+        fs.cpSync(path.join(ROOT, 'src'), path.join(fixture, 'src'), { recursive: true });
+      } else {
+        const server = path.join(ROOT, 'src', 'server');
+        const routes = fs.readdirSync(server).filter((name) => name.endsWith('.ts')).map((name) => path.join(server, name));
+        fs.mkdirSync(path.join(fixture, 'src', 'core'), { recursive: true });
+        for (const file of [...routes, ...naming]) {
+          const target = path.join(fixture, path.relative(ROOT, file));
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.copyFileSync(file, target);
+        }
+      }
       for (const guard of index.guards) {
-        if (guard.kind !== 'file' || guard.ref.startsWith('src/')) continue;
+        if (guard.kind !== 'file') continue;
         const source = path.resolve(ROOT, guard.ref);
         const target = path.resolve(fixture, guard.ref);
         // Registry refs are inputs, never authority to copy outside the fixture.
@@ -858,7 +894,8 @@ describe('a REAL resolution earns verified end-to-end — no hand-built literals
         expect(target.startsWith(fixture + path.sep)).toBe(true);
         if (!fs.existsSync(source)) continue;
         fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.copyFileSync(source, target);
+        if (fs.statSync(source).isDirectory()) fs.cpSync(source, target, { recursive: true });
+        else fs.copyFileSync(source, target);
       }
       fs.writeFileSync(authored, original);
       expect(holdsAuthoredConstitution(fixture)).toBe(true);

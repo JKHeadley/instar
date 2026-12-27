@@ -14,7 +14,7 @@
  * each. The nine invariants are asserted per-fixture.
  */
 
-import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -140,17 +140,34 @@ describe('Seamless Migration Guarantee suite', () => {
     describe(`fixture: ${fixtureName}`, () => {
       let preMigrationJobs: any[];
       let shape: ShapeSpec;
+      // One real migration of this shape. Cases that only read its result share it; a case that goes on
+      // changing the state works on its own copy (copyMigrated).
+      let migratedRoot: string;
+      let migrated: { stateDir: string; jobsJsonBefore: string; outcome: MigrationOutcome };
+      const copyMigrated = (): string => {
+        const stateDir = path.join(workspace, '.instar');
+        fs.cpSync(migrated.stateDir, stateDir, { recursive: true });
+        return stateDir;
+      };
 
-      beforeEach(() => {
+      beforeAll(() => {
         shape = loadShape(fixtureName);
         const baseJobs = getDefaultJobs(PORT_SENTINEL);
         preMigrationJobs = applyTransformations(baseJobs as any[], shape.transformations);
+        migratedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-mg-shared-'));
+        const { stateDir } = setupAgent(migratedRoot, preMigrationJobs, shape.preExistingSchedule);
+        const jobsJsonBefore = fs.readFileSync(path.join(stateDir, 'jobs.json'), 'utf-8');
+        const outcome = jobsMigrate({ agentStateDir: stateDir, packageRoot: REPO_ROOT, defaultAction: 'fork' });
+        migrated = { stateDir, jobsJsonBefore, outcome };
+      });
+
+      afterAll(() => {
+        if (migratedRoot) SafeFsExecutor.safeRmSync(migratedRoot, { recursive: true, force: true, operation: 'migration-guarantee.test shared cleanup' });
       });
 
       // ── Invariant 1: Zero job loss ────────────────────────────────────
       it('invariant 1 — zero job loss', () => {
-        const { stateDir } = setupAgent(workspace, preMigrationJobs, shape.preExistingSchedule);
-        const outcome = jobsMigrate({ agentStateDir: stateDir, packageRoot: REPO_ROOT, defaultAction: 'fork' });
+        const { outcome } = migrated;
 
         const preSlugs = new Set(preMigrationJobs.map((j) => j.slug));
         const accountedFor = new Set<string>();
@@ -169,8 +186,7 @@ describe('Seamless Migration Guarantee suite', () => {
 
       // ── Invariant 2: Zero schedule drift ──────────────────────────────
       it('invariant 2 — zero schedule drift for migrated entries', () => {
-        const { stateDir } = setupAgent(workspace, preMigrationJobs, shape.preExistingSchedule);
-        const outcome = jobsMigrate({ agentStateDir: stateDir, packageRoot: REPO_ROOT, defaultAction: 'fork' });
+        const { stateDir, outcome } = migrated;
         expect(outcome.status).toBe('completed');
 
         // For every migrated entry, the manifest's schedule + enabled
@@ -208,10 +224,8 @@ describe('Seamless Migration Guarantee suite', () => {
 
       // ── Invariant 5: One-button rollback ──────────────────────────────
       it('invariant 5 — --abandon restores pre-migration state cleanly', () => {
-        const { stateDir } = setupAgent(workspace, preMigrationJobs, shape.preExistingSchedule);
-        const jobsJsonBefore = fs.readFileSync(path.join(stateDir, 'jobs.json'), 'utf-8');
-
-        jobsMigrate({ agentStateDir: stateDir, packageRoot: REPO_ROOT, defaultAction: 'fork' });
+        const stateDir = copyMigrated();
+        const { jobsJsonBefore } = migrated;
         expect(fs.existsSync(path.join(stateDir, 'jobs', 'schedule'))).toBe(true);
 
         const abandonOutcome = jobsMigrate({ agentStateDir: stateDir, packageRoot: REPO_ROOT, abandon: true });
@@ -225,8 +239,7 @@ describe('Seamless Migration Guarantee suite', () => {
 
       // ── Invariant 7: Transactional safety (backup-first) ─────────────
       it('invariant 7 — pre-migrate backup is written before any other change', () => {
-        const { stateDir } = setupAgent(workspace, preMigrationJobs, shape.preExistingSchedule);
-        const outcome = jobsMigrate({ agentStateDir: stateDir, packageRoot: REPO_ROOT, defaultAction: 'fork' });
+        const { outcome } = migrated;
         expect(outcome.status).toBe('completed');
         expect(outcome.backupPath).toBeDefined();
         expect(fs.existsSync(outcome.backupPath!)).toBe(true);
@@ -254,8 +267,7 @@ describe('Seamless Migration Guarantee suite', () => {
 
       // ── Idempotency ───────────────────────────────────────────────────
       it('idempotency — re-running migration produces byte-stable on-disk state', () => {
-        const { stateDir } = setupAgent(workspace, preMigrationJobs, shape.preExistingSchedule);
-        jobsMigrate({ agentStateDir: stateDir, packageRoot: REPO_ROOT, defaultAction: 'fork' });
+        const stateDir = copyMigrated();
         const snapshot1 = snapshotSchedule(stateDir);
         jobsMigrate({ agentStateDir: stateDir, packageRoot: REPO_ROOT, defaultAction: 'fork' });
         const snapshot2 = snapshotSchedule(stateDir);

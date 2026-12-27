@@ -67,10 +67,21 @@ describe('HandoffWireTransport', () => {
   it('sendAck POSTs the echo to /api/handoff/ack', async () => {
     const fetchImpl = vi.fn(async () => ({ ok: true })) as any;
     const t = make({ machineId: 'm_b', url: 'http://m_b' }, fetchImpl);
-    expect(await t.sendAck(ACK)).toBe(true);
+    expect(await t.sendAck(ACK, 'm_b')).toBe(true);
     const [url, opts] = fetchImpl.mock.calls[0];
     expect(url).toBe('http://m_b/api/handoff/ack');
     expect(JSON.parse(opts.body).ack.tailSeq).toBe(12);
+  });
+
+  it('sends the ack to the machine that began the handoff, although another one stands first', async () => {
+    const asked: Array<string | undefined> = [];
+    const t = new HandoffWireTransport({
+      selfMachineId: 'm_a', signingKeyPem: privateKey, fetchImpl: vi.fn(async () => ({ ok: true })) as any,
+      peer: (to) => { asked.push(to); return { machineId: 'm_b', url: 'http://m_b' }; },
+    });
+    await t.sendAck(ACK, 'm_b');
+    await t.sendYield();
+    expect(asked).toEqual(['m_b', undefined]);
   });
 
   it('recordYield invokes the registered onYield handler', () => {
@@ -84,7 +95,7 @@ describe('HandoffWireTransport', () => {
   it('no peer → sendYield/sendAck are false (cannot reach a counterpart)', async () => {
     const t = make(null, vi.fn());
     expect(await t.sendYield()).toBe(false);
-    expect(await t.sendAck(ACK)).toBe(false);
+    expect(await t.sendAck(ACK, 'm_b')).toBe(false);
   });
 
   it('recordAck with no pending awaitAck is a safe no-op', () => {

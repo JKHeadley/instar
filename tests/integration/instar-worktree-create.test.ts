@@ -14,7 +14,7 @@
  * is covered by the file-level non-overlap assertion in the last test.
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
@@ -40,11 +40,13 @@ function git(args: string[], cwd: string): string {
   return execFileSync('git', args, { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
-function makeFixture(): Fixture {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'iwm-int-'));
-  const agentName = 'integ-agent';
-  const instarHome = path.join(tmp, '.instar-root');
-  const agentHome = path.join(instarHome, 'agents', agentName);
+const AGENT_NAME = 'integ-agent';
+const FAKE_REMOTE = 'git@github.com:instar-ai/instar.git';
+
+/** The agent home and repo every case starts from: built once per file, copied for each case (makeFixture). */
+function buildTemplate(): string {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'iwm-int-template-'));
+  const agentHome = path.join(tmp, '.instar-root', 'agents', AGENT_NAME);
   fs.mkdirSync(path.join(agentHome, '.instar'), { recursive: true });
   fs.writeFileSync(path.join(agentHome, '.instar', 'AGENT.md'), '# Agent\n');
 
@@ -70,7 +72,6 @@ function makeFixture(): Fixture {
   fs.mkdirSync(path.join(bareRepo, '.husky'), { recursive: true });
   fs.writeFileSync(path.join(bareRepo, '.husky', 'pre-commit'), 'npm run lint\nnode scripts/instar-dev-precommit.js\n');
   fs.mkdirSync(path.join(bareRepo, '.husky', '_'), { recursive: true });
-  writeStandInScript(path.join(bareRepo, '.husky', '_', 'pre-commit'), '#!/bin/sh\n. "$(dirname "$0")/h"\n');
   fs.writeFileSync(path.join(bareRepo, '.husky', '_', 'h'), '#!/usr/bin/env sh\nexit 0\n');
   fs.chmodSync(path.join(bareRepo, '.husky', '_', 'h'), 0o755);
   execFileSync('git', ['-C', bareRepo, 'config', 'core.hooksPath', '.husky/_'], { stdio: 'pipe' });
@@ -91,20 +92,29 @@ function makeFixture(): Fixture {
   execFileSync('git', ['-C', bareRepo, 'add', 'package.json', 'src/core/GitSync.ts', 'tsconfig.json', '.husky/pre-commit', 'scripts/fake-husky.mjs'], { stdio: 'pipe' });
   execFileSync('git', ['-C', bareRepo, 'commit', '-m', 'init'], { stdio: 'pipe' });
   // Allowlisted remote URL.
-  const fakeRemote = 'git@github.com:instar-ai/instar.git';
-  execFileSync('git', ['-C', bareRepo, 'config', 'remote.origin.url', fakeRemote], { stdio: 'pipe' });
+  execFileSync('git', ['-C', bareRepo, 'config', 'remote.origin.url', FAKE_REMOTE], { stdio: 'pipe' });
   // origin/HEAD shorthand — fetch refs/heads/main into refs/remotes/origin/main
   // so the manager's base-branch resolution has something to point at.
   execFileSync('git', ['-C', bareRepo, 'update-ref', 'refs/remotes/origin/main', 'HEAD'], { stdio: 'pipe' });
   execFileSync('git', ['-C', bareRepo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'], { stdio: 'pipe' });
+  return tmp;
+}
 
+/** This case's own copy of the template, so nothing a case writes reaches another one. */
+function makeFixture(template: string): Fixture {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'iwm-int-'));
+  fs.cpSync(template, tmp, { recursive: true, preserveTimestamps: true });
+  const instarHome = path.join(tmp, '.instar-root');
+  const bareRepo = path.join(tmp, 'repo');
+  // Written per case, not in the template: a copied stand-in is a new executable, which macOS scans at its first start.
+  writeStandInScript(path.join(bareRepo, '.husky', '_', 'pre-commit'), '#!/bin/sh\n. "$(dirname "$0")/h"\n');
   return {
     instarHome,
-    agentHome,
-    agentName,
+    agentHome: path.join(instarHome, 'agents', AGENT_NAME),
+    agentName: AGENT_NAME,
     bareRepo,
-    registryLookup: () => new Set([agentName]),
-    repoAllowlist: [fakeRemote],
+    registryLookup: () => new Set([AGENT_NAME]),
+    repoAllowlist: [FAKE_REMOTE],
   };
 }
 
@@ -113,9 +123,12 @@ function cleanup(fix: Fixture): void {
 }
 
 describe('createWorktree (integration)', () => {
+  let template: string;
   let fix: Fixture;
 
-  beforeEach(() => { fix = makeFixture(); });
+  beforeAll(() => { template = buildTemplate(); });
+  afterAll(() => { fs.rmSync(template, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  beforeEach(() => { fix = makeFixture(template); });
   afterEach(() => { vi.restoreAllMocks(); cleanup(fix); });
 
   it.skipIf(process.platform !== 'darwin')('uses the verified provider before the SQLite and hook checks', async () => {
