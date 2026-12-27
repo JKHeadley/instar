@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-the-spare-copy-is-known-again-after-a-restart",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T21:41:52.531Z",
+  "artifactPath": "upgrades/side-effects/group-the-spare-copy-is-known-again-after-a-restart.md",
+  "artifactSha256": "2e634bf3baf481e3284ef3b76f4386b35c77aa65a088e4b45880d924b79bfe80",
+  "coveredFiles": [
+    "src/core/HeldInServiceCopy.ts",
+    "tests/unit/held-in-service-copy.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One file changes one of the proofs of ownership. The other proofs and the check before every removal stay.",
+  "eli16Path": "upgrades/side-effects/the-spare-copy-is-known-again-after-a-restart.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-spare-copy-is-known-again-after-a-restart.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4d504cc923d7ffa0c15307a915d12716f9279e27ee13fb07fcaf6c0e5f76d9e3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T21:41:52.791Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
