@@ -648,20 +648,20 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "Subscription provider, framework and account-status enum definitions reached through the excluded account pool. Constants and type vocabulary only; no Stage-B composer, observation, receipt or recovery logic."
     }
   ],
-  "fingerprint": "f1aacb47b41db1f9385f30b67cd53dfe1febac2ea1e555dbd61f5002ac55512f",
-  "artifactDigest": "a2db23a95530681953ffa3002ab14e349ebf53d19be2a54c1f4afacc3aead997",
+  "fingerprint": "322c97356dfe54d7946b8667117866b8a792bc9d7cb30d4c4694a8ce5ab490ac",
+  "artifactDigest": "5edb89654b5115b3af410a85f25acca0c89a7f2bda8541745ee05e33730ef493",
   "fileHashes": {
     "src/core/CodexComposerAdapter.ts": "8d4753c45f317092f3d1e8d6e5a73a875dbf046cbac20066220fa036b4f0e065",
-    "src/core/CodexDeliveryObserver.ts": "0d70e29ef427af8ceda05a2434858639b48f120edc3490a439c90c26ab450fe3",
+    "src/core/CodexDeliveryObserver.ts": "a25c64dace6df4721b68c7bff90d432cf58d7594a01f2c4f038ce71599a23c4e",
     "src/core/CodexLifecycleProductionComposition.ts": "a94897fbd317af61c5ea8d09da7484b2799b985ef44af2e2cc304f769fff62a4",
-    "src/core/InboundDeliveryStore.ts": "9a20293ef6cf10938718e64cae357d51c14605b17631d13c0001cb4710c1c9b2",
+    "src/core/InboundDeliveryStore.ts": "eb54da3eec8261505dc2c0f462c71bf747ebecb91c3bdee0668d4b0ca23ff497",
     "src/core/SessionRecoveryChannel.ts": "d38b8ebc6d073008ae2d9f9109a254019813499d5d327a3ff00e4b2a72272b65",
     "src/core/SessionRecoveryConsumer.ts": "6a00ca4993d188f1c95eaa7d156795804f00f7e10e600ea12fa2e8cd40423268",
     "src/core/StageBStartupReadiness.ts": "92275608368d44abc98802f9a445acc6419fd57bddb8c2e4935f32961d401183"
   },
-  "boundAt": "2026-12-21",
-  "boundBy": "echo (fresh exact-candidate certification, topic 59199, 2026-09-04)",
-  "note": "Fresh binding after the first candidate correctly failed closed on three busy-session false-unknown outcomes. Candidate cfe468dc5 then passed 50/50 deliveries over 7,213,141 ms, the full required case matrix, 30/30 responsiveness samples, and zero forbidden outcomes; its signed evidence digest is bound here. On 2026-10-27 the unrelated shared script protocol was classified as excluded; certified hashes and signed evidence are unchanged. On 2026-11-07, storageMachineName and channelIdentity were classified as diagnostic-only exclusions; certified hashes and signed evidence remain unchanged. On 2026-11-17, codexCapabilities (Codex CLI model probe, newly reached through the excluded Codex provider) was classified as an exclusion; certified hashes and signed evidence remain unchanged. On 2026-11-23, the routine Sol quota/account/config dependency closure (13 modules, reached through erased shared-type imports) was explicitly classified outside the Stage-B inbound-delivery subject under Chief directive 5ed1e0b9. The seven certified hashes, fingerprint and signed artifact remain unchanged; no fresh canary result is claimed."
+  "boundAt": "2026-12-27",
+  "boundBy": "echo (signed two-hour trial, approved by a non-author reviewer, 2026-12-26)",
+  "note": "Fresh binding for the reader that steps over unknown record kinds and ends interrupted turns. The candidate that was tried is 597fea6e. In its trial of 2026-12-26 all 67 messages were delivered in 7,453,378 ms, with two server restarts, two interrupted turns and one move between two machines, and with every forbidden outcome at zero. The trial proves the way in, from the server to the conversation, and not the answers. Its signed evidence digest is bound here; the evidence of September 2026 stays withdrawn. The notes below are from the bindings before it. On 2026-10-27 the unrelated shared script protocol was classified as excluded; certified hashes and signed evidence are unchanged. On 2026-11-07, storageMachineName and channelIdentity were classified as diagnostic-only exclusions; certified hashes and signed evidence remain unchanged. On 2026-11-17, codexCapabilities (Codex CLI model probe, newly reached through the excluded Codex provider) was classified as an exclusion; certified hashes and signed evidence remain unchanged. On 2026-11-23, the routine Sol quota/account/config dependency closure (13 modules, reached through erased shared-type imports) was explicitly classified outside the Stage-B inbound-delivery subject under Chief directive 5ed1e0b9. The seven certified hashes, fingerprint and signed artifact remain unchanged; no fresh canary result is claimed."
 } as const;
 
 export type StageBCertifiedSet = typeof STAGE_B_CERTIFIED_SET;

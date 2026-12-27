@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-27T06:06:01.825Z",
+  "slug": "group-codex-reader-steps-over",
+  "headCommit": "1125e970d28c49e0465bffc932fcc5483b5b6568",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 300,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/CodexDeliveryObserver.ts",
+      "src/core/InboundDeliveryStore.ts",
+      "src/core/SessionManager.ts",
+      "src/data/codexStageBReleaseEvidence.ts",
+      "src/data/stageBCertifiedSet.ts"
+    ],
+    "addedLines": 213,
+    "deletedLines": 87
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0620735693f671c40c2c0fab27b57199415dd960fea4fbe43ba1645559fb9497",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change starts and repeats nothing new. No registered class names this fault."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three runtime files for the behaviour, and two for the evidence of the trial. No migration. To undo it, revert the commit; the reader is then off again.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T06-05-32-747Z-group-codex-reader-steps-over-3e4066e9.json",
+      "hash": "2d00d9a0ac3ee981dbf31e4e86f5fd6b6a24f477",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-codex-reader-steps-over.md",
+      "hash": "7168d56f19455c54ccd7e815ab9e37877f81b94b",
+      "stagedHash": "7168d56f19455c54ccd7e815ab9e37877f81b94b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 93
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 170
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 151
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 49
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 256
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 255
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 156
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 20
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 115
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 596
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/CodexDeliveryObserver.ts",
+        "added": 118,
+        "deleted": 50,
+        "baseBlob": "8322cbf7e80f73f70535e059b03b429a9dcadf31",
+        "stagedBlob": "c278d2b0fdd7b852f15f22af14ddbea8a82e8f1d"
+      },
+      {
+        "path": "src/core/InboundDeliveryStore.ts",
+        "added": 51,
+        "deleted": 9,
+        "baseBlob": "0262818b294bdfa9600c297163cf36cc7fbc8058",
+        "stagedBlob": "d2d46e02a5496c82a35c5ec0a5f06da6e64c511c"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 18,
+        "deleted": 1,
+        "baseBlob": "2e6b4d8bee798b255ae53cd85e60875f9ada00fe",
+        "stagedBlob": "770ca4156c7ad1475f02750f9fd24cdc1358934d"
+      },
+      {
+        "path": "src/data/codexStageBReleaseEvidence.ts",
+        "added": 19,
+        "deleted": 20,
+        "baseBlob": "8a125a39747a305a2b60623df8ec1677e920c5d7",
+        "stagedBlob": "c8d457a0a4ec44611719568bac9f9be47e15fd4d"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 7,
+        "deleted": 7,
+        "baseBlob": "3d9d49d62f3e1da7cbbdeced8d1afda11e8690d3",
+        "stagedBlob": "9f8fea55de1860b4b89692c610909272e75883e1"
+      }
+    ]
+  }
+}

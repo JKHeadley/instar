@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-codex-reader-steps-over",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T06:05:32.747Z",
+  "artifactPath": "upgrades/side-effects/group-codex-reader-steps-over.md",
+  "artifactSha256": "71022cd657061a0f4158b1ee30ee7fd38fe96cadf142bc0c1d54d52abdbaa927",
+  "coveredFiles": [
+    "src/core/CodexDeliveryObserver.ts",
+    "src/core/InboundDeliveryStore.ts",
+    "src/core/SessionManager.ts",
+    "src/data/codexStageBReleaseEvidence.ts",
+    "src/data/stageBCertifiedSet.ts",
+    "tests/unit/CodexDeliveryObserver.test.ts",
+    "tests/unit/InboundDeliveryStore.test.ts",
+    "tests/unit/moved-message-not-blocking.test.ts",
+    "tests/unit/stage-b-evidence-code-binding.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three runtime files for the behaviour, and two for the evidence of the trial. No migration. To undo it, revert the commit; the reader is then off again.",
+  "eli16Path": "upgrades/side-effects/codex-reader-steps-over.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-codex-reader-steps-over.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0620735693f671c40c2c0fab27b57199415dd960fea4fbe43ba1645559fb9497",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T06:05:33.378Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change starts and repeats nothing new. No registered class names this fault."
+  }
+}

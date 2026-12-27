@@ -1966,6 +1966,17 @@ export class SessionManager extends EventEmitter {
           );
         },
         onSustainedFailure: (episode) => this.emit('codexObserverSustainedFailure', episode),
+        onRolloutProblem: (problem) => DegradationReporter.getInstance().report({
+          feature: 'CodexDeliveryObserver',
+          primary: 'Read each Codex transcript to its end to confirm that messages were taken in',
+          fallback: problem.kind === 'stalled'
+            ? 'Open messages of that conversation are marked unknown; reading starts again at its next message'
+            : 'The unknown record is skipped and reading goes on',
+          reason: `rollout-schema-unsupported: ${problem.kind}: ${problem.reason}`,
+          impact: problem.kind === 'stalled'
+            ? 'A message that was typed but not submitted there gets no second try'
+            : 'None now; the reader should learn the new record kind',
+        }),
         capturePane: (delivery) => {
           const session = this.state.listSessions({ status: 'running' })
             .find((candidate) => candidate.tmuxSession === delivery.incarnation);
@@ -11998,10 +12009,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // A submit is still in flight for this pane (CMT-2537): leave the row
       // prepared; the next monitor tick drains it once the pane is free.
       if (this.injectionSequencer().isBusy(delivery.incarnation)) continue;
+      // A message can come in before the record of a move does (seen 26 Dec 2026).
+      const ownerEpoch = this.ownerEpochForConversation(delivery.conversationId);
+      if (delivery.ownerEpoch === 0 && ownerEpoch > 0) {
+        this.inboundDeliveries.adoptEarlyRows(delivery.conversationId, this.localMachineId(), ownerEpoch);
+        delivery = this.inboundDeliveries.get(delivery.conversationId, delivery.deliveryId) ?? delivery;
+      }
       if (!this.inboundDeliveries.ownsLiveDelivery(
         delivery.conversationId, delivery.deliveryId, delivery.ownerMachineId, delivery.ownerEpoch,
       ) || this.localMachineId() !== delivery.ownerMachineId
-        || this.ownerEpochForConversation(delivery.conversationId) !== delivery.ownerEpoch) continue;
+        || ownerEpoch !== delivery.ownerEpoch) continue;
       const envelope = this.inboundDeliveries.openReplayEnvelope(
         delivery.conversationId, delivery.deliveryId, this.inboundDeliveryHmacKey,
       );

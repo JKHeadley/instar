@@ -203,3 +203,45 @@ it('a machine never types a copy while the record names another machine as owner
   await here.drainUntilTyped('text of waiting');
   expect(ownEpoch(null, 'local')).toBe(0);
 });
+
+// Seen on 26 Dec 2026: the new machine got two messages about four seconds before the record that names it as
+// owner. They were filed under number 0, the record then said 14, and nobody typed them.
+it('a message that arrives before the record of the move is typed once the record is there', async () => {
+  const here = moveToNewMachine(oldMachine('consumed'));
+  here.seam.ownerEpochForConversation = () => 0;
+  here.startNewConversation();
+  for (const early of ['early text one', 'early text two']) expect(here.manager.sendInput(C, early)).toBe(true);
+  here.seam.ownerEpochForConversation = () => 3;
+  await here.answerFirst();
+  for (const next of ['text of waiting', 'early text one', 'early text two']) {
+    await here.drainUntilTyped(next);
+    const row = here.store.observableDeliveries(100).find((r) => r.transportState === 'dispatched')!;
+    expect(here.store.recordTranscriptConsumed(C, row.deliveryId, `turn of ${next}`, 30)).toBe(true);
+    expect(here.store.recordResponded(C, row.deliveryId, `turn of ${next}`, 40)).toBe(true);
+  }
+  here.seam.dispatchPreparedInboundDeliveries();
+  for (const t of ['text of waiting', 'early text one', 'early text two']) {
+    expect(here.typed().filter((x) => x.includes(t)), t).toHaveLength(1);
+  }
+});
+
+it('only an untyped message of this machine gets the new number', () => {
+  const store = oldMachine('unseen');
+  store.prepare({ conversationId: C, deliveryId: 'early', incarnation: C, framework: 'codex-cli', envelope: 'x', hmacKey: 'old-key', ownerMachineId: 'old', ownerEpoch: 0 });
+  expect(store.adoptEarlyRows(C, 'other', 5)).toBe(0);
+  expect(store.adoptEarlyRows('another-conversation', 'old', 5)).toBe(0);
+  expect(store.adoptEarlyRows(C, 'old', 5)).toBe(1);
+  expect(['begun', 'waiting', 'early'].map((id) => store.get(C, id)?.ownerEpoch)).toEqual([1, 1, 5]);
+});
+
+it('an early message still waiting when the conversation moves on goes with it', () => {
+  const store = InboundDeliveryStore.openMemory();
+  cleanups.push(() => store.close());
+  store.prepare({ conversationId: C, deliveryId: 'early', incarnation: C, framework: 'codex-cli', envelope: 'x', hmacKey: 'old-key', ownerMachineId: 'old', ownerEpoch: 0 });
+  const move = store.exportLiveRows({
+    conversationId: C, sourceMachineId: 'old', sourceEpoch: 1, targetMachineId: 'local', transferEpoch: 2, activeEpoch: 3,
+    localHmacKey: 'old-key', targetEncryptionPublicKey: publicKey,
+  });
+  expect(move.rowCount).toBe(1);
+  expect(store.get(C, 'early')).toMatchObject({ transferState: 'exported', ownerMachineId: 'local', ownerEpoch: 2 });
+});
