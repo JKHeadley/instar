@@ -2052,7 +2052,7 @@ export class MessagingToneGate {
       this.renderApprovalNotErrand(messageKind, errandReach ? undefined : agentReach) +
       // B25 (Echo Bugs topic 10000002750): a spec/design approval ask must carry its
       // constitution check result. Every kind except health alerts; no phrase filter.
-      (messageKind === 'health-alert' ? '' : renderSpecApprovalSection(specConstitutionChecks)) +
+      (messageKind === 'health-alert' ? '' : renderSpecApprovalSection(specConstitutionChecks, text)) +
       // B26 (waiting-on-you-links §3): rendered only when the route attached the context.
       (waitingAsk ? renderWaitingAskSection(waitingAsk) : '') +
       // sibling-machine-reach §3.3/§3.4: the OTHER MACHINES section — data AND its rule

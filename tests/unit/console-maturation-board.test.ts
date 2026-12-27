@@ -188,6 +188,22 @@ describe('rendered page (jsdom)', () => {
     return main;
   }
 
+  it('shows the no fix planned filter before the feature map and after the headline', async () => {
+    const main = await render(board([feature('harbour', 'stalled'), feature('orchard', 'live')]));
+    const parts = main.querySelectorAll('.mb-answer, .mb-tools .mb-toggle, .mb-map');
+    expect([...parts].map(part => part.className)).toEqual(['mb-answer', 'mb-toggle', 'mb-map']);
+    expect(parts[1].textContent).toContain('no fix planned');
+  });
+
+  it('filters the visible squares and map description when no fix is planned', async () => {
+    const main = await render(board([feature('harbour', 'stalled'), feature('orchard', 'live')]));
+    main.querySelector<HTMLButtonElement>('.mb-toggle')!.click();
+    expect(main.querySelectorAll('.mb-sq')).toHaveLength(1);
+    expect(main.querySelector('.mb-sq.nobody')).toBeTruthy();
+    expect(main.querySelector('.mb-map')?.getAttribute('aria-label')).toBe('1 stuck');
+    expect(main.querySelectorAll('.mb-key')).toHaveLength(2);
+  });
+
   it('shows the answer, a square per feature and plain groups — no ids on the first screen', async () => {
     const main = await render(board([feature('multiMachine.sessionPool.failoverRunner', 'regressed'), feature('a.b', 'live')]));
     expect(main.querySelector('.mb-answer')!.textContent).toBe('2 features: 1 working, 1 need attention.');

@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-map-filter-and-checked-text",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T19:56:22.733Z",
+  "artifactPath": "upgrades/side-effects/group-map-filter-and-checked-text.md",
+  "artifactSha256": "43f359aab6875405581f99ab2d13c9b234df2af48982efa7e2781d9fa4cbae1c",
+  "coveredFiles": [
+    "dashboard/console/maturation-board.js",
+    "src/core/MessagingToneGate.ts",
+    "src/core/specConstitutionCheckLedger.ts",
+    "src/data/awareness/spec-approval-constitution-check.md",
+    "tests/unit/console-maturation-board.test.ts",
+    "tests/unit/spec-approval-constitution-check.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of what one page shows and of what one check compares; no route, setting, store or right is added.",
+  "eli16Path": "upgrades/side-effects/map-filter-and-checked-text.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-map-filter-and-checked-text.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "84f5e6904100d560c55868d7616222145bfc8d619d1383570441e546e5ef9f71",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-27T19:56:23.421Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
