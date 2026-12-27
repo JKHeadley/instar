@@ -18,8 +18,11 @@ it('server startup restarts a never-started Codex session through the shared ref
 });
 
 it('server startup reports an earlier-session close to its sender, and replays the close log at boot', () => {
-  expect(server).toMatch(/sessionManager\.on\('codexEarlierSessionRowClosed'[\s\S]{0,400}attributeEarlierSessionCloseout\(messageStore, closed\)/);
-  expect(server).toMatch(/replayEarlierSessionCloseouts\(config\.stateDir, messageStore, rowState\)/);
+  expect(server).toMatch(/sessionManager\.on\('codexEarlierSessionRowClosed'[\s\S]{0,400}attributeEarlierSessionCloseout\(closeoutStore, closed\)/);
+  expect(server).toMatch(/replayEarlierSessionCloseouts\(config\.stateDir, closeoutStore, rowState\)/);
+  // The store tells the sender through the message router, also for a letter closed before that router exists.
+  expect(server).toMatch(/tellSender: \(envelope, reason\) => tellSenderOfClose\(envelope, reason\)/);
+  expect(server).toMatch(/tellSenderOfClose = \(envelope, reason\) => messageRouter\.reportTerminalFailure\(envelope, reason\);\n\s*for \(const \[envelope, reason\] of closedEarly\.splice\(0\)\)/);
   expect(server).toMatch(/notifyInboundLoss\(items, 'SUMMARY', earlierSessionCloseoutNotice\)/);
 });
 

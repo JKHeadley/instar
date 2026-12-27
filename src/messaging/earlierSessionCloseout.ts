@@ -43,6 +43,8 @@ export function agentMessageIdIn(text: string | null | undefined): string | null
 export interface CloseoutStore {
   get(messageId: string): Promise<MessageEnvelope | null>;
   updateEnvelope(envelope: MessageEnvelope): Promise<void>;
+  /** Tells the sender of a letter that was just marked failed here. */
+  tellSender?(envelope: MessageEnvelope, reason: string): void;
 }
 
 const closeReason = (incarnation: string): string =>
@@ -81,9 +83,11 @@ export async function attributeEarlierSessionCloseout(
     ...envelope.delivery,
     phase: 'failed',
     failureReason: reason,
+    noticePending: true, // in the same write, so a server that stops here still tells the sender at its next start
     transitions: [...envelope.delivery.transitions, { from: 'delivered', to: 'failed', at: now.toISOString(), reason }],
   };
   await store.updateEnvelope(envelope);
+  store.tellSender?.(envelope, reason);
   return 'recorded';
 }
 
