@@ -22775,6 +22775,15 @@ fi
   }
 
   /**
+   * Claude Code reads CLAUDE_ENV_FILE before every shell command of the session. In zsh a file
+   * pattern without a match ends the command, mostly without an error the agent sees; with
+   * no_nomatch the pattern stays as written, as in bash.
+   */
+  private keepUnmatchedPatternsLine(): string {
+    return `[ -n "\${CLAUDE_ENV_FILE:-}" ] && echo '[ -n "\${ZSH_VERSION:-}" ] && setopt no_nomatch || :' >> "$CLAUDE_ENV_FILE"`;
+  }
+
+  /**
    * The clear-seed hook (context-budget-layered-summaries §9.2 rung 1). Runs on
    * SessionStart with source "clear". It prints a fold packet ONLY when the
    * FoldCoordinator staged one for exactly this Instar session: a pointer at
@@ -22796,6 +22805,7 @@ fi
     return `#!/bin/bash
 # Clear-seed hook (context-budget-layered-summaries §9.2 rung 1).
 # Silent unless a staged, verified, single-use fold packet exists for this session.
+${this.keepUnmatchedPatternsLine()}
 INSTAR_DIR="\${CLAUDE_PROJECT_DIR:-.}/.instar"
 CB_STATE_ROOT="\$INSTAR_DIR"
 if [ -n "\$INSTAR_AGENT_HOME" ] && [ -d "\$INSTAR_AGENT_HOME/.instar" ]; then
@@ -22947,6 +22957,7 @@ fi`;
 # \`bash -x\` would otherwise print it where the request headers are built.
 { set +x; } 2>/dev/null
 INSTAR_DIR="\${CLAUDE_PROJECT_DIR:-.}/.instar"
+${this.keepUnmatchedPatternsLine()}
 
 ${this.irCurlShellFunction('session-start')}
 

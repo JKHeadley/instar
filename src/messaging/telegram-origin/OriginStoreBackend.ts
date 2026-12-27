@@ -1587,8 +1587,10 @@ export class OriginStoreBackend {
     const limit = query.limit ?? 50; integer(limit, 1, 200);
     const filter = { machineId: query.machineId ?? null, originId: query.originId ?? null,
       transport: query.transport ?? null, accountId: query.accountId ?? null, chatId: query.chatId ?? null,
-      topicId: query.topicId ?? null, messageId: query.messageId ?? null };
+      topicId: query.topicId ?? null, messageId: query.messageId ?? null,
+      ...(query.order === 'newest' ? { order: 'newest' } : {}) }; // in the cursor: a page never goes on in the other direction
     for (const value of Object.values(filter)) if (value !== null) id(value);
+    const down = query.order === 'newest';
     let upperSequence = (this.db.prepare('SELECT coalesce(max(sequence),0) n FROM telegram_origins').get() as { n: number }).n;
     let after: [number, string, string] | null = null;
     if (query.cursor) {
@@ -1607,8 +1609,8 @@ export class OriginStoreBackend {
         OR (@message IS NULL AND origin_id IN (SELECT origin_id FROM telegram_origin_destinations WHERE
           (@transport IS NULL OR transport=@transport) AND (@account IS NULL OR account_id=@account)
           AND (@chat IS NULL OR chat_id=@chat) AND (@topic IS NULL OR topic_id=@topic))))
-      AND (@afterTime IS NULL OR (created_at,machine_id,origin_id)>(@afterTime,@afterMachine,@afterOrigin))
-      ORDER BY created_at,machine_id,origin_id LIMIT @limit`).all({ upper: upperSequence, machine: filter.machineId, origin: filter.originId,
+      AND (@afterTime IS NULL OR (created_at,machine_id,origin_id)${down ? '<' : '>'}(@afterTime,@afterMachine,@afterOrigin))
+      ORDER BY ${down ? 'created_at DESC,machine_id DESC,origin_id DESC' : 'created_at,machine_id,origin_id'} LIMIT @limit`).all({ upper: upperSequence, machine: filter.machineId, origin: filter.originId,
         transport: filter.transport, account: filter.accountId, chat: filter.chatId, topic: filter.topicId, message: filter.messageId,
         afterTime: after?.[0] ?? null, afterMachine: after?.[1] ?? null, afterOrigin: after?.[2] ?? null, limit: limit + 1 }) as Array<{ origin_id: string; created_at: number; machine_id: string }>;
     const records: OriginAuditRecord[] = []; let recordBytes = 0;

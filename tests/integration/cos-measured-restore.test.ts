@@ -20,7 +20,7 @@ import { CoherenceJournal } from '../../src/core/CoherenceJournal.js';
 import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
 import { ReplicatedRecordEmitter } from '../../src/core/ReplicatedRecordEmitter.js';
 import { HybridLogicalClock } from '../../src/core/HybridLogicalClock.js';
-import { CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY, buildBindingPut, doneItemCheckRef, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import { CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY, buildBindingPut, buildCheckEvent, buildLifecycleEvent, foldBindingState, doneItemCheckRef, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, type ChiefOfStaffLoopDeps, type EvidenceBundle } from '../../src/core/ChiefOfStaffLoop.js';
 import { telegramNoticeReceipt } from '../../src/core/ChiefOfStaffMeasuredItems.js';
 import { composeProjects } from '../../src/server/workProjectsRoutes.js';
@@ -57,13 +57,16 @@ afterAll(() => {
 type Row = { id: string; source: string; title: string };
 async function rig(doneDefinition: Array<Record<string, unknown>>, momentum = false, sessionManager: unknown = { listRunningSessions: () => [], killSession: () => true }, telegram: unknown = null) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cos-measured-')); dirs.push(stateDir);
-  const w = { now: T0, holds: true, deterministic: 'pass' as 'pass' | 'fail', verdict: 'moving' as 'moving' | 'waiting-on-user', log: [] as Array<Record<string, unknown>>, notes: [] as unknown[][] };
+  const w = { now: T0, holds: true, deterministic: 'pass' as 'pass' | 'fail', verdict: 'moving' as 'moving' | 'waiting-on-user', log: [] as Array<Record<string, unknown>>, notes: [] as unknown[][], during: null as (() => void) | null, durable: null as (() => void) | null, gathers: 0, lost: 0 };
+  /** Runs once: what happens while the server is waiting. */
+  const once = (k: 'during' | 'durable') => { const f = w[k]; w[k] = null; f?.(); };
   const reg = new ReplicatedKindRegistry(); reg.register(CHIEF_OF_STAFF_KIND_REGISTRATION); reg.register(WORK_CARD_KIND_REGISTRATION as never);
   const journal = new CoherenceJournal({ stateDir, machineId: 'm1', flushIntervalMs: 1_000_000 }); journal.open(); journal.setReplicatedKindRegistry(reg); journals.push(journal);
   let tick = 0;
   const emitter = new ReplicatedRecordEmitter({ journal, clock: new HybridLogicalClock({ node: 'm1', now: () => w.now + ++tick }), registry: reg, origin: 'm1', stores: () => ({ [CHIEF_OF_STAFF_STORE_KEY]: { enabled: true }, [WORK_BOARD_STORE_KEY]: { enabled: true } }), loadWitness: () => undefined });
   const read = (kind: string) => { journal.flush(); return journal.readTail(kind, 10_000).entries.map((e) => ({ data: e.data as Record<string, unknown>, origin: 'm1' })).reverse(); };
-  const loadUnion = (): UnionEntry[] => read(CHIEF_OF_STAFF_RECORD_KIND);
+  /** Without the `lost` oldest checks: the server reads only the newest records of all projects together. */
+  const loadUnion = (): UnionEntry[] => { let lost = w.lost; return read(CHIEF_OF_STAFF_RECORD_KIND).filter((e) => e.data.recordType !== 'check-event' || lost-- <= 0); };
   const settings = resolveWorkBoardSettings({});
   /** A board service over what is on disk: used live, and built again to read a card back as a restarted server would. */
   const board = () => new WorkBoardService({
@@ -74,9 +77,9 @@ async function rig(doneDefinition: Array<Record<string, unknown>>, momentum = fa
   const svc = board();
   const deps: ChiefOfStaffLoopDeps = {
     now: () => ++w.now, machineId: 'm1', enabled: () => true, holdsLease: () => w.holds, config: () => clampLoopConfig({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS }),
-    journal: { emit: (k, b) => { const r = emitter.emit(CHIEF_OF_STAFF_STORE_KEY, k, b); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion, loadUnionComplete: loadUnion, loadUnionCompleteReadOnly: loadUnion, readDashboard: async () => ({ complete: loadUnion(), recent: loadUnion() }), awaitDurable: async () => {} } as ChiefOfStaffLoopDeps['journal'],
+    journal: { emit: (k, b) => { const r = emitter.emit(CHIEF_OF_STAFF_STORE_KEY, k, b); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion, loadUnionComplete: loadUnion, loadUnionCompleteReadOnly: loadUnion, readDashboard: async () => ({ complete: loadUnion(), recent: loadUnion() }), awaitDurable: async () => { once('durable'); } } as ChiefOfStaffLoopDeps['journal'],
     verifyRenewal: () => true,
-    gather: async (): Promise<EvidenceBundle> => ({ conversationKey: CK, items: [{ id: 'run', source: 'run', ageMs: 1000, value: 'none', unknown: false }], netDiffLines: 0, mergedPrsSinceLastCheck: 0, doneItems: { pr: w.deterministic }, liveSession: false, conversationTail: [], lastOwnerMessageAt: null, lastAgentMessageAt: null, overdueCommitments: 0 }),
+    gather: async (): Promise<EvidenceBundle> => { w.gathers++; once('during'); return { conversationKey: CK, items: [{ id: 'run', source: 'run', ageMs: 1000, value: 'none', unknown: false }], netDiffLines: 0, mergedPrsSinceLastCheck: 0, doneItems: { pr: w.deterministic }, liveSession: false, conversationTail: [], lastOwnerMessageAt: null, lastAgentMessageAt: null, overdueCommitments: 0 }; },
     judge: async () => ({ verdict: w.verdict, citedIds: ['run'], reason: 'r' }),
     protocol: { claim: async () => ({ outcome: 'started', runId: 'r' }), standDown: () => null, settleOpenIntent: async () => 'lost', operatorLeaseLive: () => true } as never,
     mirrorInitiativeStatus: () => {}, sendNote: async (...a: unknown[]) => { w.notes.push(a); }, sendImmediate: async () => {}, statusUrl: () => null, localHour: () => 8,
@@ -133,17 +136,198 @@ async function rig(doneDefinition: Array<Record<string, unknown>>, momentum = fa
     return { link, path: link.replace('https://echo.example.dev', '') };
   };
   const decisions = () => loadUnion().filter((e) => e.data.event === 'item-owner-decision').length;
-  return { union: loadUnion, ctx: () => lastCtx, svc, w, loop, off, post, allNeeds, savedCard, step, move, decisions };
+  const put = (key: string, build: unknown) => emitter.emit(CHIEF_OF_STAFF_STORE_KEY, key, build as never);
+  return { put, union: loadUnion, ctx: () => lastCtx, svc, w, loop, off, post, allNeeds, savedCard, step, move, decisions };
 }
 const det = { id: 'pr', kind: 'deterministic', text: 'PR merged' };
 const b = { id: 'b', kind: 'judgment', text: ITEM };
 const own = { id: 'c', kind: 'judgment', text: OWN };
 
+describe('the owner answers "Yes, close the project" on the project\'s own card', () => {
+  const YES = 'Yes, close the project'; const HOUR = 3_600_000; const id = waitCardId(CK);
+  const owner = { kind: 'person', personKey: 'owner', proof: 'presence', isOwner: true };
+  type T = Awaited<ReturnType<typeof rig>>;
+  const card = (t: T) => t.svc.view(id)!.card;
+  const answer = (t: T, text: string, by: Record<string, unknown> = owner, questionId = card(t).openQuestion?.id) => { t.w.now += 60_000; return t.svc.tap(by as never, id, { action: 'answer', questionId, answer: text } as never); };
+  const reopen = (t: T, claimId: string) => { t.w.now += 60_000; return t.svc.tap(owner as never, id, { action: 'reopen', claimId } as never); };
+  /** What the shared record says was done to the project, in order. */
+  const acts = (t: T) => t.union().filter((e) => e.data.recordType === 'binding-lifecycle' && ['closed', 'reopened'].includes(String(e.data.event))).map((e) => e.data.event);
+  const checkIn = (t: T) => t.loop.recordRenewal({ renewedVia: 'telegram', principal: 'telegram:1', eventRef: `m${t.w.now}`, sign: () => 's' } as never);
+  const asked = async (list: Array<Record<string, unknown>> = [det, b], live = true, first: (t: Awaited<ReturnType<typeof rig>>) => void = () => {}) => { const t = await rig(list); first(t); t.w.now += 25 * HOUR; if (live) checkIn(t); await t.loop.tick(); if (live) checkIn(t); return t; };
+
+  it('closes the project at once, finishes the card, hands the answer to no session, and does it once', async () => {
+    const t = await asked();
+    expect(card(t).openQuestion!.options).toEqual([YES, 'Not yet']);
+    expect(card(t).brief!.ask).toBe(`Last open point of ${GOAL}: “${ITEM}”. Is that true?`);
+    expect(answer(t, YES).ok).toBe(true);
+    await t.loop.onCardTap(id);
+    expect(acts(t)).toEqual(['closed']);
+    expect(t.savedCard()).toMatchObject({ open: false }); expect(card(t).brief!.ask).toBe(`${GOAL} is closed.`); expect(card(t).brief!.checks!.map((c) => c.status)).toEqual(['passes', 'passes']);
+    expect(t.svc.view(id)!.pickups.filter((p) => p.cause.kind === 'answer')).toEqual([]);
+    for (const [client, rows] of Object.entries(await t.allNeeds())) expect(rows, client).toEqual([]);
+    await Promise.all([t.loop.onCardTap(id), t.loop.onCardTap(id)]); await t.step();
+    expect(acts(t)).toEqual(['closed']);
+  });
+
+  it('a check that fails between question and Yes keeps the project open, says which, and is not read again until the next check', async () => {
+    const t = await asked();
+    expect(answer(t, YES).ok).toBe(true); t.w.deterministic = 'fail';
+    await t.loop.onCardTap(id);
+    expect(acts(t)).toEqual([]);
+    expect(card(t).brief!.ask).toBe(`${GOAL} is still open: “PR merged” does not pass its check right now.`); expect(card(t).brief!.checks!.map((c) => c.status)).toEqual(['fails', 'needs-you']);
+    const reads = t.w.gathers; await t.loop.onCardTap(id); expect(t.w.gathers).toBe(reads);
+    t.w.deterministic = 'pass'; t.w.now += 25 * HOUR; checkIn(t); await t.loop.tick();
+    expect(acts(t)).toEqual(['closed']); // the same Yes, for the same list and the same wait
+  });
+
+  it('a saved Yes is tried again after a new check, also when an old check leaves the view at the same time', async () => {
+    const t = await asked([det, b], true, (t) => { t.put(`check:${CK}:early`, buildCheckEvent({ conversationKey: CK, verdict: 'moving', note: 'early', evidenceHash: 'd'.repeat(64), evidenceIds: [], progressSeen: true, netDiffHighWater: 0, machine: 'm1', at: new Date(t.w.now).toISOString(), doneItems: { pr: 'pass' } })); });
+    const checks = () => t.union().filter((e) => e.data.recordType === 'check-event').length;
+    expect(answer(t, YES).ok).toBe(true); t.w.deterministic = 'fail'; await t.loop.onCardTap(id);
+    expect(acts(t)).toEqual([]); const before = checks();
+    t.w.during = () => { t.w.lost = 1; };
+    t.w.deterministic = 'pass'; t.w.now += 25 * HOUR; checkIn(t); await t.loop.tick();
+    expect(acts(t)).toEqual(['closed']);
+    expect(checks()).toBe(before + 1); // one out, one in, and the check of the close
+  });
+
+  it('a Yes given for a list that changed closes nothing, and the new point is asked', async () => {
+    const t = await asked();
+    t.loop.bindProject({ conversationKey: CK, goal: GOAL, doneDefinition: [det, own] as never, linked: { repos: ['o/r'], branches: ['b'] } });
+    expect(answer(t, YES).ok).toBe(true);
+    await t.loop.onCardTap(id);
+    expect(acts(t)).toEqual([]); expect(card(t).brief!.ask).toBe(`${GOAL} is still open: its list changed after I asked.`);
+    t.w.now += 25 * HOUR; checkIn(t); await t.loop.tick();
+    expect(acts(t)).toEqual([]); expect(card(t).openQuestion).toMatchObject({ options: [YES, 'Not yet'] }); expect(card(t).openQuestion!.text).toContain('likes the new layout');
+  });
+
+  it('a list that changes while the Yes is carried out closes nothing', async () => {
+    const t = await asked();
+    answer(t, YES);
+    t.w.during = () => { t.loop.bindProject({ conversationKey: CK, goal: GOAL, doneDefinition: [det, own] as never, linked: { repos: ['o/r'], branches: ['b'] } }); };
+    await t.loop.onCardTap(id);
+    expect(acts(t)).toEqual([]);
+  });
+
+  it('a Yes to the same words on another card, or to a question the server did not ask here, closes nothing', async () => {
+    const t = await asked();
+    const agent = { kind: 'agent' } as never;
+    const other = t.svc.createCard(agent, { title: 'Another card of this project', need: 'n', conversationKey: 'telegram:43', projectKey: CK, doneWhen: [{ id: 'd', text: 'd', certify: 'owner-confirms' }] } as never);
+    expect(other.ok, JSON.stringify(other)).toBe(true);
+    const oid = (other as unknown as { cardId: string }).cardId;
+    expect(t.svc.setWaitingOn(agent, oid, { principal: 'owner', question: { text: card(t).openQuestion!.text, options: [YES, 'Not yet'] } } as never).ok).toBe(true);
+    const q = t.svc.view(oid)!.card.openQuestion!;
+    expect(q.options).toEqual([YES, 'Not yet']); t.w.now += 60_000;
+    expect(t.svc.tap(owner as never, oid, { action: 'answer', questionId: q.id, answer: YES } as never).ok).toBe(true);
+    await t.loop.onCardTap(oid); await t.loop.settleCardAnswers();
+    expect(acts(t)).toEqual([]);
+    // On the project's own card, but under an id that is not the server's close question.
+    const plain = t.svc.setWaitingOn({ kind: 'agent', server: true } as never, id, { principal: 'owner', question: { text: 'Is the project finished?', options: [YES, 'Not yet'] }, supersedes: card(t).openQuestion!.id, reason: 'r' } as never);
+    expect(plain.ok, JSON.stringify(plain)).toBe(true);
+    expect(answer(t, YES).ok).toBe(true); await t.loop.onCardTap(id);
+    expect(acts(t)).toEqual([]);
+  });
+
+  it('"Not yet", a finish of the card alone, and a person who is not the owner close nothing', async () => {
+    const no = await asked(); expect(answer(no, 'Not yet').ok).toBe(true); await no.loop.onCardTap(id); expect(acts(no)).toEqual([]);
+    const done = await asked(); done.w.now += 60_000;
+    expect(done.svc.tap(owner as never, id, { action: 'archive', closeAs: 'done', note: 'Yes' } as never).ok).toBe(true);
+    await done.loop.onCardTap(id); await done.step(); expect(acts(done)).toEqual([]);
+    const guest = await asked(); expect(answer(guest, YES, { ...owner, personKey: 'guest', isOwner: false }).ok).toBe(false);
+    await guest.loop.onCardTap(id); expect(acts(guest)).toEqual([]);
+  });
+
+  it('two open points are never closed by one Yes', async () => {
+    const t = await asked([det, b, own]);
+    expect(card(t).openQuestion!.options).toEqual(['Not yet']);
+  });
+
+  it('a point too long to be read in full on the card is asked without a Yes', async () => {
+    const long = 'The page explains the garden to a new visitor. '.repeat(8).trim();
+    for (const end of ['It has a map.', 'It has a price list.']) {
+      const t = await asked([det, { ...b, text: `${long} ${end}` }]);
+      expect(card(t).openQuestion!.options).toEqual(['Not yet']);
+      expect(card(t).brief!.ask).not.toContain('Last open point');
+    }
+  });
+
+  it('another confirmation that ends the wait while the Yes is carried out wins', async () => {
+    for (const when of ['during', 'durable'] as const) {
+      const t = await asked(); answer(t, YES);
+      t.w[when] = () => { t.put(`check:${CK}:other`, buildCheckEvent({ conversationKey: CK, verdict: 'done-verified', note: 'owner-confirmed', evidenceHash: 'c'.repeat(64), evidenceIds: [], progressSeen: false, netDiffHighWater: 0, machine: 'm2', at: new Date(t.w.now).toISOString(), doneItems: { pr: 'pass' } })); };
+      await t.loop.onCardTap(id);
+      expect([when, acts(t)]).toEqual([when, []]);
+    }
+  });
+
+  it('another close that lands while the Reopen is being saved keeps the project closed, and the card says so', async () => {
+    const t = await asked(); answer(t, YES); await t.loop.onCardTap(id);
+    expect(reopen(t, card(t).claims.at(-1)!.id).ok).toBe(true);
+    const bound = foldBindingState(t.union()).get(CK)!.bindingHlc!;
+    t.w.durable = () => { t.put(`lifecycle:${CK}:other`, buildLifecycleEvent(CK, 'closed', bound, 'owner-tap', new Date(t.w.now).toISOString())); };
+    await t.loop.onCardTap(id); await t.loop.onCardTap(id);
+    expect(foldBindingState(t.union()).get(CK)!.closed).toBe(true);
+    expect(card(t).brief!.ask).toBe(`${GOAL} is closed.`);
+  });
+
+  it('a newer question that lands while the Yes is carried out wins', async () => {
+    for (const when of ['during', 'durable'] as const) {
+      const t = await asked(); answer(t, YES); let landed = false;
+      t.w[when] = () => { landed = t.svc.setWaitingOn({ kind: 'agent', server: true } as never, id, { principal: 'owner', question: { text: 'Something else?', options: ['Not yet'] } } as never).ok; };
+      await t.loop.onCardTap(id);
+      expect([when, landed, acts(t)]).toEqual([when, true, []]);
+    }
+  });
+
+  it('the lead lost while the record is being saved: this machine closes nothing, and the next lead asks once more', async () => {
+    const t = await asked(); answer(t, YES);
+    t.w.durable = () => { t.w.holds = false; };
+    await t.loop.onCardTap(id); expect(acts(t)).toEqual([]);
+    await t.loop.onCardTap(id); expect(acts(t)).toEqual([]); // without the lead nothing is done
+    t.w.holds = true; t.w.now += 25 * HOUR; checkIn(t); await t.loop.tick(); await t.loop.tick();
+    expect(acts(t)).toEqual([]); expect(card(t).openQuestion!.options).toEqual([YES, 'Not yet']);
+    answer(t, YES); await t.loop.onCardTap(id); expect(acts(t)).toEqual(['closed']);
+  });
+
+  it('a Yes given while the Chief of Staff is paused is kept, and carried out after the next check-in', async () => {
+    const t = await asked([det, b], false);
+    expect(answer(t, YES).ok).toBe(true); await t.loop.onCardTap(id);
+    expect(acts(t)).toEqual([]); expect(card(t).brief!.ask).toBe(`Your Yes is saved. ${GOAL} closes after your next check-in.`);
+    checkIn(t); await t.loop.tick();
+    expect(acts(t)).toEqual(['closed']);
+  });
+
+  it('Reopen brings back the project that this Yes closed, once; the old Yes never closes it again', async () => {
+    const t = await asked(); answer(t, YES); await t.loop.onCardTap(id);
+    const first = card(t).currentClaim ?? card(t).claims.at(-1)!;
+    expect(first.id).toMatch(/:c:cos-yes-[0-9a-f]{16}$/);
+    expect(reopen(t, first.id).ok).toBe(true);
+    await Promise.all([t.loop.onCardTap(id), t.loop.onCardTap(id)]);
+    expect(acts(t)).toEqual(['closed', 'reopened']); expect(card(t).brief!.ask).toBe(`${GOAL} is open again.`);
+    await t.loop.onCardTap(id); expect(acts(t)).toEqual(['closed', 'reopened']);
+    // Asked again with a new question; the second close is not undone by the first Reopen.
+    t.w.now += 25 * HOUR; checkIn(t); await t.loop.tick();
+    expect(acts(t)).toEqual(['closed', 'reopened']); expect(card(t).openQuestion!.options).toEqual([YES, 'Not yet']);
+    answer(t, YES); await t.loop.onCardTap(id); await t.loop.onCardTap(id); await t.step();
+    expect(acts(t)).toEqual(['closed', 'reopened', 'closed']);
+  });
+
+  it('a project closed another way is not reopened from its card', async () => {
+    const t = await asked();
+    await t.loop.ownerTap(`cos:confirm-done:${CK}`, 'owner-tap');
+    expect(acts(t)).toEqual(['closed']);
+    t.w.now += HOUR; checkIn(t); await t.loop.tick();
+    const claim = card(t).claims.at(-1)!;
+    expect(claim.id).not.toContain('cos-yes'); reopen(t, claim.id);
+    await t.loop.onCardTap(id); expect(acts(t)).toEqual(['closed']);
+  });
+});
+
 describe('the owner answers "Not yet" on a project whose checks all pass', () => {
   const DAY = 24 * 3_600_000;
   const tapNotYet = (t: Awaited<ReturnType<typeof rig>>) => {
     const q = t.svc.view(waitCardId(CK))!.card.openQuestion!;
-    expect(q.options).toEqual(['Not yet']); expect(q.text).toMatch(/^Is this true\? “.+” If not, tap "Not yet": .+14 days\.$/);
+    expect(q.options).toEqual(['Yes, close the project', 'Not yet']); expect(q.text).toMatch(/^Last open point of .+: “.+”\. Is that true\? Yes closes the project\. .+14 days\.$/);
     w1(t); // the tap is later than the check it answers
     return t.svc.tap({ kind: 'person', personKey: 'owner', proof: 'pin', isOwner: true } as never, waitCardId(CK), { action: 'answer', questionId: q.id, answer: 'Not yet' } as never);
   };
@@ -166,7 +350,7 @@ describe('the owner answers "Not yet" on a project whose checks all pass', () =>
 
     t.w.now += 2 * DAY; await t.loop.tick();
     expect(t.savedCard()).toMatchObject({ open: true, waitKind: 'confirm' });
-    expect(t.svc.view(waitCardId(CK))!.card.openQuestion?.options).toEqual(['Not yet']);
+    expect(t.svc.view(waitCardId(CK))!.card.openQuestion?.options).toEqual(['Yes, close the project', 'Not yet']);
     expect((await t.allNeeds()).v1off).toHaveLength(1);
   });
 
@@ -237,7 +421,7 @@ describe('the owner answers "Not yet" on a project whose checks all pass', () =>
   it('a check that fails again takes the answer off the card, and it returns when the checks pass', async () => {
     const t = await rig([det, b]);
     await t.step();
-    expect(t.svc.view(waitCardId(CK))!.card.openQuestion?.options).toEqual(['Not yet']);
+    expect(t.svc.view(waitCardId(CK))!.card.openQuestion?.options).toEqual(['Yes, close the project', 'Not yet']);
     t.w.deterministic = 'fail'; t.w.verdict = 'waiting-on-user';
     await t.step();
     expect(t.savedCard()).toMatchObject({ open: true, waitKind: 'answer' });
@@ -245,7 +429,7 @@ describe('the owner answers "Not yet" on a project whose checks all pass', () =>
     t.w.deterministic = 'pass';
     await t.step();
     expect(t.savedCard()).toMatchObject({ open: true, waitKind: 'confirm' });
-    expect(t.svc.view(waitCardId(CK))!.card.openQuestion?.options).toEqual(['Not yet']);
+    expect(t.svc.view(waitCardId(CK))!.card.openQuestion?.options).toEqual(['Yes, close the project', 'Not yet']);
   });
 
   it('a changed done list asks at once, and an unanswered card asks its question only once', async () => {

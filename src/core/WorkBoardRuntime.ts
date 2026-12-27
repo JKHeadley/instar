@@ -427,6 +427,9 @@ export class WorkBoardRuntime {
     this.controller.poke();
   }
 
+  /** Told of every tap that lands here, from this machine or a peer (the Chief of Staff acts on the answers to its own cards). */
+  onTap: ((cardId: string) => void) | null = null;
+
   /** After any record lands (local write, or a peer's record applied live). */
   private afterWrite(cardId: string, type: WorkRecordType, data: Record<string, unknown>, local: boolean): void {
     if (type === 'created' || type === 'tap') this.refreshCreationEvidence(cardId);
@@ -437,6 +440,7 @@ export class WorkBoardRuntime {
       // Every machine writes its own note from the same replicated record (§6 "Other sessions can see it").
       if (!local) { try { this.seams.ledgerNote(cardId, String(data.for)); } catch { /* @silent-fallback-ok: best-effort note; the pickup is unaffected */ } }
     }
+    if (type === 'tap') this.onTap?.(cardId);
     if (type === 'policy' || !local) this.controller.poke();
   }
 

@@ -821,7 +821,7 @@ describe('merged pull requests alone never make a project look done', () => {
   const card = (q: WaitCardProject) => composeWaitCard(q, waitKindOf(q.doneDefinition, { pr: 'pass' }, null), { pr: 'pass' }, null, '2026-11-16T16:36:54Z', 'r');
   it('the card asks the item that is still open and names a place to act that exists', () => {
     const c = card(app);
-    expect([c.title, c.brief.ask]).toEqual(['Instar App needs your decision', 'Is this true? “The app and dashboard feel finished for now.”']);
+    expect([c.title, c.brief.ask]).toEqual(['Instar App needs your decision', 'Last open point of Instar App: “The app and dashboard feel finished for now”. Is that true?']);
     expect(c.recommendation).toBe('If every item is done, write "Close it" in the project\'s conversation. That closes the project. Otherwise, say there what is missing.');
     // The words it names are the owner's plain order to close, in that conversation.
     expect(clearOwnerMessage(/"(.+)"/.exec(c.recommendation)![1], [app.title])).toBe('close');

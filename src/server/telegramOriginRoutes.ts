@@ -173,6 +173,9 @@ export function mountTelegramOriginRoutes(router: Router, deps: {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) { res.status(400).json({ error: 'invalid-limit' }); return; }
     if (req.query.cursor !== undefined && typeof req.query.cursor !== 'string') { res.status(400).json({ error: 'invalid-cursor' }); return; }
     const query: import('../messaging/telegram-origin/StoreTypes.js').OriginListQuery = { limit, cursor: req.query.cursor as string | undefined };
+    // The pool merges its machines from the oldest on, so newest first is this machine's own list only.
+    if (req.query.order !== undefined && (req.query.order !== 'newest' || req.query.scope === 'pool')) { res.status(400).json({ error: 'invalid-order' }); return; }
+    if (req.query.order === 'newest') query.order = 'newest';
     for (const key of ['machineId', 'originId', 'transport', 'accountId', 'chatId', 'topicId', 'messageId'] as const) {
       const value = req.query[key];
       if (value === undefined) continue;

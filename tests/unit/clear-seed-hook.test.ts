@@ -96,6 +96,18 @@ describe('clear-seed hook (§9.2 rung 1)', () => {
     expect(fs.existsSync(markerFile(stateDir))).toBe(false);
   });
 
+  it('keeps unmatched patterns harmless after a clear too', () => {
+    fs.mkdirSync(path.join(projectDir, 'logs'));
+    fs.writeFileSync(path.join(projectDir, 'logs', 'run-A7.log'), '');
+    const envFile = path.join(projectDir, 'env.sh');
+    run({ source: 'clear', session_id: SID }, { CLAUDE_ENV_FILE: envFile });
+    // Claude Code reads the file before each command. Linux machines without zsh check the bash half.
+    for (const shell of ['bash', ...(fs.existsSync('/bin/zsh') ? ['/bin/zsh'] : [])]) {
+      const r = spawnSync(shell, ['-c', '. "$1"; n=$(ls logs/*A7* logs/*a7x* 2>/dev/null | wc -l); echo $n', shell, envFile], { cwd: projectDir, timeout: 20_000 });
+      expect(`${r.stdout}${r.stderr}`.trim(), shell).toBe('1');
+    }
+  });
+
   it('refuses an expired lock', () => {
     writeClearSeedPointer(stateDir, { instarSessionId: IID, claudeSessionId: OLD, foldId: FOLD, packetFile: writePacket(stateDir), leaseExpiresAt: Date.now() + 60_000 });
     const ptr = clearSeedPointerPath(stateDir, IID)!;

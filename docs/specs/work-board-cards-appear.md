@@ -4,6 +4,7 @@ slug: work-board-cards-appear
 author: echo
 parent-principle: "The User Experience Is the Product — Reachability, Responsiveness, and Coherence Are Sacred"
 eli16-overview: docs/specs/work-board-cards-appear.eli16.md
+related-work-review-sha256: 50d74aa35491ca5213531a7a826687638b81c68d24d240efe4cbd0a90a432628
 origin: "Plan doc 373b3328 'Work Board: Luna's cards and ours, side by side' (17 Nov 2026), slice 2. Justin, Telegram topic 134088, 2026-11-17 22:35 PT: 'Please move forward with all of this'."
 amends:
   - "docs/specs/work-board-asks.md (§1 fields, §4 when approval is required and what the agent may never do, 'One home for each need')"
@@ -56,9 +57,9 @@ Three pieces. Nothing here changes who may approve: only a person's tap approves
 **The card's fields** (written by the server, never from a caller's body):
 - `title`: "`<project name>` is waiting on you" (confirm: "`<project name>` looks done and needs your OK").
 - `need`: the goal; the project's done checklist from the binding with each item's last state (passes / fails / not known; judgment items "needs your judgment"); labelled as the check's own words, the note of the check that opened (or reopened) the card; and "Waiting on you since <time>" (a person's reading of the time, always in UTC and named so, for example "Nov 17, 2026, 10:15 PM UTC", so every lease holder writes the same words), where the time is that of the Chief of Staff record that started this wait: the first `waiting-on-user` check after the newest record that ended the previous wait (a clearing record, an owner resume, an owner unpark, or, once a card was closed, the record its `mirror` was moved to at that close, since a park leaves no record of its own), or that boundary record itself when no waiting check has followed it yet. The opening note is the newest real note among the waiting checks since that start. No record id appears in the text (the wait's record stays in `mirror.waitRef` and the logs). When a new wait on a finished card would read word for word like the old one, the line reads "Waiting on you again since <time>" (alternating with the plain line), so every new wait on a finished card still changes the material. The note is the newest non-carried-forward check note (as `projectDetail` picks it), inserted as plain text with no backslash escapes: the sequences that would render a link, an image or an HTML tag are broken (`](` and `![` get a space, a `<` before a tag becomes a look-alike bracket), so it renders inert. Each checklist line reads "- <item> (<state>)". Alongside `need`, the card carries `brief` (§2 New fields), the same content as structured fields. It is the check-event's note exactly as recorded (that record already stores at most 500 characters, an existing limit of the Chief of Staff store); when it was cut there, the card says so and points to the project conversation, where the full context lives. The opening note and wait start are kept on the card (`mirror`, below), so later checks do not rewrite them. The composed text stays within the owner-set `need` and `title` limits (a write over a limit is refused, never cut, work-board-asks Fixed limits): when it would not fit, checklist items are dropped from the end with "and N more items on the project's own page", then the goal becomes "see the project conversation", then the note is replaced by a line saying it was too long to show; each checklist item's text is shown up to 200 characters, and a shortened item says so ("shortened; the full item is on the project's page").
-- `recommendation` (deterministic): answer kind: "Reply in the project's conversation with your decision on what the check names; its next check picks it up." Confirm kind: 'If every item is done, write "Close it" in the project's conversation. That closes the project. Otherwise, say there what is missing.' While agents still measure other items: "In the project's conversation, say which items marked as needing your judgment are done and what is missing. Your reply leaves the project open." Each names only a way to act that exists on every device; the card itself has no confirm button. A link to that conversation stands right under the sentence, and the Yes or Done button says that the project stays open. A card with one yes-or-no question has Yes as its main button and Not yet second, leaves the sentence out because its buttons say what they do, and links the question to the project's checklist.
+- `recommendation` (deterministic): answer kind: "Reply in the project's conversation with your decision on what the check names; its next check picks it up." Confirm kind: 'If every item is done, write "Close it" in the project's conversation. That closes the project. Otherwise, say there what is missing.' While agents still measure other items: "In the project's conversation, say which items marked as needing your judgment are done and what is missing. Your reply leaves the project open." Each names only a way to act that exists on every device; the card itself has no confirm button. A link to that conversation stands right under the sentence, and the Done button says that the project stays open. (Changed December 2026.) When every automatic check passes and exactly one judged item is open, whose text fits on the card in full, the server puts the two answers on the question itself: "Yes, close the project" and "Not yet", with what each does under them. That card shows no Done button and leaves the sentence out; the page never makes a Yes of its own from the words of a card.
 - `whyYou` (new field, deterministic): answer kind: "The Chief of Staff marks a project waiting on you only when its next step needs your answer; it does not decide for you." Confirm kind: "Finishing a project you judge is your sign-off; the Chief of Staff checks the automatic items but never closes such a project itself."
-- `doneWhen`: one item, `wait-cleared`, `agent-may-certify`: "The Chief of Staff no longer marks this project waiting on you." The binding's done items are shown in `need`, not used as the card's done items: the card closes when the wait clears, not when the project is finished, and nothing a card records may finish a binding (work-board-asks, One home).
+- `doneWhen`: one item, `wait-cleared`, `agent-may-certify`: "The Chief of Staff no longer marks this project waiting on you." The binding's done items are shown in `need`, not used as the card's done items: the card closes when the wait clears, not when the project is finished, and nothing a card records may finish a binding (work-board-asks, One home), with one exception (December 2026): the owner's own Yes on "Yes, close the project", when nothing else on the list is open. The Yes is never enough by itself: every automatic check must pass, and no other judged item may be open, when the question is asked and again when the project is closed. It is carried out by the Chief of Staff's own close with every check it makes, by the lease holder, only while that Yes is the newest answer to the newest question, given for this list, this open item and this wait. The close names the Yes, and a Reopen of that finished card reopens the project only while it is still closed by that very close. "Done", an archive, an answer to any other question and anything an agent writes never finish a binding.
 - `carrier`: the team owner (`"owner"`, resolved by the service). `outward: false`. `projectKey`: the project's conversation key, so the card page links to the project conversation and the Work door's project row lists the card. `source` is not set: a source names a message, and a wait has none.
 - `covers`: `["cos:waiting:<conversationKey>"]` (piece 3). The `cos:` namespace is reserved to these cards.
 
@@ -190,3 +191,138 @@ Unit: wait-card sync (open; edit only on change; close on each clearing record w
 ## Open questions
 
 *(none)*
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-27T03:48:04Z",
+  "paths": [
+    "src/core/ChiefOfStaffWaitCards.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/WorkCardStore.ts",
+    "dashboard/console/work-model.js",
+    "dashboard/console/work.js"
+  ],
+  "keywords": [
+    "work-board-cards-appear",
+    "ChiefOfStaffWaitCards",
+    "wait card",
+    "close the project",
+    "Not yet",
+    "Confirm done"
+  ],
+  "mergedLookbackHours": 336,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "Projects, work projects and initiatives were searched by their whole text for the terms on project cards and closing a project. One other project matches.",
+      "locator": "evidence:projects-read-20261226",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "easy-setup-new-people",
+          "decision": "set-aside",
+          "reason": "It is about setting up the agent for a new person. It does not decide what an answer on a project card does."
+        }
+      ]
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "All specifications were searched for the name of this document, the card writer and the words \"wait card\". Seven other documents name them; the reports of their reviews are not counted.",
+      "locator": "repo:docs/specs",
+      "matchCount": 7,
+      "matches": [
+        {
+          "ref": "agent-work-cards-default",
+          "decision": "set-aside",
+          "reason": "It is about cards that agents write for their own work. Cards of the Chief of Staff are written by the server."
+        },
+        {
+          "ref": "cos-measured-done-items",
+          "decision": "reuse",
+          "reason": "While agents measure an item, the owner is not asked for a Yes; the close with its checks is the same one."
+        },
+        {
+          "ref": "design-standard-enforcement",
+          "decision": "set-aside",
+          "reason": "It decides how screens are reviewed."
+        },
+        {
+          "ref": "needs-you-owner-source-adapters",
+          "decision": "reuse",
+          "reason": "It lets a real question of the server into the list of things that need the owner. The new question goes the same way."
+        },
+        {
+          "ref": "project-momentum-registry-additions",
+          "decision": "set-aside",
+          "reason": "It decides when a session goes on working, not when a project is closed."
+        },
+        {
+          "ref": "project-momentum-s12-states",
+          "decision": "set-aside",
+          "reason": "It names the states of a project session. No state is added here."
+        },
+        {
+          "ref": "waiting-on-you-links",
+          "decision": "set-aside",
+          "reason": "It decides which link stands beside a waiting item."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "Both open pull requests were read by title and by changed file. One changes the same page file.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "#5387",
+          "decision": "reuse",
+          "reason": "It decides when a card needs the PIN again. An answer on a project card follows that rule unchanged."
+        }
+      ]
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "The commits of the last 14 days that changed the card writer, the Chief of Staff loop, the card page or this document were read by title.",
+      "locator": "https://github.com/JKHeadley/instar/commits/main",
+      "matchCount": 5,
+      "matches": [
+        {
+          "ref": "#5297",
+          "decision": "reuse",
+          "reason": "Closed projects stay closed and can be reopened. A close through the card is the same close."
+        },
+        {
+          "ref": "#5235",
+          "decision": "reuse",
+          "reason": "A question waits until the agents have done their part. The new question keeps that rule."
+        },
+        {
+          "ref": "#5184",
+          "decision": "reuse",
+          "reason": "It made the card ask about the one open point. The new question asks about the same point."
+        },
+        {
+          "ref": "#5183",
+          "decision": "set-aside",
+          "reason": "It let Yes and Done clear the question only. Done stays so; the answer of the owner now closes the project."
+        },
+        {
+          "ref": "#5114",
+          "decision": "reuse",
+          "reason": "\"Not yet\" hides the question for 14 days. That answer stays as it is."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "The project registry was read together with the lists above; the one match is named there.",
+      "locator": "evidence:projects-read-20261226",
+      "matchCount": 0,
+      "matches": []
+    }
+  }
+}
+```

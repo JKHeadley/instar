@@ -82,6 +82,21 @@ describe('two machines', () => {
     expect([...standby.conversations.keys()]).toEqual([c.conversationKey]);
   });
 
+  it('tells the Chief of Staff of a tap on the machine that took it and on the machine that receives it, and of nothing else', async () => {
+    const owner = machine('m_owner', { serves: true }); const standby = machine('m_standby', { serves: false });
+    const told: string[] = [];
+    owner.rt.onTap = (id) => { told.push(`owner:${id}`); }; standby.rt.onTap = (id) => { told.push(`standby:${id}`); };
+    const c = standby.rt.svc.createCard(AGENT, CARD); if (!c.ok) throw new Error('c');
+    expect(standby.rt.svc.setWaitingOn(AGENT, c.cardId, { principal: 'owner', question: { text: 'Is it booked?', options: ['Yes', 'Not yet'] } } as never).ok).toBe(true);
+    const seen = { n: 0 }; sync(standby, owner, seen);
+    expect(told).toEqual([]);
+    const q = standby.rt.svc.view(c.cardId)!.card.openQuestion!;
+    expect(standby.rt.svc.tap(OWNER, c.cardId, { action: 'answer', questionId: q.id, answer: 'Yes' } as never).ok).toBe(true);
+    expect(told).toEqual([`standby:${c.cardId}`]);
+    sync(standby, owner, seen);
+    expect(told).toEqual([`standby:${c.cardId}`, `owner:${c.cardId}`]);
+  });
+
   it('a tap on the non-owning machine is dispatched once, by the owner; each machine notes the hand-over once, with no title', async () => {
     const owner = machine('m_owner', { serves: true }); const standby = machine('m_standby', { serves: false });
     const a = { n: 0 }; const b = { n: 0 };

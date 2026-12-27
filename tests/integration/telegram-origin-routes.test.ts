@@ -304,6 +304,26 @@ describe('Telegram origin through the complete reply HTTP pipeline', () => {
     expect(h.network).toHaveBeenCalledOnce();
     expect((await h.runtime.store.listOrigins()).records).toHaveLength(1);
   });
+  it('lists the newest messages first when asked, page by page, and refuses that for the whole pool', async () => {
+    const h = await appHarness();
+    const send = (text: string) => request(h.app).post('/telegram/reply/42').set('Authorization', 'Bearer agent-test').set('X-Instar-Origin-Session', h.sessionToken).send({ text });
+    for (const text of ['The first report about the garden is ready.', 'The second report names three open questions.', 'The third report closes the matter for today.']) expect((await send(text)).status).toBe(200);
+    const operator = (path: string) => request(h.app).get(path).set('Authorization', 'Bearer agent-test')
+      .set('X-Instar-AgentId', 'echo').set('X-Instar-Operator-Session', 'operator-test');
+    const ids = (body: { records: Array<{ record: { originId: string } }> }) => body.records.map(r => r.record.originId);
+    const oldest = ids((await operator('/telegram/origins')).body);
+    expect(oldest).toHaveLength(3);
+    const page = await operator('/telegram/origins?order=newest&limit=2');
+    expect(page.status).toBe(200);
+    expect(ids(page.body)).toEqual([oldest[2], oldest[1]]);
+    const cursor = encodeURIComponent(page.body.cursor);
+    expect(ids((await operator(`/telegram/origins?order=newest&limit=2&cursor=${cursor}`)).body)).toEqual([oldest[0]]);
+    // A page never goes on in the other direction.
+    expect((await operator(`/telegram/origins?limit=2&cursor=${cursor}`)).status).toBe(503);
+    for (const bad of ['order=oldest', 'order=', 'order=newest&order=newest', 'order=newest&scope=pool']) expect((await operator(`/telegram/origins?${bad}`)).status, bad).not.toBe(200);
+    expect((await operator('/telegram/origins?order=oldest')).body.error).toBe('invalid-order');
+    expect((await request(h.app).get('/telegram/origins?order=newest').set('Authorization', 'Bearer agent-test').set('X-Instar-AgentId', 'echo')).status).toBe(403);
+  });
   it('audit routes still serve an origin whose full detail moved to the archive', async () => {
     const h = await appHarness();
     const sent = await request(h.app).post('/telegram/reply/42')

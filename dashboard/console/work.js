@@ -8,7 +8,7 @@
 // which is light Markdown: it only reaches the page as a DOM fragment DOMPurify produced from a
 // short allow-list (no images, no raw HTML). Without the formatter it is shown as plain text.
 
-import { el, setKids, pageHead, sheet, closeSheet, note, cantTell, firstPaint, markNeed, askPin, toast, keepDraft, draftFor, dropDraft } from './ui.js';
+import { el, setKids, pageHead, sheet, closeSheet, note, cantTell, firstPaint, markNeed, askPin, toast, keepDraft, draftFor, dropDraft, sheetIsOpen } from './ui.js';
 import { sendAsOwner } from './owner-send.js';
 import { cardAppLinkControl, cardCopyLinkControl } from './work-app-link.js';
 import { hashFor } from './chats-model.js';
@@ -19,7 +19,7 @@ import {
   LANES, actionLabel, readBoard, readMyBoard, notStartedTag, headline, pickupLine, behindLine, machineWords, isOff, cardRow, cardActions, phoneOnlyLine, tapBody, tapCovers, pinExplain,
   cardSourceLink, cardProjectLink, refusalWords, donePageFrom, cardFromQuery, cardsInQuery, donePaging, evidenceByItem, linkLines, principalWords,
   byWords, approvalWords, tapWords, capacityWords, whenWords, POLICIES, SETTING_FIELDS, settingValue, settingsPatch, policyPinExplain,
-  damagedCardLink, cardBrief, CHECK_LOOK, statusChip, waitingWords, tileAsk, neutralProjectAnswer, yesNoProjectQuestion, rankActions, chatLines, messagesPathOf,
+  damagedCardLink, cardBrief, CHECK_LOOK, statusChip, waitingWords, tileAsk, neutralProjectAnswer, closesProject, closeWords, closedByYes, yesOutcome, YES_CLOSE, rankActions, chatLines, messagesPathOf,
   OUTWARD_WORDS, ASK_KIND_WORDS, ASK_KIND_MAX, askKindOf, stopAskingLine, askAgainLine, CLOSE_WORDS, CLOSE_TITLES, CLOSE_NOTE_MAX, closeoutLine, turnOf, coversWords, chiefOfStaffCard, CHIEF_OF_STAFF_WORDS,
 } from './work-model.js';
 
@@ -238,7 +238,7 @@ function cardRowNode(card, refresh, lead, { tagNotStarted = false } = {}) {
     phoneOnlyLine(card) ? el('p', { class: 'need-sub work-phone-only', text: phoneOnlyLine(card) }) : null,
     el('div', { class: 'wc-tile-foot' },
       since ? el('span', { class: 'wc-since', text: since }) : el('span', { class: 'wc-since' }),
-      neutralProjectAnswer(card) ? el('button', { class: 'btn-quiet btn-inline', type: 'button', text: 'Open card', onclick: () => openCard(card, refresh) }) :
+      neutralProjectAnswer(card) || closesProject(card) || yesOutcome(card) ? el('button', { class: 'btn-quiet btn-inline', type: 'button', text: 'Open card', onclick: () => openCard(card, refresh) }) :
       ranked.primary ? actionsNode(card, [ranked.primary], status, refresh, { primaryFilled: true }) : null),
     status);
 }
@@ -254,7 +254,7 @@ function actionsNode(card, actions, status, refresh, { primaryFilled = false, qu
     const look = quiet ? `wc-text-btn${a.tone === 'danger' ? ' wc-text-danger' : ''}` : (primaryFilled || a.tone === 'primary') ? 'btn-primary btn-inline' : a.tone === 'danger' ? 'btn-danger btn-inline' : 'btn-quiet btn-inline';
     const b = el('button', { class: look, type: 'button', text: a.label });
     if (a.action === 'close-done' && neutralProjectAnswer(card)) b.append(el('span', { class: 'wc-return', text: 'Clears this question. The project stays open.' }));
-    b.addEventListener('click', () => (a.action === 'close-done' && yesNoProjectQuestion(card) ? confirmTap(card, a.action, { note: 'Yes' }, status, refresh) : CLOSE_WORDS[a.action] ? closeStep(card, a.action, status, refresh) : confirmTap(card, a.action, {}, status, refresh)));
+    b.addEventListener('click', () => (CLOSE_WORDS[a.action] ? closeStep(card, a.action, status, refresh) : confirmTap(card, a.action, {}, status, refresh)));
     kids.push(b);
   }
   return el('div', { class: `confirm-row work-actions${quiet ? ' wc-quiet-actions' : ''}` }, kids);
@@ -264,14 +264,14 @@ function answerControl(card, status, refresh) {
   const q = card.question;
   if (!q) return null;
   if (Array.isArray(q.options) && q.options.length) {
-    const neutral = neutralProjectAnswer(card);
+    const neutral = neutralProjectAnswer(card); const closes = closesProject(card);
     const days = neutral && /asked again in (\d+) days\.$/.exec(q.text)?.[1];
     return el('div', { class: 'confirm-row work-answer', role: 'group', 'aria-label': `Answer: ${q.text}` }, q.options.map((opt) => {
-      const b = el('button', { class: neutral ? 'btn-quiet btn-inline' : 'btn-primary btn-inline', type: 'button', text: String(opt) });
+      const b = el('button', { class: neutral || (closes && opt !== YES_CLOSE) ? 'btn-quiet btn-inline' : 'btn-primary btn-inline', type: 'button', text: String(opt) });
       if (days) b.append(el('span', { class: 'wc-return', text: `Asks again in ${days} days` }));
       b.addEventListener('click', () => confirmTap(card, 'answer', { answer: String(opt) }, status, refresh));
       return b;
-    }));
+    }), closes ? el('p', { class: 'need-sub', text: closeWords(card) }) : null);
   }
   const input = el('input', { class: 'reason-input', type: 'text', placeholder: 'Your answer', 'aria-label': `Your answer to: ${q.text}` });
   const kept = draftFor(typedKey(card, 'answer'));
@@ -329,7 +329,7 @@ function coversNode(lines) {
 /** What the person typed for this act: an answer in the text field, or the note of a close. A button's own words are not typed. */
 function typedWords(card, action, extra) {
   if (action === 'answer') return card.question?.options?.length ? '' : String(extra.answer || '').trim() && extra.answer;
-  return CLOSE_WORDS[action] && !yesNoProjectQuestion(card) ? String(extra.note || '').trim() && extra.note : '';
+  return CLOSE_WORDS[action] ? String(extra.note || '').trim() && extra.note : '';
 }
 const typedKey = (card, action) => `${card.id}:${action}`;
 const typedAbout = (card, action) => (action === 'answer' ? JSON.stringify([card.question?.id, card.question?.text]) : card.materialHash);
@@ -365,6 +365,12 @@ function confirmTap(card, action, extra, status, refresh, onRefused = null) {
     if (res.status === 200 && draft) dropDraft(typedKey(card, action), draft);
     // The steps above took the place of an opened card, so its own line is no longer on the page.
     const say = (words, elsewhere = false) => { status.textContent = words; if (!status.isConnected && !elsewhere) toast(words); };
+    if (res.status === 200 && ((action === 'answer' && extra.answer === YES_CLOSE) || (action === 'reopen' && closedByYes(card)))) {
+      say(action === 'reopen' ? 'Reopening the project.' : 'Your Yes is in, closing now.');
+      const place = location.hash;
+      setTimeout(() => { if (location.hash === place) showOutcome(card, refresh, place); }, 2000);
+      return;
+    }
     if (res.status === 200) { say(action === 'ask-again' ? askAgainLine(card, true) : action === 'approve-kind' ? stopAskingLine(res.data?.card) || 'Approved. Your wish not to be asked again was not recorded, so agents may still ask.' : 'Done.'); setTimeout(refresh, 600); return; }
     say(refusalWords(res.status, res.data), !!onRefused);
     if (onRefused) onRefused(status.textContent);
@@ -375,9 +381,17 @@ function confirmTap(card, action, extra, status, refresh, onRefused = null) {
     el('div', { class: 'confirm-row' }, cancel, go), waiting);
 }
 
+/** The server acts on the answer right after it took it: the card, read again, says in the same place what became of it. */
+async function showOutcome(card, refresh, place = location.hash) {
+  refresh();
+  const r = await readFn(`/work-board/cards/${encodeURIComponent(card.id)}`);
+  const now = r && r.ok !== false ? r.data?.card || r.data : null;
+  if (now?.id === card.id && !sheetIsOpen() && location.hash === place) openCard(now, refresh);
+}
+
 function tapWordsTitle(action, card) {
   if (card && card.phoneOnly && action === 'withdraw-approval') return 'Stop this app';
-  if (action === 'close-done' && yesNoProjectQuestion(card)) return 'Answer yes';
+  if (action === 'reopen' && closedByYes(card)) return 'Reopen project';
   if (action === 'approve-kind') return 'Approve';
   if (action === 'ask-again') return actionLabel(action);
   if (CLOSE_TITLES[action]) return CLOSE_TITLES[action];
@@ -389,9 +403,9 @@ function tapWordsTitle(action, card) {
 function block(title, ...kids) { return el('section', { class: 'sheet-block' }, el('h3', { class: 'eyebrow', text: title }), ...kids); }
 const when = (iso) => (iso ? whenWords(iso) : 'an unknown time');
 
-/** The question of a yes-or-no project card leads to the project's checklist, where the item stands. */
+/** The question whose Yes closes the project leads to the project's checklist, where the item stands. */
 function askNode(card, ask) {
-  const project = yesNoProjectQuestion(card) ? cardProjectLink(card) : null;
+  const project = closesProject(card) ? cardProjectLink(card) : null;
   return project ? el('a', { href: project.href, text: ask, title: 'View this item in the project checklist', onclick: () => closeSheet() }) : document.createTextNode(ask);
 }
 
@@ -414,21 +428,23 @@ function openCard(card, refresh) {
   // ── hero: who it is from, how long it has waited, the title and the one-sentence ask, why you ──
   const chip = statusChip(card);
   const since = waitingWords(card, brief.waitingSince);
+  const outcome = yesOutcome(card);
   const hero = el('header', { class: 'wc-hero' },
     el('div', { class: 'wc-chips' },
       chiefOfStaffCard(card) ? el('span', { class: 'wc-chip wc-chip-source', text: CHIEF_OF_STAFF_WORDS }) : null,
-      el('span', { class: `wc-chip wc-chip-${chip.kind}`, text: since || chip.words })),
-    el('h2', { class: 'wc-title', text: String(card.title || 'Card') }),
-    brief.ask && brief.ask !== card.title ? el('p', { class: 'wc-ask' }, askNode(card, brief.ask)) : null,
-    card.whyYou ? el('p', { class: 'wc-why' }, el('span', { class: 'wc-why-label', text: 'Why you · ' }), document.createTextNode(String(card.whyYou))) : null);
+      el('span', { class: `wc-chip wc-chip-${chip.kind}`, text: (!card.done && card.status !== 'done' && since) || chip.words })),
+    el('h2', { class: 'wc-title', text: outcome || String(card.title || 'Card') }),
+    !outcome && brief.ask && brief.ask !== card.title ? el('p', { class: 'wc-ask' }, askNode(card, brief.ask)) : null,
+    card.whyYou && !outcome ? el('p', { class: 'wc-why' }, el('span', { class: 'wc-why-label', text: 'Why you · ' }), document.createTextNode(String(card.whyYou))) : null);
 
   // ── the recommendation, with the main button right under it ──
   const ranked = rankActions(cardActions(card, { inSheet: true }));
   const neutral = neutralProjectAnswer(card);
-  const yesNo = yesNoProjectQuestion(card); // its buttons say it all, so no sentence about how to reply
-  const decide = el('section', { class: `wc-decide${neutral ? ' wc-neutral' : card.recommendation ? ' wc-callout' : ''}` },
-    card.recommendation && !neutral ? el('h3', { class: 'wc-label', text: 'Recommended' }) : null,
-    card.recommendation && !yesNo ? el('p', { class: neutral ? 'need-sub' : 'wc-reco', text: String(card.recommendation) }) : null,
+  // Its buttons say it all, and a finished one needs no answer: no sentence about how to reply.
+  const plain = closesProject(card) || closedByYes(card) || outcome;
+  const decide = el('section', { class: `wc-decide${neutral || plain ? ' wc-neutral' : card.recommendation ? ' wc-callout' : ''}` },
+    card.recommendation && !neutral && !plain ? el('h3', { class: 'wc-label', text: 'Recommended' }) : null,
+    card.recommendation && !plain ? el('p', { class: neutral ? 'need-sub' : 'wc-reco', text: String(card.recommendation) }) : null,
     // The sentence sends the owner to the project's conversation: the way there stands right under it.
     chiefOfStaffCard(card) && card.projectKey && card.status === 'waiting-on-person'
       ? el('p', {}, el('a', { class: 'link-btn', href: conversationHref(card.projectKey), text: 'Open the project conversation', onclick: () => closeSheet() })) : null,
@@ -457,7 +473,7 @@ function openCard(card, refresh) {
       ]);
     })) : el('p', { class: 'wc-body', text: 'No done items.' }),
     card.claim ? el('p', { class: 'wc-body', text: `The agent said this is done ${when(card.claim.at)}${card.claim.needsConfirm ? '; it needs your confirmation' : ''}.` }) : null,
-    card.doneByAgentOwnEvidence ? note('Finished by the agent on its own evidence.') : null);
+    card.doneByAgentOwnEvidence && !closedByYes(card) ? note('Finished by the agent on its own evidence.') : null);
 
   // A session's card: its need is one Markdown body, shown in full when it says more than the ask.
   const needBody = brief.body ? el('section', { class: 'wc-section' }, el('h3', { class: 'wc-label', text: 'What is needed' }), needNode(brief.body)) : null;

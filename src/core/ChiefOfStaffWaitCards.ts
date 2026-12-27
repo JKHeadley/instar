@@ -20,11 +20,11 @@
 
 import { createHash } from 'node:crypto';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
-import { compareHlc, COS_NOT_YET, isCosNotYetQuestion, sameValue, SCHEMA_MAX, sha256Hex, type QuestionWriter } from './WorkCardStore.js';
+import { compareHlc, COS_NOT_YET, COS_YES_CLOSE, isCosCloseQuestion, isCosNotYetQuestion, sameValue, SCHEMA_MAX, sha256Hex, type QuestionWriter } from './WorkCardStore.js';
 import { foldBindingState, hlcKey, ownerDecisionView, type BindingState, type ProjectCheckState, type UnionEntry, type CosVerdict } from './ChiefOfStaffStore.js';
 import { deriveOwnerNeedsAskIdentity } from './OwnerNeedsWithdrawal.js';
 import type { WorkBoardService, WorkPrincipal } from './WorkBoardService.js';
-import type { BriefCheckStatus, CardBrief } from './WorkCardStore.js';
+import type { BriefCheckStatus, By, CardBrief, CardFold, QuestionState } from './WorkCardStore.js';
 
 export const WAIT_CARD_ITEM = 'wait-cleared';
 /** The server's own writer: no route can build this principal. */
@@ -77,7 +77,7 @@ export interface WaitCardsSyncInput {
 
 export interface WaitCardsSyncResult { opened: string[]; edited: string[]; reopened: string[]; closed: string[]; skipped: Array<{ cardId: string; reason: string }> }
 
-interface SourceRec { ref: string; hlc: HlcTimestamp; kind: 'check' | 'lifecycle'; at: string; verdict?: CosVerdict; event?: string; by?: string; bindingHlc?: HlcTimestamp; note?: string; askId?: string; complete?: boolean; effective?: boolean; waitFacet?: string }
+interface SourceRec { ref: string; hlc: HlcTimestamp; kind: 'check' | 'lifecycle'; at: string; verdict?: CosVerdict; event?: string; by?: string; bindingHlc?: HlcTimestamp; note?: string; askId?: string; complete?: boolean; effective?: boolean; waitFacet?: string; /** The owner's Yes a close rests on. */ tapRef?: string }
 
 /**
  * Every Chief of Staff record per project that can open or clear a wait, oldest first by HLC, from one pass over
@@ -91,7 +91,7 @@ function sourcesByProject(union: UnionEntry[]): Map<string, SourceRec[]> {
     let rec: (SourceRec & { ck: string }) | null = null;
     if (d.recordType === 'check-event') rec = { ck: d.conversationKey, ref: d.recordKey, hlc: d.hlc, kind: 'check', at: String(d.at ?? ''), verdict: d.verdict as CosVerdict, note: typeof d.note === 'string' ? d.note : undefined, ...(typeof d.waitFacet === 'string' ? { waitFacet: d.waitFacet } : {}) };
     else if (d.recordType === 'binding-lifecycle') rec = { ck: d.conversationKey, ref: d.recordKey, hlc: d.hlc, kind: 'lifecycle', at: String(d.at ?? ''), event: String(d.event ?? ''), by: String(d.by ?? ''), ...(isHlc(d.bindingHlc) ? { bindingHlc: d.bindingHlc } : {}),
-      ...(typeof d.askId === 'string' ? { askId: d.askId } : {}), complete: typeof d.who === 'string' && typeof d.quote === 'string' && typeof d.messageRef === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(String(d.at ?? '')) };
+      ...(typeof d.tapRef === 'string' ? { tapRef: d.tapRef } : {}), ...(typeof d.askId === 'string' ? { askId: d.askId } : {}), complete: typeof d.who === 'string' && typeof d.quote === 'string' && typeof d.messageRef === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(String(d.at ?? '')) };
     if (!rec) continue;
     const cur = byRef.get(rec.ref);
     if (!cur || compareHlc(rec.hlc, cur.hlc) > 0) byRef.set(rec.ref, rec);
@@ -191,7 +191,7 @@ export function resolveOwnerNeedsWaitIdentity(
 function clearingText(kind: 'closed' | 'paused' | 'parked' | 'verdict' | 'momentum', rec: SourceRec): string {
   const day = rec.at.slice(0, 10) || 'a recorded date';
   if (kind === 'momentum') return 'Project Momentum now tracks this wait and asks you itself, with one direct step, only when you are really needed.';
-  if (kind === 'closed') return `The project was closed on ${day}.`;
+  if (kind === 'closed') return rec.tapRef ? `Your Yes closed the project on ${day}.` : `The project was closed on ${day}.`;
   if (kind === 'paused') return `You paused this project on ${day}.`;
   if (kind === 'parked') return 'The Chief of Staff parked this project; its own line in Needs you asks you to unpark it.';
   return `The Chief of Staff's check at ${minuteUtc(rec.at)} no longer marks it waiting on you (it reads ${VERDICT_WORDS[String(rec.verdict)] ?? String(rec.verdict)}).`;
@@ -215,9 +215,11 @@ export function inertText(text: string): string {
  * (closed, paused, newest check not waiting, nothing recorded). The wait card's `mirror.waitRef` names the same record.
  */
 export function currentWaitRef(union: UnionEntry[], conversationKey: string): string | null {
-  const binding = foldBindingState(union).get(conversationKey);
+  return waitRefOf(foldBindingState(union).get(conversationKey), sourcesByProject(union).get(conversationKey) ?? []);
+}
+
+function waitRefOf(binding: BindingState | undefined, sources: SourceRec[]): string | null {
   if (!binding?.confirmed || !binding.bindingHlc || binding.closed || binding.pausedBy) return null;
-  const sources = sourcesByProject(union).get(conversationKey) ?? [];
   const latestCheck = sources.slice().reverse().find((s) => s.kind === 'check');
   if (latestCheck?.verdict !== 'waiting-on-user') return null;
   return waitStart(sources, binding.bindingHlc)?.rec.ref ?? null;
@@ -386,6 +388,45 @@ export function decideAsk(own: ReadonlyArray<{ text: string }>): string {
   return `Decide: ${text.length > room ? `${text.slice(0, room - 1)}…` : text}${more}.`;
 }
 
+/**
+ * The one judged point left on a project whose automatic checks all pass, as the question whose Yes closes the project.
+ * Null when there is more than one such point, or while agents measure some of them: one Yes answers one point. Null too
+ * when the point is too long to stand on the card and in its checklist in full: nobody says Yes to words left out.
+ */
+export function closeQuestion(p: WaitCardProject): { ask: string; text: string } | null {
+  const judged = p.doneDefinition.filter((d) => d.kind === 'judgment');
+  if (p.measured || judged.length !== 1 || !judged[0].id || !inertText(judged[0].text)) return null;
+  const item = inertText(judged[0].text).replace(/[.\s]+$/, '');
+  if (itemText(judged[0]) !== inertText(judged[0].text)) return null;
+  const ask = `Last open point of ${inertText(p.title)}: “${item}”. Is that true?`;
+  return { ask, text: `${ask} Yes closes the project. You can reopen it at any time. With ${COS_NOT_YET} I ask again in ${NOT_YET_DAYS} days.` };
+}
+
+const short = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 12);
+/** The ids of the close questions asked for one version of the project's list, and for one wait on it. */
+const closeListPrefix = (cardId: string, binding: HlcTimestamp): string => `wc:${cardId}:q:cos-close-${short(hlcKey(binding))}-`;
+const closeAskPrefix = (cardId: string, binding: HlcTimestamp, waitRef: string, p: WaitCardProject): string =>
+  `${closeListPrefix(cardId, binding)}${short(JSON.stringify([waitRef, p.doneDefinition.filter((d) => d.kind === 'judgment').map((d) => [d.id, d.text])]))}-`;
+/** The id of the finish a close with the owner's Yes gives the card: it names that one close, so a later Reopen can too. */
+const yesClaimId = (cardId: string, closeRef: string, reopens: string[]): string => `wc:${cardId}:c:cos-yes-${createHash('sha256').update(`${closeRef}|${reopens.join(',')}`).digest('hex').slice(0, 16)}`;
+/** The owner's own tap, stamped by the server that took it (on this machine or a paired one). */
+const byOwner = (by: By): boolean => by.kind === 'person' && by.isOwner === true && (by.proof === 'pin' || by.proof === 'presence');
+
+/**
+ * The owner's Yes standing on the card: the newest answer to its newest question decides, so a later "Not yet" or a
+ * newer question wins in whatever order the records arrive.
+ */
+function yesOn(card: CardFold): { question: QuestionState; tapId: string } | null {
+  const question = card.questions.filter((q) => q.state !== 'replaced').at(-1);
+  if (!question || card.openQuestion || !isCosCloseQuestion(question)) return null;
+  const last = card.taps.filter((t) => t.action === 'answer' && t.questionId === question.id && byOwner(t.by)).sort((a, b) => compareHlc(a.hlc, b.hlc)).at(-1);
+  return last?.answer === COS_YES_CLOSE ? { question, tapId: last.id } : null;
+}
+
+const ITEM_MAX = 200;
+/** One checklist item as the card shows it. */
+const itemText = (d: { text: string }) => { const raw = inertText(String(d.text)); return raw.length > ITEM_MAX ? `${raw.slice(0, ITEM_MAX - 1)}…` : raw; };
+
 /** The card's text, a pure function of the wait (no clock time beyond the wait's own start). */
 export function composeWaitCard(p: WaitCardProject, kind: WaitKind, doneItems: Record<string, 'pass' | 'fail' | 'unknown'> | null, note: string | null, waitSince: string, _waitRef: string, limits: { need: number; title: number } = { need: 4000, title: 300 }, opts: { again?: boolean; ownerName?: string | null } = {}): { title: string; need: string; recommendation: string; whyYou: string; brief: WaitCardBrief } {
   const m = p.measured ?? null;
@@ -401,8 +442,6 @@ export function composeWaitCard(p: WaitCardProject, kind: WaitKind, doneItems: R
   };
   const STATUS_WORDS: Record<BriefCheckStatus, string> = { passes: 'passes', fails: 'fails', unknown: 'not checked yet', 'needs-you': 'needs your judgment' };
   const items = p.doneDefinition.filter((d) => d && d.id && d.text);
-  const ITEM_MAX = 200;
-  const itemText = (d: { text: string }) => { const raw = inertText(String(d.text)); return raw.length > ITEM_MAX ? `${raw.slice(0, ITEM_MAX - 1)}…` : raw; };
   /** What agents say about an item they measure; null for every other item. */
   const agents = (d: { id: string }): string | null => {
     if (!m) return null;
@@ -449,7 +488,7 @@ export function composeWaitCard(p: WaitCardProject, kind: WaitKind, doneItems: R
     : 'The Chief of Staff marks a project waiting on you only when its next step needs your answer. It does not decide for you.';
   const since = Date.parse(waitSince);
   const brief: WaitCardBrief = {
-    ask: asks.length ? cardAsk(asks, opts.ownerName) : waitAsk(kind, note),
+    ask: (kind === 'confirm' ? closeQuestion(p)?.ask : null) ?? (asks.length ? cardAsk(asks, opts.ownerName) : waitAsk(kind, note)),
     ...(goal ? { goal: goal.length > BRIEF_GOAL_MAX ? `${goal.slice(0, BRIEF_GOAL_MAX - 1)}…` : goal } : {}),
     ...(items.length ? { checks: items.slice(0, BRIEF_ITEMS_MAX).map((d) => ({ text: itemText(d), status: status(d) })).map((c, i) => { const a = agents(items[i]); return a ? { ...c, text: `${c.text} (${a})` } : c; }) } : {}),
     ...(said ? { chiefSaid: said } : {}),
@@ -510,7 +549,7 @@ export class ChiefOfStaffWaitCards {
     const byKey = new Map(input.projects.map((p) => [p.conversationKey, p]));
     for (const [ck, bs] of bindings) {
       if (!bs.confirmed || !bs.binding) continue;
-      try { this.syncOne(svc, ck, bs, byKey.get(ck) ?? null, sources.get(ck) ?? [], input, out); this.offerNotYet(svc, ck, waitKindOf(byKey.get(ck)?.doneDefinition ?? [], input.states.get(ck)?.lastDoneItems ?? null, byKey.get(ck)?.measured) === 'confirm'); }
+      try { this.syncOne(svc, ck, bs, byKey.get(ck) ?? null, sources.get(ck) ?? [], input, out); this.offerNotYet(svc, ck, waitKindOf(byKey.get(ck)?.doneDefinition ?? [], input.states.get(ck)?.lastDoneItems ?? null, byKey.get(ck)?.measured) === 'confirm', bs, byKey.get(ck) ?? null, sources.get(ck) ?? []); }
       catch (err) { /* @silent-fallback-ok: one project's failure is logged and retried next tick; it never stops the others or the tick */
         this.once(`${ck}:threw`, 'cos-wait-card-failed', { conversationKey: ck, error: (err as Error)?.message });
       }
@@ -518,8 +557,11 @@ export class ChiefOfStaffWaitCards {
     return out;
   }
 
-  /** A card on which only the owner's own judgment is open carries one answer, "Not yet" (a person's word on the card wins). */
-  private offerNotYet(svc: WorkBoardService, ck: string, checksPass: boolean): void {
+  /**
+   * A card on which only the owner's own judgment is open carries the answer "Not yet", and with one single point open
+   * also the Yes that closes the project (a person's word on the card wins).
+   */
+  private offerNotYet(svc: WorkBoardService, ck: string, checksPass: boolean, bs: BindingState, project: WaitCardProject | null, sources: SourceRec[]): void {
     const cardId = waitCardId(ck);
     const card = svc.view(cardId)?.card;
     const m = card?.mirror;
@@ -532,6 +574,16 @@ export class ChiefOfStaffWaitCards {
     }
     const last = this.notYet(ck);
     if (last && compareHlc(last.hlc, m.hlc) > 0) return; // answered: the next check reads it
+    const close = project ? closeQuestion(project) : null; const wait = close ? waitRefOf(bs, sources) : null;
+    if (close && wait) {
+      const prefix = closeAskPrefix(cardId, bs.bindingHlc!, wait, project!);
+      if (open?.text === close.text && open.id.startsWith(prefix)) return;
+      if (yesOn(card)?.question.id.startsWith(prefix)) return; // answered: the loop closes the project
+      const n = card.questions.filter((q) => q.id.startsWith(prefix)).length;
+      const asked = svc.setWaitingOn(SERVER, cardId, { principal: 'owner', question: { text: close.text, options: [COS_YES_CLOSE, COS_NOT_YET] }, ...(open ? { supersedes: open.id, reason: 'The open point changed.' } : {}) }, { recordKey: `${prefix}${n}` });
+      if (!asked.ok) this.once(`${ck}:close:${asked.error}`, 'cos-wait-card-edit-refused', { conversationKey: ck, step: 'close-question', reason: asked.error });
+      return;
+    }
     const text = `${card.brief?.ask ?? card.title} If not, tap "${COS_NOT_YET}": this leaves your list and is asked again in ${NOT_YET_DAYS} days.`;
     if (open?.text === text) return;
     const r = svc.setWaitingOn(SERVER, cardId, { principal: 'owner', question: { text, options: [COS_NOT_YET] }, ...(open ? { supersedes: open.id, reason: 'The open point changed.' } : {}) });
@@ -546,6 +598,56 @@ export class ChiefOfStaffWaitCards {
     return !!card && !card.redacted && !!mirror && !mirror.cleared && mirror.waitKind === 'confirm'
       && mirror.waitRef === ref && compareHlc(mirror.hlc, binding) > 0
       && close?.as === 'done' && close.by.kind === 'person' && close.by.isOwner === true;
+  }
+
+  private cardOf(ck: string): CardFold | null {
+    const card = this.d.enabled() ? this.d.board()?.view(waitCardId(ck))?.card : null;
+    return card?.created && !card.redacted ? card : null;
+  }
+
+  /** Cheap first look: is there a Yes or a Reopen of the owner's on this project's card at all? */
+  ownerActed(ck: string): boolean {
+    const card = this.cardOf(ck);
+    return !!card && (yesOn(card) !== null || card.taps.some((t) => t.action === 'reopen'));
+  }
+
+  /**
+   * The owner's Yes that closes this project NOW: given to the question asked for exactly this list and this wait. Its
+   * tap id; 'list-changed' when the list is no longer the one the Yes was given for; null for everything else (no Yes,
+   * an earlier wait, a card a person has closed or put on hold).
+   */
+  standingYes(union: UnionEntry[], p: WaitCardProject): string | null {
+    const card = this.cardOf(p.conversationKey); const yes = card && yesOn(card);
+    if (!card || !yes || card.done || card.currentClaim || card.archives.length || card.holds.length) return null;
+    const bs = foldBindingState(union).get(p.conversationKey);
+    if (!bs?.confirmed || !bs.bindingHlc || bs.closed || bs.pausedBy) return null;
+    if (!yes.question.id.startsWith(closeListPrefix(card.cardId, bs.bindingHlc))) return card.mirror?.cleared === true ? null : 'list-changed';
+    const wait = waitRefOf(bs, sourcesByProject(union).get(p.conversationKey) ?? []);
+    return wait && closeQuestion(p) && yes.question.id.startsWith(closeAskPrefix(card.cardId, bs.bindingHlc, wait, p)) ? yes.tapId : null;
+  }
+
+  /**
+   * The close to undo: the owner tapped Reopen on the finish that their own Yes gave this card, and the project is still
+   * closed by that very close. A close without its link, a later close and a finish for any other reason give null.
+   */
+  standingReopen(union: UnionEntry[], ck: string): HlcTimestamp | null {
+    const card = this.cardOf(ck); const bs = foldBindingState(union).get(ck);
+    if (!card || !bs?.confirmed || !bs.bindingHlc || !bs.closed) return null;
+    const close = (sourcesByProject(union).get(ck) ?? []).filter((s) => s.kind === 'lifecycle' && s.event !== 'owner-pause' && clears(s, bs.bindingHlc)).at(-1);
+    if (!close?.tapRef || !card.taps.some((t) => t.id === close.tapRef && t.answer === COS_YES_CLOSE && byOwner(t.by))) return null;
+    const claim = card.claims.find((c) => c.id === yesClaimId(card.cardId, close.ref, c.reopens));
+    return claim && card.taps.some((t) => t.action === 'reopen' && t.claimId === claim.id && byOwner(t.by)) ? close.hlc : null;
+  }
+
+  /** One sentence on the card about what became of the owner's answer. Not part of what an approval covers. `found`: their Yes made the open point true, or these checks do not pass. `instead`: only where this sentence stands. */
+  say(ck: string, line: string, found: { confirmed: true } | { failing: string[] } | null = null, instead?: string): void {
+    const card = this.cardOf(ck);
+    if (!card || card.brief?.ask === line || (instead !== undefined && card.brief?.ask !== instead)) return;
+    // The checklist under the sentence says the same as the sentence.
+    const failing = found && 'failing' in found ? new Set(found.failing.map((text) => itemText({ text }))) : null;
+    const checks = found ? card.brief?.checks?.map((c) => (failing ? (failing.has(c.text) ? { ...c, status: 'fails' as const } : c) : c.status === 'needs-you' ? { ...c, status: 'passes' as const } : c)) : undefined;
+    const r = this.d.board()!.edit(SERVER, card.cardId, { brief: { ...(card.brief ?? {}), ask: line, ...(checks ? { checks } : {}) } });
+    if (!r.ok) this.once(`${ck}:say:${r.error}`, 'cos-wait-card-edit-refused', { conversationKey: ck, step: 'say', reason: r.error });
   }
 
   /** The owner's newest "Not yet" on this project's card (a person's tap only), or null. */
@@ -678,7 +780,9 @@ export class ChiefOfStaffWaitCards {
       const after = (h: HlcTimestamp) => (!startHlc || compareHlc(h, startHlc) > 0) && (!lastReopen || compareHlc(h, lastReopen) > 0);
       const clearRec = clearing === 'parked' || clearing === 'momentum'
         ? (after(newest.hlc) ? newest : null)
-        : sources.find((s) => clears(s, bs.bindingHlc) && after(s.hlc)) ?? null;
+        // A close with the owner's Yes is named itself (its own check stands before it), so a Reopen can be tied to it.
+        : (clearing === 'closed' ? sources.filter((s) => s.tapRef && clears(s, bs.bindingHlc) && after(s.hlc)).at(-1) : undefined)
+          ?? sources.find((s) => clears(s, bs.bindingHlc) && after(s.hlc)) ?? null;
       if (!clearRec) return; // nothing newer than the reopen yet: the next clearing record closes it
       const tag = createHash('sha256').update(`${clearRec.ref}|${card.reopens.join(',')}`).digest('hex').slice(0, 16);
       const counting = card.evidence.some((e) => e.itemId === WAIT_CARD_ITEM && e.counts);
@@ -686,7 +790,7 @@ export class ChiefOfStaffWaitCards {
         const e = svc.addEvidence(SERVER, cardId, { itemId: WAIT_CARD_ITEM, text: clearingText(clearing, clearRec) }, { recordKey: `wc:${cardId}:v:cos-${tag}` });
         if (!e.ok) { this.once(`${ck}:evidence:${e.error}`, 'cos-wait-card-close-refused', { conversationKey: ck, step: 'evidence', reason: e.error }); out.skipped.push({ cardId, reason: e.error }); return; }
       }
-      const c = svc.claimDone(SERVER, cardId, { recordKey: `wc:${cardId}:c:cos-${tag}` });
+      const c = svc.claimDone(SERVER, cardId, { recordKey: clearing === 'closed' && clearRec.tapRef ? yesClaimId(cardId, clearRec.ref, card.reopens) : `wc:${cardId}:c:cos-${tag}` });
       if (!c.ok) { this.once(`${ck}:claim:${c.error}`, 'cos-wait-card-close-refused', { conversationKey: ck, step: 'claim', reason: c.error }); out.skipped.push({ cardId, reason: c.error }); return; }
       out.closed.push(cardId);
     }

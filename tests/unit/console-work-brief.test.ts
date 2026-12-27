@@ -163,9 +163,9 @@ function installDom() {
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const boardOf = (cards) => ({ lanes: [{ lane: 'waiting-on-you', cards }, { lane: 'with-agent', cards: [] }, { lane: 'waiting-on-others', cards: [] }, { lane: 'done', cards: [], total: 0 }, { lane: 'archived', cards: [], total: 0 }], waitingOnYou: cards.length, policy: 'every-agent-card', pickups: null, behind: null, settings: null });
 
-async function render(c, messages) {
+async function render(c, messages, more = {}) {
   const msgPath = '/mobile/chat/app/a58fc369-178e-4974-9676-c24b0df685b8/messages?limit=30&scope=pool';
-  const reads = { '/work-board': ok(boardOf([c])), '/work/projects': ok({ projects: [] }), ...(messages ? { [msgPath]: messages } : {}) };
+  const reads = { '/work-board': ok(boardOf([c])), '/work/projects': ok({ projects: [] }), ...(messages ? { [msgPath]: messages } : {}), ...more };
   const { renderWork } = await import(path.join(CONSOLE, 'work.js'));
   const main = document.createElement('main'); document.body.replaceChildren(main);
   const get = vi.fn(async (p: string) => reads[p] || { ok: false, reason: 'no' });
@@ -192,36 +192,74 @@ describe('the page', () => {
     expect(document.querySelector('.wc-decide')).toBeTruthy();
   });
 
-  it('a yes-or-no card has Yes as its main button, Not yet second, and no sentence its buttons already say', async () => {
-    const c = confirmation({ projectKey: 'telegram:7' });
+  const YES = 'Yes, close the project';
+  const ASK = 'Last open point of Test Garden: “The test page loads for a new visitor”. Is that true?';
+  const AFTER = 'Yes closes the project. You can reopen it at any time. With Not yet I ask again in 14 days.';
+  const closing = (over = {}) => confirmation({ title: 'Test Garden needs your decision', projectKey: 'telegram:7', brief: { ...oneOpen, ask: ASK }, question: { id: 'q1', text: `${ASK} ${AFTER}`, options: [YES, 'Not yet'] }, ...over });
+  const answered = { question: null, questions: [{ id: 'q1', text: `${ASK} ${AFTER}`, options: [YES, 'Not yet'], state: 'answered', answer: YES }] };
+  const closedCard = (over = {}) => closing({ ...answered, waitKind: undefined, status: 'done', lane: 'done', turn: 'nobody', brief: { ...oneOpen, ask: 'Test Garden is closed.' }, claim: { id: 'wc:wc_0123456789abcdef:c:cos-yes-0123456789abcdef' }, ...over });
+  const decideButtons = () => [...document.querySelectorAll('.wc-decide .work-actions:not(.wc-quiet-actions) button')];
+  const button = (text) => [...document.querySelectorAll('.sheet button')].find((b) => b.firstChild.textContent === text);
+
+  it('a card whose Yes closes the project: two answers, what they do under them, and no Done beside them', async () => {
+    const c = closing();
     const { main } = await render(c);
+    expect(main.querySelector('.wc-tile-foot button').textContent).toBe('Open card'); // the tile never answers for the owner
     main.querySelector('.work-open').click();
     const decide = document.querySelector('.wc-decide');
-    expect(decide.textContent).not.toContain('Recommended');
-    expect(decide.textContent).not.toContain(c.recommendation);
     const ask = document.querySelector('.wc-ask a');
-    expect([ask.textContent, ask.getAttribute('href'), ask.title]).toEqual([oneOpen.ask, '#/work/board?project=telegram%3A7', 'View this item in the project checklist']);
-    const answers = [...decide.querySelectorAll('.work-actions:not(.wc-quiet-actions) button')];
-    expect(answers.map(b => b.firstChild.textContent)).toEqual(['Yes', 'Not yet', 'Not important']);
-    expect(answers.map(b => b.className)).toEqual(['btn-primary btn-inline', 'btn-quiet btn-inline', 'btn-quiet btn-inline']);
-    expect(answers.map(b => b.querySelector('.wc-return')?.textContent)).toEqual(['Clears this question. The project stays open.', 'Asks again in 14 days', undefined]);
-    answers[1].click();
-    expect(document.querySelector('.story').textContent).not.toMatch(/The agent recommends|How to reply/);
-    expect(document.querySelector('.story').textContent).toContain('Your answerNot yet');
-    expect(tapBody(c, 'answer', { answer: 'Not yet' }).body.answer).toBe('Not yet');
+    expect([ask.textContent, ask.getAttribute('href')]).toEqual([ASK, '#/work/board?project=telegram%3A7']);
+    expect(decideButtons().map((b) => [b.firstChild.textContent, b.className])).toEqual([[YES, 'btn-primary btn-inline'], ['Not yet', 'btn-quiet btn-inline'], ['Not important', 'btn-quiet btn-inline']]);
+    expect(decide.textContent).toContain(AFTER);
+    expect(document.querySelector('.sheet').textContent).not.toMatch(/Clears this question|Recommended/);
+    expect(decide.textContent).not.toContain(c.recommendation);
+    expect(tapBody(c, 'answer', { answer: YES }).body).toMatchObject({ action: 'answer', questionId: 'q1', answer: YES });
+    expect(tapCovers(c, 'answer', { answer: YES })).toEqual([{ label: 'Card', text: c.title }, { label: 'Question', text: c.question.text }, { label: 'Your answer', text: YES }]);
   });
 
-  it('a yes-or-no question is answered with Yes, without a note to write', async () => {
-    for (const text of ['Do you find the report useful?', 'Is this true? “The app feels finished for now.”']) {
-      const c = confirmation({ question: { id: 'q1', text: `${text} If not, tap "Not yet": this leaves your list and is asked again in 14 days.`, options: ['Not yet'] } });
-      const { main } = await render(c);
+  it('the page never makes a Yes of its own from the words of a card', async () => {
+    for (const over of [{ question: { id: 'q1', text: 'Do you find the report useful?', options: ['Not yet'] } }, { question: { id: 'q1', text: ASK, options: ['Not yet', YES] } }, { serverOwned: false, covers: [] }]) {
+      const { main } = await render(closing(over));
       main.querySelector('.work-open').click();
-      [...document.querySelectorAll('.wc-decide button')].find(b => b.firstChild.textContent === 'Yes').click();
-      expect(document.querySelector('textarea')).toBeNull();
-      expect(document.querySelector('.story').textContent).toContain('Your answerYes');
-      expect(tapBody(c, 'close-done', { note: 'Yes' }).body).toMatchObject({ action: 'archive', closeAs: 'done', note: 'Yes' });
-      expect(pinExplain(c, 'close-done')).toMatch(/^Answer yes: /);
+      expect(button('Yes')).toBeUndefined();
+      expect(button('Done')).toBeTruthy();
     }
+  });
+
+  it('after the Yes the same place says what became of it, with Reopen project beside a closed project', async () => {
+    for (const [after, line, reopen] of [
+      [closedCard(), 'Test Garden is closed.', true],
+      [closing({ ...answered, status: 'with-person', brief: { ...oneOpen, ask: 'Test Garden is still open: “The page loads” does not pass its check right now.' } }), 'Test Garden is still open: “The page loads” does not pass its check right now.', false],
+    ]) {
+      installDom();
+      const sent = [];
+      globalThis.fetch = vi.fn(async (url, o) => { sent.push([url, JSON.parse(o.body).answer]); return { ok: true, status: 200, json: async () => ({ ok: true }) }; });
+      const { main } = await render(closing(), undefined, { '/work-board/cards/wc_0123456789abcdef': ok({ card: after }) });
+      main.querySelector('.work-open').click();
+      button(YES).click();
+      button('Continue').click();
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Your Yes is in, closing now.'));
+      expect(sent).toEqual([['/work-board/cards/wc_0123456789abcdef/tap', YES]]);
+      await vi.waitFor(() => expect(document.querySelector('.sheet .wc-title')?.textContent).toBe(line), { timeout: 6000 }); // it leads, instead of "needs your decision"
+      const seen = document.querySelector('.sheet').cloneNode(true); const record = seen.querySelector('.wc-details');
+      expect([record.open, record.textContent.includes(`Answered: ${YES}`)]).toEqual([false, true]); // the question stays in the folded record
+      record.remove();
+      expect(seen.textContent).not.toMatch(/Why you|Recommended|Is that true/);
+      expect([button('Done'), button(YES), button('Not important')]).toEqual([undefined, undefined, undefined]);
+      expect(Boolean(button('Reopen project'))).toBe(reopen);
+    }
+  }, 20_000);
+
+  it('says "Reopen project" only on a card that the owner\'s own Yes finished', async () => {
+    const { main } = await render(closedCard());
+    main.querySelector('.work-open')?.click();
+    expect(button('Reopen project')).toBeTruthy();
+    expect(tapCovers(closedCard(), 'reopen').at(-1).text).toBe('The project is open again, and the Chief of Staff checks it again.');
+    expect(tapBody(closedCard(), 'reopen').body.claimId).toBe('wc:wc_0123456789abcdef:c:cos-yes-0123456789abcdef');
+    const other = closedCard({ claim: { id: 'wc:wc_0123456789abcdef:c:cos-0123456789abcdef' } });
+    const r2 = await render(other); r2.main.querySelector('.work-open')?.click();
+    expect(button('Reopen project')).toBeUndefined();
+    expect(tapCovers(other, 'reopen').at(-1).text).not.toContain('The project is open again');
   });
 
   it('a card that asks for something else keeps Done and its note', async () => {
@@ -260,7 +298,7 @@ describe('the page', () => {
 
   it('the way to the project conversation stands under the directions, and the button says what it leaves open', async () => {
     const two = { ...oneOpen, checks: [...oneOpen.checks, { text: 'The owner likes the layout.', status: 'needs-you' }] };
-    for (const [over, label] of [[{}, 'Yes'], [{ brief: two }, 'Done']]) {
+    for (const [over, label] of [[{}, 'Done'], [{ brief: two }, 'Done']]) {
       const { main } = await render(confirmation({ projectKey: 'telegram:7', ...over }));
       main.querySelector('.work-open').click();
       const decide = document.querySelector('.wc-decide');
