@@ -59,6 +59,7 @@ import type {
 } from './SubscriptionLoginLedger.js';
 import type { CodexLiveRead } from '../providers/adapters/openai-codex/observability/codexLiveRateLimitReader.js';
 import type { CliLoginVerdict } from './CliLoginStatus.js';
+import type { SetupTokenReading } from './accountSetupToken.js';
 import {
   readLatestCodexUsage,
   type CodexUsageSnapshot,
@@ -187,6 +188,8 @@ export interface QuotaPollerConfig {
     /** Still signed out in the pool (spec relogin-reopen-cancelled-incident). */
     needsReauth?: boolean;
   }>) => Set<string>;
+  /** The level by the account's own long-lived token (accountSetupToken.ts); null when it has none here. */
+  setupTokenReader?: (accountId: string) => Promise<SetupTokenReading | null>;
 }
 
 /**
@@ -570,6 +573,7 @@ export class QuotaPoller {
   private readonly onIdentityRestored?: QuotaPollerConfig['onIdentityRestored'];
   private readonly loginObservationSink?: QuotaPollerConfig['loginObservationSink'];
   private readonly loginAdmission?: QuotaPollerConfig['loginAdmission'];
+  private readonly setupTokenReader?: QuotaPollerConfig['setupTokenReader'];
   private readonly identityCache = new Map<string, { at: number; value: Awaited<ReturnType<NonNullable<QuotaPollerConfig['resolveSlotIdentity']>>> }>();
   private readonly attributionByExpected = new Map<string, string>();
   private interval: ReturnType<typeof setInterval> | null = null;
@@ -603,6 +607,7 @@ export class QuotaPoller {
     this.onIdentityRestored = config.onIdentityRestored;
     this.loginObservationSink = config.loginObservationSink;
     this.loginAdmission = config.loginAdmission;
+    this.setupTokenReader = config.setupTokenReader;
   }
 
   private async identityForSlot(slot: string) {
@@ -1193,6 +1198,7 @@ export class QuotaPoller {
   private async pollAllOnce(): Promise<{ polled: number; failed: number }> {
     let polled = 0;
     let failed = 0;
+    const claude: Array<[SubscriptionAccount, AccountQuotaSnapshot | null]> = [];
     const scan = this.pool.scanAccountsBounded(4_096);
     const nowIso = new Date(this.now()).toISOString();
     const admitted = this.loginAdmission?.(scan.accounts.map((account) => ({
@@ -1219,11 +1225,13 @@ export class QuotaPoller {
       const snap = await this.pollOne(account, { scheduled: true });
       if (!snap) failed++;
       else polled++;
+      if (account.framework === 'claude-code') claude.push([account, snap]);
     }
     try { this.deviceLimit?.tick(); }
     catch (err) { // @silent-fallback-ok — logged; a failed upkeep pass is retried on the next poll
       this.logger.warn(`[QuotaPoller] device-limit upkeep failed: ${err instanceof Error ? err.message : String(err)}`);
     }
+    void this.readSetupTokens(claude);
     return { polled, failed };
   }
 
@@ -1275,6 +1283,33 @@ export class QuotaPoller {
     }
     return snap;
   }
+
+  /**
+   * The level of an account that has its own long-lived token, read BESIDE the stored sign-in. Sessions
+   * still start with the stored sign-in, so that reading alone says whether the account can be used:
+   * this one never changes the status, and its level is kept only when the stored sign-in gave none.
+   */
+  private async readWithSetupToken(account: SubscriptionAccount, stored: AccountQuotaSnapshot | null): Promise<void> {
+    let own: SetupTokenReading | null = null;
+    try { own = await this.setupTokenReader?.(account.id) ?? null; }
+    catch { this.logger.warn(`[QuotaPoller] account ${account.id}: the reading by its own token failed`); }
+    if (own?.kind !== 'level') return;
+    const levels = (s: AccountQuotaSnapshot | null) => `week ${s?.sevenDay?.utilizationPct ?? '?'} %, Fable ${s?.fable?.utilizationPct ?? '?'} %${s?.fiveHour ? `, five hours ${s.fiveHour.utilizationPct} %` : ''}`;
+    this.logger.log(`[QuotaPoller] account ${account.id} by its own token: ${levels(own.snap)}; by the stored sign-in: ${stored ? levels(stored) : 'no reading'}`);
+    if (stored) return;
+    try { this.pool.update(account.id, { lastQuota: own.snap }); }
+    catch { /* @silent-fallback-ok: the next poll writes it again */ }
+  }
+
+  /** One account after the other, once a pass has saved every stored level; nobody waits for it. */
+  private async readSetupTokens(accounts: Array<[SubscriptionAccount, AccountQuotaSnapshot | null]>): Promise<void> {
+    if (!this.setupTokenReader || this.readingSetupTokens) return;
+    this.readingSetupTokens = true;
+    try { for (const [account, stored] of accounts) await this.readWithSetupToken(account, stored); }
+    finally { this.readingSetupTokens = false; }
+  }
+
+  private readingSetupTokens = false;
 
   /** Attach the quota-history ledger (quota-pacing; server composition while the feature is on). */
   setHistoryLedger(sink: QuotaHistorySink | null): void {

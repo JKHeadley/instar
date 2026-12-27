@@ -137,11 +137,13 @@ export interface FreshProbeRunnerDeps {
   timeoutMs?: number;
 }
 
-/** Spawn one probe for a login folder. Never throws; never logs raw output. */
-export function runFreshLoginProbe(deps: FreshProbeRunnerDeps, configHome: string): Promise<FreshProbeResult> {
+/** What one finished probe process left behind. */
+export interface FreshProbeOutput { exitCode: number | null; timedOut: boolean; stdout: string }
+
+/** Run the probe's command with this environment. Null when it could not start. Never throws; never logs raw output. */
+export function runFreshProbeProcess(deps: FreshProbeRunnerDeps, env: NodeJS.ProcessEnv): Promise<FreshProbeOutput | null> {
   const claudePath = deps.claudePath();
-  if (!claudePath) return Promise.resolve({ verdict: 'unavailable', reason: 'no-claude-binary' });
-  const env = freshProbeEnv((deps.env ?? (() => process.env))(), configHome);
+  if (!claudePath) return Promise.resolve(null);
   const timeout = deps.timeoutMs ?? FRESH_PROBE_TIMEOUT_MS;
   return new Promise((resolve) => {
     try {
@@ -149,11 +151,18 @@ export function runFreshLoginProbe(deps: FreshProbeRunnerDeps, configHome: strin
         const err = error as (NodeJS.ErrnoException & { killed?: boolean; signal?: string; code?: number | string }) | null;
         const timedOut = Boolean(err && (err.killed || err.signal === 'SIGTERM') && !(typeof err.code === 'number'));
         const exitCode = err ? (typeof err.code === 'number' ? err.code : null) : 0;
-        resolve(classifyFreshProbe({ exitCode, timedOut, stdout: String(stdout ?? '') }));
+        resolve({ exitCode, timedOut, stdout: String(stdout ?? '') });
       });
       child.stdin?.end();
     } catch {
-      resolve({ verdict: 'unavailable', reason: 'spawn-failed' }); // @silent-fallback-ok: a probe that cannot start concludes nothing
+      resolve(null); // @silent-fallback-ok: a probe that cannot start concludes nothing
     }
   });
+}
+
+/** Spawn one probe for a login folder. Never throws; never logs raw output. */
+export async function runFreshLoginProbe(deps: FreshProbeRunnerDeps, configHome: string): Promise<FreshProbeResult> {
+  if (!deps.claudePath()) return { verdict: 'unavailable', reason: 'no-claude-binary' };
+  const out = await runFreshProbeProcess(deps, freshProbeEnv((deps.env ?? (() => process.env))(), configHome));
+  return out ? classifyFreshProbe(out) : { verdict: 'unavailable', reason: 'spawn-failed' };
 }
