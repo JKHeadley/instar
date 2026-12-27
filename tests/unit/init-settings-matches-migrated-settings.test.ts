@@ -44,7 +44,6 @@ const KNOWN_DRIFT_ONLY_IN_MIGRATED: Record<string, string[]> = {
   ],
   PreToolUse: [
     'Bash|bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/org-policy-gate.sh"',
-    'Bash|node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/slopcheck-guard.js"',
     'mcp__.*|bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/org-policy-gate.sh"',
   ],
   Stop: [

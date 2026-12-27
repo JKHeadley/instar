@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { initProject } from '../../src/commands/init.js';
+import { PRETOOL_LOOK_CHECKS } from '../../src/core/PreToolLook.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const FORMERLY_MISSING = [
@@ -75,6 +76,9 @@ describe('init installs every hook its settings reference', () => {
         referenced.add(match[1]);
       }
     }
+    // The one look names the checks it starts; they must be on disk just the same.
+    expect(referenced.has('pretool-look.js')).toBe(true);
+    for (const file of Object.values(PRETOOL_LOOK_CHECKS).flat()) referenced.add(file);
     // Guard against a vacuous pass: the four formerly missing hooks are referenced.
     for (const file of FORMERLY_MISSING) expect(referenced.has(file), `${file} not referenced`).toBe(true);
 

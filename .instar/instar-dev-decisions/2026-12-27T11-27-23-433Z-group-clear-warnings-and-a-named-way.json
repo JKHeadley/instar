@@ -1,0 +1,136 @@
+{
+  "ts": "2026-12-27T11:27:23.433Z",
+  "slug": "group-clear-warnings-and-a-named-way",
+  "headCommit": "0ad9073e7fe8e0f2558ea4cd2ac3e713d9ed283e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 297,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/PreToolLook.ts",
+      "src/core/instarSettingsHooks.ts",
+      "src/core/prMergeGuard.ts",
+      "src/monitoring/ownedRepos/OwnedRepoRegistry.ts"
+    ],
+    "addedLines": 197,
+    "deletedLines": 100
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bfa3a4f167f22ca1eadcd49adf4b53ed6d6e9b96a5712cab7f537bb53812eaf5",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T11-27-00-916Z-group-clear-warnings-and-a-named-way-2cd35633.json",
+      "hash": "dce45a1144fe6499fa9c39f702887485f286c2e8",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-clear-warnings-and-a-named-way.md",
+      "hash": "21cf7dceb20fddf3f8dec43b748c7449393d2230",
+      "stagedHash": "21cf7dceb20fddf3f8dec43b748c7449393d2230"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 143
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 548
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 882
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "751a363033016b79163a173cec4d9aa42f051f90",
+        "stagedBlob": "0d56800f684ebb20f2dfb855a09d32428ce0ce93"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "ad6c8ef7600793f0e6a560864907a26d7c6c4a18",
+        "stagedBlob": "e7061d2300bc2a5caa0565cb0d85332d3e7e39ea"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 19,
+        "deleted": 31,
+        "baseBlob": "b778e80f11ac616db4f646c60bdf2b66c2de5847",
+        "stagedBlob": "f5a2811d0d062d87df425fc79466294a5591cfe4"
+      },
+      {
+        "path": "src/core/PreToolLook.ts",
+        "added": 132,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7a1f61699fde633738e2e558b1bd8b5069e23409"
+      },
+      {
+        "path": "src/core/instarSettingsHooks.ts",
+        "added": 32,
+        "deleted": 66,
+        "baseBlob": "cb4d2566fdbbb4af30c27ba4b137f0af3fb4faaf",
+        "stagedBlob": "5a249182a696c8e73e07a04b3bc6dc4135af6429"
+      },
+      {
+        "path": "src/core/prMergeGuard.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "65103aaeb699aeb0444e207fc6e8b229bd38fc8d",
+        "stagedBlob": "4e59130c922644b7bf0092f2a967f0895d33cfc2"
+      },
+      {
+        "path": "src/monitoring/ownedRepos/OwnedRepoRegistry.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "43fc3759afa85f01c1249885850436bf9eb3160c",
+        "stagedBlob": "9ce12280722a83979502e5cea9426c0b139d8c7f"
+      }
+    ]
+  }
+}

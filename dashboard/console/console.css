@@ -597,6 +597,8 @@ a.btn-quiet.btn-inline { color: var(--text); }
   background: linear-gradient(180deg, var(--attn-wash), transparent 80%), var(--surface); }
 .need-title { font-weight: 700; color: var(--text-strong); font-size: 15.5px; line-height: 1.35; }
 .need-sub { font-size: 13.5px; color: var(--text-muted); }
+/* A folder path has no spaces to break at: without this a long one runs out of the card on a phone. */
+.need-title, .need-line, .card > .row-title { overflow-wrap: anywhere; }
 .need-card .btn-primary { align-self: flex-start; }
 /* A stopped test-line repair: the amber dot and the machine lead, so the tap it needs reads at a glance. */
 .breaker-top { display: flex; align-items: center; gap: var(--s-2); }

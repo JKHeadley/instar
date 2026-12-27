@@ -3,7 +3,7 @@
 /**
  * context-budget-layered-summaries §10 — the fold-marker tool policy through
  * the real update pipeline of an EXISTING agent: migrateSettings adds the `*`
- * PreToolUse entry once (idempotent, operator hooks kept) and migrateHooks
+ * PreToolUse entry of the one look (which starts this guard) once (idempotent, operator hooks kept) and migrateHooks
  * writes the hook file (always overwritten, so a stale copy is replaced). Then
  * the INSTALLED hook, run with the command string from the migrated settings,
  * denies a write for a session the real writer marked and allows it once the
@@ -47,15 +47,15 @@ describe('fold-marker guard — existing-agent update pipeline', () => {
     (migrator() as unknown as Record<string, (r: typeof result) => void>)[method](result);
     return result;
   };
-  const wildcardFold = (): Entry['hooks'] => {
+  const wildcardLook = (): Entry['hooks'] => {
     const pre: Entry[] = JSON.parse(fs.readFileSync(settingsPath, 'utf-8')).hooks.PreToolUse;
-    return (pre.find((e) => e.matcher === '*')?.hooks ?? []).filter((h) => h.command?.includes('fold-marker-guard.js'));
+    return (pre.find((e) => e.matcher === '*')?.hooks ?? []).filter((h) => h.command?.includes('pretool-look.js'));
   };
 
   it('adds exactly one blocking `*` entry, keeps the operator hook, and is idempotent', () => {
     run('migrateSettings');
     run('migrateSettings');
-    expect(wildcardFold()).toEqual([{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/fold-marker-guard.js"', blocking: true, timeout: 2000 }]);
+    expect(wildcardLook()).toEqual([{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/pretool-look.js"', blocking: true, timeout: 6000 }]);
     const pre: Entry[] = JSON.parse(fs.readFileSync(settingsPath, 'utf-8')).hooks.PreToolUse;
     expect(pre.some((e) => e.hooks.some((h) => h.command === 'echo operator-own'))).toBe(true);
   });
@@ -70,7 +70,7 @@ describe('fold-marker guard — existing-agent update pipeline', () => {
   it('the installed hook, invoked by the migrated settings command, enforces a real marker and lets go on release', async () => {
     run('migrateSettings');
     run('migrateHooks');
-    const cmd = wildcardFold()[0].command!.replace('${CLAUDE_PROJECT_DIR}', home);
+    const cmd = wildcardLook()[0].command!.replace('${CLAUDE_PROJECT_DIR}', home);
     const hookFile = /^node "(.+)"$/.exec(cmd)![1];
     const call = (tool: string) => new Promise<boolean>((resolve) => {
       const child = execFile('node', [hookFile], {

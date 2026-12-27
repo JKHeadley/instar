@@ -196,6 +196,17 @@ describe('single-copy work and defects', () => {
     expect(risky.status().defects.map((d) => d.kind)).toEqual(['no-remote']);
   }, 60_000);
 
+  // A commit's date is whatever its author's clock or a tool wrote, so it never says how long work has been waiting.
+  it.each([['a commit three days old', new Date(Date.now() - 3 * DAY).toISOString()], ['a commit with a fixed date', '2001-01-01T00:00:00.000Z']])('%s: the warning gives no age, the reading keeps the date', (_name, oldestAt) => {
+    const now = Date.now();
+    const base = { displayPath: '~/demo/app', class: 'candidate' as const, state: 'ok' as const, pastGrace: true, singleCopy: { commits: 2, branches: 1, oldestAt, branchNames: ['feature-x'] } };
+    const [noRemote, unpushed] = defectsFor('m', 'Machine A', [{ ...base, hasOffMachineRemote: false }, { ...base, displayPath: '~/demo/site', hasOffMachineRemote: true }],
+      { now, enabledSince: now - 2 * DAY, lastCompletedPassAt: now });
+    expect(noRemote).toMatchObject({ kind: 'no-remote', oldestAt,
+      detail: '~/demo/app has no copy anywhere else (no remote). If Machine A is lost, this work is lost with it.' });
+    expect(unpushed).toMatchObject({ kind: 'unpushed', oldestAt, title: '1 branch on Machine A has no copy anywhere else' });
+  });
+
   it('a local-path remote is not a copy anywhere else', () => {
     expect(parseRemoteUrl('/Users/x/backup.git').offMachine).toBe(false);
     expect(parseRemoteUrl('file:///Users/x/backup.git').offMachine).toBe(false);

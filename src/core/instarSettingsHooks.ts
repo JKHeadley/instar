@@ -28,11 +28,13 @@
  * command shape — the duplicate-session stand-down muzzle is the first: a
  * standing-down session must not start work through ANY tool, and a guard that
  * only saw `Bash` would leave Write/Edit/Task/WebFetch wide open.
- * slopcheck-guard keeps its own dedicated ensure-block in migrateSettings
- * (it is intentionally NOT in this set — it is added by that block for both
- * new and existing agents). Codex hooks (installCodexHooks.ts, `.*` matcher)
- * are a separate path and are not governed by this module.
+ * The checks that act on few commands stand behind one registration,
+ * `pretool-look.js` (see PreToolLook.ts for the list and the reason).
+ * Codex hooks (installCodexHooks.ts, `.*` matcher) are a separate path and are
+ * not governed by this module.
  */
+
+import { PRETOOL_LOOK_CHECKS, PRETOOL_LOOK_FILENAME } from './PreToolLook.js';
 
 export interface InstarSettingsHookEntry {
   type: 'command';
@@ -52,53 +54,6 @@ export const INSTAR_BASH_PRETOOLUSE_HOOKS: ReadonlyArray<InstarSettingsHookEntry
     type: 'command',
     command: `bash "${PD}/.instar/hooks/instar/dangerous-command-guard.sh" "$TOOL_INPUT"`,
     blocking: true,
-  },
-  {
-    type: 'command',
-    command: `bash "${PD}/.instar/hooks/instar/grounding-before-messaging.sh" "$TOOL_INPUT"`,
-    blocking: false,
-  },
-  {
-    type: 'command',
-    command: `node "${PD}/.instar/hooks/instar/deferral-detector.js"`,
-    timeout: 5000,
-  },
-  {
-    type: 'command',
-    command: `node "${PD}/.instar/hooks/instar/self-stop-guard.js"`,
-    timeout: 5000,
-  },
-  {
-    type: 'command',
-    command: `node "${PD}/.instar/hooks/instar/external-communication-guard.js"`,
-    timeout: 5000,
-  },
-  {
-    type: 'command',
-    command: `node "${PD}/.instar/hooks/instar/post-action-reflection.js"`,
-    timeout: 5000,
-  },
-  {
-    // Parallel-Hand PR Lease guard (spec: parallel-hand-pr-lease.md): before a
-    // `git push`, asks the server whether another LIVE session of this agent owns
-    // the branch's lease; blocks (exit 2) only on a deny. Dev-gated dark + dryRun;
-    // fail-open on every uncertainty (a broken guard never blocks a push).
-    type: 'command',
-    command: `node "${PD}/.instar/hooks/instar/pr-hand-lease-guard.js"`,
-    blocking: true,
-    timeout: 6000,
-  },
-  {
-    // Doorway-scan command-allowlist guard (spec DOORWAY-MODEL-KNOWLEDGE-REGISTRY §2.7):
-    // a strict command-shape allowlist that fires only inside the doorway-scan job
-    // session (env-first, INSTAR_JOB_SLUG=doorway-scan). Scope resolution fails OPEN
-    // (a guard bug never blocks an unrelated instar-dev/interactive session); command
-    // matching fails CLOSED (a non-sanctioned command in the doorway-scan session is
-    // refused). Strict no-op everywhere else.
-    type: 'command',
-    command: `node "${PD}/.instar/hooks/instar/doorway-scan-guard.js"`,
-    blocking: true,
-    timeout: 5000,
   },
 ];
 
@@ -131,20 +86,9 @@ export const INSTAR_MCP_PRETOOLUSE_HOOKS: ReadonlyArray<InstarSettingsHookEntry>
  * a marker-file stat, with zero HTTP unless this session is actually listed.
  */
 export const INSTAR_WILDCARD_PRETOOLUSE_HOOKS: ReadonlyArray<InstarSettingsHookEntry> = [
-  { type: 'command', command: `node "${PD}/.instar/hooks/instar/signin-profile-guard.js"`, blocking: true, timeout: 2000 },
+  // One look that starts the other checks (Bash and `*`) only when they can act: PreToolLook.ts.
+  { type: 'command', command: `node "${PD}/.instar/hooks/instar/${PRETOOL_LOOK_FILENAME}"`, blocking: true, timeout: 6000 },
   { type: 'command', command: `node "${PD}/.instar/hooks/instar/telegram-origin-guard.js"`, blocking: true, timeout: 2000 },
-  {
-    type: 'command',
-    command: `node "${PD}/.instar/hooks/instar/standdown-guard.js"`,
-    blocking: true,
-    // Deliberately SHORTER than the lease guard's 6s: that hook fires only on a
-    // `git push`, this one fires on every tool call, and fail-open makes a short
-    // timeout free.
-    timeout: 2000,
-  },
-  // context-budget-layered-summaries §10: the fold-marker tool policy. Steady state
-  // is one env read and, for an Instar session, one marker-file read; no HTTP.
-  { type: 'command', command: `node "${PD}/.instar/hooks/instar/fold-marker-guard.js"`, blocking: true, timeout: 2000 },
 ];
 
 /**
@@ -203,8 +147,7 @@ export interface SettingsMatcherEntry {
  * caller can decide whether to flag the settings file as patched). Safe to run
  * repeatedly: once every hook is present, every subsequent call returns [].
  *
- * Does NOT touch slopcheck-guard (its own dedicated ensure-block owns it) or
- * any non-Bash matcher.
+ * Does NOT touch any non-Bash matcher.
  */
 export const INSTAR_WILDCARD_PRETOOLUSE_FILENAMES: ReadonlyArray<string> =
   INSTAR_WILDCARD_PRETOOLUSE_HOOKS.map((h) => instarHookFilename(h.command) ?? '');
@@ -261,6 +204,29 @@ export function ensureInstarWildcardPreToolUseHooks(preToolUse: SettingsMatcherE
     }
   }
   return added;
+}
+
+/**
+ * Take out the registrations that `pretool-look.js` replaces. Call it only when that file is on disk
+ * and its own registration is in place, so an agent is never left with neither. Only instar's own
+ * unchanged line under the matcher it shipped with goes; a line changed by hand stays (its check then
+ * runs twice, which is harmless). Returns the filenames it removed; a second run removes nothing.
+ */
+export function removeRegistrationsBehindLook(preToolUse: SettingsMatcherEntry[]): string[] {
+  const removed: string[] = [];
+  const shipped = /^(?:node|bash) "?(?:\$\{CLAUDE_PROJECT_DIR\}\/)?\.instar\/hooks\/instar\/([\w.-]+)"?(?: "\$TOOL_INPUT")?$/;
+  for (const entry of preToolUse) {
+    const behind = entry.matcher === 'Bash' || entry.matcher === '*' ? PRETOOL_LOOK_CHECKS[entry.matcher] : [];
+    if (!behind.length || !entry.hooks) continue;
+    entry.hooks = entry.hooks.filter((h) => {
+      const file = typeof h.command === 'string' ? shipped.exec(h.command)?.[1] : undefined;
+      const ours = file !== undefined && behind.includes(file)
+        && Object.keys(h).every((k) => ['type', 'command', 'blocking', 'timeout'].includes(k));
+      if (ours) removed.push(file);
+      return !ours;
+    });
+  }
+  return removed;
 }
 
 /**
