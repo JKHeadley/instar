@@ -4549,8 +4549,22 @@ export class JobScheduler {
     // Nobody reached: tried again only when the notice for the person is due again.
     if (alertState.ownerNotice && Date.now() < Date.parse(alertState.nextEligibleAt)) return true;
     const owner = jobOwnerSession(job);
-    const targets = [...new Set([owner, notifier.fallbackSession()])].filter((s): s is string => !!s);
-    if (targets.length === 0 || this.failureAlertsInFlight.has(job.slug)) return true;
+    if (this.failureAlertsInFlight.has(job.slug)) return true;
+    const running = this.sessionManager.listRunningSessions();
+    const targets = [...new Set([owner, notifier.fallbackSession()])]
+      .filter((name): name is string => !!name && running.some(s => s.tmuxSession === name));
+    if (!targets.length) {
+      const eligible = running.filter(s => {
+        if (!s.tmuxSession || s.jobSlug || s.launchLane || s.confinedTools || s.memoryScopeDir) return false;
+        const place = s.memoryPlaceInput?.memoryPlace;
+        if (place && place.kind !== 'system' && !s.memoryAudience?.startsWith('owner:')) return false;
+        return !s.memoryAudience || /^(open|system|owner:.+)$/.test(s.memoryAudience);
+      });
+      const channel = (s: Session) => Number(!!(s.slackChannelId || s.telegramTopicId || s.memoryPlaceInput?.memoryPlaceKey));
+      eligible.sort((a, b) => channel(a) - channel(b) || b.startedAt.localeCompare(a.startedAt) || a.tmuxSession.localeCompare(b.tmuxSession));
+      if (eligible.length) targets.push(eligible[0].tmuxSession);
+    }
+    if (!targets.length) console.warn(`[scheduler] No running session can repair "${job.slug}". I will try again with the next notice.`);
     // Saved first: a second failure, or a restart, during the send must not send it again at once.
     alertState.ownerNotice = 'pending';
     this.state.set(stateKey, alertState);
@@ -4563,7 +4577,7 @@ export class JobScheduler {
       try {
         delivered = await notifier.send(session, `Scheduled job keeps failing: ${job.slug}`,
           `The scheduled job "${job.name}" (${job.slug}) has failed ${alertState.lastObservedFailures} times in a row. ${why} `
-          + `Its runs: GET /jobs/${job.slug}/history. Please find the cause and repair it. This is sent once per outage.`);
+          + `This is work for you. Check GET /jobs/${job.slug}/history and repair the job or hand it to its owner. Handle this yourself unless a step requires the person. Do not send them a failure report.`);
       } catch (err) {
         // @silent-fallback-ok — stored as not-delivered below, named in /health, and tried again with the next notice.
         console.warn(`[scheduler] Could not tell ${session} that "${job.slug}" keeps failing: ${err instanceof Error ? err.message : String(err)}`);

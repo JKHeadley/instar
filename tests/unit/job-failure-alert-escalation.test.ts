@@ -124,8 +124,12 @@ describe('JobScheduler bounded failure escalation', () => {
     }).alertOnConsecutiveFailures(j, n, 'script failed');
     const recover = (target: JobScheduler) =>
       (target as unknown as { clearFailureAlertState(slug: string): void }).clearFailureAlertState(job.slug);
+    const running = (tmuxSession: string, extra = {}) => ({
+      id: tmuxSession, name: tmuxSession, status: 'running' as const, tmuxSession, startedAt: new Date().toISOString(), ...extra,
+    });
     const wire = (send: (...a: [string, string, string]) => Promise<boolean>, fallback: string | null = 'echo-fallback') => {
       scheduler.setMessenger({ send: vi.fn().mockResolvedValue({ delivered: false, recorded: true, quietId: 'q' }) } as unknown as MessagingAdapter);
+      vi.spyOn(sessions, 'listRunningSessions').mockReturnValue([running('echo-momentum'), running('echo-fallback')]);
       scheduler.setFailureOwnerNotifier({ fallbackSession: () => fallback, send });
       (scheduler as unknown as { jobs: JobDefinition[] }).jobs = [owned]; // a reminder reads the loaded job
     };
@@ -181,12 +185,63 @@ describe('JobScheduler bounded failure escalation', () => {
       expect(send).toHaveBeenCalledTimes(2);
     });
 
-    it('with neither owner nor fallback nothing is sent and the notice goes out as before', async () => {
+    it('gives an unassigned outage to one running repair session and remembers delivery after restart', async () => {
       const send = vi.fn().mockResolvedValue(true);
       wire(send, null);
-      await fail(scheduler, 3, { ...owned, tags: undefined });
+      const unassigned = { ...owned, tags: [] };
+      vi.mocked(sessions.listRunningSessions).mockReturnValue([
+        running('a-job', { jobSlug: 'daily' }), running('b-private', { memoryAudience: 'person:guest' }),
+        running('c-shared', { memoryAudience: 'place:group' }), running('d-worker', { launchLane: 'headless' }),
+        running('a-channel', { slackChannelId: 'general' }), running('e-old', { startedAt: '2025-01-01T00:00:00Z' }), running('repair'),
+      ]);
+      for (const n of [1, 2, 3, 4]) await fail(scheduler, n, unassigned);
+      expect(send.mock.calls.map(c => c[0])).toEqual(['repair']);
+      expect(send.mock.calls[0][2]).toContain('Do not send them a failure report');
+      const again = new JobScheduler({ jobsFile: path.join(tmpDir, 'jobs.json'), projectDir: tmpDir, startupGraceMs: 0 } as never, sessions, state, stateDir);
+      again.setFailureOwnerNotifier({ fallbackSession: () => null, send });
+      try { await fail(again, 5, unassigned); } finally { again.stop(); }
+      expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    it('honors an explicitly named running session even when it would be excluded from automatic selection', async () => {
+      const send = vi.fn().mockResolvedValue(true);
+      wire(send);
+      vi.mocked(sessions.listRunningSessions).mockReturnValue([
+        running('echo-momentum', { jobSlug: 'repair' }), running('echo-fallback', { confinedTools: ['Read'] }), running('another'),
+      ]);
+      await fail(scheduler, 3);
+      recover(scheduler);
+      await fail(scheduler, 3, { ...owned, tags: [] });
+      expect(send.mock.calls.map(c => c[0])).toEqual(['echo-momentum', 'echo-fallback']);
+    });
+
+    it('skips a stopped owner and uses the configured session before any other running session', async () => {
+      const send = vi.fn().mockResolvedValue(true);
+      wire(send);
+      vi.mocked(sessions.listRunningSessions).mockReturnValue([running('another'), running('echo-fallback')]);
+      await fail(scheduler, 3);
+      expect(send.mock.calls.map(c => c[0])).toEqual(['echo-fallback']);
+      recover(scheduler);
+      vi.mocked(sessions.listRunningSessions).mockReturnValue([running('another')]);
+      await fail(scheduler, 3);
+      expect(send.mock.calls.map(c => c[0])).toEqual(['echo-fallback', 'another']);
+    });
+
+    it('logs one missed notice when no session runs and tries again at the next notice', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const send = vi.fn().mockResolvedValue(true);
+      wire(send, null);
+      vi.mocked(sessions.listRunningSessions).mockReturnValue([]);
+      const unassigned = { ...owned, tags: [] };
+      (scheduler as unknown as { jobs: JobDefinition[] }).jobs = [unassigned];
+      await fail(scheduler, 3, unassigned);
+      await fail(scheduler, 4, unassigned);
       expect(send).not.toHaveBeenCalled();
+      expect(warn.mock.calls.filter(c => String(c[0]).includes('No running session'))).toHaveLength(1);
       expect(state.get<any>('job-failure-alert-health-check').quietId).toBe('q');
+      vi.mocked(sessions.listRunningSessions).mockReturnValue([running('repair')]);
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+      expect(send.mock.calls.map(c => c[0])).toEqual(['repair']);
     });
 
     it('a restart remembers that the owner was told; a recovery during the send leaves no outage behind', async () => {
