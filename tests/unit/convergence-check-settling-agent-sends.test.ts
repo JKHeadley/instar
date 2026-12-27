@@ -53,6 +53,10 @@ describe('SETTLING — agent-to-agent sends', () => {
   it.each([
     ['a bare curl to /messages/send', `curl -s -X POST ${HDR} http://127.0.0.1:4042/messages/send -d '${body(REPORT)}'`],
     ['a bare curl to localhost with the body piped from python json.dumps', `python3 -c 'import json; print(json.dumps({"to":{"agent":"echo","session":"x","machine":"local"},"body":"${REPORT}"}))' | curl -s -X POST ${HDR} --data-binary @- http://localhost:4042/messages/send`],
+    ['a send through the local API helper', `printf '%s' '${body(REPORT)}' | node instar-local-api.mjs POST /messages/send --json-stdin`],
+    ['a send from a Python list of arguments', `python3 - <<'E'\nimport subprocess\nsubprocess.run(['node','api.mjs','POST','/messages/send'], input='${REPORT}')\nE`],
+    ['a send whose port printf fills in', `printf '%s' '${body(REPORT)}' | curl -s -X POST "$(printf 'http://localhost:%s/messages/send' 4042)" -d @-`],
+    ['a send without http:// and with the port in a variable', `curl -s -X POST localhost:$PORT/messages/send -d '${body(REPORT)}'`],
     ['a cross-machine send', `curl -s -X POST ${HDR} http://localhost:4042/messages/send -d '${body(REPORT, 'm_other')}'`],
     ['a pinned send addressed to another machine', PINNED(REPORT, 'm_other')],
   ])('passes SETTLING wording on %s (DISCRIMINATES: blocked before)', (_label, cmd) => {
@@ -87,6 +91,7 @@ describe('SETTLING — messages to people and unproven sends keep the check', ()
     ['a pinned send chained with an operator relay', `${PINNED('ok')} ; echo '${REPORT}' | .instar/scripts/telegram-reply.sh 42`],
     ['one command that does both a /messages/send and a telegram-reply.sh', `curl -s -X POST ${HDR} --data-binary @- http://localhost:4042/messages/send <<< '${body(REPORT)}' && echo '${REPORT}' | .instar/scripts/telegram-reply.sh 42`],
     ['a /messages/send chained with an app reply route', `curl -s -X POST ${HDR} http://localhost:4042/messages/send -d '${body('ok')}' ; curl -s -X POST ${HDR} http://localhost:4042/app/session-reply -d '{"text":"${REPORT}"}'`],
+    ['a local API helper send chained with a telegram reply', `node api.mjs POST /messages/send < a.json; echo '${REPORT}' | .instar/scripts/telegram-reply.sh 5`],
     ['a /messages/send on a port that is neither 4042 nor configured', `curl -s -X POST ${HDR} http://localhost:5999/messages/send -d '${body(REPORT)}'`],
   ])('still catches it on %s', (_label, cmd) => {
     const result = run(cmd);

@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-three-checks-without-false-work",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T20:08:14.859Z",
+  "artifactPath": "upgrades/side-effects/group-three-checks-without-false-work.md",
+  "artifactSha256": "e7967756a730da4be857bcfe0d70959416b76c35b50020a13f0f86addc702e59",
+  "coveredFiles": [
+    "scripts/lib/pre-push-scope.mjs",
+    "src/orders/orderModel.ts",
+    "src/templates/scripts/convergence-check.sh",
+    "tests/unit/convergence-check-settling-agent-sends.test.ts",
+    "tests/unit/orders-model.test.ts",
+    "tests/unit/scripts/pre-push-scope.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One condition in the push check, one in the order list and one pattern in the check script; no route, setting, store or right is added.",
+  "eli16Path": "upgrades/side-effects/three-checks-without-false-work.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-three-checks-without-false-work.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c269318790d5f836eacb05a609b97558617fd794706b51cbedf297a579ea8e43",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T20:08:15.359Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

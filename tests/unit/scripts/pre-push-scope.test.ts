@@ -191,6 +191,17 @@ if (out) {
     });
   });
 
+  it('starts no related search for workflows, lists and shell scripts under .github, and keeps it for everything that can be imported', () => {
+    const data = ['.github/workflows/ci.yml', '.github/dependabot.yaml', '.github/hosted-short/one.json', '.github/hosted-short/run-pair.sh'];
+    expect(classifySmokeInputs([...data, 'upgrades/next/x.md'])).toEqual({ directTests: [], deferredE2e: [], sharedInput: null, hasSourceChange: false });
+    // tests/unit/main-tests-due.test.ts imports this program.
+    expect(classifySmokeInputs(['.github/scripts/main-tests-due.mjs']).hasSourceChange).toBe(true);
+    expect(classifySmokeInputs([...data, 'src/core/example.ts']).hasSourceChange).toBe(true);
+    for (const file of ['src/data/x.json', 'scripts/x.sh', 'docs/.github/x.json', '.github/x.js', '.githubx/a.yml']) {
+      expect(classifySmokeInputs([file]).hasSourceChange, file).toBe(true);
+    }
+  });
+
   it('uses a branch upstream when the upstream branch is main', () => {
     const base = resolvePrePushBase({
       git: fakeGit({
