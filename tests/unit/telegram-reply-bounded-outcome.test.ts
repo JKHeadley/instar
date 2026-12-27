@@ -33,10 +33,12 @@ function makeScriptHarness(prefix: string): { dir: string; binDir: string; insta
   };
 }
 
-function runWithFailingCurl(mode: 'transport' | '408' = 'transport'): Promise<{ status: number | null; stdout: string; stderr: string; curlArgs: string }> {
+function runWithFailingCurl(mode: 'transport' | '408' | 'standing-down' = 'transport'): Promise<{ status: number | null; stdout: string; stderr: string; curlArgs: string }> {
   const { dir, binDir, argsPath } = makeScriptHarness('telegram-bounded-outcome-');
   const curlStub = path.join(binDir, 'curl');
-  const outcome = mode === 'transport' ? 'exit 28' : `printf '%s\\n%s\\n' '{"error":"Request timeout"}' '408'`;
+  const outcome = mode === 'standing-down'
+    ? `printf '%s\\n%s\\n' '{"error":"standing-down","message":"This conversation is active on another machine.","retryable":false}' '409'`
+    : mode === 'transport' ? 'exit 28' : `printf '%s\\n%s\\n' '{"error":"Request timeout"}' '408'`;
   fs.writeFileSync(curlStub, `${CURL_STUB_PRELUDE}printf '%s\\n' "$@" > '${argsPath}'\n${outcome}\n`);
   fs.chmodSync(curlStub, 0o755);
 
@@ -101,6 +103,14 @@ printf '%s\\n%s\\n' '{"ok":true}' '200'
 }
 
 describe('telegram-reply.sh bounded final outcome', () => {
+  it('shows the stand-down reason without queuing a retry', async () => {
+    const result = await runWithFailingCurl('standing-down');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Failed (HTTP 409)');
+    expect(result.stderr).toContain('This conversation is active on another machine.');
+    expect(result.stderr).not.toContain('Queued for recovery');
+  });
+
   it('keeps the client window just beyond the server outbound budget', () => {
     const source = fs.readFileSync(SCRIPT, 'utf8');
     // The reply call: `RESPONSE=$(ir_curl "$JSON_BODY" ... --max-time N`.

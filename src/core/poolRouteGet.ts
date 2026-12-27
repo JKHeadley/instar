@@ -120,6 +120,8 @@ const ROUTES: readonly RouteRule[] = [
   { path: /^\/a2a\/inbound-ids$/, shapes: [{ required: { id: /^[\x20-\x7e]{1,128}$/ }, optional: { sender: /^[\x20-\x7e]{1,200}$/ } }] },
   { path: /^\/projects\/roster-inventory(?:\/history)?$/, shapes: [{ required: { scope: /^local$/ } }] },
   { path: /^\/evolution\/retention$/, shapes: [{ required: { scope: /^local$/ } }] },
+  // Has a message handed to a session there been typed in? Only how far it came (`part=delivery`), never its text.
+  { path: /^\/messages\/[a-f0-9-]{36}$/, shapes: [{ required: { part: /^delivery$/ } }] },
   // Who said this: each machine looks in its own records only (scope=local never asks further).
   { path: /^\/attribution\/resolve$/, shapes: [{ required: { scope: LOCAL, channel: TYPED, conversation: TYPED, message: TYPED, date: TYPED } }] },
   { path: /^\/attribution\/find$/, shapes: [{ required: { scope: LOCAL, person: TYPED, claim: LONG }, optional: { date: TYPED, topicId: /^-?\d{1,20}$/ } }] },

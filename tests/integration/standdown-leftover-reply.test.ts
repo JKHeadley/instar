@@ -1,0 +1,263 @@
+/**
+ * A session left behind after its conversation moved to another machine (docs/specs/duplicate-session-standdown.md, "Before the
+ * first entry"). Its reply is refused only when the owner's session has answered the person's last message and has received this
+ * text. Every other case goes out. Invented texts and short numbers only.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import request from 'supertest';
+import { LiveConfig } from '../../src/config/LiveConfig.js';
+import { StandDownRegistry, readStandDownConfig } from '../../src/core/StandDownRegistry.js';
+import { CloseoutLivenessSnapshot } from '../../src/monitoring/closeoutLivenessSnapshot.js';
+import { relayOutbound } from '../../src/core/TelegramRelay.js';
+import { temporaryState } from '../helpers/telegramOriginStore.js';
+import { appHarness, registerOriginRoutesHooks } from '../helpers/telegramOriginRoutesHarness.js';
+
+registerOriginRoutesHooks();
+afterEach(() => { vi.restoreAllMocks(); });
+
+const TOPIC = 42;
+/** The owner's machine; nothing listens there, the test answers for it. */
+const PEER = 'http://localhost:4999';
+const REPLY = 'The tulips are planted along the fence.';
+const ANSWER = 'All tulips stand along the fence since this morning.';
+type Row = { messageId: number; fromUser: boolean; text: string; timestamp: string; provenance?: string; by?: string };
+const at = (minute: number) => `2030-01-01T10:${String(minute).padStart(2, '0')}:00.000Z`;
+const person = (messageId: number, timestamp = at(messageId)): Row => ({ messageId, fromUser: true, text: 'Are the tulips planted?', timestamp });
+/** `by`: the machine whose session wrote it, as the origin record says. */
+const answer = (messageId: number, over: Partial<Row> = {}): Row =>
+  ({ messageId, fromUser: false, text: ANSWER, timestamp: at(messageId), provenance: 'agent', by: 'Laptop', ...over });
+const observed = (value: string) => ({ value, status: 'observed', sourceEventRef: 'x', observedAt: 1, reason: null });
+const typed = { phase: 'delivered', transitions: [{ reason: 'injected into session echo-topic-42' }] };
+const stored = { phase: 'received', transitions: [] };
+
+interface World {
+  scenario?: string; rows?: Row[]; peerRows?: Row[]; peerDown?: boolean; holder?: boolean; stateDir?: string;
+  /** The handed-over text as the owner's machine has it, one state per question; null: not there yet. */
+  deliveries?: unknown[];
+  /** The same text as this machine has it. */
+  here?: string;
+  /** The time limit ends at this question. */
+  limitAt?: number;
+  send?: () => Promise<unknown>;
+  settings?: object;
+}
+
+async function fixture(world: World = {}) {
+  const { scenario = 'live', rows = [person(10), answer(11)] } = world;
+  let now = 1000; let owner = 'laptop';
+  const snapshot = new CloseoutLivenessSnapshot({
+    now: () => now, ownerSet: () => ['laptop'],
+    resolvePeerUrls: () => [{ machineId: 'laptop', url: '' }],
+    fetchPeerSessions: async () => scenario === 'absent' ? [] : [{ platform: 'telegram', platformId: TOPIC, status: 'running' }],
+  });
+  if (scenario !== 'unknown') await snapshot.refresh();
+  if (scenario === 'stale') now += 241_000;
+  const stateDir = world.stateDir ?? temporaryState();
+  if (world.settings) fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify(world.settings));
+  const live = world.settings ? new LiveConfig(stateDir) : null;
+  const registry = new StandDownRegistry({
+    stateDir,
+    leftover: {
+      config: () => live ? readStandDownConfig(live, { developmentAgent: true }) : { enabled: scenario !== 'off', dryRun: scenario === 'dry' },
+      self: () => 'studio',
+      ownership: topic => {
+        if (scenario === 'unreadable') throw new Error('unavailable');
+        if (scenario === 'missing' || topic !== TOPIC) return null;
+        return { status: scenario === 'released' ? 'released' : 'active', ownerMachineId: owner };
+      },
+      pinnedHere: () => scenario === 'pinned',
+      runningTopic: id => id !== 'source-session' || scenario === 'gone' ? null : scenario === 'different' ? 43 : TOPIC,
+      remoteLive: snapshot.remoteOwnerHasLiveSession,
+    },
+  });
+  const own: Row[] = [];
+  /** Like the real adapter: what it has sent stands in its history afterwards. */
+  const sendToTopic = vi.fn(async (_topicId: number, text: string) => {
+    own.push(answer(27, { text }));
+    return { messageId: 27, timestamp: new Date().toISOString() };
+  });
+  const history = vi.fn(() => [...rows, ...own].map(({ by: _by, ...row }) => ({ ...row, topicId: TOPIC })));
+  const handOver = vi.fn(world.send ?? (async () => ({ messageId: 'aaaaaaaa-0000-4000-8000-000000000001', phase: 'relaying', delivered: false })));
+  const holder = world.holder !== false;
+  const all = world.deliveries ?? [typed]; let question = 0; let overThere = false;
+  const getMessage = async () => {
+    if (!overThere) return { delivery: { phase: world.here ?? 'relaying', transitions: [] } };
+    const delivery = all[Math.min(question - 1, all.length - 1)];
+    return delivery ? { message: { body: REPLY }, delivery } : null;
+  };
+  const h = await appHarness({ standDownRegistry: registry, meshSelfId: 'studio',
+    machinePoolRegistry: { getCapacity: (id: string) => ({ nickname: id === 'laptop' ? 'Laptop' : 'Mac Studio', online: true }) },
+    resolvePeerUrls: () => [{ machineId: 'laptop', url: PEER }],
+    messageRouter: { send: handOver, getMessage, forceLocalSender: (from: object) => from },
+    ...(holder ? {} : { coordinator: { enabled: true, holdsLease: () => false, getSyncStatus: () => ({ leaseHolder: 'laptop', leaseEpoch: 1 }) } }),
+    ...(scenario === 'legacy' ? { telegramOrigin: null, telegram: { sendToTopic, getTopicHistory: history } } : {}) },
+  { projectDir: '/work/echo' }, { getTopicHistory: history });
+  vi.spyOn(h.runtime.store, 'lookupOriginEvidence').mockImplementation(async ({ messageIds }) => ({ results: rows
+    .filter(row => row.by && messageIds.includes(String(row.messageId))).map(row => ({ messageId: String(row.messageId), state: 'found' as const, producer: {
+      producerKind: 'session', originMachineId: row.by!.toLowerCase(), originMachineName: row.by!, harnessName: 'Codex',
+      machine: observed(row.by!), harness: observed('codex-cli'), model: observed('gpt-6-astra') } })) }));
+  const limit = new AbortController(); const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+  if (world.limitAt) vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => ms === 15_000 ? limit.signal : realTimeout(ms));
+  const inner = globalThis.fetch; const answers: unknown[] = [];
+  vi.stubGlobal('fetch', async (url: string | URL, init: RequestInit = {}) => {
+    const target = new URL(String(url));
+    if (target.origin === PEER) {
+      if (world.peerDown) throw new Error('no answer');
+      if (target.pathname.startsWith('/messages/')) {
+        init.signal?.throwIfAborted();
+        question++; overThere = true;
+        const r = await request(h.app).get(target.pathname + target.search).set(init.headers as Record<string, string>);
+        overThere = false; answers.push(r.body);
+        if (question === world.limitAt) limit.abort(new Error('time is up'));
+        return Response.json(r.body, { status: r.status });
+      }
+      const origin = (name: string) => ({ recorded: true, machine: { value: name, status: 'observed' }, harness: { value: 'Codex', id: 'codex-cli', status: 'observed' },
+        model: { value: null, status: 'unknown' }, kind: 'session' });
+      const messages = (world.peerRows ?? []).map(({ by, ...row }) => ({ ...row, topicId: TOPIC, ...(by ? { origin: origin(by) } : {}) }));
+      return Response.json({ topicId: TOPIC, messages, historyCursorVersion: 2 });
+    }
+    if (target.pathname === `/telegram/topics/${TOPIC}/messages`) {
+      const r = await request(h.app).get(target.pathname + target.search).set(init.headers as Record<string, string>);
+      return Response.json(r.body, { status: r.status });
+    }
+    return inner(url as string, init);
+  });
+  const reply = () => request(h.app).post(`/telegram/reply/${TOPIC}`).set('Authorization', 'Bearer agent-test')
+    .set('X-Instar-Origin-Session', h.sessionToken).send({ text: REPLY });
+  return { ...h, reply, sendToTopic, handOver, history, answers, stateDir, takeBack: () => { owner = 'studio'; } };
+}
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+const goesOut = async (h: Fixture) => {
+  expect((await h.reply()).status).toBe(200);
+  expect(h.network).toHaveBeenCalledOnce();
+};
+const refused = async (h: Fixture) => {
+  const r = await h.reply();
+  expect(r.status).toBe(409);
+  expect(r.body).toMatchObject({ error: 'standing-down', ownerMachineId: 'laptop', retryable: false, message: expect.stringContaining('was handed to it') });
+  expect(h.network).not.toHaveBeenCalled();
+};
+
+describe('a session left behind, before the first stand-down entry', () => {
+  it('is refused once the owner has answered and has the text; it speaks again when the conversation comes back', async () => {
+    const h = await fixture();
+    await refused(h);
+    expect(h.handOver).toHaveBeenCalledOnce();
+    const [, to, , , , body] = h.handOver.mock.calls[0] as unknown as [unknown, object, string, string, string, string];
+    expect(to).toEqual({ agent: 'echo', session: 'echo-topic-42', machine: 'laptop' });
+    expect(body).toContain(REPLY);
+    expect(body).toContain('may also have been sent');
+    h.takeBack();
+    await goesOut(h);
+  });
+
+  it.each([
+    ['the owner runs but has said nothing', [person(10)]],
+    ['the person wrote again after the answer', [person(10), answer(11), person(12)]],
+    ['the owner sent only a notice', [person(10), answer(11, { provenance: 'automation' })]],
+    ['the owner sent only a receipt', [person(10), answer(11, { text: 'Got it, looking into this now.' })]],
+    ['the answer was written here', [person(10), answer(11, { by: 'Mac Studio' })]],
+    ['a third machine wrote the answer', [person(10), answer(11, { by: 'Mini' })]],
+    ['nobody recorded who wrote the answer', [person(10), answer(11, { by: undefined })]],
+    ['no message of the person is known', [answer(11)]],
+  ] as Array<[string, Row[]]>)('goes out when %s', async (_name, rows) => {
+    const h = await fixture({ rows });
+    await goesOut(h);
+    expect(h.handOver).not.toHaveBeenCalled();
+  });
+
+  it('a real answer after a receipt counts', async () => {
+    await refused(await fixture({ rows: [person(10), answer(11, { text: 'Got it, looking into this now.' }), answer(12)] }));
+  });
+
+  it('clocks an hour apart do not matter, Telegram\'s own number does', async () => {
+    await refused(await fixture({ rows: [person(10, '2030-01-01T11:00:00.000Z'), answer(11, { timestamp: '2030-01-01T10:00:00.000Z' })] }));
+    await goesOut(await fixture({ rows: [answer(10, { timestamp: '2030-01-01T11:00:00.000Z' }), person(11, '2030-01-01T10:00:00.000Z')] }));
+  });
+
+  it.each([
+    ['is only stored over there and then fails', { deliveries: [stored, { phase: 'failed', transitions: [] }] }],
+    ['waits in a queue and is not typed', { deliveries: [{ phase: 'delivered', transitions: [{ reason: 'queued for session echo-topic-42: not typed yet' }] }] }],
+    ['never left this machine', { deliveries: [null], here: 'failed' }],
+    ['is still under way when the time is up', { deliveries: [null, stored], limitAt: 2 }],
+    ['cannot be asked about', { peerDown: true }],
+    ['could not be handed over', { send: async () => ({ messageId: 'x', phase: 'failed', delivered: false }) }],
+    ['made the hand-over throw', { send: async () => { throw new Error('no route'); } }],
+  ] as Array<[string, World]>)('goes out when its text %s', async (_name, world) => {
+    const h = await fixture(world);
+    await goesOut(h);
+    expect(h.handOver).toHaveBeenCalledOnce();
+  });
+
+  it('waits until the text was typed: under way, stored, then typed is refused and handed over once', async () => {
+    const h = await fixture({ deliveries: [null, stored, typed] });
+    await refused(h);
+    expect(h.handOver).toHaveBeenCalledOnce();
+    // The other machine says how far the message came and gives nothing of its text.
+    expect(h.answers.slice(1)).toEqual([{ delivery: { phase: 'received', typed: false } }, { delivery: { phase: 'delivered', typed: true } }]);
+  });
+
+  it('a machine that does not pass the answers on asks the others; one that cannot be asked lets the reply out', async () => {
+    const elsewhere = { holder: false, rows: [person(10)] };
+    await refused(await fixture({ ...elsewhere, peerRows: [answer(11)] }));
+    await goesOut(await fixture({ ...elsewhere, peerRows: [answer(11, { by: 'Mac Studio' })] }));
+    await goesOut(await fixture({ ...elsewhere, peerRows: [answer(11)], peerDown: true }));
+  });
+
+  it('a fresh start of the server decides the same: nothing is remembered', async () => {
+    const first = await fixture();
+    await refused(first);
+    // The marker is written at every start; nobody may be listed in it.
+    expect(JSON.parse(fs.readFileSync(path.join(first.stateDir, 'state', 'standdown-active.json'), 'utf8')).sessions).toEqual([]);
+    await refused(await fixture({ stateDir: first.stateDir }));
+  });
+
+  it.each([
+    ['nothing is set', {}, false],
+    ['practice mode is on', { monitoring: { standDown: { enabled: true, dryRun: true } } }, false],
+    ['the value is no plain false', { monitoring: { standDown: { enabled: true, dryRun: 'false' } } }, false],
+    ['it is switched off', { monitoring: { standDown: { enabled: false, dryRun: false } } }, false],
+    ['the operator has switched practice mode off', { monitoring: { standDown: { dryRun: false } } }, true],
+  ] as Array<[string, object, boolean]>)('real settings: when %s', async (_name, settings, refuses) => {
+    const h = await fixture({ settings });
+    if (refuses) { await refused(h); return; }
+    await goesOut(h);
+    expect(h.history).not.toHaveBeenCalledWith(TOPIC, 100); // the read of this question; the route has its own, shorter one
+    expect(h.handOver).not.toHaveBeenCalled();
+  });
+
+  it.each(['absent', 'unknown', 'stale', 'missing', 'unreadable', 'released', 'pinned', 'gone', 'different', 'off', 'dry'])(
+    'goes out when evidence or enforcement is missing (%s)', async scenario => {
+      const h = await fixture({ scenario });
+      await goesOut(h);
+      expect(h.handOver).not.toHaveBeenCalled();
+    });
+
+  it('leaves server automation alone', async () => {
+    const h = await fixture();
+    const body = { text: 'Your scheduled check finished.' };
+    const credential = h.runtime.service.issueAutomationReply('telegram-server', TOPIC, body);
+    const sent = await request(h.app).post(`/telegram/reply/${TOPIC}`).set('Authorization', 'Bearer agent-test')
+      .set('X-Instar-Origin-Automation', credential).send(body);
+    expect(sent.status).toBe(200);
+    expect(h.network).toHaveBeenCalledOnce();
+  });
+
+  it('delivers the owner\'s reply that comes without a credential through the leader', async () => {
+    const h = await fixture({ scenario: 'legacy' }); const said: string[] = [];
+    const delivered = await relayOutbound(TOPIC, 'From the owner', undefined, {
+      leaseHolder: () => 'studio', selfMachineId: 'laptop', peerUrl: () => 'leader',
+      authToken: 'agent-test', timeoutMs: 5000, log: line => { said.push(line); },
+      fetchImpl: async (url, init) => {
+        const sent = await request(h.app).post(String(url).slice('leader'.length))
+          .set(init!.headers as Record<string, string>).send(JSON.parse(String(init!.body)));
+        return Response.json(sent.body, { status: sent.status });
+      },
+    });
+    expect(said).toEqual([]); // the relay names its reason when it gives up
+    expect(delivered).toMatchObject({ messageId: 27, destinationStoreConfirmed: true });
+    expect(h.sendToTopic).toHaveBeenCalledOnce();
+  });
+});

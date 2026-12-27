@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-left-behind-session-stops-answering-twice",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T07:53:43.681Z",
+  "artifactPath": "upgrades/side-effects/group-left-behind-session-stops-answering-twice.md",
+  "artifactSha256": "7c87555072cc615c7b5230c588f2bdf7c1059cb02d9d89abb7cb6a817404422d",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ForwardedTopicContext.ts",
+    "src/core/SessionRefresh.ts",
+    "src/core/StandDownRegistry.ts",
+    "src/core/poolRouteGet.ts",
+    "src/server/routes.ts",
+    "tests/e2e/standdown-lifecycle.test.ts",
+    "tests/helpers/telegramOriginRoutesHarness.ts",
+    "tests/integration/session-refresh-dead-topic-route.test.ts",
+    "tests/integration/standdown-leftover-reply.test.ts",
+    "tests/unit/pool-route-get.test.ts",
+    "tests/unit/telegram-reply-bounded-outcome.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One question in an existing route, for a case the existing stand-down already governs; it follows the same switch and practice mode, stores nothing and is undone by a revert. One signed read more between the own machines, status only.",
+  "eli16Path": "upgrades/side-effects/left-behind-session-stops-answering-twice.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-left-behind-session-stops-answering-twice.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "36d1669e149b329a3a95e4dd22fdb1b099ca765a729778208bebb446854bb32a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T07:53:44.344Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -14,6 +14,7 @@ import { redactForDevice } from '../../src/server/mobileSessionTerminalRoutes.js
 
 // Built the way each caller builds it (Stewardship's list on cdc9d4bd, plus both /jobs readers).
 const CALLER_PATHS = [
+  '/messages/aaaaaaaa-0000-4000-8000-000000000001?part=delivery',
   '/mobile/conversations?limit=200&reader=owner',
   '/mobile/conversations?limit=1&cursor=%7Cslack%3A-9&reader=msp%3Am2%3Atest',
   '/mobile/conversations?limit=50&cursor=2026-01-01T11%3A22%3A33.000Z%7Capp%3A12345678-abcd-4abc-8abc-123456789abc',
@@ -112,6 +113,8 @@ const MANAGED_REFUSED: Array<[string, string]> = [
   ['list without limit', '/mobile/conversations'],
   ['oversized list', '/mobile/conversations?limit=201'],
   ['unknown reader', '/mobile/conversations?limit=1&reader=other'],
+  ['a whole message, with its text', '/messages/aaaaaaaa-0000-4000-8000-000000000001'],
+  ['another part of a message', '/messages/aaaaaaaa-0000-4000-8000-000000000001?part=message'],
   ['malformed list cursor', '/mobile/conversations?limit=1&cursor=other'],
   ['recursive list', '/mobile/conversations?limit=50&scope=pool'],
   ['search without mode', '/mobile/conversations/search?limit=1&q=rain'],

@@ -210,6 +210,28 @@ known fail-open window, stated as such (round-2 codex fold): a corrupt durable r
 boot raises ONE attention item and a degraded-mode row in `GET /standdown`, so minutes of
 un-enforced stand-downs are visible rather than silent.
 
+### Before the first entry — a reply of a session left behind
+
+The entry above is written by a periodic check. Until then a session left behind by a move could still answer, so the person got
+two answers. `/telegram/reply/:topicId` therefore asks one more question when no entry exists. It refuses with the same
+`409 standing-down` only when every point holds:
+
+1. The sender is a verified local session (its origin credential), it runs for exactly this conversation, and stand-down is on and
+   not in practice mode. Practice mode refuses nothing.
+2. The current ownership record names another machine as the active owner, the conversation is not pinned here, and a fresh report
+   says that the owner's session runs.
+3. The owner's session has answered the person's last message. The order is Telegram's own message number, so clocks do not matter.
+   The author is read from the recorded origin of the message, because the leading machine keeps passed-on answers as its own.
+   A notice, a mere receipt and an answer without a recorded author do not count.
+4. The text has arrived: the server hands it to the owner's session as an agent message and waits until that machine reports it as
+   typed in or read. "Stored" and "queued" are not arrival. That report is a signed read between the agent's own machines and
+   says only how far the message came, nothing of its text.
+
+Anything unknown, failed or slower than 15 seconds lets the reply out: a second answer is better than none. The handed-over message
+says that it may also have been sent. Nothing is remembered between two replies, so a restart changes nothing, and when the
+conversation comes back the session speaks again. No other path is changed: server notices, relays without a credential and
+prepared sends behave as before.
+
 ### Inbound messages — nothing is silently swallowed
 
 The scenario that CREATES a duplicate is routing divergence, so the muzzled copy holding the
@@ -546,6 +568,9 @@ timeout / missing env / explicit-disabled); funnel refusals (topic-keyed, 409 te
 classification, internal-sender exemption); registration refusals (live work → attention
 item, autonomous run → suspend-first); drained corroboration (block-echo turns excluded;
 idle-MCP-children shape; the alternate only-blocked-calls signal); owner-scoped dwell reset.
+
+Before the first entry (integration, `standdown-leftover-reply.test.ts`): each of the four points missing alone lets the reply out;
+all four present refuses it, with the text handed over once.
 
 Integration: end-to-end busy duplicate → registered → tool blocked → send refused → drains →
 drained-close lands with reap-notify suppressed and resume-queue excluded; release resumes a

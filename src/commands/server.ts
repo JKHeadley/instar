@@ -121,7 +121,7 @@ import { resolveInboundTelegramMessageId, resolveSignedByAgent, operatorAutoBind
 import { markedInboundPrefix, markedHistoryLabel } from '../messaging/shared/onBehalfMarker.js';
 import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 import { compareVersions as compareInstarVersions } from '../core/threadlineMcpSpawn.js';
-import { StandDownRegistry } from '../core/StandDownRegistry.js';
+import { StandDownRegistry, readStandDownConfig } from '../core/StandDownRegistry.js';
 import { ensureDashboardPin, persistDashboardPin, pickDashboardPin } from '../core/dashboardPin.js';
 import { telegramNoticeReceipt as telegramNoticeReceiptFn } from '../core/ChiefOfStaffMeasuredItems.js';
 import { restorePath as restorePathFn, remeasureSender } from '../server/chiefOfStaffAgentItemRoute.js';
@@ -27760,6 +27760,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     const _closeoutLivenessGate = resolveDevAgentGate(
       config.monitoring?.sessionReaper?.closeoutLivenessGate, config,
     );
+    let _refreshCloseout: (() => void) | undefined;
     let _closeoutSnapshot: import('../monitoring/closeoutLivenessSnapshot.js').CloseoutLivenessSnapshot | undefined;
     // The combined ATOMIC owner read the gated closeout consumes — ONE registry
     // read returning the STABLE machineId (liveness key) AND the display label
@@ -27826,9 +27827,10 @@ export async function startServer(options: StartOptions): Promise<void> {
       // triggers this tick. A thrown pass is swallowed (previous snapshot ages to
       // stale → 'unknown'); the loop is never wedged.
       const _jitter = 1 + (Math.random() * 0.2 - 0.1);
-      const _snapshotTimer = setInterval(timedTick('server:_snapshotTimer', () => {
+      _refreshCloseout = timedTick('server:_snapshotTimer', () => {
         void _closeoutSnapshot!.refresh().catch(() => { /* @silent-fallback-ok — bad pass ages to stale → unknown */ });
-      }), Math.round(_reaperTick * 1000 * _jitter));
+      });
+      const _snapshotTimer = setInterval(_refreshCloseout, Math.round(_reaperTick * 1000 * _jitter));
       if (typeof _snapshotTimer.unref === 'function') _snapshotTimer.unref();
       console.log(pc.green('  SessionReaper closeoutLivenessGate ON (post-transfer closeout liveness-gated — live)'));
     }
@@ -27849,10 +27851,29 @@ export async function startServer(options: StartOptions): Promise<void> {
     const _standDownAudit: StandDownAudit | null = _standDownEnabled
       ? new StandDownAudit({ stateDir: config.stateDir, log: (line: string) => console.log(pc.dim(`  ${line}`)) })
       : null;
+    // A declaration, so the registry below can hold it before `_standDownRegistry` exists.
+    function standDownConfig() {
+      const c = readStandDownConfig(liveConfig, config);
+      return { ...c, enabled: c.enabled && !!_standDownRegistry };
+    }
     const _standDownRegistry = _standDownEnabled
       ? new StandDownRegistry(
         {
           stateDir: config.stateDir,
+          leftover: {
+            config: standDownConfig,
+            self: () => _meshSelfId,
+            ownership: topic => sessionOwnershipRegistry?.read(String(topic)) ?? null,
+            pinnedHere: topic => {
+              const pin = _topicPinStore?.get(String(topic));
+              return !!pin?.pinned && pin.preferredMachine === _meshSelfId;
+            },
+            runningTopic: id => {
+              const session = state.getSession(id);
+              return session?.status === 'running' ? _resolveTopic(session.tmuxSession) : null;
+            },
+            remoteLive: (topic, owner) => _closeoutSnapshot?.remoteOwnerHasLiveSession(topic, owner),
+          },
           audit: (row: Record<string, unknown>) => _standDownAudit?.transition(row),
           log: (line: string) => console.log(pc.dim(`  ${line}`)),
           // attention-lifecycle-close-on-cause §3.3 — a pruned latch ends the `standdown:latched:<topic>` condition.
@@ -28184,16 +28205,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // it rather than silence. The seam stays in the interface for when the
         // queue gains a real divert. <!-- tracked: CMT-2031 -->
         // Read LIVE per tick so a config edit applies with no restart.
-        standDownConfig: () => {
-          try {
-            const sd = liveConfig?.get<{ enabled?: boolean; dryRun?: boolean }>('monitoring.standDown', {}) ?? {};
-            return {
-              enabled: resolveDevAgentGate(sd.enabled, config) && !!_standDownRegistry,
-              // dryRun defaults TRUE: enforcement is an explicit operator flip.
-              dryRun: sd.dryRun !== false,
-            };
-          } catch { return { enabled: false, dryRun: true }; /* @silent-fallback-ok — config unreadable ⇒ feature OFF + dryRun (strictly less action) */ }
-        },
+        standDownConfig,
         ownershipEpochFor: (topicId) => {
           try { return sessionOwnershipRegistry?.read(String(topicId))?.ownershipEpoch ?? null; } catch { return null; /* @silent-fallback-ok — epoch unreadable ⇒ no episode key ⇒ no registration */ }
         },
@@ -40818,6 +40830,8 @@ export async function startServer(options: StartOptions): Promise<void> {
     wireTeamChecks(server);
     _trustNoticePush?.bind(server.mobilePairing); // CMT-2662: a notice raised during boot (the load check) gets its push now
     await server.start();
+    // Peer addresses are wired only late in boot. Prime the snapshot once they are usable.
+    if (_refreshCloseout) setTimeout(_refreshCloseout, 5_000).unref();
     // messages-reach-renamed-sessions §D: the mesh block above has set up peer addresses;
     // start the relay queue, give any envelope still `relaying` its pass, and finish or
     // report relayed messages this machine stored but did not finish before it stopped.

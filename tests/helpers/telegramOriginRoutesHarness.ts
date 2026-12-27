@@ -22,7 +22,8 @@ export function registerOriginRoutesHooks(): void {
   beforeAll(async () => { worker = await compileOriginWorker(); });
   afterEach(async () => { for (const runtime of runtimes.splice(0)) await runtime.close(); vi.unstubAllGlobals(); });
 }
-export async function appHarness(extra: Record<string, unknown> = {}, configExtra: Record<string, unknown> = {}) {
+export async function appHarness(extra: Record<string, unknown> = {}, configExtra: Record<string, unknown> = {},
+  /** More of the messaging adapter, beside the recorded send below. */ telegramExtra: Record<string, unknown> = {}) {
   const stateDir = temporaryState(), botToken = `123:${randomUUID()}`;
   let lifecycle: OriginSessionLifecycle | undefined;
   const network = vi.fn(async (_url: string, init: RequestInit) => {
@@ -62,7 +63,7 @@ export async function appHarness(extra: Record<string, unknown> = {}, configExtr
         });
         const json = await response.json() as { result: { message_id: number } };
         return { messageId: json.result.message_id, timestamp: new Date().toISOString() };
-      } }, sessionManager: { clearInjectionTracker: () => undefined }, ...extra,
+      }, ...telegramExtra }, sessionManager: { clearInjectionTracker: () => undefined }, ...extra,
     } as never));
   } finally {
     for (const [index, [, delayMs]] of timeout.mock.calls.entries()) {
