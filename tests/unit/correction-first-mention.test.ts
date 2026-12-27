@@ -79,7 +79,6 @@ describe('the judgment', () => {
     ['once', { first: { duration: 'once' } }, 'once'],
     ['an end the first model named', { first: { end: 'until the fair is over' } }, 'names-an-end'],
     ['an end only in the original', { original: 'For now keep the shop page in French', stored: 'Keep the shop page in French.' }, 'names-an-end'],
-    ['an end only in the stored sentence', { stored: 'Do not use red in charts until June.' }, 'names-an-end'],
     ['a message the first model saw cut', { original: `${ORIGINAL} ${'x'.repeat(1000)}` }, 'message-too-long'],
     ['a stored sentence that loosens a rule', { original: 'No need to confirm each payment', stored: 'No need to confirm each payment.' }, 'loosens-a-rule'],
     ['a stored sentence too long for the start text', { stored: `Do not use red ${'x'.repeat(200)}` }, 'sentence-too-long'],
@@ -110,6 +109,13 @@ describe('the judgment', () => {
   it('takes a time of day or the situation of a rule for no end', async () => {
     for (const original of ['Never call the shop before noon', 'When a chart has two lines, label both']) expect(await ask({ original })).toMatchObject({ qualifies: true });
     expect(await ask({ original: 'Until the fair is over, send reports twice a day' })).toMatchObject({ qualifies: false, why: 'names-an-end' });
+  });
+
+  it('asks the second model about an end word that stands only in the stored sentence', async () => {
+    const folded = { original: 'Details stay folded, whoever wants them opens them', stored: 'Keep the details folded until the reader opens them.' };
+    expect(await ask(folded)).toMatchObject({ qualifies: true, why: 'qualifies', asked: 1 });
+    expect(await ask({ stored: 'Do not use red in charts until June.', second: four({ lasting: 'no' }) })).toMatchObject({ qualifies: false, why: 'second-says-not-lasting', asked: 1 });
+    expect(await ask({ ...folded, original: 'Until June details stay folded' })).toMatchObject({ qualifies: false, why: 'names-an-end', asked: 0 });
   });
 
   it('shows the second model both sentences as data', async () => {
@@ -254,7 +260,7 @@ describe('the gate and the stored sentence', () => {
     const r = router(l);
     expect(r.analyzer.analyze().verdicts[0].clusterRecords).toHaveLength(3);
     expect((await r.route({ firstMentionOnly: true })).toPreferences).toBe(1);
-    expect(r.recordPreference).toHaveBeenCalledWith({ learning: family[2], dedupeKey: oldest.dedupeKey, confidence: 0.7 });
+    expect(r.recordPreference).toHaveBeenCalledWith({ learning: family[2], dedupeKey: oldest.dedupeKey, confidence: 0.7, topicId: 7 });
   });
 
   it('leaves a group open when one member loosens a rule, at once and in the weekly run', async () => {

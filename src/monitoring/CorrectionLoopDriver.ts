@@ -83,6 +83,8 @@ export interface CorrectionLoopDeps {
     learning: string;
     dedupeKey: string;
     confidence?: number;
+    recordedAt?: string;
+    topicId?: number;
   }) => void;
   /** Route a candidate to the Attention queue for human disposition. Resolves to
    *  true on delivery. */
@@ -266,6 +268,10 @@ export class CorrectionLoopDriver {
               learning: preferenceRecord.learning,
               dedupeKey: rec.dedupeKey,
               confidence: preferenceRecord.llmConfidence,
+              // One wish belongs to its conversation; a group that crossed by repeats is general.
+              ...(typeof verdict.judged?.topicId === 'number' ? { topicId: verdict.judged.topicId } : {}),
+              // An older note keeps its own date: the start text lets the newer of two wishes win.
+              ...(verdict.judged?.firstMention?.verified ? { recordedAt: verdict.judged.detectedAt } : {}),
             });
             result.toPreferences++;
             // Parallel /learn proposal is queued as a tracked Action (documentation,

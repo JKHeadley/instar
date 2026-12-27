@@ -108,6 +108,7 @@ export const PREF_STORE_KNOWN_FIELDS: ReadonlyArray<string> = Object.freeze([
   'dedupeCount',
   'provenance',
   'recordedAt',
+  'topicId',
 ]);
 
 /** Caps mirroring the PreferencesManager discipline — a value over the cap REJECTS
@@ -163,7 +164,7 @@ export const prefRecordStoreSchema: StoreFieldSchema = {
         ? raw.recordedAt
         : new Date(0).toISOString();
 
-    return { learning: learning.trim(), confidence, dedupeCount, provenance, recordedAt };
+    return { learning: learning.trim(), confidence, dedupeCount, provenance, recordedAt, ...topicOf(raw.topicId) };
   },
 };
 
@@ -185,7 +186,7 @@ export type LearningScrubber = (input: string) => { text: string; redactedCount:
  *  this machine's origin id, and the observed-witness (the hlc already merged for
  *  THIS dedupeKey before writing, or absent). */
 export interface BuildPrefRecordInput {
-  entry: Pick<PreferenceEntry, 'learning' | 'confidence' | 'dedupeCount' | 'provenance' | 'recordedAt' | 'dedupeKey'>;
+  entry: Pick<PreferenceEntry, 'learning' | 'confidence' | 'dedupeCount' | 'provenance' | 'recordedAt' | 'dedupeKey' | 'topicId'>;
   hlc: HlcTimestamp;
   op: ReplicatedOp;
   origin: string;
@@ -224,6 +225,7 @@ export function buildPrefRecordData(input: BuildPrefRecordInput): PrefRecordData
     dedupeCount: Math.max(1, Math.floor(entry.dedupeCount || 1)),
     provenance: entry.provenance ?? 'correction-loop',
     recordedAt: entry.recordedAt,
+    ...topicOf(entry.topicId),
     // envelope fields (recordKey = dedupeKey).
     recordKey: entry.dedupeKey,
     hlc,
@@ -232,6 +234,11 @@ export function buildPrefRecordData(input: BuildPrefRecordInput): PrefRecordData
     ...(observed !== undefined ? { observed } : {}),
   };
   return data;
+}
+
+/** The conversation of a wish, or nothing: absent and unreadable both mean general. */
+function topicOf(v: unknown): { topicId?: number } {
+  return Number.isSafeInteger(v) ? { topicId: v as number } : {};
 }
 
 function clamp01(v: number): number {
@@ -262,6 +269,7 @@ export function prefEntryFromOriginRecord(rec: OriginRecord): PreferenceEntry {
     recordedAt,
     confidence,
     dedupeCount,
+    ...topicOf(d.topicId),
   };
 }
 
@@ -288,6 +296,7 @@ export function prefEntryToOriginRecord(entry: PreferenceEntry, origin: string):
     dedupeCount: Math.max(1, Math.floor(entry.dedupeCount || 1)),
     provenance: entry.provenance ?? 'correction-loop',
     recordedAt: entry.recordedAt,
+    ...topicOf(entry.topicId),
   };
   const envelope: ReplicatedEnvelope = {
     recordKey: entry.dedupeKey,
@@ -358,11 +367,13 @@ export function mergeUnionToPreferences(union: Map<string, UnionResult>): Prefer
 export function buildUnionSessionContext(
   union: Map<string, UnionResult>,
   maxBytes = 4000,
+  near?: ReadonlySet<number>,
 ): { present: boolean; block: string; count: number; scope: 'mesh' } {
   const preferences = mergeUnionToPreferences(union);
   const block = formatPreferencesForSessionStart(
     { schemaVersion: 1, preferences },
     maxBytes,
+    near,
   );
   return { present: block.length > 0, block, count: preferences.length, scope: 'mesh' };
 }

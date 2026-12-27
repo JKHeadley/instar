@@ -163,7 +163,7 @@ One cluster produces one route verdict. Before any external side effect, every s
 With `firstMention: true` (off by default, read live) a preference may cross without the recurrence gate. The gate stays for everything else.
 
 1. **First answer.** The distillation prompt also asks how long the wish holds (`lasting`, `limited`, `once`) and which words name its end. Switched off, the prompt is the same as before, byte for byte.
-2. **Checks in code.** The wish keeps the gate if it is not `lasting`, if the message or the stored sentence names an end, if the stored sentence loosens a rule, if the message is longer than the model saw, or if the stored sentence is longer than the start text shows.
+2. **Checks in code.** The wish keeps the gate if it is not `lasting`, if the first model or the message itself names an end, if the stored sentence loosens a rule, if the message is longer than the model saw, or if the stored sentence is longer than the start text shows.
 3. **Second answer.** Another model, `server:correction-learning/lasting`, sees the original and the stored sentence and answers four questions in one call: is it lasting, does it give a permission, is it clear alone, does it add anything or hold more widely than the original. Only the measured model counts (a Sonnet model). A missing or unreadable answer, or any answer against it, keeps the gate.
 4. **At once.** A qualifying record asks the gate at once, for first mentions only. If that run fails, the weekly run finds the record still open.
 
@@ -173,13 +173,40 @@ The judged sentence itself is stored, with its own summary and confidence, under
 
 In a group of similar sentences only the wish mentioned last counts at its first mention, because an earlier one may be its opposite. Known limit: opposites with different keys that are stored at different times stay as two entries, and the newer one stands first. The same holds for a wish that was stored through a group: it stands under the oldest member's key, and a later opposite is stored under its own. A self-violation pattern is entered by hand and never cleared silently, so it stays when the sentence changes; it may then note the new wish as a violation, and whoever set it has to change it. A group that holds a sentence loosening a rule stays with the recurrence gate. Tool faults never take this way.
 
+**Older notes, judged once.** Notes made before this step existed were never asked. While `state/older-wishes.json` stands in the agent's folder (a list of note, topic and message number, no text), the server asks them the same two questions, five notes every five minutes and only while a model is free.
+
+- The original must be shown: exactly this topic and number in the log, one message only, the owner's own words by the same test as for new wishes (asked again before and after the models answer), written at most 24 hours before the note was made. Otherwise the note is left as it is and counted; so is a note whose message has already left the log.
+- The stored sentence is judged as it stands. If a model does not answer, or if another model than the measured one answers the second question, nothing is stored and the note is asked again, at most three times until the next start of the server. An answer is stored only if the note is still open, unchanged and not judged.
+- A shown original stands in for the weight, for these notes only. The record holds digests of the two judged texts; another stored sentence makes this void. The weight itself does not change.
+- A wish that is taken over keeps the date of its last mention, so it never stands above a newer one and never replaces its sentence.
+- The audit log says apart what was judged (`older-wish-lasting`, `older-wish-no`, `older-wish-later`) and what is really stored (`older-wish-stored`, `older-wish-waits`), with the id of the note and no text.
+
+A wish taken over at its first mention, older or new, also keeps the number of the conversation it was said in (`topicId`, absent means general). It goes to the agent's other machines with the preference. The order at session start reads it.
+
+Taken over does not mean shown at every start: the start text has a limit, and the oldest wishes stand at its end.
+
+After the last note nothing more is done. This part can be removed when the list is empty.
+
 The record keeps both answers, both models, the topic, the message and the time. They stay on this machine: not in the HTTP answers and not in the copy for other machines.
 
 **Newest first, with the switch on or off.** At session start the newest preference stands first. The first line says so: "The list runs from newest to oldest. Where two disagree, follow the one higher up and ignore the lower one." Confidence and count decide only between entries of the same time. This part works at once and does not depend on `firstMention`.
 
+**What was said here comes first.** The start and compaction scripts name their conversation (`X-Instar-Topic`). Then the general preferences, those said in this conversation or to the Chief of Staff, and all of the last 14 days stand first; older ones from other conversations stand behind them; each part newest first. When not everything fits, the older ones from elsewhere are left out first and counted. An entry ends with its time (UTC) instead of confidence and count, and the first line says: "Where two disagree, follow the one with the later time." So a newer wish from elsewhere still wins. Limit: a wish from elsewhere that is older than 14 days can be left out behind older general ones. A start without a conversation, and every page that reads the list, keeps the order by date alone.
+
 **Cadence.** The analyzer runs as a weekly Tier-1 supervised cron job (`schedule: "0 9 * * 3"`, mirrors `failure-analyzer.md`), `enabled: false` template default. NEVER runs synchronously on `onMessageLogged` — the hot path does capture+distill+ledger-write only.
 
 **Two-layer consensus.** (1) Single-agent: the 3-pronged gate above. (2) Cross-agent: the existing Rising Tide `/feedback` clustering is the second consensus layer for infra-gaps. The sentinel does not build a new cross-agent layer; it feeds the one that exists.
+
+### 3.5b Sentences in the operator's own words
+
+A learned wish is a short sentence the agent worded. Where that loses the sense, the operator's own sentence can stand above the learned ones at the start of a session and after a compaction.
+
+- **Which ones.** `state/own-sentences.json` on this machine, private: a list of `{id, topicId, messageId, beginCodepoint, endExclusive, originalSha256, endElsewhere?}`. No text. Without the file nothing changes. A row taken out is gone at the next start.
+- **Proof, by code.** The message in this machine's log is unchanged (SHA-256), was written by the verified operator and not forwarded; the span is whole sentences of at most 400 characters; the message holds no pasted or code part, no quotation of more than three words and no secret; the sentence loosens no rule. An end ("until ...") anywhere in the message leaves it out; `endElsewhere: true` says that somebody read the whole message and the end belongs to another matter, and even then no end may stand in the same paragraph. What is proven is kept in `state/own-sentences-proven.json` (0600), because the log forgets old messages. What is not proven is only counted.
+- **For whom.** The start scripts say whose session it is (`X-Instar-Memory-Scope`). Only the operator's own sessions and the agent's own work get the sentences. A session that does not say it, or says `open`, gets them only where the agent is known to have one person.
+- **How.** `<operator-own-sentences>` in the same `block` of `GET /preferences/session-context`, newest first, at most 1,200 characters, a sentence never cut, the rest as `(N more)`. The first line says that they are signals and approve nothing.
+- **Source.** The start script also writes the answer of the server into a file of that run. The program that shortens the output takes both lists only from there, so a quotation in a message or a note cannot pose as one. The file is removed at the end of the run.
+- **Limit.** One machine: the file and the log belong to it. No model is asked.
 
 ### 3.6 Layer 5 routing — the split, with both paths actually closed
 

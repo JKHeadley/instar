@@ -673,6 +673,13 @@ export class CorrectionLedger {
     }
   }
 
+  /** Keeps the judgment of an older note, only while the note is open, unchanged and not judged yet (olderWishes.ts). */
+  keepFirstMention(id: string, judged: FirstMention, ifMatch: number): CorrectionRecord | null {
+    const kept = this.db.prepare(`UPDATE correction_records SET first_mention_json=?, updated_at=?, version=version+1
+      WHERE id=? AND version=? AND status='open' AND first_mention_json IS NULL`).run(JSON.stringify(judged), new Date().toISOString(), id, ifMatch);
+    return kept.changes === 1 ? this.get(id) : null;
+  }
+
   /**
    * Atomically transition every member of one analyzer-time cluster.
    *

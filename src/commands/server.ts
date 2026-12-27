@@ -21331,16 +21331,18 @@ export async function startServer(options: StartOptions): Promise<void> {
             const onCorrectionRecorded = (record: import('../monitoring/CorrectionLedger.js').CorrectionRecord) => {
               recordCorrectionClassReview(record);
               if (record.firstMention?.qualifies !== true || record.status !== 'open') return;
-              void fetch(`http://localhost:${config.port}/corrections/analyze`, {
+              void askFirstMentionGate(record.topicId);
+            };
+            const askFirstMentionGate = (topicId: number | null): Promise<void> =>
+              fetch(`http://localhost:${config.port}/corrections/analyze`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.authToken}`, 'X-Instar-Origin': 'correction-loop' },
                 body: JSON.stringify({ firstMentionOnly: true }),
                 signal: AbortSignal.timeout(30_000),
               }).then(
-                (r) => { if (!r.ok) correctionAudit({ decision: 'first-mention-later', topicId: record.topicId, detail: `answer ${r.status}` }); },
-                () => { correctionAudit({ decision: 'first-mention-later', topicId: record.topicId, detail: 'no answer' }); },
+                (r) => { if (!r.ok) correctionAudit({ decision: 'first-mention-later', topicId, detail: `answer ${r.status}` }); },
+                () => { correctionAudit({ decision: 'first-mention-later', topicId, detail: 'no answer' }); },
               );
-            };
 
             // Off-hot-path drainer. Single-flight (a `draining` guard prevents an
             // overlapping drain from a near-simultaneous trigger) and fail-open
@@ -21521,6 +21523,27 @@ export async function startServer(options: StartOptions): Promise<void> {
             if (captureBacklog) {
               const backlogTimer = setInterval(timedTick('server:backlogTimer', () => maybeDrainBacklog()), 5 * 60_000);
               if (typeof backlogTimer.unref === 'function') backlogTimer.unref();
+            }
+
+            // Notes from before wishes were judged at their first mention: a few every five minutes, only while the file
+            // that names their original messages is there.
+            if (!correctionMode.failuresOnly) {
+              const { OlderWishes } = await import('../monitoring/olderWishes.js');
+              const olderWishes = new OlderWishes({
+                file: path.join(config.stateDir, 'state', 'older-wishes.json'),
+                messageLog: path.join(config.stateDir, 'telegram-messages.jsonl'),
+                ledger: correctionLedger,
+                owner: () => telegram?.getLearningOwner(),
+                distill: correctionDistill,
+                judge: firstMention.judge,
+                available: () => {
+                  const r = quotaTracker?.getRecommendation();
+                  return firstMention.enabled() && llmCircuitAvailable() && r !== 'critical' && r !== 'stop';
+                },
+                askGate: () => askFirstMentionGate(null),
+                audit: correctionAudit,
+              });
+              setInterval(timedTick('server:olderWishes', () => { void olderWishes.run(); }), 5 * 60_000).unref();
             }
             (globalThis as Record<string, unknown>).__instarCorrectionLearningWired = true;
             (globalThis as Record<string, unknown>).__instarCorrectionCaptureBacklogWired = !!captureBacklog;

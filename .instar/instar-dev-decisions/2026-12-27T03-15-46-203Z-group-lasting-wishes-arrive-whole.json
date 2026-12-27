@@ -1,0 +1,170 @@
+{
+  "ts": "2026-12-27T03:15:46.203Z",
+  "slug": "group-lasting-wishes-arrive-whole",
+  "headCommit": "d4d15017522a9e2d74eddaae8665ceb32a22730b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 11,
+  "loc": 633,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/PreferencesManager.ts",
+      "src/core/PreferencesReplicatedStore.ts",
+      "src/core/ownSentences.ts",
+      "src/monitoring/CorrectionAnalyzer.ts",
+      "src/monitoring/CorrectionLedger.ts",
+      "src/monitoring/CorrectionLoopDriver.ts",
+      "src/monitoring/correctionFirstMention.ts",
+      "src/monitoring/olderWishes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 574,
+    "deletedLines": 59
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0a1c507dae9665d6c646a2b9c226ed505c7d93450c70809d47abeed5b579951d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 4 gaps in one text; one timer looks at old notes, a few at a time, and ends its work when none is left. No authority and no route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T03-15-12-968Z-group-lasting-wishes-arrive-whole-fbaf9282.json",
+      "hash": "29d852a5309be2a55b25833755617e873b62ab5a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-lasting-wishes-arrive-whole.md",
+      "hash": "211913d47ec9df4274bdb7bc6b2e49454efb2269",
+      "stagedHash": "211913d47ec9df4274bdb7bc6b2e49454efb2269"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 143
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 130
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 27,
+        "deleted": 4,
+        "baseBlob": "1278ece425c7e1ab74e9162d83c36c8e83e13ddf",
+        "stagedBlob": "80f11c00485e144b5fada38c7b5ebbfbe46bcfca"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 96,
+        "deleted": 34,
+        "baseBlob": "00784823ab6bcd8151ce75346dabc507e8d4c597",
+        "stagedBlob": "7e732f77a721fa611147b18586fc39fc274977c5"
+      },
+      {
+        "path": "src/core/PreferencesManager.ts",
+        "added": 52,
+        "deleted": 12,
+        "baseBlob": "9839a2989f7aa4005a209c63469eb2ae477d3eea",
+        "stagedBlob": "c4b046c9e0a44e745a5b8773adda5d2aeca7f0f7"
+      },
+      {
+        "path": "src/core/PreferencesReplicatedStore.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "767b0c0548c4e47a32fa25203b4c01474fadb0c6",
+        "stagedBlob": "c5cca3b832270df3b3c770dfe417333b201530a9"
+      },
+      {
+        "path": "src/core/ownSentences.ts",
+        "added": 139,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a31b60f8a1317e8b412da94e2f9744ddcedbe64d"
+      },
+      {
+        "path": "src/monitoring/CorrectionAnalyzer.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "001473cdb7de0c471c785da38224f1d4475c2bf5",
+        "stagedBlob": "cb504615cedf0bc5c3a782a2e0808bd7975ae5e3"
+      },
+      {
+        "path": "src/monitoring/CorrectionLedger.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "739fb90daf8dbab93c97035e10526e83f364183f",
+        "stagedBlob": "0108a119c2bb6c3b4da72f70c372ae428e7bc431"
+      },
+      {
+        "path": "src/monitoring/CorrectionLoopDriver.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "96e1384179a4cba159db19427a42b50d7d190dec",
+        "stagedBlob": "ae13709a2071b4736a461dbe5a82f779ccaa62a1"
+      },
+      {
+        "path": "src/monitoring/correctionFirstMention.ts",
+        "added": 16,
+        "deleted": 1,
+        "baseBlob": "22251ac88aa6278f3f29b37af3631e7055075f29",
+        "stagedBlob": "4372e1e133ffd4a08d342e5066444977961dd113"
+      },
+      {
+        "path": "src/monitoring/olderWishes.ts",
+        "added": 195,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a0abb3ba22205bf00b781eb673129f9eefa5804c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 19,
+        "deleted": 5,
+        "baseBlob": "4b21659ce0e06b9728e85922fec444f11594b3a6",
+        "stagedBlob": "f59cf779de29026a92d4185a7a9e75e5232f9655"
+      }
+    ]
+  }
+}

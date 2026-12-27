@@ -37900,7 +37900,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   // The /preferences/session-context answer, shared with the phone's GET /mobile/learned
   // (docs/specs/mobile-native-plans-people.md). Returns status + body; never sends.
-  async function preferencesSessionContext(): Promise<{ status: number; body: Record<string, unknown> }> {
+  async function preferencesSessionContext(near?: ReadonlySet<number>): Promise<{ status: number; body: Record<string, unknown> }> {
     try {
       const cfg = ctx.config.monitoring?.correctionLearning;
       if (cfg?.enabled !== true) {
@@ -37937,7 +37937,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (stateSyncPrefEnabled && ctx.preferencesUnionReader) {
         const { buildUnionSessionContext, PREF_STORE_KEY } = await import('../core/PreferencesReplicatedStore.js');
         const union = ctx.preferencesUnionReader.readAll(PREF_STORE_KEY);
-        const out = buildUnionSessionContext(union, maxBytes);
+        const out = buildUnionSessionContext(union, maxBytes, near);
         return { status: 200, body: out as unknown as Record<string, unknown> };
       }
       // MULTI-MACHINE-SEAMLESSNESS-SPEC §WS2.1 — when the pool flag is ON and we
@@ -37965,18 +37965,32 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const block = formatPreferencesForSessionStart(
           { schemaVersion: PREFERENCES_SCHEMA_VERSION, preferences: merged },
           maxBytes,
+          near,
         );
         return { status: 200, body: { present: block.length > 0, block, count: merged.length, scope: 'mesh' } };
       }
-      const result = manager.sessionContext(maxBytes);
+      const result = manager.sessionContext(maxBytes, near);
       return { status: 200, body: result as unknown as Record<string, unknown> };
     } catch (err) {
       return { status: 500, body: { error: err instanceof Error ? operatorError(err, ctx.config.stateDir) : 'Failed to read preferences' } };
     }
   }
 
-  router.get('/preferences/session-context', async (_req, res) => {
-    const r = await preferencesSessionContext();
+  router.get('/preferences/session-context', async (req, res) => {
+    // A start that says its conversation gets the wishes said there, those said to the Chief of Staff and those of no
+    // known conversation first. Without it the order is by date only.
+    const here = Number(req.get('X-Instar-Topic'));
+    const cos = ctx.state?.get?.<number>('chief-of-staff-topic');
+    const r = await preferencesSessionContext(Number.isSafeInteger(here) && here > 0 ? new Set([here, ...(typeof cos === 'number' ? [cos] : [])]) : undefined);
+    const { mayShowOwnSentences, ownSentencesBlock, proveOwnSentences } = await import('../core/ownSentences.js');
+    if (r.status === 200 && mayShowOwnSentences(req.get('X-Instar-Memory-Scope') ?? '', ctx.sessionManager?.memoryPrivacyStatus?.())) {
+      // Above the learned ones, and only here: sentences the operator wrote. A sentence that is new in its file is
+      // looked for in the message log meanwhile and stands in the next start.
+      const owner = ctx.telegram?.getLearningOwner?.();
+      const own = ownSentencesBlock(ctx.config.stateDir, owner);
+      if (own) r.body = { ...r.body, present: true, block: [own, r.body.block].filter(Boolean).join('\n') };
+      void proveOwnSentences(ctx.config.stateDir, owner);
+    }
     res.status(r.status).json(r.body);
   });
 
