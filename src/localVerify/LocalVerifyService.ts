@@ -13354,8 +13354,10 @@ export class LocalVerifyService {
     const outside = entry.kind !== 'main' && !entry.stack && !entry.peerAttempt && !local && this.mainIsHealthy()
       && this.triedOutside.get(entry.pr) !== entry.headSha && this.givenToSecondLane(entry, this.cfg.machineId) ? this.outsideProgram() : null;
     if (outside) this.triedOutside.set(entry.pr, entry.headSha);
+    const outsideMac = outside ? this.readRoutineMainDispatch()?.secondLaneOutsideMac : undefined;
     const input: VerifyRunInput = {
       ...(outside ? { outside } : {}),
+      ...(outsideMac ? { outsideMac } : {}),
       ...(entry.mainFailureFiles ? { mainFailureFiles: entry.mainFailureFiles } : {}),
       repo: this.cfg.repo, pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha, baseRefName: entry.baseRefName,
       // Stacked start: baseSha is the pinned base PR head; the flags and the independent review are judged on main→head.
