@@ -10,7 +10,7 @@ import path from 'node:path';
 import { IntentStore } from '../../src/intentAlignment/IntentStore.js';
 import { SourceKeyStore } from '../../src/intentAlignment/SealedQuotes.js';
 import { IntentIntake } from '../../src/intentAlignment/IntentIntake.js';
-import { IntentReads } from '../../src/intentAlignment/IntentReads.js';
+import { IntentReads, type SurfaceId } from '../../src/intentAlignment/IntentReads.js';
 import { IntentReview, type ReviewSeams, type ProjectView } from '../../src/intentAlignment/IntentReview.js';
 import { fromTelegram, IntentCatchUp } from '../../src/intentAlignment/IntentCatchUp.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -73,6 +73,42 @@ async function askAndMerge(): Promise<string> {
   await intake.queue.drain();
   return [...store.fold(false).requests.keys()][0];
 }
+
+describe('IntentReads.surface', () => {
+  const surface = async (id: SurfaceId, body: unknown) => (await new IntentReads({
+    getLocal: async () => ({ status: 200, body }), repo: 'JKHeadley/instar', devicesOf: () => [], documentsIn: () => [], documentTitle: () => null,
+  }).surface(id));
+  const rows = (...ids: string[]) => ids.map((id) => ({ id, title: `Title ${id}` }));
+  const project = (key: string) => ({ key, title: `Title ${key}` });
+
+  it('counts the entries of a page, not its other lists', async () => {
+    const sources = [{ id: 'attention', label: 'the attention queue' }, { id: 'promises', label: 'promises' }];
+    expect((await surface('needs', { items: [], sources, couldNotCheck: [] })).read.summary).toBe('the Needs-you list shows 0 item(s)');
+    const projects = await surface('work-projects', { projects: [project('a'), project('b')], notInProject: rows('c'), sources });
+    expect(projects.read.summary).toBe('the projects list shows 2 item(s)');
+    expect(projects.items.map((i) => i.id)).toEqual(['a', 'b']);
+    const board = await surface('work-board', { lanes: [{ lane: 'waiting', cards: [] }, { lane: 'with-agent', cards: rows('a', 'b') }, { lane: 'done', cards: rows('c') }] });
+    expect(board.read.summary).toBe('the Work Board shows 3 item(s)');
+    expect(board.read.detail).toBe('- Title a\n- Title b\n- Title c');
+  });
+
+  it('a page that is cut short gives a minimum, and is complete only when nothing but older done cards is left out', async () => {
+    const lanes = (more: number, total: number) => ({ lanes: [{ lane: 'waiting-on-you', cards: rows('a'), more }, { lane: 'done', cards: rows('b'), total }] });
+    const cut: Array<[SurfaceId, unknown, string, boolean]> = [
+      ['needs', { items: rows('a'), truncated: true }, 'the Needs-you list shows at least 1 item(s)', false],
+      ['work-board', lanes(1, 1), 'the Work Board shows at least 2 item(s)', false],
+      ['work-board', lanes(0, 2), 'the Work Board shows at least 2 item(s)', true],
+      ['work-board', lanes(0, 1), 'the Work Board shows 2 item(s)', true],
+    ];
+    for (const [id, body, summary, complete] of cut) expect(await surface(id, body)).toMatchObject({ complete, read: { summary } });
+  });
+
+  it('a page without its list is not measured, never empty', async () => {
+    for (const [id, body] of [['needs', { sources: rows('a') }], ['work-projects', {}], ['work-board', { lanes: [{ lane: 'done' }] }]] as Array<[SurfaceId, unknown]>) {
+      expect((await surface(id, body)).read).toMatchObject({ measured: false, summary: expect.stringContaining('came without its list') });
+    }
+  });
+});
 
 describe('IntentReview.evaluate', () => {
   it('a merged PR that is not in the published release is landed-not-live, never done', async () => {

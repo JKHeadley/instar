@@ -304,7 +304,7 @@ describe('Console Home E2E (feature is alive)', () => {
     const page = buildPlansPage({
       initiatives: await read('/initiatives'), digest: await read('/initiatives/digest'), projects,
       details: { 'e2e-project': await read('/projects/e2e-project?reconcile=false') },
-      blockers: await read('/blockers'), floor: await read('/autonomous/throughput-floor'),
+      blockers: await read('/blockers?view=worked&limit=500'), floor: await read('/autonomous/throughput-floor'),
     }, Date.now());
     expect(page.ok).toBe(true);
     // The initiative names its decision, and the project names the work awaiting approval.

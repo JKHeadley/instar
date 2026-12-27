@@ -39,6 +39,7 @@ export class PairingSessionStore {
       maxAttempts: session.maxAttempts,
       expiryMs: session.expiryMs,
       consumed: session.consumed,
+      ...(session.replaces ? { replaces: session.replaces } : {}),
     };
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     fs.writeFileSync(this.filePath, JSON.stringify(slim, null, 2), { mode: 0o600 });

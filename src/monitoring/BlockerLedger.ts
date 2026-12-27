@@ -177,6 +177,15 @@ export interface BlockerEntry {
   noEvidenceResettleAttempts?: number;
 }
 
+/**
+ * Filed by the deferral detector on a phrase and touched by nobody since: no step, no evidence, no reopening.
+ * Entries of any other origin (a person, a session, a recovery) are never this, whatever their state.
+ */
+export function isUntouchedCandidate(e: BlockerEntry): boolean {
+  return e.origin === 'deferral-detector' && e.state === 'candidate' && e.history.length === 1
+    && !e.authorityCheck && !e.accessRequest && !e.dryRun && !e.liveRun && !e.terminal && !e.lastReopenedAt;
+}
+
 interface BlockerStore {
   version: 1;
   lastModified: string;
@@ -462,18 +471,29 @@ export class BlockerLedger {
     });
   }
 
-  list(opts: { limit?: number; offset?: number; includeArchived?: boolean } = {}): {
+  /**
+   * `view` picks one side before the limit is applied, so `total` counts that side only: 'worked' leaves the
+   * untouched candidates out and says how many there are, 'untouched' lists just them. Without it: every entry.
+   */
+  list(opts: { limit?: number; offset?: number; includeArchived?: boolean; view?: 'worked' | 'untouched' } = {}): {
     entries: BlockerEntry[];
     total: number;
+    untouched?: number;
   } {
     const limit = Math.min(Math.max(opts.limit ?? 50, 1), 500);
     const offset = Math.max(opts.offset ?? 0, 0);
+    const page = (of: BlockerEntry[]) => ({ entries: of.slice(offset, offset + limit), total: of.length });
     let source = [...this.store.entries];
     if (opts.includeArchived) {
       source = source.concat(this.loadArchive());
     }
     source.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
-    return { entries: source.slice(offset, offset + limit), total: source.length };
+    if (opts.view) {
+      const untouched = source.filter(isUntouchedCandidate);
+      if (opts.view === 'untouched') source = untouched;
+      else return { ...page(source.filter((e) => !isUntouchedCandidate(e))), untouched: untouched.length };
+    }
+    return page(source);
   }
 
   get(id: string): BlockerEntry | undefined {

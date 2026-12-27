@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { KEY_MATERIAL_GITIGNORE_PROJECT } from './keyMaterialPaths.js';
-import type { MachineIdentity, MachineRegistry, MachineRegistryEntry, MachineRole, MachineCapability, MachineHardware, MeshEndpoint } from './types.js';
+import type { MachineIdentity, MachineRegistry, MachineRegistryEntry, MachineRole, MachineCapability, MachineHardware, MachineReplacement, MeshEndpoint } from './types.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { assignNickname, deriveBaseNickname, isValidNickname } from './NicknameAssigner.js';
 import { detectFriendlyMachineName } from './friendlyMachineName.js';
@@ -155,6 +155,10 @@ export function isRegistryEntryActive(entry: { status?: string; revokedAt?: stri
 export interface KnownMachine {
   identity: MachineIdentity;
   endpoints?: MeshEndpoint[];
+  /** Paired with the sender itself, not learned from another machine. */
+  direct?: true;
+  /** Sent only by the machine where the replacement was decided, and only while the old one is still removed there. */
+  replaces?: MachineReplacement;
 }
 
 export class MachineIdentityManager {
@@ -612,6 +616,7 @@ export class MachineIdentityManager {
       pairedAt: existing?.pairedAt ?? now,
       lastSeen: now,
       ...(!existing && learnedFrom ? { learnedFrom } : {}),
+      ...(!self && !learnedFrom ? { lastPairedAt: now } : {}),
     };
 
     this.saveRegistry(registry);
@@ -944,8 +949,71 @@ export class MachineIdentityManager {
   knownMachines(): KnownMachine[] {
     return this.getActiveMachines().flatMap(({ machineId, entry }) => {
       const identity = this.isLocalMachine(machineId) ? null : this.loadRemoteIdentity(machineId);
-      return identity ? [{ identity, ...(entry.endpoints?.length ? { endpoints: entry.endpoints } : {}) }] : [];
+      if (!identity) return [];
+      const { replaces } = entry;
+      const decidedHere = replaces && this.isLocalMachine(replaces.by) && this.revokedMachineIds().includes(replaces.machineId);
+      return [{
+        identity,
+        ...(entry.endpoints?.length ? { endpoints: entry.endpoints } : {}),
+        ...(entry.learnedFrom ? {} : { direct: true as const }),
+        ...(decidedHere ? { replaces } : {}),
+      }];
     });
+  }
+
+  /**
+   * The owner said at pairing that `newId` replaces an old machine: remove that one here. Only with `passOn` is it
+   * noted for the others. False when it is not that old pairing any more; then it stays.
+   */
+  replaceMachine(newId: string, said: Omit<MachineReplacement, 'by'>, by: string, passOn: boolean): boolean {
+    const registry = this.loadRegistry();
+    const entry = registry.machines[newId];
+    if (!entry || newId === said.machineId || !this.isThatPairing(registry, said, 0)) return false;
+    if (passOn) {
+      entry.replaces = { machineId: said.machineId, signingPublicKey: said.signingPublicKey, at: said.at, by };
+      this.saveRegistry(registry);
+    }
+    this.revokeMachine(said.machineId, by, `Replaced by ${entry.name} (${newId}) when it was paired`);
+    return true;
+  }
+
+  /** Whether the machine named by a replacement is still that old pairing here: active, same key, not paired again since. */
+  private isThatPairing(registry: MachineRegistry, said: Omit<MachineReplacement, 'by'>, clockDifferenceMs: number): boolean {
+    const old = Object.hasOwn(registry.machines, said.machineId) ? registry.machines[said.machineId] : undefined;
+    if (!old || !isRegistryEntryActive(old) || this.isLocalMachine(said.machineId)) return false;
+    if (old.lastPairedAt && Date.parse(old.lastPairedAt) > Date.parse(said.at) - clockDifferenceMs) return false;
+    return !!said.signingPublicKey && this.loadRemoteIdentity(said.machineId)?.signingPublicKey === said.signingPublicKey;
+  }
+
+  /**
+   * Remove the old machines that the list of the lease holder `from` says were replaced, each once. Only the
+   * exact old pairing: with another key, or paired here again since, the old machine stays. Returns what was removed.
+   */
+  followReplacements(raw: unknown, from: string): Array<{ newId: string; oldId: string }> {
+    if (!Array.isArray(raw)) return [];
+    const removed: Array<{ newId: string; oldId: string }> = [];
+    for (const row of raw.slice(0, 64) as Array<Partial<KnownMachine> | null>) {
+      const newId = row?.identity?.machineId;
+      const said = row?.replaces;
+      if (typeof newId !== 'string' || !said || typeof said.machineId !== 'string' || typeof said.signingPublicKey !== 'string'
+        || typeof said.at !== 'string' || !Number.isFinite(Date.parse(said.at)) || said.by !== from) continue;
+      const registry = this.loadRegistry();
+      const entry = Object.hasOwn(registry.machines, newId) ? registry.machines[newId] : undefined;
+      if (!entry || !isRegistryEntryActive(entry) || entry.replaces?.at === said.at) continue;
+      const oldId = said.machineId;
+      entry.replaces = { machineId: oldId, signingPublicKey: said.signingPublicKey, at: said.at, by: from };
+      this.saveRegistry(registry);
+      // The clocks of two machines differ a little: a pairing close to the decision counts as the later one.
+      if (oldId === newId || oldId === from || !this.isThatPairing(registry, said, 10 * 60_000)) continue;
+      try {
+        this.revokeMachine(oldId, from, `Replaced by ${entry.name} (${newId}) when it was paired`);
+        removed.push({ newId, oldId });
+      } catch (err) {
+        // @silent-fallback-ok: named in the log; the old machine stays listed and can be removed by hand.
+        console.warn(`[MachineIdentity] Could not remove the replaced machine ${oldId}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    return removed;
   }
 
   /**
@@ -964,7 +1032,9 @@ export class MachineIdentityManager {
         || typeof identity.signingPublicKey !== 'string' || typeof identity.encryptionPublicKey !== 'string'
         || typeof identity.name !== 'string') continue;
       if (Object.hasOwn(known, identity.machineId) || this.isLocalMachine(identity.machineId)
-        || added.some((machine) => machine.identity.machineId === identity.machineId)) continue;
+        || added.some((machine) => machine.identity.machineId === identity.machineId)
+        || Object.values(known).some(({ replaces }) => replaces?.machineId === identity.machineId
+          && replaces.signingPublicKey === identity.signingPublicKey)) continue;
       try {
         this.storeRemoteIdentity(identity.recoveryPublicKey ? { ...identity, recoveryAnchorProvenance: 'replicated' } : identity);
         this.registerMachine(identity, 'standby', from);

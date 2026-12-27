@@ -486,6 +486,14 @@ export function createMachineRoutes(ctx: MachineRouteContext): Router {
   // third machine). Fed to the HttpLeaseTransport via onLeaseReceived; FencedLease
   // re-verifies the Ed25519 signature + epoch floor + nonce before trusting it.
 
+  // Add the machines `from` names that this one does not know. It only adds; see learnMachines.
+  const learn = (machines: unknown, from: string): void => {
+    for (const { identity, endpoints } of ctx.identityManager.learnMachines(machines, from)) {
+      ctx.peerEndpointRecorder?.record(identity.machineId, endpoints);
+      ctx.securityLog.append({ event: 'machine_learned', machineId: identity.machineId, detail: `Learned from ${from}` });
+    }
+  };
+
   router.post('/api/lease', authMiddleware, (req, res) => {
     const { machineAuth } = req as any;
     const auth = machineAuth as MachineAuthContext;
@@ -513,9 +521,10 @@ export function createMachineRoutes(ctx: MachineRouteContext): Router {
     // The message alone is only a claim: the sender must be the holder this machine recognizes itself.
     if (observedEpoch !== undefined && observedEpoch === (lease as { epoch?: unknown }).epoch
       && ctx.currentLeaseHolder?.() === auth.machineId) {
-      for (const { identity, endpoints } of ctx.identityManager.learnMachines((req.body as { machines?: unknown }).machines, auth.machineId)) {
-        ctx.peerEndpointRecorder?.record(identity.machineId, endpoints);
-        ctx.securityLog.append({ event: 'machine_learned', machineId: identity.machineId, detail: `Learned from ${auth.machineId}` });
+      const { machines } = req.body as { machines?: unknown };
+      learn(machines, auth.machineId);
+      for (const { newId, oldId } of ctx.identityManager.followReplacements(machines, auth.machineId)) {
+        ctx.securityLog.append({ event: 'machine_replaced', machineId: oldId, detail: `Replaced by ${newId}, as decided on ${auth.machineId}` });
       }
     }
     // multi-transport-mesh-comms — freshness-bound accept-ack (Decision 9): when
@@ -548,6 +557,9 @@ export function createMachineRoutes(ctx: MachineRouteContext): Router {
     // no holder-match on the pull path, but machine-auth proves WHO the puller is, so
     // binding to the authenticated sender is sound. Gated/validating/idempotent no-op.
     ctx.peerEndpointRecorder?.record(auth.machineId, (req.body as { endpoints?: unknown }).endpoints);
+    // A pairing made with a machine that does not lead reaches the leader here, which passes it on. Newcomers only:
+    // what a member says about a replacement is not read, so a member can never remove a machine on the others.
+    if (ctx.currentLeaseHolder?.() === ctx.localMachineId) learn((req.body as { machines?: unknown }).machines, auth.machineId);
     // Our OWN self-endpoints to serve back in the RESPONSE so the puller learns our
     // fast ropes (the live-bug direction). Omit the field when we have none.
     const selfEndpoints = ctx.getSelfMeshEndpoints?.();
@@ -845,6 +857,21 @@ export function createMachineRoutes(ctx: MachineRouteContext): Router {
     if (ctx.stateDir) new LastingLinkLedger(ctx.stateDir).forget(machineIdentity.machineId);
     stored.consumed = true;
     pairingStore.save(stored);
+    // The old machine the owner named with this code goes only now that the new one is stored.
+    let replaced: { machineId: string; name: string; removed: boolean } | undefined;
+    if (stored.replaces && stored.replaces.machineId !== machineIdentity.machineId) {
+      const oldId = stored.replaces.machineId;
+      replaced = { machineId: oldId, name: ctx.identityManager.loadRegistry().machines[oldId]?.name ?? oldId, removed: false };
+      try {
+        replaced.removed = ctx.identityManager.replaceMachine(machineIdentity.machineId, stored.replaces, ctx.localMachineId,
+          stored.replaces.passOn === true && ctx.currentLeaseHolder?.() === ctx.localMachineId)
+          || !ctx.identityManager.isMachineActive(oldId);
+        if (replaced.removed) ctx.securityLog.append({ event: 'machine_replaced', machineId: oldId, detail: `Replaced by ${machineIdentity.machineId}, as decided here at pairing` });
+      } catch (err) {
+        // @silent-fallback-ok: the new machine is paired; the joiner prints that the old one stays listed.
+        console.warn(`[pair] could not remove the replaced machine ${oldId}:`, err);
+      }
+    }
 
     ctx.securityLog.append({
       event: 'pairing_completed',
@@ -919,6 +946,7 @@ export function createMachineRoutes(ctx: MachineRouteContext): Router {
       // The name the identity handover is bound to, so a joiner whose folder is named
       // otherwise binds to the right one (fb-1e30d109-e50).
       ...(ctx.agentName ? { agentName: ctx.agentName } : {}),
+      ...(replaced ? { replaced } : {}),
       endpoints: await selfLastingEndpointsForPairing(ctx),
       ...(activation?.response ?? {}),
       ...(ctx.getIdentityRecoveryBearerToken?.() ? { identityRecoveryBearerToken: ctx.getIdentityRecoveryBearerToken!() } : {}),

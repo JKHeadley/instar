@@ -9,7 +9,7 @@ import { buildAccountsPage } from './accounts-model.js';
 import { pairingModel, waitingCards } from './agents-model.js';
 import { buildTrustRequests } from './allowed-model.js';
 import { buildApprovals } from './mandates-model.js';
-import { buildPlansPage } from './plans-model.js';
+import { BLOCKERS_READ, buildPlansPage } from './plans-model.js';
 import { buildRequests } from './secrets-model.js';
 import { spendingNeed } from './costs-model.js';
 import { healthNeedRows } from './health-model.js';
@@ -223,7 +223,7 @@ export const NEED_SOURCES = [
     rows: ({ trust }, now) => trustRequestNeedRows(trust, now) },
   { id: 'approvals', page: 'people/mandates', reads: { approvals: '/authorization-requests?status=pending' },
     rows: ({ approvals }) => { const a = buildApprovals(approvals); return a.ok ? a.rows.map((r) => row(r.key, r.headline, r.reason, '#/people/mandates?s=waiting')) : UNREADABLE; } },
-  { id: 'plans', page: 'work/plans', reads: { initiatives: '/initiatives', blockers: '/blockers' },
+  { id: 'plans', page: 'work/plans', reads: { initiatives: '/initiatives', blockers: BLOCKERS_READ },
     rows: ({ initiatives, blockers }, now) => {
       // Plan tracking switched off here (503) means no plan is waiting, even when /blockers answers.
       if (sourceState(initiatives) === 'off') return [];

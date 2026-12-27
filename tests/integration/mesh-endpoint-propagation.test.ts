@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { MachineIdentityManager, generateSigningKeyPair, generateMachineId, pemToBase64, type MachineIdentity } from '../../src/core/MachineIdentity.js';
+import { IdentityStore } from '../../src/core/IdentityStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { NonceStore } from '../../src/core/NonceStore.js';
 import { SecurityLog } from '../../src/core/SecurityLog.js';
@@ -324,6 +325,87 @@ describe('mesh-endpoint-http-propagation receiver (integration)', () => {
       expect((await send([null, 7, {}, { identity: { ...entry('bad'), machineId: '../x' } }, { identity: { machineId: 'm_x' } }, { identity: third }, { identity: { ...third, name: 'again', platform: 'other' } }])).status).toBe(200);
       expect(identityManager.loadRemoteIdentity(third.machineId)?.name).toBe('third');
       expect(Object.keys(identityManager.loadRegistry().machines).sort()).toEqual([receiverId, callerId, third.machineId].sort());
+    });
+
+    describe('a machine that another one replaces', () => {
+      const HOUR = 3_600_000;
+      const active = (machine: MachineIdentity) => identityManager.isMachineActive(machine.machineId);
+      /** Paired with this machine directly, `ago` milliseconds back. */
+      const paired = (machine: MachineIdentity, ago = 24 * HOUR) => {
+        identityManager.storeRemoteIdentity(machine);
+        identityManager.registerMachine(machine, 'standby');
+        const file = path.join(tmpDir, 'machines', 'registry.json');
+        const registry = JSON.parse(fs.readFileSync(file, 'utf8'));
+        registry.machines[machine.machineId].lastPairedAt = new Date(Date.now() - ago).toISOString();
+        fs.writeFileSync(file, JSON.stringify(registry));
+      };
+      const row = (newer: MachineIdentity, old: MachineIdentity, extra: Record<string, unknown> = {}) => ({
+        identity: newer, replaces: { machineId: old.machineId, signingPublicKey: old.signingPublicKey, at: new Date(Date.now() - HOUR).toISOString(), by: callerId, ...extra },
+      });
+
+      it('goes here too, whether the new one is new here or known already', async () => {
+        const [oldA, newA, oldB, newB] = ['old-a', 'new-a', 'old-b', 'new-b'].map((name) => entry(name));
+        for (const machine of [oldA, oldB, newB]) paired(machine);
+        await send([row(newA, oldA), row(newB, oldB)]);
+        expect([oldA, newA, oldB, newB].map(active)).toEqual([false, true, false, true]);
+        // Only the machine where it was decided tells the others.
+        expect(identityManager.knownMachines().some((m) => m.replaces)).toBe(false);
+      });
+
+      it('is removed once: paired again later, the same list leaves it in', async () => {
+        const old = entry('old'), newer = entry('new');
+        paired(old);
+        const list = [row(newer, old)];
+        await send(list);
+        expect(active(old)).toBe(false);
+        // The way /api/pair takes a removed machine back: with new keys, one epoch on.
+        const { keyEpoch, recoveryEpoch } = new IdentityStore({ stateDir: tmpDir }).getEpoch(old.machineId);
+        const again = { ...old, signingPublicKey: pemToBase64(generateSigningKeyPair().publicKey), recoveryPublicKey: 'bmV3', keyEpoch: keyEpoch + 1, recoveryEpoch: recoveryEpoch + 1 };
+        identityManager.storeRemoteIdentity(again, { clearRevocation: true });
+        expect(active(old)).toBe(true);
+        await send(list);
+        expect(active(old)).toBe(true);
+      });
+
+      it('stays when the list arrives late and it was paired again in between, or has another key', async () => {
+        const again = entry('again'), rekeyed = entry('rekeyed'), newer = entry('new'), other = entry('other');
+        paired(again, 0);
+        paired(rekeyed);
+        await send([row(newer, again), row(other, rekeyed, { signingPublicKey: 'b2xkZXI=' })]);
+        expect([again, rekeyed, newer, other].map(active)).toEqual([true, true, true, true]);
+      });
+
+      it('stays when the sender passes on what another machine decided, or names itself or this machine', async () => {
+        const old = entry('old');
+        paired(old);
+        const here = identityManager.loadIdentity(), sender = identityManager.loadRemoteIdentity(callerId)!;
+        await send([row(entry('a'), old, { by: 'm_other' }), row(entry('b'), here), row(entry('c'), sender), row(entry('d'), old, { at: 'soon' })]);
+        expect([old, here, sender].map(active)).toEqual([true, true, true]);
+      });
+    });
+
+    describe('the machines a member paired', () => {
+      const pull = (machines: unknown) => {
+        const body = { reqNonce: newReqNonce(), machines };
+        return request(buildApp()).post('/api/lease/pull').set({ ...signRequest(callerId, callerSigning.privateKey, body, 0) }).send(body);
+      };
+
+      it('reach the leader, but a replacement a member names removes nothing there', async () => {
+        recognizedHolder = receiverId;
+        const third = entry('third'), old = entry('old');
+        identityManager.storeRemoteIdentity(old);
+        identityManager.registerMachine(old, 'standby');
+        await pull([{ identity: third, replaces: { machineId: old.machineId, signingPublicKey: old.signingPublicKey, at: '2030-01-01T00:00:00.000Z', by: callerId } }]);
+        expect(identityManager.loadRegistry().machines[third.machineId]).toMatchObject({ status: 'active', learnedFrom: callerId });
+        expect(identityManager.isMachineActive(old.machineId)).toBe(true);
+        expect(identityManager.knownMachines().some((m) => m.replaces)).toBe(false);
+      });
+
+      it('are not added by a machine that does not lead', async () => {
+        const third = entry('third');
+        await pull([{ identity: third }]);
+        expect(identityManager.loadRegistry().machines[third.machineId]).toBeUndefined();
+      });
     });
   });
 });

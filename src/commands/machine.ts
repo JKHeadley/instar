@@ -439,6 +439,52 @@ function printNoRemoteTakeoverNote(config: ReturnType<typeof loadConfig>): void 
 interface PairOptions {
   dir?: string;
   qr?: boolean;
+  /** Full id of the old machine the new one replaces. */
+  replaces?: string;
+}
+
+/** How long ago a machine was last seen, in words; a recent one is probably running. */
+function lastSeenWords(lastSeen: string, now = Date.now()): string {
+  const minutes = Math.floor((now - Date.parse(lastSeen)) / 60_000);
+  if (!Number.isFinite(minutes)) return 'never seen';
+  if (minutes < 10) return 'this one is running now';
+  if (minutes < 120) return `last seen ${minutes} minutes ago`;
+  return minutes < 2880 ? `last seen ${Math.floor(minutes / 60)} hours ago` : `last seen ${Math.floor(minutes / 1440)} days ago`;
+}
+
+/** Why `id` cannot be the machine a new one replaces, or null when it can. Only a full id names one. */
+function replacesRefusal(mgr: MachineIdentityManager, id: string): string | null {
+  if (id === mgr.loadIdentity().machineId) return 'That is this machine itself. Pair from the machine that stays.';
+  const { machines } = mgr.loadRegistry();
+  const entry = Object.hasOwn(machines, id) ? machines[id] : undefined;
+  if (!entry) return `No machine has the id "${id}". Use the full id from \`instar machines\`, not a name.`;
+  return isRegistryEntryActive(entry) ? null : `"${entry.name}" is already removed, so there is nothing to replace.`;
+}
+
+/** Asks whether the new machine replaces an old one, or says what the answer given with this code does. */
+function printReplacementQuestion(mgr: MachineIdentityManager, leader: Awaited<ReturnType<typeof resolveAwakeMachine>>, replaces?: string): void {
+  const own = mgr.loadIdentity().machineId;
+  const others = mgr.getActiveMachines().filter(({ machineId }) => machineId !== own);
+  if (others.length === 0) return;
+  const words = ({ machineId, entry }: (typeof others)[number]): string =>
+    `${entry.name} (${machineId}), ${machineId === leader?.machineId ? 'this one leads now' : lastSeenWords(entry.lastSeen)}`;
+  console.log();
+  const old = others.find(({ machineId }) => machineId === replaces);
+  if (old) {
+    console.log(pc.yellow(`  The new machine replaces ${words(old)}.`));
+    console.log('  The old one is removed here as soon as the new one has joined.');
+  } else {
+    console.log('  Does the new machine replace one of these? Ask the owner. Nothing is removed unless you say so:');
+    for (const machine of others) console.log(`    ${words(machine)}`);
+    console.log(`  If it does, run this instead: ${pc.cyan('instar pair --replaces <full id>')}`);
+  }
+  if (leader?.machineId === own) {
+    console.log('  This machine leads, so the others follow when they next hear from it. One on an earlier version, or one that paired with the old one again, keeps it.');
+  } else {
+    console.log(leader
+      ? `  This machine does not lead, so an old machine would be removed here only. To have the others follow, pair from ${leader.entry.name}.`
+      : '  Which machine leads is not known right now, so an old machine would be removed here only. To have the others follow, pair from the machine that leads while its server runs.');
+  }
 }
 
 export async function startPairing(options: PairOptions): Promise<void> {
@@ -461,6 +507,22 @@ export async function startPairing(options: PairOptions): Promise<void> {
     process.exit(1);
   }
 
+  if (options.replaces) {
+    const refusal = replacesRefusal(mgr, options.replaces);
+    if (refusal) {
+      console.log(pc.red(refusal));
+      process.exit(1);
+    }
+  }
+  // One reading of who leads, from the running server only (unknown = nobody), for what is said below and for what then happens.
+  const leader = mgr.getActiveMachines().length > 1 ? await resolveAwakeMachine(mgr, config.port, fetch, config.authToken, true) : null;
+  const replaces = options.replaces ? {
+    machineId: options.replaces,
+    signingPublicKey: mgr.loadRemoteIdentity(options.replaces)?.signingPublicKey ?? '',
+    at: new Date().toISOString(),
+    passOn: leader?.machineId === mgr.loadIdentity().machineId,
+  } : undefined;
+
   await establishPairingRecoveryRoot(config, mgr);
 
   const { generatePairingCode, createPairingSession } = await import('../core/PairingProtocol.js');
@@ -476,7 +538,7 @@ export async function startPairing(options: PairOptions): Promise<void> {
 
   const pairingCode = generatePairingCode();
   // Give the operator a usable window to run `instar join` on the other machine.
-  const pairingSession = createPairingSession({ code: pairingCode, expiryMs: 10 * 60 * 1000 });
+  const pairingSession = createPairingSession({ code: pairingCode, expiryMs: 10 * 60 * 1000, replaces });
   // Persist the session so the RUNNING server's /api/pair can validate the code
   // non-interactively (code-authenticated pool join — no human SAS step). Without
   // this the session was created into an unused variable and discarded, leaving
@@ -511,6 +573,8 @@ export async function startPairing(options: PairOptions): Promise<void> {
     console.log();
     console.log(pc.dim('  Or start the server with a tunnel and re-run this command.'));
   }
+
+  printReplacementQuestion(mgr, leader, options.replaces);
 
   console.log();
   printNoRemoteTakeoverNote(config);
@@ -761,6 +825,7 @@ export async function joinMesh(repoUrl: string, options: JoinOptions): Promise<v
         agentIdentityAbsent?: unknown;
         identityRecoveryBearerToken?: string;
         status?: string;
+        replaced?: { name: string; removed: boolean };
       } & InviterPairResponse;
 
       // The agent's name comes from the machine that holds the agent, not from this folder's
@@ -953,6 +1018,11 @@ export async function joinMesh(repoUrl: string, options: JoinOptions): Promise<v
             console.log(pc.yellow('  To fix it, put both on the same network or on Tailscale, then pair them again.'));
           }
           console.log(pc.green(`  Paired with: ${result.machineIdentity.name}`));
+          if (result.replaced) {
+            console.log(result.replaced.removed
+              ? pc.green(`  ${result.replaced.name} was removed on ${result.machineIdentity.name}: this machine replaces it.`)
+              : pc.yellow(`  ${result.replaced.name} stays listed on ${result.machineIdentity.name}: it was paired again after the question, or could not be removed.`));
+          }
         }
       }
     } catch (err) {
@@ -1095,6 +1165,8 @@ export async function resolveAwakeMachine(
   port: number,
   fetchFn: typeof fetch = fetch,
   authToken?: string,
+  /** Only what the running server says; null instead of the registry's guess. */
+  liveOnly = false,
 ): Promise<{ machineId: string; entry: import('../core/types.js').MachineRegistryEntry } | null> {
   try {
     const resp = await fetchFn(`http://localhost:${port}/health`, {
@@ -1104,7 +1176,7 @@ export async function resolveAwakeMachine(
     if (resp.ok) {
       const health = await resp.json() as { multiMachine?: { syncStatus?: { leaseHolder?: string | null } } };
       const holder = health.multiMachine?.syncStatus?.leaseHolder;
-      if (authToken && !health.multiMachine) {
+      if (authToken && !health.multiMachine && !liveOnly) {
         // A token was sent but the answer is the anonymous one: the token is
         // stale (e.g. a literal in config.json while the server uses the vault).
         // Say so, rather than silently falling back to the lagging registry.
@@ -1116,7 +1188,7 @@ export async function resolveAwakeMachine(
       }
     }
   } catch { /* @silent-fallback-ok — no local server; the registry answers below */ }
-  return mgr.getAwakeMachine();
+  return liveOnly ? null : mgr.getAwakeMachine();
 }
 
 /**

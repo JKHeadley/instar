@@ -233,7 +233,7 @@ describe('HttpLeaseTransport — sender carries self-endpoints in the signed bod
     expect(bodies[0].endpoints).toEqual(SELF_EPS);
   });
 
-  it('a broadcast carries the machines this one knows; a pull does not, and an empty list is left out', async () => {
+  it('a broadcast carries the machines this one knows; a pull none that were learned, and an empty list is left out', async () => {
     const machines = [{ identity: { machineId: 'm_third', name: 'third' } }] as unknown as KnownMachine[];
     const { fn, bodies } = capturingFetch();
     const t = mkSendingTransport(fn, SELF_EPS, () => machines);
@@ -243,6 +243,14 @@ describe('HttpLeaseTransport — sender carries self-endpoints in the signed bod
     expect(bodies[0]).toMatchObject({ lease: { epoch: 7 }, machines });
     expect('machines' in bodies[1]).toBe(false);
     expect('machines' in bodies[2]).toBe(false);
+  });
+
+  it('a pull carries the machines paired here directly, without what they replace', async () => {
+    const { fn, bodies } = capturingFetch();
+    const known = (machineId: string) => ({ identity: { machineId } }) as unknown as KnownMachine;
+    const replaces = { machineId: 'm_old', signingPublicKey: 'key', at: '2026-12-01T00:00:00.000Z', by: 'm_self' };
+    await mkSendingTransport(fn, undefined, () => [{ ...known('m_here'), direct: true, replaces }, known('m_learned')]).pullPeer(ackPeer);
+    expect(bodies[0].machines).toEqual([{ identity: { machineId: 'm_here' } }]);
   });
 
   it('the server gives the transport the real list', () => {

@@ -10,11 +10,22 @@
 import crypto from 'node:crypto';
 import type { ReadResult } from './IntentJudges.js';
 
-/** The code-owned allowlist of read-only surfaces a request may name (§6), each with its output audience. */
+const listAt = (v: unknown, key: string): unknown[] | null => {
+  const x = v && typeof v === 'object' ? (v as Record<string, unknown>)[key] : null;
+  return Array.isArray(x) ? x : null;
+};
+
+/**
+ * The code-owned allowlist of read-only surfaces a request may name (§6), each with its output audience and the one
+ * list that holds its entries. A page carries other lists too (its sources, its notes), and those are not entries.
+ */
 export const SURFACE_ALLOWLIST = [
-  { id: 'needs', path: '/needs', headers: { 'X-Instar-Needs-Contract': 'in-place-v1' } as Record<string, string>, audience: 'owner' as const, label: 'the Needs-you list' },
-  { id: 'work-projects', path: '/work/projects', headers: {} as Record<string, string>, audience: 'owner' as const, label: 'the projects list' },
-  { id: 'work-board', path: '/work-board', headers: {} as Record<string, string>, audience: 'owner' as const, label: 'the Work Board' },
+  { id: 'needs', path: '/needs', headers: { 'X-Instar-Needs-Contract': 'in-place-v1' } as Record<string, string>, audience: 'owner' as const, label: 'the Needs-you list', entries: (b: unknown) => listAt(b, 'items') },
+  { id: 'work-projects', path: '/work/projects', headers: {} as Record<string, string>, audience: 'owner' as const, label: 'the projects list', entries: (b: unknown) => listAt(b, 'projects') },
+  { id: 'work-board', path: '/work-board', headers: {} as Record<string, string>, audience: 'owner' as const, label: 'the Work Board', entries: (b: unknown) => {
+    const lanes = listAt(b, 'lanes')?.map((lane) => listAt(lane, 'cards'));
+    return lanes?.every((cards) => cards !== null) ? lanes.flat() : null;
+  } },
 ] as const;
 export type SurfaceId = typeof SURFACE_ALLOWLIST[number]['id'];
 export const SURFACE_IDS: ReadonlySet<string> = new Set(SURFACE_ALLOWLIST.map((s) => s.id));
@@ -135,35 +146,23 @@ export class IntentReads {
     try {
       const r = await this.s.getLocal(s.path, s.headers);
       if (r.status !== 200) return { read: { readId, kind: 'outcome', measured: false, summary: `${s.label} answered ${r.status}` }, hash: null, items: [], complete: false };
-      const items = extractItems(r.body);
+      const entries = s.entries(r.body);
+      if (!entries) return { read: { readId, kind: 'outcome', measured: false, summary: `${s.label} came without its list` }, hash: null, items: [], complete: false };
+      const items = entries.map((e) => {
+        const o = (e ?? {}) as { id?: unknown; key?: unknown; title?: unknown };
+        return { id: String(o.id ?? o.key ?? ''), title: String(o.title ?? 'untitled').slice(0, 200) };
+      });
+      // Needs-you says that it is cut in `truncated`, the board in its lanes: `more` waiting cards, or a `total` of done ones.
+      const lanes = (listAt(r.body, 'lanes') ?? []) as Array<{ cards: unknown[]; more?: number; total?: number }>;
+      const partOnly = (r.body as { truncated?: unknown }).truncated === true || lanes.some((l) => (l.more ?? 0) > 0);
+      // Done cards left out are older ones. They make the count a minimum, but they are no reason to keep a request open.
+      const atLeast = partOnly || lanes.some((l) => (l.total ?? 0) > l.cards.length);
       const could = (r.body as { couldNotCheck?: unknown[] })?.couldNotCheck;
-      const complete = !Array.isArray(could) || could.length === 0;
+      const complete = !partOnly && (!Array.isArray(could) || could.length === 0);
       const hash = sha(items.map((i) => [i.id, i.title]).sort());
-      return { read: { readId, kind: 'outcome', measured: true, summary: `${s.label} shows ${items.length} item(s)${complete ? '' : '; some of its sources could not be checked'}`, detail: items.slice(0, 15).map((i) => `- ${i.title}`).join('\n') }, hash, items, complete };
+      return { read: { readId, kind: 'outcome', measured: true, summary: `${s.label} shows ${atLeast ? 'at least ' : ''}${items.length} item(s)${could?.length ? '; some of its sources could not be checked' : ''}`, detail: items.slice(0, 15).map((i) => `- ${i.title}`).join('\n') }, hash, items, complete };
     } catch { return { read: { readId, kind: 'outcome', measured: false, summary: `could not read ${s.label}` }, hash: null, items: [], complete: false }; }
   }
-}
-
-/** Items from a surface body: arrays of objects with an id and a title or name (deciding fields only, never ages). */
-export function extractItems(body: unknown): Array<{ id: string; title: string }> {
-  const out: Array<{ id: string; title: string }> = [];
-  const visit = (v: unknown, depth: number) => {
-    if (depth > 3 || !v || typeof v !== 'object') return;
-    if (Array.isArray(v)) {
-      for (const x of v) {
-        if (x && typeof x === 'object' && !Array.isArray(x)) {
-          const o = x as Record<string, unknown>;
-          const id = o.id ?? o.key ?? o.conversationKey; const title = o.title ?? o.name ?? o.label;
-          if ((typeof id === 'string' || typeof id === 'number') && typeof title === 'string') out.push({ id: String(id), title: title.slice(0, 200) });
-        }
-      }
-      return;
-    }
-    for (const [k, x] of Object.entries(v as Record<string, unknown>)) if (k === 'items' || k === 'projects' || k === 'cards' || k === 'columns' || Array.isArray(x)) visit(x, depth + 1);
-  };
-  visit(body, 0);
-  const seen = new Set<string>();
-  return out.filter((i) => (seen.has(i.id) ? false : (seen.add(i.id), true)));
 }
 
 /** PR numbers from texts: `#1234` next to "PR"/"pull", or a github.com/<repo>/pull/N link. */

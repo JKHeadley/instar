@@ -42,7 +42,7 @@ function makeIdentity(name: string): MachineIdentity {
   };
 }
 
-function makeApp(tmpDir: string) {
+function makeApp(tmpDir: string, leads = true) {
   const identityManager = new MachineIdentityManager(tmpDir);
   const awake = makeIdentity('awake-machine');
   fs.mkdirSync(path.join(tmpDir, 'machine'), { recursive: true });
@@ -65,6 +65,7 @@ function makeApp(tmpDir: string) {
     localMachineId: awake.machineId,
     localSigningKeyPem: '',
     stateDir: tmpDir,
+    currentLeaseHolder: () => (leads ? awake.machineId : 'm_leader'),
   });
   const app = express();
   app.use(express.json());
@@ -102,6 +103,82 @@ describe('non-interactive code-authenticated pool join (POST /api/pair)', () => 
     expect(identityManager.loadRemoteIdentity(joiner.machineId)?.signingPublicKey).toBe(joiner.signingPublicKey);
     // Single-use: the code is now consumed.
     expect(pairingStore.load()!.consumed).toBe(true);
+  });
+
+  describe('a new machine that replaces an old one', () => {
+    const setUp = (leads = true, ledThen = leads) => {
+      const old = makeIdentity('old-studio');
+      const made = makeApp(dir, leads);
+      made.identityManager.storeRemoteIdentity(old);
+      made.identityManager.registerMachine(old, 'standby');
+      made.pairingStore.save(createPairingSession({ code: 'SWAP-CODE-0001', expiryMs: 600000, replaces: {
+        machineId: old.machineId, signingPublicKey: old.signingPublicKey, at: new Date(Date.now() + 1000).toISOString(), passOn: ledThen,
+      } }));
+      const join = (joiner: MachineIdentity, pairingCode = 'SWAP-CODE-0001') => request(made.app).post('/api/pair')
+        .send({ pairingCode, machineIdentity: joiner, ephemeralPublicKey: joiner.encryptionPublicKey });
+      return { ...made, old, join };
+    };
+
+    it('removes the old one only once the new one is in, and the leader notes it for the others', async () => {
+      const { identityManager, old, join } = setUp();
+      const joiner = makeIdentity('new-studio');
+      expect((await join(joiner, 'WRONG-CODE-0001')).status).toBe(403);
+      expect(identityManager.isMachineActive(old.machineId)).toBe(true);
+      expect((await join(joiner)).body.replaced).toEqual({ machineId: old.machineId, name: 'old-studio', removed: true });
+      expect(identityManager.isMachineActive(old.machineId)).toBe(false);
+      expect(identityManager.isMachineActive(joiner.machineId)).toBe(true);
+      expect(identityManager.knownMachines().find((m) => m.identity.machineId === joiner.machineId)?.replaces)
+        .toMatchObject({ machineId: old.machineId, signingPublicKey: old.signingPublicKey });
+    });
+
+    it.each([
+      ['neither when the code was made nor when it is used', false, false],
+      ['only when the code is used', true, false],
+      ['only when the code was made', false, true],
+    ])('is not passed on when this machine leads %s', async (_when, leads, ledThen) => {
+      const { identityManager, old, join } = setUp(leads, ledThen);
+      const joiner = makeIdentity('new-studio');
+      expect((await join(joiner)).body.replaced?.removed).toBe(true);
+      expect(identityManager.isMachineActive(old.machineId)).toBe(false);
+      expect(identityManager.knownMachines().some((m) => m.replaces)).toBe(false);
+    });
+
+    it('stays when it was paired again, or has a new key, after the code was made', async () => {
+      const first = setUp();
+      const stored = first.pairingStore.load()!;
+      first.pairingStore.save({ ...stored, replaces: { ...stored.replaces!, at: '2026-12-01T00:00:00.000Z' } });
+      first.identityManager.registerMachine(first.old, 'standby');
+      const joiner = makeIdentity('new-studio');
+      const res = await first.join(joiner);
+      expect(res.status).toBe(200);
+      expect(res.body.replaced).toMatchObject({ name: 'old-studio', removed: false });
+      expect(first.identityManager.isMachineActive(first.old.machineId)).toBe(true);
+      expect(first.identityManager.isMachineActive(joiner.machineId)).toBe(true);
+      expect(first.identityManager.knownMachines().some((m) => m.replaces)).toBe(false);
+
+      first.pairingStore.save(createPairingSession({ code: 'SWAP-CODE-0002', expiryMs: 600000, replaces: {
+        machineId: first.old.machineId, signingPublicKey: 'b2xkZXI=', at: new Date(Date.now() + 1000).toISOString(), passOn: true,
+      } }));
+      expect((await first.join(makeIdentity('third'), 'SWAP-CODE-0002')).body.replaced?.removed).toBe(false);
+      expect(first.identityManager.isMachineActive(first.old.machineId)).toBe(true);
+
+      // No key at either moment is no match.
+      const keyless = makeIdentity('keyless'), fourth = makeIdentity('fourth');
+      first.identityManager.registerMachine(keyless, 'standby');
+      first.pairingStore.save(createPairingSession({ code: 'SWAP-CODE-0003', expiryMs: 600000, replaces: {
+        machineId: keyless.machineId, signingPublicKey: '', at: new Date(Date.now() + 1000).toISOString(), passOn: true,
+      } }));
+      expect((await first.join(fourth, 'SWAP-CODE-0003')).body.replaced?.removed).toBe(false);
+      expect([keyless, fourth].map((m) => first.identityManager.isMachineActive(m.machineId))).toEqual([true, true]);
+    });
+
+    it('never removes the machine that is joining', async () => {
+      const { identityManager, old, join } = setUp();
+      const res = await join(old);
+      expect(res.status).toBe(200);
+      expect(res.body.replaced).toBeUndefined();
+      expect(identityManager.isMachineActive(old.machineId)).toBe(true);
+    });
   });
 
   it('rejects a wrong code (403) and increments the persisted failed-attempt count', async () => {

@@ -1,0 +1,197 @@
+{
+  "ts": "2026-12-27T15:48:54.962Z",
+  "slug": "group-named-replacement-honest-plans-right-counts",
+  "headCommit": "554ccad3638437dbcf204757c7dedeffaedb3a79",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 15,
+  "loc": 397,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/needs-model.js",
+      "dashboard/console/plans-model.js",
+      "dashboard/console/plans.js",
+      "src/cli.ts",
+      "src/commands/machine.ts",
+      "src/core/HttpLeaseTransport.ts",
+      "src/core/MachineIdentity.ts",
+      "src/core/PairingProtocol.ts",
+      "src/core/PairingSessionStore.ts",
+      "src/core/types.ts",
+      "src/data/awareness/machine-replacement.md",
+      "src/intentAlignment/IntentReads.ts",
+      "src/monitoring/BlockerLedger.ts",
+      "src/server/machineRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 343,
+    "deletedLines": 54
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6dd248adbd4f045a240e3ea074981d6cc9ce00cc6a9bee32df43ada1b7a42f4a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One correction of pairing, which lets the signed list of the leader remove exactly the machine the owner named and was read by the security side, one correction of a page, and one correction of three reads; no new route, timer or setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T15-48-31-411Z-group-named-replacement-honest-plans-right-counts-64c69e67.json",
+      "hash": "2a022a0835e275e42258ddbe9a413757286c1150",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-named-replacement-honest-plans-right-counts.md",
+      "hash": "c35af6c25e15e0f720d6d4a88315130d432d5a68",
+      "stagedHash": "c35af6c25e15e0f720d6d4a88315130d432d5a68"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 294
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 957
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1312
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/needs-model.js",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "9d50c259ba0d763600a98855984112c81aa8097d",
+        "stagedBlob": "c8dd61d90d0281dd30cbd5437c90958e1fe2c7d5"
+      },
+      {
+        "path": "dashboard/console/plans-model.js",
+        "added": 32,
+        "deleted": 7,
+        "baseBlob": "b9949ada7406a435c7329213906da4325c1b8ec3",
+        "stagedBlob": "33bb761c1dbf12832f580da49fe7f16b1a9a7663"
+      },
+      {
+        "path": "dashboard/console/plans.js",
+        "added": 41,
+        "deleted": 3,
+        "baseBlob": "34e34d89c51b57f1958dbdd6e9c8a84fb60e6cb5",
+        "stagedBlob": "77a51293f06fb01963ca9f3a6db9ad24d4003627"
+      },
+      {
+        "path": "src/cli.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "6f1be9e055a877bd20cbad6dd0459f5150f9a328",
+        "stagedBlob": "de2c810b504aae0d233cd2b0f586b6f0435e5873"
+      },
+      {
+        "path": "src/commands/machine.ts",
+        "added": 75,
+        "deleted": 3,
+        "baseBlob": "78cf955ea8bb38bdec758c2389f54f0c39128104",
+        "stagedBlob": "8c077a616adb94117aede89b516852b09b390f5c"
+      },
+      {
+        "path": "src/core/HttpLeaseTransport.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "54450e2ad4bc68adbd3bdf5a256d4188d4dbed41",
+        "stagedBlob": "c52cc2b317d395be169791060ef70699c5a73056"
+      },
+      {
+        "path": "src/core/MachineIdentity.ts",
+        "added": 73,
+        "deleted": 3,
+        "baseBlob": "2e74bc5cc8eb06b0a3012e979fb86a376288c48c",
+        "stagedBlob": "5d275a974977c7e3afe7320b1d4fdc45a31992b2"
+      },
+      {
+        "path": "src/core/PairingProtocol.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "67a87914f4e8daa158e1823149fd56bf078d7bc2",
+        "stagedBlob": "348b99dd3aa3ec831017f530420eccee0bd24279"
+      },
+      {
+        "path": "src/core/PairingSessionStore.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "5eadb015a34e66cab2d095841ee3859a4e9ea2a0",
+        "stagedBlob": "ab3bd76dbb169aa8890d4ffbf64cfc4d62f41656"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "cec0425308d30faa6f09a85da72820423ce74fb8",
+        "stagedBlob": "5fc8c8677d281741a8283776ea65a56293755fec"
+      },
+      {
+        "path": "src/data/awareness/machine-replacement.md",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b984e07df7041bb19c9709213b4ad05ce24025a7"
+      },
+      {
+        "path": "src/intentAlignment/IntentReads.ts",
+        "added": 28,
+        "deleted": 29,
+        "baseBlob": "20f06795c532e49be0a60724ebeaa3836f2831d9",
+        "stagedBlob": "19e12e178ee29773381386436474cfc592062935"
+      },
+      {
+        "path": "src/monitoring/BlockerLedger.ts",
+        "added": 22,
+        "deleted": 2,
+        "baseBlob": "31106e70b8040f846d9bf516b89aec50857108d2",
+        "stagedBlob": "009bdd603db6f9fe970e55fe1e2699e2cc92fc17"
+      },
+      {
+        "path": "src/server/machineRoutes.ts",
+        "added": 31,
+        "deleted": 3,
+        "baseBlob": "8cd1311dd291a9e712521c4fa7dcccbe5ce7040d",
+        "stagedBlob": "855874abf9098197246eb57484b7124aae35bd5c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "194ce14448d06224fe2e5bab70468d73c3ce740c",
+        "stagedBlob": "a5d59abea9567a5d0f2f344820dabc287e7d21ce"
+      }
+    ]
+  }
+}
