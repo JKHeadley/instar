@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-own-outage-lines-may-go-out",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T16:07:19.825Z",
+  "artifactPath": "upgrades/side-effects/group-own-outage-lines-may-go-out.md",
+  "artifactSha256": "4163f1b57b6a66c684fa970d2d9f2d093ff4aff32772b6bba0af115c676b2d7a",
+  "coveredFiles": [
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/attentionHubPolicy.ts",
+    "tests/integration/fixed-health-alert-route.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two files, one list and one question in six known places. No route, no setting and no screen changes.",
+  "eli16Path": "upgrades/side-effects/own-outage-lines-may-go-out.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-own-outage-lines-may-go-out.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fbef28b3d829e90b9163194e7424c8e334cb151140cf864736dbac66be57fed0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T16:07:20.046Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
