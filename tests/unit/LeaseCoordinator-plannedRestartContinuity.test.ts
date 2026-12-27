@@ -55,7 +55,10 @@ class ScriptedTransport implements LeaseTransport {
   private roundStart = 0;
   private listeners: Array<(p: string, a: ProbeAnswer, r: number) => void> = [];
   constructor(private peers: string[], private now: () => number) {}
-  broadcast = async (lease: LeaseRecord) => { this.broadcasts.push(lease); return this.broadcastOk && (this.peers.length === 0 || this.peers.some((p) => this.answers[p] === 'signed')); };
+  /** What reaches this machine while a broadcast is out. */
+  onBroadcast: (() => Promise<void>) | null = null;
+  lateConfirm: (() => void) | undefined;
+  broadcast = async (lease: LeaseRecord, onLate?: () => void) => { this.broadcasts.push(lease); this.lateConfirm = onLate; await this.onBroadcast?.(); return this.broadcastOk && (this.peers.length === 0 || this.peers.some((p) => this.answers[p] === 'signed')); };
   observed = () => ({ lease: this.obs, lastNonceByHolder: this.obs ? { [this.obs.holder]: this.obs.nonce } : {} });
   isReachable = () => true;
   async pullAllPeers(): Promise<void> {
@@ -79,6 +82,7 @@ class ScriptedTransport implements LeaseTransport {
   probeHistory = () => new Map(this.probes);
   knownPeerIds = () => [...this.peers];
   verifiedAnswers = () => new Map(this.verified);
+  observedByPeer = () => new Map([...this.verified].map(([p, v]) => [p, { lease: v.lease, observedAtMs: v.atMs }]));
   currentPullRound = () => ({ round: this.round, startedAtMs: this.roundStart });
   attachProbeListener = (fn: (p: string, a: ProbeAnswer, r: number) => void) => { this.listeners.push(fn); return () => { this.listeners = this.listeners.filter((l) => l !== fn); }; };
 }
@@ -502,6 +506,62 @@ describe('rule 1b at boot — the window lease on disk', () => {
     expect(boot.store.readPendingEpisodeId()).toBeNull();
     expect(boot.continuity.bootSamplesMs()).toHaveLength(1);
     expect(boot.logs.some((l) => l.includes('was superseded by epoch 99'))).toBe(true);
+  });
+  /** Laptop holds the same number; Mini only repeats this machine's old lease, which hides the Laptop's. */
+  async function rivalAtSameNumber(when: 'first ask' | 'before' | 'during' | 'late') {
+    const { r, boot, epoch } = await restartedHolder();
+    const both = rig({ dir: r.dir, clock: r.clock, peers: ['laptop', 'mini'] });
+    both.tunnel.answers = { laptop: 'signed', mini: 'signed' };
+    both.tunnel.leases.mini = boot.lc.currentLease();
+    const appears = () => {
+      both.tunnel.leases.laptop = fl('laptop').signLease(epoch, new Date(r.clock.wall - 5_000).toISOString(), new Date(r.clock.wall + TTL).toISOString(), 9);
+    };
+    const { lc, tunnel } = both;
+    if (when !== 'first ask') await lc.pullFromPeers();
+    if (when === 'first ask') appears();
+    if (when === 'before') { appears(); await lc.pullFromPeers(); }
+    if (when === 'during') tunnel.onBroadcast = async () => { appears(); await lc.pullFromPeers(); };
+    if (when === 'late') tunnel.broadcastOk = false;
+    expect(await lc.acquireIfEligible()).toBe(false);
+    if (when === 'late') { appears(); await lc.pullFromPeers(); tunnel.lateConfirm!(); tunnel.broadcastOk = true; }
+    return both;
+  }
+
+  it.each(['first ask', 'before', 'during', 'late'] as const)('another machine holds the same number (seen: %s): step back, and stay back at the next tries', async (when) => {
+    const { lc, tunnel, advance, logs } = await rivalAtSameNumber(when);
+    expect(lc.holdsLease()).toBe(false);
+    expect(lc.bootReclaimPending()).toBe(false);
+    for (let i = 0; i < 3; i++) {
+      advance(5_000);
+      await lc.pullFromPeers();
+      expect(await lc.acquireIfEligible()).toBe(false);
+      expect(await lc.renew()).toBe(false);
+      tunnel.lateConfirm?.();
+      expect(lc.holdsLease()).toBe(false);
+    }
+    expect(logs.some((l) => l.includes('was superseded') && l.includes('held by laptop'))).toBe(true);
+  });
+  it('a newer number that arrives during the broadcast wins, and this machine names its holder', async () => {
+    const { boot, epoch } = await restartedHolder();
+    await boot.lc.pullFromPeers();
+    boot.tunnel.onBroadcast = async () => {
+      boot.tunnel.leases.laptop = fl('laptop').signLease(epoch + 1, new Date(boot.clock.wall).toISOString(), new Date(boot.clock.wall + TTL).toISOString(), 9);
+      await boot.lc.pullFromPeers();
+    };
+    await boot.lc.acquireIfEligible();
+    expect(boot.lc.holdsLease()).toBe(false);
+    expect(boot.lc.currentHolder()).toBe('laptop');
+    expect(await boot.lc.acquireIfEligible()).toBe(false);
+    expect(boot.lc.holdsLease()).toBe(false);
+  });
+  it('once the other lease at the same number has ended, this machine may lead again, with a new number', async () => {
+    const { lc, tunnel, advance } = await rivalAtSameNumber('before');
+    const epoch = lc.currentEpoch();
+    tunnel.leases = {};
+    advance(TTL + 1_000);
+    for (let i = 0; i < 4 && !lc.holdsLease(); i++) { await lc.pullFromPeers(); await lc.acquireIfEligible(); advance(5_000); }
+    expect(lc.holdsLease()).toBe(true);
+    expect(lc.currentEpoch()).toBe(epoch + 1);
   });
   it('a live peer that has not answered yet: wait (no hold, no claim)', async () => {
     const { boot } = await restartedHolder({ laptopAnswer: 'silent' });
