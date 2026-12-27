@@ -10,16 +10,18 @@
  * Wiring integrity: the push service is the real one built on the production path; the app
  * conversation service's push hook delegates to it.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
+import { markNewAgent, readDeliveredFirstResult } from '../../src/recommended/offerPrerequisites.js';
+import { wireReadMarkerStore } from '../../src/core/ConversationReadMarkersWiring.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
-import { createMockSessionManager } from '../helpers/setup.js';
+import { createMockSessionManager, waitFor } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
@@ -27,24 +29,36 @@ import { createConversationBindAuth } from '../../src/core/conversationBindToken
 import { MobilePushService } from '../../src/core/MobilePush.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
+import type { MachineKeyLookup, MachineSigner } from '../../src/core/AppRecordSignatures.js';
+import { RecommendedServicesLedger } from '../../src/recommended/RecommendedServicesLedger.js';
+import { reportVoiceUnreadable } from '../../src/core/VoiceTranscription.js';
 
 const HOST = 'echo-notelegram-e2e.example.dev';
 const PIN = '482913';
 const servers: AgentServer[] = [];
 const dirs: string[] = [];
+const { privateKey: choiceKey } = crypto.generateKeyPairSync('ed25519');
+const signer: MachineSigner = {
+  machineId: () => 'm_e2e', signerKeyHash: () => 'h',
+  sign: (p: string) => ({ machineId: 'm_e2e', signerKeyHash: 'h', sig: crypto.sign(null, Buffer.from(p), choiceKey).toString('base64') }) as ReturnType<MachineSigner['sign']>,
+};
+const choices = (stateDir: string, now?: () => Date) => new RecommendedServicesLedger({ stateDir, signer, now, keyLookup: (() => ({ status: 'unknown' })) as unknown as MachineKeyLookup });
 
 afterAll(async () => {
   for (const s of servers) await s.stop();
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/mobile-telegram-free-alive.test.ts' });
 });
 
-async function boot(telegram?: Record<string, unknown>) {
-  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'notg-e2e-'));
-  dirs.push(dir);
+/** With `restartIn`, the same agent starts again on what it saved. */
+async function boot(telegram?: Record<string, unknown>, restartIn?: string) {
+  const dir = restartIn ?? fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'notg-e2e-'));
+  if (!restartIn) dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
   for (const d of ['state/sessions', 'state/jobs', 'logs']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
-  fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
-  await new MachineIdentityManager(stateDir).generateIdentity({ name: 'e2e machine' });
+  if (!restartIn) {
+    fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
+    await new MachineIdentityManager(stateDir).generateIdentity({ name: 'e2e machine' });
+  }
   const config = {
     projectName: 'notg-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent: true, dashboardPin: PIN,
     mobilePairing: { multiRoute: { enabled: false } },
@@ -52,6 +66,7 @@ async function boot(telegram?: Record<string, unknown>) {
     sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
     scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
     threadline: { ownerName: 'Justin' },
+    recommendedServices: { offers: { enabled: false } }, // the first list has its own cases; here only the question after a problem
   } as unknown as InstarConfig;
   const sessionManager = createMockSessionManager() as any;
   sessionManager.on = () => undefined;
@@ -60,9 +75,11 @@ async function boot(telegram?: Record<string, unknown>) {
   sessionManager.injectMessage = () => true;
   const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
   // No `telegram` option (the default): this agent has no Telegram.
-  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), tunnel, ...(telegram ? { telegram: telegram as any } : {}) });
+  const readMarkers = wireReadMarkerStore({ stateDir, emitter: null, peerStreams: null, ownMachineId: null, report: () => undefined, removalEvidence: () => false });
+  readMarkers.markCatchUpSettled();
+  const server = new AgentServer({ config, readMarkers, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), tunnel, recommendedServicesLedger: choices(stateDir), ...(telegram ? { telegram: telegram as any } : {}) });
   servers.push(server);
-  return { server, stateDir, spawned };
+  return { server, dir, stateDir, spawned };
 }
 
 describe('pairing and push without Telegram — production wiring', () => {
@@ -88,7 +105,7 @@ describe('pairing and push without Telegram — production wiring', () => {
   });
 
   it('pairs through the dashboard, chats, and pushes the reply on an agent with no Telegram', async () => {
-    const { server, stateDir, spawned } = await boot();
+    const { server, dir, stateDir, spawned } = await boot();
     const app = server.getApp();
     const mp = server.mobilePairing!;
     // Wiring integrity: real components, no Telegram anywhere.
@@ -159,6 +176,7 @@ describe('pairing and push without Telegram — production wiring', () => {
       transport: async (_env, _token, _headers, body) => { apns.push(JSON.parse(body)); return { status: 200 }; },
     });
 
+    markNewAgent(stateDir);
     // 5. Create a conversation, send a signed message, the session answers.
     const created = await send('POST', '/mobile/conversations', { title: 'Plans', requestId: `${Date.now()}-${crypto.randomUUID()}` });
     expect(created.status).toBe(200);
@@ -186,6 +204,46 @@ describe('pairing and push without Telegram — production wiring', () => {
     expect(hist.body.messages.map((x: { role: string }) => x.role)).toEqual(['operator', 'agent']);
     expect(hist.body.messages[0].originVerified).toBe('verified');
     expect(hist.body.messages[0].originApprovedVia).toBe('dashboard-pin');
+    // Only the signed owner display report for the bound reply counts.
+    const mark = { ref: 'app:' + key, id: reply.body.eventId, atMs: Date.parse(hist.body.messages[1].at) };
+    expect(readDeliveredFirstResult(stateDir)).toBeNull();
+    await auth(request(app).post('/mobile/conversations/read?reader=owner')).send({ marks: [mark] }).expect(200);
+    for (const id of ['missing', hist.body.messages[0].eventId]) {
+      await send('POST', '/mobile/conversations/read', { marks: [{ ...mark, id }] });
+      expect(readDeliveredFirstResult(stateDir)).toBeNull();
+    }
+    const shown = await send('POST', '/mobile/conversations/read', { marks: [mark] });
+    expect(shown.body.results[0].ok).toBe(true);
+    expect(readDeliveredFirstResult(stateDir)).toMatchObject({ carrier: 'app', conversationKey: key, messageId: reply.body.messageId });
+    const destinationModule = '../../src/server/appServiceOffers.js';
+    const { appOfferDestination } = await import(destinationModule);
+    const svc = server.appConversations!;
+    const destination = () => appOfferDestination(svc, mp);
+    const target = destination()!;
+    const receipt = target.send('The garden list is ready.', 'garden');
+    expect(receipt).toBeTruthy();
+    expect(destination()!.send('The garden list is ready.', 'garden')).toBe(receipt);
+    expect(svc.store.browseMessages(key, null, 10).messages.filter(m => m.messageId === receipt)).toHaveLength(1);
+    const grants = vi.spyOn(mp.grants, 'all').mockReturnValue({ guest: { ownerConversations: true } } as never);
+    expect(destination()).toBeNull();
+    expect(target.send('Another list', 'more')).toBeNull();
+    grants.mockRestore();
+
+    // 8. The owner said no to a service, then meets the problem it fixes: after the next start the
+    // question stands once in the private conversation, through the server's own wiring, and the no stands.
+    const voice = 'voice-transcription';
+    choices(stateDir, () => new Date(Date.now() - 1000)).recordNo({ service: voice, shutdown: 'none', reason: 'cost', origin: 'first-offer' });
+    reportVoiceUnreadable('app');
+    expect(choices(stateDir).reofferRows('owner').map(row => row.state)).toEqual(['event']);
+    servers.splice(servers.indexOf(server), 1);
+    await server.stop();
+    const again = await boot(undefined, dir);
+    const asked = () => choices(stateDir).reofferRows('owner').filter(row => row.state === 'offered');
+    await waitFor(() => asked().length > 0, 5_000);
+    expect(asked()).toHaveLength(1);
+    const questions = again.server.appConversations!.store.browseMessages(key, null, 20).messages.filter(m => m.text?.includes('You said no to'));
+    expect(questions.map(m => m.messageId)).toEqual([asked()[0]!.messageId]);
+    expect(choices(stateDir).effective(voice).choice).toBe('no');
   });
 
   it('keeps the Telegram path when a Telegram adapter knows its owner (the production owner check)', async () => {

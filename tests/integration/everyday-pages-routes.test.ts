@@ -50,7 +50,7 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/everyday-pages-routes.test.ts' });
 });
 
-function rig() {
+function rig(checks = proofs) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'everyday-pages-')); dirs.push(dir);
   fs.mkdirSync(path.join(dir, 'state'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'config.json'), '{}');
@@ -69,7 +69,7 @@ function rig() {
     authorizationRequests: { store: asks, enabled: true, machineId: 'm1', ownerDisplay: 'operator', carrierSelfFp: 'm1', resolvePrincipal: () => ({ name: 'Mia', registered: true }) },
     chiefOfStaffLoop: { checkIn: (x: unknown) => { checkIns.push(x); return { ok: true, lease: { live: true } }; } },
     pairingInvites: { flow: handshake, handshake, store: {}, events: new EventEmitter() },
-    ...proofs,
+    ...checks,
   } as never;
   const app = express(); app.use(express.json()); app.use(createRoutes(ctx));
   const slip = (action = 'sign-code-review') => store.issue({ scope: 'demo work', agents: ['fp-a', 'fp-b'], author: 'operator', authorities: [{ action, bounds: {} }], expiresAt: '2999-01-01T00:00:00Z' } as never).id;
@@ -77,6 +77,27 @@ function rig() {
 }
 
 describe('permission slips and requests', () => {
+  it('a restarted page accepts the original phone sign-in until the phone is removed', async () => {
+    const { PhoneDesktopSessionStore } = await import('../../src/server/PhoneDesktopSessionStore.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'phone-restore-'));
+    dirs.push(dir);
+    const boot = () => new PhoneDesktopSessionStore(Date.now, 900_000, 32, 0,
+      { stateDir: dir, machine: 'fixture', pinMark: () => 'test-mark' });
+    const issued = boot().issue('fixture-phone', TOKEN);
+    const store = boot();
+    let active = true;
+    const r = rig({ ...proofs, verifyEverydayCardProof: (token, bearer) =>
+      store.verify(token, id => active && id === 'fixture-phone', bearer) !== null });
+    const end = (id: string) => request(r.app).post('/mandate/' + id + '/revoke')
+      .set(bearer).set('X-Instar-Everyday-Proof', issued.token).send({ reason: 'finished' });
+    await end(r.slip()).expect(200);
+    active = false;
+    const next = r.slip();
+    await end(next).expect(401);
+    expect(r.store.get(next)?.revoked ?? null).toBeNull();
+    expect(boot().size()).toBe(0);
+  });
+
   it('ending a slip and declining a request rest on the page\'s sign-in; without one, or with an old one, both stay as they are', async () => {
     const r = rig(); const id = r.slip();
     const ask = await request(r.app).post('/authorization-requests').set(bearer).send({ createdByAgent: 'demo', proposal: { floorAction: 'prod-deploy', grantedToSlackUserId: 'U0EXAMPLE01', durationMs: 3_600_000 } });

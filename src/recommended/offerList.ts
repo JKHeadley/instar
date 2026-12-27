@@ -58,7 +58,7 @@ export interface RenderedOfferList {
  * message carries that link; the only yes button is for an address service, because an owner with no
  * address has no way to open a page (spec, Yes: "Reaching the page").
  */
-export function renderOfferList(rows: readonly CatalogRow[], opts: { listId: string; linkBase: string | null; hasAddress: boolean; now: number }): RenderedOfferList {
+export function renderOfferList(rows: readonly CatalogRow[], opts: { listId: string; linkBase: string | null; hasAddress: boolean; now: number; app?: boolean }): RenderedOfferList {
   const lines: string[] = [
     rows.length === 1
       ? 'One outside service would help me do my job better. Here is what it involves, so you can decide. Nothing happens until you say yes.'
@@ -74,6 +74,11 @@ export function renderOfferList(rows: readonly CatalogRow[], opts: { listId: str
     lines.push(`   Cost: ${row.cost}`);
     lines.push(`   Account: ${row.account}`);
     if (row.backup) lines.push(`   If you say no: ${row.backup}`);
+    if (opts.app) {
+      if (opts.linkBase) lines.push('   To choose: ' + opts.linkBase + '/dashboard/service-yes?service=' + encodeURIComponent(row.id));
+      lines.push('');
+      return;
+    }
     if (opts.linkBase) lines.push(`   Yes: ${opts.linkBase}/dashboard/service-yes?service=${encodeURIComponent(row.id)} (your PIN)`);
     else if (row.wayIn) lines.push('   Yes: the button below. It needs you, not me.');
     else lines.push('   Yes: open my dashboard once you have an address for me, and say yes there with your PIN.');
@@ -87,6 +92,9 @@ export function renderOfferList(rows: readonly CatalogRow[], opts: { listId: str
       buttons.push({ text: `Yes to ${row.name}`, data: `rs:y:${yes}` });
     }
   });
+  if (opts.app) {
+    lines.push('In your dashboard, open Settings, then What I’m allowed to do. Under Outside services, choose Yes or no and confirm with your PIN.');
+  }
   lines.push('A no is final until there is a real reason to ask again, and I will say what it is. Not answering is fine too: the list stays on my dashboard.');
   return { text: lines.join('\n'), buttons, taps };
 }

@@ -174,7 +174,7 @@ describe('re-offers after a real problem', () => {
     expect(text).toContain('at least 90 days');
     const later = renderReoffer('voice-unreadable', row, { linkBase: null, choice: 'unset', deliveredBefore: 2 });
     expect(later).toContain('was on my list of services');
-    expect(later).toContain('open my dashboard and say yes on the Services row');
+    expect(later).toContain('In your dashboard, open Settings, then What I’m allowed to do. Under Outside services, choose Yes or no and confirm with your PIN.');
     expect(later).toContain('at least 360 days');
     expect(() => renderReoffer('made-up', row, { linkBase: null, choice: 'no', deliveredBefore: 0 })).toThrow();
   });
