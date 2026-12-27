@@ -89,6 +89,7 @@ export const TRANSITION_TABLE: ReadonlyArray<{ from: InboundDisposition | 'none'
   { from: 'admitted', to: 'handoff-failed', when: 'any other outcome, a throw, or an exit with no recorded outcome' },
   { from: 'admitted', to: 'admitted', when: 're-admission: dead epoch, or live and not in flight, or the socket wait timed out / hit a ceiling' },
   { from: 'handoff-failed', to: 'admitted', when: 're-admission: a retry that passes the pre-commit gates' },
+  { from: 'handoff-failed', to: 'handed-off', when: 'the text that waited in a busy session was typed (same attempt)' },
   { from: 'refused', to: 'admitted', when: 're-admission: a retry that passes the pre-commit gates' },
   { from: 'handed-off', to: 'admitted', when: 'a same-id resend over a NON-durable path (weakPathRedelivered)' },
 ];
@@ -386,10 +387,18 @@ export class AdmissionTicket {
   /**
    * Map a ThreadlineRouter result through the allowlist: an autonomy `block` is
    * a refusal; a result carrying a listed router `path` is a hand-off; ANYTHING
-   * else is `handoff-failed`.
+   * else is `handoff-failed`. A message still waiting in a busy session's prompt is
+   * recorded as handed off once the session has proved that it was typed.
    */
   recordRouterResult(result: unknown): void {
     this.recordOutcome(outcomeFromRouterResult(result));
+    const pending = (result as { deliveryPending?: Promise<{ delivered: boolean }> } | null | undefined)?.deliveryPending;
+    const { ledger, senderKey, messageId, attempt } = this;
+    if (!pending || this.final.disposition !== 'handoff-failed' || !this.recorded || !ledger || !senderKey || !messageId || !attempt) return;
+    void pending.then(
+      ({ delivered }) => { if (delivered === true) ledger._writeOutcome(senderKey, messageId, attempt, 'handed-off', 'topic'); },
+      () => { /* @silent-fallback-ok — not proven typed: the record stays handoff-failed */ },
+    );
   }
 
   recordOutcome(o: InboundOutcome): void {
