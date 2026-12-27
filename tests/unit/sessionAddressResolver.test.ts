@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resolveSessionTarget, normalizeTmuxName, isHolderPendingRefusal, describeHolderRefusal, type ResolverSession, type ResolverContext } from '../../src/messaging/sessionAddressResolver.js';
+import { resolveSessionTarget, topicListedAs, normalizeTmuxName, isHolderPendingRefusal, describeHolderRefusal, type ResolverSession, type ResolverContext } from '../../src/messaging/sessionAddressResolver.js';
 
 const T0 = Date.parse('2026-11-18T12:00:00Z');
 const at = (min: number) => new Date(T0 + min * 60_000).toISOString();
@@ -50,6 +50,28 @@ describe('sessionAddressResolver', () => {
     const other = s({ tmuxSession: 'echo-y', name: 'x', telegramTopicId: 8 });
     const r = resolveSessionTarget('echo-x', ctx([old, other]));
     expect(r).toMatchObject({ kind: 'none', reason: 'topic-not-held-here' });
+  });
+
+  it('a conversation without a session record is known by its one listed name, and only then', () => {
+    const list = (name: string) => topicListedAs(name, new Map([[7, 'echo-x'], [8, 'echo-twice'], [9, 'echo-twice']]));
+    const r = resolveSessionTarget('echo-x', ctx([], { topicForListedName: list }));
+    expect(r).toMatchObject({ kind: 'none', reason: 'topic-not-held-here', known: true });
+    expect(isHolderPendingRefusal(r)).toBe(true);
+    for (const name of ['echo-twice', 'echo-stranger', 'x']) {
+      const none = resolveSessionTarget(name, ctx([], { topicForListedName: list }));
+      expect(isHolderPendingRefusal(none), name).toBe(false);
+    }
+  });
+
+  it('a listed conversation that comes up after the message receives it, another one under its name does not', () => {
+    const list = () => 7;
+    const later = s({ tmuxSession: 'echo-x', telegramTopicId: 7, startedAt: at(90) });
+    expect(resolveSessionTarget('echo-x', ctx([later], { topicForListedName: list }))).toMatchObject({ kind: 'exact' });
+    const other = s({ tmuxSession: 'echo-x', telegramTopicId: 8, startedAt: at(90) });
+    expect(resolveSessionTarget('echo-x', ctx([other], { topicForListedName: list }))).toMatchObject({ kind: 'none', reason: 'role-respawned-after-message' });
+    // An older record under the name decides, not the list.
+    const old = s({ tmuxSession: 'echo-x', telegramTopicId: 8, status: 'completed', startedAt: at(-90) });
+    expect(resolveSessionTarget('echo-x', ctx([old, later], { topicForListedName: list }))).toMatchObject({ kind: 'none', reason: 'role-respawned-after-message' });
   });
 
   it('topic held on another machine names it', () => {

@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-letters-to-sleeping-sessions",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T19:11:42.197Z",
+  "artifactPath": "upgrades/side-effects/group-letters-to-sleeping-sessions.md",
+  "artifactSha256": "b46213b86e1c2dcfdb3420d9cbb59272ea4a23446d79705fdb8b910e6bbd7320",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/messaging/DeliveryRetryManager.ts",
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/sessionAddressResolver.ts",
+    "src/messaging/types.ts",
+    "src/messaging/wakeForMessage.ts",
+    "tests/integration/message-starts-closed-conversation.test.ts",
+    "tests/unit/delivered-means-read.test.ts",
+    "tests/unit/report-wake-notice.test.ts",
+    "tests/unit/sessionAddressResolver.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of three gaps in letters between sessions of one agent; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/letters-to-sleeping-sessions.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-letters-to-sleeping-sessions.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fd2b1080048e4a558834573a416e9f8ab8078cd5c5037cf57ddc600e454c0df4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T19:11:42.769Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

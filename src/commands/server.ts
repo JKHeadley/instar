@@ -451,7 +451,7 @@ import { MessageDelivery } from '../messaging/MessageDelivery.js';
 import type { TmuxOperations } from '../messaging/MessageDelivery.js';
 import { createMessageDeliveryTmuxOps } from '../messaging/messageDeliveryTmuxOps.js';
 import { MessageRouter } from '../messaging/MessageRouter.js';
-import { resolveSessionTarget } from '../messaging/sessionAddressResolver.js';
+import { resolveSessionTarget, topicListedAs } from '../messaging/sessionAddressResolver.js';
 import { MessageWaker, OperatorStopTimes, savedStopHolds } from '../messaging/wakeForMessage.js';
 import { stopSlackConversation } from '../core/slackConversationStop.js';
 import { emergencyStopUserMessage } from '../messaging/shared/emergencyStopUserMessage.js';
@@ -23309,8 +23309,10 @@ export async function startServer(options: StartOptions): Promise<void> {
       },
       log: (line) => console.log(line),
     });
+    const topicForListedName = (name: string) => topicListedAs(name, telegram?.getAllTopicSessions() ?? []);
     // A message for a conversation whose last session did not end on purpose starts it once.
     const messageWaker = new MessageWaker({
+      topicForListedName,
       file: path.join(config.stateDir, 'state', 'message-wakes.json'),
       prefix: path.basename(config.projectDir),
       sessions: () => state.listSessions(),
@@ -23358,6 +23360,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           startedAt: s.startedAt, jobSlug: s.jobSlug, telegramTopicId: s.telegramTopicId,
         })),
         sessionNameForTopic: (topicId) => sessionManager.sessionNameForTopic(topicId),
+        topicForListedName,
         isStandingDown: (topicId) => {
           const reg = _standDownRegistryRef();
           return reg ? reg.isEnforcing(reg.getByTopic(topicId)) : false;

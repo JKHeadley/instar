@@ -41,6 +41,8 @@ export interface ResolverContext {
   sessions: readonly ResolverSession[];
   /** The tmux name the topic registry binds to a topic, or null. */
   sessionNameForTopic: (topicId: number) => string | null;
+  /** The one topic the topic registry lists under exactly this session name, or null. Asked only without a session record. */
+  topicForListedName?: (name: string) => number | null;
   /** True when this topic's conversation is standing down on this machine. */
   isStandingDown: (topicId: number) => boolean;
   /** Placement: the machine id that holds this topic now, when it is not this machine. */
@@ -100,6 +102,12 @@ export function topicOfTarget(target: string, sessions: readonly ResolverSession
   return topicAlias(target, prefix) ?? pickSessionByTmux(sessions, target)?.telegramTopicId;
 }
 
+/** The single topic listed under exactly this session name, or null: no topic, or more than one. */
+export function topicListedAs(name: string, topicSessions: Iterable<readonly [number, string]>): number | null {
+  const topics = [...topicSessions].filter(([, session]) => session === name);
+  return topics.length === 1 ? topics[0][0] : null;
+}
+
 function pickNewest(records: ResolverSession[]): ResolverSession | undefined {
   return records.reduce<ResolverSession | undefined>((a, b) => (!a || startedMs(b) > startedMs(a) ? b : a), undefined);
 }
@@ -118,9 +126,12 @@ export function resolveSessionTarget(target: string, ctx: ResolverContext): Reso
   // (or from a topic alias); that topic's next session continues the same conversation.
   const alias = topicAlias(target, ctx.prefix);
   const before = ctx.sessions.filter(fresh);
-  const namedTopic = alias ?? pickNewest(before.filter((s) => s.tmuxSession === target))?.telegramTopicId;
+  const recordBefore = pickNewest(before.filter((s) => s.tmuxSession === target));
+  // Finished session records are kept for a day at most; the topic registry still lists the conversation then.
+  const listed = recordBefore ? undefined : ctx.topicForListedName?.(target) ?? undefined;
+  const namedTopic = alias ?? recordBefore?.telegramTopicId ?? listed;
   const continues = (s: ResolverSession) => namedTopic !== undefined && !s.jobSlug && s.telegramTopicId === namedTopic
-    && before.some((old) => old.telegramTopicId === namedTopic && !old.jobSlug);
+    && (namedTopic === listed || before.some((old) => old.telegramTopicId === namedTopic && !old.jobSlug));
   // Any running session at all, fresh or not, decides whether a refusal reads
   // "respawned after the message" rather than "nobody holds this".
   let staleHolder: ResolverSession | null = null;
@@ -151,7 +162,7 @@ export function resolveSessionTarget(target: string, ctx: ResolverContext): Reso
   if (staleHolderSeen()) return stale();
 
   const newest = pickSessionByTmux(ctx.sessions, target);
-  const topicId = alias ?? newest?.telegramTopicId;
+  const topicId = alias ?? (newest ? newest.telegramTopicId : listed);
 
   // 2. topic identity
   if (topicId !== undefined && Number.isSafeInteger(topicId)) {
@@ -164,7 +175,7 @@ export function resolveSessionTarget(target: string, ctx: ResolverContext): Reso
     const elsewhere = ctx.topicHeldElsewhere?.(topicId) ?? null;
     if (elsewhere) return { kind: 'none', reason: 'topic-held-on', heldOn: elsewhere };
     // Known here when some record of this machine (any status) carried the topic.
-    const knownTopic = ctx.sessions.some((s) => s.telegramTopicId === topicId);
+    const knownTopic = topicId === listed || ctx.sessions.some((s) => s.telegramTopicId === topicId);
     return { kind: 'none', reason: 'topic-not-held-here', known: knownTopic };
   }
 
