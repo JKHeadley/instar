@@ -154,6 +154,8 @@ export interface Session {
   confinedTools?: string[];
   /** The initial prompt/instruction sent to the framework's CLI */
   prompt?: string;
+  /** A new Codex conversation started without a text: its first message has yet to come. Removed when that one is typed. */
+  startedWithoutText?: boolean;
   /** Maximum duration in minutes before the session is killed */
   maxDurationMinutes?: number;
   /** Claude Code's own session UUID (from hook events). Populated lazily on first hook event. */
