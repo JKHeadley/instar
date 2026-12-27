@@ -594,6 +594,8 @@ export interface IMessageStore {
   isArchived?(messageId: string): Promise<boolean>;
   /** Read an archived message, or null. */
   getArchived?(messageId: string): Promise<MessageEnvelope | null>;
+  /** Read a message that was given up (dead-letter), or null. */
+  getDeadLettered?(messageId: string): Promise<MessageEnvelope | null>;
   /** Move an archived copy to dead-letter as failed (a late failure notice). */
   deadLetterArchived?(messageId: string, reason: string): Promise<boolean>;
 

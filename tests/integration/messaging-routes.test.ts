@@ -1097,6 +1097,27 @@ describe('Inter-Agent Messaging API routes', () => {
       expect(found.delivery.failureReason).toBe('test: expired');
     });
 
+    it('a given-up message is read by its id with the whole reason; an unknown id stays 404', async () => {
+      const get = (id: string) => request(app).get(`/messages/${id}`).set('Authorization', `Bearer ${AUTH_TOKEN}`);
+      const { body: sent } = await request(app)
+        .post('/messages/send')
+        .set('Authorization', `Bearer ${AUTH_TOKEN}`)
+        .send({
+          from: { agent: 'test-agent', session: 'dl-test', machine: 'test-machine' },
+          to: { agent: 'test-agent', session: 'dl-target', machine: 'local' },
+          type: 'info', priority: 'low', subject: 'Given up', body: 'Made-up text',
+        })
+        .expect(201);
+      const reason = `not delivered after 4 tries: ${'a made-up reason, '.repeat(30)}the last word counts`;
+      await messageStore.deadLetter(sent.messageId, reason);
+
+      const res = await get(sent.messageId).expect(200);
+      expect(res.body.message.id).toBe(sent.messageId);
+      expect(res.body.delivery).toMatchObject({ phase: 'dead-lettered', failureReason: reason });
+      await get('00000000-0000-4000-8000-000000000000').expect(404);
+      await request(app).get(`/messages/${sent.messageId}`).expect(401);
+    });
+
     it('rejects unauthenticated dead-letter request', async () => {
       await request(app)
         .get('/messages/dead-letter')

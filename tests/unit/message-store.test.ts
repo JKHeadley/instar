@@ -693,6 +693,26 @@ describe('MessageStore', () => {
       await expect(store.updateDelivery('../planted', { phase: 'sent', transitions: [], attempts: 0 })).rejects.toThrow(/not found/);
     });
 
+    it('getDeadLettered reads a given-up message and changes nothing; get and the inbox stay without it', async () => {
+      const env = makeEnvelope({ id: 'given-up-1' });
+      await store.save(env);
+      expect(await store.getDeadLettered('given-up-1')).toBeNull();
+      await store.deadLetter('given-up-1', 'a made-up reason');
+      const file = path.join(tmpDir, 'dead-letter', 'given-up-1.json');
+      const before = fs.readFileSync(file, 'utf-8');
+      expect(await store.getDeadLettered('given-up-1')).toMatchObject({ message: { id: 'given-up-1' }, delivery: { phase: 'dead-lettered', failureReason: 'a made-up reason' } });
+      expect(fs.readFileSync(file, 'utf-8')).toBe(before);
+      expect(await store.get('given-up-1')).toBeNull();
+      expect(await store.exists('given-up-1')).toBe(false);
+      expect(await store.queryInbox(env.message.to.agent)).toEqual([]);
+      expect(await store.getDeadLettered('unknown-1')).toBeNull();
+    });
+
+    it('getDeadLettered never looks outside dead-letter/', async () => {
+      fs.writeFileSync(path.join(tmpDir, 'planted.json'), JSON.stringify(makeEnvelope({ id: 'planted' })));
+      expect(await store.getDeadLettered('../planted')).toBeNull();
+    });
+
     it('saveIfAbsent refuses an unsafe id and isDeadLettered never looks outside dead-letter/', async () => {
       await expect(store.saveIfAbsent(makeEnvelope({ id: '../planted' }))).rejects.toThrow(/unsafe message id/);
       expect(fs.existsSync(path.join(tmpDir, 'planted.json'))).toBe(false);

@@ -546,6 +546,18 @@ describe('SenderNotifier', () => {
     n.stop();
   });
 
+  it('a long reason keeps its end, so the stop and its time reach the sender; the middle is cut', async () => {
+    const { n, typed } = make();
+    const stop = 'The owner stopped this conversation at 2026-01-02 03:04. Do not open another session for it; send again after they have written there';
+    await n.onFailure(env('a', { session: 'echo-sender', machine: 'm1' }), `not delivered after 4 tries: no session holds "${'made-up-name-'.repeat(12)}"; ${stop}`);
+    n.stop();
+    await n.flushDue();
+    expect(typed).toHaveLength(1);
+    expect(typed[0].t).toContain('not delivered after 4 tries: no session holds');
+    expect(typed[0].t).toContain('(cut; full text in message a)');
+    expect(typed[0].t).toContain(`${stop} (message a)`);
+  });
+
   it('sanitizes and cuts long fields, keeping head and tail', () => {
     const long = 'A'.repeat(100) + '\n\u0007' + 'Z'.repeat(50) + 'TAIL';
     const out = sanitizeField(long, 'm9');

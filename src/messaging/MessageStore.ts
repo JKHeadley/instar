@@ -528,9 +528,18 @@ export class MessageStore implements IMessageStore {
 
   /** Read an archived message (archiveEnded), or null. */
   async getArchived(messageId: string): Promise<MessageEnvelope | null> {
+    return this.readEnded('archive', messageId);
+  }
+
+  /** Read a message that was given up (deadLetter), or null. get() stays null for it: the retry acts on that. */
+  async getDeadLettered(messageId: string): Promise<MessageEnvelope | null> {
+    return this.readEnded('dead-letter', messageId);
+  }
+
+  private readEnded(dir: 'archive' | 'dead-letter', messageId: string): MessageEnvelope | null {
     if (!isSafeFileId(messageId)) return null; // SEC-127
-    const file = path.join(this.basePath, 'archive', `${messageId}.json`);
-    try { return JSON.parse(fs.readFileSync(file, 'utf-8')) as MessageEnvelope; } catch { return null; } // @silent-fallback-ok — absent or unreadable reads as not archived
+    const file = path.join(this.basePath, dir, `${messageId}.json`);
+    try { return JSON.parse(fs.readFileSync(file, 'utf-8')) as MessageEnvelope; } catch { return null; } // @silent-fallback-ok — absent or unreadable reads as not there
   }
 
   /**

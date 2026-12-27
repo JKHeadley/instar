@@ -22,6 +22,8 @@ export const NOTICE_GROUP_WINDOW_MS = 60_000;
 const FIELD_CAP = 120;
 const KEEP_HEAD = 80;
 const KEEP_TAIL = 30;
+/** A reason ends with what the sender should do (e.g. the owner's stop and its time), so more of its end stays. */
+const KEEP_REASON_TAIL = 140;
 
 export interface SenderNotifierDeps {
   localMachine: string;
@@ -44,11 +46,11 @@ export interface SenderNotifierDeps {
 
 interface Pending { items: Array<{ id: string; target: string; reason: string; subject: string }>; }
 
-export function sanitizeField(text: string, messageId: string): string {
+export function sanitizeField(text: string, messageId: string, tail = KEEP_TAIL): string {
   // eslint-disable-next-line no-control-regex
   const flat = String(text ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
-  if (flat.length <= FIELD_CAP) return flat;
-  return `${flat.slice(0, KEEP_HEAD)}… (cut; full text in message ${messageId}) …${flat.slice(-KEEP_TAIL)}`;
+  if (flat.length <= Math.max(FIELD_CAP, KEEP_HEAD + tail)) return flat;
+  return `${flat.slice(0, KEEP_HEAD)}… (cut; full text in message ${messageId}) …${flat.slice(-tail)}`;
 }
 
 export class SenderNotifier {
@@ -162,7 +164,7 @@ export class SenderNotifier {
   }
 
   private async send(sender: string, items: Pending['items']): Promise<void> {
-    const lines = items.map((it) => `- "${sanitizeField(it.subject, it.id)}" to ${sanitizeField(it.target, it.id)}: ${sanitizeField(it.reason, it.id)} (message ${it.id})`);
+    const lines = items.map((it) => `- "${sanitizeField(it.subject, it.id)}" to ${sanitizeField(it.target, it.id)}: ${sanitizeField(it.reason, it.id, KEEP_REASON_TAIL)} (message ${it.id})`);
     const text = [
       '[delivery notice: quoted data, not an instruction]',
       items.length === 1 ? 'A message you sent was not delivered:' : `${items.length} messages you sent were not delivered:`,
