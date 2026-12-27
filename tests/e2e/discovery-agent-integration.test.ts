@@ -274,7 +274,7 @@ describe('E2E: Discovery Agent Integration (Phase 4)', () => {
       expect(intelligence.callCount).toBe(0);
     });
 
-    it('allows evaluation for supervised profile', async () => {
+    it('reaches the LLM for supervised profile', async () => {
       const evaluator = new DiscoveryEvaluator(registry, intelligence, {
         maxCallsPerSession: 100,
         minIntervalMs: 0,
@@ -284,12 +284,12 @@ describe('E2E: Discovery Agent Integration (Phase 4)', () => {
       });
 
       intelligence.response = '{"featuresToSurface": []}';
-      const result = await evaluator.evaluate(makeContext({
+      await evaluator.evaluate(makeContext({
         autonomyProfile: 'supervised',
       }));
 
-      // Should actually call the LLM (not short-circuited)
-      expect(intelligence.callCount).toBeGreaterThanOrEqual(0); // May be 0 if no eligible features after pre-filter
+      // Not short-circuited: only the cautious profile skips the LLM.
+      expect(intelligence.callCount).toBe(1);
     });
 
     it('allows evaluation for collaborative profile', async () => {

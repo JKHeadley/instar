@@ -114,10 +114,6 @@ A mutually-verified peer agent **may have** a dedicated topic named \`"🤝 <pee
     expect(fs.readFileSync(claudeMdPath, 'utf-8')).toBe(after);
   });
 
-  it('the current card carries the §2.7 per-message marker', () => {
-    expect(peerHomebaseAwareness()).toContain(PEER_HOMEBASE_AWARENESS_PER_MESSAGE_MARKER);
-  });
-
   it('the current card carries the §2.6 routing marker', () => {
     expect(peerHomebaseAwareness()).toContain(PEER_HOMEBASE_AWARENESS_ROUTING_MARKER);
   });

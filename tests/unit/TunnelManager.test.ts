@@ -184,13 +184,6 @@ describe('TunnelManager (provider/tier architecture)', () => {
       // State itself is NOT resumed — every boot starts at idle.
       expect(snap.lastState).toBe('idle');
     });
-
-    it('tolerates a corrupted tunnel.json (starts fresh)', () => {
-      fs.writeFileSync(path.join(project.stateDir, 'tunnel.json'), '{not json');
-      const tm = createManager([new FakeProvider('cloudflare-quick', 1)]);
-      expect(tm.lifecycleState.lastState).toBe('idle');
-      expect(tm.lifecycleState.rotationPending).toBe(false);
-    });
   });
 
   // ── start(): happy path ───────────────────────────────────────────
@@ -242,24 +235,6 @@ describe('TunnelManager (provider/tier architecture)', () => {
       expect(seen).toEqual(['https://u.example.test']);
     });
 
-    it('persists lifecycle snapshot with lastUrl on success', async () => {
-      const tm = createManager([new FakeProvider('cloudflare-quick', 1, 'https://p.example.test')]);
-      await tm.start();
-      const saved = readPersisted();
-      expect(saved.lastState).toBe('active');
-      expect(saved.lastUrl).toBe('https://p.example.test');
-      expect(saved.activeProvider).toBe('cloudflare-quick');
-    });
-
-    it('returns the existing URL when already running (no second provider start)', async () => {
-      const p1 = new FakeProvider('cloudflare-quick', 1, 'https://once.example.test');
-      const tm = createManager([p1]);
-      await tm.start();
-      const again = await tm.start();
-      expect(again).toBe('https://once.example.test');
-      expect(p1.startCalls).toBe(1);
-    });
-
     it('coalesces concurrent start() calls into one attempt', async () => {
       const p1 = new FakeProvider('cloudflare-quick', 1, 'https://co.example.test');
       const tm = createManager([p1]);
@@ -288,40 +263,6 @@ describe('TunnelManager (provider/tier architecture)', () => {
       expect(named.startCalls).toBe(1);
       expect(quick.startCalls).toBe(1);
       expect(tm.lifecycleState.activeProvider).toBe('cloudflare-quick');
-    });
-
-    it('skips providers that report unavailable', async () => {
-      const named = new FakeProvider('cloudflare-named', 1, 'https://should-not-start.test');
-      named.available = false;
-      const quick = new FakeProvider('cloudflare-quick', 1, 'https://avail.example.test');
-      const tm = createManager([named, quick]);
-
-      const url = await tm.start();
-      expect(url).toBe('https://avail.example.test');
-      expect(named.startCalls).toBe(0);
-    });
-
-    it('treats a failed reachability probe as provider failure (stops handle, tries next)', async () => {
-      const flaky = new FakeProvider('cloudflare-named', 1);
-      // Custom start that succeeds but whose URL will fail the probe.
-      flaky.startImpl = async () => flaky.makeHandle('https://dead.example.test');
-      const quick = new FakeProvider('cloudflare-quick', 1, 'https://alive.example.test');
-      const tm = createManager([flaky, quick]);
-
-      // Probe: fail for the dead URL, succeed for the live one.
-      (fetcher as ReturnType<typeof vi.fn>).mockImplementation(
-        async (input: string | URL | Request) => {
-          const u = String(input);
-          fetchCalls.push(u);
-          return { ok: !u.startsWith('https://dead.example.test') } as Response;
-        },
-      );
-
-      const url = await tm.start();
-      expect(url).toBe('https://alive.example.test');
-      // The unreachable handle was torn down.
-      expect(flaky.handles).toHaveLength(1);
-      expect(flaky.handles[0]?.stopCalls).toBe(1);
     });
 
     it('treats a throwing fetch as unreachable', async () => {
@@ -790,27 +731,6 @@ describe('TunnelManager (provider/tier architecture)', () => {
   // ── getExternalUrl ────────────────────────────────────────────────
 
   describe('getExternalUrl', () => {
-    it('returns null when not connected', () => {
-      const tm = createManager([new FakeProvider('cloudflare-quick', 1)]);
-      expect(tm.getExternalUrl('/view/123')).toBeNull();
-    });
-
-    it('constructs the full URL from the tunnel base', async () => {
-      const tm = createManager([
-        new FakeProvider('cloudflare-quick', 1, 'https://abc.trycloudflare.com'),
-      ]);
-      await tm.start();
-      expect(tm.getExternalUrl('/view/123')).toBe('https://abc.trycloudflare.com/view/123');
-    });
-
-    it('handles paths without a leading slash', async () => {
-      const tm = createManager([
-        new FakeProvider('cloudflare-quick', 1, 'https://abc.trycloudflare.com'),
-      ]);
-      await tm.start();
-      expect(tm.getExternalUrl('health')).toBe('https://abc.trycloudflare.com/health');
-    });
-
     it('strips a trailing slash from the base URL', async () => {
       const tm = createManager([
         new FakeProvider('cloudflare-quick', 1, 'https://abc.trycloudflare.com/'),

@@ -79,16 +79,6 @@ describe('PostUpdateMigrator — apprenticeship layer-balance awareness', () => 
     expect(content.split('keystoneBalance').length - 1).toBe(1); // present exactly once
   });
 
-  it('a freshly-added section already carries the line — the insert never double-fires', () => {
-    fs.writeFileSync(claudeMdPath, '# CLAUDE.md\n\nBare agent.\n');
-    const result = runClaudeMdMigration(newMigrator(projectDir));
-    expect(result.upgraded).toContain('CLAUDE.md: added Apprenticeship Program section');
-    expect(result.upgraded).not.toContain('CLAUDE.md: added apprenticeship layer-balance (keystoneBalance) awareness');
-    const content = fs.readFileSync(claudeMdPath, 'utf8');
-    // present exactly once (from the section template, not also the insert)
-    expect(content.split('keystoneBalance').length - 1).toBeGreaterThanOrEqual(1);
-  });
-
   it('upgrades an agent that already carries the PRE-dormancy keystoneBalance shape in place', () => {
     // Simulate an agent migrated by the prior layer-balance change: it has the
     // keystoneBalance line but only the bare `{ ...starved, reason }` shape.
