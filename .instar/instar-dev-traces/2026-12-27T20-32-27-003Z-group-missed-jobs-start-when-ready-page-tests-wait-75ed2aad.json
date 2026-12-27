@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-missed-jobs-start-when-ready-page-tests-wait",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T20:32:27.003Z",
+  "artifactPath": "upgrades/side-effects/group-missed-jobs-start-when-ready-page-tests-wait.md",
+  "artifactSha256": "7b3fbd865e0c0669c91e95f0bf249cd1a14290622c46c11f433bed29bce3742a",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/scheduler/JobScheduler.ts",
+    "tests/unit/doc-page-app-selection.test.ts",
+    "tests/unit/doc-page-full-screen.test.ts",
+    "tests/unit/job-scheduler-edge.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One bounded wait at the start of the scheduler, one empty first run per job timer and two waits in tests; no route, setting, store or right is added.",
+  "eli16Path": "upgrades/side-effects/missed-jobs-start-when-ready-page-tests-wait.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-missed-jobs-start-when-ready-page-tests-wait.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c24bae8a993c06de7a2528b6c6becc430503080a2c3c7c08ef1d641c9a2845a0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T20:32:27.417Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The wait ends when the server is ready, after five minutes, or when the scheduler stops; it keeps no list that could grow."
+  }
+}

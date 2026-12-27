@@ -38,7 +38,9 @@ async function open(inApp = false) {
   await vi.waitFor(() => expect(document.querySelector('.doc-header h1')?.textContent).toBe('A plan'));
 }
 
-afterEach(() => {
+afterEach(async () => {
+  // The page places its comments in the next frame: let that frame run while matchMedia is still there.
+  await new Promise((done) => requestAnimationFrame(done));
   vi.unstubAllGlobals();
   for (const k of ['fullscreenEnabled', 'fullscreenElement', 'exitFullscreen']) delete doc[k];
   delete (document.documentElement as unknown as Record<string, unknown>).requestFullscreen;
