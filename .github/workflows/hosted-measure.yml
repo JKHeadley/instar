@@ -34,3 +34,28 @@ jobs:
           name: measure-${{ matrix.what }}
           path: ${{ runner.temp }}/out
           retention-days: 7
+  first-shell:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.14.1
+      - run: npm ci > /dev/null
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - name: Who starts the first shell
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          export FIRST_SHELL_OUT="$RUNNER_TEMP/out/first-shell.txt"
+          NODE_OPTIONS="--require $PWD/.github/hosted-measure/first-shell.cjs" npx vitest run tests/unit/threadline/ThreadlineMCPServer.test.ts tests/unit/scripts/pre-push-scope.test.ts || true
+          head -c 60000 "$FIRST_SHELL_OUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: measure-first-shell
+          path: ${{ runner.temp }}/out
+          retention-days: 7
