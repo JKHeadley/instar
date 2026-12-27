@@ -1376,4 +1376,3 @@ See the Maintenance and observability routes reference page for what each field 
 - `POST /sessions/claude-binary/prune` — run one retainer prune pass.
 - `GET /worktrees/agent-reaper` — per-worktree reap verdicts and reclaimable count.
 - `GET /codex-arm-sweeper` — Codex arm session sweeper posture and counts.
-- `GET /mesh-selfheal/g3` — mesh self-heal observe-mode summary and promotion recommendation.

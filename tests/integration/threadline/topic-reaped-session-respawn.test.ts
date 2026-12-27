@@ -143,7 +143,6 @@ describe('ThreadlineRouter + TopicLinkageHandler — reaped topic session (ACT-0
       registeredSession: () => 'echo-topic-9210',
       isSessionAlive: () => alive,
       injectConfirmed,
-      leaseGate: () => ({ spawnLocally: true, reason: 'single-machine' }),
       classifyDeath: () => 'other',
       respawn: respawnPrimitive,
       coldSpawn: vi.fn(),

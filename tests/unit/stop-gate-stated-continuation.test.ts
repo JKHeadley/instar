@@ -132,6 +132,13 @@ describe('stop-gate-router — stated-continuation guard', () => {
     ['next update', 'It takes effect with the next update.'],
     ['a name that ends in i', 'The API will now answer in two seconds.'],
     ['for now', "I'll leave the setting as it is for now."],
+    // A wait that names what it waits for.
+    ['waiting', "I'm waiting for that message, and then I'll compute the final split."],
+    ['stopping until', "The four rows are queued. I'm stopping until the check finishes, then I'll hand it over."],
+    ['a condition before the promise', "Two test runs are open. When they end, I'll count the cases, then I'll write the result."],
+    ['a clock time before the promise', "The next reading is at 15:30. Then I'll send the rows."],
+    ['a now before the promise', "The other builder has the new version now, and I'll read the result when it arrives."],
+    ['a condition above a list', "When the run ends, I'll fix these now:\n- the parser\n- the route"],
   ])('does NOT block a finished turn (%s)', (_name, message) => {
     expect(guardStops(message)).toBe(false);
   });
@@ -144,6 +151,17 @@ describe('stop-gate-router — stated-continuation guard', () => {
     "First the tests, then I'll ship it.",
     'I\u2019ll fix it now.',
     'Part one is done. Kicking off the next phase.',
+    "I'll build that now and report when it is done.",
+    "I'll fix it now. I'll tell you once it is green.",
+    "I'll build that now. When it is done, I'll report.",
+    "The parser fails when the list is empty. I'll fix it now.",
+    "The review came in at 14:05. I'll build the repair now.",
+    "I won't wait. I'll build it now.",
+    "I'm now kicking off the build.",
+    "Now, I'll build the route.",
+    "The wait loop is too long. I'll shorten it now.",
+    "I'll fix these now:\n- the wait loop\n- the retry",
+    "The plan is agreed. Now I'll build the route.",
     "I'll fix these right now:\n1. the parser\n2. the route\n3. the test",
   ])('still BLOCKS a promise at the end: %s', (message) => {
     expect(guardStops(message)).toBe(true);

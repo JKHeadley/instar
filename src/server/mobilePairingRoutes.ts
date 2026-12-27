@@ -75,6 +75,7 @@ import { INFO_SUBJECT_TEXT } from '../core/MobilePush.js';
 import { detectOutboundCredential } from '../messaging/outbound-credential-guard.js';
 import { PairingInviteTelegram } from '../threadline/PairingInviteTelegram.js';
 import { APP_CONVERSATION_KEY_PATTERN, derivedEventId, hideCredentialSpans, removeAuthorityTokens } from '../core/appConversationText.js';
+import type { EndorsementPort } from './everydayPhoneTap.js';
 import type { MobileDeviceKeyLedger } from '../core/MobileDeviceKeyLedger.js';
 import { deviceKeyHashOf, identityKeyLookup, loadMachineSigner } from '../core/AppRecordSignatures.js';
 import { localBindingOk, mountLocalOwnerDeviceRoute } from './mobileLocalOwnerDevice.js';
@@ -393,6 +394,8 @@ export class MobilePairingService {
    * registry; boot reconciliation repairs a crash between the two in either direction.
    */
   keyLedger: MobileDeviceKeyLedger | null = null;
+  /** The owner's Face ID evidence for a phone's pairing key (everydayPhoneTap.ts), set by server.ts where records reach every machine. */
+  endorsements: EndorsementPort | null = null;
   private teamLogInstance: TeamAccessLog | null = null;
   readonly codes: PairingCodeStore;
   readonly devices: DeviceRegistry;

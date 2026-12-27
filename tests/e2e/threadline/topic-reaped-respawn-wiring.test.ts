@@ -35,7 +35,6 @@ describe('server.ts wires the ACT-091 topic respawn', () => {
     // paste into a mid-turn session is provisional, never the bare boolean.
     expect(fn).toContain('liveInjectOutcomeFromObservation(await sessionManager.injectPasteNotificationObserved(name, text))');
     expect(fn).not.toContain('sessionManager.injectPasteNotificationConfirmed(name, text)');
-    expect(fn).toContain('g3ShouldSpawnLocally(topicId)');
     expect(fn).toContain('classifySessionDeath(output');
     expect(fn).toContain("callsite: 'threadline-topic-respawn'");
     expect(fn).toContain('await respawnSessionForTopic(');
@@ -46,6 +45,13 @@ describe('server.ts wires the ACT-091 topic respawn', () => {
     expect(wire).toContain('_threadlineTopicSpawning = (topicId: number) => spawningTopics.has(topicId)');
     const ctor = src.slice(src.indexOf('topicLinkageHandler = new TopicLinkageHandler({'));
     expect(ctor.slice(0, ctor.indexOf('threadlineRouter.setTopicLinkageHandler'))).toContain('isTopicSpawning: (topicId: number) => _threadlineTopicSpawning?.(topicId) === true');
+  });
+
+  it('a new conversation asks who owns it before it starts, and never who leads', () => {
+    const branch = src.slice(src.indexOf('// No session mapped — auto-spawn with topic history'));
+    const before = branch.slice(0, branch.indexOf('spawningTopics.add(topicId)'));
+    expect(before).toContain("if (!admitLocalSpawn('telegram-cold-spawn')) return;");
+    expect(before).not.toMatch(/holdsLease|spawnLocally/);
   });
 
   it('the relay log claims "Resumed" only from result.resumed, and reports undelivered messages', () => {

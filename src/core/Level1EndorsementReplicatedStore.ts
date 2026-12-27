@@ -7,7 +7,7 @@
  * and fully signed) and never in the Work Board stream, so an older machine that does not know the kind skips it
  * without marking anything suspect (JournalSyncApplier skips unknown kinds).
  *
- * This is the reader release: the kind is registered and readable, and NOTHING writes it. The schema checks shape
+ * The one writer is the phone routes (src/server/everydayPhoneTap.ts), after a proven Face ID tap. The schema checks shape
  * only (a shape failure would stop this one stream; a bad signature must not), and every reader re-verifies the
  * evidence itself (src/server/level1EndorsementReader.ts), so no machine's assertion alone endorses a key.
  *
@@ -89,7 +89,7 @@ export const level1EndorsementStoreSchema: StoreFieldSchema = {
 
 /**
  * A put record's data for one endorsement, keyed by its device id (the emitter supplies hlc/origin/observed).
- * Nothing in production calls this in the reader release; tests use it to stand in for the writer.
+ * `createEndorsementPort` (src/server/level1EndorsementReader.ts) is the one caller in production.
  */
 export function buildLevel1EndorsementRecordData(e: Level1Endorsement) {
   return (hlc: HlcTimestamp, origin: string, observed?: HlcTimestamp): Record<string, unknown> | null => ({

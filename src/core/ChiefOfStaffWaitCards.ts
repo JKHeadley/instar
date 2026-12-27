@@ -409,8 +409,8 @@ const closeAskPrefix = (cardId: string, binding: HlcTimestamp, waitRef: string, 
   `${closeListPrefix(cardId, binding)}${short(JSON.stringify([waitRef, p.doneDefinition.filter((d) => d.kind === 'judgment').map((d) => [d.id, d.text])]))}-`;
 /** The id of the finish a close with the owner's Yes gives the card: it names that one close, so a later Reopen can too. */
 const yesClaimId = (cardId: string, closeRef: string, reopens: string[]): string => `wc:${cardId}:c:cos-yes-${createHash('sha256').update(`${closeRef}|${reopens.join(',')}`).digest('hex').slice(0, 16)}`;
-/** The owner's own tap, stamped by the server that took it (on this machine or a paired one). */
-const byOwner = (by: By): boolean => by.kind === 'person' && by.isOwner === true && (by.proof === 'pin' || by.proof === 'presence');
+/** The owner's own tap, stamped by the server that took it (on this machine or a paired one). Under a Telegram message the owner can only approve. */
+const byOwner = (by: By): boolean => by.kind === 'person' && by.isOwner === true && (by.proof === 'pin' || by.proof === 'presence' || by.proof === 'device');
 
 /**
  * The owner's Yes standing on the card: the newest answer to its newest question decides, so a later "Not yet" or a

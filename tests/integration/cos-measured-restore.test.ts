@@ -169,6 +169,13 @@ describe('the owner answers "Yes, close the project" on the project\'s own card'
     expect(acts(t)).toEqual(['closed']);
   });
 
+  it('a Yes given with one touch on the phone closes the project too', async () => {
+    const t = await asked();
+    expect(answer(t, YES, { ...owner, proof: 'device' }).ok).toBe(true);
+    await t.loop.onCardTap(id);
+    expect(acts(t)).toEqual(['closed']); expect(card(t).brief!.ask).toBe(`${GOAL} is closed.`);
+  });
+
   it('a check that fails between question and Yes keeps the project open, says which, and is not read again until the next check', async () => {
     const t = await asked();
     expect(answer(t, YES).ok).toBe(true); t.w.deterministic = 'fail';

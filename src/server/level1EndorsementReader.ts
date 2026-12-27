@@ -12,9 +12,8 @@
  * Fail closed: when the latest record fails any check the device is unendorsed. An older record is never used
  * instead (the union only ever offers the latest one).
  *
- * The reader grants nothing by itself, and in the reader release nothing in production calls it: the writer and the
- * tap check that consult it arrive with project rows 5c and 5c-e.
- * <!-- tracked: project row 5c (writer PRs 1 and 2) and row 5c-e (the flip), docs/specs/level1-everyday-answers.md Delivery -->
+ * The reader grants nothing by itself: everydayPhoneTap.ts asks it whether a phone's pairing key may sign an everyday
+ * act, and writes the record through `createEndorsementPort` below when a Face ID tap brought the evidence.
  *
  * The signature check goes through the approver module's possession proof (`proveCandidatePresenceKey`), which says
  * only that the key signed these bytes; who may approve is still decided by `approverPresenceKey` alone.
@@ -25,8 +24,10 @@ import { ReplicatedStoreReader } from '../core/ReplicatedStoreReader.js';
 import { ledgerRowId, type ActivationRow, type LedgerRow } from '../core/MobileDeviceKeyLedger.js';
 import { deviceFingerprint, keyHashOf } from '../core/MobileDeviceKeys.js';
 import {
-  LEVEL1_ENDORSEMENT_STORE_KEY, LEVEL1_ENDORSEMENT_TIER, endorsementMessage, parseLevel1Endorsement, type Level1Endorsement,
+  LEVEL1_ENDORSEMENT_STORE_KEY, LEVEL1_ENDORSEMENT_TIER, buildLevel1EndorsementRecordData, endorsementMessage, parseLevel1Endorsement, type Level1Endorsement,
 } from '../core/Level1EndorsementReplicatedStore.js';
+import type { ReplicatedRecordEmitter } from '../core/ReplicatedRecordEmitter.js';
+import type { EndorsementPort } from './everydayPhoneTap.js';
 import { proveCandidatePresenceKey } from './mobileApprover.js';
 
 export type EndorsementRefusal =
@@ -135,5 +136,15 @@ export function createLevel1EndorsementReader(deps: Level1EndorsementReaderDeps)
       for (const [k, r] of reader().readAll(LEVEL1_ENDORSEMENT_STORE_KEY)) out.set(k, judge(k, r.value, r.divergenceFlag));
       return out;
     },
+  };
+}
+
+/** The record read and written, for the phone's everyday taps. Only a record that is on its way counts as written. */
+export function createEndorsementPort(deps: Level1EndorsementReaderDeps & { emitter: Pick<ReplicatedRecordEmitter, 'emit'> }): EndorsementPort {
+  const reader = createLevel1EndorsementReader(deps);
+  return {
+    read: (deviceId) => reader.read(deviceId),
+    write: (e) => deps.emitter.emit(LEVEL1_ENDORSEMENT_STORE_KEY, e.deviceId, buildLevel1EndorsementRecordData(e)).outcome === 'emitted',
+    agentId: deps.agentId,
   };
 }

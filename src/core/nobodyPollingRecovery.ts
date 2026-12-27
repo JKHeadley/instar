@@ -250,5 +250,5 @@ export class NobodyPollingLedger {
   }
 }
 
-/** Process-wide shared G2 ledger (mirrors sharedG3SoakLedger). */
+/** Process-wide shared G2 ledger. */
 export const sharedG2NobodyPollingLedger = new NobodyPollingLedger();

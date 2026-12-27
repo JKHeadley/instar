@@ -1,6 +1,7 @@
 ---
 title: Stated-continuation stop guard (no silent stall after promising to continue)
 slug: stop-gate-stated-continuation
+parent-principle: "The User Experience Is the Product — Reachability, Responsiveness, and Coherence Are Sacred"
 status: approved
 review-convergence: 2026-05-31T18:55:00+00:00
 approved: true
@@ -47,6 +48,14 @@ with an imminence marker (` now`, `right now`, `immediately`, `this turn/session
 > Either (a) actually do that work now, or (b) if you are genuinely blocked,
 > finished, or need the user, send ONE short honest message saying you are
 > stopping and exactly why — then you may stop.
+
+**An honest wait passes.** The promise and its imminence marker must stand in the same
+one of the last two sentences, with the marker after the promise (or as `then I'll` /
+`now I'll`). The guard stays silent when the agent says `I'm waiting` or `I'm stopping`,
+or when a condition or a clock time stands in front of the promise in the same sentence
+("When the run ends, I'll check it"). For `then I'll` the sentence before counts too
+("The run ends at 15:30. Then I'll check it"). A condition behind the promise does not
+count: "I'll build that now. When it is done, I'll report" is still sent back.
 
 Key properties:
 

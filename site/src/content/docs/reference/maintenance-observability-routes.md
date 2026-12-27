@@ -12,4 +12,3 @@ These routes answer "what is this instrument doing right now?" for background ma
 - `POST /sessions/claude-binary/prune` runs one prune pass. It never removes a version that a live process has mapped.
 - `GET /worktrees/agent-reaper` lists every `.worktrees/` worktree with its verdict (active lock, uncommitted changes, not stale, unmerged, or reap-eligible), the reclaimable count, and whether reaping is enabled or in dry run.
 - `GET /codex-arm-sweeper` reports whether Codex arm sessions are still leaking: the sweeper's posture (enabled, dry run, age threshold), cumulative killed, kept and error counts, and the last kills. A disabled sweeper answers 200 with `enabled: false`; 503 means it is not wired.
-- `GET /mesh-selfheal/g3` reports the observe-mode mesh self-heal guard: a summary that includes whether it would have prevented a duplicate, and a promotion recommendation (promote, keep soaking, consider removal, or enforcing). It never gates anything.

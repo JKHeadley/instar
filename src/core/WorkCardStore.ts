@@ -189,7 +189,7 @@ export function vQuestionWriter(v: unknown): QuestionWriter | null {
 export type By = { kind: 'person'; personKey: string; proof: ByProof; isOwner?: boolean } | { kind: 'agent' } | { kind: 'system' };
 /**
  * How a person's write was proven. `device` (the approver phone's pairing key, one tap) and `telegram` (a signed
- * Telegram tap) are READ here a release before anything writes them (docs/specs/level1-everyday-answers.md,
+ * Telegram tap) were READ here a release before anything wrote them (docs/specs/level1-everyday-answers.md,
  * Multi-machine posture rule 1: an older reader rejects an unknown proof and stalls the stream). Nothing grants
  * authority from them: approval validity does not read `proof`, and every check that needs Face ID asks for
  * `presence` by name (ProjectAppCustomFold, the internal-key ask).
@@ -198,10 +198,10 @@ export type ByProof = 'pin' | 'presence' | 'device' | 'telegram';
 export const BY_PROOFS: ReadonlyArray<ByProof> = ['pin', 'presence', 'device', 'telegram'];
 /**
  * What a person write is proven with today: the console PIN, the app's Face ID tap and, for everyday cards only, the
- * owner's tap under a Telegram message (src/server/workCardTelegramTap.ts). Every writer stays on these three
- * (WorkBoardService's `WorkPrincipal`); `ByProof` above is only the wider READ vocabulary for a later release's writers.
+ * owner's tap under a Telegram message (src/server/workCardTelegramTap.ts) or with one touch on their phone
+ * (`device`, src/server/everydayPhoneTap.ts). `ByProof` above is what is READ.
  */
-export type PersonWriteBy = { kind: 'person'; personKey: string; proof: 'pin' | 'presence' | 'telegram'; isOwner: boolean };
+export type PersonWriteBy = { kind: 'person'; personKey: string; proof: 'pin' | 'presence' | 'telegram' | 'device'; isOwner: boolean };
 /** Who asked for a gate-written card, read from the durable message row (§3); gate-only. */
 export interface CardRequester { personKey: string; isOwner: boolean }
 /** Why a gate-written card's pickup is held (§3 "Pickup hold"). */

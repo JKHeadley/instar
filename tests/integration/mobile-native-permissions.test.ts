@@ -23,6 +23,12 @@ import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { FeatureEvidenceLog, setFeatureEvidenceLog } from '../../src/monitoring/FeatureEvidenceLog.js';
 import { markApproverForTest } from '../../src/server/mobileApprover.js';
+import { deviceTapMessage } from '../../src/server/everydayPhoneTap.js';
+import { verifyLevel1Endorsement } from '../../src/server/level1EndorsementReader.js';
+import { endorsementMessage, type Level1Endorsement } from '../../src/core/Level1EndorsementReplicatedStore.js';
+import { MobileDeviceKeyLedger } from '../../src/core/MobileDeviceKeyLedger.js';
+import { signerKeyHashOf } from '../../src/core/AppRecordSignatures.js';
+import { generateSigningKeyPair, sign as edSign } from '../../src/core/MachineIdentity.js';
 
 const HOST = 'echo.example.dev';
 const HASH = 'b'.repeat(64);
@@ -90,7 +96,7 @@ function setup(cfg: Record<string, unknown> = {}) {
     if (withPresence) markApproverForTest(svc, created.device.id, presence.publicKey);
     return { dev, presence, id: created.device.id };
   };
-  return { app, svc, calls, pair, dir, config, hold };
+  return { app, svc, calls, pair, dir, config, hold, deps };
 }
 
 type Phone = { dev: ReturnType<typeof makeDevice>; presence: ReturnType<typeof makeDevice>; id: string };
@@ -451,5 +457,106 @@ describe('asking for a key and cancelling a request (docs/specs/mobile-native-se
     const r = await send(c.app, owner, 'POST', `/mobile/secrets/requests/${'a'.repeat(64)}/cancel`, {});
     expect(r.status).toBe(403);
     expect(r.body.error).toBe('device-not-allowed');
+  });
+});
+
+describe('everyday acts with one touch instead of Face ID', () => {
+  const AGENT = 'a'.repeat(64);
+  const PROJECT = 'telegram:77';
+  /** One paired phone, its real key ledger, and the endorsement kept in memory but judged by the real check. */
+  function everyday() {
+    const c = setup();
+    const phone = c.pair();
+    const kp = generateSigningKeyPair(); const signerKeyHash = signerKeyHashOf(kp.publicKey);
+    c.svc.keyLedger = new MobileDeviceKeyLedger({
+      stateDir: c.dir, keyLookup: () => ({ status: 'ok', publicKeyPem: kp.publicKey }),
+      signer: { machineId: () => 'm_self', signerKeyHash: () => signerKeyHash, sign: (p) => ({ machineId: 'm_self', signerKeyHash, sig: edSign(p, kp.privateKey) }) },
+    });
+    c.svc.keyLedger.recordActivation(c.svc.devices.get(phone.id)!, 'telegram-dm', '2026-12-01T10:00:00.000Z');
+    let kept: Level1Endorsement | null = null;
+    c.svc.endorsements = {
+      agentId: () => AGENT, write: (e) => { kept = e; return true; },
+      read: (id) => {
+        if (!kept) return { ok: false, reason: 'none' };
+        const v = verifyLevel1Endorsement(kept, { agentId: AGENT, recordKey: id, ledgerRows: c.svc.keyLedger!.rows() });
+        return v.ok ? { ok: true, endorsement: kept, divergence: false } : v;
+      },
+    };
+    c.deps.everyday = { card: () => null, otherMachineVersions: () => [] };
+    const applied: string[] = [];
+    c.deps.projects = { precheck: () => null, apply: async (a) => { applied.push(a.kind); return { status: 200, body: { ok: true } }; } };
+    const ask = async (body: Record<string, unknown>) => {
+      const r = await send(c.app, phone, 'POST', '/mobile/permissions/challenge', body);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return r.body as { challenge: string; proof: string; endorse?: { agentId: string; activationRowId: string; keyFingerprint: string } };
+    };
+    const pause = { action: 'project-pause', target: PROJECT, value: 'pause' };
+    const line = actionLine({ kind: 'project-pause', target: PROJECT, value: 'pause', noteHash: null } as never);
+    const go = (proof: Record<string, unknown>) => send(c.app, phone, 'POST', '/mobile/work/projects/pause', { key: PROJECT, value: 'pause', ...proof });
+    const touch = (ch: string, by = phone.dev) => by.sign(deviceTapMessage(phone.id, HOST, ch, line));
+    const confirmation = (e: { agentId: string; activationRowId: string; keyFingerprint: string }, by = phone.presence) => {
+      const endorsedAt = new Date().toISOString();
+      return { endorsedAt, endorsementSignature: by.sign(endorsementMessage({ ...e, deviceId: phone.id, endorsedAt })) };
+    };
+    return { ...c, phone, applied, ask, pause, line, go, touch, confirmation };
+  }
+
+  it('a bad confirmation is named in the record and never stops the Face ID tap; a good one lets a touch do', async () => {
+    const c = everyday();
+    let a = await c.ask(c.pause);
+    expect(a.proof).toBe('presence');
+    let r = await c.go({ challenge: a.challenge, presenceSig: sig(c.phone, a.challenge, c.line), endorsement: c.confirmation(a.endorse!, makeDevice()) });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(auditRows(c.dir).find((x) => x.event === 'endorsement-refused')).toMatchObject({ reason: 'bad-signature', deviceId: c.phone.id });
+    a = await c.ask(c.pause);
+    expect(a.proof).toBe('presence');
+    r = await c.go({ challenge: a.challenge, presenceSig: sig(c.phone, a.challenge, c.line), endorsement: c.confirmation(a.endorse!) });
+    expect(r.status).toBe(200);
+    a = await c.ask(c.pause);
+    expect(a.proof).toBe('device');
+    expect((await c.go({ challenge: a.challenge, deviceSig: c.touch(a.challenge) })).status).toBe(200);
+    expect(c.applied).toHaveLength(3);
+    expect(auditRows(c.dir).filter((x) => x.event === 'project-tap').map((x) => x.proof ?? 'presence')).toEqual(['presence', 'presence', 'device']);
+  });
+
+  it('refuses both proofs at once, a foreign key, a Face ID text signed by the touch key, and a used challenge', async () => {
+    const c = everyday();
+    const first = await c.ask(c.pause);
+    await c.go({ challenge: first.challenge, presenceSig: sig(c.phone, first.challenge, c.line), endorsement: c.confirmation(first.endorse!) });
+    const done = c.applied.length;
+    const tries: Array<[string, (ch: string) => Record<string, unknown>, number]> = [
+      ['bad-proof', (ch) => ({ deviceSig: c.touch(ch), presenceSig: sig(c.phone, ch, c.line) }), 400],
+      ['device-proof-invalid', (ch) => ({ deviceSig: c.touch(ch, makeDevice()) }), 401],
+      ['device-proof-invalid', (ch) => ({ deviceSig: c.phone.dev.sign(permissionPresenceMessage(c.phone.id, HOST, ch, c.line)) }), 401],
+    ];
+    for (const [error, proof, status] of tries) {
+      const a = await c.ask(c.pause);
+      const r = await c.go({ challenge: a.challenge, ...proof(a.challenge) });
+      expect(r.status, error).toBe(status); expect(r.body.error).toBe(error);
+    }
+    const a = await c.ask(c.pause);
+    expect((await c.go({ challenge: a.challenge, deviceSig: c.touch(a.challenge) })).status).toBe(200);
+    expect((await c.go({ challenge: a.challenge, deviceSig: c.touch(a.challenge) })).body.error).toBe('challenge-invalid');
+    expect(c.applied).toHaveLength(done + 1);
+  });
+
+  it('secrets, approvals and switches keep Face ID on a confirmed phone, and so does a computer', async () => {
+    const c = everyday();
+    const first = await c.ask(c.pause);
+    await c.go({ challenge: first.challenge, presenceSig: sig(c.phone, first.challenge, c.line), endorsement: c.confirmation(first.endorse!) });
+    expect((await c.ask(c.pause)).proof).toBe('device');
+    for (const body of [
+      { action: 'approve-request', target: 'authreq-1', proposalHash: HASH }, { action: 'request-secret', target: 'new', label: 'A key', note: 'For the trial' },
+      { action: 'set-feature', target: 'git-backup', value: 'disabled' },
+    ]) {
+      const a = await c.ask(body);
+      expect(a.proof, body.action).toBe('presence'); expect(a.endorse).toBeUndefined();
+    }
+    const a = await c.ask({ action: 'approve-request', target: 'authreq-1', proposalHash: HASH });
+    const r = await send(c.app, c.phone, 'POST', '/mobile/permissions/requests/authreq-1/approve', { proposalHash: HASH, challenge: a.challenge, deviceSig: c.phone.dev.sign(deviceTapMessage(c.phone.id, HOST, a.challenge, `approve-request authreq-1 ${HASH}`)) });
+    expect(r.status).toBe(409); expect(r.body.error).toBe('presence-required'); expect(c.calls).toEqual([]);
+    const record = c.svc.devices.get(c.phone.id)!;
+    vi.spyOn(c.svc.devices, 'get').mockReturnValue({ ...record, deviceKind: 'computer' });
+    expect((await c.ask(c.pause)).proof).toBe('presence');
   });
 });

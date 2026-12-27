@@ -102,7 +102,7 @@ import { mountMobilePlansPeopleRoutes, type PeerList as PlansPeoplePeerList } fr
 import { mountMobilePhonesMessagesRoutes, MAX_PEERS as MAX_PHONE_PEERS } from './mobilePhonesMessagesRoutes.js';
 import { mountMobilePermissionsRoutes, actionsState as mobileActionsState, isTrustApprovalEnabled } from './mobilePermissionsRoutes.js';
 import { createMobileTrustPort } from './mobileTrustApproval.js';
-import { registerWorkBoardRoutes, performOwnerTap, type WorkBoardRouteDeps } from './workBoardRoutes.js';
+import { registerWorkBoardRoutes, performOwnerTap, hasOpenDecision, type WorkBoardRouteDeps } from './workBoardRoutes.js';
 import { pageProofOf } from './everydayCards.js';
 import { resolveCallerSession } from './callerConversation.js';
 import { registerOrderRoutes } from './orderRoutes.js';
@@ -242,7 +242,6 @@ import { cleanConversationTitle, newAppConversationKey } from '../core/appConver
 import { requestIdAgeOk } from '../core/MobileChatRequests.js';
 import { governor as selfActionGovernorSurface } from '../monitoring/selfaction/governor.js';
 import { classifyActionClaim, classifyApprovalRequest, excerptAround } from '../core/action-claim.js';
-import { sharedG3SoakLedger, decideLeaseGatedSpawn } from '../core/leaseGatedSpawn.js';
 import { getHostSpawnSemaphore, configuredSpawnAcquireMs, configuredSpawnWaitersMax } from '../core/hostSpawnSemaphore.js';
 import { jailValidateRelPath } from '../core/WorkingSetArtifactReplicatedStore.js';
 import { isIso8601 } from '../core/EvolutionActionsReplicatedStore.js';
@@ -13688,22 +13687,6 @@ export function createRoutes(ctx: RouteContext): Router {
           machines: peers.map(projectReaperSnapshotPeer),
         },
       });
-    });
-  });
-
-  // G3 lease-gated-spawn soak evidence (MESH-SELF-HEAL-SPEC §3.3). The operator's
-  // PROMOTION-EVIDENCE surface — the answer to "is this dark feature actually
-  // doing anything, and should I promote it?" (operator directive 2026-06-27:
-  // observe-mode must produce an evaluable promotion recommendation, not rot
-  // dark forever). `summary` carries the counterfactual `wouldHavePreventedDuplicate`;
-  // `promotion` is the deterministic recommendation (promote | keep-soaking |
-  // consider-removal | enforcing). Read-only; never gates.
-  router.get('/mesh-selfheal/g3', (_req, res) => {
-    res.json({
-      feature: 'lease-gated-spawn',
-      flag: 'multiMachine.sessionPool.ownershipCheckedSpawn',
-      summary: sharedG3SoakLedger.summary(),
-      promotion: sharedG3SoakLedger.promotionSignal(),
     });
   });
 
@@ -36196,34 +36179,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           console.log(`[telegram-forward] Found resume UUID for ${topicRef(topicId)}: ${resumeSessionId} (source: TopicResumeMap — trusted)`);
         }
 
-        // G3 — record the lease-gated-spawn decision for this SECONDARY spawn
-        // entry (the /internal/telegram-forward auto-spawn). This route is
-        // same-machine-only (injectionDropped respawn @server.ts + the lifeline
-        // poll) — cross-machine delivery bypasses it via MeshRpc→durable queue —
-        // so there is NO forward seam here and gating can never ping-pong.
-        // forwardAvailable:false makes this RECORD-ONLY: it always spawns
-        // (never strands a local re-entry), but feeds the shared soak ledger so
-        // the promotion evidence covers BOTH spawn entries, not just the cold
-        // path. Dark+dryRun by default ⇒ strict no-op on behavior.
-        try {
-          const o = (ctx.config as any)?.multiMachine?.sessionPool?.ownershipCheckedSpawn ?? {};
-          const g3 = decideLeaseGatedSpawn({
-            holdsLease: ctx.coordinator ? ctx.coordinator.holdsLease() : true,
-            flagEnabled: o.enabled === true,
-            dryRun: o.dryRun !== false,
-            singleMachine: ctx.coordinator === null,
-            forwardAvailable: false,
-          });
-          sharedG3SoakLedger.record(g3, new Date().toISOString());
-          if (g3.action !== 'spawn') {
-            console.log(`[g3-spawn-gate] (telegram-forward) ${topicRef(topicId)}: action=${g3.action} reason=${g3.reason} (record-only — local re-entry, no forward seam)`);
-          }
-        } catch (err) {
-          // @silent-fallback-ok — the soak record is observability only; a record
-          // failure must never block the spawn (the safe direction).
-          console.warn(`[g3-spawn-gate] (telegram-forward) record failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`);
-        }
-
         ctx.sessionManager.spawnInteractiveSession(bootstrapMessage, topicName, { telegramTopicId: topicId, resumeSessionId }).then((newSessionName) => {
           // Clear resume entry after successful spawn
           if (resumeSessionId) {
@@ -47615,12 +47570,23 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // The owner's project taps (docs/specs/work-door-project-rows.md §3.3–3.5): the write gate proved the owner's phone and Face ID.
       ...(ctx.chiefOfStaffLoop ? { projects: projectTapPort(ctx.chiefOfStaffLoop, (req, key) => _projectsRoute.rowFor(req, key)) } : {}),
       // A tap on a work card (work-board-asks §4): the write gate proved the owner's phone and Face ID.
-      workCardTap: async (cardId, tap) => {
+      workCardTap: async (cardId, tap, proof) => {
         const svc = workBoardRouteDeps.enabled() ? workBoardRouteDeps.svc() : null;
         if (!svc) return { status: 503, body: { error: 'work-board-disabled' } };
         const owner = workBoardOwnerKey();
         if (!owner) return { status: 409, body: { error: 'no-team-owner' } };
-        return performOwnerTap(workBoardRouteDeps, svc, cardId, tap as unknown as Record<string, unknown>, { kind: 'person', personKey: owner, proof: 'presence', isOwner: true });
+        return performOwnerTap(workBoardRouteDeps, svc, cardId, tap as unknown as Record<string, unknown>, { kind: 'person', personKey: owner, proof, isOwner: true });
+      },
+      // An everyday act without Face ID (everydayPhoneTap.ts): the stored card and what every other machine runs decide.
+      everyday: {
+        card: (cardId) => {
+          const svc = workBoardRouteDeps.enabled() ? workBoardRouteDeps.svc() : null;
+          const card = svc?.view(cardId)?.card;
+          return svc && card ? { scope: card, phoneOnly: workBoardRouteDeps.phoneOnlyCard?.(cardId) === true || hasOpenDecision(svc, cardId) } : null;
+        },
+        // Without the machine list nobody can say what the others run: one unknown version, so Face ID.
+        otherMachineVersions: () => ctx.machinePoolRegistry?.getCapacities()
+          .filter((m) => m.machineId !== ctx.meshSelfId).map((m) => peerVersionOf(m.machineId)) ?? [null],
       },
       // "Make this group a project" (docs/specs/conversation-groups-phone.md §3): the write gate proved the owner's
       // phone and Face ID over the draft's exact hash; the binding write is POST /chief-of-staff/projects's own.

@@ -4,6 +4,7 @@
  * inside one respawn waits for the in-flight spawn and is typed in once.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { SpawnAdmission } from '../../../src/core/SpawnAdmission.js';
 import { SpawningTopicsRegistry } from '../../../src/core/SpawningTopicsRegistry.js';
 import { createThreadlineTopicRespawn, type TopicRespawnDeps } from '../../../src/threadline/topicRespawnHook.js';
 
@@ -15,7 +16,6 @@ function makeDeps(over: Partial<TopicRespawnDeps> = {}) {
     registeredSession: () => 'echo-topic-9210',
     isSessionAlive: () => alive,
     injectConfirmed: vi.fn().mockResolvedValue(true),
-    leaseGate: () => ({ spawnLocally: true, reason: 'single-machine' }),
     classifyDeath: () => 'other',
     respawn: vi.fn(async () => { alive = true; }),
     coldSpawn: vi.fn(async () => { alive = true; return 'echo-topic-new'; }),
@@ -82,10 +82,27 @@ describe('createThreadlineTopicRespawn', () => {
     expect(deps.injectConfirmed).not.toHaveBeenCalled();
   });
 
-  it('refusals: another machine owns the topic; the lease gate says forward; admission refuses', async () => {
+  it('the machine that owns the conversation starts it, whoever leads; another one with the owner alive does not', async () => {
+    const admissionOf = (self: string) => {
+      const seam = new SpawnAdmission({ enabled: true, dryRun: false }, {
+        selfMachineId: () => self, poolStage: () => 'live',
+        readOwnership: () => ({ owner: 'oak', epoch: 1, status: 'active' }),
+        isMachineAlive: () => true, durableCustodyLive: () => true,
+        journal: () => {}, raiseAttention: () => {}, log: () => {},
+      });
+      return (topicId: number) => seam.admit({ sessionKey: String(topicId), callsite: 'threadline-topic-respawn' });
+    };
+    const owner = makeDeps({ admit: admissionOf('oak') });
+    expect(await createThreadlineTopicRespawn(owner.deps)({ topicId: 9210, text: 'hi' })).toMatchObject({ delivered: true });
+    expect(owner.deps.respawn).toHaveBeenCalledTimes(1);
+    const other = makeDeps({ admit: admissionOf('pine') });
+    expect(await createThreadlineTopicRespawn(other.deps)({ topicId: 9210, text: 'hi' })).toMatchObject({ delivered: false, reason: expect.stringMatching(/^spawn-admission: /) });
+    expect(other.deps.respawn).not.toHaveBeenCalled();
+  });
+
+  it('refusals: another machine owns the topic; admission refuses', async () => {
     for (const [over, reason] of [
       [{ ownedElsewhere: () => true }, 'topic-owned-by-another-machine'],
-      [{ leaseGate: () => ({ spawnLocally: false, reason: 'not-holder' }) }, 'lease-gate: not-holder'],
       [{ admit: () => ({ allow: false, reason: 'owner-alive' }) }, 'spawn-admission: owner-alive'],
     ] as const) {
       const { deps } = makeDeps(over as Partial<TopicRespawnDeps>);

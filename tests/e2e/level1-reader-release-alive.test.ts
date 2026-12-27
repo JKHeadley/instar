@@ -1,13 +1,13 @@
 // safe-fs-allow: test file — SafeFsExecutor used for tmpdir cleanup.
 // safe-git-allow: test file — no git calls.
 /**
- * Tier-3 E2E "feature is alive" test for the Level 1 reader release (docs/specs/level1-everyday-answers.md,
- * Delivery: "the By parser accepts device and telegram, the level1-endorsement kind is registered and readable, and
- * nothing writes either"). There is no route in this release, so AgentServer is not started: the test drives the
+ * Tier-3 E2E "feature is alive" test for the reading side of Level 1 (docs/specs/level1-everyday-answers.md): the
+ * By parser accepts device and telegram, and the level1-endorsement kind is registered and readable. The phone's
+ * way through the real server is in phone-work-cards-alive.test.ts, so AgentServer is not started: this drives the
  * production pieces as server.ts wires them — the kind registration server.ts imports, the production state-sync
  * store resolution (resolveFinalStateSyncStores), a real CoherenceJournal, ReplicatedRecordEmitter,
  * ReplicatedPeerStreamReader and device-key ledger, and the verifying reader — and checks that it is live where the
- * device-key ledger is live, dark where it is not, and that no production code writes either value.
+ * device-key ledger is live, dark where it is not, and that only the named places write either value.
  */
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
@@ -113,7 +113,9 @@ describe('Level 1 reader release E2E (feature is alive)', () => {
     }
   });
 
-  it('only the work card tap writes telegram, nothing writes device, and no source emits endorsements', () => {
+  it('server.ts gives the phone routes the endorsements, and no other source writes a level 1 proof or endorsement', () => {
+    const boot = fs.readFileSync(path.join(ROOT, 'src/commands/server.ts'), 'utf8');
+    expect(boot).toContain('server.mobilePairing.endorsements = _endorsements');
     const svc = fs.readFileSync(path.join(ROOT, 'src/core/WorkBoardService.ts'), 'utf8');
     // The person arm is exactly PersonWriteBy: no inline person arm and no By/ByProof arm (comments ignored).
     const principal = svc.match(/export type WorkPrincipal\s*=([\s\S]*?)\n(?:\n|export )/)?.[1]
@@ -122,10 +124,10 @@ describe('Level 1 reader release E2E (feature is alive)', () => {
     expect(principal).not.toMatch(/'person'/);
     expect(principal).not.toMatch(/\bBy(?:Proof)?\b/);
     // tsc enforces the exact proof set (catches aliases too); this keeps that compile-time guard from being removed.
-    expect(svc).toContain("export const WORK_PRINCIPAL_PERSON_PROOF_IS_NARROW: ExactlyEqual<Extract<WorkPrincipal, { kind: 'person' }>['proof'], 'pin' | 'presence' | 'telegram'> = true;");
+    expect(svc).toContain("export const WORK_PRINCIPAL_PERSON_PROOF_IS_NARROW: ExactlyEqual<Extract<WorkPrincipal, { kind: 'person' }>['proof'], 'pin' | 'presence' | 'telegram' | 'device'> = true;");
     const store = fs.readFileSync(path.join(ROOT, 'src/core/WorkCardStore.ts'), 'utf8');
     const writer = store.match(/export type PersonWriteBy\s*=\s*\{([^}]+)\};/)?.[1];
-    expect(writer).toMatch(/(?:^|;)\s*proof:\s*'pin'\s*\|\s*'presence'\s*\|\s*'telegram'\s*;/);
+    expect(writer).toMatch(/(?:^|;)\s*proof:\s*'pin'\s*\|\s*'presence'\s*\|\s*'telegram'\s*\|\s*'device'\s*;/);
     const offenders: string[] = [];
     const walk = (dir: string) => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -135,9 +137,10 @@ describe('Level 1 reader release E2E (feature is alive)', () => {
         const rel = path.relative(ROOT, p).split(path.sep).join('/');
         const src = fs.readFileSync(p, 'utf8');
         // A work-card or principal value stamped with a Level 1 proof (type unions like `proof: 'telegram' | 'pin'` do not match).
-        // The owner's tap under a Telegram message is the one writer of `telegram`; `device` has none.
+        // The owner's tap under a Telegram message is the one writer of `telegram`; `device` comes only from the phone routes' own check.
         const allowed = rel === 'src/server/workCardTelegramTap.ts' ? /proof:\s*'device'\s*[,}]/ : /proof:\s*'(device|telegram)'\s*[,}]/;
-        if (allowed.test(src)) offenders.push(`${rel} (proof literal)`);
+        const decidesIt = rel === 'src/server/everydayPhoneTap.ts' || rel === 'src/server/mobilePermissionsRoutes.ts';
+        if (!decidesIt && allowed.test(src)) offenders.push(`${rel} (proof literal)`);
         if (rel === 'src/core/Level1EndorsementReplicatedStore.ts' || rel === 'src/server/level1EndorsementReader.ts') continue;
         // Only the store (definition) and the reader may name the endorsement store; any other mention is a writer.
         if (/buildLevel1EndorsementRecordData|LEVEL1_ENDORSEMENT_STORE_KEY|['"`]level1Endorsement['"`]/.test(src)) offenders.push(rel);

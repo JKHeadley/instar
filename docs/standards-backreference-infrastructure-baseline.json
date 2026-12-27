@@ -124,7 +124,6 @@
     "src/core/identityBuildFence.ts",
     "src/core/installCodexHooks.ts",
     "src/core/instarSettingsHooks.ts",
-    "src/core/leaseGatedSpawn.ts",
     "src/core/nativeHookEventsGate.ts",
     "src/core/pipeErrorGuard.ts",
     "src/core/rawTextRequestDetector.ts",
