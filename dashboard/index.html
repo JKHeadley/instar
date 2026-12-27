@@ -4522,11 +4522,11 @@
     const linkedReady = import('/dashboard/console/linked-dashboard.js').then((m) => { linkedDashboard = m; return m; }).catch(() => null);
     function keepLinked() { linkedSession = true; linkedDashboard.keepLinkedSession(token, (t) => { token = t; }, () => { if (linkedSession) handleSessionLost(); }); }
     window.addEventListener('storage', (e) => { if (linkedSession && e.key === 'instar_token') linkedDashboard.takeOverLinked(token, e.newValue || ''); });
-    async function offerPhone() {
+    async function offerPhone(stay = false) {
       const m = await linkedReady;
       const box = document.getElementById('linkedOpen');
       if (!m || !box) return;
-      const offer = await m.phoneOffer({ pinParts: () => [...document.querySelectorAll('.auth-box > p, .auth-box > input, .auth-box > button')], opened: (t) => { box.replaceChildren(); token = t; keepLinked(); openDashboard(); } });
+      const offer = await m.phoneOffer({ stay, pinParts: () => [...document.querySelectorAll('.auth-box > p, .auth-box > input, .auth-box > button')], opened: (t) => { box.replaceChildren(); token = t; keepLinked(); openDashboard(); } });
       box.replaceChildren(...(offer ? [offer] : []));
     }
     async function refreshDashboardSession() {
@@ -4573,7 +4573,9 @@
       if (overlay) overlay.style.display = 'flex';
       const app = document.getElementById('app'); if (app) app.style.display = 'none';
       linkedSession = false;
-      void offerPhone();
+      // Text somebody typed here stays behind the PIN box. Any other page goes to the code, and what it showed goes with it.
+      const used = !navigator.userActivation || navigator.userActivation.hasBeenActive;
+      void offerPhone(used && [...document.querySelectorAll('#app textarea, #app input[type="text"], #app input:not([type])')].some((n) => n.value !== n.defaultValue));
     }
     let sessions = [];
     // Door + model controls (dashboard-door-model-controls §3.6).

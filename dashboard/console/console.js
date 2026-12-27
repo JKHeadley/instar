@@ -314,7 +314,8 @@ async function renderUnlock(message) {
   document.body.append(el('main', { class: 'unlock' }, form));
   input.focus();
   // A computer the owner has linked opens with the phone instead; the PIN stays the other way in.
-  const offer = await phoneOffer({ className: 'btn-primary', pinParts: () => [form.querySelector(':scope > p'), input, btn], opened: (t) => { token = t; keepLinked(); start(); } });
+  // With a message this page was open until now: it stays, and says what is saved and what is lost.
+  const offer = await phoneOffer({ className: 'btn-primary', stay: !!message, pinParts: () => [form.querySelector(':scope > p'), input, btn], opened: (t) => { token = t; keepLinked(); start(); } });
   if (offer && form.isConnected) form.insertBefore(offer, form.querySelector('p'));
 }
 

@@ -355,6 +355,34 @@ describe('origin service durable delivery', () => {
     expect((await reopened.getOrigin(row.record.originId))?.diagnostic?.state).toBe('complete');
     expect(await reopened.recoverableAdmissions()).toEqual([]);
   });
+  it('closes the note on an unknown delivery with a sentence written by code and decides nothing with it', async () => {
+    const { describeUnknownDelivery } = await import('../../../src/messaging/telegram-origin/UnknownDeliveryReason.js');
+    const h = await harness();
+    h.service.options.diagnoseUnknown = describeUnknownDelivery;
+    h.network.mockRejectedValue(new Error('connection reset after upload'));
+    await expect(h.send()).rejects.toMatchObject({ outcome: 'outcome-unknown' });
+    const { originId } = (await h.store.listOrigins()).records[0].record;
+    await vi.waitFor(async () => expect((await h.store.getOrigin(originId))?.diagnostic).toMatchObject({
+      state: 'complete', reason: 'transport-acceptance-unknown',
+      diagnosis: 'No complete receipt from Telegram was recorded for this message, so it may or may not have arrived (transport-acceptance-unknown). It is not sent again on a guess; only a receipt from Telegram can settle it.' }));
+    const after = await h.store.getOrigin(originId);
+    expect(after?.operation?.state).toBe('outcome-unknown');
+    expect(after?.attempts.map(attempt => attempt.outcome)).toEqual(['outcome-unknown']);
+    expect(await h.store.recoverableAdmissions()).toEqual([]);
+    expect(await h.store.undiagnosedOrigins()).toEqual([]);
+    expect(h.network).toHaveBeenCalledOnce();
+    expect(await describeUnknownDelivery(originId, 'browser-transport-failed')).toBe('No complete receipt from Telegram was recorded for this message, so it may or may not have arrived (browser-transport-failed). It is not sent again on a guess; only a receipt from Telegram can settle it.');
+  });
+  it('does not recover an unknown delivery when nobody supervises it', async () => {
+    const h = await harness();
+    h.service.options.diagnoseUnknown = undefined;
+    h.network.mockRejectedValue(new Error('connection reset after upload'));
+    await expect(h.send()).rejects.toMatchObject({ outcome: 'outcome-unknown' });
+    const { originId } = (await h.store.listOrigins()).records[0].record;
+    expect((await h.store.getOrigin(originId))?.operation?.state).toBe('outcome-unknown');
+    expect(await h.store.recoverableAdmissions()).toEqual([]);
+    expect(h.network).toHaveBeenCalledOnce();
+  });
   it('logs Telegram\'s own refusal text for a 4xx send, bounded and without a token', async () => {
     const h = await harness();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);

@@ -6,6 +6,10 @@ import { signText, newRequestId, createClock } from './browser-device.js';
 export const TOKEN_KEY = 'instar_token';                 // the sign-in every dashboard page shares
 export const LINKED_KEY = 'instar_dashboard_linked';     // {token, expiresAt}: that sign-in came from a link
 export const POLL_MS = 3000;
+/** Links this computer with the phone, without a document (dashboard/docs/doc-page.js). */
+export const LINK_PAGE = '/docs/_computer';
+/** This tab's note between the two pages: {back, ended?, refused?, pin?, done?}. Never a sign-in, never a code. */
+export const LINK_NOTE = 'instar_link';
 const RENEW_CHECK_MS = 10 * 60_000;
 const DOCS_DB = 'instar-docs';                           // written only by the document page
 const DOCS_STORE = 'device';
@@ -21,7 +25,8 @@ export const WORDS = Object.freeze({
   declined: 'Your phone declined. Nothing was opened.',
   ranOut: 'The time to approve is over. Ask your phone again.',
   notApproved: 'This computer can no longer open the dashboard. Ask again with your phone, or enter your PIN.',
-  unlinked: 'This computer is no longer linked to your phone. Open one of your documents to link it again, or enter your PIN.',
+  unlinked: 'This computer is no longer linked to your phone. Link it again with your phone, or enter your PIN.',
+  unlinkedPin: 'This computer is no longer linked to your phone. Enter your PIN.',
   elsewhere: 'Your agent runs on several computers. The one that knows this link does not answer right now. Try again later, or enter your PIN.',
   later: 'Your agent cannot check this computer right now. Try again in a minute, or enter your PIN.',
 });
@@ -40,7 +45,8 @@ export function sessionOutcome(status, data) {
   if (status === 200 && data && typeof data.token === 'string') return 'open';
   if (status === 403 && data && data.error === 'dashboard-not-approved') return 'ask';
   if (status === 404 && data && data.error === 'unknown-computer') return 'elsewhere';
-  if (status === 401) return 'unlinked';
+  // Only this answer means that the link is over. Any other refusal is uncertain: the key and the PIN both stay.
+  if (status === 401 && data && data.error === 'link-ended') return 'unlinked';
   return 'later';
 }
 
@@ -177,17 +183,82 @@ export function takeOverLinked(mine, stored) {
   return true;
 }
 
+function linkNote() { try { return JSON.parse(sessionStorage.getItem(LINK_NOTE) || 'null') || {}; } catch { return {}; } }
+/** Kept, and really readable again? The page only moves on by itself when it can also remember the choice of the PIN. */
+function keepNote(note) { try { sessionStorage.setItem(LINK_NOTE, JSON.stringify(note)); return !!sessionStorage.getItem(LINK_NOTE); } catch { return false; } }
+
 /**
- * The sign-in offer above the PIN box; null when this computer is not linked. `opened(token)` runs once
- * the session really works. `pinParts()` are the page's own PIN fields: out of the way while the phone is asked.
+ * A document's page met the end of the link first: it has put a new, not yet linked key in the place of the one
+ * that opened this dashboard before. An unreadable store says nothing.
  */
-export async function phoneOffer({ opened, className = '', pinParts = () => [] }) {
-  if (!(await linkedComputer())) return null;
+async function keyReplaced() {
+  const host = location.host.toLowerCase();
+  return !!linkedSession() && (await linkedRecords()).some((r) => r && String(r.host || '').toLowerCase() === host && r.status !== 'active');
+}
+
+const SIGN_IN = /^(?:.*[_-])?(?:token|auth|authorization|sig|signature|pin|code|key|secret|password)$/i;
+/** The dashboard address to come back to: every part stays except parameters whose NAME says they are a sign-in. */
+export function returnAddress(href) {
+  const u = new URL(href);
+  const name = (p) => { const raw = p.split('=')[0]; try { return decodeURIComponent(raw.replace(/\+/g, ' ')).trim(); } catch { return raw; } };
+  const kept = (query) => query.split('&').filter((p) => p && !SIGN_IN.test(name(p))).join('&');
+  const search = kept(u.search.slice(1));
+  // `#/work/sessions?s=abc` has its parameters behind "?"; the older page's `#token=…` has nothing before them.
+  const at = u.hash.indexOf('?');
+  const page = at < 0 ? u.hash : u.hash.slice(0, at);
+  const plain = !page.startsWith('#/') && page.includes('=') ? `#${kept(page.slice(1))}` : page;
+  const inHash = at < 0 ? '' : kept(u.hash.slice(at + 1));
+  return u.pathname + (search && `?${search}`) + (plain === '#' ? '' : plain) + (inHash && `?${inHash}`);
+}
+
+/**
+ * No usable link here: the phone comes first, so the page goes to the code to scan (the PIN stays one tap away
+ * there). It stays here with a button after "Use your PIN instead", while a PIN is being typed, where the
+ * tab cannot remember that choice, and with `stay`: a page somebody works in, whose sign-in ended just now. Null (the PIN alone) on a phone and where the agent cannot link a computer.
+ */
+async function linkFirst({ className, pinParts, ended, stay, refused = '' }) {
+  const touch = (q) => !!globalThis.matchMedia && globalThis.matchMedia(q).matches;
+  const onPhone = touch('(pointer: coarse)') && !touch('(hover: hover)');
+  const ready = !onPhone && await plainFetch(LINK_PAGE, { cache: 'no-store', signal: AbortSignal.timeout(4000) })
+    .then((r) => r.ok && r.headers.get('X-Instar-Computer-Link') === '1').catch(() => false);
+  if (!ready && !ended) return null;
+  const go = () => {
+    if (!keepNote({ back: returnAddress(location.href), ...(ended ? { ended: true } : {}), ...(refused ? { refused } : {}) })) return false;
+    location.replace(LINK_PAGE);
+    return true;
+  };
+  const typing = pinParts().some((n) => !!n.value);
+  if (ready && !stay && !linkNote().pin && !typing && go()) return null;
+  const box = document.createElement('div');
+  box.className = 'linked-open';
+  box.style.marginBottom = '24px';
+  if (ended) { const p = document.createElement('p'); p.textContent = ready ? WORDS.unlinked : WORDS.unlinkedPin; p.setAttribute('role', 'status'); box.append(p); }
+  if (ready) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = className; b.textContent = WORDS.open;
+    b.addEventListener('click', go);
+    box.append(b);
+  }
+  return box;
+}
+
+/**
+ * The sign-in offer above the PIN box; null when the page is on its way to the code to scan, or only the PIN
+ * works here. `opened(token)` runs once
+ * the session really works. `pinParts()` are the page's own PIN fields: out of the way while the phone is asked.
+ * `stay`: the page was in use when its sign-in ended. It never leaves by itself, so what it says and holds is not lost.
+ */
+export async function phoneOffer({ opened, className = '', pinParts = () => [], stay = false }) {
+  const note = linkNote();
+  // The owner's yes on the phone happened a moment ago, for this very page: used once.
+  if (note.done) keepNote({});
+  const linkedNow = await linkedComputer();
+  if (!linkedNow) return linkFirst({ className, pinParts, stay, ended: await keyReplaced() });
   // Did this browser open the dashboard through the link before? Then it says what changed.
   const before = !!linkedSession();
   const first = await openSession();
   if (first.state === 'open') { opened(first.token); return null; }
-  if (first.state === 'unlinked' && !before) return null;
+  if (first.state === 'unlinked') return linkFirst({ className, pinParts, stay, ended: before, refused: linkedNow.id });
   const box = document.createElement('div');
   box.className = 'linked-open';
   box.style.marginBottom = '24px';
@@ -231,12 +302,13 @@ export async function phoneOffer({ opened, className = '', pinParts = () => [] }
       if (state === 'approved') { if (!(await finish())) offer(WORDS.ranOut); return; }
       if (state === 'declined') { offer(WORDS.declined); return; }
       if (state === 'ended' || Date.now() > Date.parse(a.data.expiresAt) + POLL_MS) { offer(WORDS.ranOut); return; }
-      if (s.status === 401) { run++; showPin(true); box.replaceChildren(line('p', WORDS.unlinked, 'status')); return; }
+      if (sessionOutcome(s.status, s.data) === 'unlinked') { run++; showPin(true); box.replaceChildren(line('p', WORDS.unlinkedPin, 'status')); return; }
       setTimeout(tick, POLL_MS);
     };
     setTimeout(tick, POLL_MS);
   };
-  if (first.state === 'unlinked') box.replaceChildren(line('p', WORDS.unlinked, 'status'));
-  else offer(first.state !== 'ask' ? WORDS[first.state] : before ? WORDS.notApproved : '');
+  offer(first.state !== 'ask' ? WORDS[first.state] : before ? WORDS.notApproved : '');
+  // Linked for the dashboard just now: the phone is asked without another tap here. A page merely opened never asks it.
+  if (first.state === 'ask' && note.done === 'ask') void ask();
   return box;
 }

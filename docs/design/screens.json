@@ -2544,6 +2544,7 @@
         "dashboard/docs/doc-page-model.js",
         "dashboard/docs/doc-page.css",
         "dashboard/docs/doc-page.js",
+        "src/server/documentLinkRoutes.ts",
         "src/server/documentPageRoutes.ts"
       ],
       "shared": [],

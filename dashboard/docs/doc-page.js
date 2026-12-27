@@ -40,6 +40,7 @@
 import * as M from './doc-page-model.js';
 
 const DOC_ID = M.docIdFromPath(location.pathname);
+const FOR_DASHBOARD = location.pathname === M.COMPUTER_PATH; // no document: the way into the dashboard
 const bridge = (() => {
   try { return (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.instarDocs) || null; } catch { return null; }
 })();
@@ -174,6 +175,12 @@ async function docsTx(mode, fn) {
 const docsReadAll = () => docsTx('readonly', (s, set) => { const r = s.getAll(); r.onsuccess = () => set(r.result || []); });
 const docsRead = (machineId) => docsTx('readonly', (s, set) => { const r = s.get(String(machineId)); r.onsuccess = () => set(r.result || null); });
 const docsWrite = (rec) => docsTx('readwrite', (s) => { s.put(rec); });
+/** Keeps a key of a link: on the way into the dashboard never over a key that works. False: that other key stays. */
+const keepLinkKey = async (rec) => {
+  if (FOR_DASHBOARD) return docsTx('readwrite', (s, set) => M.putUnlessHeld(s, rec, dashboardNote().refused, set));
+  await docsWrite(rec);
+  return true;
+};
 
 const keyOf = (rec) => (rec ? ((rec.keyPair && rec.keyPair.privateKey) || rec.privateKey || null) : null);
 // The newest active record for this address: a key linked or joined later replaces an older one that may have been removed.
@@ -275,6 +282,7 @@ async function forgetThisComputer() {
 
 /** On a computer with no key for this address: the agent's other addresses, display only (§3.6). */
 async function otherAddresses() {
+  if (FOR_DASHBOARD) return null;
   const r = await fetchJson('/docs/_join/addresses', {});
   const here = location.origin.toLowerCase();
   const list = r.ok && r.data && Array.isArray(r.data.addresses) ? r.data.addresses.filter((a) => typeof a === 'string' && a.toLowerCase() !== here) : [];
@@ -294,17 +302,39 @@ async function otherAddresses() {
 // the key. The page polls the nonce's status; once linked, the record becomes an active device
 // and the page opens normally.
 
+let allThreeOffered = false; // the phone showed the choice "all three" or "documents only"
 let linkRun = 0; // bumps on every new code; a poll from an older code stops itself
 
 /** A code's state. POST with the nonce in the body, so it never sits in a URL (logs, history). */
-function linkStatus(nonce) {
-  return fetchJson('/docs/_link/status', { method: 'POST', headers: { 'X-Instar-Request': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ nonce }) });
+async function linkStatus(nonce) {
+  const r = await fetchJson('/docs/_link/status', { method: 'POST', headers: { 'X-Instar-Request': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ nonce }) });
+  if (r.data && r.data.consent) allThreeOffered = true;
+  return r;
 }
 
 const LINK_SCOPE_WORDS = 'This computer can only read and comment on documents you can see. You can remove it from your phone at any time.';
 
+function dashboardNote() { try { return JSON.parse(sessionStorage.getItem(M.LINK_NOTE) || 'null') || {}; } catch { return {}; } }
+/** Back to the dashboard page that sent this computer here, with what was chosen (`pin`) or done (`done`). */
+function toDashboard(say) {
+  const back = M.dashboardReturn(dashboardNote().back, location.origin);
+  try { sessionStorage.setItem(M.LINK_NOTE, JSON.stringify(say)); } catch { /* storage blocked: the dashboard then shows its PIN by itself */ }
+  location.replace(back);
+}
+
 function linkView(children) {
-  main.replaceChildren(el('div', { cls: 'page-message link-computer' }, children));
+  const ended = FOR_DASHBOARD && dashboardNote().ended;
+  main.replaceChildren(el('div', { cls: 'page-message link-computer' }, [
+    ...(ended ? [el('p', { cls: 'link-ended', attrs: { role: 'status' }, text: M.COMPUTER_WORDS.ended })] : []),
+    ...children,
+  ]));
+  if (!FOR_DASHBOARD) return;
+  // The code, its check code and the PIN stand on the first screen in every size; the help on removing comes last.
+  const view = main.firstElementChild;
+  view.classList.add('for-dashboard');
+  (view.querySelector('.link-scan') || view).append(el('p', { cls: 'link-pin' }, [button(M.COMPUTER_WORDS.pin, () => toDashboard({ pin: true }), 'link-btn')]));
+  const limits = view.querySelector('.link-limits');
+  if (limits) view.append(limits);
 }
 
 /** No key here to open the document: a phone gets the app first, a computer the link code. */
@@ -354,6 +384,13 @@ function linkFailed(words) {
 }
 
 async function startLink(run) {
+  // The way into the dashboard never replaces a key that works: back to the dashboard, which signs with it. A key
+  // store that cannot be read is no empty one either; it ends in the words below, with nothing written.
+  if (FOR_DASHBOARD) {
+    const held = M.heldLink(await docsReadAll(), location.host.toLowerCase(), dashboardNote().refused);
+    if (run !== linkRun) return;
+    if (held) { toDashboard({}); return; }
+  }
   const bd = await import('/dashboard/console/browser-device.js');
   // The key is made first; the record is keyed by the machine id the nonce answer names.
   const recs = await docsReadAll().catch(() => []);
@@ -398,13 +435,14 @@ async function startLink(run) {
     linkNonce: data.nonce,
     linkDeadline: deadline,
   };
-  await docsWrite(rec); // stored before the code is shown, so a scan always finds its key here
+  const mine = await keepLinkKey(rec); // stored before the code is shown, so a scan always finds its key here
   if (run !== linkRun) return;
+  if (!mine) { toDashboard({}); return; } // another tab linked this computer meanwhile
 
   let payload;
   try { payload = M.linkPayload({ browserPublicKey: key.publicKey, nonce: data.nonce, machineId: data.machineId, host: data.host || host }); } catch { linkFailed('Something went wrong on the agent. Try again in a moment.'); return; }
   const { qrSvg } = await import('./qr-code.js');
-  const W = M.LINK_WORDS;
+  const W = FOR_DASHBOARD ? { ...M.LINK_WORDS, ...M.COMPUTER_WORDS, steps: [{ text: M.COMPUTER_WORDS.first }, ...M.LINK_WORDS.steps.slice(1)] } : M.LINK_WORDS;
   const code = el('div', { cls: 'link-qr' }, [qrSvg(document, payload, { scale: 6, quiet: 4, label: W.qrLabel })]);
   const status = el('p', { cls: 'link-status', attrs: { role: 'status', 'aria-live': 'polite' }, text: W.waiting });
   // Steps on the left, the code to scan on the right (stacked on a narrow window); each button name is shown as the app says it.
@@ -444,7 +482,7 @@ function pollLink(bd, rec, deadline, run, statusEl, codeEl) {
     const st = await linkStatus(rec.linkNonce);
     if (run !== linkRun || !statusEl.isConnected) return;
     const d = M.linkPollDecision({ httpStatus: st.status, answer: st.data, nowMs: Date.now(), deadlineMs: deadline });
-    if (d.next === 'linked') { statusEl.textContent = 'Linked. Opening the document…'; await finishLink(bd, rec, d.deviceId, run); return; }
+    if (d.next === 'linked') { statusEl.textContent = FOR_DASHBOARD ? M.COMPUTER_WORDS.linked : 'Linked. Opening the document…'; await finishLink(bd, rec, d.deviceId, run); return; }
     if (d.next === 'expired') {
       codeEl.remove();
       statusEl.textContent = 'This code expired.';
@@ -459,8 +497,11 @@ function pollLink(bd, rec, deadline, run, statusEl, codeEl) {
 
 /** The phone linked this key: make it an active device and open the document, without a reload. */
 async function finishLink(bd, rec, deviceId, run) {
-  await docsWrite(M.linkedRecord(rec, { deviceId, host: location.host }));
+  const mine = await keepLinkKey(M.linkedRecord(rec, { deviceId, host: location.host }));
   if (run !== linkRun) return;
+  if (!mine) { toDashboard({}); return; }
+  // Who could have chosen the dashboard on the phone and took documents only is not asked again by itself.
+  if (FOR_DASHBOARD) { toDashboard({ done: allThreeOffered ? 'chosen' : 'ask' }); return; }
   state.device = null;
   state.reopenTried = true; // a refusal right after linking shows the code again, never loops
   if (!(await loadDevice({ skipConsole: true }))) { linkFailed('This computer was linked, but its key couldn\'t be read back. Try again.'); return; }
@@ -505,6 +546,7 @@ function threadWrite(op, fields, text, salt) {
 
 async function boot() {
   if (!main) return;
+  if (FOR_DASHBOARD) { document.title = M.COMPUTER_WORDS.title; showLinkComputer(); return; }
   if (!M.isUuid4(DOC_ID) && !/^[0-9a-f-]{36}$/.test(DOC_ID)) { showMessage('This isn\'t a document address.', { tone: 'bad' }); return; }
   const frag = M.parseFragment(location.hash);
   state.focusKey = frag.comment;

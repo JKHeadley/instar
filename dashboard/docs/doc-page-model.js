@@ -642,6 +642,54 @@ export const LINK_WORDS = Object.freeze({
   waiting: 'Waiting for your phone…',
 });
 
+/** The same page without a document: the way into the dashboard for a computer that is not linked. */
+export const COMPUTER_PATH = '/docs/_computer';
+export const LINK_NOTE = 'instar_link'; // this tab's note from the dashboard (dashboard/console/linked-dashboard.js)
+export const COMPUTER_WORDS = Object.freeze({
+  title: 'Open the dashboard with your phone',
+  lead: 'Scan the code with Instar on your iPhone, check that both codes match, and confirm with Face ID. This links the computer to your documents for 30 days. Your phone then asks once more for the whole dashboard.',
+  limits: 'You can remove this computer from your phone at any time, under Agent → People → Linked computers.',
+  first: 'Open Instar on your iPhone. If you see a list of agents, choose the one for this dashboard.',
+  ended: 'This computer is no longer linked. Link it again with your phone.',
+  linked: 'Linked. Opening the dashboard…',
+  pin: 'Use your PIN instead',
+});
+
+/**
+ * Does this browser hold a linked key for the address that must not be replaced? It looks at the very key the
+ * dashboard signs with, the newest one (linked-dashboard.js linkedComputer), so the two pages always agree. `refused`
+ * is the one key whose link the agent has just called over; a key linked since then, in another tab, is held again.
+ */
+export function heldLink(records, host, refused) {
+  const newest = (records || []).filter((r) => r && r.deviceId && r.status === 'active' && String(r.host || '').toLowerCase() === host && r.keyPair && r.keyPair.privateKey)
+    .sort((a, b) => String(b.linkedAt || b.createdAt || '').localeCompare(String(a.linkedAt || a.createdAt || '')))[0];
+  return Boolean(newest) && newest.deviceId !== refused;
+}
+
+/**
+ * Puts `rec` into its place in the key store unless a working key stands there by now: another tab may have linked
+ * this computer while this one waited for the agent. Reads and writes in the caller's one transaction, so nothing
+ * comes in between. `done(false)`: the other key stays. A place that cannot be read ends the transaction unwritten.
+ */
+export function putUnlessHeld(store, rec, refused, done) {
+  const q = store.get(rec.machineId);
+  q.onsuccess = () => {
+    const there = q.result;
+    const free = !(there && there.deviceId && there.status === 'active' && there.deviceId !== refused && there.deviceId !== rec.deviceId);
+    if (free) store.put(rec);
+    done(free);
+  };
+}
+
+/** Where the page goes back to: an address of this agent's own dashboard, or the dashboard itself. */
+export function dashboardReturn(back, origin) {
+  try {
+    const u = new URL(typeof back === 'string' ? back : '', origin);
+    if (u.origin === origin && (u.pathname === '/dashboard' || u.pathname.startsWith('/dashboard/'))) return u.pathname + u.search + u.hash;
+  } catch { /* not an address */ }
+  return '/dashboard';
+}
+
 /** One step as plain text (for a screen reader label and tests): the button words in quotes. */
 export function linkStepText(step) {
   if (!step || typeof step.text !== 'string') return '';

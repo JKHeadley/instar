@@ -107,6 +107,20 @@ body {
 @keyframes link-pulse { 0%, 100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.1); } }
 @media (prefers-reduced-motion: reduce) { .link-pulse { animation: none; } }
 .link-status { color: var(--text-muted); }
+.link-ended { font-size: 1.15rem; font-weight: 650; color: var(--text-strong); }
+.link-pin { margin: 0 !important; }
+.link-pin .link-btn { font-size: 0.95rem; min-height: 44px; padding: 0 12px; }
+.page-message.for-dashboard { padding-top: 16px; }
+.for-dashboard .link-title { font-size: clamp(1.35rem, 3.4vw, 1.9rem); margin-bottom: 8px; }
+.for-dashboard .link-head { max-width: 860px; margin-bottom: 14px; }
+.for-dashboard .link-lead { font-size: 1rem; line-height: 1.45; margin-bottom: 0; }
+.for-dashboard .link-ended { margin-bottom: 6px; }
+.for-dashboard .link-card { padding: 18px; }
+.for-dashboard .link-scan .link-eyebrow { margin-top: 10px; }
+.for-dashboard .link-scan p { margin-bottom: 4px; }
+.for-dashboard .link-qr { padding: 8px; }
+.for-dashboard .link-limits { margin-top: 20px; }
+@media (max-width: 899px) { .for-dashboard .link-scan { order: -1; } .for-dashboard .link-qr svg { width: min(240px, 62vw); } }
 .link-computer .scope { color: var(--text-muted); font-size: 0.9rem; margin-top: 16px; }
 @media (max-width: 520px) { .page-message.link-computer { padding-top: 24px; } .link-card { padding: 18px; } .link-head { margin-bottom: 20px; } }
 
