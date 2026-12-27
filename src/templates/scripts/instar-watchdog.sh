@@ -286,6 +286,26 @@ bump_fail_counter() {
   echo "$current"
 }
 
+# launchd accepting a reload says nothing about the server. On a later failed
+# check give it two minutes to start, but do not wait for the next repair slot.
+confirm_previous_heals() {
+  local label="$1" project_dir="$2" count last
+  if $DRY_RUN || ! launches_server "$label" "$project_dir"; then return 0; fi
+  # Describe only the latest failed probe. A later crash is not evidence of a port conflict.
+  local port_note="$HEAL_STATE_DIR/$label.bind-fail-conflict"
+  if [ -n "${3:-}" ]; then
+    echo "$3" > "$port_note"
+  elif [ -f "$port_note" ]; then
+    rm -f "$port_note" 2>/dev/null || true
+  fi
+  [ -r "$HEAL_STATE_DIR/$label.consecutive-heal-fails" ] || return 0
+  count=$(cat "$HEAL_STATE_DIR/$label.consecutive-heal-fails" 2>/dev/null || echo 0)
+  [ "$count" -ge "$ESCALATE_AFTER_FAILS" ] || return 0
+  last=$(cat "$HEAL_STATE_DIR/$label.last-heal" 2>/dev/null || echo 0)
+  [ "$(( $(date +%s) - last ))" -ge 120 ] || return 0
+  escalate_via_peer "$label" "$count" "$project_dir" || true
+}
+
 reset_fail_counter() {
   local label="$1"
   rm -f "$HEAL_STATE_DIR/$label.consecutive-heal-fails" 2>/dev/null || true
@@ -309,8 +329,8 @@ launches_server() {
 }
 
 # ── One outage, one notice; one more when the server is back ─────────────────
-# Two small files per agent, fields separated by a space, the neighbour last:
-#   $label.outage         start known told since neighbour
+# Two small files per agent, fields separated by a space, times in seconds:
+#   $label.outage         start known told since neighbour [retry_after]
 #       written at the first failed look, removed by the first healthy one. "known" is 0 when the
 #       failing began before this file existed. "told" is no, pending, sent or stored.
 #   $label.recovery-owed  start known told back neighbour [next]
@@ -483,10 +503,12 @@ escalate_via_peer() {
   local fail_count="$2"
   local project_dir="${3-$(get_project_dir "$LAUNCH_AGENTS_DIR/$1.plist")}"
   local outage_file="$HEAL_STATE_DIR/$dead_label.outage"
-  local start known=0 told=no since=0 neighbour=-
+  local start known=0 told=no since=0 neighbour=- retry_after=0
   start=$(date +%s)
-  if [ -r "$outage_file" ]; then read -r start known told since neighbour < "$outage_file" || true; fi
+  if [ -r "$outage_file" ]; then read -r start known told since neighbour retry_after < "$outage_file" || true; fi
 
+  # A refused notice waits half an hour even if the next probe comes sooner.
+  if [ "$(date +%s)" -lt "${retry_after:-0}" ]; then return 0; fi
   # Told already: the repair rounds go on, the message does not come again.
   if [ "$told" = sent ] || [ "$told" = stored ]; then return 0; fi
   if ! launches_server "$dead_label" "$project_dir"; then
@@ -546,8 +568,11 @@ escalate_via_peer() {
       # Not known to be sent: the same neighbour is asked again in the next round.
       [ "$PEER_LABEL" = "$neighbour" ] || since=$(date +%s)
       echo "$start $known pending $since $PEER_LABEL" > "$outage_file" ;;
+    refused)
+      # Preserve any pending receipt and its neighbour for the recovery check.
+      echo "$start $known $told $since $neighbour $(( $(date +%s) + 1800 ))" > "$outage_file" ;;
   esac
-  # Counter STAYS. We will retry next cycle.
+  # Counter stays until delivery or recovery.
   log "ESCALATE-INCOMPLETE: $dead_label — counter preserved for next cycle"
   return 1
 }
@@ -555,9 +580,9 @@ escalate_via_peer() {
 # A healthy look ends the outage at once, whatever becomes of the notice about it, so the next
 # outage is always a new one. What was told, or may have been, is still owed a word that it is over.
 end_outage() {
-  local file="$HEAL_STATE_DIR/$1.outage" start known told since neighbour
+  local file="$HEAL_STATE_DIR/$1.outage" start known told since neighbour retry_after
   if $DRY_RUN || [ ! -r "$file" ]; then return 0; fi
-  read -r start known told since neighbour < "$file" || true
+  read -r start known told since neighbour retry_after < "$file" || true
   if [ "$told" = sent ] || [ "$told" = pending ]; then
     echo "$start $known $told $(date +%s) $neighbour" > "$HEAL_STATE_DIR/$1.recovery-owed"
   fi
@@ -745,6 +770,7 @@ handle_bind_fail() {
 
   if recovery_rule_held "$project_dir" "$label"; then return 0; fi
   note_outage_start "$label" "$project_dir"
+  confirm_previous_heals "$label" "$project_dir" "$conflict"
   if ! should_attempt_heal "$label"; then
     $VERBOSE && log "BIND-FAIL: $label — heal attempted recently, waiting"
     return 0
@@ -759,7 +785,9 @@ handle_bind_fail() {
       record_recovery_rule_stop "$project_dir" "$label"
       sleep 1
       if reload_agent "$plist"; then
-        reset_fail_counter "$label"
+        if launches_server "$label" "$project_dir"; then
+          bump_fail_counter "$label" >/dev/null
+        fi
         BIND_RELOADED=true
         log "RELOADED: $label (after bind-fail self-heal)"
       else
@@ -776,11 +804,7 @@ handle_bind_fail() {
   mark_heal_attempt "$label"
   local fail_count
   fail_count=$(bump_fail_counter "$label")
-  if [ "$fail_count" -ge "$ESCALATE_AFTER_FAILS" ]; then
-    # Stash the bind-fail context so escalate_via_peer can pick it up.
-    if [ -n "$conflict" ]; then
-      echo "$conflict" > "$HEAL_STATE_DIR/$label.bind-fail-conflict"
-    fi
+  if [ "$fail_count" -eq "$ESCALATE_AFTER_FAILS" ]; then
     escalate_via_peer "$label" "$fail_count" "$project_dir" || true
   else
     $VERBOSE && log "FAIL-COUNT: $label — ${fail_count}/${ESCALATE_AFTER_FAILS}"
@@ -1043,6 +1067,7 @@ for plist in "$LAUNCH_AGENTS_DIR"/ai.instar.*.plist; do
       log "CRASH-LOOP: $label (exit $exit_status, no PID)"
       failing=$((failing + 1))
       note_outage_start "$label" "$project_dir"
+      confirm_previous_heals "$label" "$project_dir"
 
       if should_attempt_heal "$label"; then
         project_dir=$(get_project_dir "$plist")
@@ -1057,7 +1082,7 @@ for plist in "$LAUNCH_AGENTS_DIR"/ai.instar.*.plist; do
             sleep 1
             if reload_agent "$plist"; then
               recovered=$((recovered + 1)); failing=$((failing - 1))
-              reset_fail_counter "$label"
+              if launches_server "$label" "$project_dir"; then bump_fail_counter "$label" >/dev/null; fi
               log "RELOADED: $label (after self-heal)"
             else
               log "RELOAD-FAILED: $label — launchd did not confirm the reload after self-heal"
@@ -1069,7 +1094,7 @@ for plist in "$LAUNCH_AGENTS_DIR"/ai.instar.*.plist; do
           log "CRASH-LOOP: $label — no fixable issues found"
           mark_heal_attempt "$label"
           fail_count=$(bump_fail_counter "$label")
-          if [ "$fail_count" -ge "$ESCALATE_AFTER_FAILS" ]; then
+          if [ "$fail_count" -eq "$ESCALATE_AFTER_FAILS" ]; then
             escalate_via_peer "$label" "$fail_count" "$project_dir" || true
           else
             $VERBOSE && log "FAIL-COUNT: $label — ${fail_count}/${ESCALATE_AFTER_FAILS}"

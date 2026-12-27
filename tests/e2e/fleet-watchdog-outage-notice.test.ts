@@ -13,6 +13,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { writeStandInScript } from '../helpers/standInScript.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -126,9 +127,9 @@ async function deadAgent(name: string): Promise<{ up: (answer?: () => number, as
 }
 
 /** One run of the watchdog, half an hour after the one before. */
-async function round(times = 1): Promise<void> {
+async function round(times = 1, advance = true, dryRun = false): Promise<void> {
   for (let i = 0; i < times; i++) {
-    for (const file of fs.readdirSync(at('state'))) if (file.endsWith('.last-heal')) fs.writeFileSync(state(file), '0');
+    for (const file of fs.readdirSync(at('state'))) if (advance && file.endsWith('.last-heal')) fs.writeFileSync(state(file), '0');
     const env: NodeJS.ProcessEnv = {
       ...process.env, HOME: tmp, PATH: `${at('bin')}:${process.env.PATH}`,
       INSTAR_WATCHDOG_LAUNCH_AGENTS_DIR: at('LaunchAgents'), INSTAR_WATCHDOG_STATE_DIR: at('state'),
@@ -137,7 +138,7 @@ async function round(times = 1): Promise<void> {
     };
     delete env.INSTAR_AUTH_TOKEN;
     const code = await new Promise((resolve, reject) => {
-      const child = spawn('/bin/bash', [WATCHDOG], { env, stdio: 'ignore' });
+      const child = spawn('/bin/bash', dryRun ? [WATCHDOG, '--dry-run'] : [WATCHDOG], { env, stdio: 'ignore' });
       child.on('error', reject);
       child.on('close', resolve);
     });
@@ -178,13 +179,158 @@ describe('an agent\'s server is down: one notice, and one when it is back', () =
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-outage-'));
     closers = [];
     for (const dir of ['bin', 'state', 'LaunchAgents']) fs.mkdirSync(at(dir));
-    fs.writeFileSync(at('bin/launchctl'), '#!/bin/bash\nif [ "$1" = list ] && [[ "$2" = *.fails ]]; then printf \'{\n\t"LastExitStatus" = 256;\n};\n\'; exit 0; fi\n[ "$1" = list ] && printf \'{\\n\\t"PID" = 4242;\\n\\t"LastExitStatus" = 0;\\n};\\n\'\nexit 0\n', { mode: 0o755 });
+    writeStandInScript(at('bin/launchctl'), `#!/bin/bash
+if [ "$1" = list ]; then
+  if [[ "$2" = *.fails ]] || { [ "$2" = ai.instar.blue-lamp ] && [ -f "$HOME/crashing" ]; }; then
+    echo '"LastExitStatus" = 1;'
+  else
+    echo '"PID" = 4242;'
+  fi
+elif [ "$1" = bootstrap ]; then
+  echo "$3" >> "$HOME/reloads"
+fi
+exit 0
+`);
   });
   afterEach(async () => {
     for (const fn of closers) await fn();
     vi.restoreAllMocks();
     SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/e2e/fleet-watchdog-outage-notice.test.ts:cleanup' });
   });
+
+  const count = () => state('ai.instar.blue-lamp.consecutive-heal-fails');
+  const last = 'ai.instar.blue-lamp.last-heal';
+  const conflict = () => state('ai.instar.blue-lamp.bind-fail-conflict');
+  function staleLock() {
+    const lock = at('agents', 'blue-lamp', '.instar', 'lifeline.lock');
+    fs.writeFileSync(lock, '');
+    fs.utimesSync(lock, 1, 1);
+  }
+
+  for (const failure of ['crash loop', 'port conflict']) {
+    itDarwin(failure + ': counts accepted reloads and tells once on a later failed check before another repair is due', async () => {
+      const helper = await neighbour('helper');
+      const dead = await deadAgent('blue-lamp');
+      if (failure === 'crash loop') fs.writeFileSync(at('crashing'), '');
+      else await dead.up(() => 200, 'other');
+      for (let n = 1; n <= 3; n++) {
+        staleLock();
+        await round();
+        expect(fs.readFileSync(count(), 'utf8').trim()).toBe(String(n));
+        expect(helper.said).toEqual([]);
+      }
+      if (failure === 'port conflict') expect(fs.readFileSync(conflict(), 'utf8').trim()).toBe('other');
+      age(last, 0, 45);
+      await round(1, false);
+      expect(helper.said).toEqual([]);
+      age(last, 0, 255);
+      await round(1, false);
+      expect(helper.said).toHaveLength(1);
+      expect(helper.said[0]).toContain('I looked 3 times');
+      if (failure === 'port conflict') expect(helper.said[0]).toContain('other is using its port');
+      expect(fs.existsSync(count())).toBe(false);
+      await round(2, false);
+      expect(helper.said).toHaveLength(1);
+      expect(fs.readFileSync(at('reloads'), 'utf8').trim().split('\n')).toHaveLength(3);
+    }, 90_000);
+  }
+
+  itDarwin('a refused outage waits half an hour across probes and keeps the pending receipt', async () => {
+    let posts = 0;
+    const app = express();
+    app.get('/health', (_req, res) => { res.json({ status: 'ok', project: 'older' }); });
+    app.post('/attention', (_req, res) => { posts++; res.status(422).json({ error: 'tone-gate-blocked' }); });
+    const server = createServer(app);
+    install('older', await listen(server));
+    closers.push(() => close(server));
+    await deadAgent('blue-lamp');
+    const outage = 'ai.instar.blue-lamp.outage';
+    const earlier = Math.floor(Date.now() / 1000) - 300;
+    const pending = `${earlier} 1 pending ${earlier} ai.instar.older`;
+    fs.writeFileSync(state(outage), pending + '\n');
+    fs.writeFileSync(count(), '3');
+    fs.writeFileSync(state(last), String(earlier));
+    await round(1, false);
+    expect(posts).toBe(3); // One attempt tries each of the three supported wordings.
+    await round(2, false);
+    expect(posts).toBe(3);
+    const fields = fs.readFileSync(state(outage), 'utf8').trim().split(' ');
+    expect(fields.slice(0, 5).join(' ')).toBe(pending);
+    expect(Number(fields[5]) - Math.floor(Date.now() / 1000)).toBeGreaterThan(1650);
+    age(outage, 5, 1801);
+    age(last, 0, 1801);
+    await round(1, false);
+    expect(posts).toBe(6);
+  }, 90_000);
+
+  itDarwin('an earlier port conflict is absent from a later crash notice', async () => {
+    const helper = await neighbour('helper');
+    const dead = await deadAgent('blue-lamp');
+    const stop = await dead.up(() => 200, 'other');
+    staleLock();
+    await round();
+    expect(fs.readFileSync(conflict(), 'utf8').trim()).toBe('other');
+    await stop();
+    fs.writeFileSync(at('crashing'), '');
+    for (let n = 0; n < 2; n++) {
+      staleLock();
+      await round();
+      expect(fs.existsSync(conflict())).toBe(false);
+    }
+    expect(helper.said).toEqual([]);
+    age(last, 0, 300);
+    await round(1, false);
+    expect(helper.said).toHaveLength(1);
+    expect(helper.said[0]).not.toContain('is using its port');
+  }, 90_000);
+
+  itDarwin('a third accepted reload that recovers after 45 seconds clears its history without any notice', async () => {
+    const helper = await neighbour('helper');
+    const dead = await deadAgent('blue-lamp');
+    fs.writeFileSync(count(), '2');
+    staleLock();
+    await round();
+    expect(fs.readFileSync(count(), 'utf8').trim()).toBe('3');
+    expect(fs.existsSync(conflict())).toBe(false);
+    age(last, 0, 45);
+    await dead.up();
+    await round(1, false);
+    for (const file of [count(), conflict(), state('ai.instar.blue-lamp.outage')]) expect(fs.existsSync(file)).toBe(false);
+    expect(helper.said).toEqual([]);
+  }, 60_000);
+
+  itDarwin('a simulated repair, a planned restart and a paused rule do not announce a failed reload', async () => {
+    const helper = await neighbour('helper');
+    await deadAgent('blue-lamp');
+    fs.writeFileSync(count(), '2');
+    staleLock();
+    await round(1, false, true);
+    expect(fs.readFileSync(count(), 'utf8').trim()).toBe('2');
+    fs.writeFileSync(count(), '3');
+    fs.writeFileSync(state(last), String(Math.floor(Date.now() / 1000) - 60));
+    await round(1, false);
+    expect(helper.said).toEqual([]);
+    age(last, 0, 300);
+    pause('blue-lamp');
+    await round(1, false);
+    expect(fs.readFileSync(count(), 'utf8').trim()).toBe('3');
+    expect(fs.existsSync(at('reloads'))).toBe(false);
+    expect(helper.said).toEqual([]);
+  }, 60_000);
+
+  itDarwin('a helper reloaded repeatedly in a healthy server folder never earns a server notice or count', async () => {
+    const helper = await neighbour('helper');
+    const agent = await deadAgent('blue-lamp');
+    await agent.up();
+    job('blue-lamp.fails', 'blue-lamp');
+    for (let n = 0; n < 3; n++) {
+      staleLock();
+      await round();
+    }
+    expect(fs.readFileSync(at('reloads'), 'utf8').trim().split('\n')).toHaveLength(3);
+    expect(fs.existsSync(state('ai.instar.blue-lamp.fails.consecutive-heal-fails'))).toBe(false);
+    expect(helper.said).toEqual([]);
+  }, 60_000);
 
   itDarwin('sends what stopped and since when, once, however long it lasts, and once that it is back', async () => {
     const helper = await neighbour('helper');
