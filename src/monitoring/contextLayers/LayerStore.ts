@@ -198,6 +198,11 @@ export class LayerStore {
     onWrite?: (topicKey: string, recordType: string, result: WriteResult) => void;
   }) {}
 
+  scrubSummaryText(raw: string): string {
+    const field = scrubField(raw, this.o.liveSecrets());
+    return field.oversize ? '' : field.text;
+  }
+
   private observe(topicKey: string, recordType: string, result: WriteResult): WriteResult {
     try { this.o.onWrite?.(topicKey, recordType, result); } catch { /* @silent-fallback-ok — an observer failure never affects the write */ }
     return result;

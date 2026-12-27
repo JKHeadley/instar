@@ -166,7 +166,7 @@ import {
   APPROVAL_NOT_CHORE_TRAP_MARKER,
   OUTBOUND_REVIEW_GUIDANCE,
 } from '../scaffold/templates.js';
-import { generateClaudeMd, MACHINE_COHERENCE_NOTICE, SECRET_SYNC_PUSH_GUIDANCE, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RENTAL_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
+import { generateClaudeMd, INBOX_SUMMARY_LINE, MACHINE_COHERENCE_NOTICE, SECRET_SYNC_PUSH_GUIDANCE, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RENTAL_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
 import {
   CLAUDE_MD_DIFFERING_LINES_REL,
   CLAUDE_MD_LEGACY_BACKUP_REL,
@@ -18006,6 +18006,12 @@ ${PRIVATE_VIEWS_SENTENCE}
       result.upgraded.push('CLAUDE.md: added Dashboard section');
     } else {
       result.skipped.push('CLAUDE.md: Dashboard section already present');
+    }
+
+    if (!content.includes('/inbox/summary') && content.includes('**Dashboard**')) {
+      content = content.replace(/\*\*Dashboard\*\*[^\n]*/, line => line + '\n' + INBOX_SUMMARY_LINE);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: explained Catch me up in conversations');
     }
 
     // Coherence Gate section — pre-action verification for high-risk actions

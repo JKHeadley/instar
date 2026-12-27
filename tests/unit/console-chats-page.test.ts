@@ -1074,11 +1074,12 @@ describe('Conversations page', () => {
   });
 
 
-  async function sinceVisit(machine: string, more = false, unreadCount = 2) {
+  async function sinceVisit(machine: string, more = false, unreadCount = 2, fail = false) {
     const { idb } = await seeded();
     const start = Date.now() - 600000;
     const iso = (i: number) => new Date(start + i * 1000).toISOString();
     const { doc } = await boot(c => {
+      if (c.url === '/inbox/summary') return fail ? { status: 503 } : { status: 200, body: { summary: 'Boots arrived. The trail map is ready.' } };
       if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
       if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [
         { id: 4, platform: 'telegram', machine, title: 'Trail', lastActivity: iso(2), hasUnread: true, unreadCount, unreadMore: more, readUpTo: { atMs: start, id: 'out:10' } },
@@ -1109,6 +1110,40 @@ describe('Conversations page', () => {
     expect(jump()?.disabled).toBe(false);
     jump()!.click();
     await vi.waitFor(() => expect(doc.querySelector('.chat-flash')?.textContent).toContain('Trail map'));
+  });
+
+  it('summarizes only new messages on tap and reuses the answer on a second tap', async () => {
+    const doc = await sinceVisit('m2');
+    const requests = () => calls.filter(c => c.url === '/inbox/summary');
+    const toggle = doc.querySelector<HTMLButtonElement>('.chat-catch-up');
+    expect(toggle).toBeTruthy();
+    expect(doc.querySelector('.chat-since')?.firstElementChild?.textContent).toBe('2 new since your last visit');
+    expect(toggle!.parentElement?.querySelector('.chat-first-new')).toBeTruthy();
+    expect(requests()).toHaveLength(0);
+    toggle!.click();
+    toggle!.click();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-summary')?.textContent).toContain('Boots arrived.'));
+    expect(JSON.parse(requests()[0].body!).rows.map((r: {text:string}) => r.text)).toEqual(['New boots', 'Trail map']);
+    toggle!.click();
+    toggle!.click();
+    expect(requests()).toHaveLength(1);
+    expect(doc.querySelector('.chat-first-new')).toBeTruthy();
+  });
+
+  it('keeps the count and jump usable when a summary is unavailable', async () => {
+    const doc = await sinceVisit('m1', false, 2, true);
+    const toggle = doc.querySelector<HTMLButtonElement>('.chat-catch-up');
+    expect(toggle).toBeTruthy();
+    toggle!.click();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-summary')?.textContent).toContain('unavailable'));
+    expect(doc.querySelector('.chat-since')?.textContent).toContain('2 new');
+    expect(doc.querySelector<HTMLButtonElement>('.chat-first-new')?.disabled).toBe(false);
+  });
+
+  it('never sends a sample when the count is incomplete', async () => {
+    const doc = await sinceVisit('m1', true);
+    doc.querySelector<HTMLButtonElement>('.chat-catch-up')?.click();
+    expect(calls.some(c => c.url === '/inbox/summary')).toBe(false);
   });
 
   it('keeps the unread count visible and identifies a lower bound', async () => {

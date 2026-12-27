@@ -45,6 +45,43 @@ function makeRouter(opts: {
   return { router, defaultProvider, buildProvider };
 }
 
+describe('one subscription summary', () => {
+  it('routes InboxCatchUp through the configured reflector subscription', async () => {
+    const eligible = Object.assign(fakeProvider('summary'), { singleSubscription: true });
+    const { router, defaultProvider } = makeRouter({
+      config: { categories: { reflector: 'codex-cli' } }, built: { 'codex-cli': eligible },
+    });
+    Object.assign(defaultProvider, { singleSubscription: true });
+    expect(await router.evaluate('Trail map', {
+      singleSubscription: true, attribution: { component: 'InboxCatchUp' },
+    })).toBe('summary');
+    expect(defaultProvider.calls).toHaveLength(0);
+    expect(eligible.calls).toEqual(['InboxCatchUp']);
+  });
+
+  it('skips a provider without subscription guarantees and calls the eligible provider once', async () => {
+    const eligible = Object.assign(fakeProvider('ready'), { singleSubscription: true });
+    const { router, defaultProvider } = makeRouter({ config: { failureSwap: ['codex-cli'] }, built: { 'codex-cli': eligible } });
+    expect(await router.evaluate('Trail map', { singleSubscription: true })).toBe('ready');
+    expect(defaultProvider.calls).toHaveLength(0);
+    expect(eligible.calls).toHaveLength(1);
+  });
+
+  it('never uses a paid fallback when no subscription provider can run', async () => {
+    const { router, defaultProvider } = makeRouter({});
+    await expect(router.evaluate('Trail map', { singleSubscription: true })).rejects.toThrow();
+    expect(defaultProvider.calls).toHaveLength(0);
+  });
+
+  it('does not retry a failed subscription summary on another account', async () => {
+    const next = Object.assign(fakeProvider('other'), { singleSubscription: true });
+    const { router, defaultProvider } = makeRouter({ config: { failureSwap: ['codex-cli'] }, built: { 'codex-cli': next } });
+    Object.assign(defaultProvider, { singleSubscription: true, evaluate: async () => { throw new Error('busy'); } });
+    await expect(router.evaluate('Trail map', { singleSubscription: true })).rejects.toThrow('busy');
+    expect(next.calls).toHaveLength(0);
+  });
+});
+
 describe('componentCategories', () => {
   it('maps known sentinels/gates/reflectors, strips suffixes, defaults to other', () => {
     expect(categoryForComponent('MessageSentinel')).toBe('sentinel');
