@@ -207,7 +207,7 @@ export function confirmGroupEmpty(
 export function realExec(
   command: string,
   args: string[],
-  opts: { cwd: string; env: NodeJS.ProcessEnv; deadlineMs: number; onPid?: (pid: number) => void; signal?: AbortSignal; isolatedGroup?: boolean; captureUnitOutput?: boolean },
+  opts: { cwd: string; env: NodeJS.ProcessEnv; deadlineMs: number; moreTimeMs?: () => number; onPid?: (pid: number) => void; signal?: AbortSignal; isolatedGroup?: boolean; captureUnitOutput?: boolean },
 ): Promise<ExecResult> {
   return new Promise((resolve) => {
     if (opts.signal?.aborted) { resolve({ status: null, signal: null, stdout: '', stderr: '', deadlineKilled: false, aborted: true, pid: null }); return; }
@@ -303,11 +303,16 @@ export function realExec(
     };
     let exitStatus: number | null = null;
     let exitSignal: string | null = null;
-    const timer = setTimeout(() => {
+    const atDeadline = () => {
       if (aborted) return;
+      let more = 0;
+      // A program that has ended gets no more time: stop() then ends the wait for what still holds its output open.
+      if (!exited) try { more = opts.moreTimeMs?.() ?? 0; } catch { /* @silent-fallback-ok: no answer is no more time */ }
+      if (more > 0) { timer = setTimeout(atDeadline, more); return; }
       deadlineKilled = true;
       stop();
-    }, Math.max(1, opts.deadlineMs));
+    };
+    let timer = setTimeout(atDeadline, Math.max(1, opts.deadlineMs));
     // Stopped by the run (a sibling lane already failed): the same stop as a deadline.
     const onAbort = () => {
       if (deadlineKilled || aborted) return;
