@@ -323,6 +323,25 @@ describe('console routing lifecycle (jsdom)', () => {
     expect(doc.querySelector('.unlock-error')?.textContent).toBe('Your sign-in has ended. Unlock to continue. Text you had only typed is lost.');
   });
 
+  it('a computer that was removed empties the open page at once and says so, with typed text or without', async () => {
+    fakeStore();
+    let lost: ((removed?: boolean) => void) | undefined;
+    vi.doMock('../../dashboard/console/linked-dashboard.js', async (real) => ({ ...await real<Record<string, unknown>>(), isLinkedToken: () => true, keepLinkedSession: (_t: string, _c: unknown, gone: (removed?: boolean) => void) => { lost = gone; } }));
+    try {
+      const doc = await boot('#/work');
+      const old = doc.createElement('textarea'); doc.querySelector('main#main')!.append(old, 'Invented garden plan'); old.value = 'half a sentence';
+      expect(lost).toBeTypeOf('function');
+      lost!(true);
+      expect(doc.querySelector('textarea')).toBeNull();
+      expect(doc.body.textContent).not.toContain('Invented garden plan');
+      await settleVisit();
+      expect(doc.querySelector('.unlock-error')?.textContent).toBe('This computer was removed. Link it again to continue.');
+      expect(dom.window.localStorage.getItem('instar_token')).toBeNull(); // so every other tab locks too
+      expect(storeCalls).toEqual([]);
+      await settleVisit();
+    } finally { vi.doUnmock('../../dashboard/console/linked-dashboard.js'); }
+  });
+
   it('an ended sign-in drops the everyday proof and words kept behind a PIN box, and says so', async () => {
     fakeStore();
     const doc = await boot('#/work');

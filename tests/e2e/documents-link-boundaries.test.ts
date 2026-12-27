@@ -807,7 +807,8 @@ describe('the whole dashboard on the owner\'s own computer (§3.6b)', () => {
     await over;
     for (const t of [opened.body.token, second]) expect((await w.read(t)).status).toBe(401);
     expect((await secrets()).status).toBe(401); // the PIN's proof is worth nothing without the session
-    expect((await w.act('session')).body).toEqual({ error: 'link-ended' });
+    expect((await w.act('session')).body).toEqual({ error: 'link-ended', removed: true }); // what an open page says by itself
+    expect((await w.act('status')).body).toEqual({ error: 'link-ended', removed: true });
   }, scaled(60_000));
 
   it('ends with Remove, with the phone that approved, and with another PIN; a no opens nothing', async () => {

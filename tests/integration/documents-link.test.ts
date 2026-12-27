@@ -553,6 +553,11 @@ describe('the whole dashboard on the owner\'s linked computer: what ends it, and
     expect((await act('request', m.id, m.comp.sign, 'other.example.dev')).body).toEqual({ error: 'link-ended' });
     expect((await act('request', 'never-seen', m.comp.sign)).status).toBe(404);
     expect((await act('request', m.id, m.comp.sign)).status).toBe(201);
+    // Its open pages may say "removed" only when somebody removed it, not when the 30 days are over.
+    m.devices.revoke(m.id);
+    expect((await act('status', m.id, m.comp.sign)).body).toEqual({ error: 'link-ended', removed: true });
+    m.clock.t = Date.parse(m.devices.get(m.id)!.linkExpiresAt!);
+    expect((await act('status', m.id, m.comp.sign)).body).toEqual({ error: 'link-ended' });
     for (const name of ['request', 'status', 'session']) expect(DOC_PAGE_PATH('POST', `/docs/_dashboard/${name}`)).toBe(true);
     expect(DOC_PAGE_PATH('GET', '/docs/_dashboard/session')).toBe(false);
   });

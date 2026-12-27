@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-honest-restore-and-empty-page",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T15:27:22.020Z",
+  "artifactPath": "upgrades/side-effects/group-honest-restore-and-empty-page.md",
+  "artifactSha256": "c82414d625c8a78407ee84c00f5344941dae15f76d66dc7c369c05aca8af5b77",
+  "coveredFiles": [
+    "dashboard/console/console.js",
+    "dashboard/console/linked-dashboard.js",
+    "dashboard/index.html",
+    "dashboard/maturation/app.js",
+    "src/core/BackupManager.ts",
+    "src/server/linkedDashboard.ts",
+    "tests/e2e/documents-link-boundaries.test.ts",
+    "tests/integration/documents-link.test.ts",
+    "tests/unit/backup-manager.test.ts",
+    "tests/unit/console-lifecycle.test.ts",
+    "tests/unit/linked-dashboard-page.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections: one of the restore, and one of an open page, which asks an existing question at a slow pace; no new authority, route or setting is added.",
+  "eli16Path": "upgrades/side-effects/honest-restore-and-empty-page.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-honest-restore-and-empty-page.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d196a58328c2d718465ee9acf9ce98703741a52b96e131b3014fb1ac508ec224",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-27T15:27:22.697Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One slow timer on an open dashboard page is added; it has at most one open question and ends with the page."
+  }
+}

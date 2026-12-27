@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-27T15:27:42.780Z",
+  "slug": "group-honest-restore-and-empty-page",
+  "headCommit": "2d927e1e595d6ce2178db56ebb4847f3314f21ce",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 96,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.js",
+      "dashboard/console/linked-dashboard.js",
+      "dashboard/index.html",
+      "dashboard/maturation/app.js",
+      "src/core/BackupManager.ts",
+      "src/server/linkedDashboard.ts"
+    ],
+    "addedLines": 66,
+    "deletedLines": 30
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d196a58328c2d718465ee9acf9ce98703741a52b96e131b3014fb1ac508ec224",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One slow timer on an open dashboard page is added; it has at most one open question and ends with the page."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections: one of the restore, and one of an open page, which asks an existing question at a slow pace; no new authority, route or setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T15-27-22-020Z-group-honest-restore-and-empty-page-534804bd.json",
+      "hash": "30002111d7ca64c52965ab80028ef5105417d3d7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-honest-restore-and-empty-page.md",
+      "hash": "33cd25b9b7b509fde3ecd7e990790516d64df532",
+      "stagedHash": "33cd25b9b7b509fde3ecd7e990790516d64df532"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 266
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 583
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 846
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.js",
+        "added": 7,
+        "deleted": 4,
+        "baseBlob": "016ddf7c964ed9bc5b5d3a066fc0236ceff2c970",
+        "stagedBlob": "5e83043a59fdd7642c15d3dde6007ad865fb3894"
+      },
+      {
+        "path": "dashboard/console/linked-dashboard.js",
+        "added": 30,
+        "deleted": 6,
+        "baseBlob": "362da1d74978cacaa553f0147ab936c04a090a2e",
+        "stagedBlob": "6b0182d0eb086a6635a9daf6471c43542516f3a4"
+      },
+      {
+        "path": "dashboard/index.html",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "16e9aad607920980104ac1d399bdd68f4fdde97f",
+        "stagedBlob": "d062457e2da6fbf43c63aa05735a9f6c52339ae5"
+      },
+      {
+        "path": "dashboard/maturation/app.js",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "0be5f33ce999b100670ca5bdb819e0b7d388a257",
+        "stagedBlob": "297b91067412aff1e185721d69a0fc37f45478ab"
+      },
+      {
+        "path": "src/core/BackupManager.ts",
+        "added": 14,
+        "deleted": 8,
+        "baseBlob": "8e3d19d58f11dd19b21c7867816b9ff8e0e59665",
+        "stagedBlob": "0f3dc1842311edad71aa1873bbedd237f8acdf18"
+      },
+      {
+        "path": "src/server/linkedDashboard.ts",
+        "added": 8,
+        "deleted": 5,
+        "baseBlob": "bab00c2fa898a79910df337bd1c1e268c68be500",
+        "stagedBlob": "5631909f72a6c83e8642195a8afd9a99ac89a865"
+      }
+    ]
+  }
+}

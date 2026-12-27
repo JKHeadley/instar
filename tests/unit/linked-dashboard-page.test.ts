@@ -15,6 +15,10 @@ let store: Map<string, string>;
 let session: () => [number, unknown];
 let accepted: string;
 let calls: string[];
+/** What the open page does by itself: its timers, by how often they run, and the tab coming to the front. */
+let every: Map<number, () => void>;
+let tabShown: () => void;
+let standing: () => Response;
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const request = <T>(result: T) => { const r: { result: T; onsuccess?: () => void } = { result }; queueMicrotask(() => r.onsuccess?.()); return r; };
@@ -31,11 +35,15 @@ beforeEach(async () => {
   vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } });
   vi.stubGlobal('location', { host: HOST, origin: `https://${HOST}`, href: `https://${HOST}/dashboard` });
   vi.stubGlobal('isSecureContext', true);
-  vi.stubGlobal('setInterval', () => 0); // the page's own ten-minute look; not waited for here
+  every = new Map(); tabShown = () => {};
+  standing = () => json(200, { state: 'ended' }); // the link stands, and no phone was asked anything
+  vi.stubGlobal('setInterval', (f: () => void, ms: number) => { every.set(ms, f); return 0; }); // run by the cases, not waited for
+  vi.stubGlobal('document', { visibilityState: 'visible', addEventListener: (_: string, f: () => void) => { tabShown = f; } });
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const used = new Headers(init?.headers).get('Authorization') ?? '';
     calls.push(`${url} ${used}`.trim());
     if (url === '/docs/_dashboard/session') return json(...session());
+    if (url === '/docs/_dashboard/status') return standing();
     return used === `Bearer ${accepted}` ? json(200, { ok: true }) : json(401, { error: 'Invalid or expired dashboard session' });
   });
   page = await import('../../dashboard/console/linked-dashboard.js');
@@ -90,6 +98,42 @@ describe('a dashboard page signed in by its link', () => {
     expect([await page.signInForLive('dst_second'), p.seen.lost]).toEqual(['', 1]);
     calls.length = 0;
     expect([await page.signInForLive('pin-sign-in'), calls]).toEqual(['pin-sign-in', []]);
+  });
+
+  it('an open page asks by itself whether its link stands, and closes only on a clear end: removed, or merely over', async () => {
+    const p = await openPage();
+    const asks = () => calls.filter((c) => c.startsWith('/docs/_dashboard/status')).length;
+    const ends: unknown[] = [];
+    page.keepLinkedSession(p.seen.token, () => {}, (...said: unknown[]) => { ends.push(said); });
+    const look = every.get(10_000);
+    expect(look).toBeTypeOf('function');
+    const answers: Array<() => Response> = [standing, () => json(503, { error: 'try-again' }), () => json(404, { error: 'unknown-computer' }), () => json(401, { error: 'bad-signature' }), () => { throw new TypeError('offline'); }];
+    for (const [i, answer] of answers.entries()) {
+      standing = answer;
+      look!();
+      await vi.waitFor(() => expect(asks()).toBe(i + 1));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(ends).toEqual([]);
+    }
+    // Behind another tab it asks once a minute, and at once when it comes to the front.
+    (document as any).visibilityState = 'hidden';
+    look!();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(asks()).toBe(answers.length);
+    standing = () => json(401, { error: 'link-ended', removed: true });
+    const clock = Date.now;
+    Date.now = () => clock() + 61_000;
+    try { look!(); await vi.waitFor(() => expect(ends).toEqual([[true]])); } finally { Date.now = clock; }
+    standing = () => json(401, { error: 'link-ended' }); // the 30 days are over: nobody removed anything
+    (document as any).visibilityState = 'visible';
+    tabShown();
+    await vi.waitFor(() => expect(ends).toEqual([[true], [false]]));
+    // Unlocked with the PIN since then: this sign-in is not the link's.
+    store.set('instar_token', 'pin-sign-in');
+    const before = asks();
+    look!();
+    await new Promise((r) => setTimeout(r, 20));
+    expect([asks(), ends.length]).toEqual([before, 2]);
   });
 
   it('never touches a sign-in made with the PIN', async () => {
@@ -180,7 +224,11 @@ describe('the sign-in page: the phone first (§3.6d)', () => {
     expect([went, JSON.parse(tab.get(LINK_NOTE)!)]).toEqual([[here], { back: '/dashboard?tab=jobs#/work/chats', ended: true, refused: 'computer-one' }]);
     linkPage = () => json(503, { error: 'documents-off' });
     expect(await signIn()).toMatchObject({ text: 'This computer is no longer linked to your phone. Enter your PIN.', pinShown: true });
+    // The agent says that somebody removed it: only then the page says so.
+    session = () => [401, { error: 'link-ended', removed: true }];
+    expect(await signIn()).toMatchObject({ text: 'This computer was removed. Enter your PIN.', pinShown: true });
     linkPage = code;
+    expect((await signIn('', true)).text).toBe('This computer was removed. Link it again to continue.Open with your phone');
     // A document was opened first after Forget: its page already keeps a new key that waits to be linked.
     tab.clear();
     records = [{ host: HOST, status: 'linking' }];

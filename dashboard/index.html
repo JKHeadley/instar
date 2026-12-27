@@ -4520,7 +4520,7 @@
     let linkedDashboard = null;
     let linkedSession = false;
     const linkedReady = import('/dashboard/console/linked-dashboard.js').then((m) => { linkedDashboard = m; return m; }).catch(() => null);
-    function keepLinked() { linkedSession = true; linkedDashboard.keepLinkedSession(token, (t) => { token = t; }, () => { if (linkedSession) handleSessionLost(); }); }
+    function keepLinked() { linkedSession = true; linkedDashboard.keepLinkedSession(token, (t) => { token = t; }, (removed) => { if (linkedSession) handleSessionLost(removed); }); }
     window.addEventListener('storage', (e) => { if (linkedSession && e.key === 'instar_token') linkedDashboard.takeOverLinked(token, e.newValue || ''); });
     async function offerPhone(stay = false) {
       const m = await linkedReady;
@@ -4565,7 +4565,7 @@
     }
     // A scoped session that the server no longer honors (expired past the absolute cap, or revoked):
     // clear it and show the PIN screen. The master-token path never calls this.
-    function handleSessionLost() {
+    function handleSessionLost(removed) {
       if (sessionRefreshTimer) { clearTimeout(sessionRefreshTimer); sessionRefreshTimer = null; }
       try { localStorage.removeItem('instar_token'); } catch (_) {}
       token = ''; sessionExpiresAt = '';
@@ -4575,7 +4575,7 @@
       linkedSession = false;
       // Text somebody typed here stays behind the PIN box. Any other page goes to the code, and what it showed goes with it.
       const used = !navigator.userActivation || navigator.userActivation.hasBeenActive;
-      void offerPhone(used && [...document.querySelectorAll('#app textarea, #app input[type="text"], #app input:not([type])')].some((n) => n.value !== n.defaultValue));
+      void offerPhone(removed !== true && used && [...document.querySelectorAll('#app textarea, #app input[type="text"], #app input:not([type])')].some((n) => n.value !== n.defaultValue));
     }
     let sessions = [];
     // Door + model controls (dashboard-door-model-controls §3.6).

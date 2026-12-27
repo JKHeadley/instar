@@ -75,13 +75,16 @@ export class LinkedDashboard {
   constructor(private readonly deps: LinkedDashboardDeps) { this.now = deps.now ?? Date.now; }
 
   /** The link itself, judged from one checked read of the device list. */
-  private linkIn(devices: DeviceRecord[], computerId: string): { standing: GrantStanding; computer?: DeviceRecord; never?: boolean } {
+  private linkIn(devices: DeviceRecord[], computerId: string): { standing: GrantStanding; computer?: DeviceRecord; never?: boolean; removed?: boolean } {
     const svc = this.deps.pairing();
     if (!svc) return { standing: 'unknown' };
     const active = (id: string | undefined): DeviceRecord | null => devices.find((d) => d.id === id && d.status === 'active') ?? null;
     const keyGone = (publicKey: string | undefined, id: string): boolean => !publicKey || !!svc.keyLedger?.isRevoked(deviceKeyHashOf(publicKey), id);
     // Never seen here: another machine of this agent may know it. Removed ones stay in the list as removed.
-    if (!devices.some((d) => d.id === computerId)) return { standing: 'ended', never: true };
+    const listed = devices.find((d) => d.id === computerId);
+    if (!listed) return { standing: 'ended', never: true };
+    // Removed, and not merely run out: only then may its open pages say so.
+    if (listed.status === 'revoked' && Date.parse(listed.linkExpiresAt ?? '') > this.now()) return { standing: 'ended', removed: true };
     const computer = active(computerId);
     if (!computer || computer.role !== 'owner' || computer.scope !== 'documents' || computer.joinedVia) return { standing: 'ended' };
     if (!computer.linkExpiresAt || Date.parse(computer.linkExpiresAt) <= this.now() || keyGone(computer.browserPublicKey, computer.id)) return { standing: 'ended' };
@@ -114,7 +117,7 @@ export class LinkedDashboard {
   }
 
   /** The link of this computer, now. */
-  link(computerId: string): { standing: GrantStanding; computer?: DeviceRecord; never?: boolean } {
+  link(computerId: string): { standing: GrantStanding; computer?: DeviceRecord; never?: boolean; removed?: boolean } {
     const devices = this.read();
     return devices ? this.linkIn(devices, computerId) : { standing: 'unknown' };
   }
@@ -205,11 +208,11 @@ export class LinkedDashboard {
     const b = (req.body ?? {}) as { deviceId?: unknown; timeMs?: unknown; nonce?: unknown; sig?: unknown };
     if (typeof b.deviceId !== 'string' || typeof b.timeMs !== 'string' || typeof b.nonce !== 'string' || typeof b.sig !== 'string'
       || !/^\d{13}$/.test(b.timeMs) || !/^[A-Za-z0-9_-]{16,64}$/.test(b.nonce) || b.sig.length > 200) return { status: 400, body: { error: 'bad-request' } };
-    const { standing, computer, never } = this.link(b.deviceId);
+    const { standing, computer, never, removed } = this.link(b.deviceId);
     if (never) return { status: 404, body: { error: 'unknown-computer' } };
     if (standing === 'unknown') return { status: 503, body: { error: 'try-again', detail: 'Your agent cannot check this computer right now. Try again in a minute.' } };
     const host = normalizeRequestHost(req.headers.host) ?? '';
-    if (standing !== 'ok' || !computer || computer.host !== host) return { status: 401, body: { error: 'link-ended' } };
+    if (standing !== 'ok' || !computer || computer.host !== host) return { status: 401, body: { error: 'link-ended', ...(removed ? { removed: true } : {}) } };
     const t = this.now();
     const window = Math.max(DEVICE_TIME_WINDOW_MS, 5 * 60_000);
     if (Math.abs(t - Number(b.timeMs)) > window) return { status: 400, body: { error: 'clock-skew', detail: 'Your computer\'s clock looks wrong. Set it to the right time, then try again.' } };
