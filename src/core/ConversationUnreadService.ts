@@ -611,7 +611,7 @@ export class ConversationUnreadService {
     let cursor: string | null = null;
     for (let pages = 0; pages < 10_000; pages++) {
       const page = this.store.exportPage(cursor, CATCH_UP_PAGE);
-      for (const r of page.records) records.push({ reader: r.reader, ref: r.ref });
+      for (const r of page.records) if (!('changedMs' in r)) records.push({ reader: r.reader, ref: r.ref });
       cursor = page.nextCursor;
       if (!cursor) break;
     }

@@ -1,0 +1,183 @@
+{
+  "ts": "2026-12-27T21:22:44.816Z",
+  "slug": "group-an-inbox-that-empties",
+  "headCommit": "038a9003854b60b1ca6528c532931b1114bacbf2",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 13,
+  "loc": 628,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css",
+      "dashboard/console/needs-strip.js",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffStore.ts",
+      "src/core/ConversationReadMarkers.ts",
+      "src/core/ConversationUnreadService.ts",
+      "src/data/awareness/needs-you-list.md",
+      "src/server/AgentServer.ts",
+      "src/server/needsRoutes.ts",
+      "src/server/routes.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 579,
+    "deletedLines": 49
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3546b19137ae9ac299ebc0c38e5853e5c3cdca442c01068e46631339d4869d8b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or retry is added; the one new timer of the page removes a notice once."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three additions to one page; the Inbox gains one request for putting finished work away and one for putting a question off, both only for the owner, and no setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T21-21-58-862Z-group-an-inbox-that-empties-1b66afea.json",
+      "hash": "03f540c1b49ad66c3b73d7fcac9b008ec1b766ec",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-an-inbox-that-empties.md",
+      "hash": "85c7c7a94a3ad52899dac2a776c15bb5df6043d9",
+      "stagedHash": "85c7c7a94a3ad52899dac2a776c15bb5df6043d9"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 369
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 3273
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3736
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "517d9eedad60a6e43385f2d864c68a6819f64a90",
+        "stagedBlob": "56f7a992326118026fedc13a066958eed3c2fd1a"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 211,
+        "deleted": 26,
+        "baseBlob": "0f75473f8f4e8576c5934f2db74f2ed01354d915",
+        "stagedBlob": "21947f9b18c4e9688f08ae942cb4fe47b74ed6b2"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "c279ad5b69bb6df778823e81e4eea3490eb70fcb",
+        "stagedBlob": "99f35c09d0cc065e7a91513e13052ac99d38e7c5"
+      },
+      {
+        "path": "dashboard/console/needs-strip.js",
+        "added": 101,
+        "deleted": 7,
+        "baseBlob": "787a3171577ca80a61469f952c787899d6d36840",
+        "stagedBlob": "14652f592dcbe6ec83232fa7878af91d0c0b6060"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 26,
+        "deleted": 1,
+        "baseBlob": "1809a810f50297a3d1cc9a9c54f320929f8c180e",
+        "stagedBlob": "258956e0775e0ddcb0959effb2a50901a4c64745"
+      },
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 16,
+        "deleted": 3,
+        "baseBlob": "961d269856be001d8eac2cf112dbf3f39f15ac7f",
+        "stagedBlob": "0afc7dd0500b06caaf05d08f8e461ddfdeb1fb11"
+      },
+      {
+        "path": "src/core/ConversationReadMarkers.ts",
+        "added": 80,
+        "deleted": 3,
+        "baseBlob": "456032f0ac685c77b98b0cb2fbe3fdb9de580eac",
+        "stagedBlob": "b55db8c039d9a48ed470afd130d1056f28b08358"
+      },
+      {
+        "path": "src/core/ConversationUnreadService.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "947289d61a2558ad25f44c53375fb0e3b883e245",
+        "stagedBlob": "0720ef98922afe9abce94c4a42142ee3b8dfcc94"
+      },
+      {
+        "path": "src/data/awareness/needs-you-list.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "0639996acca97a0500b49318be94dd4c8a576bc1",
+        "stagedBlob": "f0c109a781af0c7fddffd37d58aca5df4bb2b69f"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "945ffe765736e9f39d7df22d54e9fc0ebb09a9ff",
+        "stagedBlob": "a416b0b1cd5dacb1af47fb248183fc549bbdcf72"
+      },
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 67,
+        "deleted": 2,
+        "baseBlob": "9540ff790b9367551a2e03fe6e2f4d618e188043",
+        "stagedBlob": "dfa3f657efd4e3d58b9f920ebefa401466ec4994"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "4dace6287334d8c7e99ad702ff0e1b5e4909ff45",
+        "stagedBlob": "255939719e83ea1e2b27581c44478da52b5e6de2"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 49,
+        "deleted": 4,
+        "baseBlob": "3faeca5611dc4fb8d1b7f7bfeaef5934420c6388",
+        "stagedBlob": "8f2898b4c433898616cdc60d8db5cba177835fd9"
+      }
+    ]
+  }
+}

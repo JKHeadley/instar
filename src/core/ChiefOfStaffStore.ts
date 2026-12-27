@@ -229,7 +229,7 @@ function inUnknownNamespace(recordKey: string): boolean {
 const isIso = (v: unknown): v is string => typeof v === 'string' && ISO_RE.test(v);
 const isMachine = (v: unknown): v is string => typeof v === 'string' && MACHINE_ID_RE.test(v);
 const isShortText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
-const isHlc = (v: unknown): v is HlcTimestamp => {
+export const isHlc = (v: unknown): v is HlcTimestamp => {
   if (!v || typeof v !== 'object') return false;
   const h = v as Record<string, unknown>;
   return Number.isFinite(h.physical) && Number.isInteger(h.logical) && typeof h.node === 'string' && MACHINE_ID_RE.test(h.node);
@@ -1069,6 +1069,7 @@ export interface BindingState {
   closed: boolean;
   /** While closed: when the closing was said or recorded, whichever is later (ms). */
   closedAtMs?: number;
+  closing?: { hlc: HlcTimestamp; by: 'owner-tap' | 'chief-of-staff'; since: HlcTimestamp };
   /** A breaker/attempt park is cleared ONLY by an owner `unpark` (§2.7); this is the `at` of the newest valid unpark. */
   lastUnparkAt: string | null;
   /** The owner's pause (spec cos-owner-pause-record): the newest owner pause/resume tap wins; null when not paused. */
@@ -1176,14 +1177,26 @@ export function foldBindingState(entries: UnionEntry[]): Map<string, BindingStat
       const e = ev.data.event;
       if ((MEASURE_RECORD_EVENTS as ReadonlyArray<string>).includes(e as string) || (e === 'reopened' && ev.data.by === 'owner-tap')) st.measureEvents.push(ev);
     }
+    let since = st.bindingHlc;
     for (const ev of events) {
       const closesBinding = ev.data.event === 'closed' || ev.data.event === 'owner-ask-completed';
       const valid =
         (closesBinding && isHlc(ev.data.bindingHlc) && compareHlc(ev.data.bindingHlc as HlcTimestamp, st.bindingHlc) === 0) ||
         ((ev.data.event === 'reopened' || ev.data.event === 'unpark') && ev.data.by === 'owner-tap');
       if (!valid) continue;
-      if (closesBinding) { st.closed = true; st.closedAtMs = Math.max(ev.hlc.physical, Date.parse(String(ev.data.at)) || 0); }
-      else if (ev.data.event === 'reopened') { st.closed = false; delete st.closedAtMs; }
+      if (closesBinding) {
+        st.closed = true;
+        st.closedAtMs = Math.max(ev.hlc.physical, Date.parse(String(ev.data.at)) || 0);
+        delete st.closing;
+        if (ev.data.event === 'closed' && (ev.data.by === 'owner-tap' || ev.data.by === 'chief-of-staff')) {
+          st.closing = { hlc: ev.hlc, by: ev.data.by, since };
+        }
+      } else if (ev.data.event === 'reopened') {
+        st.closed = false;
+        delete st.closedAtMs;
+        delete st.closing;
+        if (compareHlc(ev.hlc, since) > 0) since = ev.hlc;
+      }
       else if (ev.data.event === 'unpark' && isIso(ev.data.at) && (!st.lastUnparkAt || (ev.data.at as string) > st.lastUnparkAt)) st.lastUnparkAt = ev.data.at as string;
     }
   }
