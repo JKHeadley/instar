@@ -17,6 +17,7 @@
 //   - the release line reports the release watchdog's unresolved episodes only;
 //     it is never a release inventory.
 
+import { verifiedDisplayName } from './display-identity.js';
 import { ago } from './home-model.js';
 import { executorStateSentence } from '../feedback-triage.js';
 
@@ -439,7 +440,7 @@ export function authorityCard(kind, p) {
   return {
     kind, title, summary, metered: limits.metered, why, blockers: (p && p.blockers) || [], statusLine: authorityStatusLine(kind, p),
     envelope: { maxBatch: env.maxBatch, maxTokens: env.maxTokens, maxDailySpendUsd: env.maxDailySpendUsd },
-    boundTo: p && p.proposal ? `agent ${p.proposal.agentId} · machine ${p.proposal.ownerMachineId} (epoch ${p.proposal.ownerEpoch}) · model ${p.proposal.modelFamily} via ${p.proposal.provider}` : '',
+    boundTo: p && p.proposal ? `model ${p.proposal.modelFamily} via ${p.proposal.provider}` : '',
     approveAction: (p && p.approveAction) || null,
     // Sent back with the approval so the server binds exactly the model shown here.
     shownModelFamily: (p && p.proposal && p.proposal.modelFamily) || null,
@@ -653,7 +654,7 @@ export function buildFeedback(res = {}, now = Date.now()) {
     backlog: dd.drain ? `collecting ${(dd.drain.readiness || {}).collecting || 0}; ready ${(dd.drain.readiness || {}).ready || 0}; queued ${(dd.drain.work || {}).queued || 0}; retryable ${(dd.drain.work || {}).retryable || 0}; held ${((dd.drain.readiness || {}).held || 0) + ((dd.drain.work || {}).held || 0)}; dead-lettered ${(dd.drain.work || {})['dead-lettered'] || 0}` : null,
     lastRun: dd.lastRun ? `${dd.lastRun.state}${dd.drain && dd.drain.oldestQueuedAgeMs != null ? ` · oldest queued ${Math.round(dd.drain.oldestQueuedAgeMs / 1000)} s` : ''}` : 'none admitted yet',
     source: dd.drain ? `byte lag ${dd.drain.sourceProjectionLagBytes || 0}; generation lag ${dd.drain.sourceGenerationLag || 0}; checksum conflicts ${dd.drain.sourceChecksumConflicts || 0}` : null,
-    authority: dd.authority ? `${dd.authority.authorityId} generation ${dd.authority.generation} · ${dd.authority.mode}${dd.authority.revoked ? ' · revoked' : ''}` : 'none',
+    authority: dd.authority ? `generation ${dd.authority.generation} · ${dd.authority.mode}${dd.authority.revoked ? ' · revoked' : ''}` : 'none',
     lastReadinessFailure: dd.lastReadinessFailure ? `${dd.lastReadinessFailure.outcome} at ${at(dd.lastReadinessFailure.at)}${dd.lastReadinessFailure.diagnosis ? ` · ${dd.lastReadinessFailure.diagnosis.check}: ${dd.lastReadinessFailure.diagnosis.message}` : dd.lastReadinessFailure.raw ? ` · ${dd.lastReadinessFailure.raw}` : ''}` : 'none recorded',
     raw: dd,
   } : null;
@@ -777,7 +778,7 @@ export function borrowedSummary(b) {
     const last = lasts[0] ? `Last run: it was given ${plural(lasts[0].sent, 'file')} and finished ${lasts[0].finished}.` : 'It has not been given any work yet.';
     const intent = h.dryRunIntent && h.dryRunIntent.state;
     const dry = h.dryRunRunning ? 'A dry run is going on.' : intent === 'requested' ? 'A dry run is waiting to start.' : null;
-    return { machine: h.machineId, lanes: laneLines, last, dry };
+    return { machine: verifiedDisplayName(h.machineNickname || h.nickname, h.machineId), lanes: laneLines, last, dry };
   });
   return {
     title: b.mode === 'count' ? 'Borrowed machines help the test line' : 'Borrowed machines practise for the test line',

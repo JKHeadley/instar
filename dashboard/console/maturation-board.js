@@ -5,6 +5,7 @@
 // Layout, top to bottom: one answer sentence · a square per feature (the glance) ·
 // plain groups (Broken, Stuck, …) with one plain line per feature · details on tap.
 
+import { verifiedDisplayName, plainReferenceText } from './display-identity.js';
 import { el, cantTell, setKids, firstPaint, arrivalScroll, askLink } from './ui.js';
 import { maturationPaceNode } from './pace.js';
 import { coveragePanel } from './measurement-coverage.js';
@@ -178,9 +179,8 @@ function detail(f) {
         ...kv('Evidence', r && r.evidence),
         ...kv('Decision', r && r.decision),
         ...kv('Action', r && r.action),
-        ...kv('Tasks', fus.map((i) => `${i.ref} (${i.label})`).join(', ')),
-        ...kv('Live records', (f.owners || []).map((o) => `${o.machine} · ${o.source}: ${Object.entries(o.facts).filter(([, v]) => v !== null && v !== '').map(([k, v]) => `${k} ${v}`).join(', ')}`).join('\n')),
-        ...kv('Sources disagree', (f.conflicts || []).map((c) => `${c.machine}: ${c.a} vs ${c.b}`).join('\n')),
+        ...kv('Tasks', fus.map((i) => plainReferenceText(i.label)).filter(Boolean).join(', ')),
+        ...kv('Sources disagree', (f.conflicts || []).map((c) => plainReferenceText(`${c.a} vs ${c.b}`)).join('\n')),
       )));
 }
 
@@ -205,7 +205,7 @@ function sourcesNote(board) {
   return el('details', { class: 'mb-sources' },
     el('summary', { text: `Where this comes from · ${answered} of ${peers.length + 1} machines answered${bad.length ? ` · ${bad.length} source${bad.length === 1 ? '' : 's'} unreadable` : ''}` }),
     el('p', { class: 'mb-fine', text: 'This page only reads what other parts of the system record. It changes nothing. Groups are the review’s judgement, put in plain words.' }),
-    el('ul', {}, (board.sources || []).map((s) => el('li', { text: `${s.ok ? 'OK' : 'Not read'} · ${s.name}${s.machine ? ` · ${s.machine}` : ''}${s.reason ? ` · ${s.reason}` : ''}` }))));
+    el('ul', {}, (board.sources || []).map((s) => el('li', { text: `${s.ok ? 'OK' : 'Not read'} · ${s.name}${verifiedDisplayName(s.machine) ? ` · ${plainReferenceText(s.machine)}` : ''}${s.reason ? ` · ${plainReferenceText(s.reason)}` : ''}` }))));
 }
 
 let probeResult = null; // checked once per page load

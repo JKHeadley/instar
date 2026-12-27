@@ -73,6 +73,11 @@ export interface TopicMessage {
    */
   channelMessageId?: string;
   /**
+   * The message this one was sent as a reply to, as the channel named it. A hint for reading only,
+   * never a permission. Undefined when it was no reply or when the row predates this field.
+   */
+  replyToMessageId?: number;
+  /**
    * Set only on rows that did not come from this machine's own live channel
    * path: `relay` (a Threadline relay message mirrored in) or `a2a` (this
    * agent's own agent-to-agent traffic mirrored in), context-budget §8; or
@@ -81,6 +86,11 @@ export interface TopicMessage {
    * operator authority. Undefined otherwise.
    */
   origin?: TopicRowOrigin;
+}
+
+/** A message number a channel can have named, or undefined for anything else. */
+export function messageNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
 /** Row origins that mark a TopicMemory row as arriving from another agent (§8). */
@@ -152,7 +162,7 @@ export interface TopicContext {
   topicName: string | null;
 }
 
-const SCHEMA_VERSION = '6';
+const SCHEMA_VERSION = '7';
 
 /**
  * The Slack message log, a sibling of the Telegram log in the state dir.
@@ -315,6 +325,7 @@ function parseLogLine(line: string): ParsedLogLine {
     privacyScope: entry.privacyScope ?? undefined,
     forwarded: entry.forwarded == null ? undefined : entry.forwarded === true,
     origin: coerceTopicRowOrigin(entry.rowOrigin),
+    replyToMessageId: messageNumber(entry.replyToMessageId),
   };
 
   // The store takes only text and numbers. True/false or an object in one of these fields makes the insert throw, and a list is
@@ -391,6 +402,7 @@ function mapRow(row: any): TopicMessage {
     forwarded: row.forwarded == null ? undefined : !!row.forwarded,
     channelMessageId: row.channelMessageId ?? undefined,
     origin: coerceTopicRowOrigin(row.origin),
+    replyToMessageId: row.replyToMessageId ?? undefined,
   };
 }
 
@@ -540,6 +552,7 @@ export class TopicMemory {
         forwarded INTEGER,
         channel_message_id TEXT,
         origin TEXT,
+        reply_to_message_id INTEGER,
         UNIQUE(message_id, topic_id)
       );
 
@@ -691,6 +704,14 @@ export class TopicMemory {
         this.db.exec('ALTER TABLE messages ADD COLUMN origin TEXT');
       }
     }
+
+    if (currentVersion < '7') {
+      // Migration v6 → v7: the message a reply answers. Existing rows stay NULL (unknown, never guessed).
+      const columns = this.db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'reply_to_message_id')) {
+        this.db.exec('ALTER TABLE messages ADD COLUMN reply_to_message_id INTEGER');
+      }
+    }
   }
 
   // ── Message Operations ──────────────────────────────────────
@@ -705,8 +726,8 @@ export class TopicMemory {
     if (!this.db) return false;
 
     const stmt = this.db.prepare(`
-      INSERT OR IGNORE INTO messages (message_id, topic_id, text, from_user, timestamp, session_name, sender_name, sender_username, telegram_user_id, user_id, privacy_scope, forwarded, channel_message_id, origin)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT OR IGNORE INTO messages (message_id, topic_id, text, from_user, timestamp, session_name, sender_name, sender_username, telegram_user_id, user_id, privacy_scope, forwarded, channel_message_id, origin, reply_to_message_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const { changes } = stmt.run(
       msg.messageId, msg.topicId, msg.text, msg.fromUser ? 1 : 0,
@@ -714,7 +735,7 @@ export class TopicMemory {
       msg.senderName ?? null, msg.senderUsername ?? null, msg.telegramUserId ?? null,
       msg.userId ?? null, msg.privacyScope ?? 'private',
       msg.forwarded == null ? null : (msg.forwarded ? 1 : 0),
-      msg.channelMessageId ?? null, msg.origin ?? null,
+      msg.channelMessageId ?? null, msg.origin ?? null, msg.replyToMessageId ?? null,
     );
     if (changes === 0) return false; // no new row: the conversation's count stays as it is
 
@@ -788,8 +809,8 @@ export class TopicMemory {
     if (!this.db) return 0;
 
     const insert = this.db.prepare(`
-      INSERT OR IGNORE INTO messages (message_id, topic_id, text, from_user, timestamp, session_name, sender_name, sender_username, telegram_user_id, user_id, privacy_scope, forwarded, channel_message_id, origin)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT OR IGNORE INTO messages (message_id, topic_id, text, from_user, timestamp, session_name, sender_name, sender_username, telegram_user_id, user_id, privacy_scope, forwarded, channel_message_id, origin, reply_to_message_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     let count = 0;
@@ -801,7 +822,7 @@ export class TopicMemory {
           msg.senderName ?? null, msg.senderUsername ?? null, msg.telegramUserId ?? null,
           msg.userId ?? null, msg.privacyScope ?? 'private',
           msg.forwarded == null ? null : (msg.forwarded ? 1 : 0),
-          msg.channelMessageId ?? null, msg.origin ?? null,
+          msg.channelMessageId ?? null, msg.origin ?? null, msg.replyToMessageId ?? null,
         );
         if (result.changes > 0) count++;
       }
@@ -825,7 +846,7 @@ export class TopicMemory {
              timestamp, session_name AS sessionName,
              sender_name AS senderName, sender_username AS senderUsername, telegram_user_id AS telegramUserId,
              user_id AS userId, privacy_scope AS privacyScope, forwarded,
-             channel_message_id AS channelMessageId, origin
+             channel_message_id AS channelMessageId, origin, reply_to_message_id AS replyToMessageId
       FROM messages
       WHERE topic_id = ?
       ORDER BY timestamp DESC, id DESC
@@ -845,7 +866,7 @@ export class TopicMemory {
              timestamp, session_name AS sessionName,
              sender_name AS senderName, sender_username AS senderUsername, telegram_user_id AS telegramUserId,
              user_id AS userId, privacy_scope AS privacyScope, forwarded,
-             channel_message_id AS channelMessageId, origin
+             channel_message_id AS channelMessageId, origin, reply_to_message_id AS replyToMessageId
       FROM messages
       WHERE topic_id = ? AND channel_message_id = ?
       LIMIT 1
@@ -928,7 +949,7 @@ export class TopicMemory {
              sender_name AS senderName, sender_username AS senderUsername,
              telegram_user_id AS telegramUserId, user_id AS userId,
              privacy_scope AS privacyScope, forwarded,
-             channel_message_id AS channelMessageId, origin
+             channel_message_id AS channelMessageId, origin, reply_to_message_id AS replyToMessageId
       FROM messages
       WHERE topic_id = ? AND timestamp >= ?
       ORDER BY timestamp ASC, id ASC
@@ -956,7 +977,7 @@ export class TopicMemory {
              timestamp, session_name AS sessionName,
              sender_name AS senderName, sender_username AS senderUsername, telegram_user_id AS telegramUserId,
              user_id AS userId, privacy_scope AS privacyScope, forwarded,
-             channel_message_id AS channelMessageId, origin
+             channel_message_id AS channelMessageId, origin, reply_to_message_id AS replyToMessageId
       FROM messages
       WHERE topic_id = ?
         AND (
@@ -1046,7 +1067,7 @@ export class TopicMemory {
              timestamp, session_name AS sessionName,
              sender_name AS senderName, sender_username AS senderUsername, telegram_user_id AS telegramUserId,
              user_id AS userId, privacy_scope AS privacyScope, forwarded,
-             channel_message_id AS channelMessageId, origin
+             channel_message_id AS channelMessageId, origin, reply_to_message_id AS replyToMessageId
       FROM messages
       WHERE topic_id = ? AND id > ? AND (from_user = 1 OR origin IN ('relay', 'a2a'))${byMessage ? ' AND message_id = ?' : ''}
       ORDER BY id ${opts.newest ? 'DESC' : 'ASC'}
@@ -1087,7 +1108,7 @@ export class TopicMemory {
              timestamp, session_name AS sessionName,
              sender_name AS senderName, sender_username AS senderUsername, telegram_user_id AS telegramUserId,
              user_id AS userId, privacy_scope AS privacyScope, forwarded,
-             channel_message_id AS channelMessageId, origin
+             channel_message_id AS channelMessageId, origin, reply_to_message_id AS replyToMessageId
       FROM messages
       WHERE topic_id = ? AND id < ? AND from_user = 0 AND origin IS NULL
       ORDER BY id DESC
@@ -1121,7 +1142,7 @@ export class TopicMemory {
              timestamp, session_name AS sessionName,
              sender_name AS senderName, sender_username AS senderUsername, telegram_user_id AS telegramUserId,
              user_id AS userId, privacy_scope AS privacyScope, forwarded,
-             channel_message_id AS channelMessageId, origin
+             channel_message_id AS channelMessageId, origin, reply_to_message_id AS replyToMessageId
       FROM messages
       WHERE user_id = ?
       ORDER BY timestamp ASC
@@ -1199,13 +1220,13 @@ export class TopicMemory {
    * not open (the caller reports the index as unavailable, never as "no hits").
    */
   searchKeyword(match: string, topicIds: ReadonlyArray<number>, limit: number, open: string, close: string): Array<{
-    messageId: number; topicId: number; text: string; fromUser: boolean; timestamp: string; rank: number; marked: string;
+    messageId: number; topicId: number; text: string; fromUser: boolean; timestamp: string; rank: number; marked: string; replyToMessageId?: number;
   }> | null {
     if (!this.db) return null;
     if (!match || topicIds.length === 0) return [];
     const rows = this.db.prepare(`
       SELECT m.message_id AS messageId, m.topic_id AS topicId, m.text, m.from_user AS fromUser,
-             m.timestamp, bm25(messages_fts) AS rank,
+             m.timestamp, m.reply_to_message_id AS replyToMessageId, bm25(messages_fts) AS rank,
              highlight(messages_fts, 0, ?, ?) AS marked
       FROM messages_fts
       JOIN messages m ON m.id = messages_fts.rowid
@@ -1217,6 +1238,7 @@ export class TopicMemory {
     return rows.map((r) => ({
       messageId: Number(r.messageId), topicId: Number(r.topicId), text: String(r.text ?? ''), fromUser: !!r.fromUser,
       timestamp: String(r.timestamp ?? ''), rank: Number(r.rank), marked: String(r.marked ?? ''),
+      ...(r.replyToMessageId == null ? {} : { replyToMessageId: Number(r.replyToMessageId) }),
     }));
   }
 
@@ -1302,7 +1324,7 @@ export class TopicMemory {
              timestamp, session_name AS sessionName,
              sender_name AS senderName, sender_username AS senderUsername, telegram_user_id AS telegramUserId,
              user_id AS userId, privacy_scope AS privacyScope, forwarded,
-             channel_message_id AS channelMessageId, origin
+             channel_message_id AS channelMessageId, origin, reply_to_message_id AS replyToMessageId
       FROM messages
       WHERE topic_id = ? AND message_id > ?
       ORDER BY timestamp ASC
@@ -1395,8 +1417,8 @@ export class TopicMemory {
 
     const db = this.db;
     const insert = db.prepare(`
-      INSERT OR IGNORE INTO messages (message_id, topic_id, text, from_user, timestamp, session_name, sender_name, sender_username, telegram_user_id, user_id, privacy_scope, forwarded, channel_message_id, origin)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT OR IGNORE INTO messages (message_id, topic_id, text, from_user, timestamp, session_name, sender_name, sender_username, telegram_user_id, user_id, privacy_scope, forwarded, channel_message_id, origin, reply_to_message_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const tally = emptyImportStats();
@@ -1413,7 +1435,7 @@ export class TopicMemory {
             msg.senderName ?? null, msg.senderUsername ?? null, msg.telegramUserId ?? null,
             msg.userId ?? null, msg.privacyScope ?? 'private',
             msg.forwarded == null ? null : (msg.forwarded ? 1 : 0),
-            msg.channelMessageId ?? null, msg.origin ?? null,
+            msg.channelMessageId ?? null, msg.origin ?? null, msg.replyToMessageId ?? null,
           );
           if (result.changes > 0) tally.imported++;
         }
@@ -1627,11 +1649,11 @@ export class TopicMemory {
     if (!this.db) return false;
     const r = this.db.prepare(`
       UPDATE messages SET text = ?, from_user = ?, timestamp = ?, session_name = ?, sender_name = ?, sender_username = ?,
-        telegram_user_id = ?, user_id = ?, forwarded = ?, origin = ?
+        telegram_user_id = ?, user_id = ?, forwarded = ?, origin = ?, reply_to_message_id = ?
       WHERE topic_id = ? AND message_id = ? AND origin = 'imported'
     `).run(
       msg.text, msg.fromUser ? 1 : 0, msg.timestamp, msg.sessionName ?? null, msg.senderName ?? null, msg.senderUsername ?? null,
-      msg.telegramUserId ?? null, msg.userId ?? null, msg.forwarded == null ? null : (msg.forwarded ? 1 : 0), msg.origin ?? null,
+      msg.telegramUserId ?? null, msg.userId ?? null, msg.forwarded == null ? null : (msg.forwarded ? 1 : 0), msg.origin ?? null, msg.replyToMessageId ?? null,
       msg.topicId, msg.messageId,
     );
     return r.changes > 0;
@@ -1655,7 +1677,7 @@ export class TopicMemory {
   mergeTopicHistory(topicId: number, imported: TopicMessage[]): { inserted: number; total: number } {
     const db = this.db;
     if (!db || imported.length === 0) return { inserted: 0, total: 0 };
-    const cols = 'message_id, topic_id, text, from_user, timestamp, session_name, sender_name, sender_username, telegram_user_id, user_id, privacy_scope, forwarded, channel_message_id, origin';
+    const cols = 'message_id, topic_id, text, from_user, timestamp, session_name, sender_name, sender_username, telegram_user_id, user_id, privacy_scope, forwarded, channel_message_id, origin, reply_to_message_id';
     type Raw = { message_id: number; timestamp: string; [k: string]: unknown };
     return db.transaction(() => {
       const existing = db.prepare(`SELECT ${cols} FROM messages WHERE topic_id = ? ORDER BY id ASC`).all(topicId) as Raw[];
@@ -1675,18 +1697,18 @@ export class TopicMemory {
         telegram_user_id: m.telegramUserId ?? null, user_id: m.userId ?? null,
         privacy_scope: m.privacyScope ?? 'private',
         forwarded: m.forwarded == null ? null : (m.forwarded ? 1 : 0),
-        channel_message_id: m.channelMessageId ?? null, origin: m.origin ?? null,
+        channel_message_id: m.channelMessageId ?? null, origin: m.origin ?? null, reply_to_message_id: m.replyToMessageId ?? null,
       });
       const merged = mergeSequence(live, importedRows.map((r) => ({ ...r, messageId: r.message_id })));
       db.prepare('DELETE FROM messages WHERE topic_id = ?').run(topicId);
-      const insert = db.prepare(`INSERT INTO messages (${cols}) VALUES (@message_id, @topic_id, @text, @from_user, @timestamp, @session_name, @sender_name, @sender_username, @telegram_user_id, @user_id, @privacy_scope, @forwarded, @channel_message_id, @origin)`);
+      const insert = db.prepare(`INSERT INTO messages (${cols}) VALUES (@message_id, @topic_id, @text, @from_user, @timestamp, @session_name, @sender_name, @sender_username, @telegram_user_id, @user_id, @privacy_scope, @forwarded, @channel_message_id, @origin, @reply_to_message_id)`);
       for (const m of merged) {
         const r = m.row as Raw;
         insert.run({
           message_id: r.message_id, topic_id: topicId, text: r.text, from_user: r.from_user, timestamp: r.timestamp,
           session_name: r.session_name ?? null, sender_name: r.sender_name ?? null, sender_username: r.sender_username ?? null,
           telegram_user_id: r.telegram_user_id ?? null, user_id: r.user_id ?? null, privacy_scope: r.privacy_scope ?? 'private',
-          forwarded: r.forwarded ?? null, channel_message_id: r.channel_message_id ?? null, origin: r.origin ?? null,
+          forwarded: r.forwarded ?? null, channel_message_id: r.channel_message_id ?? null, origin: r.origin ?? null, reply_to_message_id: r.reply_to_message_id ?? null,
         });
       }
       db.prepare(`

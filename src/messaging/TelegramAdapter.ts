@@ -307,6 +307,15 @@ export function ownMessageReplyQuote(
   return flat.length > REPLY_QUOTE_MAX_CHARS ? `${flat.slice(0, REPLY_QUOTE_MAX_CHARS - 1)}…` : flat;
 }
 
+/**
+ * The number of the message a person answers, for the log and the history. Telegram also marks every
+ * plain message in a topic as a reply to the message that created the topic: that one is no answer.
+ */
+export function answeredMessage(answeredId: unknown, isTopicCreation: boolean, threadId: unknown): { replyToMessageId?: number } {
+  if (typeof answeredId !== 'number' || !Number.isSafeInteger(answeredId) || answeredId <= 0) return {};
+  return isTopicCreation || answeredId === Number(threadId) ? {} : { replyToMessageId: answeredId };
+}
+
 interface TelegramUpdate {
   update_id: number;
   message?: {
@@ -389,6 +398,8 @@ interface LogEntry {
    * with no `forwarded` field is forwarded-UNKNOWN and does not count (fail-safe).
    */
   forwarded?: boolean;
+  /** The message this one was sent as a reply to. A hint for reading only, never a permission. */
+  replyToMessageId?: number;
   /** Set on a message typed in the native app (mobile-operator-chat), not Telegram. */
   via?: 'mobile-device';
   deviceId?: string;
@@ -935,7 +946,7 @@ export class TelegramAdapter implements MessagingAdapter {
   // Message log callback — fires on every message logged (inbound and outbound).
   // Used by TopicMemory to dual-write to SQLite for search and summarization.
   // Includes sender identity fields (Phase 1C/1D — User-Agent Topology Spec).
-  public onMessageLogged: ((entry: { messageId: number; topicId: number | null; text: string; fromUser: boolean; teamPhone?: boolean; timestamp: string; sessionName: string | null; senderName?: string; senderUsername?: string; telegramUserId?: number; forwarded?: boolean; provenance?: MessageProvenance; rowOrigin?: 'relay' | 'a2a'; senderRole?: 'owner' | 'msp' | 'team'; via?: 'mobile-device' }) => void) | null = null;
+  public onMessageLogged: ((entry: { messageId: number; topicId: number | null; text: string; fromUser: boolean; teamPhone?: boolean; timestamp: string; sessionName: string | null; senderName?: string; senderUsername?: string; telegramUserId?: number; forwarded?: boolean; replyToMessageId?: number; provenance?: MessageProvenance; rowOrigin?: 'relay' | 'a2a'; senderRole?: 'owner' | 'msp' | 'team'; via?: 'mobile-device' }) => void) | null = null;
 
   /**
    * Scope-accretion ratification observer (spec autonomous-scope-accretion-
@@ -2102,7 +2113,7 @@ export class TelegramAdapter implements MessagingAdapter {
     /** BIAS-TO-ACTION-SPEC D10: forwarded provenance from the lifeline wire.
      *  Persisted EXPLICITLY (defaults to false) so an approval
      *  reader can prove a lifeline-ingested operator row is non-forwarded. */
-    forwarded?: boolean;
+    forwarded?: boolean; replyToMessageId?: number;
     /** A native-app message: recorded with forwarded UNKNOWN so no durable-evidence
      *  reader (standing authorization, approvals) ever counts it. */
     via?: 'mobile-device';
@@ -2127,7 +2138,7 @@ export class TelegramAdapter implements MessagingAdapter {
       senderName: entry.senderName,
       senderUsername: entry.senderUsername,
       telegramUserId: entry.telegramUserId,
-      forwarded: fromApp ? undefined : entry.forwarded === true,
+      forwarded: fromApp ? undefined : entry.forwarded === true, ...(entry.replyToMessageId !== undefined ? { replyToMessageId: entry.replyToMessageId } : {}),
       ...(fromApp ? { via: 'mobile-device' as const, deviceId: entry.deviceId, eventId: entry.eventId } : {}),
       ...(fromApp && entry.senderRole ? { senderRole: entry.senderRole } : {}),
       ...(fromApp && entry.senderPerson ? { senderPerson: entry.senderPerson } : {}),
@@ -5668,7 +5679,7 @@ export class TelegramAdapter implements MessagingAdapter {
         senderUsername: entry.senderUsername,
         platformUserId: entry.telegramUserId,
         platform: 'telegram',
-        forwarded: entry.forwarded,
+        forwarded: entry.forwarded, ...(entry.replyToMessageId !== undefined ? { replyToMessageId: entry.replyToMessageId } : {}),
         ...(entry.via ? { via: entry.via, deviceId: entry.deviceId, eventId: entry.eventId } : {}),
         provenance: entry.provenance,
         ...(entry.rowOrigin ? { rowOrigin: entry.rowOrigin } : {}),
@@ -7520,7 +7531,7 @@ export class TelegramAdapter implements MessagingAdapter {
       sessionName: this.topicToSession.get(numericTopicId) ?? null,
       senderName: msg.from.first_name,
       senderUsername: msg.from.username,
-      telegramUserId: msg.from.id,
+      telegramUserId: msg.from.id, ...answeredMessage(msg.reply_to_message?.message_id, !!msg.reply_to_message?.forum_topic_created, msg.message_thread_id),
       forwarded: isForwarded,
       provenance: 'user',
     });
@@ -7927,7 +7938,7 @@ export class TelegramAdapter implements MessagingAdapter {
         sessionName: this.topicToSession.get(topicId) ?? null,
         senderName: msg.from.first_name,
         senderUsername: msg.from.username,
-        telegramUserId: msg.from.id,
+        telegramUserId: msg.from.id, ...answeredMessage(msg.reply_to_message?.message_id, !!msg.reply_to_message?.forum_topic_created, msg.message_thread_id),
         provenance: 'user',
       });
 
@@ -7986,7 +7997,7 @@ export class TelegramAdapter implements MessagingAdapter {
           sessionName: this.topicToSession.get(topicId) ?? null,
           senderName: msg.from.first_name,
           senderUsername: msg.from.username,
-          telegramUserId: msg.from.id,
+          telegramUserId: msg.from.id, ...answeredMessage(msg.reply_to_message?.message_id, !!msg.reply_to_message?.forum_topic_created, msg.message_thread_id),
           provenance: 'user',
         });
       } catch (e) { console.error(`[telegram] Voice failure log error: ${e}`); /* @silent-fallback-ok — logged; the session still gets the line below */ }
@@ -8063,7 +8074,7 @@ export class TelegramAdapter implements MessagingAdapter {
         sessionName: this.topicToSession.get(topicId) ?? null,
         senderName: msg.from.first_name,
         senderUsername: msg.from.username,
-        telegramUserId: msg.from.id,
+        telegramUserId: msg.from.id, ...answeredMessage(msg.reply_to_message?.message_id, !!msg.reply_to_message?.forum_topic_created, msg.message_thread_id),
         provenance: 'user',
       });
 
@@ -8143,7 +8154,7 @@ export class TelegramAdapter implements MessagingAdapter {
         sessionName: this.topicToSession.get(topicId) ?? null,
         senderName: msg.from.first_name,
         senderUsername: msg.from.username,
-        telegramUserId: msg.from.id,
+        telegramUserId: msg.from.id, ...answeredMessage(msg.reply_to_message?.message_id, !!msg.reply_to_message?.forum_topic_created, msg.message_thread_id),
         provenance: 'user',
       });
 

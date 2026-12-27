@@ -200,7 +200,7 @@ function keptOffMainCards(verify, deps) {
     el('span', { class: 'need-title', text: 'A helper machine no longer tests main' }),
     el('span', { class: 'need-sub', text: 'It said the main code passed its tests, but the same code failed on this machine. Other helper machines still test main. Clear it when you know why, for example after it was updated.' }),
     el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Let it test main again', onclick: () => clearKeptOff(p.machineId, deps) }),
-    el('span', { class: 'need-sub muted', text: `Machine: ${p.machineId}` }),
+    el('details', {}, el('summary', { text: 'Check the machine identifier' }), el('code', { text: p.machineId })),
   ), 'peer-main-quarantine'));
 }
 
@@ -215,7 +215,7 @@ function borrowedRunCard(verify) {
     el('span', { class: 'need-title', text: s.title }),
     el('span', { class: 'need-sub muted', text: s.sub }),
     ...s.rows.flatMap((r) => [
-      el('span', { class: 'need-sub', text: `${r.machine}: ${r.lanes.join('; ')}.` }),
+      el('span', { class: 'need-sub', text: [r.machine, r.lanes.join('; ') + '.'].filter(Boolean).join(' · ') }),
       el('span', { class: 'need-sub muted', text: r.last }),
       ...(r.dry ? [el('span', { class: 'need-sub muted', text: r.dry })] : []),
     ]));

@@ -254,8 +254,8 @@ describe('Where I am running: machineState precedence', () => {
 describe('What I am allowed to do', () => {
   const summary = { onConfirmed: 20, onUnverified: 50, onStale: 0, onBlind: 0, onDryRun: 7, off: 19, offDeviant: 7, offDarkDefault: 12, offRuntimeDivergent: 0, errored: 0, missing: 1, loadBearingGapKeys: ['a', 'b'] };
   const guards = [
-    { key: 'a.enabled', effective: 'off', offClass: 'diverged-from-default' },
-    { key: 'b.enabled', effective: 'off', offClass: 'dark-default' },
+    { key: 'monitoring.burnDetection.enabled', effective: 'off', offClass: 'diverged-from-default' },
+    { key: 'monitoring.promptGate.enabled', effective: 'off', offClass: 'dark-default' },
     { key: 'c.enabled', effective: 'on-confirmed' },
   ];
 
@@ -264,9 +264,10 @@ describe('What I am allowed to do', () => {
     expect(m.value).toBe('70 of 97 on');
     expect(m.state).toBe('attn');
   });
-  it('lists the guards that are not on, deviants before by-design', () => {
+  it('lists safety checks in priority order without internal keys', () => {
     const m = buildAllowed(ok({ summary, guards }), ok({ mandates: [] }), NOW);
-    expect(m.all.map((r: { sub?: string; main: string }) => r.main)).toEqual(['a.enabled', 'b.enabled']);
+    expect(m.all.map((r: { main: string }) => r.main)).toEqual(['Burn detection', 'Prompt gate']);
+    expect(JSON.stringify(m.all)).not.toContain('.enabled');
     expect(m.all[1].end).toBe('off by design');
   });
   it('a failed mandate read is partial, not zero', () => {

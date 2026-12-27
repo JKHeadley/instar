@@ -27,7 +27,7 @@ import { isSlackConversationKey } from '../core/SlackForwardBridge.js';
 import { resolveDevAgentGate } from '../core/devAgentGate.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import type { TopicMemory, TopicMessage, TopicRowOrigin } from './TopicMemory.js';
-import { coerceTopicRowOrigin } from './TopicMemory.js';
+import { coerceTopicRowOrigin, messageNumber } from './TopicMemory.js';
 import { rowChannelForTopicId, type RowBody, type RowIdentity, type TopicRowWriter } from './topicRowWriter.js';
 import { isStreamId, streamMachine, type StreamGap, type StreamState, type TopicRowWatermarkStore } from './topicRowWatermark.js';
 import { candidateIdForRoutingKey } from '../core/conversationIdentity.js';
@@ -58,6 +58,7 @@ export interface CarriedRowBody {
   telegramUserId?: number;
   userId?: string;
   forwarded?: boolean;
+  replyToMessageId?: number;
   /** `imported` marks a row restored through POST /topic/import (topic-history-import spec). */
   origin?: TopicRowOrigin;
 }
@@ -122,6 +123,7 @@ function rowBodyFrom(m: TopicMessage, channel: CarriedChannel, channelMessageId:
     ...(typeof m.telegramUserId === 'number' ? { telegramUserId: m.telegramUserId } : {}),
     ...(m.userId ? { userId: m.userId } : {}),
     ...(m.forwarded !== undefined ? { forwarded: m.forwarded } : {}),
+    ...(m.replyToMessageId !== undefined ? { replyToMessageId: m.replyToMessageId } : {}),
     ...(m.origin ? { origin: m.origin } : {}),
   };
 }
@@ -139,6 +141,7 @@ export function parseCarriedRowBody(raw: unknown): CarriedRowBody | null {
   if (r.sessionName !== null && r.sessionName !== undefined && typeof r.sessionName !== 'string') return null;
   const telegramUserId = typeof r.telegramUserId === 'number' && Number.isSafeInteger(r.telegramUserId) ? r.telegramUserId : undefined;
   const origin = coerceTopicRowOrigin(r.origin);
+  const replyToMessageId = messageNumber(r.replyToMessageId);
   const senderName = optStr(r.senderName, 256);
   const senderUsername = optStr(r.senderUsername, 256);
   const userId = optStr(r.userId, 256);
@@ -154,6 +157,7 @@ export function parseCarriedRowBody(raw: unknown): CarriedRowBody | null {
     ...(telegramUserId !== undefined ? { telegramUserId } : {}),
     ...(userId ? { userId } : {}),
     ...(typeof r.forwarded === 'boolean' ? { forwarded: r.forwarded } : {}),
+    ...(replyToMessageId !== undefined ? { replyToMessageId } : {}),
     ...(origin ? { origin } : {}),
   };
 }

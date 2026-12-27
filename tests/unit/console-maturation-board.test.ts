@@ -206,6 +206,16 @@ describe('rendered page (jsdom)', () => {
     expect((dom.window as unknown as { pwned?: number }).pwned).toBeUndefined();
   });
 
+  it('shows task labels without routing references or raw machine records', async () => {
+    const machine = 'm_' + 'a'.repeat(32);
+    const main = await render(board([feature('a.b', 'stalled', {
+      followUp: { state: 'linked', items: [{ ref: 'CMT-997', label: 'Review delivery' }] },
+      owners: [{ machine, source: 'local', facts: { count: 17 } }],
+    })]), '?f=a.b&open=stuck');
+    expect(main.textContent).toContain('Review delivery');
+    expect(main.textContent).not.toContain('CMT-997');
+    expect(main.textContent).not.toContain(machine);
+  });
   it('keeps technical detail behind a tap', async () => {
     const main = await render(board([feature('a.b', 'stalled')]), '?f=a.b&open=stuck');
     const tech = main.querySelector('details.mb-tech') as HTMLDetailsElement;
