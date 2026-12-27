@@ -334,7 +334,6 @@ describe('lint-dev-agent-dark-gate', () => {
       'monitoring.windowRunLiveness.cadenceExecutor.enabled',
       'monitoring.sessionReaper.enabled',
       'monitoring.agentWorktreeReaper.enabled',
-      'monitoring.diskSteward.prune.enabled',
       'monitoring.mcpProcessReaper.enabled',
       'monitoring.agentSleep.enabled',
       'monitoring.apprenticeshipCycleSla.enabled',

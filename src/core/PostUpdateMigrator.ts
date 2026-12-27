@@ -2211,7 +2211,17 @@ A message someone sends to a conversation ends in exactly one of two things: a r
 }
 
 const oldDiskCleanupLine = (port: number | string) => `- Someone replies "clear disk on <machine>" in the Disk space topic → find that machine's id in \`/disk-steward?scope=pool\`, then \`curl -X POST -H "Authorization: Bearer $AUTH" -H 'Content-Type: application/json' http://localhost:${port}/disk-steward/prune -d '{"machineId":"<id>","requestedBy":{"topicId":<topic>}}'\` (202 with a run id; \`GET /disk-steward/prune/<runId>\` for the result). It clears only the two caches, on that machine, and posts what it freed.`;
-const diskCleanupLine = (port: number | string) => oldDiskCleanupLine(port).replace(' for the result)', ' on the target machine for the result)');
+const twoCachesDiskCleanupLine = (port: number | string) => oldDiskCleanupLine(port).replace(' for the result)', ' on the target machine for the result)');
+const diskCleanupLine = (port: number | string) => twoCachesDiskCleanupLine(port).replace('It clears only the two caches, on that machine, and posts what it freed.',
+  'It clears on that machine what can be fetched or built again (npm cache over its limit, Xcode build files older than a day; on this machine also leftovers of interrupted updates) and posts what it freed. Old transcripts go only on this machine and only with `oldTranscripts` on.');
+
+/** Sentences of the Disk Steward section that stopped being true: what the cleanup clears by itself. */
+const DISK_CLEANUP_SENTENCES: ReadonlyArray<readonly [old: string, now: string]> = [
+  ['Before warning it clears two tool caches if its cleanup is on (npm cache over 5 GiB, Xcode build files older than a day) and stays quiet if that fixed it.',
+    'Before warning it clears what can be fetched again (npm cache over 5 GiB, leftovers of interrupted updates) and stays quiet if that fixed it.'],
+  ["Cleanup is off by default and on for development agents; it never touches worktrees, agent state or the operator's files.",
+    "Cleanup is on by default (`monitoring.diskSteward.prune.enabled`; a value already set stays). Two kinds have their own switch in the same place, off by default: `xcodeBuildFiles` (older than a day) and `oldTranscripts` (the oldest superseded ones over 2 GiB; they do not come back). It never touches worktrees or the operator's files."],
+];
 
 /**
  * The Disk Steward section, one definition for fresh agents and updated ones.
@@ -2221,7 +2231,7 @@ export function DISK_STEWARD_CLAUDEMD_SECTION(port: number | string): string {
   return `
 ## Disk Steward
 
-Every machine watches its own free space (every 15 minutes, inside the agent server, standbys included) and posts in the "Disk space (all machines)" topic when it gets low: under 15% or 100 GiB free (capped at 30% of small disks), more often under 10% or 60 GiB or when it is on track to fill within 3 days, and always when it reaches the 5% line where uploads are refused. Before warning it clears two tool caches if its cleanup is on (npm cache over 5 GiB, Xcode build files older than a day) and stays quiet if that fixed it. Only the awake machine posts, for every machine; each post names the machine. Cleanup is off by default and on for development agents; it never touches worktrees, agent state or the operator's files.
+Every machine watches its own free space (every 15 minutes, inside the agent server, standbys included) and posts in the "Disk space (all machines)" topic when it gets low: under 15% or 100 GiB free (capped at 30% of small disks), more often under 10% or 60 GiB or when it is on track to fill within 3 days, and always when it reaches the 5% line where uploads are refused. ${DISK_CLEANUP_SENTENCES[0][1]} Only the awake machine posts, for every machine; each post names the machine. ${DISK_CLEANUP_SENTENCES[1][1]}
 - Read it, never guess: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/disk-steward\` (this machine: level, free bytes, forecast, last post, last cleanup, biggest folders, and \`wholeDisk\`: once a day, which agents and home folders use the whole disk, with what was not opened) and \`?scope=pool\` (every machine, read live; an unreachable one is listed with its error).
 - **When to use** (PROACTIVE): someone asks how full a machine is, why an upload was refused, or what is taking the space → read \`/disk-steward?scope=pool\` and answer from it in plain words.
 ${diskCleanupLine(port)}
@@ -16685,12 +16695,18 @@ Every session shutoff — and every REFUSED shutoff (protected, not-lease-holder
       patched = true;
       result.upgraded.push('CLAUDE.md: added Disk Steward section');
     } else {
-      const old = oldDiskCleanupLine(this.config.port ?? 4040);
-      const lines = content.split('\n');
-      if (lines.includes(old)) {
-        content = lines.map(line => line === old ? diskCleanupLine(this.config.port ?? 4040) : line).join('\n');
+      for (const [was, now] of DISK_CLEANUP_SENTENCES) if (content.includes(was)) {
+        content = content.replace(was, () => now);
         patched = true;
-        result.upgraded.push('CLAUDE.md: clarified where to check a remote cleanup');
+        result.upgraded.push('CLAUDE.md: corrected what the disk cleanup clears by itself');
+      }
+      const port = this.config.port ?? 4040;
+      const stock = [oldDiskCleanupLine(port), twoCachesDiskCleanupLine(port)];
+      const lines = content.split('\n');
+      if (lines.some(line => stock.includes(line))) {
+        content = lines.map(line => stock.includes(line) ? diskCleanupLine(port) : line).join('\n');
+        patched = true;
+        result.upgraded.push('CLAUDE.md: clarified what a requested cleanup clears and where to check it');
       } else {
         result.skipped.push('CLAUDE.md: Disk Steward section already present');
       }
@@ -21270,21 +21286,24 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       result.upgraded.push(`config.json: dispatch polling of the old unsigned address turned off (was ${legacyDispatch}); the dispatch record is kept`);
     }
 
-    // Disk Steward cleanup (docs/specs/disk-steward.md): on for development agents
-    // first. Runs BEFORE applyDefaults so the default `false` cannot pre-empt it;
-    // writes an explicit value the operator can see and flip, and never changes a
-    // value that is already set (idempotent).
-    if ((config as { developmentAgent?: unknown }).developmentAgent === true) {
+    // Disk Steward cleanup (docs/specs/disk-steward.md): an agent whose cleanup already runs keeps
+    // all four kinds; Xcode build files and old transcripts are off for everyone else. Runs BEFORE
+    // applyDefaults so those `false` defaults cannot pre-empt it; never changes a value that is set.
+    {
       const monitoring = (config.monitoring && typeof config.monitoring === 'object') ? config.monitoring as Record<string, unknown> : {};
       const ds = (monitoring.diskSteward && typeof monitoring.diskSteward === 'object') ? monitoring.diskSteward as Record<string, unknown> : {};
       const prune = (ds.prune && typeof ds.prune === 'object') ? ds.prune as Record<string, unknown> : {};
-      if (prune.enabled === undefined) {
-        prune.enabled = true;
+      const added: string[] = [];
+      if (prune.enabled === undefined && (config as { developmentAgent?: unknown }).developmentAgent === true) { prune.enabled = true; added.push('enabled'); }
+      if (prune.enabled === true) for (const kind of ['xcodeBuildFiles', 'oldTranscripts']) {
+        if (prune[kind] === undefined) { prune[kind] = true; added.push(kind); }
+      }
+      if (added.length) {
         ds.prune = prune;
         monitoring.diskSteward = ds;
         config.monitoring = monitoring;
         patched = true;
-        result.upgraded.push('config.json: disk steward cache cleanup turned on for this development agent');
+        result.upgraded.push(`config.json: disk steward cleanup keeps every kind it already clears (${added.join(', ')} set)`);
       }
     }
 

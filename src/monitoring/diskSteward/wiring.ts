@@ -26,7 +26,7 @@ export interface DiskStewardConfig {
   sampleIntervalMs?: number;
   topicId?: number | null;
   warnPercent?: number; warnMinGiB?: number; escalatePercent?: number; escalateMinGiB?: number; forecastEscalateDays?: number;
-  prune?: { enabled?: boolean; dryRun?: boolean; minIntervalMs?: number; npmCacheMaxGiB?: number };
+  prune?: { enabled?: boolean; dryRun?: boolean; minIntervalMs?: number; npmCacheMaxGiB?: number; xcodeBuildFiles?: boolean; oldTranscripts?: boolean };
 }
 
 export interface DiskStewardWiringInput {
@@ -68,6 +68,10 @@ export function createDiskSteward(input: DiskStewardWiringInput): { steward: Dis
   const runner = new PruneRunner({
     stateDir: stewardDir, agent: input.agentName, agentHome: input.agentHome, mainScript, nodePath: process.execPath,
     npmCacheMaxGiB: () => num(dsCfg().prune?.npmCacheMaxGiB, 5), auditPath,
+    autoSkip: () => {
+      const p = dsCfg().prune;
+      return [...(p?.xcodeBuildFiles === true ? [] : ['derived-data' as const]), ...(p?.oldTranscripts === true ? [] : ['context-archive' as const])];
+    },
   });
 
   let topicIdCache: number | null = null;

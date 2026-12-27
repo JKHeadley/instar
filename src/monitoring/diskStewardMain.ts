@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { pruneNpmCache, pruneDerivedData, realPruneSeams, type CategoryResult, type PruneSeams } from './diskSteward/pruneCategories.js';
+import { pruneNpmCache, pruneDerivedData, realPruneSeams, type CategoryId, type CategoryResult, type PruneSeams } from './diskSteward/pruneCategories.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { pruneContextArchive, CONTEXT_ARCHIVE_DEFAULT_MAX_GIB } from './diskSteward/pruneContextArchive.js';
 import { pruneUpdateLeftovers } from './diskSteward/pruneUpdateLeftovers.js';
@@ -29,6 +29,8 @@ export interface PruneChildInput {
   requestedBy?: { sessionId?: string; topicId?: number } | null;
   dryRun: boolean;
   npmCacheMaxGiB: number;
+  /** Kinds an automatic cleanup leaves alone because their own switch is off. */
+  skip?: CategoryId[];
   /** Transcript archive limit (context-budget §9.7); absent ⇒ the default. */
   contextArchiveMaxGiB?: number;
   categoryBudgetMs: number;
@@ -185,7 +187,7 @@ export async function runPruneChild(input: PruneChildInput, seams: PruneSeams = 
   try {
     if (got) {
       categories.push(await pruneNpmCache(seams, { dryRun: input.dryRun, maxGiB: input.npmCacheMaxGiB, budgetMs: input.categoryBudgetMs, agentHomeDev }));
-      categories.push(await pruneDerivedData(seams, { dryRun: input.dryRun, budgetMs: input.categoryBudgetMs, agentHomeDev }));
+      if (!input.skip?.includes('derived-data')) categories.push(await pruneDerivedData(seams, { dryRun: input.dryRun, budgetMs: input.categoryBudgetMs, agentHomeDev }));
     } else {
       for (const c of ['npm-cache', 'derived-data'] as const) {
         categories.push({ category: c, plannedBytes: 0, plannedItems: 0, removedItems: 0, bytesFreed: 0, skipped: 'another-agent-running' });
@@ -197,7 +199,7 @@ export async function runPruneChild(input: PruneChildInput, seams: PruneSeams = 
   if (!input.cachesOnly) {
     // The transcript archive is this agent's own state (no shared lock): over its
     // limit, oldest-superseded spans outside the current phase are evicted.
-    try {
+    if (!input.skip?.includes('context-archive')) try {
       categories.push(pruneContextArchive({
         stateDir: path.join(input.agentHome, '.instar'), dryRun: input.dryRun,
         maxGiB: input.contextArchiveMaxGiB ?? CONTEXT_ARCHIVE_DEFAULT_MAX_GIB, budgetMs: input.categoryBudgetMs,
