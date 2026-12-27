@@ -1,4 +1,4 @@
-import { chatRequestLinks } from './needs-strip.js';
+import { chatRequestLinks, setInboxMode } from './needs-strip.js';
 import { machineNames } from './home-model.js';
 // Conversations (docs/specs/dashboard-conversations-browser-device.md §4.8): the iPhone app's chats
 // in the dashboard — app conversations, Telegram topics and Slack conversations, newest first; the
@@ -497,7 +497,11 @@ class ChatsPage {
     this.requestHost = document.getElementById('needsStrip');
     const updateLinks = () => { if (this.live) this.paintList(); };
     this.requestHost?.addEventListener('chat-requests', updateLinks);
-    this.stopChatLinks = () => this.requestHost?.removeEventListener('chat-requests', updateLinks);
+    setInboxMode(this.requestHost, this.listView === 'inbox');
+    this.stopChatLinks = () => {
+      this.requestHost?.removeEventListener('chat-requests', updateLinks);
+      setInboxMode(this.requestHost, false);
+    };
     this.pendingEl = el('section', { class: 'chat-pending', 'aria-label': 'Saved messages', hidden: true });
     const newBtn = el('button', { class: 'btn-primary chat-new', type: 'button', text: 'New conversation' });
     this.newBtn = newBtn;
@@ -720,6 +724,7 @@ class ChatsPage {
   }
   setListView(view) {
     this.listView = listViewFrom(view);
+    setInboxMode(this.requestHost, this.listView === 'inbox');
     try { localStorage.setItem(LIST_VIEW_KEY, this.listView); } catch { /* blocked: the choice lasts for this page */ }
     this.paintList();
   }
