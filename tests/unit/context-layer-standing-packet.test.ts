@@ -34,6 +34,8 @@ afterEach(() => { for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, {
 
 const meta = (at = Date.UTC(2026, 10, 10, 12), last: number | null = 10): LayerMeta => ({ author: { sessionId: 's1', machine: 'm1', model: 'opus', kind: 'derived' }, asOf: { at, lastMessageId: last } });
 
+const PURPOSE = '"Stop the drift." (the operator\'s own words, message 7 of November 9, 2026; chosen by an agent, not approved by the operator as the purpose)';
+
 interface Topic { stateDir: string; store: LayerStore; rows: Map<number, { text: string; timestamp: string }>; src: PacketRowSource }
 
 function topic(): Topic {
@@ -129,7 +131,7 @@ describe('assembleStandingPacket', () => {
   it('missing layers are disclosed in-band, and the packet still verifies', () => {
     const t = topic();
     const p = build(t);
-    expect(p.full).toContain('absent: the Anchor has not been evaluated');
+    expect(p.full).toContain(`${SECTION.anchor}\nabsent: no purpose is shown for this topic (none is recorded). Do not take its first message for one.`);
     expect(p.full).toContain('absent: no decision or evolution');
     expect(p.full).toContain('absent: no operator message has been listed');
     expect(p.full).toContain('absent: no current-work layer has been written');
@@ -137,6 +139,20 @@ describe('assembleStandingPacket', () => {
     expect(p.full).toContain('absent: no chunk or range summary');
     expect(p.sections.find((s) => s.key === 'h1')).toMatchObject({ present: false });
     expect(verifyStandingPacket(p, t.src).ok).toBe(true);
+  });
+
+  it('the first message is never shown as what the topic is for, also when an older record names it so', () => {
+    const t = topic();
+    realistic(t);
+    const top = (p: ReturnType<typeof build>) => p.full.slice(p.full.indexOf(SECTION.anchor), p.full.indexOf(SECTION.ledger));
+    expect(t.store.read(T, 'anchor', 'current')).toMatchObject({ status: 'anchored' });
+    expect(top(build(t))).not.toContain('Build the context budget');
+    t.src.purpose = () => ({ problem: 'the sentence chosen for it does not stand in message #7 of the operator' });
+    expect(top(build(t))).toContain('(the sentence chosen for it does not stand in message #7 of the operator)');
+    t.src.purpose = () => { throw new Error('unreadable'); };
+    const p = build(t);
+    expect(top(p)).toContain('(it could not be read)');
+    expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
   });
 
   it('over budget, H3 is dropped first and everything else stays (the first reduction rung)', () => {
@@ -155,8 +171,9 @@ describe('assembleStandingPacket', () => {
     expect(verifyStandingPacket(p, t.src).ok).toBe(true);
   });
 
-  it('far over budget: H3, then the chunk list, then protected rows — each whole or omitted and listed, the Anchor and newest turns first', () => {
+  it('far over budget: H3, then the chunk list, then protected rows — each whole or omitted and listed, the purpose and newest turns first', () => {
     const t = topic();
+    t.src.purpose = () => ({ line: PURPOSE });
     realistic(t, { turnChars: 1400, h3Chars: 8000 });
     const p = build(t);
     expect(p.delivered.length).toBeLessThanOrEqual(STANDING_PACKET_DELIVERED_MAX_CHARS);
@@ -166,7 +183,7 @@ describe('assembleStandingPacket', () => {
     // Never cut: each delivered span is a whole row.
     for (const s of p.deliveredSpans) expect(p.delivered.slice(s.start, s.start + s.length)).toBe(t.rows.get(s.messageId)!.text);
     const delivered = new Set(p.deliveredSpans.map((s) => s.messageId));
-    expect(delivered.has(1)).toBe(true);    // the Anchor
+    expect(p.delivered).toContain(`${SECTION.anchor}\n${PURPOSE}\n`);
     expect(delivered.has(18)).toBe(true);   // the newest operator turn
     expect(delivered.has(4)).toBe(false);   // the oldest turn is the first protected row to go
     expect(p.delivered).toMatch(/Left out here for size \(\d+\), by section: [^\n]*h3 1/);
@@ -185,7 +202,7 @@ describe('assembleStandingPacket', () => {
     const p = build(t);
     expect(p.delivered.length).toBeLessThanOrEqual(STANDING_PACKET_DELIVERED_MAX_CHARS);
     expect(p.delivered).not.toContain('FRAME x');
-    expect(p.omitted).toContain('Anchor message #1 (8006 characters)');
+    expect(p.omitted).toContain('operator message #1 (8006 characters)');
     expect(p.delivered).toContain('small newest turn');
     expect(verifyStandingPacket(p, t.src).ok).toBe(true);
   });
@@ -201,7 +218,7 @@ describe('assembleStandingPacket', () => {
 });
 
 describe('a mature topic still stages (one placeholder per section, never per row)', () => {
-  it('20 recent turns of ~400 characters and 20 live ledger entries: verified, under budget, Anchor and newest turn delivered', () => {
+  it('20 recent turns of ~400 characters and 20 live ledger entries: verified, under budget, newest turn delivered', () => {
     const t = topic();
     for (let id = 1; id <= 40; id++) opRow(t, id, `M${id}: ${'operator words here; '.repeat(19)}`.slice(0, 400));
     anchor(t, [1]);
@@ -213,7 +230,6 @@ describe('a mature topic still stages (one placeholder per section, never per ro
     if (!r.ok) return;
     expect(r.packet.delivered.length).toBeLessThanOrEqual(STANDING_PACKET_DELIVERED_MAX_CHARS);
     const ids = new Set(r.packet.deliveredSpans.map((s) => s.messageId));
-    expect(ids.has(1)).toBe(true);
     expect(ids.has(40)).toBe(true);
     expect(r.packet.deliveredSpans.length).toBeGreaterThanOrEqual(8);    // most of the budget carries the operator's words
     expect(r.packet.delivered.match(/\(left out for size here: /g)!.length).toBeLessThanOrEqual(7);
@@ -228,10 +244,9 @@ describe('older operator messages that the packet does not carry are counted', (
   it('beyond the newest 20 it says how many are missing and how to find them, and no longer calls itself whole', () => {
     const t = topic();
     said(t, 1, 40);
-    anchor(t, [1]);
     const p = build(t);
-    expect(new Set(p.fullSpans.map((s) => s.messageId)).size).toBe(21);
-    expect(p.full.split('\n')).toContain(line(19));
+    expect(new Set(p.fullSpans.map((s) => s.messageId)).size).toBe(20);
+    expect(p.full.split('\n')).toContain(line(20));
     expect(p.full).not.toContain(WHOLE);
     expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
   });
@@ -287,10 +302,10 @@ describe('older operator messages that the packet does not carry are counted', (
     const whole = new Set(p.fullSpans.map((s) => s.messageId)).size;
     const begun = [...p.full.matchAll(/^- #\d+ · .* · begins: /gm)].length;
     const counted = Number(/^\((\d+) more, not listed/m.exec(p.full)![1]);
-    expect(whole + begun + counted).toBe(301);
+    expect(whole + begun + counted).toBe(300);
     const lines = p.full.split('\n');
-    expect(lines).toContain(line(99));
-    expect(lines.indexOf(line(99))).toBeLessThan(lines.findIndex((l) => l.startsWith('Every operator message this packet would quote')));
+    expect(lines).toContain(line(100));
+    expect(lines.indexOf(line(100))).toBeLessThan(lines.findIndex((l) => l.startsWith('Every operator message this packet would quote')));
     expect(p.full.length).toBeLessThanOrEqual(STANDING_PACKET_FULL_TARGET_CHARS);
     expect(p.delivered.length).toBeLessThanOrEqual(STANDING_PACKET_DELIVERED_MAX_CHARS);
     expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
@@ -300,15 +315,13 @@ describe('older operator messages that the packet does not carry are counted', (
 describe('the agent\'s last reply and unsafe characters', () => {
   it('the full packet stays near 40,000 characters: the first in priority whole, the rest one line each, the oldest lines counted', () => {
     const t = topic();
-    opRow(t, 1, 'Build the context budget.');
-    anchor(t, [1]);
-    for (let i = 2; i <= 400; i++) { opRow(t, i, `Decision ${i}: ${'keep it simple and tell me after; '.repeat(12)}`.trim()); decision(t, `dc-${i}`, i); }
+    for (let i = 1; i <= 400; i++) { opRow(t, i, `Decision ${i}: ${'keep it simple and tell me after; '.repeat(12)}`.trim()); decision(t, `dc-${i}`, i); }
     layers(t, { chunks: 2 });
     const p = build(t);
     expect(p.full.length).toBeLessThanOrEqual(STANDING_PACKET_FULL_TARGET_CHARS);
     expect(p.full.length).toBeGreaterThan(STANDING_PACKET_FULL_TARGET_CHARS - 2_000);
     const whole = new Set(p.fullSpans.map((s) => s.messageId));
-    expect([1, 400, 399, 398].every((i) => whole.has(i))).toBe(true);
+    expect([400, 399, 398].every((i) => whole.has(i))).toBe(true);
     for (const s of p.fullSpans) expect(p.full.slice(s.start, s.start + s.length)).toBe(t.rows.get(s.messageId)!.text);
     const lines = [...p.full.matchAll(/^- #(\d+) · 2026-11-1\S+Z · decision · derived-settled · begins: Decision \d+: keep it/gm)].map((m) => Number(m[1]));
     expect(lines.length).toBeGreaterThan(50);
@@ -321,10 +334,9 @@ describe('the agent\'s last reply and unsafe characters', () => {
     expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
   });
 
-  it('the framing and the newest messages stay whole whatever their size; a shortened entry keeps its status, and references say where it went', () => {
+  it('the purpose and the newest messages stay whole whatever their size; a shortened entry keeps its status, and references say where it went', () => {
     const t = topic();
-    opRow(t, 1, 'Build the context budget.');
-    anchor(t, [1]);
+    t.src.purpose = () => ({ line: PURPOSE });
     for (let i = 2; i <= 60; i++) opRow(t, i, `Wish ${i}: ${'say it plainly and short; '.repeat(20)}`.trim());
     const long = `Newest and long: ${'one more detail; '.repeat(2_800)}`.trim();
     expect(long.length).toBeGreaterThan(44_000);
@@ -333,7 +345,8 @@ describe('the agent\'s last reply and unsafe characters', () => {
     layers(t, { chunks: 2 });
     const p = build(t);
     const whole = new Set(p.fullSpans.map((s) => s.messageId));
-    expect([1, 59, 60, 61].every((i) => whole.has(i))).toBe(true);
+    expect(p.full).toContain(PURPOSE);
+    expect([59, 60, 61].every((i) => whole.has(i))).toBe(true);
     expect(whole.has(45)).toBe(false);
     expect(p.full).toMatch(/^- #45 · 2026-11-10T10:45:00Z · decision · settled · begins: Wish 45: /m);
     expect(p.full).toContain('[#45 · one line below]');
@@ -357,8 +370,8 @@ describe('the agent\'s last reply and unsafe characters', () => {
     decision(t, 'dc-six-new', 6);
     const p = build(t);
     const ids = new Set(p.deliveredSpans.map((s) => s.messageId));
-    // The framing, the newest three and the lasting ones, old as they are; single orders only get what is left.
-    expect([1, 58, 59, 60, 2, 3, 6].every((i) => ids.has(i))).toBe(true);
+    // The newest three and the lasting ones, old as they are; single orders only get what is left.
+    expect([58, 59, 60, 2, 3, 6].every((i) => ids.has(i))).toBe(true);
     expect(ids.has(4)).toBe(false);
     expect(ids.has(5)).toBe(false);
     expect(p.delivered).not.toContain('quoted above');
@@ -402,8 +415,8 @@ describe('the agent\'s last reply and unsafe characters', () => {
     for (const o of [{ marked: false }, { marked: false, newest: `Long: ${'one more detail; '.repeat(2_800)}`.trim() }, { summary: story.slice(0, 4).join('\n\n') }]) expect(full(45, o).view).not.toContain('left out');
   });
 
-  /** Every live decision rests on the framing, so its line in the list only points there. */
-  function decisionsOnTheFraming(h3Chars: number): Topic {
+  /** Every live decision rests on one message: the first quotes it, the lines of the others only point there. */
+  function decisionsOnOneMessage(h3Chars: number): Topic {
     const t = topic();
     opRow(t, 1, 'Build the context budget. Never cut my words.');
     opRow(t, 2, 'Go on.');
@@ -413,20 +426,20 @@ describe('the agent\'s last reply and unsafe characters', () => {
     return t;
   }
 
-  it('decisions the short text does not list are counted, also when all of them rest on the framing', () => {
-    const t = decisionsOnTheFraming(9_000);
+  it('decisions the short text does not list are counted, also when all of them rest on one message', () => {
+    const t = decisionsOnOneMessage(9_000);
     const p = build(t);
-    expect(p.delivered).toContain(`${SECTION.ledger}\n(left out for size here: 6 of 6; see the full packet)`);
-    expect(p.omitted.filter((x) => x.startsWith('ledger entry '))).toHaveLength(6);
+    expect(p.delivered).toContain('(left out for size here: 5 of 6; see the full packet)');
+    expect(p.omitted.filter((x) => x.startsWith('ledger entry '))).toHaveLength(5);
     expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
   });
 
   it('a short text that lacks only such lines does not call itself the whole packet', () => {
-    const t = decisionsOnTheFraming(200);
+    const t = decisionsOnOneMessage(200);
     const whole = build(t, 100_000);
     expect(whole.reduced).toBe(false);
     const p = build(t, whole.full.length - 1);
-    expect(p.omitted).toHaveLength(6);
+    expect(p.omitted).toHaveLength(5);
     expect(p.omitted.every((x) => x.startsWith('ledger entry '))).toBe(true);
     expect(p.reduced).toBe(true);
     expect(p.delivered).not.toContain('this is the whole packet');
@@ -551,13 +564,14 @@ describe('entries without the operator\'s words', () => {
 });
 
 describe('renderKeepInstructions (the PreCompact producer)', () => {
-  it('Anchor, live ledger and H1, verbatim and whole, under the keep ceiling', () => {
+  it('the purpose with its note, live ledger and H1, verbatim and whole, under the keep ceiling', () => {
     const t = topic();
     realistic(t);
+    t.src.purpose = () => ({ line: PURPOSE });
     const k = renderKeepInstructions(t.store, t.src, T);
     expect(k.text.length).toBeLessThanOrEqual(5000);
     expect(k.text.startsWith('When you write this compaction summary')).toBe(true);
-    expect(k.text).toContain(t.rows.get(1)!.text);
+    expect(k.text).toContain(`${SECTION.anchor}\n${PURPOSE}\n`);
     expect(k.text).toContain(t.rows.get(10)!.text);
     expect(k.text).toContain('--- CURRENT WORK (H1, derived) ---');
     expect(k.text).not.toContain(SECTION.recent);

@@ -17,6 +17,7 @@ import type { ContextLayers } from './contextLayersBoot.js';
 import { CONTEXT_LAYERS_FEATURE_ID } from './contextLayersBoot.js';
 import { isSystemOrProxyMessage } from '../../messaging/shared/isSystemOrProxyMessage.js';
 import { StandingPacketStager, type PacketRowSource } from './standingPacket.js';
+import { purposeLine, type PurposeSources } from './purposeLine.js';
 import { topicRef } from '../../messaging/shared/topicRef.js';
 import { CLAUDE_CODE_FRAMEWORK } from '../../core/frameworkFacts.js';
 
@@ -62,12 +63,21 @@ export function wireStandingPacket(o: {
   /** Running sessions on this machine (SessionManager.listRunningSessions). */
   sessions: () => Array<{ id: string; telegramTopicId?: number | null; framework?: string }>;
   debounceMs?: number;
+  /** The purpose the operator approved for a conversation, and the operator's time zone. */
+  approvedPurpose?: PurposeSources['approved'];
+  timezone?: string;
 }): StandingPacketStager {
   const lastReported = new Map<string, number>();
   const stager = new StandingPacketStager({
     stateDir: o.stateDir,
     store: o.layers.store,
-    rows: packetRowSource(o.topicMemory),
+    rows: {
+      ...packetRowSource(o.topicMemory),
+      purpose: (topicId) => purposeLine(topicId, {
+        stateDir: o.stateDir, approved: o.approvedPurpose, timezone: o.timezone,
+        operatorMessage: (t, m) => o.layers.userCorpus()?.operatorMessage(t, m) ?? null,
+      }),
+    },
     intent: o.intent,
     refreshCorpus: (topicId) => o.layers.refreshUserCorpus(topicId),
     restoredIsOperators: (topicId, messageId) => o.layers.userCorpus()?.restoredIsOperators(topicId, messageId) ?? false,
