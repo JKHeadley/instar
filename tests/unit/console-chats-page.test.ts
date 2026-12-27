@@ -286,6 +286,21 @@ function verifySigned(c: Call, publicKey: string, host = 'localhost:4040') {
 }
 
 describe('Conversations page', () => {
+  it('offers Check in without a link back to the same list when there is no Chief conversation', async () => {
+    const { doc } = await boot(c => {
+      if (c.url === '/chief-of-staff') return { status: 200, body: {
+        lease: { live: false }, conversationKey: null, projects: [{ conversationKey: 'telegram:33', parked: true }],
+      } };
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 503 };
+    }, '#/work/chats?checkIn=1');
+    const card = doc.querySelector('.cos-need-slot');
+    expect(card?.querySelector('.need-title')?.textContent).toContain('paused until you check in');
+    expect(card?.textContent).not.toContain('Chief of Staff conversation');
+    expect(card?.querySelector('button')?.textContent).toBe('Check in');
+    expect(card?.querySelector('a')).toBeNull();
+    expect(calls.some(c => c.url === '/chief-of-staff/check-in')).toBe(false);
+  });
+
   it('switched off: the off text, and no conversation is read', async () => {
     const { doc } = await boot((c) => (c.url.startsWith('/mobile/browser-devices/status') ? { status: 503 } : undefined));
     expect(doc.body.textContent).toContain('Conversations in the dashboard are switched off on this agent.');

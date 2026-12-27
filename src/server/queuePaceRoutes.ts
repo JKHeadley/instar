@@ -14,7 +14,7 @@ import { QUEUE_IDS, QUEUE_LABELS, QUEUE_PACE_SCHEMA, REPO_RE, type QueueId, type
 import { isQueuePaceEnabled, type QueuePaceLedger, type QueuePaceQueueView } from '../monitoring/QueuePaceLedger.js';
 
 const MAX_PEER_BYTES = 256 * 1024;
-const VERDICTS: ReadonlySet<string> = new Set(['falling-behind', 'catching-up', 'holding', 'shrinking-by-exits', 'unknown', 'owner-not-serving']);
+const VERDICTS: ReadonlySet<string> = new Set(['falling-behind', 'catching-up', 'holding', 'stands-still', 'shrinking-by-exits', 'unknown', 'owner-not-serving']);
 const KINDS: ReadonlySet<string> = new Set(['person', 'quota', 'cap', 'worker', 'unknown']);
 /** A peer's free-text bottleneck detail is never relayed: the reason is re-worded here from its kind. */
 const PEER_DETAIL: Record<string, string> = {

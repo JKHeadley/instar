@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "slug": "group-kept-files-and-direct-reminders",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T02:30:17.699Z",
+  "artifactPath": "upgrades/side-effects/group-kept-files-and-direct-reminders.md",
+  "artifactSha256": "a88c2830da855965285a3f63fbfbbd4dff65890d4ae8f01fe695f9b285625968",
+  "coveredFiles": [
+    "dashboard/console/chats.js",
+    "dashboard/console/needs-model.js",
+    "dashboard/console/pace-model.js",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/credentialSweepRunner.ts",
+    "src/core/credentialSweeper.ts",
+    "src/monitoring/QueuePace.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/mobileConsolePagesRoutes.ts",
+    "src/server/queuePaceRoutes.ts",
+    "src/templates/hooks/grounding-before-messaging.sh",
+    "tests/e2e/queue-pace-alive.test.ts",
+    "tests/integration/needs-owner-admission-replay-fidelity.test.ts",
+    "tests/integration/queue-pace-route.test.ts",
+    "tests/unit/console-chats-page.test.ts",
+    "tests/unit/console-chief-of-staff-needs.test.ts",
+    "tests/unit/console-pace.test.ts",
+    "tests/unit/grounding-hook-block-stderr.test.ts",
+    "tests/unit/mobile-native-console-pages.test.ts",
+    "tests/unit/needs-owner-source-adapters.test.ts",
+    "tests/unit/queue-pace.test.ts",
+    "tests/unit/sec164-sweeper.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/kept-files-and-direct-reminders.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-kept-files-and-direct-reminders.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a45967264a54aca02aa49dc4939189cb36ed9d7addf7c2f5d4e4b2d5b947e71d",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-27T02:30:19.351Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

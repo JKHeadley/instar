@@ -1,0 +1,168 @@
+{
+  "ts": "2026-12-27T02:30:50.158Z",
+  "slug": "group-kept-files-and-direct-reminders",
+  "headCommit": "d4d15017522a9e2d74eddaae8665ceb32a22730b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 11,
+  "loc": 203,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats.js",
+      "dashboard/console/needs-model.js",
+      "dashboard/console/pace-model.js",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/credentialSweepRunner.ts",
+      "src/core/credentialSweeper.ts",
+      "src/monitoring/QueuePace.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/mobileConsolePagesRoutes.ts",
+      "src/server/queuePaceRoutes.ts",
+      "src/templates/hooks/grounding-before-messaging.sh"
+    ],
+    "addedLines": 173,
+    "deletedLines": 30
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a45967264a54aca02aa49dc4939189cb36ed9d7addf7c2f5d4e4b2d5b947e71d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T02-30-17-699Z-group-kept-files-and-direct-reminders-bf984601.json",
+      "hash": "3868b95270d9e135269b62fa4929fe30a66cdfdd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-kept-files-and-direct-reminders.md",
+      "hash": "c3f577a74fc9d82fd90a5b5082e429105a7ab405",
+      "stagedHash": "c3f577a74fc9d82fd90a5b5082e429105a7ab405"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 380
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1561
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 846
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 14,
+        "deleted": 8,
+        "baseBlob": "094a09c5085ac47eb357c6b8520296bb43303aa6",
+        "stagedBlob": "af87899385b0dc5275696004dafc58ca4d313145"
+      },
+      {
+        "path": "dashboard/console/needs-model.js",
+        "added": 13,
+        "deleted": 7,
+        "baseBlob": "2cb0b0698004d4f3b83e7c7233ea070d8f4c5903",
+        "stagedBlob": "9d50c259ba0d763600a98855984112c81aa8097d"
+      },
+      {
+        "path": "dashboard/console/pace-model.js",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "dd7064d11f7b354a51fc33fbb4c6ec9a469275cd",
+        "stagedBlob": "414f410fb0274907f7f8511421f589876e3c72a4"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 38,
+        "deleted": 1,
+        "baseBlob": "00784823ab6bcd8151ce75346dabc507e8d4c597",
+        "stagedBlob": "827e6f6a14a9048717088b8407ad79df36ae4c27"
+      },
+      {
+        "path": "src/core/credentialSweepRunner.ts",
+        "added": 8,
+        "deleted": 4,
+        "baseBlob": "b1a0210cba51a059a51d63d30442eb4e12b9b208",
+        "stagedBlob": "883f9e440024d10b647f0aa1ca33ac936fe39e45"
+      },
+      {
+        "path": "src/core/credentialSweeper.ts",
+        "added": 43,
+        "deleted": 2,
+        "baseBlob": "c81c5358578d0bbf41e798db20a19f55dc0e3165",
+        "stagedBlob": "bab898392a46eb29944bacf70185eaf1ce7b0ee1"
+      },
+      {
+        "path": "src/monitoring/QueuePace.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "bdc47f3653ee26f1a39653dd68ae9550b6d9f7ec",
+        "stagedBlob": "a44e23bbc71a98954f3a74b33bacd26a34074b0f"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "65c3af6484bec7da5cd4fd6f8d7744237cd68ef1",
+        "stagedBlob": "e2b17d11f316cbdc4a9bbeecc1099c267975e151"
+      },
+      {
+        "path": "src/server/mobileConsolePagesRoutes.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "f04d762f0dc07da75ef935e160077b6542a486df",
+        "stagedBlob": "3b581e013bf2bd81cdbfcc5248a45951895799db"
+      },
+      {
+        "path": "src/server/queuePaceRoutes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "c50647a0c2d1932e5c82c6ed7c2b253c707dba64",
+        "stagedBlob": "c5ba4e7da6990e7284546050179569ec3223b414"
+      },
+      {
+        "path": "src/templates/hooks/grounding-before-messaging.sh",
+        "added": 38,
+        "deleted": 1,
+        "baseBlob": "b8ca373891d7017e73e8626eb52f142a1eb9e408",
+        "stagedBlob": "61321bb4029eef4048709a8104bb4cc89e67bdf2"
+      }
+    ]
+  }
+}

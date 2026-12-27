@@ -24914,8 +24914,45 @@ except Exception:
     print('')" 2>/dev/null)"
 fi
 
+# Text that a command only writes into a file is not a message. Prints the command without such text; a send outside
+# of it stays and is found. When the file is named again in the same command (run, or handed to a sender), the text
+# counts, unless it is python or javascript that neither reaches the network nor starts a program.
+outside_written_files() {
+  printf '%s' "$1" | python3 -c '
+import re, sys
+t = sys.stdin.read()
+opener = re.compile(r"""(?:^|[;&(]|\\s)(?:cat\\s*>>?\\s*(?P<file>[^\\s<>|;&()]+)|(?:python3?|node)(?:\\s+-\\w+)*(?:\\s+-(?:\\s+[\\w./-]+)*)?)\\s*<<\\s*(?P<q>["\\x27])(?P<end>\\w+)(?P=q)\\s*(?:(?:&&|;)[^|]*)?$""")
+reaches = re.compile(r"curl|wget|https?:|localhost|127\\.0\\.0\\.1|fetch\\s*\\(|[\\x22\\x27](?:node:)?(?:https?|http2|net|tls)[\\x22\\x27]|(?:from|import)\\s+http|http\\.client|\\b(?:requests|socket|aiohttp|httpx)\\b|urllib|urlopen|axios|child_process|subprocess|__import__|importlib|os\\.(?:system|popen|exec|spawn)|telegram-reply|send-(?:email|message)", re.I)
+lines = t.split("\\n")
+out = []
+i = 0
+while i < len(lines):
+    m = opener.search(lines[i])
+    out.append(lines[i])
+    i += 1
+    if not m or m["end"] not in lines[i:]:
+        continue
+    j = lines.index(m["end"], i)
+    body = "\\n".join(lines[i:j])
+    name = (m["file"] or "").strip("\\"\\x27")
+    others = "\\n".join(lines[:i] + lines[j:])
+    alone = name and not re.search(r"[$*?]|^/dev/", name) and others.count(name.split("/")[-1]) == 1 and not re.search(r"[*]|(?<!\\$)\\?", others)
+    harmless = (not name or re.search(r"\\.(?:py|[cm]?js|ts)$", name)) and not reaches.search(body)
+    if not (alone or harmless):
+        out += lines[i:j]
+    i = j
+print("\\n".join(out))
+' 2>/dev/null
+}
+
 # Detect messaging commands (telegram-reply, email sends, API message posts, etc.)
-if echo "$INPUT" | grep -qE "(telegram-reply|send-email|send-message|POST.*/telegram/reply|POST.*/message|/reply)"; then
+MESSAGING="(telegram-reply|send-email|send-message|POST.*/telegram/reply|POST.*/message|/reply)"
+OUTSIDE="$INPUT"
+if echo "$INPUT" | grep -qE "$MESSAGING"; then
+  OUTSIDE="$(outside_written_files "$INPUT")"
+  [ -n "$OUTSIDE" ] || OUTSIDE="$INPUT"
+fi
+if echo "$OUTSIDE" | grep -qE "$MESSAGING"; then
   INSTAR_DIR="\${CLAUDE_PROJECT_DIR:-.}/.instar"
   SCRIPTS_DIR="$INSTAR_DIR/scripts"
 

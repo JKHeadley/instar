@@ -233,15 +233,13 @@ class ChatsPage {
   }
 
   // ── Chief of Staff (chief-of-staff-topic.md §1.4/§5): what its projects need from the owner leads this page,
-  // in place, with the action (open the Chief of Staff conversation). Same rows as the Needs-you list (needs-model.js).
+  // in place, with the same destination as the matching request. See needs-model.js.
   async loadChiefOfStaffNeeds() {
-    this.cosNeeds = []; this.cosRef = null;
+    this.cosNeeds = [];
     try {
       const r = this.ctx && this.ctx.get ? await this.ctx.get('/chief-of-staff') : await this.call('GET', '/chief-of-staff');
       const rows = chiefOfStaffNeedRows(r, now());
       this.cosNeeds = Array.isArray(rows) ? rows : [];
-      const key = r && r.ok && r.data && typeof r.data.conversationKey === 'string' ? r.data.conversationKey : null;
-      this.cosRef = key ? parseConversationRef(key) : null;
       this.cosName = r && r.ok && r.data && typeof r.data.displayName === 'string' ? r.data.displayName : 'Chief of Staff';
     } catch { this.cosNeeds = []; }
   }
@@ -257,16 +255,23 @@ class ChatsPage {
     const stripShown = typeof document !== 'undefined' && !!document.querySelector('#needsStrip:not([hidden])');
     const rows = chiefOfStaffCardRows(this.cosNeeds, { stripShown });
     if (!rows.length) { setKids(this.needSlot); return; }
-    const lead = rows[0];
+    const wantsCheckIn = new URLSearchParams(this.ctxQuery()).get('checkIn') === '1';
+    const lease = rows.find(r => r.key === 'need:cos:paused' || r.key === 'need:cos:expiring');
+    const lead = (wantsCheckIn && lease) || rows[0];
     const more = rows.length - 1;
-    const open = el('a', { class: 'btn-primary', href: this.cosRef ? hashFor(this.cosRef) : '#/work/chats', text: `Open ${this.cosName || 'Chief of Staff'}` });
-    const checkIn = el('button', { class: 'btn-quiet', type: 'button', text: 'Check in' });
+    const href = lead.action.href;
+    const open = href === '#/work/chats?checkIn=1' ? null : el('a', {
+      class: 'btn-primary', href, text: lead === lease ? `Open ${this.cosName || 'Chief of Staff'}`
+        : href.startsWith('#/work/board?') ? 'Open project' : 'Open project conversation',
+    });
+    const checkIn = el('button', { class: open ? 'btn-quiet' : 'btn-primary', type: 'button', text: 'Check in' });
     checkIn.addEventListener('click', () => this.checkInWithChiefOfStaff(checkIn));
     setKids(this.needSlot, el('div', { class: 'need-card', 'data-operator-need': 'chief-of-staff' },
       el('p', { class: 'need-title', text: lead.main }),
       lead.sub ? el('p', { class: 'card-line', text: lead.sub }) : null,
-      more > 0 ? el('p', { class: 'card-line chat-muted', text: `+${more} more in the Chief of Staff conversation` }) : null,
+      more > 0 ? el('p', { class: 'card-line chat-muted', text: `+${more} more ${more === 1 ? 'needs' : 'need'} you` }) : null,
       el('div', { class: 'chat-list-actions' }, open, checkIn)));
+    if (wantsCheckIn && lease && checkIn.isConnected) checkIn.focus();
   }
   /** §4: the dashboard check-in — a PIN prompt, one POST, the PIN not kept. */
   async checkInWithChiefOfStaff(button) {
@@ -846,6 +851,7 @@ class ChatsPage {
   // ── the open conversation ──
   onQuery(query) {
     if (!this.pageEl) return;
+    if (new URLSearchParams(query).get('checkIn') === '1') this.refreshNeedCard();
     const ref = refFromQuery(query);
     const cur = this.view ? refString(this.view.ref) : '';
     const target = messageFromQuery(query);

@@ -40,7 +40,7 @@ export const BREAKER_THROWS = 5;
 export const BREAKER_COOLDOWN_MS = 30 * 60_000;
 
 export type RootClass = 'claude-transcripts' | 'codex-transcripts' | 'logs' | 'local-verify-logs' | 'transcript-copies';
-export type UnmeasuredReason = 'unreadable' | 'unscannable' | 'linked' | 'integrity-bound' | 'base64' | 'never-touch';
+export type UnmeasuredReason = 'unreadable' | 'unscannable' | 'linked' | 'integrity-bound' | 'base64' | 'never-touch' | 'not-text';
 
 export interface SweepTarget { path: string; rootClass: RootClass; jsonl: boolean }
 
@@ -222,6 +222,38 @@ export function neverTouchIdentities(projectDir: string, stateDir: string): Set<
   return ids;
 }
 
+// ── Files that are not text ──────────────────────────────────────────────────
+// A change in place breaks a database or another binary file, so a file that is not text is never rewritten.
+
+const DATABASE_NAME = /(\.db|\.sqlite|\.sqlite3|-wal|-shm|-journal)$/i;
+/** Written as logs or records: a stray byte in one of them does not stop the cleaning. */
+const LOG_NAME = /\.(jsonl|log|err)$/i;
+const FIRST_PIECE_BYTES = 8 * 1024;
+
+/** A database or one of its side files, by name. Such a file is not even opened. */
+function namedLikeDatabase(p: string): boolean {
+  return DATABASE_NAME.test(p);
+}
+
+/** True when the first piece of an open file holds a zero byte: it is not text, whatever its name says. */
+function startsWithoutText(fd: number): boolean {
+  const b = Buffer.alloc(FIRST_PIECE_BYTES);
+  return b.subarray(0, fs.readSync(fd, b, 0, b.length, 0)).includes(0);
+}
+
+/**
+ * True when a piece may be changed. No piece may hold a zero byte. A file that was listed without
+ * looking at its name can hold anything, so each piece of it must be valid UTF-8 too. A character cut
+ * in two at either edge of the piece is no fault.
+ */
+function pieceIsText(p: string, piece: Buffer): boolean {
+  if (piece.includes(0)) return false;
+  if (LOG_NAME.test(p)) return true;
+  let start = 0;
+  while (start < 3 && start < piece.length && (piece[start]! & 0xc0) === 0x80) start++;
+  try { new TextDecoder('utf-8', { fatal: true }).decode(piece.subarray(start), { stream: true }); return true; } catch { return false; } // @silent-fallback-ok — not valid UTF-8 is the answer
+}
+
 // ── One file's state ─────────────────────────────────────────────────────────
 
 export interface FileState {
@@ -377,6 +409,7 @@ export function sweepFile(target: SweepTarget, prev: FileState | null, revision:
   if (lst.isSymbolicLink() || !lst.isFile()) return { state: prev, result: { ...result, skipped: 'linked' } };
   if (lst.nlink > 1) return { state: prev, result: { ...result, skipped: 'linked' } };
   if (deps.neverTouch.has(`${lst.dev}:${lst.ino}`)) return { state: prev, result: { ...result, skipped: 'never-touch' } };
+  if (namedLikeDatabase(target.path)) return { state: prev, result: { ...result, skipped: 'not-text' } };
 
   // A new inode, a shrink, a rewritten head (truncated and regrown), a new detector revision, or a
   // switch into masking starts over.
@@ -401,6 +434,7 @@ export function sweepFile(target: SweepTarget, prev: FileState | null, revision:
     fd = fs.openSync(target.path, flags);
     const fst = fs.fstatSync(fd);
     if (fst.dev !== lst.dev || fst.ino !== lst.ino || fst.nlink > 1) return changed();
+    if (startsWithoutText(fd)) return { state: prev, result: { ...result, skipped: 'not-text' } };
     let pos = checked;
     let markAt = -1; // an idle tail scanned past the last newline keeps its mark at the line start
     while (pos < fst.size && result.bytesRead < deps.budget) {
@@ -409,6 +443,7 @@ export function sweepFile(target: SweepTarget, prev: FileState | null, revision:
       const n = fs.readSync(fd, buf, 0, want, pos);
       if (n <= 0) break;
       const slice = buf.subarray(0, n);
+      if (!pieceIsText(target.path, slice)) { result.skipped = 'not-text'; break; }
       const atEof = pos + n >= fst.size;
       const lastNl = slice.lastIndexOf(0x0a);
       let end = scanEnd(slice, pos, idle && atEof);
@@ -424,6 +459,7 @@ export function sweepFile(target: SweepTarget, prev: FileState | null, revision:
           }
           const whole = Buffer.alloc(nl + 1 - pos);
           fs.readSync(fd, whole, 0, whole.length, pos);
+          if (!pieceIsText(target.path, whole)) { result.skipped = 'not-text'; break; }
           const r = scanSlice(whole, pos, true, deps.own);
           applyFound(r, result);
           if (deps.apply && !writeEdits(fd, target.path, lst, r.edits, deps)) return changed();
@@ -560,7 +596,7 @@ function writeEdits(fd: number, p: string, lst: fs.Stats, edits: Edit[], deps: P
 
 /**
  * Re-apply an interrupted write after a restart (§3.3). Only when the file is still the same single-link
- * inode, outside the never-touch set, long enough, and the bytes at the offset still hash to the
+ * inode, a text file outside the never-touch set, long enough, and the bytes at the offset still hash to the
  * original (then the replacement is written) or are already the replacement (then it is done). Any
  * other bytes mean the file changed, and it is left alone. A positioned write of a few bytes is not
  * torn by a process crash, so no partial state is guessed at. Returns true when the intent can be
@@ -573,7 +609,12 @@ export function reapplyIntent(i: WriteIntent, neverTouch: Set<string> = new Set(
     const replacement = Buffer.from(i.replacement, 'base64');
     if (lst.isSymbolicLink() || !lst.isFile() || lst.nlink > 1 || lst.dev !== i.dev || lst.ino !== i.ino) return true;
     if (neverTouch.has(`${lst.dev}:${lst.ino}`) || lst.size < i.offset + replacement.length) return true;
+    if (namedLikeDatabase(i.path)) return true; // left as it is; the next pass counts it as skipped
     fd = fs.openSync(i.path, fs.constants.O_RDWR | (fs.constants.O_NOFOLLOW ?? 0));
+    if (startsWithoutText(fd)) return true;
+    const from = Math.max(0, i.offset - FIRST_PIECE_BYTES);
+    const around = Buffer.alloc(i.offset - from + replacement.length + FIRST_PIECE_BYTES);
+    if (!pieceIsText(i.path, around.subarray(0, fs.readSync(fd, around, 0, around.length, from)))) return true;
     const cur = Buffer.alloc(replacement.length);
     const n = fs.readSync(fd, cur, 0, cur.length, i.offset);
     if (n !== cur.length || cur.equals(replacement)) return true;

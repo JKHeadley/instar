@@ -76,6 +76,14 @@ describe('summarizePace', () => {
     expect(u.rows[0].line).toBe('A: can’t tell yet');
     expect((summarizePace(ok({ queues: [{ id: 'b', label: 'B', verdict: 'holding', open: 1 }] })) as any).rows[0].tone).toBe('unknown');
   });
+  it('a queue that stands still needs attention and is not called falling behind', () => {
+    const r = summarizePace(ok({ queues: [
+      { id: 'h', label: 'H', verdict: 'holding', inflowPerDay: 1, outflowPerDay: 1, open: 2 },
+      { id: 's', label: 'S', verdict: 'stands-still', inflowPerDay: 0.4, outflowPerDay: 0, open: 12 },
+    ] })) as any;
+    expect(r.headline).toBe('1 queue is standing still.');
+    expect(r.rows[0]).toMatchObject({ line: 'S: 0.4 a day in, 0 done — standing still, nothing got done this week', tone: 'attn' });
+  });
   it('the headline says every worry at once', () => {
     const r = summarizePace(ok({ queues: [
       { id: 'a', label: 'A', verdict: 'falling-behind', inflowPerDay: 2, outflowPerDay: 0 },

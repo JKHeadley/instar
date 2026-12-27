@@ -82,6 +82,18 @@ const predicted = (rows: ReplayRow[], key: 'today' | 'v1' | 'v2', on: ReplayPlac
 type ReplayPlacement = ReplayRow['v1'];
 
 describe('the replay predicts the live list (§9 fidelity)', () => {
+  it('keeps a direct project link through both owner contracts when the project has no chat', async () => {
+    const app = mount({ ownerCardCandidate: provider(), read: async (path) => path === '/chief-of-staff'
+      ? { status: 200, body: { lease: { live: true }, projects: [{ conversationKey: 'launch', parked: true, title: 'Launch' }] } }
+      : live()[path] ?? { status: 503, body: { error: 'off' } } });
+    for (const contract of [undefined, 'in-place-v2']) {
+      const { body } = await liveIds(app, contract);
+      expect(body.items).toContainEqual(expect.objectContaining({
+        source: 'chief-of-staff', action: { kind: 'href', href: '#/work/board?project=launch' },
+      }));
+    }
+  });
+
   it('gate off: the live list is the replay\'s "today" projection, on every contract', async () => {
     const off = mount();
     const r = await replayOf(off);

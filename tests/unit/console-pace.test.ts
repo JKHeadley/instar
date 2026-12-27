@@ -71,6 +71,13 @@ describe('tone, links, summary', () => {
 });
 
 describe('a stalled pile is not "holding steady"', () => {
+  it('a queue that stands still asks for attention, in its line and in the summary', () => {
+    const still = q({ verdict: 'stands-still', rawVerdict: 'stands-still', bottleneck: null, inflowPerDay: 0.4, outflowPerDay: 0, open: 12 });
+    expect(toneOf(still)).toBe('attn');
+    expect(paceLine(still)).toBe('Feedback sorting: 0.4 a day in, 0 done — standing still, nothing got done this week');
+    expect(paceSummary([still])).toBe('1 pile is standing still.');
+    expect(paceSummary([q(), still, q({ bottleneck: { kind: 'person' } })])).toBe('1 pile is growing faster than work gets done, 1 pile is standing still, and 1 is waiting for you.');
+  });
   it('nothing in, nothing done, items open: says so with the open count', () => {
     expect(paceLine({ id: 'evolution', label: 'Self-improvement items', machine: 'Laptop', verdict: 'holding', inflowPerDay: 0, outflowPerDay: 0, open: 1271 } as never, true))
       .toBe('Self-improvement items (on Laptop): nothing came in or got done this week; 1271 still open');

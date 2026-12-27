@@ -19,7 +19,7 @@ const servers: AgentServer[] = [];
 const dirs: string[] = [];
 const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
 
-async function boot(developmentAgent: boolean, extra: Partial<InstarConfig> = {}) {
+async function boot(developmentAgent: boolean, extra: Partial<InstarConfig> = {}, standing = false) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'qp-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -31,8 +31,11 @@ async function boot(developmentAgent: boolean, extra: Partial<InstarConfig> = {}
     schema: 'maturation-review/1', date,
     features: features.map((f) => ({ ...f, title: f.id, evidence: 'measured', evidenceReadToday: true, commitments: [] })),
   }));
-  write(day(7), [{ id: 'a', verdict: 'stalled' }, { id: 'b', verdict: 'blind' }]);
-  write(day(0), [{ id: 'a', verdict: 'on-track' }, { id: 'b', verdict: 'blind' }, { id: 'c', verdict: 'regressed' }]);
+  if (standing) for (const n of [28, 21, 14, 7, 0]) write(day(n), [{ id: 'a', verdict: 'stalled' }]);
+  else {
+    write(day(7), [{ id: 'a', verdict: 'stalled' }, { id: 'b', verdict: 'blind' }]);
+    write(day(0), [{ id: 'a', verdict: 'on-track' }, { id: 'b', verdict: 'blind' }, { id: 'c', verdict: 'regressed' }]);
+  }
   const config: InstarConfig = {
     projectName: 'qp-e2e', projectDir: dir, stateDir, port: 0,
     developmentAgent,
@@ -88,6 +91,17 @@ describe('queue pace — production wiring', () => {
     const res = await request(server.getApp()).get('/queue-pace');
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ schema: 'queue-pace/1', scope: 'local' });
+  });
+
+  it('open work with nothing done for weeks is served as standing still, never as holding', async () => {
+    const { server } = await boot(true, {}, true);
+    const ledger = (server as unknown as { queuePaceLedger: { tick(): Promise<number>; evaluate(): Promise<void> } }).queuePaceLedger;
+    await ledger.tick();
+    await ledger.evaluate();
+    await ledger.evaluate(); // a new verdict is shown after two readings
+    const res = await request(server.getApp()).get('/queue-pace');
+    expect(res.status).toBe(200);
+    expect(res.body.queues.find((q: { id: string }) => q.id === 'maturation.fix')).toMatchObject({ verdict: 'stands-still', open: 1, outflowPerDay: 0 });
   });
 
   it('is off with the rollback switch (queuePace.enabled: false): 503, and a tick writes nothing', async () => {

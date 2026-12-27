@@ -117,6 +117,7 @@ const PACE_WORDS: Record<string, string> = {
   'falling-behind': 'falling behind',
   'catching-up': 'catching up',
   holding: 'holding steady',
+  'stands-still': 'standing still, nothing got done this week',
   'shrinking-by-exits': 'shrinking, but not by finishing work',
   unknown: 'can’t tell yet',
   'owner-not-serving': 'not being worked on right now',
@@ -125,7 +126,7 @@ const rate = (n: number | null): string | null => (n === null ? null : n >= 10 ?
 
 function paceTone(q: Rec): string {
   if (rec(q.bottleneck).kind === 'person') return 'muted';
-  if (q.verdict === 'falling-behind' || q.verdict === 'shrinking-by-exits') return 'attn';
+  if (q.verdict === 'falling-behind' || q.verdict === 'shrinking-by-exits' || q.verdict === 'stands-still') return 'attn';
   const measured = num(q.inflowPerDay) !== null && num(q.outflowPerDay) !== null;
   return measured && (q.verdict === 'catching-up' || q.verdict === 'holding') ? 'ok' : 'unknown';
 }
@@ -155,12 +156,14 @@ export function summarizePace(r: SelfRead): Rec {
     return { key: rowKey('pace', `${String(q.machineId)}:${String(q.id)}`), line: paceLine(q, label), tone: paceTone(q), machine: cleanText(q.machine, 60) };
   });
   // Counted before the row cap, so a queue past the cap still reaches the headline.
-  const behind = busy.filter((q) => paceTone(q) === 'attn').length;
+  const still = busy.filter((q) => paceTone(q) === 'attn' && q.verdict === 'stands-still').length;
+  const behind = busy.filter((q) => paceTone(q) === 'attn').length - still;
   const waitingOnYou = busy.filter((q) => rec(q.bottleneck).kind === 'person' && q.verdict === 'falling-behind').length;
   const unmeasured = busy.filter((q) => num(q.inflowPerDay) === null || num(q.outflowPerDay) === null || paceTone(q) === 'unknown').length;
   const unread = arr(b.sources).filter((s) => s.ok === false).map((s) => cleanText(s.machine, 60)).filter((n): n is string => !!n);
   const worries = [
     behind ? `${plural(behind, 'queue is', 'queues are')} falling behind` : null,
+    still ? `${plural(still, 'queue is', 'queues are')} standing still` : null,
     waitingOnYou ? `${plural(waitingOnYou, 'queue is', 'queues are')} waiting on you` : null,
     unmeasured ? `${plural(unmeasured, 'queue')} can't be told yet` : null,
   ].filter(Boolean);

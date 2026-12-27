@@ -7,6 +7,7 @@ const VERDICT_WORDS = {
   'falling-behind': 'falling behind',
   'catching-up': 'catching up',
   holding: 'holding steady',
+  'stands-still': 'standing still, nothing got done this week',
   'shrinking-by-exits': 'shrinking, but not by finishing work',
   unknown: 'can’t tell yet',
   'owner-not-serving': 'not being worked on right now',
@@ -20,6 +21,7 @@ export function toneOf(q) {
   if (q.bottleneck && q.bottleneck.kind === 'person') return 'muted';
   switch (q.verdict) {
     case 'falling-behind': return 'attn';
+    case 'stands-still':
     case 'shrinking-by-exits': return 'attn';
     case 'catching-up':
     case 'holding': return 'ok';
@@ -88,12 +90,14 @@ export function prLinks(q) {
 export function paceSummary(queues) {
   if (!queues || !queues.length) return 'Nothing is being measured on this agent yet.';
   const behind = queues.filter((q) => q.verdict === 'falling-behind' && !(q.bottleneck && q.bottleneck.kind === 'person')).length;
+  const still = queues.filter((q) => q.verdict === 'stands-still').length;
   const waiting = queues.filter((q) => q.bottleneck && q.bottleneck.kind === 'person').length;
   const parts = [];
   if (behind) parts.push(`${behind} ${behind === 1 ? 'pile is' : 'piles are'} growing faster than work gets done`);
+  if (still) parts.push(`${still} ${still === 1 ? 'pile is' : 'piles are'} standing still`);
   if (waiting) parts.push(`${waiting} ${waiting === 1 ? 'is' : 'are'} waiting for you`);
   if (!parts.length) return 'Every pile is keeping up, or there is not enough measurement yet to say.';
-  return parts.join(', and ') + '.';
+  return (parts.length > 2 ? `${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}` : parts.join(', and ')) + '.';
 }
 
 /** The maturation board's pace line for maturation fixes (null when not measured). */
