@@ -243,6 +243,8 @@ describe('R7 aggregation — a 100-flag backlog is never 100 notifications', () 
       expect(ready?.suggestedAction).toBe('promote');
       expect(expired?.affected).toEqual(['monitoring.unproved.enabled']);
       expect(expired?.suggestedAction).toBe('extend-fix-kill');
+      expect(expired?.detail).toContain('Use was not measured for 1 of 1');
+      expect(ready?.detail).not.toContain('not measured');
       // Neither is legacy — they were anchored while we were watching.
       expect(out.findings.some((f) => f.subjectId === 'dark-flags:legacy-unproven')).toBe(false);
     } finally {

@@ -214,6 +214,7 @@ describe('GrowthMilestoneAnalyst — window-expiry (R1/R2)', () => {
     const r2 = findings.find((f) => f.rule === 'R2');
     expect(r2).toBeDefined();
     expect(r2!.suggestedAction).toBe('extend-fix-kill');
+    expect(r2!.title).not.toContain('not measured');
   });
 
   it('R2-unknown: no evidence source → expired-unproven surfaced honestly as unknown', () => {
@@ -224,6 +225,10 @@ describe('GrowthMilestoneAnalyst — window-expiry (R1/R2)', () => {
     const r2 = findings.find((f) => f.rule === 'R2');
     expect(r2).toBeDefined();
     expect(r2!.detail).toMatch(/no evidence source/i);
+    expect(r2!.title).toContain('use not measured');
+    const digest = makeRaw({ stateDir: tmp, tracker: fakeTracker({ initiatives: [feat('noevidence', 'dry-run')] }), now: () => later }).buildDigest(later);
+    expect(digest.summary).toContain('use not measured for 1');
+    expect(digest.counts.promotionReady).toBe(0);
   });
 
   it('inside the window → no finding; counts it as incubating with a next-window-close', () => {
