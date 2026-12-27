@@ -50,6 +50,7 @@ export const LLM_BENCH_COVERAGE: Readonly<Record<string, BenchCoverage>> = {
   OrgPolicyJudge: { pending: 'wave-3' }, // org never-rule check (org-never-actions); graded by its fixed test set until a bench battery lands
   DesignWorkClassifier: { pending: 'wave-3' }, // frontier-design-review-standard §2 spawn classifier; graded at each rung by its agreement with a design-model reading of sampled briefs
   WorkBoardSpecApprovalJudge: { pending: 'wave-3' }, // B25 card judge (spec-approval-constitution-check); graded by its route tests until a bench battery lands
+  AnsweredBeforeJudge: { pending: 'wave-3' }, // graded by its own two-sided tests until a bench battery lands
   // chief-of-staff-topic.md §2.5: the per-project verdict judge (stalled / moving / claims-done / unknown over a
   // bounded evidence bundle). Graded in production by its decision-quality seam (DP_COS_PROJECT_VERDICT:
   // progress observed after a restart) until a bench battery lands.
@@ -258,6 +259,7 @@ export const LLM_UNTRUSTED_INPUT: Readonly<Record<string, UntrustedInputFlag>> =
   AttributionJudge: true, // reads notes, messages and logged rows, all of which may quote untrusted text
   DesignWorkClassifier: true, // reads a spawn brief, which can be built from another agent's or a user's message
   WorkBoardSpecApprovalJudge: true, // reads agent-written card text, which may quote untrusted conversation content
+  AnsweredBeforeJudge: true, // reads stored conversation text, which may quote untrusted content
   MessagingToneGate: true, // reviews a draft that routinely quotes untrusted user/tool content
   CoherenceReviewer: true,
   LLMSanitizer: true, // definitionally judges untrusted inbound content
@@ -463,6 +465,7 @@ export const LLM_JUDGES_CLAIMS: Readonly<Record<string, JudgesClaimsFlag>> = {
   AttributionJudge: false, // rules on what a person said, not an agent's claim of completion or health
   DesignWorkClassifier: false, // classifies the kind of work in a brief, not a completion/health claim
   WorkBoardSpecApprovalJudge: false, // judges whether a card asks approval without its constitution check result, not a completion/health claim
+  AnsweredBeforeJudge: false, // judges whether a question was answered before, not a completion or health claim
   MessagingToneGate: false, // reviews outbound tone/leaks
   CoherenceReviewer: false, // reviews outbound coherence
   LLMSanitizer: false, // sanitizes untrusted inbound content
@@ -622,6 +625,7 @@ export const LLM_PARSER_CONTRACT: Readonly<Record<string, ParserContractFlag>> =
   FoldProbe: { contractTest: 'tests/unit/fold-grade.test.ts' }, // closed grade vocabulary, strict parse (its question types: tests/unit/fold-probe.test.ts)
   DesignWorkClassifier: { contractTest: 'tests/unit/designRouting.test.ts' }, // closed {kind: design|other} verdict; the test feeds back the exact reply shape the prompt teaches
   WorkBoardSpecApprovalJudge: { contractTest: 'tests/unit/spec-approval-constitution-check.test.ts' }, // closed {fire, issue, suggestion} verdict; the test feeds back the exact reply shape the prompt teaches
+  AnsweredBeforeJudge: { contractTest: 'tests/unit/answered-before.test.ts' }, // closed {same, difference, kind, words} verdict; the test feeds back the exact reply shape
   AlignmentReviewer: { pending: 'contract-wave-2' },
 
   // ── Argued false (pinned shrink-only) — no closed-vocabulary verdict parse ──
@@ -969,6 +973,7 @@ export const LLM_ROUTING_INJECTION_EXPOSURE: Readonly<Record<string, InjectionEx
   AttributionJudge: exposed(EXPOSED_ALL), // notes, messages and logged rows
   DesignWorkClassifier: exposed(EXPOSED_ALL), // a spawn brief may quote user, model or tool content
   WorkBoardSpecApprovalJudge: exposed(EXPOSED_ALL), // card text plus constitution-check records merged from peers
+  AnsweredBeforeJudge: exposed(EXPOSED_ALL), // outgoing text plus stored conversation rows
   MessagingToneGate: exposed(EXPOSED_ALL), // reviews an outbound draft quoting user/tool content
   HubIntentClassifier: exposed(EXPOSED_USER), // inbound hub message
   CoherenceReviewer: exposed(EXPOSED_ALL), // reviews outbound coherence (draft + context)

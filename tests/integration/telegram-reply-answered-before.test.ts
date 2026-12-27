@@ -1,0 +1,112 @@
+/**
+ * A question the owner has already answered, through the real POST /telegram/reply route. Only the
+ * models are scripted: the route, the operator binding, the message store, the index of meanings,
+ * the look and the review are real. Every sentence here is invented.
+ */
+import fs from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MessagingToneGate } from '../../src/core/MessagingToneGate.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import type { IntelligenceProvider } from '../../src/core/types.js';
+import { ConversationEmbeddingIndex } from '../../src/memory/ConversationEmbeddingIndex.js';
+import { TopicMemory } from '../../src/memory/TopicMemory.js';
+import { createRoutes } from '../../src/server/routes.js';
+import { FakeEmbedder, fakeVector } from '../helpers/fakeEmbedder.js';
+import { TopicOperatorStore } from '../../src/users/TopicOperatorStore.js';
+
+const RULE = 'B28_ANSWERED_BEFORE';
+const AGAIN = 'One thing is open. Should the garden lights switch off at midnight, or stay on?';
+const HIT = '{"asks": "lights off", "same": 1, "difference": "", "kind": "other", "words": "Yes, off at midnight."}';
+const PASS = '{"pass": true, "rule": "", "issue": "", "suggestion": ""}';
+
+describe('a question the owner has already answered', () => {
+  const ends: Array<() => void | Promise<void>> = [];
+  afterEach(async () => { for (const end of ends.splice(0).reverse()) await end(); });
+
+  async function start(o: { verdict?: string | Error; review?: string; bound?: boolean; answered?: boolean; meaning?: boolean } = {}) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'answered-route-'));
+    ends.push(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'answered-route-fixture' }));
+    const memory = new TopicMemory(dir); await memory.open(); ends.push(() => memory.close());
+    const day = Date.now() - 6 * 86_400_000; const at = (m: number) => new Date(day + m * 60_000).toISOString();
+    memory.insertMessage({ messageId: 501, topicId: 43, text: 'Should the garden lights switch off at midnight every evening?', fromUser: false, timestamp: at(0), sessionName: null });
+    const index = new ConversationEmbeddingIndex({ dbPath: path.join(dir, 'meanings.db'), dimensions: 384 }); index.open(); ends.push(() => index.close());
+    index.upsert({ ref: 'telegram:43', key: '501', platform: 'telegram', at: at(0), fromUser: false, hash: 'h', embedding: fakeVector('Should the garden lights switch off at midnight every evening?') });
+    if (o.answered !== false) memory.insertMessage({ messageId: 502, topicId: 43, text: 'Yes, off at midnight.', fromUser: true, timestamp: at(3), sessionName: null, telegramUserId: 7001, forwarded: false });
+    const operators = new TopicOperatorStore(path.join(dir, 'state'));
+    if (o.bound !== false) for (const topic of [42, 43]) operators.setAuthenticatedOperator(topic, { platform: 'telegram', uid: '7001', displayName: 'Robin' }, { kind: 'authenticated-inbound', ingress: 'telegram-polling', authorization: 'telegram-is-authorized-sender', senderUid: '7001', messageId: '1' });
+    const looks: string[] = []; const reviews: string[] = []; const sent: string[] = [];
+    const looker = { evaluate: async (p: string, opts?: { attribution?: { component?: string } }) => { if (opts?.attribution?.component !== 'AnsweredBeforeJudge') return '{}'; looks.push(p); if (o.verdict instanceof Error) throw o.verdict; if (o.verdict === 'never') await new Promise(() => {}); return o.verdict ?? HIT; } } as unknown as IntelligenceProvider;
+    const reviewer = { evaluate: async (p: string) => { reviews.push(p); return o.review ?? PASS; } } as unknown as IntelligenceProvider;
+    const app = express(); app.use(express.json());
+    app.use(createRoutes({
+      config: { authToken: 'test', stateDir: dir, port: 0, projectName: 'test', projectDir: dir, developmentAgent: true, messaging: [] },
+      messagingToneGate: new MessagingToneGate(reviewer), intelligence: looker, topicMemory: memory, topicOperatorStore: operators, conversationMeaning: o.meaning === false ? null : { index, embedder: new FakeEmbedder() },
+      telegram: { sendToTopic: async (topicId: number, text: string) => { sent.push(text); return { messageId: 900 + sent.length, topicId }; } },
+      sessionManager: { clearInjectionTracker: () => {} },
+    } as never));
+    const server = app.listen(0); ends.push(() => new Promise<void>((done) => { server.close(() => done()); }));
+    const reply = async (text: string, metadata?: Record<string, unknown>) => {
+      const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/telegram/reply/42`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, ...(metadata ? { metadata } : {}) }) });
+      return { status: res.status, body: await res.json() as Record<string, unknown> };
+    };
+    return { reply, looks, reviews, sent };
+  }
+
+  it('comes back to the agent unsent, with his answer from another conversation and its number', async () => {
+    const h = await start(); const r = await h.reply(AGAIN);
+    expect(r.status).toBe(422);
+    expect(r.body).toMatchObject({ error: 'tone-gate-advisory', notSent: true, rule: RULE });
+    expect(r.body.issue).toMatch(/^The owner settled something close on \d{4}-\d\d-\d\d \(message 502 in conversation 43\): "Yes, off at midnight\."$/);
+    expect(h.sent).toEqual([]);
+    expect(h.reviews.every((p) => !p.includes(RULE))).toBe(true);
+  });
+  it('goes out when the agent says what has changed, without a second look', async () => {
+    const h = await start(); await h.reply(AGAIN);
+    const text = 'You said off at midnight. The lamps are new and need an hour more: should the garden lights switch off at one?';
+    expect((await h.reply(text, { toneAdvisoryComplied: RULE })).status).toBe(200);
+    expect(h.sent).toEqual([text]); expect(h.looks).toHaveLength(1);
+  });
+  it('is not held for the same answer again when another hint sends the message round once more', async () => {
+    const h = await start(); await h.reply(AGAIN);
+    const text = 'You said off at midnight. The lamps are new: should the garden lights switch off at midnight or at one?';
+    await h.reply(text, { toneAdvisoryComplied: RULE });
+    expect((await h.reply(`${text} The page is checked.`, { toneAdvisoryComplied: 'B22_SURFACE_REFERRAL' })).status).toBe(200);
+    expect(h.sent).toHaveLength(2); expect(h.looks).toHaveLength(2);
+  });
+  it('goes out with a sentence about what is different now, without a second look, and not without that sentence', async () => {
+    const h = await start(); await h.reply(AGAIN); const bare = await h.reply(AGAIN, { toneAdvisoryAck: RULE });
+    expect(bare.status).toBe(422); expect(bare.body.error).toBe('tone-gate-advisory-reason-required'); expect(h.sent).toEqual([]); expect(h.looks).toHaveLength(2);
+    const log: string[] = []; const spy = vi.spyOn(process.stderr, 'write').mockImplementation((line) => { log.push(String(line)); return true; }); ends.push(() => spy.mockRestore());
+    const asked = `${AGAIN} This is about the front garden.`;
+    expect((await h.reply(asked, { toneAdvisoryAck: RULE, toneAdvisoryAckReason: 'This is about the front garden.' })).status).toBe(200);
+    expect(h.sent).toEqual([asked]); expect(h.looks).toHaveLength(2);
+    // The sentence is kept, so that it can be counted later.
+    expect(log.filter((l) => l.includes('[tone-gate]') && l.includes(RULE) && l.includes('This is about the front garden.'))).toHaveLength(1);
+  });
+  it.each([
+    ['the model finds nothing', { verdict: '{"same": 0, "kind": "other", "words": ""}' }, 1],
+    ['the model fails', { verdict: new Error('no model') }, 1],
+    ['he never answered', { answered: false }, 0],
+    ['the conversation has no proven owner', { bound: false }, 0],
+    ['this agent has no index of meanings', { meaning: false }, 0],
+  ])('goes out when %s', async (_name, o, looks) => {
+    const h = await start(o); expect((await h.reply(AGAIN)).status).toBe(200);
+    expect(h.sent).toEqual([AGAIN]); expect(h.looks).toHaveLength(looks);
+  });
+  it('goes out when the look takes longer than the wait', async () => {
+    const h = await start({ verdict: 'never' }); const began = Date.now();
+    expect((await h.reply(AGAIN)).status).toBe(200); expect(h.sent).toEqual([AGAIN]);
+    expect(h.looks).toHaveLength(1); expect(Date.now() - began).toBeGreaterThanOrEqual(4_900);
+  }, 20_000);
+  it('asks no model about a report that asks nothing', async () => {
+    const h = await start(); expect((await h.reply('The garden lights switch off at midnight every evening.')).status).toBe(200); expect(h.looks).toEqual([]);
+  });
+  it('leaves a message the review already holds to the review', async () => {
+    const h = await start({ review: '{"pass": false, "rule": "B27_HISTORY_SCOPE", "issue": "Too wide.", "suggestion": "Name the source."}' });
+    expect((await h.reply(AGAIN)).body.rule).toBe('B27_HISTORY_SCOPE'); expect(h.sent).toEqual([]);
+  });
+});

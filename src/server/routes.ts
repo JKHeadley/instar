@@ -968,6 +968,7 @@ import { RelayRefusedError } from '../core/TelegramRelay.js';
 import { isOperationReference } from '../messaging/telegram-origin/OriginPolicyVerdict.js';
 import { AdvisoryAnswerClosedError } from '../messaging/telegram-origin/types.js';
 import { scrubForStore } from '../core/durableSecretScrub.js';
+import { ANSWERED_BEFORE_RULE, ANSWERED_BEFORE_WAIT_MS, AnsweredHints, answeredBeforeHint, type AnsweredBeforeHit, findAnsweredCandidates, judgeAnsweredBefore, withinWait } from '../core/answeredBefore.js';
 import { credentialGuardMessage, detectOutboundCredential, OwnCredentialMatcher } from '../messaging/outbound-credential-guard.js';
 import { InboundCredentialNotice, type MaskedInbound } from './inboundCredentialNotice.js';
 import { isTeamSender, maskInbound, teamMemberNotice } from '../messaging/inboundCredentialMask.js';
@@ -1584,6 +1585,8 @@ export interface RouteContext {
   watchdog: SessionWatchdog | null;
   triageNurse: StallTriageNurse | null;
   topicMemory: TopicMemory | null;
+  /** The message vectors of the conversation search and the local model behind them; absent where meaning search is off. */
+  conversationMeaning?: import('../core/answeredBefore.js').AnsweredBeforeMeaning | null;
   feedbackAnomalyDetector: FeedbackAnomalyDetector | null;
   projectMapper: ProjectMapper | null;
   /** Authority-backed live consumer. Production Cartographer routes use this. */
@@ -5039,6 +5042,24 @@ export function createRoutes(ctx: RouteContext): Router {
     try { live = ctx.liveConfig?.get<boolean | undefined>('workBoard.enabled', undefined); } catch { live = undefined; /* @silent-fallback-ok: an unreadable live value falls back to the boot value */ }
     return workBoardEnabled({ developmentAgent: (ctx.config as { developmentAgent?: boolean }).developmentAgent, workBoard: { enabled: live ?? boot } });
   };
+  const answeredHints = new AnsweredHints();
+  /** The last hint each conversation was handed, until its sender answers it. */
+  const heldForAnswer = new Map<number, AnsweredBeforeHit>();
+  /** The owner's earlier answer to a request close to what this reply asks; null for every other case, a fault and a hint the sender has already answered included. */
+  const ownerAnsweredBefore = async (text: string, topicId: number | undefined): Promise<AnsweredBeforeHit | null> => {
+    try {
+      if (topicId === undefined || !ctx.topicMemory || !ctx.conversationMeaning || !ctx.intelligence || !ctx.topicOperatorStore) return null;
+      const ownerUid = ctx.topicOperatorStore.asVerifiedOperator(topicId)?.uid;
+      if (!ownerUid) return null;
+      const topicIds = Object.entries(ctx.topicOperatorStore.all()).filter(([, o]) => o?.uid === ownerUid).map(([id]) => Number(id)).filter(Number.isFinite);
+      const candidates = await findAnsweredCandidates(ctx.topicMemory, ctx.conversationMeaning, { text, topicIds, ownerUid: String(ownerUid), now: Date.now() });
+      if (candidates.length === 0) return null;
+      const hit = await judgeAnsweredBefore(ctx.intelligence, text, candidates);
+      return hit && !answeredHints.settled(topicId, hit) ? hit : null;
+    } catch {
+      return null; // @silent-fallback-ok: the look is only a hint; the message goes out as before
+    }
+  };
   /** `toneGate.waitingAskLinks.enabled`: unset = live on development agents, dark on the fleet. */
   const waitingAskLinksOn = (): boolean => {
     const boot = (ctx.config as { toneGate?: { waitingAskLinks?: { enabled?: boolean } } }).toneGate?.waitingAskLinks?.enabled;
@@ -6345,6 +6366,15 @@ export function createRoutes(ctx: RouteContext): Router {
           : undefined;
       const templateFingerprint =
         options.messageKind === 'automated' ? fingerprintAutomatedTemplate(text) : undefined;
+      const hintReason = (options.toneAdvisoryAckReason ?? '').trim();
+      const answersHint = options.toneAdvisoryComplied === ANSWERED_BEFORE_RULE || (options.toneAdvisoryAck === ANSWERED_BEFORE_RULE && hintReason.length >= TONE_ADVISORY_REASON_MIN);
+      const answeredHint = answersHint && options.topicId !== undefined ? heldForAnswer.get(options.topicId) : undefined;
+      if (answeredHint) { answeredHints.settle(options.topicId!, answeredHint); heldForAnswer.delete(options.topicId!); }
+      // Has the owner settled what this message asks before? Looked up beside the review, so it costs
+      // little time. Only a live reply in his own conversation, whose sender can react to a hint.
+      const earlierAnswer = (channel === 'telegram' || channel === 'slack' || channel === 'app') && kindForSignals === 'reply'
+        && options.liveArtefactSignals === true && options.noReactionPossible !== true && recipientClass === 'operator'
+        && !answersHint ? ownerAnsweredBefore(text, options.topicId) : null;
       const reviewStartedAt = Date.now();
       const runGateReview = (reviewReach: AgentReach | undefined, budgetMs: number) => reviewWithinBudget(
         ctx.messagingToneGate!.review(text, {
@@ -6550,6 +6580,38 @@ export function createRoutes(ctx: RouteContext): Router {
             reaction: 'complied',
             derivation: 'inferred',
           });
+        }
+      }
+
+      // The sender has answered the hint: his sentence about what is different now is kept with the decision.
+      if (result.pass && answersHint) {
+        logToneGateDecision({ text, channel, topicId: options.topicId, signals, result: { ...result, rule: ANSWERED_BEFORE_RULE, advisory: true, advisoryOverridden: true, overrideReasonHead: scrubForStore(hintReason).text.slice(0, 120) } as typeof result });
+      }
+      // The look started beside the review. A message the review lets through waits for it a few
+      // seconds more at most, then it goes out. A hint, never a wall.
+      if (result.pass && earlierAnswer) {
+        const hit = await withinWait(earlierAnswer, ANSWERED_BEFORE_WAIT_MS);
+        if (hit) {
+          const hint = answeredBeforeHint(hit);
+          const held = { pass: false, rule: ANSWERED_BEFORE_RULE, ...hint, latencyMs: Date.now() - reviewStartedAt, advisory: true } as typeof result;
+          logToneGateDecision({ text, channel, topicId: options.topicId, signals, result: held });
+          heldForAnswer.set(options.topicId!, hit);
+          const error = options.toneAdvisoryAck === ANSWERED_BEFORE_RULE ? 'tone-gate-advisory-reason-required' : 'tone-gate-advisory';
+          return {
+            ok: false,
+            status: 422,
+            reason: error,
+            body: {
+              error,
+              notSent: true,
+              rule: ANSWERED_BEFORE_RULE,
+              ...hint,
+              howToProceed:
+                'ADVISORY: the message was NOT sent, and the decision is yours. If his words cover it, act on them. If you still ask, add one sentence that says what is different now, ' +
+                `and re-send it with metadata.toneAdvisoryAck = "${ANSWERED_BEFORE_RULE}" plus that sentence in metadata.toneAdvisoryAckReason.`,
+              latencyMs: held.latencyMs,
+            },
+          };
         }
       }
 
