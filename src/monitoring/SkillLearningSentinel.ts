@@ -77,12 +77,12 @@ import { measureIndexCost, renderIndexCostLine, type IndexCostReading } from './
 import { SkillLearningAttention, deriveIndexCostStrikes, deriveRefusalStreaks, readLogTail } from './skillLearning/SkillLearningAttention.js';
 import { Reviewer, SAME_AS_AUTHOR, ONE_FAMILY_REVIEW, type LearnedCanonical, type PendingSidecarInput, type VersionStoreForReview } from './skillLearning/Reviewer.js';
 import { Reverter } from './skillLearning/Reverter.js';
-import { parseRetireReviewOutput, type Retirer, type RetireCandidate, type RetireReviewInput, type RetireReviewAnswer, type RestoreReviewInput } from './skillLearning/Retirer.js';
-import { scoreOf, versionCounts } from './skillLearning/VersionStore.js';
+import { parseRetireReviewOutput, type Retirer, type RetireCandidate, type RetireRequest, type RetireReviewInput, type RetireReviewAnswer, type RestoreReviewInput } from './skillLearning/Retirer.js';
+import { scoreOf, versionCounts, type EffectiveProposal, type VersionStore } from './skillLearning/VersionStore.js';
 import {
   SKILL_LEARNING_PATHS,
   type CommitProtocolLike, type EventRow, type LearnedCanonicalState, type LearnedSkillSummary, type LearnedVersionSummary, type LedgerReader, type LedgerWriter,
-  type OutcomeRow, type PendingSummary, type ProposalSidecar, type ProposalSummary, type RequestRow, type RowSource, type SkillTapOpts, type SkillTapResult,
+  type OutcomeRow, type PendingSummary, type ProposalSidecar, type ProposalSummary, type ReadingSummary, type RequestRow, type RowSource, type SkillTapOpts, type SkillTapResult,
   type SkillLearningConfig, type SkillLearningMode, type SkillLearningSentinelLike, type SkillLearningStatus, type VerdictRow,
   type SkillLearningSignals, type SkillLearningAttentionLike, type SkillLearningAttentionObservation, type SkillLearningHealOutcome,
 } from './skillLearning/types.js';
@@ -453,6 +453,10 @@ export class SkillLearningSentinel implements SkillLearningSentinelLike {
       existingSkills: () => this.loadExistingSkills().map((e) => ({ name: e.name, description: e.description, learned: e.learned })),
       appendLog: (row) => this.appendLog(row),
       candidates: () => this.retireCandidates(),
+      topicsOf: (name) => {
+        const key = this.readCanonical(name)?.doc.metadata['instar-learned-key'];
+        return key ? this.topicsOfKey(key) : undefined;
+      },
     });
   }
 
@@ -535,6 +539,7 @@ export class SkillLearningSentinel implements SkillLearningSentinelLike {
         // then the reviewer over the corrected runs that remain unhandled.
         await this.phase('revert', summary, async () => { await this.reverter()?.tick({ dryRun }); });
         await this.phase('review', summary, async () => { await this.reviewer()?.tick({ dryRun }); });
+        if (!dryRun) await this.phase('read-changes', summary, async () => { await this.makeReadChanges(); });
       } else {
         summary.observeOnly = true;          // the lease holder drafts; this machine observes (§3.2 single writer)
       }
@@ -590,7 +595,7 @@ export class SkillLearningSentinel implements SkillLearningSentinelLike {
       const outcomes = this.deps.ledger.outcomesForKey(key);
       const verdicts = this.deps.ledger.verdictsForKey(key);
 
-      if (this.isHeld(verdicts, nowMs)) { summary.held++; continue; }
+      if (this.isHeld(verdicts, nowMs) || this.nameIsWaitedFor(key)) { summary.held++; continue; }
 
       const floor = evaluateFloor({ requests, outcomes, floor: this.cfg.floor, isLearnedSkill: (n) => learnedNames.has(n) });
       if (!floor.passes) {
@@ -649,6 +654,7 @@ export class SkillLearningSentinel implements SkillLearningSentinelLike {
       llmBudgetThisTick--;
       const outcome = await this.draft(key, requests, outcomes, floor, decision, existing, proposals, target);
       if (outcome === 'written') { summary.drafted++; proposedKeys.add(key); }
+      else if (outcome === 'deferred') summary.held++;
       else if (outcome === 'admission') { summary.admissionRefusals++; this.counters.admissionRefusals++; break; }
       else summary.refused++;
     }
@@ -787,7 +793,7 @@ export class SkillLearningSentinel implements SkillLearningSentinelLike {
   private async draft(
     key: string, requests: RequestRow[], outcomes: OutcomeRow[], floor: FloorResult, decision: ArbiterDecision,
     existing: ExistingSkill[], proposals: LoadedProposal[], target: DraftTarget = 'proposal',
-  ): Promise<'written' | 'refused' | 'admission'> {
+  ): Promise<'written' | 'refused' | 'deferred' | 'admission'> {
     const families = this.deps.families(key);   // item 3's heal may have rotated the drafter family for this key
     const drafter = families[0];
     if (!drafter) { this.refuse(key, 'no-family'); return 'refused'; }
@@ -962,7 +968,7 @@ export class SkillLearningSentinel implements SkillLearningSentinelLike {
     reviewerFamily?: string; pendingReason?: 'one-family'; decision: ArbiterDecision; requests: RequestRow[]; draftKind: 'new' | 'patch'; flags: number;
     /** The drafter's family — lands on the version row so the §3.7 reviewer can route to a different one. */
     authorFamily?: string;
-  }): Promise<'written' | 'refused'> {
+  }): Promise<'written' | 'refused' | 'deferred'> {
     const { key, doc } = input;
     const protocol = this.deps.commitProtocol;
     if (!protocol) {
@@ -988,33 +994,46 @@ export class SkillLearningSentinel implements SkillLearningSentinelLike {
     const raw = renderProposalSkillMd(doc, { key, createdAt: input.createdAt, evidence: input.evidence, state });
     let res: Awaited<ReturnType<CommitProtocolLike['write']>>;
     try {
-      res = await protocol.write('create', doc.name, raw, { expectedPrevHash: null, reason: `skill-learning create (${state}${pendingReason ? `: ${pendingReason}` : ''})`, ...(input.authorFamily ? { authorFamily: input.authorFamily } : {}), ...(input.reviewerFamily ? { reviewerFamily: input.reviewerFamily } : {}) });
+      res = await protocol.write('create', doc.name, raw, { expectedPrevHash: null, reason: `skill-learning create (${state}${pendingReason ? `: ${pendingReason}` : ''})`, ...(input.authorFamily ? { authorFamily: input.authorFamily } : {}), ...(input.reviewerFamily ? { reviewerFamily: input.reviewerFamily } : {}),
+        reading: {
+          topicIds: this.topicsOfKey(key),
+          payload: {
+            log: {
+              state, key, draftKind: input.draftKind, arbiterOnly: input.decision.arbiterOnly, disagreement: input.decision.disagreement,
+              reviewerFamily: input.reviewerFamily ?? null, pendingReason: pendingReason ?? null, evidence: input.evidence, flags: input.flags,
+            },
+            ...(pendingReason ? { pending: { name: doc.name, key, description: doc.description, paraphrases: this.paraphrasesOf(input.requests), reviewerFamily: input.reviewerFamily, pendingReason, createdAt: input.createdAt, evidence: { sources: input.sources, runIds: input.runIds }, disagreement: input.decision.disagreement, arbiterOnly: input.decision.arbiterOnly } } : {}),
+          },
+        } });
     } catch (err) {
       res = { ok: false, reason: 'invalid', detail: (err instanceof Error ? err.message : String(err)).slice(0, 200) };
     }
-    if (!res.ok) {
+    // Nothing is made here: the new skill waits for its reading, and what is noted once it is made travels with it.
+    if (res.ok || res.reason !== 'awaiting-reading') {
       this.counters.commitRefusals++;
-      this.refuse(key, `commit:${res.reason}`, { name: doc.name, detail: (res.detail ?? '').slice(0, 200) });
+      this.refuse(key, res.ok ? 'commit:made-unread' : `commit:${res.reason}`, { name: doc.name, detail: res.ok ? '' : (res.detail ?? '').slice(0, 200) });
       return 'refused';
     }
-    if (state === 'pending') {
-      this.counters.pendingCreates++;
-      this.writePendingSidecar({
-        name: doc.name, key, description: doc.description, paraphrases: this.paraphrasesOf(input.requests), reviewerFamily: input.reviewerFamily,
-        pendingReason: pendingReason!, createdAt: input.createdAt, evidence: { sources: input.sources, runIds: input.runIds },
-        disagreement: input.decision.disagreement, arbiterOnly: input.decision.arbiterOnly,
-      });
-    } else {
-      this.counters.liveCreates++;
+    if (!res.kept) {
+      // Not kept, so nobody can read it: the key stays open and is drafted again, at once or when the other proposal of this name is gone.
+      if (res.kept === false) this.waitsForName.set(key, doc.name);
+      this.appendLog({ kind: 'create-not-kept', key, name: doc.name, detail: (res.detail ?? '').slice(0, 200) });
+      return 'deferred';
     }
-    this.counters.draftsWritten++;
-    this.appendLog({
-      kind: 'create', state, key, name: doc.name, draftKind: input.draftKind, arbiterOnly: input.decision.arbiterOnly, disagreement: input.decision.disagreement,
-      reviewerFamily: input.reviewerFamily ?? null, pendingReason: pendingReason ?? null, evidence: input.evidence, flags: input.flags,
-      txId: res.txId, fileHash: res.fileHash, version: res.version, epoch: res.epoch, fence: res.fence,
-    });
-    this.evidence.record(SKILL_LEARNING_FEATURE, { kind: 'fired', reason: state === 'pending' ? 'pending' : 'create', context: { key, name: doc.name, draftKind: input.draftKind, reviewerFamily: input.reviewerFamily ?? null, pendingReason: pendingReason ?? null, version: res.version, fence: res.fence } });
+    this.hold(key, 'the draft waits for its reading');
+    this.appendLog({ kind: 'create-proposed', key, name: doc.name, state });
     return 'written';
+  }
+
+  /** Drafts whose name another proposal holds: key → name. In memory only; after a restart the key is drafted once more. */
+  private readonly waitsForName = new Map<string, string>();
+
+  private nameIsWaitedFor(key: string): boolean {
+    const name = this.waitsForName.get(key);
+    if (name === undefined) return false;
+    if (this.openChanges().some((c) => c.name === name && c.p.op === 'create' && c.p.reading?.verdict !== 'refuse')) return true;
+    this.waitsForName.delete(key);
+    return false;
   }
 
   private writePendingSidecar(sidecar: PendingSidecar): void {
@@ -1494,6 +1513,7 @@ export class SkillLearningSentinel implements SkillLearningSentinelLike {
       skills,
       proposals: proposals.map((p) => this.proposalSummary(p.sidecar)),
       pending: this.pendingSummaries(),
+      readings: this.readingSummaries(),
       retired: this.deps.retirer?.listRetired() ?? [],
       lockLeftRendering: this.deps.retirer?.lockLeftRendering() ?? [],
       retireBlocked: this.deps.retirer?.retireBlocked() ?? [],
@@ -1562,7 +1582,102 @@ export class SkillLearningSentinel implements SkillLearningSentinelLike {
         fileHash: c.fileHash, createdAt: c.doc.metadata['instar-learned-created'] ?? side?.createdAt ?? '', version: Number.isFinite(version) ? version : 1,
       });
     }
+    for (const { name, p } of this.openChanges()) {
+      const side = (p.payload as { pending?: PendingSidecar } | undefined)?.pending;
+      if (!p.ownerTap || p.reading?.verdict !== 'pass' || !side) continue;
+      out.push({ name, description: side.description, paraphrases: side.paraphrases, reviewerFamily: side.reviewerFamily, pendingReason: side.pendingReason, fileHash: p.fileHash, createdAt: p.at, version: this.nextVersionOf(name) });
+    }
     return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  // ─── Changes that wait for another session to read them ───
+
+  private changeStore(): VersionStore | null {
+    const store = this.deps.versionStore as (VersionStoreLike & Partial<VersionStore>) | null | undefined;
+    return store && typeof store.openProposals === 'function' && typeof store.names === 'function' ? store as unknown as VersionStore : null;
+  }
+
+  /** Every change that waits, with its reading. */
+  openChanges(): Array<{ name: string; p: EffectiveProposal }> {
+    const store = this.changeStore();
+    if (!store) return [];
+    return store.names().flatMap((name) => {
+      try { return store.openProposals(name).map((p) => ({ name, p })); } catch (err) {
+        // @silent-fallback-ok — left out, so not made: one unreadable skill does not hold up the others; the read error is logged.
+        this.log(`[SkillLearningSentinel] waiting changes of ${name} could not be read: ${err instanceof Error ? err.message : String(err)}`);
+        return [];
+      }
+    });
+  }
+
+  private readingSummaries(): ReadingSummary[] {
+    const store = this.changeStore();
+    return this.openChanges().map(({ name, p }) => ({
+      id: p.id, name, op: p.op as ReadingSummary['op'], reason: p.reason, harm: p.harm === true, at: p.at,
+      ...(p.reading ? { verdict: p.reading.verdict } : {
+        presentText: p.replaces === null ? null : (store?.readBody(name, p.replaces) ?? this.readCanonical(name)?.raw ?? null),
+        proposedText: p.op === 'retire' ? null : (store?.readBody(name, p.fileHash) ?? null),
+      }),
+    }));
+  }
+
+  recordReading(id: string, verdict: 'pass' | 'refuse', by: { reader: string; topicId?: string; note?: string }): { ok: true; name: string } | { ok: false; error: string } {
+    if (!this.holdsLease()) return { ok: false, error: 'not-the-holder' };
+    const found = this.openChanges().find(({ p }) => p.id === id);
+    if (!found) return { ok: false, error: 'not-found' };
+    const { name, p } = found;
+    if (p.reading) return { ok: false, error: 'already-read' };
+    if (!p.topicIds) return { ok: false, error: 'origin-unknown' };
+    if (by.topicId !== undefined && p.topicIds.includes(by.topicId)) return { ok: false, error: 'own-work' };
+    try { this.changeStore()!.recordReading(name, id, verdict, { reader: by.reader, note: by.note }); } catch (err) {
+      return { ok: false, error: `write-failed: ${err instanceof Error ? err.message : String(err)}` };
+    }
+    this.appendLog({ kind: 'change-read', name, op: p.op, verdict, reader: by.reader });
+    return { ok: true, name };
+  }
+
+  private nextVersionOf(name: string): number { return this.changeStore()?.nextVersion(name) ?? 1; }
+
+  private topicsOfKey(key: string): string[] { return [...new Set(this.deps.ledger.outcomesForKey(key).map((o) => o.topicId))]; }
+
+  /** Make what was read and needs no tap. A put-back goes through the reverter, which keeps its own limits. */
+  private async makeReadChanges(): Promise<void> {
+    for (const { name, p } of this.openChanges()) {
+      if (p.reading?.verdict !== 'pass' || p.ownerTap) continue;
+      if (p.op !== 'revert') { await this.makeReadChange(name, p); continue; }
+      const live = this.changeStore()?.rows(name).filter((r) => !r.void && !r.superseded).at(-1);
+      if (live && live.fileHash === p.replaces) await this.healRevertFirst({ skill: name, version: live.version });
+    }
+  }
+
+  private async makeReadChange(name: string, p: EffectiveProposal, ownerTapped = false): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (p.op === 'retire') {
+      const r = await this.deps.retirer?.retire(name, p.payload as unknown as RetireRequest);
+      if (r?.ok) this.counters.retires++;
+      return r?.ok ? { ok: true } : { ok: false, error: r?.error ?? 'no-retirer' };
+    }
+    const store = this.changeStore();
+    const protocol = this.deps.commitProtocol;
+    const raw = store?.readBody(name, p.fileHash);
+    if (!store || !protocol || !raw) return { ok: false, error: 'text-not-found' };
+    const payload = (p.payload ?? {}) as { citedCorrections?: string[]; pending?: PendingSidecar; log?: Record<string, unknown> };
+    const res = await protocol.write(p.op as 'create' | 'patch', name, raw, { expectedPrevHash: p.replaces, reason: p.reason, authorFamily: p.authorFamily, reviewerFamily: p.reviewerFamily, ownerTapped });
+    if (!res.ok) {
+      this.appendLog({ kind: 'read-change-refused', op: p.op, name, reason: res.reason, detail: (res.detail ?? '').slice(0, 200) });
+      return { ok: false, error: `commit:${res.reason}` };
+    }
+    // The one place where a create or patch is counted and noted: here it has really been made.
+    this.appendLog({ kind: p.op, name, ...payload.log, reader: p.reading?.reader ?? null, version: res.version, txId: res.txId, fileHash: res.fileHash, epoch: res.epoch, fence: res.fence });
+    let reason: string = p.op;
+    if (p.op === 'patch') {
+      this.counters.patches++;
+      store.annotate(name, res.txId, { citedCorrections: payload.citedCorrections ?? [], reviewerFamily: p.reviewerFamily });
+    } else {
+      this.counters.draftsWritten++;
+      if (payload.pending) { reason = 'pending'; this.counters.pendingCreates++; this.writePendingSidecar(payload.pending); } else this.counters.liveCreates++;
+    }
+    this.evidence.record(SKILL_LEARNING_FEATURE, { kind: 'fired', reason, context: { name, key: String(payload.log?.key ?? ''), version: res.version, reviewerFamily: p.reviewerFamily ?? null } });
+    return { ok: true };
   }
 
   /** Serialize taps per name so a double tap observes the first tap's outcome (idempotent on `(name, fileHash)`). */
@@ -1584,6 +1699,8 @@ export class SkillLearningSentinel implements SkillLearningSentinelLike {
     return this.serialized(name, async () => {
       const c = this.readCanonical(name);
       if (!c) return { ok: false, error: 'pending-not-found' };
+      const held = this.heldPatch(name);
+      if (held) return this.makeReadChange(name, held, true);
       if (c.state === 'active') { this.removePendingSidecar(name); return { ok: true }; }
       if (c.state !== 'pending') return { ok: false, error: 'not-pending' };
       const protocol = this.deps.commitProtocol;
@@ -1621,6 +1738,8 @@ export class SkillLearningSentinel implements SkillLearningSentinelLike {
         const already = this.loadProposals().find((p) => p.sidecar.name === name && p.sidecar.verdict?.reason === 'rejected pending skill');
         return already ? { ok: true } : { ok: false, error: 'pending-not-found' };
       }
+      const held = this.heldPatch(name);
+      if (held) { this.changeStore()!.recordReading(name, held.id, 'closed', { note: 'the owner said no' }); this.appendLog({ kind: 'reject', name, held: true }); return { ok: true }; }
       if (c.state !== 'pending') return { ok: false, error: 'not-pending' };
       const protocol = this.deps.commitProtocol;
       if (!protocol) return { ok: false, error: 'no-commit-protocol' };
@@ -1655,6 +1774,11 @@ export class SkillLearningSentinel implements SkillLearningSentinelLike {
       this.evidence.record(SKILL_LEARNING_FEATURE, { kind: 'outcome', reason: 'operator-reject-pending', outcome: 'wrong', gradedBy: 'operator', context: { name, key } });
       return { ok: true };
     });
+  }
+
+  /** A correction another session has read and that waits for the owner's tap. */
+  private heldPatch(name: string): EffectiveProposal | null {
+    return this.changeStore()?.openProposals(name).find((p) => p.ownerTap && p.reading?.verdict === 'pass') ?? null;
   }
 
   /** The hash a write fences against: the version chain's last live row; the on-disk hash only when no store is wired (said so in the log). */
@@ -2116,7 +2240,6 @@ export class SkillLearningSentinel implements SkillLearningSentinelLike {
       runSlice: (o, r) => this.sliceFor(o, r ?? { source: { channel: 'telegram', chatId: '', messageId: '' }, sessionName: o.sessionName } as RequestRow),
       operatorMessage: this.deps.operatorMessage,
       correctionMessages: (runId, key) => this.deps.correctionMessages?.(runId, key) ?? [],
-      writePendingSidecar: (sidecar) => this.writePendingSidecar(sidecar),
       handled: this.durableMap('review'),
       indexCostLine: () => renderIndexCostLine(this.tickIndexCost),
       log: (row) => this.appendLog(row),
@@ -2126,7 +2249,7 @@ export class SkillLearningSentinel implements SkillLearningSentinelLike {
     this.reviewerInstance = {
       tick: async (opts?: { dryRun?: boolean }) => {
         const r = await inner.tick(opts);
-        this.counters.patches += r.patched; this.counters.pendingPatches += r.pendingPatches; this.counters.reviewHolds += r.held; this.counters.patchRefusals += r.refused; this.counters.wouldPatch += r.wouldPatch;
+        this.counters.pendingPatches += r.pendingPatches; this.counters.reviewHolds += r.held; this.counters.patchRefusals += r.refused; this.counters.wouldPatch += r.wouldPatch;
         if (r.admissionRefused) this.counters.admissionRefusals++;
         return r;
       },

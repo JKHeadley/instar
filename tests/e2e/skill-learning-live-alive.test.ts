@@ -95,8 +95,11 @@ function seed(root: string, machineId: string) {
   return { ledger, transcripts, providers };
 }
 
+/** The run of the job that reads waiting changes. */
+const READER = { id: 'id-reader', tmuxSession: 'reader', jobSlug: 'evolution-proposal-evaluate' };
+
 function createMockSessionManager() {
-  return { listRunningSessions: () => [], getSession: () => null };
+  return { listRunningSessions: () => [READER], getSession: () => null, liveSessionHasId: async (_tmux: string, id: string) => id === READER.id };
 }
 
 const skillsUnder = (dir: string) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => fs.existsSync(path.join(dir, n, 'SKILL.md'))).sort() : []);
@@ -148,7 +151,7 @@ describe('skill-learning LIVE E2E lifecycle (feature is alive on the production 
       transcriptPath: (run) => (run.sessionName && transcripts.get(run.sessionName)) ?? null,
       operatorMessage: (src) => `weekly CI health of the instar repo please (msg ${src.messageId})`,
       provenance: { recordDecision: () => 'jp-e2e', isRecordingLive: () => true },
-      commitProtocol: deps.commitProtocol ?? null, mode: () => 'live', rungTwoProven: () => false,
+      commitProtocol: deps.commitProtocol ?? null, versionStore: deps.versionStore ?? null, mode: () => 'live', rungTwoProven: () => false,
       now: () => NOW,
     }));
     server.setSkillLearningSentinel(sentinel);
@@ -182,9 +185,18 @@ describe('skill-learning LIVE E2E lifecycle (feature is alive on the production 
   });
 
   it('the scripted replay yields EXACTLY one pending skill: listed by the route, canonical on disk, nothing rendered', async () => {
-    const s1 = await sentinel!.tick();
-    const s2 = await sentinel!.tick();
-    expect(s1.drafted + s2.drafted).toBe(1);
+    await sentinel!.tick();
+    // First it waits for another session: on the list with its text, not on disk.
+    const waiting = (await request(app).get('/skills/learned').set(auth())).body;
+    expect(waiting.pending).toEqual([]);
+    expect(waiting.readings).toHaveLength(1);
+    expect(waiting.readings[0]).toMatchObject({ name: NAME, op: 'create', presentText: null });
+    expect(fs.existsSync(path.join(tmpDir, '.instar', 'skills', NAME))).toBe(false);
+    const readIt = (who: object) => request(app).post(`/skills/learned/readings/${waiting.readings[0].id}`).set({ ...auth(), ...who }).send({ verdict: 'pass' });
+    expect((await readIt({})).status).toBe(403);
+    expect((await readIt({ 'X-Instar-Session-Id': READER.id, 'X-Session-Name': READER.tmuxSession })).status).toBe(200);
+    await sentinel!.tick();
+    await sentinel!.tick();
     const res = await request(app).get('/skills/learned').set(auth());
     expect(res.status).toBe(200);
     expect(res.body.pending).toHaveLength(1);
@@ -215,7 +227,7 @@ describe('skill-learning LIVE E2E lifecycle (feature is alive on the production 
     // The commit journal names the confirm from prepare to commit; the version store holds v1 (pending) and v2 (active).
     const journal = fs.readFileSync(path.join(stateDir, 'skill-learning', 'journal', `${machineId}.jsonl`), 'utf-8').trim().split('\n').map((l) => JSON.parse(l));
     expect(journal.filter((r) => r.commitOp === 'confirm').map((r) => r.op)).toEqual(['commit-prepare', 'commit']);
-    const versions = fs.readFileSync(path.join(stateDir, 'skill-learning', 'versions', NAME, `${machineId}.jsonl`), 'utf-8').trim().split('\n').map((l) => JSON.parse(l));
+    const versions = fs.readFileSync(path.join(stateDir, 'skill-learning', 'versions', NAME, `${machineId}.jsonl`), 'utf-8').trim().split('\n').map((l) => JSON.parse(l)).filter((v) => v.kind === 'version');
     expect(versions.map((v) => [v.version, v.op, v.state])).toEqual([[1, 'create', 'pending'], [2, 'confirm', 'active']]);
   });
 });

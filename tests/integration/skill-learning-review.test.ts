@@ -15,7 +15,7 @@
  *    metric fields (`sameFamilyExcluded`);
  *  - the bounded revert writes N+2 = N's document through the real protocol, rendered with N's stamp.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -35,6 +35,8 @@ import { createSkillLearningRoutes } from '../../src/server/skillLearningRoutes.
 import type { FenceResult } from '../../src/monitoring/skillLearning/WriterFence.js';
 import type { FamilyProvider } from '../../src/monitoring/skillLearning/Drafter.js';
 import type { EventRow, LearnedSkillSummary, LedgerReader, LedgerRow, LedgerWriter, OutcomeRow, RequestRow, SkillLearningConfig, VerdictRow } from '../../src/monitoring/skillLearning/types.js';
+import { SKILL_READING_JOB } from '../../src/monitoring/skillLearning/types.js';
+import { readAtOnce } from '../helpers/skillLearningReadings.js';
 
 const TOKEN = 'tok';
 const PIN = '246810';
@@ -106,7 +108,7 @@ interface Home {
   use: (i: number, label: OutcomeRow['label'], bodyHash: string, extra?: Partial<NonNullable<OutcomeRow['skillUsed']>>) => string;
 }
 
-function home(script: Script, opts: { families?: number } = {}): Home {
+function home(script: Script, opts: { families?: number; /** Changes wait for the route, as in production. */ waits?: boolean } = {}): Home {
   const machineId = 'm1';
   const root = fs.mkdtempSync(path.join(TMP, 'sl-review-'));
   homes.push(root);
@@ -116,7 +118,8 @@ function home(script: Script, opts: { families?: number } = {}): Home {
   fs.writeFileSync(path.join(root, '.claude', 'skills', 'build', 'SKILL.md'), '---\nname: build\ndescription: "Rigorous build process."\n---\nbody\n');
   const reconciler = new LearnedSkillReconciler({ projectDir: root, stateDir, machineId, enabledFrameworks: () => ['claude-code', 'codex-cli'], now: () => NOW });
   const versions = new VersionStore({ stateDir, machineId, now: () => NOW });
-  const protocol = new CommitProtocol({ projectDir: root, stateDir, machineId, fence: grantingFence(), versions, reconciler, now: () => NOW });
+  const bare = new CommitProtocol({ projectDir: root, stateDir, machineId, fence: grantingFence(), versions, reconciler, now: () => NOW });
+  const protocol = opts.waits ? bare : readAtOnce(bare, versions);
   const ledger = new FixtureLedger();
   const transcripts = new Map<string, string>();
   const calls: string[] = [];
@@ -152,6 +155,7 @@ function home(script: Script, opts: { families?: number } = {}): Home {
     config: { authToken: TOKEN, dashboardPin: PIN, port: 4042, monitoring: { skillLearning: { enabled: true } } },
     meshSelfId: 'm_self', machinePoolRegistry: { getCapacity: () => ({ nickname: 'Studio' }) }, resolveRouterUrl: () => null, pinAttemptStore: null,
     skillLearningSentinel: () => sentinel,
+    sessionManager: { listRunningSessions: () => RUNNING, liveSessionHasId: async (tmux: string, id: string) => RUNNING.some((r) => r.tmuxSession === tmux && r.id === id) },
   } as never;
   const app = express();
   app.use(express.json());
@@ -161,6 +165,11 @@ function home(script: Script, opts: { families?: number } = {}): Home {
 }
 
 const auth = { Authorization: `Bearer ${TOKEN}` };
+const RUNNING = [
+  { id: 'id-reader', tmuxSession: 'reader', jobSlug: SKILL_READING_JOB },
+  { id: 'id-chat', tmuxSession: 'chat', telegramTopicId: 7 },
+  { id: 'id-origin', tmuxSession: 'origin', jobSlug: SKILL_READING_JOB, telegramTopicId: 42 },
+];
 const renderingOf = (root: string, layout: '.claude' | '.agents') => path.join(root, layout, 'skills', NAME, 'SKILL.md');
 const canonicalOf = (root: string) => path.join(root, '.instar', 'skills', NAME, 'SKILL.md');
 const stampOf = (file: string) => fs.readFileSync(file, 'utf-8').match(/^x-instar-stamp:\s*([a-f0-9]{64})\s*$/m)?.[1] ?? null;
@@ -214,7 +223,7 @@ describe('corrected run → reviewer patch → N+1 rendered through the real com
     expect(h.versions.rows(NAME)).toHaveLength(2);
   });
 
-  it('one family reachable ⇒ the patch is held pending (same-as-author), the OLD rendering stays until the PIN-gated confirm; uses of the same-family body are excluded from the metric fields', async () => {
+  it('one family reachable ⇒ the patch is held (same-as-author), the OLD text and rendering stay until the PIN-gated confirm; uses of the same-family body are excluded from the metric fields', async () => {
     const h = home({ patch: () => PATCH([{ before: LINE2, after: PATCHED, answers: 'out-0' }]) }, { families: 1 });
     await h.protocol.write('create', NAME, canonicalDoc(), { expectedPrevHash: null, authorFamily: 'anthropic' });
     h.use(0, 'corrected', sha(BODY1));
@@ -224,14 +233,12 @@ describe('corrected run → reviewer patch → N+1 rendered through the real com
     h.use(1, 'corrected', sha(BODY1));
     await h.sentinel.tick();
     expect(h.calls).toEqual(['anthropic']);                                               // the reviewer; no validator exists
-    const pendingDoc = parseSkillDoc(fs.readFileSync(canonicalOf(h.root), 'utf-8'))!;
-    expect(pendingDoc.metadata['instar-learned-state']).toBe('pending');
-    expect(pendingDoc.body).toContain(PATCHED);
+    expect(fs.readFileSync(canonicalOf(h.root), 'utf-8')).toBe(canonicalDoc());
     expect(stampOf(renderingOf(h.root, '.claude'))).toBe(sha(BODY1));                      // unrendered: the old rendering keeps the old stamp
-    expect(h.versions.lastRow(NAME)).toMatchObject({ version: 2, op: 'patch', state: 'pending', authorFamily: 'anthropic', reviewerFamily: SAME_AS_AUTHOR, citedCorrections: ['out-0'] });
+    expect(h.versions.rows(NAME)).toHaveLength(1);
     const status = await request(h.app).get('/skills/learned').set(auth);
     expect(status.body.pending).toEqual([expect.objectContaining({ name: NAME, pendingReason: 'same-family', reviewerFamily: SAME_AS_AUTHOR, version: 2 })]);
-    expect(status.body.skills).toEqual([]);
+    expect(status.body.skills).toEqual([expect.objectContaining({ name: NAME, version: 1 })]);
 
     const noPin = await request(h.app).post(`/skills/learned/pending/${NAME}/confirm`).set(auth).send({});
     expect(noPin.status).toBe(403);
@@ -240,7 +247,8 @@ describe('corrected run → reviewer patch → N+1 rendered through the real com
     const activeDoc = parseSkillDoc(fs.readFileSync(canonicalOf(h.root), 'utf-8'))!;
     expect(activeDoc.metadata['instar-learned-state']).toBe('active');
     for (const layout of ['.claude', '.agents'] as const) expect(stampOf(renderingOf(h.root, layout)), layout).toBe(sha(activeDoc.body));
-    expect(h.versions.lastRow(NAME)).toMatchObject({ version: 3, op: 'confirm', reviewerFamily: SAME_AS_AUTHOR });
+    expect(activeDoc.body).toContain(PATCHED);
+    expect(h.versions.lastRow(NAME)).toMatchObject({ version: 2, op: 'patch', state: 'active', authorFamily: 'anthropic', reviewerFamily: SAME_AS_AUTHOR, citedCorrections: ['out-0'] });
 
     // Uses of the same-family-reviewed body: counted apart, never in score / accepted / corrected.
     h.use(5, 'accepted', sha(activeDoc.body));
@@ -250,7 +258,7 @@ describe('corrected run → reviewer patch → N+1 rendered through the real com
     const skill = read.body as LearnedSkillSummary;
     expect(skill).toMatchObject({ state: 'learned', version: 2, reviewerFamily: SAME_AS_AUTHOR, uses: 3, accepted: 1, corrected: 2, sameFamilyExcluded: 3 });
     expect(skill.score).toBeCloseTo((1 + 1) / (1 + 2 + 2));
-    expect(skill.versions!.map((v) => [v.version, v.reviewerFamily, v.uses, v.accepted, v.corrected])).toEqual([[1, undefined, 3, 1, 2], [2, SAME_AS_AUTHOR, 3, 2, 1], [3, SAME_AS_AUTHOR, 3, 2, 1]]);
+    expect(skill.versions!.map((v) => [v.version, v.reviewerFamily, v.uses, v.accepted, v.corrected])).toEqual([[1, undefined, 3, 1, 2], [2, SAME_AS_AUTHOR, 3, 2, 1]]);
   });
 
   it('bounded revert: N+1 at ≥3 corroborated runs / ≥2 corrected / rate above N ⇒ N+2 = N\'s document through write(revert), rendered with N\'s stamp, the row annotated', async () => {
@@ -280,5 +288,93 @@ describe('corrected run → reviewer patch → N+1 rendered through the real com
     expect(h.calls).toEqual(['openai', 'anthropic']);                                      // the revert made no LLM call; the reviewer held after it
     expect(logRows(h).find((r) => r.kind === 'review-held')).toMatchObject({ reason: 'post-revert-needs-two' });
     expect(h.ledger.rows.filter((r) => r.kind === 'event' && (r.event === 'revert-refused' || r.event === 'revert-breaker'))).toEqual([]);
+  });
+});
+
+describe('a change of a learned skill waits for another session', () => {
+  const readings = async (h: Home) => (await request(h.app).get('/skills/learned').set(auth)).body.readings as Array<Record<string, unknown>>;
+  const read = (h: Home, id: unknown, body: object, as: { id: string; tmuxSession: string } | null = RUNNING[0]) => request(h.app).post(`/skills/learned/readings/${String(id)}`)
+    .set({ ...auth, ...(as ? { 'X-Instar-Session-Id': as.id, 'X-Session-Name': as.tmuxSession } : {}) }).send(body);
+  const first = async (h: Home) => {
+    const create = () => h.protocol.write('create', NAME, canonicalDoc(), { expectedPrevHash: null, authorFamily: 'anthropic' });
+    await create();
+    h.versions.recordReading(NAME, h.versions.openProposals(NAME)[0].id, 'pass', { reader: 'reader' });
+    expect(await create()).toMatchObject({ ok: true, version: 1 });
+  };
+
+  it('a correction is listed with both texts, only a run of the reading job may pass it, and it is made on the next pass', async () => {
+    const h = home({ patch: () => PATCH([{ before: LINE2, after: PATCHED, answers: 'out-0' }]) }, { waits: true });
+    await first(h);
+    h.use(0, 'corrected', sha(BODY1));
+    h.use(1, 'accepted', sha(BODY1));
+    expect((await h.sentinel.tick()).phaseFailures).toEqual([]);
+    expect(fs.readFileSync(canonicalOf(h.root), 'utf-8')).toBe(canonicalDoc());
+    const [open, ...more] = await readings(h);
+    expect(more).toEqual([]);
+    expect(open).toMatchObject({ name: NAME, op: 'patch', harm: false, presentText: canonicalDoc() });
+    expect(open.proposedText).toContain(PATCHED);
+    expect(open).not.toHaveProperty('verdict');
+
+    expect((await read(h, open.id, { verdict: 'maybe' })).status).toBe(400);
+    expect((await read(h, open.id, { verdict: 'refuse' })).body).toEqual({ error: 'reason-required' });
+    for (const as of [null, RUNNING[1], { id: 'id-reader', tmuxSession: 'chat' }, { id: 'id-gone', tmuxSession: 'reader' }]) {
+      const res = await read(h, open.id, { verdict: 'pass' }, as);
+      expect([res.status, res.body.error]).toEqual([403, 'not-a-reading-session']);
+    }
+    const own = await read(h, open.id, { verdict: 'pass' }, RUNNING[2]);
+    expect([own.status, own.body.error]).toEqual([403, 'own-work']);
+    expect((await read(h, 'no-such-change', { verdict: 'pass' })).status).toBe(404);
+    // A second correction meanwhile is neither worked on nor used up.
+    h.use(2, 'corrected', sha(BODY1));
+    await h.sentinel.tick();
+    expect(h.versions.rows(NAME)).toHaveLength(1);
+    expect(h.calls).toHaveLength(2);
+    expect(h.sentinel.status().readings).toHaveLength(1);
+
+    const ok = await read(h, open.id, { verdict: 'pass' });
+    expect([ok.status, ok.body]).toEqual([200, { ok: true, name: NAME, verdict: 'pass', machine: 'Studio' }]);
+    expect((await read(h, open.id, { verdict: 'refuse', note: 'too late' })).status).toBe(409);
+    await h.sentinel.tick();
+    expect(h.versions.lastRow(NAME)).toMatchObject({ version: 2, op: 'patch', citedCorrections: ['out-0'] });
+    expect(fs.readFileSync(canonicalOf(h.root), 'utf-8')).toBe(open.proposedText);
+    expect(await readings(h)).toEqual([]);
+  });
+
+  it('a correction whose proposal could not be saved is not used up: the next pass proposes it', async () => {
+    const h = home({ patch: () => PATCH([{ before: LINE2, after: PATCHED, answers: 'out-0' }]) }, { waits: true });
+    await first(h);
+    h.use(0, 'corrected', sha(BODY1));
+    h.use(1, 'accepted', sha(BODY1));
+    const save = vi.spyOn(h.versions, 'propose').mockImplementationOnce(() => { throw new Error('no space left'); });
+    expect((await h.sentinel.tick()).phaseFailures).toEqual([]);
+    expect(await readings(h)).toEqual([]);
+    expect(logRows(h).filter((r) => r.kind === 'review-held')).toEqual([expect.objectContaining({ reason: 'proposal-not-kept', runIds: ['run-0'] })]);
+    await h.sentinel.tick();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(await readings(h)).toEqual([expect.objectContaining({ op: 'patch', proposedText: expect.stringContaining(PATCHED) })]);
+    // Kept now, so it is not worked on again while it waits.
+    const asked = h.calls.length;
+    await h.sentinel.tick();
+    expect(h.calls).toHaveLength(asked);
+  });
+
+  it('a put-back asked for by the harm repair is made after its reading, though no count asks for it', async () => {
+    const h = home({ patch: () => PATCH([]) }, { waits: true });
+    await first(h);
+    const v1 = h.versions.expectedPrevHash(NAME);
+    const second = () => h.protocol.write('patch', NAME, canonicalDoc(BODY1.replace(LINE2, PATCHED), 2), { expectedPrevHash: v1 });
+    await second();
+    h.versions.recordReading(NAME, h.versions.openProposals(NAME)[0].id, 'pass', { reader: 'reader' });
+    expect(await second()).toMatchObject({ ok: true, version: 2 });
+    h.use(0, 'accepted', sha(BODY1));
+    expect(await h.sentinel.healRevertFirst({ skill: NAME, version: 2 })).toMatchObject({ healed: false, reason: 'awaiting-reading' });
+    await h.sentinel.tick();
+    expect(h.versions.rows(NAME)).toHaveLength(2);
+    const [open] = await readings(h);
+    expect(open).toMatchObject({ name: NAME, op: 'revert' });
+    expect((await read(h, open.id, { verdict: 'pass' })).status).toBe(200);
+    await h.sentinel.tick();
+    expect(h.versions.lastRow(NAME)).toMatchObject({ version: 3, op: 'revert', bodyHash: sha(BODY1) });
+    expect(await readings(h)).toEqual([]);
   });
 });

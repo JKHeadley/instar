@@ -943,6 +943,7 @@ export class MessageSentinel {
         maxTokens: 10,
         temperature: 0,
         attribution: { component: 'MessageSentinel', gating: true }, // attribution for /metrics/features
+        alwaysAsk: true,
         provenance: {
           decisionPoint: DP_MESSAGE_SENTINEL_CLASSIFY,
           context: buildMessageSentinelDecisionContext(message),

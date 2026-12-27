@@ -59,6 +59,8 @@ const LEARNED_ORIGIN_KEY = 'instar-learned-origin';
 // ─── The version store as the reviewer and the reverter consume it (VersionStore implements) ───
 
 export interface VersionStoreForReview {
+  /** Changes that wait for another session to read them. */
+  openProposals?(name: string): Array<{ op: string; reading: { verdict: string } | null }>;
   rows(name: string): ReadonlyArray<EffectiveVersionRow>;
   expectedPrevHash(name: string): string | null;
   annotate(name: string, txId: string, patch: VersionAnnotation): unknown;
@@ -118,7 +120,6 @@ export interface ReviewerDeps {
   runSlice: (outcome: OutcomeRow, request: RequestRow | null) => Promise<RunSlice>;
   operatorMessage: (source: RowSource) => string | null;
   correctionMessages: (runId: string, procedureKey: string) => string[];
-  writePendingSidecar: (sidecar: PendingSidecarInput) => void;
   /** runId → status; a run present here is never reviewed again. */
   handled: DurableMap;
   indexCostLine?: () => string | null;
@@ -132,7 +133,8 @@ export interface ReviewerTickSummary {
   skillsConsidered: number;
   runsConsidered: number;
   calls: number;
-  patched: number;
+  /** Patches that wait for their reading; `pendingPatches` need the owner's tap after it. */
+  proposed: number;
   pendingPatches: number;
   held: number;
   refused: number;
@@ -339,8 +341,10 @@ export class Reviewer {
 
   /** `dryRun` (`mode: shadow`): the same decision logic and model calls, but the write becomes a `would-patch` log row. */
   async tick(opts: { dryRun?: boolean } = {}): Promise<ReviewerTickSummary> {
-    const s: ReviewerTickSummary = { skillsConsidered: 0, runsConsidered: 0, calls: 0, patched: 0, pendingPatches: 0, held: 0, refused: 0, noChange: 0, admissionRefused: false, wouldPatch: 0 };
+    const s: ReviewerTickSummary = { skillsConsidered: 0, runsConsidered: 0, calls: 0, proposed: 0, pendingPatches: 0, held: 0, refused: 0, noChange: 0, admissionRefused: false, wouldPatch: 0 };
     for (const cand of this.candidates(opts.dryRun === true)) {
+      // An earlier correction still waits for its reading: these runs stay unhandled, so that they are not used up for nothing.
+      if (this.d.versions.openProposals?.(cand.canonical.name).some((p) => p.op === 'patch' && p.reading?.verdict !== 'refuse')) continue;
       s.skillsConsidered++;
       s.runsConsidered += cand.runs.length;
       const r = await this.review(cand, s, opts.dryRun === true);
@@ -492,7 +496,8 @@ export class Reviewer {
 
     const nextVersion = nextVersionOf(rows);
     const state: 'active' | 'pending' = held ? 'pending' : 'active';
-    const newRaw = patchLearnedDocument(c.raw, { body: applied.body, metadata: { [LEARNED_VERSION_KEY]: String(nextVersion), [LEARNED_STATE_KEY]: state, [LEARNED_LOCKED_KEY]: 'false' } });
+    // The text is the finished one also when the owner's tap is still needed: a held patch waits as a proposal, never over the live file.
+    const newRaw = patchLearnedDocument(c.raw, { body: applied.body, metadata: { [LEARNED_VERSION_KEY]: String(nextVersion), [LEARNED_STATE_KEY]: 'active', [LEARNED_LOCKED_KEY]: 'false' } });
     if (!newRaw) { this.refuse(cand, s, 'unparseable-canonical'); return 'done'; }
     const doc = parseSkillDoc(newRaw);
     if (!doc) { this.refuse(cand, s, 'unparseable-patched-document'); return 'done'; }
@@ -567,30 +572,28 @@ export class Reviewer {
         expectedPrevHash,
         reason: `skill-learning patch (${state}${held ? `: ${pendingReason}` : ''}) answering ${applied.cited.join(',')}`,
         authorFamily: provider.family, reviewerFamily,
+        reading: {
+          topicIds: [...new Set(cand.runs.map((r) => r.outcome.topicId))], ownerTap: held,
+          payload: {
+            citedCorrections: applied.cited,
+            log: {
+              key, state: 'active', bodyHash: newBodyHash, authorFamily, reviewerFamily: provider.family, validatorFamily: validator?.family ?? reviewerFamily, sameFamily, held, pendingReason: held ? pendingReason : null,
+              cited: applied.cited, hunksApplied: applied.applied.length, hunksDropped: applied.dropped.map((d) => d.reason), runIds: cand.runs.map((r) => r.outcome.runId), flags: lint.flags.length, reason: action.reason,
+            },
+            ...(held ? { pending: { name, key, description: doc.description, paraphrases: [], reviewerFamily, pendingReason, createdAt: new Date(this.now()).toISOString(), evidence: { sources, runIds: cand.runs.map((r) => r.outcome.runId) }, disagreement: null, arbiterOnly: false } } : {}),
+          },
+        },
       });
     } catch (err) {
       res = { ok: false, reason: 'invalid', detail: (err instanceof Error ? err.message : String(err)).slice(0, 200) };
     }
-    if (!res.ok) { this.refuse(cand, s, `commit:${res.reason}`, { detail: (res.detail ?? '').slice(0, 200) }); return 'done'; }
-    this.d.versions.annotate(name, res.txId, { citedCorrections: applied.cited, reviewerFamily });
-    this.d.versions.storeBody(name, res.fileHash, newRaw);
-    const at = new Date(this.now()).toISOString();
-    if (state === 'pending') {
-      s.pendingPatches++;
-      this.d.writePendingSidecar({
-        name, key, description: doc.description, paraphrases: [], reviewerFamily, pendingReason, createdAt: at,
-        evidence: { sources, runIds: cand.runs.map((r) => r.outcome.runId) }, disagreement: null, arbiterOnly: false,
-      });
-    } else {
-      s.patched++;
-    }
-    this.markHandled(cand, `patched:v${res.version}`);
-    this.d.log({
-      kind: 'patch', name, key, state, version: res.version, txId: res.txId, fileHash: res.fileHash, bodyHash: newBodyHash, epoch: res.epoch, fence: res.fence,
-      authorFamily, reviewerFamily: provider.family, validatorFamily: validator?.family ?? reviewerFamily, sameFamily, held, pendingReason: held ? pendingReason : null, cited: applied.cited, hunksApplied: applied.applied.length,
-      hunksDropped: applied.dropped.map((d) => d.reason), runIds: cand.runs.map((r) => r.outcome.runId), flags: lint.flags.length, reason: action.reason,
-    });
-    this.d.evidence.record('fired', state === 'pending' ? 'patch-pending' : 'patch', { name, key, version: res.version, reviewerFamily: provider.family, validatorFamily: validator?.family ?? reviewerFamily, cited: applied.cited.length });
+    // Nothing is made here: the change waits for its reading, and what is noted once it is made travels with it.
+    if (res.ok || res.reason !== 'awaiting-reading') { this.refuse(cand, s, res.ok ? 'commit:made-unread' : `commit:${res.reason}`, res.ok ? {} : { detail: (res.detail ?? '').slice(0, 200) }); return 'done'; }
+    // Not kept: nobody could read it, so its runs stay open for the next pass.
+    if (!res.kept) { this.hold(cand, s, 'proposal-not-kept', { detail: (res.detail ?? '').slice(0, 200) }, false); return 'done'; }
+    if (held) s.pendingPatches++; else s.proposed++;
+    this.markHandled(cand, 'proposed');
+    this.d.log({ kind: 'patch-proposed', name, key, held, bodyHash: newBodyHash, cited: applied.cited, runIds: cand.runs.map((r) => r.outcome.runId) });
     return 'done';
   }
 }

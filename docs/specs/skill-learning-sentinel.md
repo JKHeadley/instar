@@ -429,6 +429,30 @@ strictly above version N's, the sentinel writes version N+2 = body of N (a versi
 whose cited-correction set, matches a rejected version is refused; after one revert the key needs two agreeing
 corrected runs before any patch; `revertBreakerPer30d` reverts on one key → lock + attention item.
 
+#### Another session reads every change first
+
+The loop never changes a learned skill's text on its own word. A new skill, a patch, a put-back and a retirement it
+decided are kept as a **proposal** beside the version rows; the skill's own file stays as it is. A run of the job
+`evolution-proposal-evaluate` compares the text in use with the proposed one and answers pass or refuse
+(`POST /skills/learned/readings/:id`). One gate in the commit protocol asks for that reading, so no writer can leave it out:
+
+- A reading counts for exactly one operation, one new text and the text it replaces. When any of them changes, the
+  change is read again. The first answer counts, and a refused change is never made.
+- The reader is a running session, named by its id and its name, and a run of that job. A session of a conversation
+  the change came from is refused, and so is a change whose origin is not known.
+- The operator's own taps (confirm, reject, lock, unlock, restore, retire) need no reading. A change that needs the
+  operator's tap as well stands in the pending list only after its reading.
+- The drafter and the reviewer only propose. A read create or patch is made in one place, at the end of the holder's
+  pass; it is counted, logged and written into the evidence there. Waiting for a reading is not a refusal.
+- A read patch that needs the operator stays a proposal until that tap; proposing the same text again does not make it.
+- A change that takes a harmful text out of use starts the job at once; every other one waits for the job's next round.
+  A repair that waits is not a failed repair: no second attempt, no notice.
+- A put-back that was read is made through the reverter, with all of its limits, and only while the text it replaces is
+  still the one in use.
+
+All sessions of an agent share one key, so this stops a session from passing its own work by mistake. It is no proof
+against a session that names another one on purpose.
+
 ### 3.8 Retire, never delete; never merge; lock is not immunity
 
 Retirement is a **judgment inside an evidence floor**. The floor: a skill is never retired for score with fewer

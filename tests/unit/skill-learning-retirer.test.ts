@@ -33,6 +33,7 @@ import type { FenceResult } from '../../src/monitoring/skillLearning/WriterFence
 import type { FamilyProvider } from '../../src/monitoring/skillLearning/Drafter.js';
 import type { SkillLearningConfig } from '../../src/monitoring/skillLearning/types.js';
 import { FakeLedger, NOW, DAY, mkHome, cleanupHomes, seedHistory, fam, responder, harness } from '../helpers/skillLearningLiveFixtures.js';
+import { readAtOnce } from '../helpers/skillLearningReadings.js';
 
 const NAME = 'ci-health-report';
 const TMP = process.env.TMPDIR ?? os.tmpdir();
@@ -74,7 +75,7 @@ function home(opts: { machineId?: string; reviewer?: RetireReviewer | null; rest
   const now = () => clock.now;
   const reconciler = new LearnedSkillReconciler({ projectDir: root, stateDir, machineId, enabledFrameworks: () => ['claude-code', 'codex-cli'], now });
   const versions = new VersionStore({ stateDir, machineId, now });
-  const protocol = new CommitProtocol({ projectDir: root, stateDir, machineId, fence: grantingFence(), versions, reconciler, now });
+  const protocol = readAtOnce(new CommitProtocol({ projectDir: root, stateDir, machineId, fence: grantingFence(), versions, reconciler, now }), versions);
   const log: Array<Record<string, unknown>> = [];
   const learnings: unknown[] = [];
   const seams = { rename: vi.fn((from: string, to: string) => fs.renameSync(from, to)), removeDir: vi.fn((dir: string, operation: string) => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation })) };

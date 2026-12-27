@@ -15,7 +15,7 @@
  *    audit row carries `forwardedFromMachine`, a dead holder is 503 `lease-holder-unreachable`, a router URL
  *    resolving to self is handled locally.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import http from 'node:http';
 import express from 'express';
 import request from 'supertest';
@@ -37,6 +37,7 @@ import type { FenceResult } from '../../src/monitoring/skillLearning/WriterFence
 import type { FamilyProvider } from '../../src/monitoring/skillLearning/Drafter.js';
 import type { EventRow, LedgerReader, LedgerRow, LedgerWriter, OutcomeRow, RequestRow, SkillLearningConfig, SkillLearningSentinelLike, VerdictRow } from '../../src/monitoring/skillLearning/types.js';
 import { waitDeadlineMs } from '../helpers/loadScale.js';
+import { readAtOnce } from '../helpers/skillLearningReadings.js';
 
 const TOKEN = 'tok';
 const PIN = '246810';
@@ -122,7 +123,7 @@ interface Home {
  * real sentinel in LIVE mode (rung 2 unproven ⇒ every create is `pending`) over a 3/2/2 fixture history with
  * two stub families (so a draft is NOT one-family) and a transcript holding the agent's own tool call.
  */
-function home(machineId = 'm1', opts: { mode?: 'live' | 'shadow'; families?: number } = {}): Home {
+function home(machineId = 'm1', opts: { mode?: 'live' | 'shadow'; families?: number; waits?: boolean } = {}): Home {
   const root = fs.mkdtempSync(path.join(TMP, 'sl-live-'));
   homes.push(root);
   const stateDir = path.join(root, '.instar');
@@ -132,7 +133,8 @@ function home(machineId = 'm1', opts: { mode?: 'live' | 'shadow'; families?: num
   const reconciler = new LearnedSkillReconciler({ projectDir: root, stateDir, machineId, enabledFrameworks: () => ['claude-code', 'codex-cli'], now: () => NOW });
   const versions = new VersionStore({ stateDir, machineId, now: () => NOW });
   const fence = grantingFence();
-  const protocol = new CommitProtocol({ projectDir: root, stateDir, machineId, fence, versions, reconciler, now: () => NOW });
+  const bare = new CommitProtocol({ projectDir: root, stateDir, machineId, fence, versions, reconciler, now: () => NOW });
+  const protocol = opts.waits ? bare : readAtOnce(bare, versions);
   const ledger = new FixtureLedger();
   const transcripts = new Map<string, string>();
   for (let i = 0; i < 3; i++) {
@@ -162,7 +164,7 @@ function home(machineId = 'm1', opts: { mode?: 'live' | 'shadow'; families?: num
     transcriptPath: (run) => (run.sessionName && transcripts.get(run.sessionName)) ?? null,
     operatorMessage: (src) => `weekly CI health of the instar repo please (msg ${src.messageId})`,
     provenance: { recordDecision: () => 'jp-1', isRecordingLive: () => true },
-    commitProtocol: protocol, mode: () => mode, rungTwoProven: () => false,
+    commitProtocol: protocol, versionStore: versions, mode: () => mode, rungTwoProven: () => false,
     now: () => NOW,
   });
   return { root, stateDir, machineId, reconciler, versions, protocol, fence, ledger, sentinel, calls };
@@ -223,6 +225,33 @@ async function replayToPending(h: Home): Promise<void> {
 // ── A. the commit protocol + parity, no HTTP ──────────────────────────────
 
 describe('a live write goes through the commit protocol and the parity rule', () => {
+  it('a draft whose proposal could not be saved is not lost: a later pass proposes it, and it is counted once it is made', async () => {
+    const h = home();
+    const save = vi.spyOn(h.versions, 'propose').mockImplementationOnce(() => { throw new Error('no space left'); });
+    let drafted = 0; let refused = 0;
+    for (let i = 0; i < 3; i++) { const s = await h.sentinel.tick(); drafted += s.drafted; refused += s.refused; }
+    expect(refused).toBe(0);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(drafted).toBe(1);
+    expect(logRows(h).filter((r) => ['create-not-kept', 'create-proposed', 'create', 'draft-refused'].includes(String(r.kind))).map((r) => r.kind)).toEqual(['create-not-kept', 'create-proposed', 'create']);
+    expect(h.sentinel.internalCounters()).toMatchObject({ draftsWritten: 1, pendingCreates: 1, commitRefusals: 0 });
+  });
+
+  it('a draft whose name another proposal holds waits only as long as that one does, and asks no model meanwhile', async () => {
+    const h = home('m1', { waits: true });
+    const other = canonicalDoc('active');
+    const held = h.versions.propose(NAME, other, { op: 'create', fileHash: fileHashOf(other), replaces: null });
+    const s1 = await h.sentinel.tick(); const s2 = await h.sentinel.tick();
+    expect(s1.drafted + s2.drafted + s1.refused + s2.refused).toBe(0);
+    const asked = h.calls.length;
+    expect(asked).toBeGreaterThan(0);
+    await h.sentinel.tick();
+    expect(h.calls).toHaveLength(asked);
+    h.versions.recordReading(NAME, held.id, 'refuse', { reader: 'another-session', note: 'not this one' });
+    expect(await h.sentinel.tick()).toMatchObject({ drafted: 1, refused: 0 });
+    expect(h.versions.openProposals(NAME).filter((p) => !p.reading)).toHaveLength(1);
+  });
+
   it('create(active): canonical written, both layouts rendered with x-instar-stamp, parity verifies, one txId from prepare to commit, a version row', async () => {
     const h = home();
     const raw = canonicalDoc('active');

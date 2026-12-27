@@ -23,6 +23,8 @@ new skill also gets a second opinion from a different model family and, during t
   a score, and the score is per version, so a bad fix gets rolled back on its own.
 - Fixes are proposed by a different model family than the one that wrote the skill, so it is not grading its
   own homework. New skills get the same second opinion before they exist.
+- No skill changes on the word of the part that wrote the change. Another session first reads the old text beside the
+  new one and says yes or no. Until then the skill stays as it is. Your own taps count at once.
 - Nothing is ever deleted or merged. Old versions are kept. A shelved skill has a one-tap restore.
 - If you edit a skill by hand on any machine, I stop touching it.
 - No hard caps on how many skills I may learn (an earlier draft had "one a day, four a week, forty total"; you struck

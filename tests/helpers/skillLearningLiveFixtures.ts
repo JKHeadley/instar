@@ -15,9 +15,10 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SkillLearningSentinel, type SkillLearningSentinelDeps, type SyncReconcileOutcomeLike, type VersionRowLike, type VersionStoreLike } from '../../src/monitoring/SkillLearningSentinel.js';
 import type { FamilyProvider } from '../../src/monitoring/skillLearning/Drafter.js';
 import type { VersionStoreForReview } from '../../src/monitoring/skillLearning/Reviewer.js';
-import type { EffectiveVersionRow, RejectedVersion, VersionAnnotation } from '../../src/monitoring/skillLearning/VersionStore.js';
+import type { EffectiveProposal, EffectiveVersionRow, RejectedVersion, VersionAnnotation } from '../../src/monitoring/skillLearning/VersionStore.js';
 import { SKILL_LEARNING_DEFAULTS } from '../../src/config/ConfigDefaults.js';
 import type {
+  ReadingInfo,
   CommitOp, CommitProtocolLike, CommitResult, EventRow, LearnedCanonicalState, LedgerReader, LedgerRow, LedgerWriter, OutcomeRow, RequestRow, SkillLearningConfig, VerdictRow,
 } from '../../src/monitoring/skillLearning/types.js';
 
@@ -158,6 +159,22 @@ export class FakeVersionStore implements VersionStoreLike, VersionStoreForReview
   /** `<name>/<fileHash>` → raw document (the real store keeps these as files). */
   readonly bodies = new Map<string, string>();
   annotations: Array<{ name: string; txId: string; patch: VersionAnnotation }> = [];
+  /** Proposed creates and patches; here another session has read each one at once. */
+  readonly proposals = new Map<string, EffectiveProposal[]>();
+  names(): string[] { return [...new Set([...this.byName.keys(), ...this.proposals.keys()])].sort(); }
+  openProposals(name: string): EffectiveProposal[] { return this.proposals.get(name) ?? []; }
+  nextVersion(name: string): number { return this.rows(name).filter((r) => !r.void).reduce((m, r) => Math.max(m, r.version), 0) + 1; }
+  propose(name: string, raw: string, op: 'create' | 'patch', ctx: { expectedPrevHash: string | null; reason?: string; authorFamily?: string; reviewerFamily?: string; reading?: ReadingInfo }): void {
+    const at = new Date(this.clock).toISOString();
+    const id = `${op}-${name}-${sha256(raw).slice(0, 8)}`;
+    this.storeBody(name, sha256(raw), raw);
+    this.proposals.set(name, [...this.openProposals(name), {
+      kind: 'proposal', id, op, fileHash: sha256(raw), replaces: ctx.expectedPrevHash, reason: ctx.reason, authorFamily: ctx.authorFamily, reviewerFamily: ctx.reviewerFamily, ...ctx.reading, at, machineId: 'm1',
+      reading: { kind: 'reading', ref: id, verdict: 'pass', reader: 'another-session', at, machineId: 'm1' },
+    }]);
+  }
+  close(name: string, fileHash: string): void { this.proposals.set(name, this.openProposals(name).filter((p) => p.fileHash !== fileHash)); }
+  recordReading(name: string, ref: string, verdict: string): void { if (verdict === 'closed') this.proposals.set(name, this.openProposals(name).filter((p) => p.id !== ref)); }
   /** Advance to make rows distinguishable in time (the real store orders by `(epoch, at)`). */
   clock = NOW;
   rows(name: string): ReadonlyArray<FakeRow> { return this.byName.get(name) ?? []; }
@@ -236,7 +253,7 @@ export class FakeCommitProtocol implements CommitProtocolLike {
   constructor(private readonly projectDir: string, versions = new FakeVersionStore()) { this.versions = versions; }
   private canonical(name: string): string { return path.join(this.projectDir, '.instar', 'skills', name, 'SKILL.md'); }
   get version(): number { return [...this.versions.byName.values()].reduce((n, l) => n + l.length, 0); }
-  async write(op: CommitOp, name: string, newRaw: string, ctx: { expectedPrevHash: string | null; reason?: string; authorFamily?: string; reviewerFamily?: string }): Promise<CommitResult> {
+  async write(op: CommitOp, name: string, newRaw: string, ctx: { expectedPrevHash: string | null; reason?: string; authorFamily?: string; reviewerFamily?: string; reading?: ReadingInfo; ownerTapped?: boolean }): Promise<CommitResult> {
     this.calls.push({ op, name, newRaw, ctx });
     if (this.refuse) return { ok: false, reason: this.refuse, detail: 'fake refusal' };
     const file = this.canonical(name);
@@ -255,6 +272,12 @@ export class FakeCommitProtocol implements CommitProtocolLike {
       }
       return { ok: false, reason: onDisk === null && ctx.expectedPrevHash !== null ? 'unknown-provenance' : 'user-edit-conflict', detail: `on disk ${onDisk} differs from the last version row ${ctx.expectedPrevHash}` };
     }
+    if (ctx.reading && (op === 'create' || op === 'patch')) {
+      this.calls.pop(); // proposed, not made
+      this.versions.propose(name, newRaw, op, ctx);
+      return { ok: false, reason: 'awaiting-reading', kept: true };
+    }
+    this.versions.close(name, sha256(newRaw));
     if (op === 'reject') {
       SafeFsExecutor.safeRmSync(path.dirname(file), { recursive: true, force: true, operation: 'tests/helpers/skillLearningLiveFixtures.ts:reject' });
     } else {

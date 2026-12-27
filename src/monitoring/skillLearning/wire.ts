@@ -74,6 +74,8 @@ export function buildCommitStack(input: {
   stateDir: string;
   machineId: string;
   reconciler: Pick<ReconcilerForCommit, 'preflight' | 'renderSkill'>;
+  /** A change that takes a harmful text out of use waits for its reading. */
+  startReading?: () => void;
   fence?: FenceInput;
   degradationReporter?: WriterFenceDeps['degradation'];
   logger?: (message: string) => void;
@@ -81,7 +83,7 @@ export function buildCommitStack(input: {
 }): CommitStack {
   const fence = new WriterFence({ ...(input.fence ?? SOLE_WRITER_FENCE), degradation: input.degradationReporter ?? null, logger: input.logger, now: input.now });
   const versions = new VersionStore({ stateDir: input.stateDir, machineId: input.machineId, now: input.now });
-  const protocol = new CommitProtocol({ projectDir: input.projectDir, stateDir: input.stateDir, machineId: input.machineId, fence, versions, reconciler: input.reconciler, logger: input.logger, now: input.now });
+  const protocol = new CommitProtocol({ projectDir: input.projectDir, stateDir: input.stateDir, machineId: input.machineId, fence, versions, reconciler: input.reconciler, onProposal: (p) => { if (p.harm) input.startReading?.(); }, logger: input.logger, now: input.now });
   return { fence, versions, protocol };
 }
 
@@ -90,6 +92,8 @@ type OperatorStoreLike = { asVerifiedOperator(topicId: number | string): { uid: 
 
 export interface StartSkillLearningInput {
   reconciler: ReconcilerForCommit;
+  /** Starts the job that reads waiting changes now, not at its next round. */
+  startReading?: () => void;
   /** WriterFence inputs from the server (lease coordinator, git-sync, remote check). Absent = sole writer. */
   fence?: FenceInput;
   rawConfig: unknown;
@@ -179,7 +183,7 @@ export function startSkillLearning(
   // The commit stack exists on every machine (recovery and reads run everywhere; the fence decides writes).
   let stack: CommitStack | null = null;
   try {
-    stack = buildCommitStack({ projectDir: input.projectDir, stateDir: input.stateDir, machineId: input.machineId, reconciler: input.reconciler, fence: input.fence, degradationReporter: input.degradationReporter ?? null, logger: log });
+    stack = buildCommitStack({ projectDir: input.projectDir, stateDir: input.stateDir, machineId: input.machineId, reconciler: input.reconciler, startReading: input.startReading, fence: input.fence, degradationReporter: input.degradationReporter ?? null, logger: log });
   } catch (err) {
     log(`[skill-learning] commit protocol NOT built: ${err instanceof Error ? err.message : String(err)}`);
   }

@@ -33,6 +33,7 @@ import type { FamilyProvider } from '../../src/monitoring/skillLearning/Drafter.
 import type { SkillLearningConfig, SkillLearningSentinelLike } from '../../src/monitoring/skillLearning/types.js';
 import { FakeLedger, NOW, DAY } from '../helpers/skillLearningLiveFixtures.js';
 import { waitDeadlineMs } from '../helpers/loadScale.js';
+import { readAtOnce } from '../helpers/skillLearningReadings.js';
 
 const TOKEN = 'tok';
 const PIN = '246810';
@@ -71,7 +72,7 @@ function home(machineId = 'm1'): Home {
   const now = () => clock.now;
   const reconciler = new LearnedSkillReconciler({ projectDir: root, stateDir, machineId, enabledFrameworks: () => ['claude-code', 'codex-cli'], now });
   const versions = new VersionStore({ stateDir, machineId, now });
-  const protocol = new CommitProtocol({ projectDir: root, stateDir, machineId, fence: grantingFence(), versions, reconciler, now });
+  const protocol = readAtOnce(new CommitProtocol({ projectDir: root, stateDir, machineId, fence: grantingFence(), versions, reconciler, now }), versions);
   const config = { ...(structuredClone(SKILL_LEARNING_DEFAULTS) as unknown as SkillLearningConfig), enabled: true, mode: 'live' as const };
   const retirer = new Retirer({ projectDir: root, stateDir, machineId, config, commitProtocol: protocol, versions, forgetRenderings: (rels) => reconciler.forgetRenderings(rels), now });
   reconciler.setRetirer(retirer);

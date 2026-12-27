@@ -1373,6 +1373,11 @@ export interface IntelligenceOptions {
    */
   rateLimitWaitMs?: number;
   /**
+   * Ask even while the breaker is open because the provider is not answering. Only for the
+   * check whether a person's message is a stop. A usage limit still refuses the call.
+   */
+  alwaysAsk?: boolean;
+  /**
    * Attribution context for the burn-detection-and-self-heal system (Phase 1
    * of docs/specs/token-burn-detection-and-self-heal.md). Optional; missing
    * attribution lands under the `unknown::*` fallback keys so existing

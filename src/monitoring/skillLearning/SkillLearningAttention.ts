@@ -459,11 +459,13 @@ export class SkillLearningAttention implements SkillLearningAttentionLike {
     const reason = out.healed ? 'healed' : out.reason;
     this.audit({ event: 'heal-result', item: c.item, key: attentionKeyLabel(c.key), healed: out.healed, reason, terminal: !out.healed && out.terminal === true, detail: out.detail ? plain(out.detail).slice(0, 200) : null });
     this.o.evidence?.record(SKILL_LEARNING_FEATURE, { kind: out.healed ? 'outcome' : 'held', reason: `attention-heal:${c.item}:${reason}`, context: { item: c.item, key: attentionKeyLabel(c.key) } });
-    if (out.healed) {
+    // A repair that waits for another session to read it has not failed: no further attempt and no notice until new evidence comes.
+    const waits = !out.healed && out.reason === 'awaiting-reading';
+    if (out.healed || waits) {
       delete this.state.outcomes[ctx.dedupe];
       this.state.healed[ctx.dedupe] = { at, marker: c.marker };
       const r = this.gates[c.item].recordHealthy(ctx);
-      this.audit({ event: 'episode-recovered', item: c.item, key: attentionKeyLabel(c.key), outcome: r.outcome, reason: r.reason });
+      this.audit({ event: waits ? 'heal-awaits-reading' : 'episode-recovered', item: c.item, key: attentionKeyLabel(c.key), outcome: r.outcome, reason: r.reason });
       this.stateDirty = true;
       return;
     }

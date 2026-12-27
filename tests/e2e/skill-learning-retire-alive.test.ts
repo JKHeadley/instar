@@ -24,6 +24,9 @@ import path from 'node:path';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { HandshakeManager } from '../../src/threadline/HandshakeManager.js';
+import type { CommitProtocol } from '../../src/monitoring/skillLearning/CommitProtocol.js';
+import type { VersionStore } from '../../src/monitoring/skillLearning/VersionStore.js';
+import { readAtOnce } from '../helpers/skillLearningReadings.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
 import { LearnedSkillReconciler } from '../../src/monitoring/LearnedSkillReconciler.js';
@@ -124,7 +127,8 @@ describe('retire across two machines sharing a bare git remote (feature is alive
   });
 
   it('A writes a learned skill (rendered on A), pushes; B pulls and its tick renders it on B', async () => {
-    const stack = (A.sentinel as unknown as { deps: { commitProtocol: { write: (...a: unknown[]) => Promise<{ ok: boolean }> } } }).deps.commitProtocol;
+    const { commitProtocol, versionStore } = (A.sentinel as unknown as { deps: { commitProtocol: CommitProtocol; versionStore: VersionStore } }).deps;
+    const stack = readAtOnce(commitProtocol, versionStore);
     const res = await stack.write('create', NAME, canonicalDoc(), { expectedPrevHash: null, authorFamily: 'anthropic' });
     expect(res.ok).toBe(true);
     expect(readIf(rendering(A, '.claude'))).toMatch(/^x-instar-stamp:/m);

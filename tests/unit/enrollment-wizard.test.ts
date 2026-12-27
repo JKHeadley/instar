@@ -644,6 +644,39 @@ describe('EnrollmentWizard', () => {
       expect(seenKind).toBe('url-code-paste');
     });
 
+    // ── The browser: a person elsewhere gets the link, never a window on this machine ──
+    const startAndSee = async (given: { remote?: boolean; openBrowser?: boolean }) => {
+      const asked: (boolean | undefined)[] = [];
+      const w = new EnrollmentWizard({
+        store, now: () => clock,
+        driveLogin: async (req) => {
+          asked.push(req.openBrowser);
+          return { verificationUrl: 'https://claude.com/oauth/window', ttlMs: 15 * 60_000 };
+        },
+      });
+      const login = await w.start({ id: 'win-1', label: 'example', provider: 'anthropic', framework: 'claude-code', ...given });
+      return { asked, link: login.verificationUrl, stored: store.get('win-1')?.verificationUrl };
+    };
+
+    it('a remote start opens no browser on this machine and still stores the link', async () => {
+      const r = await startAndSee({ remote: true });
+      expect(r.asked).toEqual([false]);
+      expect(r.link).toBe('https://claude.com/oauth/window');
+      expect(r.stored).toBe('https://claude.com/oauth/window');
+    });
+
+    it('a remote start stays without a browser even when one is asked for', async () => {
+      expect((await startAndSee({ remote: true, openBrowser: true })).asked).toEqual([false]);
+    });
+
+    it('a start at this machine opens the browser as before', async () => {
+      expect((await startAndSee({})).asked).toEqual([true]);
+    });
+
+    it('a start at this machine that is told not to open a browser does not', async () => {
+      expect((await startAndSee({ openBrowser: false })).asked).toEqual([false]);
+    });
+
     // ── Part 1: timeout-config resolution (remote = larger budget; local unchanged) ──
     it('a remote start threads the larger scrapeTimeoutMs to the driver', async () => {
       let seenTimeout: number | undefined;

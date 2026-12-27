@@ -187,7 +187,8 @@ export interface StartEnrollmentInput {
    *   so normal local enrollment is byte-for-byte unchanged.
    */
   remote?: boolean;
-  /** Automation owns the browser when false; defaults true for operator enrollment. */
+  /** Automation owns the browser when false; defaults true for operator enrollment. A `remote`
+   *  start never opens one, whatever is given here. */
   openBrowser?: boolean;
   /** WS5.2 R6b — larger scrape-timeout budget (ms) used only when `remote` is true.
    *  Omitted ⇒ the driver's own default (the local-LAN budget). */
@@ -284,7 +285,9 @@ export class EnrollmentWizard {
         framework: input.framework,
         kind,
         configHome: input.configHome,
-        openBrowser: input.openBrowser !== false,
+        // A follow-me sign-in belongs to a person somewhere else: they get the link. A window
+        // on this machine would only stay open with nobody in front of it.
+        openBrowser: input.openBrowser !== false && !input.remote,
         // Threaded only for remote drives; omitted ⇒ the driver's local-LAN default.
         ...(input.remote && typeof input.remoteScrapeTimeoutMs === 'number'
           ? { scrapeTimeoutMs: input.remoteScrapeTimeoutMs }
