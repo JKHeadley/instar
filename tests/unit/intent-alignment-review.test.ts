@@ -21,7 +21,7 @@ const firstCandidate = (p: string): string | null => /<<<CANDIDATES\n(ir-[0-9a-f
 let dir: string; let now: number; let store: IntentStore; let intake: IntentIntake; let review: IntentReview;
 let stateAnswer: (p: string) => string; let compareStatus: string; let sent: Array<{ session: string; body: string; ep: string }>; let accept: boolean;
 let ownerKey: string | null; let cosLines: string[]; let effort: Map<string, number>; let mayJudgeOld: () => boolean; let judged: string[]; let read: string[];
-let summaries: string[]; let confinedRoom: boolean; let projectList: ProjectView[];
+let summaries: string[]; let confinedRoom: boolean; let projectList: ProjectView[]; let filed: Array<{ id: string; title: string; createdAt: string }> = [];
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uia-review-'));
@@ -50,7 +50,7 @@ beforeEach(() => {
   const reads = new IntentReads({
     getLocal: async () => ({ status: 200, body: {} }),
     gh: async (args) => args[1] === 'graphql' ? { data: { repository: { p4321: { number: 4321, state: 'MERGED', title: 'Devices rename', mergeCommit: { oid: 'abc123' } } } } } : { status: compareStatus },
-    latestRelease: async () => '1.3.2215', repo: 'JKHeadley/instar', devicesOf: () => [], documentsIn: () => [],
+    latestRelease: async () => '1.3.2215', repo: 'JKHeadley/instar', devicesOf: () => [], documentsIn: () => filed, ...{ documentTitle: (id: string) => (id.startsWith('0') ? null : `Plan ${id.slice(0, 8)}`) },
   }, () => now);
   const seams: ReviewSeams & { mayJudgeOld: () => boolean } = {
     store, intake, keys, reads, ask, now: () => now, holdsLease: () => true, enabled: () => true, repo: 'JKHeadley/instar',
@@ -120,6 +120,56 @@ describe('IntentReview.evaluate', () => {
     expect(offered).toContain('open'); // the judge was asked
     expect(offered).not.toContain('done');
     expect(store.fold(false).requests.get(id)!.state).toBe('stalled');
+  });
+});
+
+describe('IntentReview — a document is delivered where its link was given', () => {
+  const link = (digit: string): string => `https://agent.example/docs/${digit.repeat(8)}-1111-4111-8111-111111111111`;
+  const say = async (id: number, topicId: number, text: string, fromUser = true) => {
+    intake.receipt(fromTelegram({ messageId: id, topicId, text, fromUser, timestamp: new Date(now - 3_600_000 + id * 1000).toISOString(), telegramUserId: 111, forwarded: false } as never)!);
+    await intake.queue.drain();
+  };
+  const delivery = (words: string) => {
+    const prompt = judged.find((p) => message(p, 'REQUEST').includes(words))!;
+    return /^delivery \[[^\]]*\]: (.*)$/m.exec(message(prompt, 'READS'))?.[1];
+  };
+
+  afterEach(() => { filed = []; });
+
+  it('the judge reads which document a reply here linked, apart from the ones filed here', async () => {
+    await say(1, 42, 'Write down the sizes of the tiles');
+    await say(2, 42, `Here they are: ${link('a')}#top`, false);
+    await review.run('full');
+    expect(delivery('tiles')).toBe('linked in a reply here since the request, may belong to other work: "Plan aaaaaaaa"');
+    filed = [{ id: 'one', title: 'Tiles', createdAt: '' }]; judged = [];
+    await review.run('full');
+    expect(delivery('tiles')).toBe('documents delivered here since the request: "Tiles"; linked in a reply here since the request, may belong to other work: "Plan aaaaaaaa"');
+  });
+
+  it('a link that may belong to other work does not keep a request from stalling', async () => {
+    stateAnswer = () => JSON.stringify({ state: 'open', cite: [], expectedHours: 2, reason: 'not written' });
+    await say(1, 42, 'Write down the sizes of the tiles');
+    await review.run('full');
+    const before = [...store.fold(false).requests.values()][0].lastOutcomeChangeAt;
+    now += 3 * 3_600_000;
+    await say(2, 42, `The report of the week: ${link('a')} ${link('0')}`, false);
+    now += 3 * 3_600_000;
+    await review.run('full');
+    const after = [...store.fold(false).requests.values()][0];
+    expect(after.evidence.find((e) => e.readId === 'delivery')?.summary).toBe('linked in a reply here since the request, may belong to other work: "Plan aaaaaaaa"');
+    expect(after.lastOutcomeChangeAt).toBe(before);
+  });
+
+  it('a link given before the request, or in another conversation, does not count', async () => {
+    await say(1, 42, 'Write down the sizes of the tiles');
+    await say(2, 42, `Here they are: ${link('a')}`, false);
+    await say(3, 42, 'Compare three kinds of paint');
+    await say(4, 43, 'List the lamps');
+    await say(5, 43, `The lamps: ${link('b')}`, false);
+    await review.run('full');
+    expect(delivery('paint')).toBe('no document delivered in this conversation since the request');
+    expect(delivery('lamps')).toBe('linked in a reply here since the request, may belong to other work: "Plan bbbbbbbb"');
+    expect(delivery('tiles')).toBe('linked in a reply here since the request, may belong to other work: "Plan aaaaaaaa"');
   });
 });
 

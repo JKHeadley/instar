@@ -22,12 +22,17 @@ describe('the link page words', () => {
   });
   it('four numbered steps with the app\'s exact button words, in order', () => {
     expect(LINK_WORDS.steps.map(linkStepText)).toEqual([
-      'Open Instar on your iPhone. If you see “Fleet”, choose the agent for this document.',
+      'Open Instar on your iPhone. If you see a list of agents, choose the one for this document.',
       'Tap “Conversations”, then the computer icon at the top right.',
       'Scan the code on this screen.',
       'Check that both codes match, tap “Link for 30 days”, then confirm with Face ID.',
     ]);
-    expect(LINK_WORDS.steps.filter((s) => s.button).map((s) => s.button)).toEqual(['Fleet', 'Conversations', 'Link for 30 days']);
+    expect(LINK_WORDS.steps.filter((s) => s.button).map((s) => s.button)).toEqual(['Conversations', 'Link for 30 days']);
+  });
+  it('names the list of agents by what it is: the app shows no title over it', () => {
+    const camera = fs.readFileSync(path.resolve(__dirname, '../../site/src/lib/computer-link-fallback.html'), 'utf8');
+    for (const page of [LINK_WORDS.steps.map(linkStepText).join(' '), PAGE, camera]) expect(page).not.toContain('Fleet');
+    expect(camera).toContain('If you see a list of agents, choose the one for this document.');
   });
   it('keeps a second way in for a phone without the computer icon', () => {
     expect(LINK_WORDS.fallback).toContain('open any document in the app and tap “Open on a computer”');

@@ -630,7 +630,7 @@ export const LINK_WORDS = Object.freeze({
   limits: 'It only sees documents you can see. You can remove it from your phone at any time, under Agent → People → Linked computers.',
   stepsTitle: 'On your iPhone',
   steps: Object.freeze([
-    Object.freeze({ text: 'Open Instar on your iPhone. If you see ', button: 'Fleet', after: ', choose the agent for this document.' }),
+    Object.freeze({ text: 'Open Instar on your iPhone. If you see a list of agents, choose the one for this document.' }),
     Object.freeze({ text: 'Tap ', button: 'Conversations', after: ', then the computer icon at the top right.' }),
     Object.freeze({ text: 'Scan the code on this screen.' }),
     Object.freeze({ text: 'Check that both codes match, tap ', button: 'Link for 30 days', after: ', then confirm with Face ID.' }),

@@ -10638,6 +10638,10 @@ export class AgentServer {
           const docs = this.openDocuments(this.config.stateDir); if (!docs) throw new Error('documents-off');
           return rt.documentsSince(this.config.stateDir, docs.service.listForConversation(ck, ownerCaller() as never), ck, since);
         },
+        documentTitle: (id) => {
+          try { return this.openDocuments(this.config.stateDir)?.service.metadata(id, ownerCaller() as never).title ?? null; }
+          catch { return null; /* @silent-fallback-ok — a link that leads to no document of this agent is no delivery */ }
+        },
         devicesOf: (personKey) => (pairing?.devices.list() ?? []).filter((d) => d.status === 'active' && (d.userId ?? 'owner') === personKey).map((d) => ({ deviceId: d.id, appBuild: (d as { appBuild?: string }).appBuild ?? null })),
         sessions,
         chiefOfStaffSession: () => { const t = cosTopic(); return t ? sessionForKey(`telegram:${t}`) : null; },

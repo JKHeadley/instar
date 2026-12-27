@@ -1,4 +1,94 @@
+---
+title: "Instar Documents: what the server and the iPhone app agreed on"
+slug: "instar-document-viewer-app-contract"
+eli16-overview: instar-document-viewer.app-contract.eli16.md
+parent-principle: "The Owner Needs Only a Phone and a Face or Fingerprint"
+related-work-review-sha256: 68cb6e5f346a57e162b6f66d06e6bac79f5cb41ec7c8d496db73dbbbe6e29e60
+---
+
 # Instar Documents — app contract answers (for echo-instar-app, 2026-11-10)
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-27T06:14:40Z",
+  "paths": [
+    "docs/specs/instar-document-viewer.app-contract.md",
+    "docs/specs/document-computer-link-owner-refusal.eli16.md",
+    "upgrades/side-effects/document-computer-link-owner-refusal.md"
+  ],
+  "keywords": [
+    "linked computer",
+    "member-phone-required",
+    "app contract"
+  ],
+  "semanticScope": "The agreement between server and app says what the server answers when an owner links a computer.",
+  "mergedLookbackHours": 336,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "The list of work projects was read by title; one names documents.",
+      "locator": "evidence:work-projects-read-20261226",
+      "matches": [
+        {
+          "ref": "evidence:work-projects-read-20261226",
+          "decision": "extend",
+          "reason": "The project for commentable documents owns this agreement."
+        }
+      ],
+      "matchCount": 1
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "git grep for the three terms above across docs/specs on main 1125e970.",
+      "locator": "repo:docs/specs",
+      "matches": [
+        {
+          "ref": "repo:docs/specs/instar-document-viewer.md",
+          "decision": "reuse",
+          "reason": "The governing approved design; this agreement follows its section 3.6a item 7."
+        },
+        {
+          "ref": "repo:docs/specs/member-browser-any-computer.md",
+          "decision": "set-aside",
+          "reason": "It lets a team member open documents from an invitation link without a phone. No answer to the app changes there."
+        }
+      ],
+      "matchCount": 2
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "evidence": "The open pull requests were read by title.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matches": [],
+      "matchCount": 0,
+      "limit": "Titles, not every changed line."
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "evidence": "The commits of the last 14 days that changed a listed file or the governing design were read by title.",
+      "locator": "https://github.com/JKHeadley/instar/commits/main",
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5115",
+          "decision": "set-aside",
+          "reason": "It shows pictures inside a document and does not touch linking."
+        }
+      ],
+      "matchCount": 1,
+      "limit": "Titles, not every changed line."
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "GET /projects on this agent holds no project.",
+      "locator": "evidence:projects-read-20261226",
+      "matches": [],
+      "matchCount": 0
+    }
+  }
+}
+```
 
 Answers to DOCS-APP-ACK questions 1–6. These are binding for both the server (built by Echo on the M5) and the app.
 
@@ -44,7 +134,7 @@ The page routes (open, session, page-data, signed writes), the move and the `doc
    6. QR text: `instar-link:1:` + base64url(JSON `{ k: browserPublicKey, n: nonce, m: machineId, h: host }`). Show the fingerprint you compute from `k` exactly as the page does: the first 16 hex characters of sha256(raw key bytes), uppercase, in groups of four joined by `-` (e.g. `3F2A-91C0-7B44-0D1E`). No fingerprint travels in the QR.
    7. A shared document stays shared (spec §3.1). "Only me" on a shared document should say: "A shared document stays with the people of this conversation. You can move it to another shared conversation." and offer no private move.
 
-9. **Linking a member's computer (spec §3.6a).** Device-signed `POST /mobile/browsers/link { browserPublicKey, nonce, machineId, host, expiresAt }` from a member's or guest's phone after local Face ID; `expiresAt` is set by the phone, at most 30 days ahead. The server checks the nonce was issued on this machine for that key, then answers `201 { id, host, scope, expiresAt }` (`scope`: `documents` for members, `documents-read` for guests). `409 browser-link-limit` = 3 linked computers already; `429` = 4 links in the last hour. Send the request to the machine named by `m` (the QR's host `h`).
+9. **Linking a computer (spec §3.6a).** Device-signed `POST /mobile/browsers/link { browserPublicKey, nonce, machineId, host, expiresAt }` from the owner's, a member's or a guest's phone after local Face ID; `expiresAt` is set by the phone, at most 30 days ahead. The server checks the nonce was issued on this machine for that key, then answers `201 { id, host, scope, expiresAt }` (`scope`: `documents` for the owner and members, `documents-read` for guests). `409 browser-link-limit` = as many linked computers as allowed (`detail` says it in words); `429` = too many links in the last hour. Send the request to the machine named by `m` (the QR's host `h`).
 
 10. **Answers (v6).**
     - Push title: the notification extension may call `GET /mobile/docs/<itemId>/summary` with the notify token (headers `X-Instar-Device` + `X-Instar-Notify-Token`, no signature), exactly like the chat preview. With the token it answers `{ id, title }` only. The title never travels through Apple.
@@ -52,7 +142,7 @@ The page routes (open, session, page-data, signed writes), the move and the `doc
     - Computer link host: yes. `h` is the host the server itself answered the page's nonce request on, and it only answers on one of its own names (the named tunnel's host, or `localhost:<port>` for a computer on the agent's own machine). Send the link to `https://<h>` (or `http://` for a loopback host).
 
 11. **Who asked for the link code (v7, from the computer-link review).**
-    - Before Face ID, the app calls the new device-signed route `POST /mobile/browsers/link/lookup { nonce, browserPublicKey }` (members and guests). It answers `200 { state: "waiting", fingerprint, host, expiresAt, requester }`. An expired code, or one for a different key, gets `410 link-code-expired`; an owner phone gets `403 member-phone-required`.
+    - Before Face ID, the app calls the new device-signed route `POST /mobile/browsers/link/lookup { nonce, browserPublicKey }` (owner, members and guests). It answers `200 { state: "waiting", fingerprint, host, expiresAt, requester }`. An expired code, or one for a different key, gets `410 link-code-expired`. `403 member-phone-required` is left for a phone with no standing here; the owner's phone never gets it.
     - `requester` is `{ address: "203.0.113.7", browser: "Chrome on macOS", at: "<ISO time>", agoSeconds: 120 }`. `browser` comes from a fixed word list, never the raw User-Agent. The `201` from `POST /mobile/browsers/link` carries the same `requester`.
     - Show it above the fingerprint: "A computer using Chrome on macOS asked 2 minutes ago (203.0.113.7)", and the line "Only scan a code shown on a computer in front of you."
     - A caller may hold at most 3 waiting codes (`429 too-many-codes` to the page, not the phone).

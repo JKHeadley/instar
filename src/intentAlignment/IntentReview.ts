@@ -277,23 +277,31 @@ export class IntentReview {
     return { quotes: quotes.join(' / ').slice(0, 1500) || 'words unavailable', replies: replies.join('\n').slice(0, 4000) };
   }
 
+  private textOf(r: { sourceKey: string; sealedText?: SealedBlob }): string {
+    const key = this.s.keys.get(r.sourceKey);
+    return (key && r.sealedText ? unseal<string>(key, r.sealedText) : null) ?? '';
+  }
+
+  /** The first documents whose link the agent wrote here after the request: a document may be filed under another conversation. */
+  private documentsLinked(req: IntentRequest, fold: LedgerFold): string[] {
+    const texts = fold.replies.filter((r) => r.conversationKey === req.conversationKey && r.at > req.createdAt)
+      .sort((a, b) => a.at.localeCompare(b.at)).map((r) => this.textOf(r));
+    return [...new Set(texts.flatMap((t) => [...t.matchAll(/\/docs\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/g)].map((m) => m[1])))].slice(0, 20);
+  }
+
   /**
    * The person's whole messages and what the agent wrote here in the day after the last one, when they asked a
    * question: for a request for information the message that carries it is its delivery (§6). Null when they asked no
    * question, or wrote more than is shown here: a wish nobody read must not be closed.
    */
   private repliesAfterQuestion(req: IntentRequest, fold: LedgerFold): { count: number; text: string } | null {
-    const textOf = (r: { sourceKey: string; sealedText?: SealedBlob }): string => {
-      const key = this.s.keys.get(r.sourceKey);
-      return (key && r.sealedText ? unseal<string>(key, r.sealedText) : null) ?? '';
-    };
     const asked = fold.receipts.filter((r) => req.sources.some((s) => s.sourceKey === r.sourceKey));
-    const theirs = asked.map(textOf);
+    const theirs = asked.map((r) => this.textOf(r));
     if (!theirs.some((t) => t.includes('?')) || theirs.some((t) => !t) || theirs.join('').length > 3000) return null;
     const last = asked.map((r) => r.at).sort().pop()!;
     const until = new Date(Date.parse(last) + 86_400_000).toISOString();
     const texts = fold.replies.filter((r) => r.conversationKey === req.conversationKey && r.at > last && r.at <= until)
-      .sort((a, b) => a.at.localeCompare(b.at)).map(textOf).filter(Boolean).slice(0, 5);
+      .sort((a, b) => a.at.localeCompare(b.at)).map((r) => this.textOf(r)).filter(Boolean).slice(0, 5);
     return texts.length ? { count: texts.length, text: `the person wrote:\n${theirs.join('\n')}\nthe agent wrote after it:\n${texts.join('\n').slice(0, 4000)}` } : null;
   }
 
@@ -315,7 +323,7 @@ export class IntentReview {
     // Outcome reads.
     for (const pr of prStates.values()) if (pr.state === 'merged') reads.push(await this.s.reads.released(pr));
     reads.push(this.s.reads.installedBuilds(req.requester));
-    reads.push(this.s.reads.deliveries(req.conversationKey, req.createdAt));
+    reads.push(this.s.reads.deliveries(req.conversationKey, req.createdAt, this.documentsLinked(req, fold)));
     const answered = this.repliesAfterQuestion(req, fold);
     if (answered) reads.push({ readId: 'reply', kind: 'outcome', measured: true, summary: `messages to the person here since the question: ${answered.count}`, detail: answered.text });
     const surfaces = full || req.challengedAt ? await this.surfacesNamed(req, words.quotes) : (prev?.evidence.filter((e) => e.readId.startsWith('surface-')).map((e) => e.readId.slice(8) as SurfaceId) ?? []);
@@ -330,7 +338,7 @@ export class IntentReview {
     // Hashes: input (this request's own items) and outcome (outcome reads only, never ages, so movement never resets it).
     // A message is no change of anything asked for: it may answer a question, it never keeps a request from stalling.
     const outcomeReads = reads.filter((r) => r.kind === 'outcome' && r.measured && r.readId !== 'reply');
-    const outcomeHash = outcomeReads.length ? h(outcomeReads.map((r) => [r.readId, r.detail ?? r.summary]).sort()) : null;
+    const outcomeHash = outcomeReads.length ? h(outcomeReads.map((r) => [r.readId, r.outcomeKey ?? r.detail ?? r.summary]).sort()) : null;
     const inputHash = h({ s: req.sources.map((s) => s.sourceKey), p: req.promises.map((p) => [p.replySourceKey, p.dueAt, p.claim]), c: commits.map((c) => [c.id, c.status]), r: reads.map((r) => [r.readId, r.detail ?? r.summary]) });
     const expectedPassed = !!(prev?.expectedAt && Date.parse(prev.expectedAt) <= now);
     const duePassed = !!(req.dueAt && Date.parse(req.dueAt) <= now);

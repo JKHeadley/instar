@@ -13,6 +13,7 @@ import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { StateManager } from '../../src/core/StateManager.js';
+import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { getIntentAlignmentRuntime } from '../../src/intentAlignment/runtime.js';
 import { fromTelegram, IntentCatchUp } from '../../src/intentAlignment/IntentCatchUp.js';
@@ -117,7 +118,7 @@ describe('the owner without a team record, through the server start', () => {
 
   beforeAll(async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uia-e2e-owner-'));
-    const config = makeConfig(tmp, { developmentAgent: true, mobile: { native: { enabled: true } } });
+    const config = makeConfig(tmp, { developmentAgent: true, mobile: { native: { enabled: true } }, tunnel: { enabled: false, type: 'named', hostname: 'docs-e2e.example.dev' } });
     const stateDir = path.join(tmp, '.instar');
     logFile = path.join(stateDir, 'telegram-messages.jsonl');
     fs.writeFileSync(logFile, [row(1, 'Rename the Phones page to Devices'), row(2, 'hello', { telegramUserId: 999 }), row(3, 'an old forward', { forwarded: true }), row(4, 'I will do it', { fromUser: false })].map((r) => `${JSON.stringify(r)}\n`).join(''));
@@ -159,5 +160,23 @@ describe('the owner without a team record, through the server start', () => {
     await rt.intake.queue.drain();
     expect((await read()).count).toBe(2);
     expect(rt.store.fold(false).receipts.find((r) => r.nativeId === '5')).toMatchObject({ identity: 'verified', role: 'owner', backfill: false });
+  });
+
+  it('a document filed under another conversation is found where a reply gave its link; a link to no document is not', async () => {
+    const rt = await waitFor(() => getIntentAlignmentRuntime());
+    // Documents need the identity of the machine; it is read at the first use.
+    await new MachineIdentityManager(path.join(tmp, '.instar')).generateIdentity({ name: 'e2e machine' });
+    const made = await request(server.getApp()).post('/docs').set({ Authorization: `Bearer ${AUTH}` }).send({ title: 'Tile sizes', markdown: '# Tiles\n', primary: 'telegram:7' });
+    expect(made.status).toBe(201);
+    telegram.onMessageLogged!(row(6, 'Write down the tile sizes', { timestamp: at(0) }));
+    await waitFor(() => rt.store.fold(false).receipts.find((r) => r.nativeId === '6') ?? null);
+    await rt.intake.queue.drain();
+    const later = new Date(Date.now() + 1000).toISOString();
+    telegram.onMessageLogged!(row(7, `Done: https://agent.example/docs/${made.body.id} and https://agent.example/docs/aaaaaaaa-1111-4111-8111-111111111111`, { fromUser: false, timestamp: later }));
+    await waitFor(() => rt.store.fold(false).replies.find((r) => r.nativeId === '7') ?? null);
+    await rt.intake.queue.drain();
+    expect((await rt.review.run('full')).ok).toBe(true);
+    const asked = [...rt.store.fold(false).requests.values()].find((r) => r.sources.some((s) => s.sourceKey.endsWith(':6')))!;
+    expect(asked.evidence.find((e) => e.readId === 'delivery')?.summary).toBe('linked in a reply here since the request, may belong to other work: "Tile sizes"');
   });
 });
