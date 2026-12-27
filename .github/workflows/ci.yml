@@ -62,6 +62,14 @@ on:
 # A job skipped by `if:` reports as success; that is safe here only because none of
 # these jobs is a required status check. To restore the old behaviour, revert this
 # commit.
+#
+# EVERY TEST FILE ONCE (2026-12-27). Until then the unit shards ran the push config, which holds unit,
+# integration and e2e files: main ran each integration and e2e file three times (62 to 78 minutes, and
+# only about one landing an hour got a result), while 126 unit files on that config's exclude list ran
+# nowhere at GitHub. Now each kind runs its own config in three parts: every file once, none left out.
+#
+# main runs Node 22, the version our machines use; newer-node-daily.yml runs the same set on Node 24 once a
+# day. In 30 days Node 24 alone turned main red three times, all from one test's own fault.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
   # NEVER cancel main's post-merge run: that is the release gate and its record is
@@ -474,7 +482,7 @@ jobs:
       - run: npm run lint:parallel
 
   unit:
-    name: Unit Tests (node ${{ matrix.node-version }}, shard ${{ matrix.shard }}/4)
+    name: Unit Tests (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     # Pull requests are tested in full by Local Verify (the only required check);
     # this job runs on push to main and on workflow_dispatch. See the note above `concurrency`.
@@ -484,8 +492,7 @@ jobs:
       # Don't cancel other shards if one fails — we want the full picture.
       fail-fast: false
       matrix:
-        node-version: [22, 24]
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -499,7 +506,7 @@ jobs:
           GIT_HTTP_LOW_SPEED_TIME: '60'
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: 22
           cache: npm
       - name: Ensure tmux
         run: bash .github/scripts/setup-ci-tmux.sh
@@ -508,9 +515,9 @@ jobs:
           ONNXRUNTIME_NODE_INSTALL: skip
       # vitest shard syntax: --shard=<index>/<total>. Each runner executes a
       # deterministic disjoint slice of the test files; union is the full suite.
-      # fileParallelism stays off within each shard to preserve isolation.
-      - run: npm run test:push -- --shard=${{ matrix.shard }}/4
+      - run: npm test -- --shard=${{ matrix.shard }}/3
         env:
+          INSTAR_TEST_WORKERS: '3'
           # A review event is PR-shaped here too: its payload carries the
           # same base/head, and leaving it out would hand the audit an
           # EMPTY change kind — an unscoped run reporting clean.
@@ -527,7 +534,7 @@ jobs:
           fi
 
   integration:
-    name: Integration Tests
+    name: Integration Tests (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     # Pull requests are tested in full by Local Verify (the only required check);
     # this job runs on push to main and on workflow_dispatch. See the note above `concurrency`.
@@ -536,6 +543,10 @@ jobs:
     # 2026-11-10 (run 42878286348), and the conversations release adds about 15 min of
     # multi-machine graph suites. Same bound as the E2E job.
     timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     # Independent checkout and runner: start alongside unit shards. Both
     # results remain required branch checks before a PR can merge.
     steps:
@@ -549,7 +560,7 @@ jobs:
       - run: npm ci
         env:
           ONNXRUNTIME_NODE_INSTALL: skip
-      - run: npm run test:integration
+      - run: npm run test:integration -- --shard=${{ matrix.shard }}/3
       - name: Working-tree integrity check
         run: |
           if [ -n "$(git status --porcelain)" ]; then
@@ -560,12 +571,16 @@ jobs:
           fi
 
   e2e:
-    name: E2E Tests
+    name: E2E Tests (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     # Pull requests are tested in full by Local Verify (the only required check);
     # this job runs on push to main and on workflow_dispatch. See the note above `concurrency`.
     if: github.event_name != 'pull_request' && github.event_name != 'pull_request_review'
     timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     # Independent checkout and runner: start alongside unit shards. This
     # removes a serial CI phase without weakening the merge gate.
     steps:
@@ -589,7 +604,7 @@ jobs:
       # E2E subprocesses exercise the compiled CLI and registry in this checkout.
       # The separate build job has its own filesystem and cannot supply dist/.
       - run: npm run build
-      - run: npm run test:e2e
+      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/3
       - name: Working-tree integrity check
         run: |
           if [ -n "$(git status --porcelain)" ]; then

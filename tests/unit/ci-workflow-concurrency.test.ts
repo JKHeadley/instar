@@ -4,7 +4,7 @@
  * WHY THIS TEST EXISTS (measured 2026-10-20). GitHub Actions concurrency is
  * account-wide, shared across every repo this owner has. With instar-2 holding 10
  * jobs running and 25 queued, this repo ran at ~3 concurrent jobs against a 20-job
- * allowance: one PR needs 8 unit shards, so a single heavy run took 17-19h and a
+ * allowance: one PR needed 8 unit shards then, so a single heavy run took 17-19h and a
  * one-line test-config fix sat 3h54m in the queue.
  *
  * The avoidable half of that waste is supersession. With no `concurrency` block,
@@ -59,15 +59,12 @@ describe('ci.yml concurrency invariant', () => {
     expect(String(cancel)).toContain("github.ref != 'refs/heads/main'");
   });
 
-  it('keeps the unit matrix at the shard count the capacity math assumes', () => {
-    // Not a style check: the 8-shard figure is what makes a single PR cost ~2h of
-    // shared allowance. If this grows, the concurrency fix alone stops being enough
-    // and the capacity question has to be re-opened deliberately.
+  it('keeps the test jobs at the number the capacity math assumes', () => {
+    // Not a style check: 20 jobs run at once for the whole account, and these nine hold their places for the
+    // whole run. If they grow, the question of capacity has to be re-opened deliberately.
     const jobs = loadCi().jobs as Record<string, { strategy?: { matrix?: Record<string, unknown[]> } }>;
-    const matrix = jobs.unit?.strategy?.matrix;
-    expect(matrix).toBeTruthy();
-    const nodes = (matrix!['node-version'] ?? []).length;
-    const shards = (matrix!.shard ?? []).length;
-    expect(nodes * shards).toBe(8);
+    const places = ['unit', 'integration', 'e2e'].map((id) =>
+      Object.values(jobs[id].strategy!.matrix!).reduce((n, values) => n * values.length, 1));
+    expect(places).toEqual([3, 3, 3]);
   });
 });

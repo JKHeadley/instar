@@ -202,6 +202,18 @@ describe('scheduler live state lifecycle', () => {
     }
   });
 
+  it('PATCH /jobs/:slug: off keeps the saved next time, on again replaces it with the live one', async () => {
+    const saved = { slug: 'live-job', lastRun: new Date().toISOString(), lastResult: 'success' as const, nextScheduled: '2020-01-01T04:00:00.000Z', consecutiveFailures: 0 };
+    project.state.saveJobState(saved);
+    expect((await invokePatch(router, '/jobs/live-job', { enabled: false })).status).toBe(200);
+    expect(project.state.getJobState('live-job')).toEqual(saved);
+    const before = Date.now();
+    expect((await invokePatch(router, '/jobs/live-job', { enabled: true })).status).toBe(200);
+    const { nextScheduled, ...rest } = project.state.getJobState('live-job')!;
+    expect(Date.parse(nextScheduled!)).toBeGreaterThan(before);
+    expect({ ...rest, nextScheduled: saved.nextScheduled }).toMatchObject(saved);
+  });
+
   it('POST /jobs/:slug/enable refuses a job without a manifest instead of answering ok', async () => {
     const res = await invokePatch(router, '/jobs/live-job/enable', {}, 'POST');
     expect(res.status).toBe(404);
