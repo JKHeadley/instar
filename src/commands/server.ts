@@ -21948,6 +21948,11 @@ export async function startServer(options: StartOptions): Promise<void> {
           reason: detail, impact: 'A notice was held instead of posted.' }),
       });
       setNeverSilentInstance({ store: neverSilent.store, enabled: () => nsCfg().enabled, noticeAfterMs: () => nsCfg().noticeAfterMs });
+      // A question that only a machine which is gone had taken in: the person is told, once.
+      (await import('../intentAlignment/runtime.js')).setIntentServerSeams({ noteUnanswered: (conversationKey, questions) => {
+        const m = /^(telegram|slack):([^:]+)$/.exec(conversationKey);
+        if (m && conversationKey !== 'telegram:2') void neverSilent.tellLost(m[1] as 'telegram' | 'slack', m[2], questions.map((q) => ({ id: q.nativeId, at: Date.parse(q.at) })));
+      } });
       agyWiring.setAgyLateRefs({ neverSilentStore: neverSilent.store });
       // never-silent-notice-delivery §2.2: a reader-visible send that went out tells the watcher the channel works.
       onPlatformSendOk((platform) => { try { neverSilent.onPlatformSendOk(platform); } catch { /* @silent-fallback-ok — a signal only */ } });
@@ -39572,6 +39577,8 @@ export async function startServer(options: StartOptions): Promise<void> {
     (await import('../intentAlignment/runtime.js')).setIntentServerSeams({
       // No lease coordinator means a single-machine agent: this machine is the only review writer.
       holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true),
+      poolMachines: () => (machinePoolRegistry?.getCapacities() ?? []).map((c) => ({ machineId: c.machineId, online: c.online, ...(c.routerReceivedAt ? { lastHeardAt: Date.parse(c.routerReceivedAt) } : {}) })),
+      ownerOf: (key) => { const m = /^(telegram|slack):([^:]+)$/.exec(key); return m ? _ownershipReadForDrain?.(m[1] === 'slack' ? String(slackChannelToSyntheticId(m[2])) : m[2]) ?? null : null; },
       emit: replicatedRecordEmitter ? ((store: string, key: string, build: unknown) => replicatedRecordEmitter!.emit(store, key, build as never)) as never : undefined,
       // Peer streams only: the store keeps its own records locally, so the own stream adds nothing it does not
       // already hold, and every own append emptied the reader's cache. (On a holder the own stream is most of the

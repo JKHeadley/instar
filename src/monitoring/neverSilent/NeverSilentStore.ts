@@ -463,6 +463,18 @@ export class NeverSilentStore {
     if (changed) this.flush();
   }
 
+  knows(platform: ConversationPlatform, conversationKey: string, inboundMessageId: string): boolean {
+    const id = NeverSilentStore.obligationId(platform, conversationKey, inboundMessageId);
+    return this.data.obligations.some((o) => o.id === id);
+  }
+
+  /** The person was told that this question went down with another machine: kept as closed, so it is told once. */
+  recordLost(platform: ConversationPlatform, conversationKey: string, inboundMessageId: string, at: number): void {
+    this.data.obligations.push({ id: NeverSilentStore.obligationId(platform, conversationKey, inboundMessageId), platform, conversationKey, inboundMessageId,
+      text: null, acceptedAt: at, deadlineAt: at, state: 'released', coveredBy: ['status'], closedAt: this.now(), closedReason: 'lost-with-its-machine' });
+    this.flush();
+  }
+
   openFor(platform: ConversationPlatform, conversationKey: string): Obligation[] {
     return this.data.obligations.filter((o) => o.platform === platform && o.conversationKey === conversationKey
       && (o.state === 'pending' || o.state === 'told-pending'));

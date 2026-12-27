@@ -85,6 +85,23 @@ describe('never-silent HTTP pipeline', () => {
     });
   }
 
+  it('questions that went down with another machine: one sentence without a promise, once, no judge and no move; an open message here keeps its own handling', async () => {
+    const asked: string[] = [], moved: string[] = [];
+    const h = setup({ evaluate: async () => { asked.push('judge'); return '{"class":"usage-or-subscription-wall","confidence":0.99,"actions":"none"}'; } } as unknown as IntelligenceProvider,
+      { swap: async () => { moved.push('account'); return { swapped: true }; }, writeFramework: async () => { moved.push('engine'); return true; } });
+    const lost = [{ id: '5', at: 4_000_000 }, { id: '6', at: 4_100_000 }];
+    await h.ns.tellLost('telegram', '42', lost);
+    await h.ns.tellLost('telegram', '42', lost);
+    for (let i = 0; i < 8; i++) { h.advance(61_000); await h.ns.watcher.tick(); }
+    expect(h.sent).toEqual(["The computer that had your last 2 messages stopped working before they were answered, and I can't read them from here. Please send them again."]);
+    expect([asked, moved]).toEqual([[], []]);
+    h.ns.observeLogged('telegram', '42', { messageId: '7', text: 'hi', fromUser: true });
+    h.advance(61_000);
+    await h.ns.watcher.tick();
+    expect(asked.length).toBeGreaterThan(0);
+    expect(h.ns.store.openFor('telegram', '42').map((o) => o.inboundMessageId)).toEqual(['7']);
+  });
+
   describe('an agent with one account, no Jev key and no settings', () => {
     const usual = (over: Partial<NeverSilentWiringInput> = {}) => {
       const asked: string[] = [];
