@@ -24,7 +24,6 @@ import request from 'supertest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import net from 'node:net';
 import { execFileSync } from 'node:child_process';
 import yaml from 'js-yaml';
 import { AgentServer } from '../../src/server/AgentServer.js';
@@ -33,6 +32,7 @@ import type { InstarConfig } from '../../src/core/types.js';
 import { recordInstallProvenanceIfAbsent } from '../../src/core/ApprenticeshipStallGate.js';
 import { STALL_CLASSES } from '../../src/data/stall-classes.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { freePort } from '../helpers/freePort.js';
 
 const AUTH = 'test-e2e-stall-gate';
 const PIN = '424242';
@@ -83,17 +83,6 @@ function fullMatrixRows(): Array<Record<string, unknown>> {
   }));
 }
 
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const address = srv.address();
-      const port = typeof address === 'object' && address ? address.port : 0;
-      srv.close(() => resolve(port));
-    });
-    srv.once('error', reject);
-  });
-}
 
 describe('Stall-coverage matrix gate E2E lifecycle (feature is alive)', () => {
   let tmpDir: string;

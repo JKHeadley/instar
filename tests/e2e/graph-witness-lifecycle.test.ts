@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import net from 'node:net';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { GraphWitnessClient } from '../../src/core/GraphWitnessClient.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { canonicalHash, verifyCommitCertificate } from '../../src/core/GraphWitnessTypes.js';
 import { pem, witnessFixture } from '../unit/graph-witness-fixtures.js';
+import { freePort } from '../helpers/freePort.js';
 
 const children = new Set<ChildProcess>(); const directories: string[] = [];
 async function stop(child: ChildProcess, signal: NodeJS.Signals) {
@@ -19,11 +19,6 @@ afterEach(async () => {
   for (const child of children) await stop(child, 'SIGKILL');
   for (const directory of directories.splice(0)) SafeFsExecutor.safeRmSync(directory, { recursive: true, force: true, operation: 'graph-witness-lifecycle-fixture-cleanup' });
 });
-async function freePort() {
-  const listener = net.createServer(); await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
-  const address = listener.address(); if (!address || typeof address === 'string') throw new Error('fixture-listener-unavailable');
-  const port = address.port; await new Promise<void>((resolve) => listener.close(() => resolve())); return port;
-}
 async function start(configPath: string, port: number) {
   const child = spawn(process.execPath, ['services/graph-witness/start.mjs'], { cwd: process.cwd(),
     env: { PATH: process.env.PATH, GRAPH_WITNESS_CONFIG_FILE: configPath, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });

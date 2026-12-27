@@ -26,13 +26,13 @@ import os from 'node:os';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { EvolutionManager } from '../../src/core/EvolutionManager.js';
-import net from 'node:net';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { freePort } from '../helpers/freePort.js';
 
 /**
  * The shared mock plus the `on` emitter AgentServer subscribes to. The shared
@@ -186,17 +186,6 @@ describe('session-start hook executes the forcing function end to end', () => {
   let port: number;
   const AUTH = 'test-e2e-hook-brief';
 
-  async function freePort(): Promise<number> {
-    return new Promise((resolve, reject) => {
-      const probe = net.createServer();
-      probe.once('error', reject);
-      probe.listen(0, '127.0.0.1', () => {
-        const addr = probe.address();
-        const p = typeof addr === 'object' && addr ? addr.port : 0;
-        probe.close(() => resolve(p));
-      });
-    });
-  }
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'session-brief-hook-e2e-'));
