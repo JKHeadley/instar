@@ -20,6 +20,9 @@ const ADMITTED_LEVELS = new Set(['verified', 'trusted', 'autonomous']);
 
 export const AGENT_SESSIONS_REFUSED_REASON = 'agent-to-agent sessions are off on an agent that serves several people';
 
+/** What the other agent reads, the same for every cause: it tells nothing about this agent. */
+export const MESSAGE_DECLINED_TEXT = 'The receiving agent declined this message. Check that the agents are paired and allowed to communicate.';
+
 export interface PeerAdmissionInput {
   /** Memory privacy on and more than one person can reach the agent. */
   multiPerson: boolean;
