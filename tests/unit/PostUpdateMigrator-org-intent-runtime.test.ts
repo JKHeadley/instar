@@ -16,7 +16,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { PostUpdateMigrator, type MigrationResult } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 function makeAgentHome(): {
@@ -41,6 +41,12 @@ function buildMigrator(projectDir: string, stateDir: string): PostUpdateMigrator
     hasTelegram: false,
     port: 4042,
   });
+}
+
+/** The one step of migrate() that writes CLAUDE.md; the first cases run the whole migrate(). */
+function migrateClaudeMd(migrator: PostUpdateMigrator): void {
+  const result: MigrationResult = { upgraded: [], skipped: [], errors: [] };
+  (migrator as unknown as { migrateClaudeMd(r: MigrationResult): void }).migrateClaudeMd(result);
 }
 
 const PREEXISTING_COHERENCE_GATE_SECTION = `# CLAUDE.md
@@ -108,7 +114,7 @@ describe('PostUpdateMigrator — ORG-INTENT runtime CLAUDE.md migration', () => 
   it('embeds the ORG-INTENT subsection in fresh Coherence Gate sections (no pre-existing block)', () => {
     fs.writeFileSync(home.claudeMd, '# CLAUDE.md\n\nNo coherence gate section yet.\n');
     const migrator = buildMigrator(home.projectDir, home.stateDir);
-    migrator.migrate();
+    migrateClaudeMd(migrator);
 
     const content = fs.readFileSync(home.claudeMd, 'utf-8');
     expect(content).toContain('### Coherence Gate (Pre-Action Verification)');
@@ -143,7 +149,7 @@ Manage it:
     fs.writeFileSync(home.claudeMd, phase1Only);
 
     const migrator = buildMigrator(home.projectDir, home.stateDir);
-    migrator.migrate();
+    migrateClaudeMd(migrator);
 
     const content = fs.readFileSync(home.claudeMd, 'utf-8');
     // Phase 2 mention now present
@@ -168,9 +174,9 @@ If \`.instar/ORG-INTENT.md\` exists on disk, two runtime surfaces consume it: th
     fs.writeFileSync(home.claudeMd, phase2Done);
 
     const migrator = buildMigrator(home.projectDir, home.stateDir);
-    migrator.migrate();
+    migrateClaudeMd(migrator);
     const afterFirst = fs.readFileSync(home.claudeMd, 'utf-8');
-    migrator.migrate();
+    migrateClaudeMd(migrator);
     const afterSecond = fs.readFileSync(home.claudeMd, 'utf-8');
     expect(afterSecond).toBe(afterFirst);
   });
@@ -194,13 +200,13 @@ Manage it:
     fs.writeFileSync(home.claudeMd, phase12Only);
 
     const migrator = buildMigrator(home.projectDir, home.stateDir);
-    migrator.migrate();
+    migrateClaudeMd(migrator);
 
     const content = fs.readFileSync(home.claudeMd, 'utf-8');
     expect(content).toContain('/intent/tradeoff-resolve');
     expect(content).toContain('Resolve a tradeoff via the org hierarchy (Phase 3)');
     // Single insertion — no duplication on re-run
-    migrator.migrate();
+    migrateClaudeMd(migrator);
     const reread = fs.readFileSync(home.claudeMd, 'utf-8');
     expect(reread).toBe(content);
     const matches = reread.match(/\/intent\/tradeoff-resolve/g) ?? [];
@@ -227,14 +233,14 @@ Manage it:
     fs.writeFileSync(home.claudeMd, phase123Only);
 
     const migrator = buildMigrator(home.projectDir, home.stateDir);
-    migrator.migrate();
+    migrateClaudeMd(migrator);
 
     const content = fs.readFileSync(home.claudeMd, 'utf-8');
     expect(content).toContain('/intent/org/drift');
     expect(content).toContain('Surface accumulated drift (Phase 4)');
     expect(content).toContain('org-intent-drift-audit.md');
     // Idempotent: re-running doesn't double-insert
-    migrator.migrate();
+    migrateClaudeMd(migrator);
     const reread = fs.readFileSync(home.claudeMd, 'utf-8');
     expect(reread).toBe(content);
     const matches = reread.match(/\/intent\/org\/drift/g) ?? [];
@@ -250,7 +256,7 @@ Manage it:
     fs.writeFileSync(home.claudeMd, alreadyMigrated);
 
     const migrator = buildMigrator(home.projectDir, home.stateDir);
-    migrator.migrate();
+    migrateClaudeMd(migrator);
 
     const content = fs.readFileSync(home.claudeMd, 'utf-8');
     const matches = content.match(/ORG-INTENT\.md \(Organizational Intent at Runtime\)/g) ?? [];

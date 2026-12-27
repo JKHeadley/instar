@@ -6,7 +6,7 @@
  * Drives the real recorder against a real FailureLedger (in memory) and a real
  * fixture git repository in a temp dir. No network, no server, no launchctl.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -23,6 +23,7 @@ import {
   publicText,
 } from '../../src/monitoring/LandedFixRecorder.js';
 
+let template: string;
 let tmp: string;
 let repo: string;
 let ledger: FailureLedger;
@@ -98,12 +99,23 @@ const SIDE_EFFECTS_NO_SEEN = `# Side-Effects Review — the status line shows th
 The status was built from two reads taken at different times.
 `;
 
+// Real git builds the repository with its first commit once; every case gets its own full copy.
+beforeAll(() => {
+  template = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-landed-fix-template-'));
+  repo = template;
+  git(['init', '-q', '-b', 'main']);
+  git(['config', 'gc.auto', '0']); // no background process while the folder is copied
+  commit('chore: first commit', '', { 'README.md': 'fixture\n' });
+});
+
+afterAll(() => {
+  try { fs.rmSync(template, { recursive: true, force: true }); } catch { /* test cleanup */ } // safe-fs-allow
+});
+
 beforeEach(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-landed-fix-'));
   repo = path.join(tmp, 'repo');
-  fs.mkdirSync(repo, { recursive: true });
-  git(['init', '-q', '-b', 'main']);
-  commit('chore: first commit', '', { 'README.md': 'fixture\n' });
+  fs.cpSync(template, repo, { recursive: true });
   ledger = new FailureLedger({ dbPath: ':memory:', machineId: 'tb' });
 });
 

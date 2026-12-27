@@ -30,7 +30,19 @@ function rmrf(p: string): void {
   }
 }
 
+let repoTemplate: string | undefined;
+afterAll(() => { if (repoTemplate) rmrf(repoTemplate); });
+
+/** A repository with one commit: real git builds it once, every caller gets its own full copy. */
 function initRepo(dir: string): void {
+  if (!repoTemplate) {
+    repoTemplate = mkSandbox('sge-template-');
+    buildRepo(repoTemplate);
+  }
+  fs.cpSync(repoTemplate, dir, { recursive: true });
+}
+
+function buildRepo(dir: string): void {
   // env: sanitizedGitEnv() drops GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE
   // so a pre-push-triggered test run can't redirect these git ops into
   // the parent repo. vitest-setup strips them globally; this is belt-and-
@@ -39,6 +51,7 @@ function initRepo(dir: string): void {
   execFileSync('git', ['init', '--initial-branch=main'], { cwd: dir, stdio: 'ignore', env });
   execFileSync('git', ['config', 'user.email', 't@t.com'], { cwd: dir, stdio: 'ignore', env });
   execFileSync('git', ['config', 'user.name', 'T'], { cwd: dir, stdio: 'ignore', env });
+  execFileSync('git', ['config', 'gc.auto', '0'], { cwd: dir, stdio: 'ignore', env }); // no background process while the folder is copied
   fs.writeFileSync(path.join(dir, 'seed'), 'seed');
   execFileSync('git', ['add', 'seed'], { cwd: dir, stdio: 'ignore', env });
   execFileSync('git', ['commit', '-m', 'seed'], { cwd: dir, stdio: 'ignore', env });

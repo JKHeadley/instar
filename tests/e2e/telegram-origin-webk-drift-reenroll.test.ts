@@ -93,15 +93,12 @@ describe('Telegram Web K drift through the production boot', () => {
     expect(await authorize({ ...destination, accountId: '1' })).toBe(false);
   });
 
-  it('an absent allowance does not authorize an external browser destination', { timeout: 60_000 }, async () => {
-    const absent = await fixture();
+  it('an absent allowance authorizes no external destination; an unreviewed live build raises exactly one attention item and records the failed build', { timeout: 60_000 }, async () => {
+    const f = await fixture();
+    // This boot has no allowance, so its broker refuses the external destination the case above admits.
     const destination = { version: 1 as const, transport: 'telegram-web' as const, accountId: '7812716706',
       chatId: 'channel:4290919884', topicId: null, messageId: null, inlineMessageId: null, scheduledMessageId: null };
-    expect(await absent.boot.runtime.browsers.get('operator-telegram')!.executor.options.authorize(destination)).toBe(false);
-  });
-
-  it('an unreviewed live build raises exactly one attention item and records the failed build', { timeout: 60_000 }, async () => {
-    const f = await fixture();
+    expect(await f.boot.runtime.browsers.get('operator-telegram')!.executor.options.authorize(destination)).toBe(false);
     await f.serve({ criticalAssets: ['apiManagerProxy-NEW.js', 'app-NEW.js', 'index-NEW.js'],
       assetDigests: { 'apiManagerProxy-NEW.js': 'a'.repeat(64), 'app-NEW.js': 'b'.repeat(64), 'index-NEW.js': 'c'.repeat(64) } });
     const browser = f.boot.runtime.browsers.get('operator-telegram');

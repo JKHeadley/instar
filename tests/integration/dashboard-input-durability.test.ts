@@ -25,7 +25,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { WebSocketManager } from '../../src/server/WebSocketManager.js';
 import { StreamTicketStore } from '../../src/server/StreamTicketStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { createInputTracker, WORDS } from '../../dashboard/console/input-model.js';
+import { createInputTracker, UNRESOLVED_AFTER_MS, WORDS } from '../../dashboard/console/input-model.js';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -117,8 +117,12 @@ async function requestingMachine(peerUrl: () => string, opts: { dropNextInput?: 
   return { port, links, wsm };
 }
 
+/** The composer's no-answer limit is 8 s; its exact boundary is tested with a fake clock in
+ *  tests/unit/console-input-model.test.ts. Here only what follows it matters. */
+const SHORT_NO_ANSWER_MS = 2_000;
+
 /** A browser tab on the requesting machine, running the shipped composer model. */
-async function browserTab(port: number) {
+async function browserTab(port: number, noAnswerMs = UNRESOLVED_AFTER_MS) {
   const frames: Array<Record<string, unknown>> = [];
   let ws!: WebSocket;
   let tracker!: ReturnType<typeof createInputTracker>;
@@ -135,6 +139,7 @@ async function browserTab(port: number) {
       ws.send(JSON.stringify({ type: 'key' in extra ? 'key' : 'input', session: 'sess', machineId: 'm_serving', ...extra }));
       return true;
     },
+    setTimer: (ms: number, fn: () => void) => setTimeout(fn, ms === UNRESOLVED_AFTER_MS ? noAnswerMs : ms),
   });
   cleanups.push(() => { try { ws.terminate(); } catch { /* noop */ } });
   await connect();
@@ -184,14 +189,14 @@ describe('dashboard input durability over two servers (§3e)', () => {
   it('the browser socket drops before the ack; "Send again" with the same id gives no second write and clears the draft', async () => {
     const serving = await servingMachine(true);
     const req = await requestingMachine(serving.url);
-    const tab = await browserTab(req.port);
+    const tab = await browserTab(req.port, SHORT_NO_ANSWER_MS);
     const { id } = tab.tracker.sendText('ship it') as { id: string };
     tab.socket().terminate(); // before the acknowledgement can arrive
     await until(() => serving.writes.length === 1);
     expect(tab.tracker.view().sending).toMatchObject({ id, text: 'ship it' }); // still in the box
     await tab.reconnect();
     await until(() => tab.tracker.caps !== null);
-    await until(() => tab.tracker.view().drafts.length === 1, 10_000); // 8 s with no answer → not confirmed
+    await until(() => tab.tracker.view().drafts.length === 1, 10_000); // no answer within the limit → not confirmed
     expect(tab.tracker.view().drafts[0].controls).toContain('send-again');
     expect(tab.tracker.retry(id)).toBe(true);
     await until(() => tab.tracker.view().drafts.length === 0);
@@ -204,7 +209,7 @@ describe('dashboard input durability over two servers (§3e)', () => {
     const serving = await servingMachine(true);
     const drop = { on: false };
     const req = await requestingMachine(serving.url, { dropNextInput: drop });
-    const tab = await browserTab(req.port);
+    const tab = await browserTab(req.port, SHORT_NO_ANSWER_MS);
     drop.on = true;
     const { id } = tab.tracker.sendText('lost on the way') as { id: string };
     await until(() => tab.tracker.view().drafts.length === 1, 10_000);

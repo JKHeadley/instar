@@ -12,7 +12,7 @@
  * because it needs a real bare git repo.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -348,6 +348,17 @@ describe('resolveAgentHome', () => {
   });
 });
 
+// `git init` runs once; every case that needs an empty repository gets its own full copy.
+let emptyRepo: string | undefined;
+afterAll(() => { if (emptyRepo) fs.rmSync(emptyRepo, { recursive: true, force: true }); });
+function copyEmptyRepo(target: string): void {
+  if (!emptyRepo) {
+    emptyRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'iwm-empty-repo-'));
+    execFileSync('git', ['init', '--initial-branch=main'], { cwd: emptyRepo, stdio: 'pipe' });
+  }
+  fs.cpSync(emptyRepo, target, { recursive: true });
+}
+
 // ── Instar repo resolution ───────────────────────────────────────────────
 
 describe('resolveInstarRepo', () => {
@@ -357,7 +368,7 @@ describe('resolveInstarRepo', () => {
 
   function makeRepo(opts: { remote?: string; hooksOutside?: boolean; sourceSignature?: boolean } = {}): string {
     const repo = fs.mkdtempSync(path.join(tmp, 'repo-'));
-    execFileSync('git', ['init', '--initial-branch=main'], { cwd: repo, stdio: 'pipe' });
+    copyEmptyRepo(repo);
     if (opts.remote) {
       execFileSync('git', ['config', 'remote.origin.url', opts.remote], { cwd: repo, stdio: 'pipe' });
     }
@@ -543,6 +554,9 @@ describe('resolveInstarRepo', () => {
       urlAllowlist: DEFAULT_INSTAR_REPO_URL_ALLOWLIST,
     });
     expect(result.remoteUrl).toBe('git@github.com:instar-ai/instar.git');
+    // Matched by its FETCH url: its refs are a safe base for code worktrees.
+    expect(result.remoteName).toBe('upstream');
+    expect(result.remoteFetchesCanonical).toBe(true);
   });
 
   it('accepts a fork-fetch/canonical-push origin via its allowlisted pushurl (the live Echo agent-home shape)', () => {
@@ -560,37 +574,8 @@ describe('resolveInstarRepo', () => {
       urlAllowlist: DEFAULT_INSTAR_REPO_URL_ALLOWLIST,
     });
     expect(result.remoteUrl).toBe('git@github.com:instar-ai/instar.git');
-  });
-
-  it('reports remoteName + remoteFetchesCanonical for a fetch-url match (safe base)', () => {
-    const repo = makeRepo({
-      remote: 'https://github.com/owner/instar-echo.git',
-      sourceSignature: true,
-    });
-    execFileSync('git', ['remote', 'add', 'upstream', 'git@github.com:instar-ai/instar.git'], { cwd: repo, stdio: 'pipe' });
-    const result = resolveInstarRepo({
-      env: { INSTAR_REPO: repo },
-      fallbackChain: [],
-      urlAllowlist: DEFAULT_INSTAR_REPO_URL_ALLOWLIST,
-    });
-    expect(result.remoteName).toBe('upstream');
-    expect(result.remoteFetchesCanonical).toBe(true);
-  });
-
-  it('reports remoteFetchesCanonical=false for a pushurl-only match (trusted, but refs are the fork)', () => {
-    // The live Echo agent-home shape: origin FETCHES the personal fork and
-    // PUSHES to canonical. Trust is proven by the pushurl, but origin's refs
-    // are the fork's backup-sync — never a safe base for code worktrees.
-    const repo = makeRepo({
-      remote: 'https://github.com/owner/instar-echo.git',
-      sourceSignature: true,
-    });
-    execFileSync('git', ['config', 'remote.origin.pushurl', 'git@github.com:instar-ai/instar.git'], { cwd: repo, stdio: 'pipe' });
-    const result = resolveInstarRepo({
-      env: { INSTAR_REPO: repo },
-      fallbackChain: [],
-      urlAllowlist: DEFAULT_INSTAR_REPO_URL_ALLOWLIST,
-    });
+    // Trust is proven by the pushurl, but origin's refs are the fork's
+    // backup-sync — never a safe base for code worktrees.
     expect(result.remoteName).toBe('origin');
     expect(result.remoteFetchesCanonical).toBe(false);
   });
@@ -692,8 +677,7 @@ describe('resolveBaseBranch (task #82 — canonical-remote-preferred base)', () 
   }
 
   it('explicit override always wins', async () => {
-    const repo = makeRepoWithRemoteRefs([]);
-    await expect(resolveBaseBranch(repo, 'JKHeadley/main', 'upstream')).resolves.toBe('JKHeadley/main');
+    await expect(resolveBaseBranch(tmp, 'JKHeadley/main', 'upstream')).resolves.toBe('JKHeadley/main');
   });
 
   it('prefers the allowlisted remote main over origin/HEAD (the fork-backup trap)', async () => {
@@ -779,7 +763,7 @@ describe('validateBranchName', () => {
 
   function makeRepo(): string {
     const repo = fs.mkdtempSync(path.join(tmp, 'repo-'));
-    execFileSync('git', ['init', '--initial-branch=main'], { cwd: repo, stdio: 'pipe' });
+    copyEmptyRepo(repo);
     return repo;
   }
 
@@ -789,13 +773,11 @@ describe('validateBranchName', () => {
   });
 
   it('refuses leading dashes (would be eaten as a git flag)', () => {
-    const repo = makeRepo();
-    expect(() => validateBranchName('--upload-pack=evil', repo)).toThrow(/leading dash forbidden/);
+    expect(() => validateBranchName('--upload-pack=evil', tmp)).toThrow(/leading dash forbidden/);
   });
 
   it('refuses NUL bytes', () => {
-    const repo = makeRepo();
-    expect(() => validateBranchName('foo\0bar', repo)).toThrow(/NUL/);
+    expect(() => validateBranchName('foo\0bar', tmp)).toThrow(/NUL/);
   });
 
   it('refuses names rejected by git check-ref-format (..)', () => {

@@ -102,6 +102,43 @@ describe('Routing Control Room spend view E2E lifecycle (feature is alive)', () 
     const res = await request(app).post('/routing-spend/summary').set(auth());
     expect(res.status).toBe(404);
   });
+
+  // The money layer stays DARK by default, even on a dev agent (FD-16): this boot has no explicit money enable.
+  it('every MUTATING money route 503s on a dev agent without the explicit enable', async () => {
+    for (const url of ['/routing-spend/plan', '/routing-spend/freeze']) {
+      const res = await request(app).post(url).set(auth()).send({});
+      expect(res.status, url).toBe(503);
+    }
+  });
+
+  it('the audit log is REACHABLE but restricted while the layer is dark', async () => {
+    // CONTRACT CHANGE (money-layer-operator-enable-surface §2, T18): this route
+    // used to 503 while the money layer was dark. It no longer does, and the
+    // reason is deliberate — a log that disappears when its subject is off is
+    // not a log, and the operator needs to see WHY spending stopped even in the
+    // state where everything else is refused.
+    //
+    // Availability is not the same as disclosure: the split is by SENSITIVITY.
+    // Pre-gate the response carries enable/disable/status rows and redacted
+    // freeze reasons only — never caps, arming, probe, spend rows, or freeze
+    // timing — and `filtered: true` says so.
+    const log = await request(app).get('/routing-spend/caps/log').set(auth());
+    expect(log.status).toBe(200);
+    expect(log.body.filtered).toBe(true);
+    // The sensitive half is genuinely withheld, not merely relabelled.
+    expect(log.body.entries).toEqual([]);
+    for (const row of log.body.moneyLayerEntries ?? []) {
+      expect(['caps-adjusted', 'door-armed', 'probe-result', 'spend', 'pin-attempt-failed']).not.toContain(row.type);
+    }
+  });
+
+  // Layer 1c: the reconciliation route is ALIVE on the production init path.
+  it('GET /routing-spend/reconciliation is alive (200, not 503) on a dev-agent boot', async () => {
+    const res = await request(app).get('/routing-spend/reconciliation').set(auth());
+    expect(res.status).toBe(200); // the store constructs on the REAL boot path
+    expect(res.body.records).toEqual([]); // honest empty until metered dispatch exists
+    expect(fs.existsSync(path.join(stateDir, 'server-data', 'provider-cost-reports.db'))).toBe(true);
+  });
 });
 
 // ── Increment B — the money layer is ALIVE on the production init path when
@@ -183,66 +220,6 @@ describe('Routing Control Room MONEY layer E2E lifecycle (Increment B)', () => {
   });
 });
 
-describe('Routing Control Room MONEY layer stays DARK by default (FD-16)', () => {
-  let tmpDir: string;
-  let server: AgentServer;
-  const AUTH = 'test-e2e-money-dark';
-
-  beforeAll(async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'routing-money-dark-e2e-'));
-    const stateDir = path.join(tmpDir, '.instar');
-    fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
-    fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
-    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ port: 0, projectName: 'e2e', agentName: 'E2E' }));
-    const config = {
-      projectName: 'e2e', projectDir: tmpDir, stateDir, port: 0, authToken: AUTH,
-      requestTimeoutMs: 10000, version: '0.0.0',
-      developmentAgent: true, // even a dev agent stays dark without the explicit enable
-      routingSpend: { tokenRollupRetentionDays: 400 },
-      sessions: { claudePath: '/usr/bin/echo', maxSessions: 3, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
-      scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 },
-      messaging: [], monitoring: {}, updates: {},
-    } as unknown as InstarConfig;
-    server = new AgentServer({ config, sessionManager: createMockSessionManager() as never, state: new StateManager(path.join(tmpDir, '.instar')) });
-    await server.start();
-  });
-
-  afterAll(async () => {
-    await server.stop();
-    SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/e2e/routing-spend-lifecycle.test.ts' });
-  });
-
-  it('every MUTATING money route 503s on a dev agent without the explicit enable', async () => {
-    const app = server.getApp();
-    for (const url of ['/routing-spend/plan', '/routing-spend/freeze']) {
-      const res = await request(app).post(url).set({ Authorization: `Bearer ${AUTH}` }).send({});
-      expect(res.status, url).toBe(503);
-    }
-  });
-
-  it('the audit log is REACHABLE but restricted while the layer is dark', async () => {
-    // CONTRACT CHANGE (money-layer-operator-enable-surface §2, T18): this route
-    // used to 503 while the money layer was dark. It no longer does, and the
-    // reason is deliberate — a log that disappears when its subject is off is
-    // not a log, and the operator needs to see WHY spending stopped even in the
-    // state where everything else is refused.
-    //
-    // Availability is not the same as disclosure: the split is by SENSITIVITY.
-    // Pre-gate the response carries enable/disable/status rows and redacted
-    // freeze reasons only — never caps, arming, probe, spend rows, or freeze
-    // timing — and `filtered: true` says so.
-    const app = server.getApp();
-    const log = await request(app).get('/routing-spend/caps/log').set({ Authorization: `Bearer ${AUTH}` });
-    expect(log.status).toBe(200);
-    expect(log.body.filtered).toBe(true);
-    // The sensitive half is genuinely withheld, not merely relabelled.
-    expect(log.body.entries).toEqual([]);
-    for (const row of log.body.moneyLayerEntries ?? []) {
-      expect(['caps-adjusted', 'door-armed', 'probe-result', 'spend', 'pin-attempt-failed']).not.toContain(row.type);
-    }
-  });
-});
-
 // ── Increment C — the alert layer is ALIVE on the production init path on a
 // dev agent (dryRun-first), and DARK on the fleet (FD-16). ──
 describe('Routing Control Room ALERT layer E2E lifecycle (Increment C)', () => {
@@ -309,36 +286,6 @@ describe('Routing Control Room ALERT layer E2E lifecycle (Increment C)', () => {
     try {
       const emitters = (server as unknown as { getSpendAlertEmitters(): unknown }).getSpendAlertEmitters();
       expect(emitters).toBeNull();
-    } finally {
-      await server.stop();
-      SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/e2e/routing-spend-lifecycle.test.ts' });
-    }
-  });
-});
-
-// ── Layer 1c — the reconciliation route is ALIVE on the production init path. ──
-describe('Routing Control Room Layer 1c E2E (reconciliation surface alive)', () => {
-  it('GET /routing-spend/reconciliation is alive (200, not 503) on a dev-agent boot', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'routing-1c-e2e-'));
-    const stateDir = path.join(tmpDir, '.instar');
-    fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
-    fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
-    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ port: 0, projectName: 'e2e', agentName: 'E2E' }));
-    const config = {
-      projectName: 'e2e', projectDir: tmpDir, stateDir, port: 0, authToken: 'x-1c',
-      requestTimeoutMs: 10000, version: '0.0.0', developmentAgent: true,
-      routingSpend: { tokenRollupRetentionDays: 400 },
-      sessions: { claudePath: '/usr/bin/echo', maxSessions: 3, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
-      scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 },
-      messaging: [], monitoring: {}, updates: {},
-    } as unknown as InstarConfig;
-    const server = new AgentServer({ config, sessionManager: createMockSessionManager() as never, state: new StateManager(stateDir) });
-    await server.start();
-    try {
-      const res = await request(server.getApp()).get('/routing-spend/reconciliation').set({ Authorization: 'Bearer x-1c' });
-      expect(res.status).toBe(200); // the store constructs on the REAL boot path
-      expect(res.body.records).toEqual([]); // honest empty until metered dispatch exists
-      expect(fs.existsSync(path.join(stateDir, 'server-data', 'provider-cost-reports.db'))).toBe(true);
     } finally {
       await server.stop();
       SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/e2e/routing-spend-lifecycle.test.ts' });

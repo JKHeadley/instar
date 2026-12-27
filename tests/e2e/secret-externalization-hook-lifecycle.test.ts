@@ -75,7 +75,7 @@ describe('secret-externalization survivability — e2e lifecycle', () => {
     return full;
   }
 
-  it('every shipped hook+script on a pre-fix deployed agent has env-first auth after migrate()', () => {
+  it('every shipped hook+script on a pre-fix deployed agent has env-first auth after migrate(), and a second pass changes nothing more', () => {
     // Seed pre-fix copies of every script that gets installed during init.
     // After migrate() runs (the auto-update path), each must contain the
     // INSTAR_AUTH_TOKEN canary AND the string-guard.
@@ -92,7 +92,10 @@ describe('secret-externalization survivability — e2e lifecycle', () => {
       sessions: { claudePath: 'claude' },
       hasTelegram: false,
     } as any);
-    (migrator as any).migrate();
+    const upgradesOf = (result: { upgraded: string[] }): string[] => result.upgraded.filter(u =>
+      u.includes('imessage-reply.sh') || u.includes('serendipity-capture.sh'));
+    const first = (migrator as any).migrate();
+    expect(upgradesOf(first).length, 'first pass should upgrade both seeded files').toBeGreaterThanOrEqual(2);
 
     // Every seeded file must now have the env-first canary AND a string guard.
     for (const file of seeded) {
@@ -101,6 +104,17 @@ describe('secret-externalization survivability — e2e lifecycle', () => {
       const hasShellGuard = /isinstance\([^,]+,\s*str\)/.test(body) || /typeof\s+\w+\s*===\s*['"]string['"]/.test(body);
       expect(hasShellGuard, `${path.relative(tmpDir, file)}: missing string-type guard against { secret: true } placeholder`).toBe(true);
     }
+
+    // Idempotent: the next update finds the already-fixed scripts and leaves them.
+    const secondMigrator = new PostUpdateMigrator({
+      stateDir,
+      projectDir: tmpDir,
+      port: 4242,
+      sessions: { claudePath: 'claude' },
+      hasTelegram: false,
+    } as any);
+    const second = (secondMigrator as any).migrate();
+    expect(upgradesOf(second).length, 'second pass should be a no-op for the already-fixed files').toBe(0);
   });
 
   it('canonical migrator-emitted hooks (telegram-topic-context, session-start, compaction-recovery) always carry the env-first canary', () => {
@@ -128,34 +142,4 @@ describe('secret-externalization survivability — e2e lifecycle', () => {
     }
   });
 
-  it('idempotent: a second migrate() pass produces no further upgrades for the already-fixed scripts', () => {
-    // Seed broken first pass.
-    seedBrokenHook('.instar/scripts/imessage-reply.sh', 'imessage-reply.sh');
-    seedBrokenHook('.instar/scripts/serendipity-capture.sh', 'serendipity-capture.sh');
-
-    const migrator = new PostUpdateMigrator({
-      stateDir,
-      projectDir: tmpDir,
-      port: 4242,
-      sessions: { claudePath: 'claude' },
-      hasTelegram: false,
-    } as any);
-
-    const r1 = (migrator as any).migrate();
-    const upgraded1 = (r1.upgraded as string[]).filter(u =>
-      u.includes('imessage-reply.sh') || u.includes('serendipity-capture.sh'));
-    expect(upgraded1.length, 'first pass should upgrade both seeded files').toBeGreaterThanOrEqual(2);
-
-    const migrator2 = new PostUpdateMigrator({
-      stateDir,
-      projectDir: tmpDir,
-      port: 4242,
-      sessions: { claudePath: 'claude' },
-      hasTelegram: false,
-    } as any);
-    const r2 = (migrator2 as any).migrate();
-    const upgraded2 = (r2.upgraded as string[]).filter(u =>
-      u.includes('imessage-reply.sh') || u.includes('serendipity-capture.sh'));
-    expect(upgraded2.length, 'second pass should be a no-op for the already-fixed files').toBe(0);
-  });
 });

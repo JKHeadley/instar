@@ -102,7 +102,7 @@ describe('analyze-release.js user_announcement front-matter', () => {
     });
   });
 
-  it('emits a user_announcement block defaulting every entry to agent-only', () => {
+  it('emits a user_announcement block above the guide body, every entry agent-only, that the parser reads as ZERO user-facing entries', () => {
     expect(draft().exitCode).toBe(0);
     const md = nextMd();
     expect(md).toContain('user_announcement:');
@@ -111,23 +111,15 @@ describe('analyze-release.js user_announcement front-matter', () => {
     // The H1 + bump marker are still present (front-matter sits above them).
     expect(md).toContain('# Upgrade Guide — vNEXT');
     expect(md).toContain('<!-- bump:');
-  });
+    // Front-matter is the very first thing in the file, and the guide body follows it.
+    expect(md.startsWith('---\n')).toBe(true);
+    expect(md).toContain('## What Changed');
 
-  it('round-trips: the parser reads the emitted block as ZERO user-facing entries (silent)', () => {
-    expect(draft().exitCode).toBe(0);
-    const entries = parseUserAnnouncement(nextMd());
-    // The block parses (it is well-formed)…
+    // Round trip: the block parses (it is well-formed)…
+    const entries = parseUserAnnouncement(md);
     expect(entries.length).toBeGreaterThan(0);
     // …but nothing is user-facing by default, so no user message would be composed.
     expect(userFacingEntries(entries)).toEqual([]);
-  });
-
-  it('the front-matter parses before the H1 without breaking the guide body', () => {
-    expect(draft().exitCode).toBe(0);
-    const md = nextMd();
-    // Front-matter is the very first thing in the file.
-    expect(md.startsWith('---\n')).toBe(true);
-    expect(md).toContain('## What Changed');
   });
 
   describe('forgot-block author advisory (main path)', () => {

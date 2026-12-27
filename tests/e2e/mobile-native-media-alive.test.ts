@@ -522,18 +522,12 @@ describe('media in app conversations — production wiring', () => {
     }
   });
 
-  it('a fleet agent sets no Slack media hook', async () => {
-    const { slack } = await boot(false, undefined, (stateDir) => new SlackAdapter({ botToken: 'xoxb-test', appToken: 'xapp-test', authorizedUserIds: ['U0OWNER1'], workspaceMode: 'dedicated' } as never, stateDir));
+  it('is off on a fleet agent: no Slack media hook, no Telegram media hook, and the media routes answer 503', async () => {
+    const { server, telegram, slack } = await boot(false,
+      (stateDir) => new TelegramAdapter({ token: 'test-token-123', chatId: '-100123', pollIntervalMs: 100 }, stateDir),
+      (stateDir) => new SlackAdapter({ botToken: 'xoxb-test', appToken: 'xapp-test', authorizedUserIds: ['U0OWNER1'], workspaceMode: 'dedicated' } as never, stateDir));
     expect((slack as unknown as { inboundMediaHook: unknown }).inboundMediaHook).toBeNull();
-  });
-
-  it('a fleet agent sets no Telegram media hook', async () => {
-    const { telegram } = await boot(false, (stateDir) => new TelegramAdapter({ token: 'test-token-123', chatId: '-100123', pollIntervalMs: 100 }, stateDir));
     expect((telegram as unknown as { inboundMediaHook: unknown }).inboundMediaHook).toBeNull();
-  });
-
-  it('is off on a fleet agent: the media routes answer 503', async () => {
-    const { server } = await boot(false);
     const res = await request(server.getApp()).post('/mobile/media/purge').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'media-e2e').send({});
     expect(res.status).toBe(503);
   });

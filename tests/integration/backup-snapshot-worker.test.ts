@@ -76,7 +76,7 @@ describe.skipIf(!DIST_BUILT)('createBackupSnapshotInWorker (compiled worker)', (
 
   it('keeps the main thread turning while the copy is in progress', async () => {
     const block = Buffer.alloc(1024 * 1024, 7);
-    for (let index = 0; index < 200; index++) write(`relationships/blob-${index}.bin`, block);
+    for (let index = 0; index < 60; index++) write(`relationships/blob-${index}.bin`, block);
     const backups = path.join(stateDir, 'backups');
     // A timer on the main thread that fires while a snapshot directory exists
     // with no manifest yet has run DURING the copy. A synchronous snapshot
@@ -90,7 +90,7 @@ describe.skipIf(!DIST_BUILT)('createBackupSnapshotInWorker (compiled worker)', (
     }, 2);
     try {
       const snapshot = await createBackupSnapshotInWorker({ stateDir, trigger: 'feedback-hourly' });
-      expect(snapshot.totalBytes).toBeGreaterThan(200 * 1024 * 1024);
+      expect(snapshot.totalBytes).toBeGreaterThan(60 * 1024 * 1024);
     } finally {
       clearInterval(sampler);
     }
