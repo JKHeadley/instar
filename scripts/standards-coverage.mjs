@@ -748,7 +748,10 @@ function validateRootSelfWiring() {
   const exactPrefix = [checkoutStep, setupStep, installStep, baseStep, reviewStep, checkStep];
   const ordered = exactPrefix.every((step, index) => step && steps[index] === step);
   const protectedBaseWired = ordered &&
-    exactKeys(checkoutStep, ['uses', 'with']) && exactKeys(checkoutStep.with, ['fetch-depth']) && checkoutStep.with['fetch-depth'] === 0 &&
+    exactKeys(checkoutStep, ['uses', 'with', 'env']) && exactKeys(checkoutStep.with, ['fetch-depth']) && checkoutStep.with['fetch-depth'] === 0 &&
+    // A checkout that hangs is ended by git and tried again, instead of using up the job's time limit.
+    exactKeys(checkoutStep.env, ['GIT_HTTP_LOW_SPEED_LIMIT', 'GIT_HTTP_LOW_SPEED_TIME']) &&
+    checkoutStep.env.GIT_HTTP_LOW_SPEED_LIMIT === '1000000' && checkoutStep.env.GIT_HTTP_LOW_SPEED_TIME === '60' &&
     exactKeys(setupStep, ['uses', 'with']) && exactKeys(setupStep.with, ['node-version']) && setupStep.with['node-version'] === 20 &&
     exactKeys(installStep, ['run']) &&
     exactKeys(baseStep, ['name', 'id', 'env', 'run']) &&

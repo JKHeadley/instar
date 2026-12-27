@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-broken-sessions-and-hanging-downloads",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T09:56:00.814Z",
+  "artifactPath": "upgrades/side-effects/group-broken-sessions-and-hanging-downloads.md",
+  "artifactSha256": "290bf230cda8a5dcfda491a93f09918fd2c4b842d812466550d79395ebbc3132",
+  "coveredFiles": [
+    ".github/workflows/ci.yml",
+    "scripts/standards-coverage.mjs",
+    "src/core/SessionManager.ts",
+    "tests/unit/ci-workflow-timeouts.test.ts",
+    "tests/unit/dead-job-pane-cleanup.test.ts",
+    "tests/unit/session-manager-is-session-alive-async-tristate.test.ts",
+    "tests/unit/standards-coverage-ratchet.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One stored status follows the exit code, and one download has the limit of the others; no route, timer or authority is added.",
+  "eli16Path": "upgrades/side-effects/broken-sessions-and-hanging-downloads.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-broken-sessions-and-hanging-downloads.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4f30457c75ee5299a71c82f5d0840669274f6f2bbc140662bd1f9b06b0303bae",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T09:56:01.276Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

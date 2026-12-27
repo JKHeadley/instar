@@ -10075,7 +10075,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const midWork = unknownJobExit || exitCode !== 0;
     this.startupTails.delete(session.tmuxSession);
     const failedJobExit = midWork && (backstop?.retained === true || !!fresh.jobSlug);
-    fresh.status = codexRateLimited || failedJobExit ? 'failed' : 'completed';
+    // Any program that ended with an error failed, also one started outside a job.
+    fresh.status = midWork ? 'failed' : 'completed';
     fresh.endedAt = new Date().toISOString();
     fresh.endedReason = unknownJobExit ? 'job-pane-exited-without-status' : codexRateLimited ? 'codex-rate-limited'
       : failedJobExit ? 'job-pane-exited-nonzero'
