@@ -1,6 +1,6 @@
 /**
- * Telegram message injection tests — validates the SessionManager's
- * injectTelegramMessage method handles both short and long messages correctly.
+ * Telegram message injection tests — the tag format and how text is sent to tmux.
+ * Long messages are run for real in session-telegram-inject.test.ts.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -9,25 +9,6 @@ import path from 'node:path';
 import { buildInjectionTag } from '../../src/types/pipeline.js';
 
 describe('Telegram message injection logic', () => {
-  const FILE_THRESHOLD = 500;
-
-  it('SessionManager has injectTelegramMessage method', () => {
-    const source = fs.readFileSync(
-      path.join(process.cwd(), 'src/core/SessionManager.ts'),
-      'utf-8'
-    );
-    expect(source).toContain('injectTelegramMessage');
-  });
-
-  it('uses FILE_THRESHOLD of 500 characters', () => {
-    const source = fs.readFileSync(
-      path.join(process.cwd(), 'src/core/SessionManager.ts'),
-      'utf-8'
-    );
-    expect(source).toContain('500');
-    expect(source).toContain('FILE_THRESHOLD');
-  });
-
   it('tags messages with [telegram:N] format', () => {
     // W21 moved the long-message reference line off a hardcoded
     // `[telegram:${topicId}]` literal and onto the shared buildInjectionTag()
@@ -43,15 +24,6 @@ describe('Telegram message injection logic', () => {
     expect(buildInjectionTag(42)).toBe('[telegram:42 (name unresolved)]');
     expect(buildInjectionTag(42, 'Agent Updates', 'Justin', 12345))
       .toBe('[telegram:42 "Agent Updates" from Justin (uid:12345)]');
-  });
-
-  it('writes long messages to temp file', () => {
-    const source = fs.readFileSync(
-      path.join(process.cwd(), 'src/core/SessionManager.ts'),
-      'utf-8'
-    );
-    expect(source).toContain('getTelegramInboundDir(this.config.projectDir)');
-    expect(source).toContain('Long message saved to');
   });
 
   it('uses =session: (trailing colon) for pane-level tmux commands', () => {

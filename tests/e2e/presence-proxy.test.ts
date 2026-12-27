@@ -526,7 +526,7 @@ describe.concurrent('PresenceProxy E2E', () => {
       expect(tier3Msg!.text).not.toContain('unstick');
     });
 
-    it('describes a stall without asking the user to unstick it', async ({ expect, onTestFinished }) => {
+    it('describes a stall without asking the user to unstick it, and getState exposes tier3FiredAt for StallTriageNurse coordination', async ({ expect, onTestFinished }) => {
       const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['Reading.', 'Progress.', 'stalled\nNo output change for several minutes.'];
       deps.processes = []; // No child processes
@@ -540,6 +540,11 @@ describe.concurrent('PresenceProxy E2E', () => {
       const tier3Msg = deps.sentMessages.find(m => m.metadata?.tier === 3);
       expect(tier3Msg).toBeDefined();
       expect(tier3Msg!.text).not.toContain('unstick');
+
+      const state = proxy.getState(100);
+      expect(state).toBeDefined();
+      expect(state!.tier3FiredAt).toBeGreaterThan(0);
+      expect(state!.tier3Assessment).toBe('stalled');
     });
 
     it('does not let a tier-3 model override a fresh deterministic Codex live signal', async ({ expect, onTestFinished }) => {
@@ -764,30 +769,6 @@ describe.concurrent('PresenceProxy E2E', () => {
       const state200 = proxy.getState(200);
       expect(state100).toBeUndefined(); // Cleaned up
       expect(state200).toBeDefined();
-    });
-  });
-
-  // ── Triage Mutex ──────────────────────────────────────────────────
-
-  describe('Triage mutex coordination', () => {
-    it('getState exposes tier3FiredAt for StallTriageNurse coordination', async ({ expect, onTestFinished }) => {
-      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
-      deps.llmResponses = ['Reading.', 'Progress.', 'stalled\nStuck.'];
-      deps.processes = [];
-      const proxy = newProxy(createMockConfig(tmpDir, deps));
-      proxy.start();
-
-      proxy.onMessageLogged(makeUserMessage(100, 'test'));
-
-      await waitFor(() => {
-        const state = proxy.getState(100);
-        return state?.tier3FiredAt != null;
-      }, { timeoutMs: 10000 });
-
-      const state = proxy.getState(100);
-      expect(state).toBeDefined();
-      expect(state!.tier3FiredAt).toBeGreaterThan(0);
-      expect(state!.tier3Assessment).toBe('stalled');
     });
   });
 

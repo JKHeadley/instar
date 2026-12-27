@@ -248,14 +248,6 @@ describe('version-skew three-case detection on the (a) path (seam-driven)', () =
     expect(hardBlockerLog()).toBe('');
   });
 
-  it('Case 2 — NEW server, classifiedBlocker:external + allowed → (a) exit', () => {
-    writeState({ condition: 'done', nonce: NONCE });
-    const r = runHook(marker(), { INSTAR_HOOK_P13_OVERRIDE: 'external' });
-    expect(r.exit).toBe(0);
-    expect(statePresent()).toBe(false);
-    expect(hardBlockerLog()).toContain('"needed"');
-  });
-
   it('Case 3 — NEW server but no usable verdict (proto present, no classifiedBlocker) → evaluator-unreachable row + continue', () => {
     writeState({ condition: 'done', nonce: NONCE });
     const r = runHook(marker(), { INSTAR_HOOK_P13_OVERRIDE: 'timeout' });

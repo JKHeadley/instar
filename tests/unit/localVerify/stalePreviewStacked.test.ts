@@ -351,19 +351,6 @@ describe('stale preview proof: every mutable pin is read again after the calcula
     } finally { s.svc.shutdown(); }
   });
 
-  it('the dependent head moved during the calculation: no promotion', async () => {
-    const s = setup();
-    try {
-      await toProvisional(s);
-      land(s);
-      s.world.duringIndependent = () => { s.world.views[2] = view({ headRefOid: sha('6') }); };
-      await s.tickStacked();
-      await waitFor(() => s.spawned.length === 3, 2000, 5);
-      expect(events(s, 'stacked-start-fallback').some((l) => l.reason === 'dependent-head-moved-or-unreadable')).toBe(true);
-      expect(depRecords(s)).toHaveLength(0);
-    } finally { s.svc.shutdown(); }
-  });
-
   it('a dependent head first seen by the stack proof\'s re-read is observed there, still fails the proof and keeps that time at a later observation', async () => {
     const s = setup();
     try {

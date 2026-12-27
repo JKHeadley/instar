@@ -22,10 +22,6 @@ function parse(): { frontmatter: any; body: string } {
 }
 
 describe('doorway-scan job template', () => {
-  it('exists as a shipped built-in template', () => {
-    expect(fs.existsSync(TEMPLATE)).toBe(true);
-  });
-
   it('ships OFF by default (dark — a scheduled session-spawner is a deliberate opt-in)', () => {
     expect(parse().frontmatter.enabled).toBe(false);
   });

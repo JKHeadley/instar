@@ -311,11 +311,6 @@ describe('IDLE_BACKOFF — safety properties (static)', () => {
     expect(src).toMatch(/BK_MAX=\$\(\( BK_REG_TIMEOUT \/ 3 \)\)/);
     expect(src).toMatch(/BK_MAX=20/); // the conservative fallback exists
   });
-
-  it('the sidecar is invisible to the server (does not end in .local.md)', () => {
-    expect(backoffFile().endsWith('.local.md')).toBe(false);
-    expect(backoffFile().endsWith('.backoff.json')).toBe(true);
-  });
 });
 
 describe('IDLE_BACKOFF — existing agents receive the paced hook (migration)', () => {

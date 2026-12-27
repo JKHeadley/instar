@@ -17,7 +17,7 @@
  * These tests use REAL temp directories and REAL file I/O. No mocking fs.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -310,21 +310,6 @@ describe('refreshJobs()', () => {
       }).not.toThrow();
     });
 
-    it('does not crash on empty jobs array', () => {
-      project = createTestProject({ jobs: [] });
-
-      refreshHooksAndSettings(project.dir, project.stateDir);
-
-      const updatedJobs = JSON.parse(fs.readFileSync(project.jobsPath, 'utf-8')) as Array<{ slug: string }>;
-
-      // Should have added all default jobs to the empty array
-      expect(updatedJobs.length).toBeGreaterThan(0);
-
-      // All should be valid
-      const loaded = loadJobs(project.jobsPath);
-      expect(loaded.length).toBe(updatedJobs.length);
-    });
-
     it('does not crash on jobs with extra unknown fields', () => {
       const jobsWithExtras = [
         makeJob('health-check', {
@@ -361,99 +346,96 @@ describe('refreshJobs()', () => {
 
       expect(afterFirst).toBe(afterSecond);
     });
+  });
+});
 
-    it('job count is stable across multiple refreshes', () => {
-      project = createTestProject({ jobs: [makeJob('health-check')] });
+// One refresh of an empty catalog serves every case here: they only read the written jobs file.
+describe('refreshJobs() from an empty jobs array', () => {
+  let project: TestProject;
 
-      refreshHooksAndSettings(project.dir, project.stateDir);
-      const firstCount = (JSON.parse(fs.readFileSync(project.jobsPath, 'utf-8')) as unknown[]).length;
-
-      refreshHooksAndSettings(project.dir, project.stateDir);
-      refreshHooksAndSettings(project.dir, project.stateDir);
-      refreshHooksAndSettings(project.dir, project.stateDir);
-      const finalCount = (JSON.parse(fs.readFileSync(project.jobsPath, 'utf-8')) as unknown[]).length;
-
-      expect(finalCount).toBe(firstCount);
-    });
+  beforeAll(() => {
+    project = createTestProject({ jobs: [] });
+    refreshHooksAndSettings(project.dir, project.stateDir);
   });
 
-  describe('guardian job structural integrity', () => {
-    it('all guardian jobs have the guardian tag', () => {
-      project = createTestProject({ jobs: [] });
-      refreshHooksAndSettings(project.dir, project.stateDir);
+  afterAll(() => {
+    project?.cleanup();
+  });
 
-      const jobs = JSON.parse(fs.readFileSync(project.jobsPath, 'utf-8')) as Array<{
-        slug: string;
-        tags?: string[];
-      }>;
+  it('does not crash on empty jobs array', () => {
+    const updatedJobs = JSON.parse(fs.readFileSync(project.jobsPath, 'utf-8')) as Array<{ slug: string }>;
 
-      const guardianSlugs = [
-        'degradation-digest',
-        'state-integrity-check',
-        'guardian-pulse',
-        'session-continuity-check',
-      ];
+    // Should have added all default jobs to the empty array
+    expect(updatedJobs.length).toBeGreaterThan(0);
 
-      for (const slug of guardianSlugs) {
-        const job = jobs.find(j => j.slug === slug);
-        expect(job, `guardian job ${slug} should exist`).toBeDefined();
-        expect(job!.tags, `guardian job ${slug} should have tags`).toBeDefined();
-        expect(job!.tags).toContain('cat:guardian');
-      }
+    // All should be valid
+    const loaded = loadJobs(project.jobsPath);
+    expect(loaded.length).toBe(updatedJobs.length);
+  });
 
-      // memory-hygiene exists but is classified as cat:maintenance
-      const hygiene = jobs.find(j => j.slug === 'memory-hygiene');
-      expect(hygiene, 'memory-hygiene should exist').toBeDefined();
-      expect(hygiene!.tags).toContain('cat:maintenance');
-    });
+  it('all guardian jobs have the guardian tag', () => {
+    const jobs = JSON.parse(fs.readFileSync(project.jobsPath, 'utf-8')) as Array<{
+      slug: string;
+      tags?: string[];
+    }>;
 
-    it('guardian-pulse is high priority', () => {
-      project = createTestProject({ jobs: [] });
-      refreshHooksAndSettings(project.dir, project.stateDir);
+    const guardianSlugs = [
+      'degradation-digest',
+      'state-integrity-check',
+      'guardian-pulse',
+      'session-continuity-check',
+    ];
 
-      const jobs = JSON.parse(fs.readFileSync(project.jobsPath, 'utf-8')) as Array<{
-        slug: string;
-        priority?: string;
-      }>;
-      const pulse = jobs.find(j => j.slug === 'guardian-pulse');
-      expect(pulse?.priority).toBe('high');
-    });
+    for (const slug of guardianSlugs) {
+      const job = jobs.find(j => j.slug === slug);
+      expect(job, `guardian job ${slug} should exist`).toBeDefined();
+      expect(job!.tags, `guardian job ${slug} should have tags`).toBeDefined();
+      expect(job!.tags).toContain('cat:guardian');
+    }
 
-    it('memory-hygiene uses opus model with grounding', () => {
-      project = createTestProject({ jobs: [] });
-      refreshHooksAndSettings(project.dir, project.stateDir);
+    // memory-hygiene exists but is classified as cat:maintenance
+    const hygiene = jobs.find(j => j.slug === 'memory-hygiene');
+    expect(hygiene, 'memory-hygiene should exist').toBeDefined();
+    expect(hygiene!.tags).toContain('cat:maintenance');
+  });
 
-      const jobs = JSON.parse(fs.readFileSync(project.jobsPath, 'utf-8')) as Array<{
-        slug: string;
-        model?: string;
-        grounding?: { requiresIdentity?: boolean };
-      }>;
-      const hygiene = jobs.find(j => j.slug === 'memory-hygiene');
-      expect(hygiene?.model).toBe('opus');
-      expect(hygiene?.grounding?.requiresIdentity).toBe(true);
-    });
+  it('guardian-pulse is high priority', () => {
+    const jobs = JSON.parse(fs.readFileSync(project.jobsPath, 'utf-8')) as Array<{
+      slug: string;
+      priority?: string;
+    }>;
+    const pulse = jobs.find(j => j.slug === 'guardian-pulse');
+    expect(pulse?.priority).toBe('high');
+  });
 
-    it('all guardian jobs have gates', () => {
-      project = createTestProject({ jobs: [] });
-      refreshHooksAndSettings(project.dir, project.stateDir);
+  it('memory-hygiene uses opus model with grounding', () => {
+    const jobs = JSON.parse(fs.readFileSync(project.jobsPath, 'utf-8')) as Array<{
+      slug: string;
+      model?: string;
+      grounding?: { requiresIdentity?: boolean };
+    }>;
+    const hygiene = jobs.find(j => j.slug === 'memory-hygiene');
+    expect(hygiene?.model).toBe('opus');
+    expect(hygiene?.grounding?.requiresIdentity).toBe(true);
+  });
 
-      const jobs = JSON.parse(fs.readFileSync(project.jobsPath, 'utf-8')) as Array<{
-        slug: string;
-        gate?: string;
-      }>;
+  it('all guardian jobs have gates', () => {
+    const jobs = JSON.parse(fs.readFileSync(project.jobsPath, 'utf-8')) as Array<{
+      slug: string;
+      gate?: string;
+    }>;
 
-      const guardianSlugs = [
-        'degradation-digest',
-        'state-integrity-check',
-        'memory-hygiene',
-        'guardian-pulse',
-        'session-continuity-check',
-      ];
+    const guardianSlugs = [
+      'degradation-digest',
+      'state-integrity-check',
+      'memory-hygiene',
+      'guardian-pulse',
+      'session-continuity-check',
+    ];
 
-      for (const slug of guardianSlugs) {
-        const job = jobs.find(j => j.slug === slug);
-        expect(job?.gate, `${slug} should have a gate`).toBeTruthy();
-      }
-    });
+    for (const slug of guardianSlugs) {
+      const job = jobs.find(j => j.slug === slug);
+      expect(job?.gate, `${slug} should have a gate`).toBeTruthy();
+    }
   });
 });

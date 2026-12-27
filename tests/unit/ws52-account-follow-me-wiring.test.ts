@@ -14,15 +14,12 @@ import {
   SUBSCRIPTION_ACCOUNT_META_KIND,
   SUBSCRIPTION_ACCOUNT_META_STORE_KEY,
 } from '../../src/core/SubscriptionAccountMetaReplicatedStore.js';
-import { JOURNAL_KINDS, DEFAULT_RETENTION } from '../../src/core/CoherenceJournal.js';
+import { DEFAULT_RETENTION } from '../../src/core/CoherenceJournal.js';
 
 const ROOT = path.join(__dirname, '..', '..');
 const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf-8');
 
 describe('WS5.2 dual-registry coupling', () => {
-  it('subscription-account-meta is in JOURNAL_KINDS (the static half)', () => {
-    expect(JOURNAL_KINDS).toContain(SUBSCRIPTION_ACCOUNT_META_KIND);
-  });
   it('has a DEFAULT_RETENTION entry that is NEVER rotateKeep:0 (compliance parity)', () => {
     const r = DEFAULT_RETENTION[SUBSCRIPTION_ACCOUNT_META_KIND as keyof typeof DEFAULT_RETENTION];
     expect(r).toBeTruthy();

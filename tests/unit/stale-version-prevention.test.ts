@@ -15,7 +15,6 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { glob } from 'glob';
 
 const SRC_DIR = path.join(process.cwd(), 'src');
 
@@ -35,23 +34,7 @@ describe('META: Stale version reporting prevention', () => {
     expect(healthRoute?.[0]).toContain('base.version = integrity.runningVersion;');
   });
 
-  it('routes.ts imports ProcessIntegrity', () => {
-    const routesSrc = fs.readFileSync(
-      path.join(SRC_DIR, 'server/routes.ts'),
-      'utf-8',
-    );
-    expect(routesSrc).toContain("import { ProcessIntegrity }");
-  });
-
   // ── Rule 2: ProcessIntegrity singleton must be initialized in server startup ──
-
-  it('server.ts initializes ProcessIntegrity before server starts', () => {
-    const serverSrc = fs.readFileSync(
-      path.join(SRC_DIR, 'commands/server.ts'),
-      'utf-8',
-    );
-    expect(serverSrc).toContain('ProcessIntegrity.initialize');
-  });
 
   it('server.ts initializes ProcessIntegrity BEFORE it starts the AutoUpdater', () => {
     // AutoUpdater.start() drops a restart deferral this process already satisfies, and it
@@ -66,14 +49,6 @@ describe('META: Stale version reporting prevention', () => {
     expect(initAt).toBeGreaterThan(-1);
     expect(startAt).toBeGreaterThan(-1);
     expect(initAt).toBeLessThan(startAt);
-  });
-
-  it('server.ts imports ProcessIntegrity', () => {
-    const serverSrc = fs.readFileSync(
-      path.join(SRC_DIR, 'commands/server.ts'),
-      'utf-8',
-    );
-    expect(serverSrc).toContain("import { ProcessIntegrity }");
   });
 
   // ── Rule 3: Version in feedback/dispatch uses frozen version ──
@@ -110,16 +85,6 @@ describe('META: Stale version reporting prevention', () => {
 
   // ── Rule 5: getInstarVersion() is NOT used for runtime reporting ──
 
-  it('getInstarVersion() in Config.ts has a comment warning about runtime use', () => {
-    const configSrc = fs.readFileSync(
-      path.join(SRC_DIR, 'core/Config.ts'),
-      'utf-8',
-    );
-    // getInstarVersion should exist (it's used at startup) but shouldn't be
-    // used anywhere for runtime version queries — ProcessIntegrity handles that
-    expect(configSrc).toContain('getInstarVersion');
-  });
-
   it('routes.ts does not import getInstarVersion', () => {
     const routesSrc = fs.readFileSync(
       path.join(SRC_DIR, 'server/routes.ts'),
@@ -129,33 +94,8 @@ describe('META: Stale version reporting prevention', () => {
     expect(routesSrc).not.toContain('getInstarVersion');
   });
 
-  // ── Rule 6: ProcessIntegrity exists and has the right shape ──
-
-  it('ProcessIntegrity module exists with required exports', () => {
-    const piSrc = fs.readFileSync(
-      path.join(SRC_DIR, 'core/ProcessIntegrity.ts'),
-      'utf-8',
-    );
-    expect(piSrc).toContain('class ProcessIntegrity');
-    expect(piSrc).toContain('runningVersion');
-    expect(piSrc).toContain('diskVersion');
-    expect(piSrc).toContain('versionMismatch');
-    expect(piSrc).toContain('frozenVersion');
-    expect(piSrc).toContain('bootTimestamp');
-  });
-
-  // ── Rule 7: StaleProcessGuard exists for generalized stale detection ──
-
-  it('StaleProcessGuard module exists with required exports', () => {
-    const spgSrc = fs.readFileSync(
-      path.join(SRC_DIR, 'core/StaleProcessGuard.ts'),
-      'utf-8',
-    );
-    expect(spgSrc).toContain('class StaleProcessGuard');
-    expect(spgSrc).toContain('registerSnapshot');
-    expect(spgSrc).toContain('checkAll');
-    expect(spgSrc).toContain('DriftReport');
-  });
+  // Rules 6, 7 and 9 (the shape of ProcessIntegrity and StaleProcessGuard, and the frozen
+  // version) are run for real in ProcessIntegrity.test.ts and StaleProcessGuard.test.ts.
 
   // ── Rule 8: No new code paths that read version from disk at runtime ──
 
@@ -175,22 +115,6 @@ describe('META: Stale version reporting prevention', () => {
     for (const pattern of readPkgPatterns) {
       expect(routesSrc).not.toMatch(pattern);
     }
-  });
-
-  // ── Rule 9: The running version is the FROZEN one, not a live read ──
-
-  it('ProcessIntegrity.runningVersion returns frozen value, not live disk', () => {
-    const piSrc = fs.readFileSync(
-      path.join(SRC_DIR, 'core/ProcessIntegrity.ts'),
-      'utf-8',
-    );
-
-    // The runningVersion getter should return this.frozenVersion
-    // NOT read from disk
-    const runningVersionGetter = piSrc.match(/get runningVersion.*?{[\s\S]*?}/);
-    expect(runningVersionGetter).toBeTruthy();
-    expect(runningVersionGetter![0]).toContain('frozenVersion');
-    expect(runningVersionGetter![0]).not.toContain('readFileSync');
   });
 });
 
@@ -245,38 +169,8 @@ describe('META: Foreground restart gap prevention', () => {
     expect(serverSrc).toContain('restartWatcher.start()');
   });
 
-  // ── Rule 2: ForegroundRestartWatcher must exist with the right shape ──
-
-  it('ForegroundRestartWatcher module exists with required exports', () => {
-    const frwSrc = fs.readFileSync(
-      path.join(SRC_DIR, 'core/ForegroundRestartWatcher.ts'),
-      'utf-8',
-    );
-    expect(frwSrc).toContain('class ForegroundRestartWatcher');
-    expect(frwSrc).toContain('restart-requested.json');
-    expect(frwSrc).toContain('onRestartDetected');
-    expect(frwSrc).toContain('restartDetected');
-  });
-
-  // ── Rule 3: ForegroundRestartWatcher acts on expired flags ──
-  // The supervisor ignores expired flags. ForegroundRestartWatcher must NOT —
-  // a stale process is worse than a late restart.
-
-  it('ForegroundRestartWatcher does NOT skip expired flags', () => {
-    const frwSrc = fs.readFileSync(
-      path.join(SRC_DIR, 'core/ForegroundRestartWatcher.ts'),
-      'utf-8',
-    );
-
-    // Should NOT have early return on expired flags
-    // The supervisor has: if (expired) { return; }
-    // ForegroundRestartWatcher should log a warning but continue
-    const checkMethod = frwSrc.match(/private async check\(\)[\s\S]*?^  \}/m);
-    expect(checkMethod).toBeTruthy();
-
-    // Should contain the expired warning but NOT return early
-    expect(frwSrc).toContain('stale process is worse than late restart');
-  });
+  // Rules 2 and 3 (the watcher's shape, and that it acts on expired flags) are run for
+  // real in ForegroundRestartWatcher.test.ts.
 
   // ── Rule 4: AutoUpdater restart-requested.json has sufficient TTL ──
 

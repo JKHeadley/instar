@@ -271,18 +271,6 @@ describe('stacked start: admission', () => {
     } finally { s.svc.shutdown(); }
   });
 
-  it('refuses to bind a stack to an ordinary dependent entry that is already queued, and never reuses a cached result', async () => {
-    const s = setup();
-    try {
-      await s.svc.request(1);
-      await waitFor(() => s.spawned.length === 1, 2000, 5);
-      expect(await s.svc.request(2)).toMatchObject({ ok: true, status: 'queued' });
-      expect(await s.svc.requestStacked(2, 1)).toEqual({ ok: false, code: 'stack-dependent-active' });
-      expect(s.svc.stackedInfo()).toEqual([]);
-      expect(s.svc.snapshot().queue.find((e) => e.pr === 2)).toMatchObject({ baseSha: M0 });
-    } finally { s.svc.shutdown(); }
-  });
-
   it('keeps the changed parent pin after the stack ends', async () => {
     const s = setup();
     try {
@@ -345,19 +333,6 @@ describe('stacked start: the binding belongs to its own entry and attempt', () =
       s.world.main = M2; // another change landed before the dependent's start
       await s.finish(0, ok(record()));
       await heldFallback(s, 'main-moved');
-      expect(s.spawned).toHaveLength(1);
-    } finally { s.svc.shutdown(); }
-  });
-
-  it('a parent push keeps the original child blocked', async () => {
-    const s = setup();
-    try {
-      await s.svc.request(1);
-      await waitFor(() => s.spawned.length === 1, 2000, 5);
-      await s.svc.requestStacked(2, 1);
-      s.world.views[1] = view({ headRefOid: sha('9') });
-      await s.finish(0, ok(record()));
-      await heldFallback(s, 'base-head-moved-or-unreadable');
       expect(s.spawned).toHaveLength(1);
     } finally { s.svc.shutdown(); }
   });

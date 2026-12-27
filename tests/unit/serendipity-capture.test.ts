@@ -472,36 +472,23 @@ describe('serendipity-capture.sh', () => {
   });
 
   describe('rate limiting', () => {
-    it('allows up to maxPerSession findings', () => {
+    it('allows up to maxPerSession findings, blocks the next one, and counts per session, not globally', () => {
       for (let i = 0; i < 5; i++) {
         const result = runCapture(baseArgs({ '--title': `Finding ${i + 1}` }));
         expect(result.status).toBe(0);
       }
       expect(listFindings().length).toBe(5);
-    });
 
-    it('blocks findings beyond maxPerSession', () => {
-      for (let i = 0; i < 5; i++) {
-        runCapture(baseArgs({ '--title': `Finding ${i + 1}` }));
-      }
-
-      const result = runCapture(baseArgs({ '--title': 'One too many' }));
-      expect(result.status).not.toBe(0);
-      expect(result.stderr).toContain('Rate limit reached');
-    });
-
-    it('counts per session, not globally', () => {
-      // Create 5 findings with SESSION_ID
-      for (let i = 0; i < 5; i++) {
-        runCapture(baseArgs({ '--title': `Session 1 finding ${i + 1}` }));
-      }
+      const refused = runCapture(baseArgs({ '--title': 'One too many' }));
+      expect(refused.status).not.toBe(0);
+      expect(refused.stderr).toContain('Rate limit reached');
 
       // A different session should still be able to create findings
-      const result = runCapture(
+      const otherSession = runCapture(
         baseArgs({ '--title': 'Different session finding' }),
         { CLAUDE_SESSION_ID: 'different-session-456' },
       );
-      expect(result.status).toBe(0);
+      expect(otherSession.status).toBe(0);
     });
   });
 

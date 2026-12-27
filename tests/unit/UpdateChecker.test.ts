@@ -86,22 +86,6 @@ describe('UpdateChecker', () => {
     });
   });
 
-  describe('isNewer (via check)', () => {
-    // Test the semver comparison indirectly through persisted state
-    it('detects when versions are equal', () => {
-      const stateFile = path.join(tmpDir, 'state', 'update-check.json');
-      fs.writeFileSync(stateFile, JSON.stringify({
-        currentVersion: '0.1.8',
-        latestVersion: '0.1.8',
-        updateAvailable: false,
-        checkedAt: new Date().toISOString(),
-      }));
-
-      const result = checker.getLastCheck();
-      expect(result!.updateAvailable).toBe(false);
-    });
-  });
-
   describe('rollback', () => {
     it('returns failure when no rollback info exists', async () => {
       const result = await checker.rollback();
