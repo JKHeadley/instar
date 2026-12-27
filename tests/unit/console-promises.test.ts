@@ -253,15 +253,17 @@ describe('promises page in a DOM', () => {
 
   it('opens an active deep link once, then clears it when the promise is handled', async () => {
     const posted: string[] = [];
+    let sent: unknown;
     const rows = [c({ id: 'CMT-1', blockedOn: 'user-input', topicId: 9210, agentResponse: 'Need your pick' }), c({ id: 'CMT-2' }),
       c({ id: 'CMT-3', status: 'violated', blockedOn: 'external', topicId: 9210, verificationMethod: 'freeform text' })];
     dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost:4040/dashboard/console/#/work/promises?id=CMT-1&origin=m1' });
     const g = globalThis as Record<string, unknown>;
     Object.assign(g, { window: dom.window, document: dom.window.document, location: dom.window.location, history: dom.window.history, localStorage: dom.window.localStorage, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
     dom.window.localStorage.setItem('instar_token', 't');
-    g.fetch = async (url: string, opts?: { method?: string }) => {
+    g.fetch = async (url: string, opts?: { method?: string; body?: string }) => {
       if (opts && opts.method === 'POST') {
         posted.push(url);
+        sent = JSON.parse(opts.body ?? '{}');
         rows[0].status = 'delivered';
         rows[0].resolvedAt = new Date().toISOString();
         return { ok: true, status: 200, json: async () => ({ delivered: true }) };
@@ -293,6 +295,7 @@ describe('promises page in a DOM', () => {
     // The holding machine is always named: the same id can exist on several machines and a
     // bare id is refused as ambiguous (the 2026-11-01 Approve bug).
     expect(posted).toEqual(['/commitments/CMT-1/deliver?origin=m1']);
+    expect(sent).toEqual({ evidence: 'Closed by hand on the page.' }); // the server refuses a close without a word
     expect(doc.querySelector('.action-status')!.textContent).toBe('Marked as done.');
     await new Promise((r) => setTimeout(r, 750));
     expect(dom.window.location.hash).toBe('#/work/promises');

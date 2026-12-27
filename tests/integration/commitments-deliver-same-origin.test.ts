@@ -66,7 +66,10 @@ describe('commitments deliver — same-origin copies collapse to the origin (HTT
   it('?origin=<peer> with a restored own copy + the peer replica → forwards to the origin (200), not 409', async () => {
     const id = seedRestoredCopy();
     const own = JSON.parse(fs.readFileSync(path.join(dir, 'state', 'commitments.json'), 'utf-8')).commitments[0];
-    const res = await request(app([{ ...own }])).post(`/commitments/${id}/deliver?origin=${PEER}`).send({});
+    // Without a sentence nothing travels to the other machine either.
+    const bare = await request(app([{ ...own }])).post(`/commitments/${id}/deliver?origin=${PEER}`).send({});
+    expect([bare.status, bare.body.error, forwarded.length]).toEqual([400, 'proof-needed', 0]);
+    const res = await request(app([{ ...own }])).post(`/commitments/${id}/deliver?origin=${PEER}`).send({ evidence: 'The file was sent.' });
     expect(res.status).toBe(200);
     expect(res.body.owner).toBe(PEER);
     expect(forwarded).toHaveLength(1);
@@ -74,6 +77,14 @@ describe('commitments deliver — same-origin copies collapse to the origin (HTT
     expect(forwarded[0].payload.op).toBe('deliver');
     // The stale local copy is NOT mutated — authority is the origin.
     expect(tracker.getAll().find((c) => c.id === id)?.status).toBe('pending');
+  });
+
+  it('a message number sent as a number arrives there as text: the other machine takes nothing else', async () => {
+    const id = seedRestoredCopy();
+    const own = JSON.parse(fs.readFileSync(path.join(dir, 'state', 'commitments.json'), 'utf-8')).commitments[0];
+    const res = await request(app([{ ...own }])).post(`/commitments/${id}/deliver?origin=${PEER}`).send({ deliveryMessageId: 12 });
+    expect(res.status).toBe(200);
+    expect(forwarded[0].payload.args).toEqual({ deliveryMessageId: '12' });
   });
 
   it('a different-origin collision with a bare id still answers 409', async () => {

@@ -175,7 +175,7 @@ function openPromise(r, { post, chatId, names, refresh }) {
   };
   if (acts.includes('deliver')) row.append(actionButton({ label: waitsOnYou ? 'I handled this' : 'Mark as done', kind: link ? 'quiet' : 'primary',
     confirm: waitsOnYou ? 'Close this reminder? This does not send a reply or perform the requested approval.' : 'Mark this promise as done?',
-    run: () => result('deliver', {}), done: (box) => setTimeout(() => { closeSheetOf(box); refresh(); }, 700) }));
+    run: () => result('deliver', { evidence: 'Closed by hand on the page.' }), done: (box) => setTimeout(() => { closeSheetOf(box); refresh(); }, 700) }));
   if (acts.includes('reopen')) row.append(actionButton({ label: 'Undo — reopen', kind: 'quiet',
     confirm: 'Reopen this promise? My review closed it; it goes back on my list.',
     reason: 'Why it should stay open', run: (why) => result('reopen', { reason: why }), done: (box) => setTimeout(() => { closeSheetOf(box); refresh(); }, 700) }));

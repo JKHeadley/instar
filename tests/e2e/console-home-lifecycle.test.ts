@@ -163,7 +163,7 @@ describe('Console Home E2E (feature is alive)', () => {
     const row = [...page.sections.carrying, ...page.sections.dueSoon].find((x) => x.id === rec.id)!;
     expect(row).toBeTruthy();
     expect(actionsFor(row.record)).toContain('deliver');
-    const d = await request(server.getApp()).post(`/commitments/${rec.id}/deliver`).set(auth).send({});
+    const d = await request(server.getApp()).post(`/commitments/${rec.id}/deliver`).set(auth).send({ evidence: 'Closed by hand on the page.' });
     expect(d.status).toBe(200);
     const after = await request(server.getApp()).get('/commitments?scope=mesh').set(auth);
     const page2 = buildPromisesPage({ ok: true, data: after.body }, Date.now(), { expectedPeers: 0 });

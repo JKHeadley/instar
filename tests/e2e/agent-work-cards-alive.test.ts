@@ -252,7 +252,7 @@ describe('Agent work cards E2E (feature is alive)', () => {
         if (!made.ok) throw new Error(made.error);
         rig.runtime.holderPass();
         expect((await request(app).get(`/work-board/cards/${made.cardId}`).set(auth())).body.card.status).toBe('not-started');
-        const d = await request(app).post(`/commitments/${r.body.id}/deliver`).set(auth()).send({});
+        const d = await request(app).post(`/commitments/${r.body.id}/deliver`).set(auth()).send({ evidence: 'The notes are tidied.' });
         expect(d.status, JSON.stringify(d.body)).toBe(200);
         rig.runtime.holderPass();
         const after = await request(app).get(`/work-board/cards/${made.cardId}`).set(auth());
