@@ -1,0 +1,64 @@
+# TRIAL, lives only on its own branch and is never merged. Four landed changes that the test Mac judged green, each joined
+# with the same commit of main, the whole test set in ten parts, the same Node version. Reports nothing to a pull request.
+name: Hosted compare trial
+on:
+  push:
+    branches: ['echo/hosted-parts-*']
+permissions:
+  contents: read
+jobs:
+  part:
+    name: ${{ matrix.case.pr }} part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 5 # 20 machines run at once for this repository; with 8 here a release waited 76 s (27 Dec 01:40)
+      matrix:
+        case:
+          - { pr: 5419, head: 3d881c881ba670ecebb4cbeb1125625494b15d75, base: 3245e933a06077066444cb6d682da01f206e84b3, tree: b9832779549fdb95bc68aab7164b967eb7fdd4cd }
+          - { pr: 5431, head: bdcc51c91066b77d8009141946edf72ce3b2a135, base: fe45cd38f679759ada35ac99f5b08a76c1993bc4, tree: 1760b368b1da9f63186a7d71f3de8f984d664c1f }
+          - { pr: 5430, head: aefab155d7be723bd1c303b48f0a630a640e6038, base: 77481af5393176b86d92a754d35b09cd8f462edb, tree: a9d6246627cfaed846f5116eebc874e7b54bf2a6 }
+          - { pr: 5434, head: 0a6a7d4a362b07309b7b87b4963fa9367b725b96, base: d6bf7bd39653c78f076b3066bcc2770ddc0e1e57, tree: 75cd149f05adf2e7fce4bf0c5fc4ccf59a0e51d1 }
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    env:
+      HEAD: ${{ matrix.case.head }}
+      BASE: ${{ matrix.case.base }}
+      TREE: ${{ matrix.case.tree }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Keep the tools, then join the change with main as the test Mac did
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"; cp -R .github/hosted-parts "$RUNNER_TEMP/tools"
+          git merge-base --is-ancestor "$BASE" origin/main
+          git fetch -q origin "$HEAD"
+          [ "$(git merge-tree --write-tree "$BASE" "$HEAD")" = "$TREE" ]
+          export GIT_AUTHOR_NAME=outside GIT_AUTHOR_EMAIL=outside@invalid GIT_COMMITTER_NAME=outside GIT_COMMITTER_EMAIL=outside@invalid
+          git checkout -q --detach "$(git commit-tree "$TREE" -p "$BASE" -p "$HEAD" -m outside)"
+          git branch -f main "$BASE"; git update-ref refs/remotes/origin/main "$BASE"
+          git ls-files tests > "$RUNNER_TEMP/out/files.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.14.1
+      - name: Ensure tmux
+        run: bash .github/scripts/setup-ci-tmux.sh
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm run build
+      - name: Test files of this part
+        env:
+          AUDIT_CHANGE_KIND: pull_request
+          AUDIT_CHANGE_BASE_SHA: ${{ matrix.case.base }}
+          AUDIT_CHANGE_HEAD_SHA: ${{ matrix.case.head }}
+        run: bash "$RUNNER_TEMP/tools/run.sh" ${{ matrix.part }} 10 "$RUNNER_TEMP/tools"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cmp-${{ matrix.case.pr }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
