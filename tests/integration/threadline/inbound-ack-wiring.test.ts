@@ -45,16 +45,6 @@ describe('inbound-ack wiring integrity (F4)', () => {
     }
   });
 
-  it('no inbound site still uses the inlined recordAckByThread pattern that bypassed the funnel', () => {
-    // The old inline pattern was `tracker.recordInboundFrom(...)` + `recordAckByThread`
-    // copy-pasted per route. After the funnel refactor only the funnel itself
-    // (recordInboundAck.ts) and the tracker definition may name recordAckByThread.
-    for (const site of INBOUND_SITES) {
-      const src = read(site);
-      expect(src, `${site} should not inline recordAckByThread — use the funnel`).not.toContain('.recordAckByThread(');
-    }
-  });
-
   it('the receive route is wired with the ack deps (tracker + thread-owner lookup)', () => {
     const endpoints = read('src/threadline/ThreadlineEndpoints.ts');
     // The receive route reads the verified sender and funnels the ack.

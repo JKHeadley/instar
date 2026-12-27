@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-answered-offers-are-kept",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T16:21:18.305Z",
+  "artifactPath": "upgrades/side-effects/group-answered-offers-are-kept.md",
+  "artifactSha256": "c0e9be5269fa805de17969bfdfd71ac90db3e6c84c03e105b20d9775e897429f",
+  "coveredFiles": [
+    "src/intentAlignment/IntentIntake.ts",
+    "src/intentAlignment/IntentJudges.ts",
+    "src/intentAlignment/IntentReview.ts",
+    "src/intentAlignment/types.ts",
+    "src/server/intentAlignmentRoutes.ts",
+    "src/threadline/A2ADeliveryTracker.ts",
+    "tests/integration/a2a-delivery-wiring.test.ts",
+    "tests/integration/threadline/inbound-ack-wiring.test.ts",
+    "tests/unit/A2ADeliveryTracker.test.ts",
+    "tests/unit/a2a-honest-delivery.test.ts",
+    "tests/unit/a2a-required-ack.test.ts",
+    "tests/unit/exact-reply-unrecorded.test.ts",
+    "tests/unit/intent-alignment-intake.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One correction of what the record of requests keeps, and one removal of a method without a caller; no new route, store, setting or model call is added.",
+  "eli16Path": "upgrades/side-effects/answered-offers-are-kept.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-answered-offers-are-kept.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "51a1af0f047a70f311123cccd7dc79d9f570f6855cf52576710a24b74e92aa20",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T16:21:19.030Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

@@ -68,8 +68,8 @@ function requestJson(r: IntentRequest, rt: IntentAlignmentRuntime, withWords: bo
       if (withWords && rc) {
         const key = rt.keys.get(rc.sourceKey);
         const ask = rc.asks.find((a) => [r.id, ...r.aliases].includes((a.requestId ?? a.targetId) ?? ''));
-        const v = key && ask?.sealed ? unseal<{ quotes: string[]; priorityWords: string[]; timing: string | null; reason: string }>(key, ask.sealed) : null;
-        base.words = v ? { quotes: v.quotes, priorityWords: v.priorityWords, timing: v.timing } : WORDS_UNAVAILABLE;
+        const v = key && ask?.sealed ? unseal<{ quotes: string[]; priorityWords: string[]; timing: string | null; reason: string; proposed?: string[] }>(key, ask.sealed) : null;
+        base.words = v ? { quotes: v.quotes, priorityWords: v.priorityWords, timing: v.timing, ...(v.proposed ? { agentHadOffered: v.proposed } : {}) } : WORDS_UNAVAILABLE;
       }
       return base;
     }),

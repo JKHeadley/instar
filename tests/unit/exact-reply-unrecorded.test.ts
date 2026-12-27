@@ -18,6 +18,10 @@ describe('default installation and unrecorded admission compatibility', () => {
     expect(tracker.get('older')?.state).toBe('acked');
     expect(tracker.get('newer')?.state).toBe('awaiting-ack');
   });
+  it('a receipt without a reference from another peer on the same thread settles nothing', () => {
+    recordInboundAck({ a2aDeliveryTracker: tracker }, { ...message, senderFingerprint: OTHER, authenticatedPeerFingerprint: OTHER });
+    expect(tracker.pending(PEER)).toHaveLength(2);
+  });
   it('ledger off: an explicit answer settles exactly the newer row', () => {
     recordInboundAck({ a2aDeliveryTracker: tracker }, { ...message, inReplyTo: 'newer' }, { admission: null });
     expect(tracker.get('newer')?.state).toBe('acked');

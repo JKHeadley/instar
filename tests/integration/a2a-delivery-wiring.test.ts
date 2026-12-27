@@ -111,7 +111,6 @@ describe('A2A delivery wiring (relay-agent round-trip flips awaiting-ack → ack
       .expect(200);
     expect(res.body.ok).toBe(true);
 
-    // THE WIRING ASSERTION: the route actually invoked recordAckByThread.
     expect(tracker.get('m-out-1')!.state).toBe('acked');
   });
 
