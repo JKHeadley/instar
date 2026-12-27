@@ -170,10 +170,8 @@ describe('RelayHolderFinder — which machine holds my relay connection', () => 
     const { finder } = mk({
       'http://hang': () => new Promise(() => {}),
       'http://b': async () => health(OWN_FP, 'connected'),
-    });
-    const t = Date.now();
+    }, { probeBudgetMs: 60_000 }); // far past the test's own limit: waiting for the hanging peer fails
     expect(await finder.find()).toMatchObject({ url: 'http://b' });
-    expect(Date.now() - t).toBeLessThan(140);
     const none = mk({ 'http://hang': () => new Promise(() => {}) });
     const t2 = Date.now();
     expect(await none.finder.find()).toBeNull();

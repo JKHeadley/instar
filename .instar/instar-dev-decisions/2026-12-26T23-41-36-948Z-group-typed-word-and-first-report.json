@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-26T23:41:36.948Z",
+  "slug": "group-typed-word-and-first-report",
+  "headCommit": "4aed1c0c7346397697ea78d032a11c6a1776b759",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 81,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/lifeline/TelegramLifeline.ts",
+      "src/messaging/DeliveryRetryManager.ts",
+      "src/messaging/MessageRouter.ts"
+    ],
+    "addedLines": 70,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7e1728df6fef27d199050efd1696d4e1f97d66292b49f12b46206ba278fd3a68",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing repeats without an end: one more delivery for an unread message, and a rest of 15 minutes after 40 lost first reports."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T23-41-11-395Z-group-typed-word-and-first-report-d3f1bae6.json",
+      "hash": "ce0e1a3dcecffdf123eece0c89f6a2d31b976196",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-typed-word-and-first-report.md",
+      "hash": "198fce4b10d33356d486e951944d0c8111642190",
+      "stagedHash": "198fce4b10d33356d486e951944d0c8111642190"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 32,
+        "deleted": 8,
+        "baseBlob": "5c8fc48b5a98ff15bc1249649b7cd5952b09d1ef",
+        "stagedBlob": "244812bc8044fca21e2650536f4800cc20f5e5c3"
+      },
+      {
+        "path": "src/messaging/DeliveryRetryManager.ts",
+        "added": 16,
+        "deleted": 3,
+        "baseBlob": "5f90eee0fdb0488cf0439b2e71a84240255098fa",
+        "stagedBlob": "82c80fa1795037b11e411fe3280a5e8e1e649c5b"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": "7821689a4784c2b3bd201983b3e914aca7aad3ca",
+        "stagedBlob": "289db76f10bd4c2ce85f55ab8c290463b12b09ae"
+      }
+    ]
+  }
+}

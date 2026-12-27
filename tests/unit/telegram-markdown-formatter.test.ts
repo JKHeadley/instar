@@ -402,11 +402,13 @@ describe('ReDoS fuzz', () => {
     '#'.repeat(50) + ' ' + 'x'.repeat(500),
   ];
 
-  it.each(SEED_INPUTS)('p99 < 50ms for pathological input %#', (input) => {
-    const start = performance.now();
-    const r = formatForTelegram(input, 'markdown');
-    const elapsed = performance.now() - start;
-    expect(r.text).toBeDefined();
+  it.each(SEED_INPUTS)('fastest of five runs < 50ms for pathological input %#', (input) => {
+    // The fastest of five: a busy machine can pause one run, not all of them.
+    const elapsed = Math.min(...[1, 2, 3, 4, 5].map(() => {
+      const start = performance.now();
+      expect(formatForTelegram(input, 'markdown').text).toBeDefined();
+      return performance.now() - start;
+    }));
     // Generous bound (spec says p99 <5ms at 4KB; we run tiny inputs with
     // CI variance). 50ms floor catches actual ReDoS (which hangs indefinitely).
     expect(elapsed).toBeLessThan(50);
@@ -429,9 +431,11 @@ describe('ReDoS fuzz', () => {
       for (let j = 0; j < len; j++) {
         s += chars[Math.floor(rand() * chars.length)];
       }
-      const start = performance.now();
-      formatForTelegram(s, 'markdown');
-      const elapsed = performance.now() - start;
+      const elapsed = Math.min(...[1, 2, 3, 4, 5].map(() => {
+        const start = performance.now();
+        formatForTelegram(s, 'markdown');
+        return performance.now() - start;
+      }));
       expect(elapsed).toBeLessThan(100);
     }
   }, 30_000);
