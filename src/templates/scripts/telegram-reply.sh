@@ -762,6 +762,13 @@ if [ "$CURL_STATUS" -eq 120 ]; then
   echo "  Repair the credential before sending again; the value is not shown here." >&2
   exit 1
 fi
+# Status 6 (name not found) and 7 (connection refused) end before a request can
+# start: nothing reached the server. The reply takes the queue path below as
+# HTTP 000, under its own delivery id, and its row records zero attempts.
+SEND_ATTEMPTS=1
+case "$CURL_STATUS" in
+  6|7) SEND_ATTEMPTS=0; CURL_STATUS=0; RESPONSE=$'\n000' ;;
+esac
 if [ "$CURL_STATUS" -ne 0 ]; then
   echo "AMBIGUOUS: Telegram relay transport ended without an HTTP outcome (curl ${CURL_STATUS})." >&2
   echo "  The message MAY still be delivered. Do NOT retry blindly or create a replacement send." >&2
@@ -1106,6 +1113,7 @@ except Exception:
       Q_TEXT_HASH="$TEXT_HASH" \
       Q_FORMAT="$FORMAT" \
       Q_HTTP_CODE="$HTTP_CODE" \
+      Q_ATTEMPTS="$SEND_ATTEMPTS" \
       Q_ERROR_BODY="$BODY" \
       Q_PORT="$PORT" \
       Q_ATTEMPTED_AT="$ATTEMPTED_AT" \
@@ -1190,7 +1198,7 @@ try:
           attempted_at, attempts, next_attempt_at,
           state, claimed_by, status_history, truncated, message_metadata,
           origin_session_digest
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, "queued", NULL, ?, ?, ?, ?)""",
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, "queued", NULL, ?, ?, ?, ?)""",
         (
             os.environ["Q_DELIVERY_ID"],
             int(os.environ["Q_TOPIC_ID"]),
@@ -1201,6 +1209,7 @@ try:
             os.environ.get("Q_ERROR_BODY") or None,
             int(os.environ["Q_PORT"]),
             os.environ["Q_ATTEMPTED_AT"],
+            int(os.environ["Q_ATTEMPTS"]),
             initial_history,
             int(os.environ.get("Q_TRUNCATED", "0")),
             os.environ.get("Q_METADATA") or None,
@@ -1266,7 +1275,7 @@ INSERT OR IGNORE INTO entries (
   '$DELIVERY_ID', $TOPIC_ID, '$TEXT_HASH',
   CAST(readfile('${QUEUE_DB}.tmp.text') AS BLOB), $( [ -n "$FORMAT" ] && printf "'%s'" "$FORMAT" || echo "NULL"),
   $HTTP_CODE, NULL, $PORT, '$ATTEMPTED_AT',
-  1, 'queued', '[]', $TRUNCATED, $META_SQL_VALUE,
+  $SEND_ATTEMPTS, 'queued', '[]', $TRUNCATED, $META_SQL_VALUE,
   $( [ -n "$ORIGIN_DIGEST" ] && printf "'%s'" "$ORIGIN_DIGEST" || echo "NULL")
 );
 SQL
@@ -1332,6 +1341,9 @@ print(json.dumps({
       unset EVENT_HEADERS
     fi
 
+    if [ "$SEND_ATTEMPTS$TRUNCATED" = "00" ]; then
+      echo "QUEUED, will be sent: the server could not be reached, so nothing was sent yet. This message goes out by itself once the server is back; do not send it a second time." >&2
+    fi
     echo "Queued for recovery (HTTP $HTTP_CODE, delivery_id ${DELIVERY_ID%%-*}…): $BODY" >&2
     exit 1
   fi

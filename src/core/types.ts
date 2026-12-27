@@ -5378,8 +5378,9 @@ export interface InstarConfig {
   /** docs/specs/recommended-services.md: setup recipes this agent is proving. Only a test agent or the development agent sets it. */
   recommendedServices?: {
     provingRecipes?: string[];
-    /** The first list of recommended services, sent once per service after a delivered first result. Off by default. */
+    /** The first list of recommended services, sent once per service after a delivered first result. */
     offers?: {
+      /** Defaults to on only for agents marked at creation. */
       enabled?: boolean;
       /**
        * Rollout step 5 of recommended-services.md: existing agents (created before the offer shipped) stay out of the
@@ -5390,7 +5391,8 @@ export interface InstarConfig {
     };
     /**
      * Rollout step 4 of recommended-services.md: after a no, ask again only when a real problem shows up that the
-     * service would fix (deterministic table, cool-offs, one a day). Off by default: off records and sends nothing.
+     * service would fix (deterministic table, cool-offs, one a day). False records and sends nothing. Not set: on for an agent
+     * created with the first list, off for one created before.
      */
     reoffers?: {
       enabled?: boolean;

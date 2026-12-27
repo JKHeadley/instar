@@ -10,7 +10,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { offerPrerequisitesDir, readDeliveredFirstResult } from '../../src/recommended/offerPrerequisites.js';
+import crypto from 'node:crypto';
+import type { MachineKeyLookup, MachineSigner } from '../../src/core/AppRecordSignatures.js';
+import { RecommendedServicesLedger } from '../../src/recommended/RecommendedServicesLedger.js';
+import { markMigrationComplete, markNewAgent, offerPrerequisitesDir, readDeliveredFirstResult } from '../../src/recommended/offerPrerequisites.js';
 
 let dir = '';
 afterEach(() => {
@@ -18,10 +21,17 @@ afterEach(() => {
   dir = '';
 });
 
-function fixture(telegramSend: () => Promise<{ messageId?: number }>) {
+const { privateKey } = crypto.generateKeyPairSync('ed25519');
+const signer: MachineSigner = {
+  machineId: () => 'm_a', signerKeyHash: () => 'h',
+  sign: (p: string) => ({ machineId: 'm_a', signerKeyHash: 'h', sig: crypto.sign(null, Buffer.from(p), privateKey).toString('base64') }) as ReturnType<MachineSigner['sign']>,
+};
+
+function fixture(telegramSend: () => Promise<{ messageId?: number }>, services?: { recommendedServices: unknown }) {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'first-result-'));
   const telegram = {
     sendToTopic: telegramSend,
+    getOwnerUserId: () => 42,
     getTopicHistory: () => [],
   };
   const slack = {
@@ -30,7 +40,10 @@ function fixture(telegramSend: () => Promise<{ messageId?: number }>) {
     getSessionForChannel: () => null,
   };
   const ctx = {
-    config: { projectName: 'test', projectDir: dir, stateDir: dir, port: 0, users: [], sessions: {}, scheduler: {}, messaging: [] },
+    config: { projectName: 'test', projectDir: dir, stateDir: dir, port: 0, users: [], sessions: {}, scheduler: {}, messaging: [], ...services },
+    recommendedServicesLedger: services && new RecommendedServicesLedger({
+      stateDir: dir, signer, keyLookup: (() => ({ status: 'unknown' })) as unknown as MachineKeyLookup,
+    }),
     sessionManager: { listRunningSessions: () => [], clearInjectionTracker: () => undefined },
     state: { getJobState: () => null, getSession: () => null },
     slack, telegram,
@@ -48,6 +61,22 @@ function fixture(telegramSend: () => Promise<{ messageId?: number }>) {
 }
 
 describe('first delivered result', () => {
+  it.each([
+    ['a new agent, nothing set', undefined, true, true],
+    ['a new agent with the switch set to false', { offers: { enabled: false } }, true, false],
+    ['an agent created before the offer, nothing set', undefined, false, false],
+    ['an agent created before the offer with the switch set to true', { offers: { enabled: true } }, false, false],
+    ['an older agent admitted for one owner only', undefined, 'owner', false],
+  ] as const)('the list of services after the first result: %s', async (_what, recommendedServices, marker, live) => {
+    const app = fixture(async () => ({ messageId: 501 }), { recommendedServices });
+    if (marker === true) markNewAgent(dir);
+    if (marker === 'owner') markMigrationComplete(dir, '42');
+    expect((await request(app).get('/recommended-services').expect(200)).body.offersLive).toBe(false);
+    await request(app).post('/telegram/reply/77').send({ text: 'Here is your morning briefing.' }).expect(200);
+    expect((await request(app).get('/recommended-services').expect(200)).body.offersLive).toBe(live);
+  });
+
+
   it('a Telegram reply the platform accepted is recorded, and the earliest stays', async () => {
     let id = 501;
     const app = fixture(async () => ({ messageId: id++ }));

@@ -19,6 +19,8 @@ import { StateManager } from '../../src/core/StateManager.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createDiskSteward } from '../../src/monitoring/diskSteward/wiring.js';
+import { CLEANERS, cleanupMarkDir, markCleanupOff, readCleanup } from '../../src/monitoring/diskSteward/cleanupMark.js';
+import { AgentWorktreeReclaimRunner } from '../../src/monitoring/agentWorktreeReclaimRunner.js';
 import { installPoolRouteGet } from '../../src/server/poolPeerFetch.js';
 
 const AUTH = 'test-e2e-disk-steward';
@@ -80,6 +82,21 @@ describe('Disk Steward E2E lifecycle', () => {
       expect(wiring).toContain('signedPrune: cmd => _meshSignedRead?.(cmd.machineId, cmd,');
       expect(wiring).toContain("'disk-steward-prune': (cmd) => applyDiskStewardPrune(");
     } finally { peerTargets = () => []; dial.mockRestore(); }
+  });
+
+  it('the production watch leaves its cleanup marks where the whole-disk measurement of any agent reads them', async () => {
+    const lstat = (p: string) => { try { return fs.lstatSync(p); } catch { return null; } };
+    await wired.steward.tick();
+    for (const cleaner of CLEANERS) expect(readCleanup(lstat, tmp, cleaner, Date.now())).toEqual({ cleaner, state: 'off' }); // nothing is switched on in this home
+    const marks = cleanupMarkDir(path.join(tmp, '.instar'));
+    markCleanupOff(marks, 'work-copies', false, Date.now());
+    new AgentWorktreeReclaimRunner({
+      stateDir: path.join(tmp, '.instar', 'state', 'agent-worktree-reclaim'), configPath: path.join(tmp, '.instar', 'config.json'),
+      processName: 'unused', mainScript: 'unused', nodePath: process.execPath, agentHome: tmp, projectDir: tmp, worktreesDir: tmp,
+      githubMergeCheck: () => false, maxReaps: () => 1,
+    }).markCleanupAlive();
+    expect(readCleanup(lstat, tmp, 'work-copies', Date.now()).state).toBe('alive');
+    expect(readCleanup(lstat, tmp, 'caches', Date.now()).state).toBe('off');
   });
 
   it('GET /disk-steward returns 200 with a real reading through the real server plumbing', async () => {

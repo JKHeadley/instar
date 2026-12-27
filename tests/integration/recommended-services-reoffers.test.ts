@@ -4,7 +4,7 @@
  * before and offered from the message id; a refused send is resumed after the wait; a machine that can't reach
  * the person records but never sends; and the choice never changes.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,6 +14,8 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { MachineKeyLookup, MachineSigner } from '../../src/core/AppRecordSignatures.js';
 import { RecommendedServicesLedger } from '../../src/recommended/RecommendedServicesLedger.js';
 import { readRestoreMarker, writeRestoreMarker } from '../../src/core/restoreMarker.js';
+import { markMigrationComplete, markNewAgent } from '../../src/recommended/offerPrerequisites.js';
+import { featureEvidence } from '../../src/monitoring/FeatureEvidenceLog.js';
 import { updateSetupState } from '../../src/recommended/setupState.js';
 import { OFFER_RESEND_AFTER_MS, registerRecommendedServiceRoutes, type RecommendedServiceRouteDeps, type RecommendedServiceRoutesHandle } from '../../src/server/recommendedServiceRoutes.js';
 
@@ -31,7 +33,7 @@ describe('recommended services: re-offers after a real problem', () => {
   let sent: Array<{ text: string; buttons: Array<{ text: string; data: string }> }>;
   let sendResult: () => string | number | null;
   let tick: (() => Promise<void>) | null;
-  let enabled: boolean;
+  let enabled: boolean | undefined;
   let reach: boolean;
   let handle: RecommendedServiceRoutesHandle;
 
@@ -46,7 +48,7 @@ describe('recommended services: re-offers after a real problem', () => {
       checkPin: () => true, checkConfirmPin: () => true,
       canReachOwner: () => reach,
       offersEnabled: () => false,
-      reoffersEnabled: () => enabled,
+      ...(enabled === undefined ? {} : { reoffersEnabled: () => enabled === true }),
       sendOfferList: async (text, buttons) => { sent.push({ text, buttons }); return sendResult(); },
       linkBase: () => 'http://10.0.0.5:4042',
       onReady: (reconcile) => { tick = reconcile; },
@@ -73,6 +75,54 @@ describe('recommended services: re-offers after a real problem', () => {
     await tick!();
     expect(ledger.reofferRows()).toEqual([]);
     expect(sent).toEqual([]);
+  });
+
+  it.each([['created with the offer', true, 1], ['created before the offer', false, 0]] as const)('not set, an agent %s: %s', async (_what, isNew, count) => {
+    enabled = undefined;
+    if (isNew) markNewAgent(dir);
+    build();
+    refuse();
+    handle.recordProblem('voice-unreadable', 'telegram');
+    await tick!();
+    expect(ledger.reofferRows()).toHaveLength(count && 3); // seen, reserved, delivered
+    expect(sent).toHaveLength(count);
+  });
+
+  it.each([[undefined, 0], [false, 0], [true, 1]] as const)('an older agent whose owner was admitted to the first list later, setting %s: %s', async (setting, count) => {
+    enabled = setting;
+    markMigrationComplete(dir, '42');
+    build();
+    refuse();
+    handle.recordProblem('voice-unreadable', 'telegram');
+    await tick!();
+    expect(ledger.reofferRows()).toHaveLength(count && 3);
+    expect(sent).toHaveLength(count);
+  });
+
+  it('false holds on a new agent too', async () => {
+    enabled = false;
+    markNewAgent(dir);
+    build();
+    refuse();
+    handle.recordProblem('voice-unreadable', 'telegram');
+    await tick!();
+    expect(ledger.reofferRows()).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it('writes one row for each message asked again and one for each failure, with fixed words only', async () => {
+    const record = vi.spyOn(featureEvidence, 'record').mockReturnValue(null);
+    try {
+      build({ sendOfferList: async (text, buttons) => { sent.push({ text, buttons }); if (sent.length === 1) throw new Error('made-up private detail'); return 903; } });
+      refuse();
+      handle.recordProblem('voice-unreadable', 'telegram');
+      await tick!();
+      clock += OFFER_RESEND_AFTER_MS;
+      await tick!();
+      const rows = record.mock.calls.filter(([id]) => id === 'recommendedServices.reoffers').map(([, row]) => row);
+      expect(rows.map((r) => r.kind)).toEqual(['error', 'fired']);
+      expect(JSON.stringify(rows)).not.toContain('made-up private detail');
+    } finally { record.mockRestore(); }
   });
 
   it('a problem after a no is sent once, pending before and offered from the message id, and the no stands', async () => {

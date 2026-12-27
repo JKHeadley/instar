@@ -104,6 +104,11 @@ export function renderPost(post: DuePost, now: number = Date.now()): string {
       lines.push(`Whole disk, ${gib(wd.usedBytes)} used: ${owners.join(', ')}${rest}${when}.`);
     }
   }
+  // Only a cleanup that is on and went silent is named; off is a choice, and never seen may be an older version.
+  const stopped = (Array.isArray(wd?.cleanups) ? wd.cleanups : [])
+    .map((c) => { const n = c && c.state === 'stopped' && typeof c.agent === 'string' ? cleanName(c.agent) : null; return n ? `${c.cleaner === 'work-copies' ? 'work copies' : 'caches'} of agent ${n}` : null; })
+    .filter((n): n is string => !!n);
+  if (stopped.length) lines.push(`No automatic cleanup for over two days: ${stopped.slice(0, 5).join(', ')}${stopped.length > 5 ? ` and ${stopped.length - 5} more` : ''}.`);
   if (!post.pruneEnabled && !post.cleared.length && post.cacheReclaimableBytes < 0.5 * GiB) {
     lines.push('Nothing here is safe for me to clear automatically; the folders above are where the space is.');
   }

@@ -29015,6 +29015,8 @@ main().catch(function () {
    */
   // eslint-disable-next-line @typescript-eslint/naming-convention
   public static readonly TELEGRAM_REPLY_PRIOR_SHIPPED_SHAS: ReadonlySet<string> = new Set([
+    // Before a refused connection counted as not sent.
+    '019a510b2a4168a84b442fc762f6453b0f508dd55a44001566db0e4d86e8d42e',
     // Before a private session on Linux could reach the server through its sandbox proxy.
     'b1eaa91db2949b10d5484ca56671e91727df3dc03f54e25823e8e3d7d364ac08',
     // Version shipped through v1.3.2230, before the vault fallback for a stale or

@@ -53,10 +53,11 @@ describe('recommended services wiring', () => {
     // The GitHub recipe's surface, the agent's name, the config switch a no turns off, and the attention item for a public repository.
     expect(routes).toContain('github: realGitHubBackupSurface(ctx.config.stateDir,');
     // The first list (Offers): the switch, the send to the owner's conversation with its message id, the link base, the taps.
-    expect(routes).toContain('offersEnabled: () => !!ctx.config.recommendedServices?.offers?.enabled');
+    expect(routes).toContain('offersEnabled: () => ctx.config.recommendedServices?.offers?.enabled ?? isMigrationComplete(ctx.config.stateDir),');
     expect(routes).toContain('ctx.telegram!.sendOfferList(topicId, text, buttons)');
     expect(routes).toContain('registerOfferTapHandler: (handler) => { ctx.telegram?.setRecommendedOfferHandler?.(handler); }');
     expect(routes).toContain('pickPrimaryLanIp(os.networkInterfaces()');
+    expect(routes).toContain('reoffersEnabled: () => ctx.config.recommendedServices?.reoffers?.enabled,');
     // Voice transcription: the vault reader every transcription caller falls back to, registered once by the server.
     expect(routes).toContain('registerStoredTranscriptionKey(() => {');
     expect(routes).toContain('.get(VOICE_TRANSCRIPTION_SECRET)');

@@ -27,6 +27,8 @@ export const PRIOR_SHIPPED_APP_RELAY_SHA256: ReadonlySet<string> = new Set<strin
   '4cd8767666d9b084e4e56c9c8dc636c483712a2c43efda0750e1689464806244',
   // Before a private session on Linux could reach the server through its sandbox proxy.
   '94c8d20344c464ebce608dc60a8f742730ba1e43c0dce48131839ef0ef14f651',
+  // Before a refused connection counted as not sent.
+  '4123113244f20052bfbaaa78b01d03393511ed1abdff11b086c51e5edb630bf9',
 ]);
 
 /** Every historical shipped app-media-path before the current one. Append-only. */

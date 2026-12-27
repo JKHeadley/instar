@@ -298,6 +298,10 @@ except Exception:
 fi
 VAULT_TOKEN=""
 
+# 6 (name not found) and 7 (connection refused) end before a request can start.
+case "$CURL_STATUS" in
+  6|7) echo "NOT SENT: the server could not be reached, so nothing was sent. The same message may be sent again." >&2; exit 1 ;;
+esac
 if [ "$CURL_STATUS" -ne 0 ]; then
   echo "AMBIGUOUS: relay transport failed after request start; outcome unknown." >&2
   echo "  Do NOT auto-retry blindly. Delivery id: ${DELIVERY_ID}" >&2

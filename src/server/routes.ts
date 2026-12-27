@@ -83,7 +83,7 @@ import { GLOBAL_PIN_KEY, GLOBAL_PIN_MAX_ATTEMPTS } from '../core/PinAttemptStore
 import { replyWaiterAccepts } from '../threadline/replyWaiterMatch.js';
 import { type MintAuth, classifyGatedMint, keylessMintAdmission, mintReachesSession, mintIsUnverified, validateFieldNames, cleanFreeText, untrustedForAgent, fieldRef, KEYLESS_RECEIPT_NOTICE, KEYLESS_BROWSER_REFUSAL } from './secretDropMintPolicy.js';
 import { isRetiredLegacyOffer } from '../recommended/legacyDeclines.js';
-import { recordDeliveredFirstResult } from '../recommended/offerPrerequisites.js';
+import { isMigrationComplete, recordDeliveredFirstResult } from '../recommended/offerPrerequisites.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { ISSUES_TOPIC_OFFSET } from '../messaging/telegramTopicSpace.js';
 import { SlackOriginLedger, SlackOriginRecordingError } from '../messaging/slack/SlackOriginLedger.js';
@@ -20549,12 +20549,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         return false;
       }
     },
-    // The first list (docs/specs/recommended-services.md, Offers): off unless the switch is on; one message to
+    // The first list (docs/specs/recommended-services.md, Offers): on by default only with a creation mark; one message to
     // the owner's conversation; its message id is the delivery proof. The link is the address the person can
     // open the confirm page at: the tunnel when there is one, else this machine on the home network.
-    offersEnabled: () => !!ctx.config.recommendedServices?.offers?.enabled,
+    offersEnabled: () => ctx.config.recommendedServices?.offers?.enabled ?? isMigrationComplete(ctx.config.stateDir),
     existingAgentsEnabled: () => !!ctx.config.recommendedServices?.offers?.existingAgents,
-    reoffersEnabled: () => !!ctx.config.recommendedServices?.reoffers?.enabled,
+    reoffersEnabled: () => ctx.config.recommendedServices?.reoffers?.enabled,
     unresolvedSecrets: () => findUnresolvedSecrets(ctx.config),
     // Unknown self id counts every machine, so the answer leans to "a copy exists" and no re-offer goes out.
     otherMachineCount: () => { const all = ctx.listPoolMachines?.() ?? []; return ctx.meshSelfId ? all.filter((m) => m.machineId !== ctx.meshSelfId).length : all.length; },

@@ -1,0 +1,268 @@
+{
+  "ts": "2026-12-27T02:44:54.174Z",
+  "slug": "group-an-answer-survives-a-restart",
+  "headCommit": "d4d15017522a9e2d74eddaae8665ceb32a22730b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/AppReplyRelayInstaller.ts matches relay / delivery path",
+    "safety-invariant proximity: src/core/SlackReplyRelayInstaller.ts matches relay / delivery path",
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "safety-invariant proximity: src/monitoring/AgentWorktreeReaper.ts matches session reaper",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 23,
+  "loc": 244,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/core/AppReplyRelayInstaller.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SlackReplyRelayInstaller.ts",
+      "src/core/types.ts",
+      "src/data/awareness/recommended-services-reoffers.md",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+      "src/messaging/telegram-origin/TelegramOriginService.ts",
+      "src/messaging/telegram-origin/types.ts",
+      "src/monitoring/AgentWorktreeReaper.ts",
+      "src/monitoring/DiskSteward.ts",
+      "src/monitoring/DiskStewardPoster.ts",
+      "src/monitoring/agentWorktreeReclaimRunner.ts",
+      "src/monitoring/delivery-failure-sentinel/recovery-policy.ts",
+      "src/monitoring/diskSteward/cleanupMark.ts",
+      "src/monitoring/diskSteward/wholeDisk.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/recommendedServiceRoutes.ts",
+      "src/server/routes.ts",
+      "src/templates/scripts/app-reply.sh",
+      "src/templates/scripts/slack-reply.sh",
+      "src/templates/scripts/telegram-reply.sh"
+    ],
+    "addedLines": 206,
+    "deletedLines": 38
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4f1f8a645659eafdf1e43f932aeb1a11aa576259174ac6a3c2b1784ef1e2e760",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T02-44-23-596Z-group-an-answer-survives-a-restart-d3d7bed9.json",
+      "hash": "941e677eec9714dfdc5baff6af2e3187d987e7a7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-an-answer-survives-a-restart.md",
+      "hash": "1590ec3c1063e39680147f412756cf7f388fd6e8",
+      "stagedHash": "1590ec3c1063e39680147f412756cf7f388fd6e8"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 172
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 188
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "a5d6501179fc57e13f02c73c611911375587ee68",
+        "stagedBlob": "4d8c9ea92eb32db5f713771d6ef169aece53bfe9"
+      },
+      {
+        "path": "src/core/AppReplyRelayInstaller.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "a9a5db9b90962a91a946246b8c7e03aa7bf3cb1a",
+        "stagedBlob": "c3b56c5603d87b7563c67237a045bb8189164f48"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "00784823ab6bcd8151ce75346dabc507e8d4c597",
+        "stagedBlob": "71745a77d153bb911a1cf06808fa3ae424e6e31c"
+      },
+      {
+        "path": "src/core/SlackReplyRelayInstaller.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "4a9dc4633bb09609007d9da0de8b826d248b9ae6",
+        "stagedBlob": "11c0abcea3f0eeacb2d1fa52de1ebd57c4d4ce25"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "8d71ee8cc67a5977b727b73771e4e32451696033",
+        "stagedBlob": "d577a481481b78efd077c7081d904fd0f80541ab"
+      },
+      {
+        "path": "src/data/awareness/recommended-services-reoffers.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9fb957bb44d08a8be59f20e521347e3a14c03021",
+        "stagedBlob": "aeaaed64fa9ffa82a6d2e120e8b3749e6960c75d"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "25a8508ae1f593e549eae24e53a156d61926d7fc",
+        "stagedBlob": "adcaee4501adff607e8848d868875669e04ce209"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "b786de2dbea8159ebb3bff85d5a6cdf3d7b82458",
+        "stagedBlob": "aaa858c89af7d64a44f7539af673d32f77b81850"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginService.ts",
+        "added": 2,
+        "deleted": 11,
+        "baseBlob": "cb759027fc16c4d3f5f737dcac60d66add514e09",
+        "stagedBlob": "0fbf1d411ff70a50eec5392edd50e79575aab2ef"
+      },
+      {
+        "path": "src/messaging/telegram-origin/types.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "dbccc6601d1e9cd8c9fa42af754ce34a4a2bd5e7",
+        "stagedBlob": "6e097d8d48efe1d99f7cedd3c1efde8eac5c4dc0"
+      },
+      {
+        "path": "src/monitoring/AgentWorktreeReaper.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "b9d96c23be06182b9fb4eb1c0a3dea9108788cc0",
+        "stagedBlob": "5ad648265d028d9f3caa83f13ea9f09ac3806254"
+      },
+      {
+        "path": "src/monitoring/DiskSteward.ts",
+        "added": 36,
+        "deleted": 0,
+        "baseBlob": "ca2a184b7401279f09f3eb89a241ee5954b40d8a",
+        "stagedBlob": "6553907130ab2db4197b075abbdf1c7d47fcbe7f"
+      },
+      {
+        "path": "src/monitoring/DiskStewardPoster.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "f08f31adf6c4dcc3409cfccd7a64b495c1d8c6fd",
+        "stagedBlob": "0031b23140e0aeb90d67b4e0a44e13d048b1c8ef"
+      },
+      {
+        "path": "src/monitoring/agentWorktreeReclaimRunner.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "ac0acd998913742b81f4d03a1522d4dbfa468a12",
+        "stagedBlob": "62c0d4688aeac55695a6a389542ab147a7029fad"
+      },
+      {
+        "path": "src/monitoring/delivery-failure-sentinel/recovery-policy.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "b4f1210b2e5a7da0c7b884ea50c1df321dde788d",
+        "stagedBlob": "11b6b14202a26aac5a5f7fb43c2b24a1bd2cc495"
+      },
+      {
+        "path": "src/monitoring/diskSteward/cleanupMark.ts",
+        "added": 57,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "5dd4a7702dd93fd4365e4fe4d2ba71ab3891a54f"
+      },
+      {
+        "path": "src/monitoring/diskSteward/wholeDisk.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "6f03b78905df3de1bd81e72f0d3b7a64be0af99a",
+        "stagedBlob": "d56fb12e199ea867bbb363444062006e48237984"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "65c3af6484bec7da5cd4fd6f8d7744237cd68ef1",
+        "stagedBlob": "1f2afa9216ce47d0279cfa3564bef701f7892c9e"
+      },
+      {
+        "path": "src/server/recommendedServiceRoutes.ts",
+        "added": 17,
+        "deleted": 8,
+        "baseBlob": "c101fc5d15f92f57c7c9ff7b150db49fdefc52ec",
+        "stagedBlob": "d0fdb723cc923f0a6256bcf24b2bfe094431ac57"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "4b21659ce0e06b9728e85922fec444f11594b3a6",
+        "stagedBlob": "42fead3c9eb4df310114815e2acb315c4525a27d"
+      },
+      {
+        "path": "src/templates/scripts/app-reply.sh",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "779402aaf39be347035b7789d13832f0434357bd",
+        "stagedBlob": "0b87578800c8b9e01c9124c2c04a598748e2c3bd"
+      },
+      {
+        "path": "src/templates/scripts/slack-reply.sh",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "550fc2f09a29201419398261dbb0c105033cf339",
+        "stagedBlob": "728f36094d4a6d04b5f5316488a5b71bf444b806"
+      },
+      {
+        "path": "src/templates/scripts/telegram-reply.sh",
+        "added": 14,
+        "deleted": 2,
+        "baseBlob": "ac9ca09a8b683624df0e463ba7a8b98531966223",
+        "stagedBlob": "1e86daad621b812c2edc0ec2c436ca8397ee30de"
+      }
+    ]
+  }
+}

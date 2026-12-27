@@ -147,6 +147,8 @@ export interface ReclaimRunnerPort {
   readReport(): Promise<ReclaimReportFile | null>;
   /** True while a run's process group is alive (or its ownership is unresolved). */
   busy(): boolean;
+  /** A run ended with a complete list: renew the time of the last cleanup (diskSteward/cleanupMark.ts). */
+  markCleanupAlive?(): void;
 }
 
 export type NodeModulesKind = 'real' | 'symlink' | 'none' | 'unknown';
@@ -332,6 +334,9 @@ export class AgentWorktreeReaper extends EventEmitter {
   private reclaimTripped = new Set<string>();
   /** A live reclaim child is running (out-of-process removal). */
   private liveRunActive = false;
+  private liveRunStartedAt = 0;
+  /** The report on disk was written at the end of its run, not before its first removal. */
+  private lastReportFinal = false;
   /** The last child report applied (runId@at), so a failed one is not counted twice. */
   private lastLoadedReportKey: string | null = null;
   /** The last live run's trash summary (report only; null in dry run or before any run). */
@@ -586,9 +591,11 @@ export class AgentWorktreeReaper extends EventEmitter {
     try {
       await this.applyReclaimOutcomes(runner);
       const excludedPaths = [...this.reclaimFailures.keys()].filter((p) => this.breakerTripped(p));
+      const startedAt = this.now();
       const started = await runner.startRun({ excludedPaths });
       if (started.started) {
         this.liveRunActive = true;
+        this.liveRunStartedAt = startedAt;
         void started.done.then(() => this.finishLiveRun(runner), () => this.finishLiveRun(runner));
       } else {
         this.emit('reclaim-run-skipped', { reason: started.reason });
@@ -600,12 +607,23 @@ export class AgentWorktreeReaper extends EventEmitter {
     }
   }
 
+  private cleanupAlive(runner: ReclaimRunnerPort): void {
+    try { runner.markCleanupAlive?.(); }
+    catch (err) {
+      // @silent-fallback-ok — not silent: warned here, and the next pass (hourly) tries again.
+      this.warn(`[agent-worktree-reaper] could not renew the cleanup time: ${summarizeEnumerationError(err)}`);
+    }
+  }
+
   /** A reclaim run ended: read its results into the breaker and its report into the route. */
   private async finishLiveRun(runner: ReclaimRunnerPort): Promise<void> {
     try {
       const outcomes = await this.applyReclaimOutcomes(runner);
       const loaded = await this.loadReclaimReport(runner);
       const reaped = outcomes.filter((o) => o.kind === 'removed').map((o) => o.path);
+      // Only a report written at the END of this run counts: an older one on disk, or the one a run
+      // writes before its first removal, is no proof that the cleaner still finishes.
+      if (loaded && this.lastReportFinal && this.lastEnumerationOk && this.lastPassAt >= this.liveRunStartedAt) this.cleanupAlive(runner);
       this.emit('pass', { evaluations: this.lastEvaluations?.worktrees ?? [], reaped });
       featureEvidence.record('monitoring.agentWorktreeReaper', {
         kind: reaped.length > 0 ? 'fired' : 'held',
@@ -639,6 +657,7 @@ export class AgentWorktreeReaper extends EventEmitter {
   /** The child's full evaluation becomes the route's answer. Asynchronous read only. */
   private async loadReclaimReport(runner: ReclaimRunnerPort): Promise<boolean> {
     const report = await runner.readReport();
+    this.lastReportFinal = report?.phase === 'final';
     if (!report) return false;
     const key = `${report.runId}@${report.at}`;
     if (key === this.lastLoadedReportKey) return true; // each report is applied once
