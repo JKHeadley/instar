@@ -40,14 +40,16 @@ afterEach(() => {
   try { dom?.window.close(); } finally { vi.useRealTimers(); }
 });
 
-async function boot(token: string | null, ownerNeeds: () => unknown = () => ROUTES['/needs']) {
+async function boot(token: string | null, ownerNeeds: () => unknown = () => ROUTES['/needs'], unlock?: () => Response) {
   // Home is a page of the phone app's frame now; on the web its address lands on Conversations (work-front-doors §2.1).
   dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost:4040/dashboard/console/#/home?phone=1' });
   const g = globalThis as Record<string, unknown>;
   Object.assign(g, { window: dom.window, document: dom.window.document, location: dom.window.location, history: dom.window.history, localStorage: dom.window.localStorage });
   g.requestAnimationFrame = (cb: FrameRequestCallback) => setTimeout(cb, 0);
+  if (unlock) dom.window.document.body.append(Object.assign(dom.window.document.createElement('div'), { id: 'console-opening' }));
   if (token) dom.window.localStorage.setItem('instar_token', token);
   g.fetch = async (url: string, options?: { headers?: Record<string, string> }) => {
+    if (url === '/dashboard/unlock-check' && unlock) return unlock();
     if (url === '/needs') expect(options?.headers?.['X-Instar-Needs-Contract']).toBe('in-place-v2');
     const body = url === '/needs' ? ownerNeeds() : ROUTES[url];
     if (body === undefined) return new Response('{}', { status: 404 });
@@ -74,6 +76,17 @@ async function navigate(hash: string) {
 }
 
 describe('console shell (jsdom)', () => {
+  it.each([true, false])('keeps the opening status until the address check answers (accepted=%s)', async (accepted) => {
+    let visibleAtCheck = false;
+    const doc = await boot(null, undefined, () => {
+      visibleAtCheck = !!dom.window.document.getElementById('console-opening');
+      return Response.json({ accepted, reason: 'Use a secure address.' });
+    });
+    expect(visibleAtCheck).toBe(true);
+    expect(doc.getElementById('console-opening')).toBeNull();
+    expect(doc.querySelector('main.unlock')?.textContent).toContain(accepted ? 'Enter your dashboard PIN' : 'Use a secure address.');
+  });
+
   it('uses detail grids for informational pages while canonical and phone-alias workspaces keep their own layout', async () => {
     const doc = await boot('t');
     for (const hash of ['#/work/schedule']) {

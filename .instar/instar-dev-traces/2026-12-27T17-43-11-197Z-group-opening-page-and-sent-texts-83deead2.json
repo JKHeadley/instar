@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-opening-page-and-sent-texts",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T17:43:11.197Z",
+  "artifactPath": "upgrades/side-effects/group-opening-page-and-sent-texts.md",
+  "artifactSha256": "36f6bf7823d1ed0710d86315f476c4ac1d54249356bf1b3293aaf83b07185d41",
+  "coveredFiles": [
+    "dashboard/console/console.js",
+    "dashboard/console/index.html",
+    "dashboard/console/outbox-runner.js",
+    "src/commands/server.ts",
+    "src/utils/resolveNodeBinary.ts",
+    "tests/e2e/dashboard-console-default-lifecycle.test.ts",
+    "tests/e2e/detached-server-runtime-alive.test.ts",
+    "tests/integration/console-static-serving.test.ts",
+    "tests/unit/console-dom.test.ts",
+    "tests/unit/console-outbox-runner.test.ts",
+    "tests/unit/resolveNodeBinary.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of what the dashboard shows and of the program that a start by hand uses; no new route, setting, store or right is added.",
+  "eli16Path": "upgrades/side-effects/opening-page-and-sent-texts.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-opening-page-and-sent-texts.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "faf6f341cbcc20fd75e75cba717af1747be05034508d144590819526a499e370",
+    "excludedPaths": [],
+    "withheldPathCount": 11,
+    "checkedAt": "2026-12-27T17:43:11.981Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

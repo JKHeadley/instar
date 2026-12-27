@@ -10,7 +10,7 @@
  *   - all absolute candidates fail, PATH lookup works → which
  *   - everything fails → null
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -164,5 +164,52 @@ describe('resolveStableNodeBinary', () => {
     });
     expect(resolved).not.toBeNull();
     expect(resolved!.source).toBe('agent-bundled');
+  });
+});
+
+describe('detached server runtime', () => {
+  function fixture() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'server runtime-'));
+    const bin = path.join(root, '.instar', 'bin');
+    fs.mkdirSync(bin, { recursive: true });
+    const agentBundledNode = path.join(bin, 'node');
+    // Model a separate executable launcher while probing the real Node via the agent link.
+    const launcher = path.join(root, 'launcher');
+    fs.writeFileSync(launcher, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const resolve = (execPathOverride = launcher) => {
+      const options = { agentBundledNode, execPathOverride, preferAgentBundledNode: true };
+      return resolveStableNodeBinary(options)?.path;
+    };
+    return { root, launcher, agentBundledNode, resolve };
+  }
+
+  let runtime: ReturnType<typeof fixture>;
+  beforeEach(() => { runtime = fixture(); });
+  afterEach(() => {
+    SafeFsExecutor.safeRmSync(runtime.root, { recursive: true, force: true, operation: 'tests/unit/resolveNodeBinary.test.ts' });
+  });
+
+  it('uses the working agent Node even when the launcher exists', () => {
+    fs.symlinkSync(process.execPath, runtime.agentBundledNode);
+    expect(runtime.resolve()).toBe(runtime.agentBundledNode);
+  });
+
+  it('keeps the launcher when the agent has no Node', () => {
+    expect(runtime.resolve()).toBe(runtime.launcher);
+  });
+
+  it('keeps the launcher when the agent link is dangling', () => {
+    fs.symlinkSync(path.join(runtime.root, 'gone'), runtime.agentBundledNode);
+    expect(runtime.resolve()).toBe(runtime.launcher);
+  });
+
+  it('keeps the launcher when an executable agent Node fails to run', () => {
+    fs.writeFileSync(runtime.agentBundledNode, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    expect(runtime.resolve()).toBe(runtime.launcher);
+  });
+
+  it('keeps the launcher when its real path matches the agent link', () => {
+    fs.symlinkSync(process.execPath, runtime.agentBundledNode);
+    expect(runtime.resolve(process.execPath)).toBe(process.execPath);
   });
 });

@@ -42,7 +42,7 @@ function get(base: string, p: string): Promise<Resp> {
   return new Promise((resolve, reject) => {
     http.get({ hostname: u.hostname, port: u.port, path: u.pathname + u.search }, (res) => {
       let body = '';
-      res.setEncoding('latin1');
+      res.setEncoding('utf8');
       res.on('data', (c) => { body += c; });
       res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
     }).on('error', reject);
@@ -62,6 +62,15 @@ describe('console served beside the legacy dashboard', () => {
     expect(res.headers['x-frame-options']).toBe('DENY');
     expect(res.headers['content-security-policy']).toContain("default-src 'self'");
     expect(res.headers['cache-control']).toBe('no-cache');
+  });
+
+  it('serves opening text without a blocking stylesheet and keeps the no-script help separate', async () => {
+    server = await boot();
+    const { body } = await get(server.url, '/dashboard/console/');
+    expect(body).toContain('Opening your dashboard…');
+    expect(body).toContain('Still waiting? Check your connection and reload this page.');
+    expect(body).not.toMatch(/<link[^>]*rel="stylesheet"/);
+    expect(body).toContain('<noscript>The Instar console needs JavaScript.');
   });
 
   it('GET /dashboard/console redirects to the trailing-slash page', async () => {

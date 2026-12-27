@@ -42,6 +42,16 @@ export async function beginConsoleOutbox(options = {}) {
   return runner;
 }
 
+// Plain Telegram sends identify the stored event. Normalize it once for all acceptance readers.
+function finalReceipt(path, response) {
+  if (!response.ok || response.status === 202) return null;
+  const data = response.data;
+  if (data?.messageId) return data;
+  if (response.status !== 200 || data?.ok !== true || !/^\/mobile\/chat\/\d+$/.test(path) ||
+      typeof data.eventId !== 'string' || !data.eventId.trim()) return null;
+  return { ...data, messageId: data.eventId };
+}
+
 // A current user's emergency action must not depend on the new pending-content database.
 // There is one signed attempt, no timer/replay grant, and no successful-save claim.
 export async function tryLiveStop({ device, record, path, text, requestId, slackHolder = null, isCurrent = () => true }) {
@@ -62,7 +72,8 @@ export async function tryLiveStop({ device, record, path, text, requestId, slack
     } catch {
       throw Object.assign(new Error('The stop may have reached the session. Check the conversation before sending another stop.'), { code: 'live-stop-outcome-unknown' });
     }
-    if (result.ok && result.status !== 202 && result.data?.messageId) return { ...result.data, requestId };
+    const receipt = finalReceipt(path, result);
+    if (receipt) return { ...receipt, requestId };
     const uncertain = result.status === 0 || result.status === 202 || result.status >= 500 || result.ok;
     throw Object.assign(new Error(uncertain ? 'The stop may have reached the session. Check the conversation before sending another stop.'
       : result.data?.detail || 'The stop was refused. Your text is still in the composer.'), { code: uncertain ? 'live-stop-outcome-unknown' : 'live-stop-refused' });
@@ -282,7 +293,9 @@ export class OutboxRunner {
         r = { ok: false, status: 0, data: null, networkError: true };
       }
       if (!this.active) return { kind: 'gone' };
-      if (final && r.ok && r.status !== 202 && r.data?.messageId) {
+      const receipt = final && finalReceipt(row.finalPath, r);
+      if (receipt) {
+        r = { ...r, data: receipt };
         const removed = await this.store.remove(this.session, this.record, row, { acceptedAt: this.now(), messageId: String(r.data.messageId) });
         if (removed) { this.lastAccepted = { entry: row, data: r.data }; this.changed(); }
         return { kind: 'accepted', response: r, entry: row };

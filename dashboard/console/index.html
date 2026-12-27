@@ -8,10 +8,28 @@
   <title>Instar console</title>
   <link rel="icon" href="/dashboard/favicon.png">
   <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="console.css">
+  <!-- Fetch in parallel. A blocking stylesheet would hide the opening message. -->
+  <link id="console-style" rel="preload" as="style" href="console.css">
+  <style>
+    #console-opening {
+      position: fixed; inset: 0; display: grid; place-content: center;
+      padding: 1.5rem; background: #0a0e17; color: #f1f5f9;
+      text-align: center; font: 500 1.125rem/1.5 system-ui, sans-serif;
+    }
+    #console-opening span {
+      max-width: 34ch; margin-top: .75rem; color: #cbd5e1; font-size: 1rem;
+      /* A delayed visibility change, with no motion even in reduced-motion mode. */
+      visibility: hidden; animation: opening-help 0s 10s forwards !important;
+    }
+    @keyframes opening-help { to { visibility: visible; } }
+  </style>
+  <noscript><style>#console-opening { display: none; }</style></noscript>
   <script type="module" src="console.js"></script>
 </head>
 <body>
+  <div id="console-opening" role="status">Opening your dashboard…
+    <span>Still waiting? Check your connection and reload this page.</span>
+  </div>
   <noscript>The Instar console needs JavaScript. The <a href="/dashboard/legacy">legacy dashboard</a> is here.</noscript>
 </body>
 </html>

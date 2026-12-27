@@ -217,7 +217,8 @@ function signedOutElsewhere(message = 'You were signed out in another tab. Unloc
   refreshCurrent = null;
   outboxStart = null;
   try { sessionStorage.removeItem(UNFINISHED_KEY); } catch { /* the durable retirement fence still forbids later import */ }
-  // renderUnlock clears the old DOM synchronously before its first network await.
+  // Clear private content synchronously, even if the sign-in check stalls.
+  document.body.replaceChildren();
   void renderUnlock(message);
 }
 function checkStoredSignIn() {
@@ -264,9 +265,9 @@ function signInEnded(removed = false) {
 function keepLinked() { keepLinkedSession(token, (t) => { token = t; }, signInEnded); }
 
 async function renderUnlock(message) {
-  document.body.replaceChildren();
   // Never show a PIN box this connection will refuse; point to the secure address.
   const check = await unlockCheck();
+  document.getElementById('console-opening')?.remove();
   if (!check.accepted) {
     document.body.append(el('main', { class: 'unlock' }, el('div', { class: 'unlock-card' },
       el('img', { src: '/dashboard/logo.png', alt: '' }),
@@ -997,6 +998,12 @@ const net = installNetState({ getToken: () => token, onBack: async () => {
 } });
 
 (async function boot() {
+  // The HTML is readable while the stylesheet and module graph download.
+  const style = document.getElementById('console-style');
+  if (style) await new Promise((resolve) => {
+    style.onload = style.onerror = resolve;
+    style.rel = 'stylesheet';
+  });
   applyTheme(readTheme());
   await loadPreviewInfo();
   try { token = localStorage.getItem(TOKEN_KEY) || ''; } catch { token = ''; }
