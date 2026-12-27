@@ -123,6 +123,11 @@ describe('PostUpdateMigrator — current-time injection in telegram-topic-contex
     expect(out).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{4} \([A-Z]{2,5}\)/);
   });
 
+  it('keeps the current prompt time and zone on one line', () => {
+    const out = runHookScript(hook, { stdin: JSON.stringify({ prompt: 'A short message' }) });
+    expect(out).toMatch(/^--- CURRENT TIME --- \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{4} \([^)]+\) --- END CURRENT TIME ---$/m);
+  });
+
   it('executes against a telegram-prefixed prompt and still emits the time block before bailing on missing config', () => {
     const out = runHookScript(hook, { stdin: JSON.stringify({ prompt: '[telegram:123] hello' }) });
     expect(out).toContain('--- CURRENT TIME ---');

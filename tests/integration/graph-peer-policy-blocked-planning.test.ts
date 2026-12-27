@@ -99,3 +99,21 @@ it('a refused route beside a boot-marked 503 is policy-blocked, writes no row',a
   }finally{await new Promise<void>(done=>booting.close(()=>done()));}
  }finally{await t.close();}
 },180000);
+
+// 27 December 2026: on several machines the graph was never ready and no log said which machine was missing. One of them
+// had only an address that this rule refuses, so it could never answer; the others had one such address beside a good one.
+it('the log names the machine that has not answered since the start, and says when no address may be asked',async()=>{
+ const lines:string[]=[],warn=vi.spyOn(console,'warn').mockImplementation((line:unknown)=>{if(/not ready yet, (?!stopped)/.test(String(line)))lines.push(String(line).replace('[conversation-graph] not ready yet, ','').replace(/m_[0-9a-f]{8}/,'PEER'));});
+ const t=await setup(),said='no valid answer since this server started from: PEER';
+ try{
+  const ask=(n:number)=>t.planner.context([t.peerId],'missing-machine-'+n).catch(()=>undefined);
+  t.setRoutes([{url:REFUSED,kind:'tailscale'}]);await ask(1);await ask(2);
+  expect(lines).toEqual([said+' (no allowed address)']);
+  // asleep: one address is refused as before, the other one may be asked but nobody answers there
+  t.setRoutes([{url:REFUSED,kind:'tailscale'},{url:t.dead,kind:'lan'}]);await ask(3);await ask(4);
+  expect(lines.slice(1)).toEqual([said]);
+  // it answers once: named no more, also when it sleeps again
+  t.setRoutes([{url:t.live,kind:'lan'}]);await ask(5);t.setRoutes([{url:t.dead,kind:'lan'}]);await ask(6);
+  expect(lines).toHaveLength(2);
+ }finally{warn.mockRestore();await t.close();}
+},180000);
