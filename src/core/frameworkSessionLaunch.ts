@@ -234,6 +234,13 @@ const CODEX_NO_UPDATE_PROMPT_FLAGS = ['-c', 'check_for_update_on_startup=false']
  */
 const CODEX_NO_MODEL_NUDGE_FLAGS = ['-c', 'notice.hide_rate_limit_model_nudge=true'];
 
+/**
+ * TMUX names the machine's shared tmux server and wins over TMUX_TMPDIR, so a script with "its own" tmux
+ * folder ended the real sessions (2026-12-26, 2026-12-27). Shell commands of a session go without it; the
+ * program and its hooks keep it. The Claude half is `shellCommandSetupLine` in PostUpdateMigrator.
+ */
+const CODEX_NO_TMUX_IN_SHELL_FLAGS = ['-c', 'shell_environment_policy.exclude=["TMUX","TMUX_PANE"]'];
+
 function codexThreadlineMcpFlags(mcp?: { command: string; args: string[] }): string[] {
   if (!mcp) return [];
   return [
@@ -636,6 +643,7 @@ const codexCliBuilder: Builder = (options) => {
   }
   argv.push(...CODEX_NO_UPDATE_PROMPT_FLAGS);
   argv.push(...CODEX_NO_MODEL_NUDGE_FLAGS);
+  argv.push(...CODEX_NO_TMUX_IN_SHELL_FLAGS);
   argv.push(...codexThreadlineWiringFlags(options));
   // Topic Profile §6 — thinking mode → codex reasoning effort. `max` → xhigh;
   // `off` → low (codex reasoning models have no off level; the profile write
@@ -1364,6 +1372,7 @@ const codexCliHeadlessBuilder: HeadlessBuilder = (options) => {
   if (thinking) argv.push(...thinking.argv);
   // After the sandbox and network overrides, before the positional prompt.
   argv.push(...CODEX_NO_MODEL_NUDGE_FLAGS);
+  argv.push(...CODEX_NO_TMUX_IN_SHELL_FLAGS);
   argv.push('-m', model, options.prompt);
   return {
     ...(thinking ? { applied: thinking.applied, dropped: thinking.dropped } : {}),

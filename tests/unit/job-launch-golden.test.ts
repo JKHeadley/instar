@@ -111,7 +111,9 @@ const GOLDEN: Record<string, { argv?: string[]; env?: Record<string, string>; th
       "-c",
       "check_for_update_on_startup=false",
       "-c",
-      "notice.hide_rate_limit_model_nudge=true"
+      "notice.hide_rate_limit_model_nudge=true",
+      "-c",
+      "shell_environment_policy.exclude=[\"TMUX\",\"TMUX_PANE\"]"
     ],
     "env": {
       "CLAUDECODE": ""
@@ -126,7 +128,9 @@ const GOLDEN: Record<string, { argv?: string[]; env?: Record<string, string>; th
       "-c",
       "check_for_update_on_startup=false",
       "-c",
-      "notice.hide_rate_limit_model_nudge=true"
+      "notice.hide_rate_limit_model_nudge=true",
+      "-c",
+      "shell_environment_policy.exclude=[\"TMUX\",\"TMUX_PANE\"]"
     ],
     "env": {
       "CLAUDECODE": ""
@@ -144,7 +148,9 @@ const GOLDEN: Record<string, { argv?: string[]; env?: Record<string, string>; th
       "-c",
       "check_for_update_on_startup=false",
       "-c",
-      "notice.hide_rate_limit_model_nudge=true"
+      "notice.hide_rate_limit_model_nudge=true",
+      "-c",
+      "shell_environment_policy.exclude=[\"TMUX\",\"TMUX_PANE\"]"
     ],
     "env": {
       "CLAUDECODE": ""
@@ -159,7 +165,9 @@ const GOLDEN: Record<string, { argv?: string[]; env?: Record<string, string>; th
       "-c",
       "check_for_update_on_startup=false",
       "-c",
-      "notice.hide_rate_limit_model_nudge=true"
+      "notice.hide_rate_limit_model_nudge=true",
+      "-c",
+      "shell_environment_policy.exclude=[\"TMUX\",\"TMUX_PANE\"]"
     ],
     "env": {
       "CLAUDECODE": ""
@@ -179,6 +187,8 @@ const GOLDEN: Record<string, { argv?: string[]; env?: Record<string, string>; th
       "approval_policy=\"never\"",
       "-c",
       "notice.hide_rate_limit_model_nudge=true",
+      "-c",
+      "shell_environment_policy.exclude=[\"TMUX\",\"TMUX_PANE\"]",
       "-m",
       "gpt-6.2-sol",
       "run the job"
@@ -201,6 +211,8 @@ const GOLDEN: Record<string, { argv?: string[]; env?: Record<string, string>; th
       "approval_policy=\"never\"",
       "-c",
       "notice.hide_rate_limit_model_nudge=true",
+      "-c",
+      "shell_environment_policy.exclude=[\"TMUX\",\"TMUX_PANE\"]",
       "-m",
       "gpt-6.2-sol",
       "run the job"
@@ -226,6 +238,8 @@ const GOLDEN: Record<string, { argv?: string[]; env?: Record<string, string>; th
       "approval_policy=\"never\"",
       "-c",
       "notice.hide_rate_limit_model_nudge=true",
+      "-c",
+      "shell_environment_policy.exclude=[\"TMUX\",\"TMUX_PANE\"]",
       "-m",
       "llama3.2:latest",
       "run the job"

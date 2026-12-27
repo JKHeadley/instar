@@ -97,6 +97,7 @@ describe.skipIf(!BIN)('Codex launch contract against a real Codex binary (CODEX_
     const spec = buildHeadlessLaunch('codex-cli', { binaryPath: BIN!, prompt: 'contract check', codexThreadlineMcp: mcp });
     expect(spec.argv.join(' ')).toContain('mcp_servers.threadline.command');
     expect(spec.argv.join(' ')).toContain('notice.hide_rate_limit_model_nudge=true'); // the real parser must accept it too
+    expect(spec.argv.join(' ')).toContain('shell_environment_policy.exclude=');
     const out = await runOffline(spec.argv);
     expect(out, out.slice(0, 600)).not.toMatch(CONFIG_REFUSAL);
     expect(out, out.slice(0, 600)).toMatch(HEADLESS_REACHED);
@@ -106,6 +107,7 @@ describe.skipIf(!BIN)('Codex launch contract against a real Codex binary (CODEX_
     const spec = buildInteractiveLaunch('codex-cli', { binaryPath: BIN!, codexThreadlineMcp: mcp });
     expect(spec.argv.join(' ')).toContain('mcp_servers.threadline.command');
     expect(spec.argv.join(' ')).toContain('notice.hide_rate_limit_model_nudge=true'); // the real parser must accept it too
+    expect(spec.argv.join(' ')).toContain('shell_environment_policy.exclude=');
     const out = await runOffline(spec.argv);
     expect(out, out.slice(0, 600)).not.toMatch(CONFIG_REFUSAL);
     expect(out, out.slice(0, 600)).toMatch(INTERACTIVE_REACHED);
