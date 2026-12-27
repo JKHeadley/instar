@@ -50,11 +50,11 @@ function buildDetector(): SingleMachineFailoverGapDetector {
   return makeSingleMachineFailoverGapDetector({
     enabled: () => true,
     dryRun: () => true, // dry-run first — a harmless tick raises nothing
-    getCapacities: () => [{ machineId: 'self', online: true }], // single-machine
+    leads: () => true,
+    getCapacities: () => [{ machineId: 'self', online: true }],
     selfMachineId: () => 'self',
-    multiMachineEnabled: () => false,
-    getActiveAutonomousRunCount: () => 0, // no active work → no gap → benign tick
-    createAttentionItem: () => { throw new Error('e2e: must not raise on a benign tick'); },
+    ownReadiness: () => ({ mayLead: true, lacks: [], unsure: [] }),
+    attention: () => { throw new Error('e2e: must not raise on a benign tick'); },
   });
 }
 
@@ -68,7 +68,7 @@ describe('single-machine failover-gap route E2E (feature is alive)', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'smfg-e2e-'));
     const enabledStateDir = mkStateDir(tmpDir, 'enabled');
     detector = buildDetector();
-    detector.tick(); // one harmless tick (no active work → no gap, no raise)
+    detector.tick(); // one harmless tick (a gap that is not fifteen minutes old says nothing)
     enabledServer = new AgentServer({
       config: baseConfig(enabledStateDir, tmpDir),
       sessionManager: createMockSessionManager() as never,
@@ -103,8 +103,7 @@ describe('single-machine failover-gap route E2E (feature is alive)', () => {
     expect(r.body.enabled).toBe(true);
     expect(r.body.dryRun).toBe(true);
     expect(r.body.lastTickAt).not.toBeNull();
-    expect(r.body.singleMachine).toBe(true);
-    expect(r.body.openGapMode).toBeNull(); // no active work → no open gap
+    expect(r.body).toMatchObject({ leads: true, machines: [], openGapMode: 'one-machine' });
     expect(typeof r.body.counters.ticks).toBe('number');
   });
 
