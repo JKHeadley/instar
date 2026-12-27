@@ -265,7 +265,7 @@ describe('pretool-look: which checks a call starts, and what comes back', () => 
   // end of that gate, so a new pattern in its list cannot slip in beside a look that does not know it.
   it.each<[string, string, string]>([
     ['grounding-before-messaging', 'MESSAGING="(telegram-reply|send-email|send-message|POST.*/telegram/reply|POST.*/message|/reply)"', '3a74eca0144f'],
-    ['deferral-detector', 'if (!isComm(withoutHeredocBodies(command))) process.exit(0);', 'b35c31bf85e0'],
+    ['deferral-detector', 'if (!isComm(withoutHeredocBodies(command))) process.exit(0);', 'd3eb7a058083'],
     ['self-stop-guard', 'if (!commPatterns.some(p => p.test(command))) process.exit(0);', '836fbf99e5b8'],
     ['external-communication-guard', 'if (/localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0/i.test(command)) process.exit(0);', '481774e5a0e2'],
     ['post-action-reflection', 'if (!reflectionPatterns.some(p => p.test(command))) process.exit(0);', '8b2ccda388f8'],
