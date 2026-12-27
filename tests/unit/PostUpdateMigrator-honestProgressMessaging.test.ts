@@ -21,6 +21,7 @@ import * as path from 'node:path';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { getInitDefaults } from '../../src/config/ConfigDefaults.js';
+import { generateClaudeMd } from '../../src/scaffold/templates.js';
 
 type MigrationResult = { upgraded: string[]; skipped: string[]; errors: string[] };
 
@@ -145,6 +146,35 @@ describe('PostUpdateMigrator — honest-progress-messaging defaults (D)', () => 
     const after2 = fs.readFileSync(claudeMdPath, 'utf-8');
     const occurrences = after2.split('Honest progress messaging (silent-freeze watchdog + promise beacon)').length - 1;
     expect(occurrences).toBe(1);
+  });
+
+  describe('the words about the silent-freeze watchdog', () => {
+    const OLD = 'It speaks only when genuinely wedged, and even then hedges ("…hasn\'t changed in N min and a nudge didn\'t wake it — it may be stuck, or on a long task I can\'t see into. Want me to check?").';
+    const NEW = 'Otherwise it sends one notice that says what was seen, for example that the screen has not changed and a nudge did not wake the session, and that it may be stuck or on a long task. It asks nothing.';
+    const migrated = (text: string): string => {
+      const file = path.join(projectDir, 'CLAUDE.md');
+      fs.writeFileSync(file, text);
+      const migrator = new PostUpdateMigrator({ projectDir, stateDir, port: 4042, hasTelegram: false, projectName: 'test' });
+      (migrator as unknown as { migrateClaudeMd(r: MigrationResult): void }).migrateClaudeMd({ upgraded: [], skipped: [], errors: [] });
+      return fs.readFileSync(file, 'utf-8');
+    };
+
+    it('a new agent and an agent that gets the section by an update read the same sentence, without a question', () => {
+      for (const text of [generateClaudeMd('test', 'Test', 4042, false), migrated('# CLAUDE.md\n')]) {
+        expect(text).toContain(NEW);
+        expect(text).not.toContain('Want me to check');
+      }
+    });
+
+    it('the old sentence is corrected once; an edited one stays word for word', () => {
+      const first = migrated('# CLAUDE.md\n');
+      const old = first.replace(NEW, OLD);
+      expect(old).toContain(OLD);
+      expect(migrated(old)).toBe(first);
+      expect(migrated(first)).toBe(first);
+      const edited = first.replace(NEW, OLD.replace('Want me to check?', 'Shall I look?'));
+      expect(migrated(edited)).toBe(edited);
+    });
   });
 
   it('adds the default-silent boundary to an existing v1 honest-progress section', () => {

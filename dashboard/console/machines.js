@@ -42,7 +42,7 @@ export async function renderMachines(main, ctx) {
         m.leading ? el('span', { class: 'mc-tag', text: 'leading' }) : null,
         el('span', { class: 'mc-state', text: m.label })),
       el('span', { class: 'mc-line', text: [m.verdict ? `${m.verdict}${typeof m.perCore === 'number' ? ` · load ${m.perCore.toFixed(1)} per core` : ''}` : 'no load reading', typeof m.sessions === 'number' ? `${m.sessions} ${m.sessions === 1 ? 'session' : 'sessions'}` : null].filter(Boolean).join(' · ') }),
-      el('span', { class: 'mc-evidence', text: m.age ? `last evidence ${m.age}${m.estimated && !page.single ? ' (estimated)' : ''}` : 'no evidence since the agent last started' }),
+      el('span', { class: 'mc-evidence', text: m.absence ? m.absence : m.age ? `last evidence ${m.age}${m.estimated && !page.single ? ' (estimated)' : ''}` : 'no evidence since the agent last started' }),
       reading ? el('span', { class: 'mc-evidence', text: `Using ${reading.line}` }) : null,
       careFor(m) ? el('span', { class: 'mc-evidence', text: `Restart care: ${careFor(m)}` }) : null,
     );
@@ -133,7 +133,7 @@ async function openMachine(m, { get, health, guards, usage, reading }) {
   const hw = m.hardware || {};
   const lines = [
     { label: 'State', text: `${m.label}${m.estimated ? ' (estimated from heartbeat age and load)' : ''}` },
-    { label: 'Last evidence', text: m.age || 'none since the agent last started' },
+    m.absence ? { label: 'Contact', text: m.absence } : { label: 'Last evidence', text: m.age || 'none since the agent last started' },
     { label: 'Load', text: typeof m.perCore === 'number' ? `${m.perCore.toFixed(2)} per core (${m.verdict})` : 'no reading' },
   ];
   if (hw.cpuModel) lines.push({ label: 'Hardware', text: `${hw.cpuModel}, ${hw.cpuCores} cores, ${Math.round((hw.totalMemBytes || 0) / 2 ** 30)} GB` });

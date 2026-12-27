@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-one-absence-and-a-right-guide",
+  "sessionId": "e4e370f0-3d17-436a-b742-d4f1b5fca349",
+  "timestamp": "2026-12-27T09:11:19.792Z",
+  "artifactPath": "upgrades/side-effects/group-one-absence-and-a-right-guide.md",
+  "artifactSha256": "fb5886b1b787703fc227031d7b36172bbe86f0e8af73221868e64738676d0beb",
+  "coveredFiles": [
+    "dashboard/console/machines-model.js",
+    "dashboard/console/machines.js",
+    "dashboard/console/sessions-model.js",
+    "dashboard/console/unreachable-model.js",
+    "dashboard/index.html",
+    "src/core/PostUpdateMigrator.ts",
+    "src/scaffold/templates.ts",
+    "src/server/routes.ts",
+    "tests/integration/sessions-pool-scope.test.ts",
+    "tests/unit/PostUpdateMigrator-honestProgressMessaging.test.ts",
+    "tests/unit/console-machines.test.ts",
+    "tests/unit/console-sessions.test.ts",
+    "tests/unit/console-unreachable-model.test.ts",
+    "tests/unit/dashboard-machineEmptyState.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two pages use an existing sentence, one existing field is filled in one more case, and one sentence of the guide is corrected; no authority, route, timer or setting is added.",
+  "eli16Path": "upgrades/side-effects/one-absence-and-a-right-guide.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-absence-and-a-right-guide.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c27f3ae89a60b373edd6e5b2388a0b82eaaad2339fd9817193b3b25e5ae91b30",
+    "excludedPaths": [],
+    "withheldPathCount": 13,
+    "checkedAt": "2026-12-27T09:11:21.101Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

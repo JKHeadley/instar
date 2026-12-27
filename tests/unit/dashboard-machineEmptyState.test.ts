@@ -47,6 +47,17 @@ describe('dashboard sessions view — per-machine empty-state strip (WS4.2)', ()
     expect(fn![0]).toContain("es.kind === 'online' ? 'online' : 'offline'");
   });
 
+  it('says an absence in the shared words once they are loaded, else in the words of the server', () => {
+    const fn = html.match(/function machineStatusInfo\([\s\S]+?\n    \}/)![0];
+    const infoWith = (shared: unknown) => new Function('absentRowClause', `${fn}; return machineStatusInfo;`)(shared) as (m: unknown) => { cls: string; text: string };
+    const row = { emptyState: { kind: 'unreachable', text: 'own words' }, failure: { error: 'timeout' } };
+    expect(infoWith((m: unknown, failure: { error: string }) => `shared ${failure.error}`)(row)).toEqual({ cls: 'offline', text: 'shared timeout' });
+    expect(infoWith(() => null)(row).text).toBe('own words');
+    expect(infoWith(null)(row).text).toBe('own words');
+    expect(html).toContain("import('/dashboard/console/unreachable-model.js').then((m) => { absentRowClause = m.absentRowClause; })");
+    expect(html).toContain('if (row) row.failure = f;');
+  });
+
   it('renders the strip even when there are zero sessions anywhere (the empty branch)', () => {
     // The early-return empty branch must call the strip renderer before returning,
     // otherwise an all-idle pool regresses to the F7 blank view.
