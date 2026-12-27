@@ -50,6 +50,24 @@ describe('ci.yml — every job has a timeout (ACT-059)', () => {
   });
 });
 
+describe('ci.yml: main runs every test file once', () => {
+  it.each([['unit', 'npm test --'], ['integration', 'npm run test:integration --'], ['e2e', 'npm run test:e2e --']])(
+    '%s runs its own config, in as many parts as there are jobs', (id, command) => {
+      const job = (load('ci.yml').jobs ?? {})[id] as Job & { strategy?: { matrix?: { shard?: number[] } } };
+      const shards = job.strategy?.matrix?.shard ?? [];
+      expect(shards).toEqual(shards.map((_, i) => i + 1));
+      const runs = (job.steps ?? []).map((step) => step.run ?? '').filter((run) => /npm (test|run test)/.test(run));
+      expect(runs).toEqual([`${command} --shard=\${{ matrix.shard }}/${shards.length}`]);
+    });
+
+  it('the daily run on the newer Node takes the same three kinds in full, with a limit', () => {
+    const job = load('newer-node-daily.yml').jobs?.tests as Job & { strategy: { matrix: { kind: string[]; shard: number[] } } };
+    expect(job.strategy.matrix.kind).toEqual(['test', 'test:integration', 'test:e2e']);
+    expect(job.steps?.map((step) => step.run)).toContain(`npm run \${{ matrix.kind }} -- --shard=\${{ matrix.shard }}/${job.strategy.matrix.shard.length}`);
+    expect(job['timeout-minutes']).toBeLessThanOrEqual(120);
+  });
+});
+
 describe('ci.yml: installing packages needs no graphics-card files', () => {
   it('every Linux job that runs install scripts skips the CUDA download of onnxruntime-node', () => {
     const installs = Object.entries(load('ci.yml').jobs ?? {})

@@ -142,7 +142,7 @@ describe('projectMirror — the Actions-floor mirror', () => {
   });
 
   it('a running context ⇒ pending; a missing one ⇒ pending', () => {
-    const running = greenRuns().map((r) => (r.name === 'E2E Tests' ? { ...r, status: 'in_progress', conclusion: null } : r));
+    const running = greenRuns().map((r) => (r.name === 'E2E Tests (shard 1/3)' ? { ...r, status: 'in_progress', conclusion: null } : r));
     expect(projectMirror(mirror({ checkRuns: running }))).toMatchObject({ state: 'pending', reason: 'actions-floor-running' });
     expect(projectMirror(mirror({ checkRuns: greenRuns().filter((r) => r.name !== 'Build') })).state).toBe('pending');
   });

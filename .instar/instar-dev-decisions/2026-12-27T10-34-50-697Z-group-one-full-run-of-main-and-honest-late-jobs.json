@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-27T10:34:50.697Z",
+  "slug": "group-one-full-run-of-main-and-honest-late-jobs",
+  "headCommit": "91c978b9f088c61d929f93a355b8b2b68837bab9",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 44,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/safe-merge.mjs",
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 35,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3960a0b1fe1c843c142f29cbf38177a642f1547030e6b285989d52d13dff3faa",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop or retry is added. The one daily run at the code host only tests and reports."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It changes how main is tested at the code host and which saved time a job gets; no authority or route is added, and the one new daily run only tests and reports.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T10-34-25-544Z-group-one-full-run-of-main-and-honest-late-jobs-44eced20.json",
+      "hash": "103cdc3ad6c2f724c8405f0ebedfd6dc1c43b166",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-full-run-of-main-and-honest-late-jobs.md",
+      "hash": "b792a31f633ee4bf2eeb1b3de56c0b315c0489b9",
+      "stagedHash": "b792a31f633ee4bf2eeb1b3de56c0b315c0489b9"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 62
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 150
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/safe-merge.mjs",
+        "added": 12,
+        "deleted": 9,
+        "baseBlob": "b2a5a4a9ef78d2eee4e5faaa0eff022e62027666",
+        "stagedBlob": "162f461041f5fa21013e1b0eff784c30edeeaef8"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 23,
+        "deleted": 0,
+        "baseBlob": "dafb6179959a3b94ab83a90a25dad58cc2d9ad23",
+        "stagedBlob": "d1ab96e268877547b16a160b023822b9eb855e72"
+      }
+    ]
+  }
+}

@@ -1,0 +1,48 @@
+name: Newer Node, once a day
+
+# The whole test set on Node 24, once a day (ci.yml runs it on Node 22 after landings). It reports only here:
+# no required check, nothing waits for it.
+on:
+  schedule:
+    - cron: '40 10 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: newer-node-daily
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Node 24, ${{ matrix.kind }} (shard ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      # Half of GitHub's places stay free for a release and for main's own run.
+      max-parallel: 5
+      matrix:
+        kind: ['test', 'test:integration', 'test:e2e']
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+          GIT_HTTP_LOW_SPEED_TIME: '60'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Ensure tmux
+        run: bash .github/scripts/setup-ci-tmux.sh
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm run build
+      - run: npm run ${{ matrix.kind }} -- --shard=${{ matrix.shard }}/3
+        env:
+          INSTAR_TEST_WORKERS: '3'

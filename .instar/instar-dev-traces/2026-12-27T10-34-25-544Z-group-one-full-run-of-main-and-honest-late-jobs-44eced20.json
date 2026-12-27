@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-one-full-run-of-main-and-honest-late-jobs",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T10:34:25.544Z",
+  "artifactPath": "upgrades/side-effects/group-one-full-run-of-main-and-honest-late-jobs.md",
+  "artifactSha256": "3a18b94199305d8b4bf671a7c694eae9599ccb483e05176396d4524d87f4a477",
+  "coveredFiles": [
+    ".github/workflows/ci.yml",
+    ".github/workflows/newer-node-daily.yml",
+    "scripts/safe-merge.mjs",
+    "src/scheduler/JobScheduler.ts",
+    "tests/e2e/job-nothing-to-do-is-not-late.test.ts",
+    "tests/e2e/job-switched-on-again-is-not-late.test.ts",
+    "tests/integration/scheduler-live-state-lifecycle.test.ts",
+    "tests/unit/ci-tmux-toolchain.test.ts",
+    "tests/unit/ci-workflow-concurrency.test.ts",
+    "tests/unit/ci-workflow-timeouts.test.ts",
+    "tests/unit/job-check-nothing-to-do-next-time.test.ts",
+    "tests/unit/job-switched-on-again-next-time.test.ts",
+    "tests/unit/localVerify/statusProjection.test.ts",
+    "tests/unit/safe-merge-hardening.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It changes how main is tested at the code host and which saved time a job gets; no authority or route is added, and the one new daily run only tests and reports.",
+  "eli16Path": "upgrades/side-effects/one-full-run-of-main-and-honest-late-jobs.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-full-run-of-main-and-honest-late-jobs.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3960a0b1fe1c843c142f29cbf38177a642f1547030e6b285989d52d13dff3faa",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T10:34:26.202Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop or retry is added. The one daily run at the code host only tests and reports."
+  }
+}

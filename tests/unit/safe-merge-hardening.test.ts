@@ -9,6 +9,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import yaml from 'js-yaml';
 import { describe, it, expect } from 'vitest';
 import {
   parseArgs,
@@ -335,7 +336,7 @@ describe('classifyMergeFailure — honest exits', () => {
 describe('REQUIRED_CONTEXTS_FLOOR — code-pinned minimum', () => {
   it('pins the gate contexts with producers (name-match alone is insufficient)', () => {
     const names = REQUIRED_CONTEXTS_FLOOR.map(f => f.context);
-    expect(names).toContain('E2E Tests');
+    expect(names).toContain('E2E Tests (shard 1/3)');
     expect(names).toContain('eli16');
     expect(names).toContain('decision-audit');
     for (const pin of REQUIRED_CONTEXTS_FLOOR) {
@@ -409,39 +410,40 @@ describe('ruleset review policy — request the approval up front, never a revie
   });
 });
 
-describe('ACTIONS_FLOOR_CONTEXTS — one shared floor incl. the 12 classic-protection contexts (local-verify-merge-authority §3)', () => {
-  const CLASSIC_12 = [
-    'Type Check', 'Integration Tests', 'E2E Tests', 'Build',
-    'Unit Tests (node 22, shard 1/4)', 'Unit Tests (node 22, shard 2/4)', 'Unit Tests (node 22, shard 3/4)', 'Unit Tests (node 22, shard 4/4)',
-    'Unit Tests (node 24, shard 1/4)', 'Unit Tests (node 24, shard 2/4)', 'Unit Tests (node 24, shard 3/4)', 'Unit Tests (node 24, shard 4/4)',
-  ];
+describe('ACTIONS_FLOOR_CONTEXTS — one shared floor incl. the classic-protection contexts (local-verify-merge-authority §3)', () => {
+  // The names as ci.yml gives them: a job renamed there but not in the floor could never be satisfied.
+  const jobs = (yaml.load(fs.readFileSync('.github/workflows/ci.yml', 'utf8')) as {
+    jobs: Record<string, { name: string; strategy?: { matrix?: { shard?: number[] } } }>;
+  }).jobs;
+  const CLASSIC = ['lint', 'integration', 'e2e', 'build', 'unit'].flatMap(id =>
+    (jobs[id].strategy?.matrix?.shard ?? [0]).map(shard => jobs[id].name.replace('${{ matrix.shard }}', String(shard))));
 
-  it('pins exactly the 12 classic contexts, each bound to ci.yml + github-actions', () => {
-    expect(CLASSIC_PROTECTION_CONTEXTS_PINNED.map(p => p.context)).toEqual(CLASSIC_12);
+  it('pins exactly the test, type and build jobs of ci.yml, each bound to ci.yml + github-actions', () => {
+    expect(CLASSIC_PROTECTION_CONTEXTS_PINNED.map(p => p.context)).toEqual(CLASSIC);
     for (const pin of CLASSIC_PROTECTION_CONTEXTS_PINNED) {
       expect(pin.workflowPath).toBe('.github/workflows/ci.yml');
       expect(pin.appSlug).toBe('github-actions');
     }
   });
 
-  it('is REQUIRED_CONTEXTS_FLOOR plus the 12, deduplicated, without instar/local-verify', () => {
+  it('is REQUIRED_CONTEXTS_FLOOR plus those, deduplicated, without instar/local-verify', () => {
     const names = ACTIONS_FLOOR_CONTEXTS.map(p => p.context);
-    for (const n of [...REQUIRED_CONTEXTS_FLOOR.map(f => f.context), ...CLASSIC_12]) expect(names).toContain(n);
+    for (const n of [...REQUIRED_CONTEXTS_FLOOR.map(f => f.context), ...CLASSIC]) expect(names).toContain(n);
     expect(new Set(names).size).toBe(names.length);
     expect(names).not.toContain(LOCAL_VERIFY_CONTEXT);
-    expect(names.length).toBe(14); // 6 floor + 8 unit shards (4 classic already in the floor)
+    expect(names.length).toBe(13); // 10 in the floor + 3 unit parts (the others are in the floor already)
   });
 
   it('refuses a merge whose unit shards never ran, even when protection lists nothing', () => {
     const runs = REQUIRED_CONTEXTS_FLOOR.map(f => ({ name: f.context, conclusion: 'success', appSlug: f.appSlug, workflowPath: f.workflowPath }));
     const r = evaluateRequiredContexts({ protectionContexts: [], rulesetContexts: [], floor: ACTIONS_FLOOR_CONTEXTS, extraFloor: [], checkRuns: runs });
     expect(r.ok).toBe(false);
-    expect(r.problems.join(' ')).toMatch(/Unit Tests \(node 22, shard 4\/4\)/);
+    expect(r.problems.join(' ')).toMatch(/Unit Tests \(shard 3\/3\)/);
   });
 
   it('refuses a unit shard from the wrong producer', () => {
     const runs = ACTIONS_FLOOR_CONTEXTS.map(f => ({ name: f.context, conclusion: 'success', appSlug: f.appSlug,
-      workflowPath: f.context.startsWith('Unit Tests (node 22, shard 1') ? '.github/workflows/evil.yml' : f.workflowPath }));
+      workflowPath: f.context.startsWith('Unit Tests (shard 1') ? '.github/workflows/evil.yml' : f.workflowPath }));
     const r = evaluateRequiredContexts({ protectionContexts: [], rulesetContexts: [], floor: ACTIONS_FLOOR_CONTEXTS, extraFloor: [], checkRuns: runs });
     expect(r.ok).toBe(false);
     expect(r.problems.join(' ')).toMatch(/WRONG producer/);

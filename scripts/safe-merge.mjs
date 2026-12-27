@@ -68,6 +68,9 @@ export const CONTRACT_VERSION = 2;
 export const DEFAULT_REPO = 'JKHeadley/instar';
 export const DEFAULT_DEADLINE_MS = 20 * 60 * 1000;
 
+/** The three test kinds of ci.yml, each run in three parts (`<kind> (shard K/3)`), every file once. */
+const testParts = (kind) => [1, 2, 3].map(shard => `${kind} (shard ${shard}/3)`);
+
 /**
  * Code-pinned required-contexts floor (spec §3.1). Each entry is
  * PRODUCER-bound: the check run satisfying it must come from the pinned app
@@ -81,8 +84,8 @@ export const DEFAULT_DEADLINE_MS = 20 * 60 * 1000;
  */
 export const REQUIRED_CONTEXTS_FLOOR = [
   { context: 'Type Check', workflowPath: '.github/workflows/ci.yml', appSlug: 'github-actions' },
-  { context: 'Integration Tests', workflowPath: '.github/workflows/ci.yml', appSlug: 'github-actions' },
-  { context: 'E2E Tests', workflowPath: '.github/workflows/ci.yml', appSlug: 'github-actions' },
+  ...[...testParts('Integration Tests'), ...testParts('E2E Tests')]
+    .map(context => ({ context, workflowPath: '.github/workflows/ci.yml', appSlug: 'github-actions' })),
   { context: 'Build', workflowPath: '.github/workflows/ci.yml', appSlug: 'github-actions' },
   { context: 'decision-audit', workflowPath: '.github/workflows/decision-audit-gate.yml', appSlug: 'github-actions' },
   { context: 'eli16', workflowPath: '.github/workflows/eli16-pr-gate.yml', appSlug: 'github-actions' },
@@ -100,20 +103,20 @@ export const REQUIRED_CONTEXTS_FLOOR = [
 export const LOCAL_VERIFY_CONTEXT = 'instar/local-verify';
 
 /**
- * The 12 contexts `main`'s CLASSIC branch protection requires, pinned in code
- * with their producer (read from `GET /repos/JKHeadley/instar/branches/main`
- * → `protection.required_status_checks`, 2026-10-21; all are ci.yml jobs —
- * the unit shards are the matrix-expanded `Unit Tests (node N, shard K/4)`).
+ * The ci.yml jobs that `main`'s CLASSIC branch protection required on 2026-10-21,
+ * pinned in code with their producer. The names follow ci.yml: since 2026-12-27 each
+ * test kind runs in three parts on one Node version (tests/unit/safe-merge-hardening
+ * compares them with the workflow file).
  * Pinned because the unit shards have only ever been required through classic
  * protection: a reader that cannot see protection (or a fork merge decided by
  * the mirror) would otherwise merge without unit tests.
  */
 export const CLASSIC_PROTECTION_CONTEXTS_PINNED = [
   'Type Check',
-  'Integration Tests',
-  'E2E Tests',
+  ...testParts('Integration Tests'),
+  ...testParts('E2E Tests'),
   'Build',
-  ...[22, 24].flatMap(node => [1, 2, 3, 4].map(shard => `Unit Tests (node ${node}, shard ${shard}/4)`)),
+  ...testParts('Unit Tests'),
 ].map(context => ({ context, workflowPath: '.github/workflows/ci.yml', appSlug: 'github-actions' }));
 
 /**

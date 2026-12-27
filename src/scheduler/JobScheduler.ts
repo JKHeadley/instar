@@ -716,6 +716,10 @@ export class JobScheduler {
 
     if (this.running) {
       const enabledJobs = this.rebuildCronTasks();
+      for (const job of enabledJobs) {
+        // Off in the list before, on in this one: it was switched on. Nothing was missed while it was off.
+        if (previousBySlug.get(job.slug)?.enabled === false) this.moveNextTimeOn(job.slug);
+      }
       if (this.telegram) {
         this.ensureJobTopics(enabledJobs).catch(err => {
           console.error(`[scheduler] Failed to ensure job topics (refresh): ${err}`);
@@ -731,6 +735,22 @@ export class JobScheduler {
     }
 
     return true;
+  }
+
+  /**
+   * Replace a job's saved next time with the live one; every other field stays.
+   * A job that never ran here has no saved time and gets none, or it would turn late from it.
+   */
+  private moveNextTimeOn(slug: string): void {
+    if (this.state.readOnly) return;
+    try {
+      const known = this.state.getJobState(slug);
+      const nextScheduled = this.getNextRun(slug);
+      if (known?.nextScheduled && nextScheduled) this.state.saveJobState({ ...known, nextScheduled });
+    } catch (err) {
+      // @silent-fallback-ok — logged; the old time stays, and whatever called this goes on as before.
+      console.warn(`[scheduler] Could not save the next time of "${slug}": ${err}`);
+    }
   }
 
   /**
@@ -4301,6 +4321,9 @@ export class JobScheduler {
     // how polling jobs work. Only an error, a timeout or another exit code means the check is broken.
     const answeredNoWork = !errShape?.signal && errShape?.code === 1;
     this.skipLedger.recordSkip(job.slug, 'gate', undefined, answeredNoWork);
+    // Nothing to do and no error text: the saved next time moves on, or the job shows as late since its
+    // last run. Anything else keeps the old time: a check that did not answer must still show as late.
+    if (answeredNoWork && !stderr) this.moveNextTimeOn(job.slug);
     if (!this.state.readOnly) this.state.appendEvent({
       type: 'job_gate_skip',
       summary: `Job "${job.slug}" skipped — gate returned exit ${exitCode} after ${maxAttempts} attempts${stderr ? `: ${stderr.slice(0, 200)}` : ''}`,
