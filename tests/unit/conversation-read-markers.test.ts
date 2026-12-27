@@ -366,3 +366,46 @@ describe('the service (§3.4–§3.5)', () => {
     svc.stop();
   });
 });
+
+describe('Inbox choices on the read marker channel', () => {
+  const ref = 'later:' + 'a'.repeat(64);
+  it('shares Later and Undo without moving the read position, even after a restart', () => {
+    const stateDir = tmp();
+    const a = new ConversationReadMarkerStore({ stateDir, now: () => 60 });
+    const b = new ConversationReadMarkerStore({ stateDir: tmp(), now: () => 70 });
+    try {
+      expect(a.changeInbox(ref, 130, 0)).toBe('saved');
+      const restored = new ConversationReadMarkerStore({ stateDir });
+      const sent: unknown[] = [];
+      restored.setReplicationHook(w => { sent.push(w); return 'accepted'; });
+      restored.flushEmits(true);
+      restored.stop();
+      expect(sent).toHaveLength(1);
+      expect(b.ingestReplicated(sent[0])).toBe('accepted');
+      expect(b.inboxChoice(ref)?.until).toBe(130);
+      expect(b.markerFor('owner', ref)).toBeFalsy();
+      expect(b.changeInbox(ref, null, 0)).toBe('stale');
+      expect(b.changeInbox(ref, null, 60)).toBe('saved');
+      a.ingestReplicatedAll(b.exportPage(null).records);
+      expect(a.inboxChoice(ref)?.until).toBeNull();
+      expect(a.ingestReplicated(sent[0])).toBe('ignored');
+      expect(a.inboxChoice(ref)?.until).toBeNull();
+    } finally { a.stop(); b.stop(); }
+  });
+
+  it('shows a disputed choice, refuses stale actions and never hides on failed persistence', () => {
+    const a = new ConversationReadMarkerStore({ stateDir: tmp(), now: () => 60 });
+    try {
+      a.setCatchUpState('older', { done: true, cursor: null, lastAttemptAt: 60, failures: 1 });
+      expect(a.inboxReady()).toBe(true);
+      expect(a.changeInbox(ref, 60, 0)).toBe('invalid');
+      expect(a.changeInbox(ref, 75, 0)).toBe('saved');
+      a.ingestReplicated({ reader: 'owner', ref, changedMs: 60, until: 85 });
+      expect(a.inboxChoice(ref)?.until).toBeNull();
+      vi.spyOn(a, 'flush').mockReturnValueOnce(false);
+      expect(a.changeInbox(ref, 90, 60)).toBe('unavailable');
+      expect(a.inboxChoice(ref)?.until).toBeNull();
+      expect(a.ingestReplicated({ reader: 'team:x', ref, changedMs: 61, until: 85 })).toBe('invalid');
+    } finally { a.stop(); }
+  });
+});

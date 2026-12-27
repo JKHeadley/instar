@@ -3,6 +3,7 @@
 // complete read returns zero; a failed read, a failed source or a read still loading keeps it, says
 // "could not check …", and marks the count incomplete.
 import { el } from './ui.js';
+import { sendPageAct } from './owner-send.js';
 import { createStrictAction, drawableStrictRows, isLegacyRow, signInMatchLine, withQuotedTitle } from './needs-actions.js';
 
 export const STRIP_ROWS = 3;
@@ -130,6 +131,25 @@ const chatLinks = new WeakMap();
 export function chatRequestLinks(host) { return chatLinks.get(host) || []; }
 // Open or closed, kept across page changes in this tab (closed by default).
 let rememberedOpen = false;
+const inboxModes = new WeakMap();
+export function setInboxMode(host, enabled) { inboxModes.get(host)?.(enabled); }
+
+export function reminderTimes(now = new Date()) {
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  tomorrow.setHours(9, 0, 0, 0);
+  const monday = new Date(now);
+  monday.setHours(9, 0, 0, 0);
+  monday.setDate(monday.getDate() + (8 - monday.getDay()) % 7);
+  if (monday <= now) monday.setDate(monday.getDate() + 7);
+  const seen = new Set();
+  return [['In 3 hours', now.getTime() + 10800000], ['Tomorrow at 9 AM', tomorrow.getTime()], ['Monday at 9 AM', monday.getTime()]]
+    .filter(([, t]) => !seen.has(t) && seen.add(t));
+}
+
+function when(t) {
+  return new Date(t).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
 export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = false, onModel, signedAdapters = {} }) {
   stopPrevious?.();
   let actionBusy = false;
@@ -139,8 +159,62 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
   const button = (text, click, attrs = {}) => el('button', {
     type: 'button', class: 'needs-more link-btn', text, onclick: click, ...attrs,
   });
+  const quiet = (text, click, attrs = {}) => button(text, click, { class: 'btn-quiet', ...attrs });
+  let inbox = false, later = false, undo = null;
+  const save = async (row, until) => {
+    if (!active || actionBusy || !inbox) return;
+    if (until !== null && !(until > Date.now())) { actionStatus = 'Choose a time in the future.'; paint(); return; }
+    const run = ++sequence;
+    actionBusy = true;
+    busy = false;
+    const { ref, changedMs } = row.reminder;
+    try {
+      const token = localStorage.getItem('instar_token');
+      const current = () => active && sequence === run && inbox && token === localStorage.getItem('instar_token');
+      const res = await sendPageAct('/needs/reminder', { ref, changedMs, until }, {
+        title: 'Change when this question appears', explain: 'Only you can change your Inbox.',
+        headers: { 'X-Instar-Needs-Contract': 'in-place-v2' }, isCurrent: current, stillWanted: current,
+      });
+      if (!res) return;
+      const saved = res.ok && res.data.reminder;
+      if (!active || run !== sequence || token !== localStorage.getItem('instar_token')) return;
+      if (!saved || saved.ref !== ref || saved.until !== until || !(saved.changedMs > changedMs)) {
+        actionStatus = res.status === 409 ? 'That request changed. Check the list again.' : 'Couldn’t save that change. Try again.';
+        if (res.status === 409) await load({ cursor: null, start: 0 });
+        else paint();
+        return;
+      }
+      actionStatus = until ? row.title + ' will return on ' + when(until) + '.' : row.title + ' is back in Needs you.';
+      undo = until ? { title: row.title, reminder: saved, said: actionStatus } : null; // Undo stands only beside its own sentence
+      if (!until) later = false;
+      await load({ cursor: null, start: 0 });
+    } catch {
+      if (active && sequence === run) { actionStatus = 'Couldn’t confirm that change. Check the list again.'; paint(); }
+    } finally { actionBusy = false; }
+  };
+  const reminderControls = row => {
+    if (!inbox || !row.reminder) return null;
+    const act = until => save(row, until);
+    if (!row.reminder.until) return quiet('Remind me', () => {
+      const t = new Date(); t.setDate(t.getDate() + 1); t.setHours(9, 0, 0, 0); void act(t.getTime());
+    }, { 'aria-label': 'Remind me tomorrow at 9 AM about ' + row.title });
+    const custom = el('input', { type: 'datetime-local', class: 'reason-input search-input', 'aria-label': 'Choose a local date and time' });
+    return el('div', { class: 'needs-reminder sort-row' }, el('span', { text: when(row.reminder.until) }),
+      quiet('Undo', () => act(null)),
+      el('details', {}, el('summary', { text: 'Change' }), el('div', { class: 'sort-row' },
+        ...reminderTimes().map(([label, time]) => quiet(label, () => act(time))),
+        custom, quiet('Use this time', () => act(new Date(custom.value).getTime())))));
+  };
   const paint = () => {
     const m = stripModel(answer, { expanded });
+    const counts = inbox && answer?.ok && m.badge !== '?' && answer.data?.inbox;
+    if (counts) {
+      later = counts.showingLater;
+      if (counts.later || actionStatus || !counts.available) {
+        m.show = true;
+        m.title = later ? 'Later' : 'Needs you';
+      }
+    }
     const pageLength = m.rows.length;
     if (m.strict) {
       // A legacy row keeps its link; an in-place row is drawn only where this device can finish it.
@@ -153,11 +227,11 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
     if (!home && hrefFor) {
       const all = stripModel(answer, { expanded: true });
       const rows = all.strict ? drawableStrictRows(all.rows, signedAdapters) : all.rows;
-      const links = rows.flatMap((row, i) => {
+      const links = later ? [] : rows.flatMap((row, i) => {
         if (all.strict && !isLegacyRow(row)) return [];
         const target = hrefFor(row.action);
         const chat = row.alsoOpens?.href ? hrefFor({ kind: 'href', href: row.alsoOpens.href }) : target;
-        return typeof target === 'string' && typeof chat === 'string' ? [{ target, chat, first: i === 0 }] : [];
+        return typeof target === 'string' && typeof chat === 'string' ? [{ target, chat, first: i === 0, question: row.title?.trim().slice(0, 120), ...(row.reminder ? { requestKey: row.reminder.ref } : {}) }] : [];
       });
       chatLinks.set(host, links);
       queueMicrotask(() => {
@@ -179,6 +253,7 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
     const toggle = (next) => { open = next; if (!home) rememberedOpen = next; if (!next) expanded = false; paint(); host.querySelector('.needs-compact, .needs-close')?.focus(); };
     if (!open) {
       const c = compactLine(m);
+      if (counts && counts.later) c.label = 'Needs you · ' + counts.active + ' · Later · ' + counts.later;
       host.replaceChildren(el('button', { type: 'button', class: 'needs-compact', 'aria-expanded': 'false', 'aria-label': `${c.label}${c.first ? `: ${c.first}` : ''}. Show the list`, onclick: () => toggle(true) },
         el('span', { class: TONE_DOT[c.tone] || 'dot attn', 'aria-hidden': 'true' }),
         el('span', { class: 'needs-compact-label', text: c.label }),
@@ -208,7 +283,7 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
           el('span', { class: 'needs-title', text: r.title }),
           el('span', { class: 'needs-why', text: r.why || '' }),
           ...(signInMatchLine(r) ? [el('span', { class: 'needs-why needs-match', text: signInMatchLine(r) })] : []),
-          createStrictAction(r, adapters))));
+          createStrictAction(r, adapters))), reminderControls(r));
       }
       const href = hrefFor ? hrefFor(r.action) : null;
       const body = [el('span', { class: TONE_DOT[r.tone] || 'dot attn', 'aria-hidden': 'true' }),
@@ -222,6 +297,7 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
       const showCard = card && cardHref !== href;
       const action = href ? el('span', { class: 'needs-row-action', text: cardHref === href ? 'Open card' : 'Open details' }) : null;
       return el('li', {}, href ? el('a', { class: 'needs-row needs-row-link', href }, ...body, action) : el('div', { class: 'needs-row' }, ...body),
+        reminderControls(r),
         ...(showCard ? [el('a', { class: 'link-btn needs-card-link', href: card.href, text: card.label })] : []),
         ...(also ? [el('a', { class: 'needs-also', href: also, text: r.alsoOpens.label || 'Open the project conversation' })] : []));
     };
@@ -231,6 +307,12 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
         el('ul', { class: 'needs-rows' }, g.rows.map(renderRow)))))
       : el('ul', { class: 'needs-rows' }, m.rows.map(renderRow));
     const controls = [];
+    if (counts && counts.later) controls.push(button(later ? 'Needs you · ' + counts.active : 'Later · ' + counts.later, () => {
+      later = !later; expanded = true; actionStatus = ''; undo = null;
+      void load({ cursor: null, start: 0 });
+    }));
+    if (counts && !counts.available) controls.push(el('p', { class: 'needs-line', text: 'Later is unavailable. All requests are shown.' }));
+    const previous = counts && !later && undo?.said === actionStatus && undo.reminder.until > Date.now() ? undo : null;
     if (m.more > 0 || (expanded && (pageLength > STRIP_ROWS || m.page?.previousCursor)) || (!expanded && m.page?.nextCursor)) {
       const text = expanded ? 'Show fewer' : m.page?.nextCursor ? 'Show more needs' : m.truncated ? `Show ${m.more} more available ${m.more === 1 ? 'item' : 'items'}` :
         (m.more === 1 ? 'One more thing needs you. Show it' : `${m.more} more things need you. Show all`);
@@ -256,7 +338,8 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
       el('span', { class: 'needs-badge', 'aria-label': m.incomplete ? `${String(m.badge).replace(/\+$/, '')} or more` : m.badge, text: m.badge }),
       el('button', { type: 'button', class: 'needs-close link-btn', 'aria-expanded': 'true', 'aria-label': 'Hide the list', text: 'Hide', onclick: () => toggle(false) })),
       ...(m.rows.length ? [rows] : []), ...controls,
-      ...(actionStatus ? [el('p', { class: 'needs-line', role: 'status', text: actionStatus })] : []),
+      ...(actionStatus ? [el('div', { class: 'needs-line sort-row' }, el('p', { role: 'status', text: actionStatus }),
+        previous && quiet('Undo', () => save(previous, null)))] : []),
       ...(m.line ? [el('p', { class: 'needs-line', text: failure === 'stale' ? 'The needs list changed. Reload to see its current items.' : m.line })] : []));
   };
   const load = async (target, background = false) => {
@@ -264,7 +347,10 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
     busy = true;
     if (!background) { answer = null; failure = null; paint(); }
     let res;
-    try { res = await get(target.cursor === null ? '/needs' : `/needs?cursor=${encodeURIComponent(target.cursor)}`); }
+    const params = new URLSearchParams();
+    if (target.cursor !== null) params.set('cursor', target.cursor);
+    if (inbox) params.set('inbox', later ? 'later' : 'active');
+    try { res = await get('/needs' + (params.size ? '?' + params : '')); }
     catch { res = { ok: false, reason: 'the server could not be reached' }; }
     if (!active || !host.isConnected || sequence !== run) return;
     busy = false;
@@ -281,7 +367,9 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
     const focused = document.activeElement;
     const focusInStrip = host.contains(focused);
     // Protect an existing action during polling. Focus on Hide while loading must not discard the first answer.
-    if (background && answer?.ok && res?.ok && !failure && focusInStrip && focused.matches('a, button, .needs-groups')) return;
+    // A background poll must not close the date picker or discard an unfinished edit.
+    if (background && inbox && !denied && host.querySelector('details[open]')) return;
+    if (background && !inbox && answer?.ok && res?.ok && !failure && focusInStrip && focused.matches('a, button, .needs-groups')) return;
     failure = res?.ok || denied ? null : res?.status === 409 ? 'stale' : 'retry';
     retryTarget = denied ? { cursor: null, start: 0 } : target;
     cursor = denied ? null : target.cursor;
@@ -296,7 +384,13 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
       void load(failure === 'retry' ? retryTarget : { cursor, start: answer?.data?.continuation?.start ?? 0 }, true);
     }
   }, STRIP_REFRESH_MS);
-  const stop = () => { active = false; clearInterval(timer); };
+  if (!home) inboxModes.set(host, enabled => {
+    if (!active || inbox === enabled) return;
+    inbox = enabled; later = false; expanded = false; undo = null; actionStatus = '';
+    if (inbox) open = true;
+    void load({ cursor: null, start: 0 });
+  });
+  const stop = () => { active = false; clearInterval(timer); inboxModes.delete(host); };
   stopPrevious = stop;
   paint();
   void load({ cursor: null, start: 0 }, true);

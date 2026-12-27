@@ -1,4 +1,4 @@
-import { chatRequestLinks } from './needs-strip.js';
+import { chatRequestLinks, setInboxMode } from './needs-strip.js';
 import { machineNames } from './home-model.js';
 // Conversations (docs/specs/dashboard-conversations-browser-device.md §4.8): the iPhone app's chats
 // in the dashboard — app conversations, Telegram topics and Slack conversations, newest first; the
@@ -596,7 +596,11 @@ class ChatsPage {
     this.requestHost = document.getElementById('needsStrip');
     const updateLinks = () => { if (this.live) this.paintList(); };
     this.requestHost?.addEventListener('chat-requests', updateLinks);
-    this.stopChatLinks = () => this.requestHost?.removeEventListener('chat-requests', updateLinks);
+    setInboxMode(this.requestHost, this.listView === 'inbox');
+    this.stopChatLinks = () => {
+      this.requestHost?.removeEventListener('chat-requests', updateLinks);
+      setInboxMode(this.requestHost, false);
+    };
     this.pendingEl = el('section', { class: 'chat-pending', 'aria-label': 'Saved messages', hidden: true });
     const newBtn = el('button', { class: 'btn-primary chat-new', type: 'button', text: 'New conversation' });
     this.newBtn = newBtn;
@@ -822,6 +826,7 @@ class ChatsPage {
   }
   setListView(view) {
     this.listView = listViewFrom(view);
+    setInboxMode(this.requestHost, this.listView === 'inbox');
     try { localStorage.setItem(LIST_VIEW_KEY, this.listView); } catch { /* blocked: the choice lasts for this page */ }
     this.paintList();
   }
@@ -837,6 +842,7 @@ class ChatsPage {
     this.paintList();
   }
   paintList() {
+    this.view?.refreshQuestion?.();
     if (!this.listEl) return;
     const active = document.activeElement;
     const focusedHref = this.listEl.contains(active) && active.matches?.('.chat-row') ? active.getAttribute('href') : null;
@@ -1109,6 +1115,14 @@ class ChatsPage {
       return;
     }
     if (new URLSearchParams(query).get('checkIn') === '1') this.refreshNeedCard();
+    if (this.deliveredTo === location.hash) {
+      this.deliveredTo = null;
+      const note = el('p', { class: 'card-line', role: 'status', text: 'Reply delivered.' });
+      queueMicrotask(() => {
+        (this.view?.statusLine || this.listStatusEl)?.after(note);
+        setTimeout(() => note.remove(), 4000);
+      });
+    }
     const ref = refFromQuery(query);
     const cur = this.view ? refString(this.view.ref) : '';
     const target = messageFromQuery(query);
@@ -1116,6 +1130,7 @@ class ChatsPage {
     if (ref && refString(ref) === cur) {
       if (this.view.sourceTarget !== target) {
         this.view.sourceTarget = target;
+        this.view.refreshQuestion?.();
         this.view.sourceGeneration++;
         if (this.view.historyReady) this.findSource(this.view);
       }
@@ -1442,6 +1457,7 @@ class ChatsPage {
     const appended = lastIndex >= 0 && v.list.slice(lastIndex + 1).some(
       bubble => !bubble.id.startsWith('local:') && !bubble.own && !known.has(bubble.id));
     this.paintBubbles(v, appended);
+    v.refreshQuestion?.();
     void this.refreshReplyPreviews(v);
     this.maybeMarkRead(v);
   }
@@ -1956,6 +1972,26 @@ class ChatsPage {
   }
 
   // ── composer (§4.8) ──
+  // Only an unambiguous chat link identifies an open question. A card action is never invoked.
+  questions() {
+    const links = chatRequestLinks(this.requestHost).flatMap(({ chat, target, requestKey }) => {
+      if (!chat.startsWith('#/work/chats?')) return [];
+      const query = chat.slice(chat.indexOf('?'));
+      const ref = refFromQuery(query);
+      const message = messageFromQuery(query);
+      if (!ref || (new URLSearchParams(query).has('m') && !message)) return [];
+      return [{ chat, ref: refString(ref), message, key: JSON.stringify([target, chat, requestKey]) }];
+    });
+    return links.filter(q => !links.some(other => other !== q && other.ref === q.ref && other.message === q.message));
+  }
+
+  questionPlan(v) {
+    if (this.listView !== 'inbox') return null;
+    const all = this.questions();
+    const index = all.findIndex(q => q.ref === refString(v.ref) && q.message === v.sourceTarget);
+    return index < 0 ? null : { after: all.slice(index + 1), hash: location.hash };
+  }
+
   composer(v) {
     const canSend = !(v.ref.kind === 'telegram' && this.status && this.status.telegramSend === false);
     if (!canSend) return el('p', { class: 'card-line chat-readonly', text: telegramReadOnlyNote(this.status) });
@@ -1979,8 +2015,67 @@ class ChatsPage {
     clearQuote.addEventListener('click', () => v.selectReply(null));
     v.textInput = text;
     if (this.restorePendingText?.ref === refString(v.ref)) { text.value = this.restorePendingText.text; this.restorePendingText = null; }
-    const refresh = () => { send.disabled = Boolean(v.admitting) || !(text.value.trim() || v.files.length); };
-    text.addEventListener('input', refresh);
+    const advance = el('button', { class: 'btn-primary chat-advance', type: 'button' });
+    const label = el('span', { class: 'card-line chat-next-label', role: 'status' });
+    const actions = el('div', { class: 'chat-question-actions', hidden: true }, el('div', { class: 'chat-list-actions' }, label, advance));
+    let waiting = null;
+    let retry = false;
+    const refresh = () => {
+      const plan = waiting?.plan || this.questionPlan(v);
+      const next = plan?.after[0];
+      const title = next && (this.rows.find(row => row.key === next.ref)?.title || chatRequestLinks(this.requestHost).find(link => link.chat === next.chat)?.question);
+      actions.hidden = !plan;
+      send.className = plan ? 'btn-quiet chat-send' : 'btn-primary chat-send';
+      const busy = Boolean(v.admitting || waiting);
+      send.disabled = busy || !(text.value.trim() || v.files.length);
+      advance.disabled = waiting?.held ? v.admitting || waiting.original !== text.value ||
+        waiting.files.length !== v.files.length || waiting.files.some((file, i) => v.files[i] !== file) : send.disabled;
+      advance.textContent = retry || waiting?.held ? (next ? 'Retry and go to next' : 'Retry and return') : (next ? 'Send and next' : 'Send and return');
+      label.textContent = waiting ? waiting.note : (retry ? 'Couldn’t send. Your draft is here. ' : '') +
+        (next ? 'Next up after delivery · ' + (title || 'Next question') : 'Last question for now');
+    };
+    v.refreshQuestion = () => {
+      if (!waiting) { refresh(); return; }
+      const { id, plan, original, files } = waiting;
+      const accepted = this.pendingSnapshot?.accepted;
+      if (id && accepted?.entry.requestId === id && accepted.entry.ref === refString(v.ref)) waiting.data = accepted.data;
+      const saved = this.pendingSnapshot?.entries.find(e => e.requestId === id);
+      const data = waiting.data;
+      const bubble = data?.messageId && v.list.find(b => b.side === 'right' && (b.messageId === String(data.messageId) || (data.eventId && b.id === data.eventId)));
+      const state = bubble?.deliveryState || data?.deliveryState || data?.outcome;
+      const handled = ['intercepted', 'sentinel-pause', 'sentinel-kill', 'deduped', 'a2a-handled'].includes(state);
+      waiting.held = saved?.phase === 'held' && saved.holdCode === 'refused' ? saved : null;
+      if (state === 'refused' || state === 'failed') {
+        waiting = null;
+        retry = true;
+      } else if (state === 'delivered' || handled) {
+        waiting = null;
+        retry = false;
+        const unchanged = original === text.value && files.length === v.files.length && files.every((file, i) => v.files[i] === file);
+        if (unchanged) { text.value = ''; v.files = []; addFiles([]); }
+        if (handled) { refresh(); return; }
+        v.statusLine.textContent = 'Reply delivered.';
+        if (unchanged && this.live && v.live && this.view === v && this.listView === 'inbox' &&
+            location.hash === plan.hash && signInFenceMatches(this.authFence)) {
+          const open = this.questions();
+          const next = plan.after.find(q => open.some(item => item.key === q.key));
+          const destination = next?.chat || '#/work/chats';
+          this.deliveredTo = destination;
+          location.hash = destination;
+        }
+      } else if (saved?.phase === 'held') {
+        waiting.note = saved.holdCode === 'refused' ? 'Couldn’t send. Your draft is here. Retry the saved reply or review Saved messages.' :
+          'Delivery is unconfirmed. Check Saved messages before retrying.';
+      } else if (data) waiting.note = ['forwarded', 'waiting', 'pending', 'queued', 'sending'].includes(state)
+        ? 'Sending…' : 'Delivery is unconfirmed. Check this conversation before retrying.';
+      refresh();
+    };
+    text.addEventListener('input', () => {
+      // An edited draft must never be cleared or sent as the saved request.
+      if (waiting && text.value !== waiting.original) waiting = null;
+      retry = false;
+      refresh();
+    });
     text.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); if (!send.disabled) send.click(); }
     });
@@ -2011,8 +2106,8 @@ class ChatsPage {
       addFiles(pasted);
       text.focus();
     });
-    send.addEventListener('click', async () => {
-      if (v.admitting) return;
+    const submit = async (plan) => {
+      if (v.admitting || waiting) return;
       const originalText = text.value;
       const body = originalText.trim();
       const files = v.files.slice();
@@ -2032,6 +2127,13 @@ class ChatsPage {
         }
         const saved = await this.send(v, body, files, progress, box);
         if (!saved) return;
+        if (plan) {
+          waiting = { plan, original: originalText, files, id: saved.entry?.requestId, data: saved.direct,
+            note: 'Waiting for delivery. Your draft is here.' };
+          v.refreshQuestion();
+          return;
+        }
+        retry = false;
         // A newer draft or attachment selection belongs to the person still typing.
         if (text.value === originalText) text.value = '';
         const queued = new Map();
@@ -2041,8 +2143,21 @@ class ChatsPage {
       } catch (error) {
         if (v.live) v.statusLine.textContent = String(error?.code || '').startsWith('live-stop-') ? error.message : 'This message could not be saved. Your draft and selected files are still here.';
       } finally { v.admitting = false; refresh(); }
+    };
+    send.addEventListener('click', () => submit(null));
+    advance.addEventListener('click', async () => {
+      if (waiting?.held && !v.admitting) {
+        v.admitting = true;
+        refresh();
+        try { await this.outbox.resume(waiting.held); }
+        catch { v.statusLine.textContent = 'Couldn’t retry. Your draft is here.'; }
+        finally { v.admitting = false; refresh(); }
+        return;
+      }
+      const plan = this.questionPlan(v);
+      if (plan) void submit(plan);
     });
-    const box = el('div', { class: 'chat-composer' }, quote, chosen, progress, el('div', { class: 'chat-compose-row' }, attach, pick, text, send));
+    const box = el('div', { class: 'chat-composer' }, quote, chosen, progress, actions, el('div', { class: 'chat-compose-row' }, attach, pick, text, send));
     // Files dropped anywhere on the open conversation (its messages or the composer) join the tray.
     let depth = 0;
     const over = (on) => box.classList.toggle('dropping', on);

@@ -64,6 +64,29 @@ async function boot(
 }
 
 describe('Needs-you read — production wiring', () => {
+  it('keeps Later on the real server and permits only a signed-in owner dashboard to change it', async () => {
+    const pin = '424242';
+    const { server, config } = await boot(undefined, undefined, { dashboardPin: pin });
+    const app = server.getApp();
+    const listener = app.listen(0);
+    closers.push(listener);
+    config.port = (listener.address() as { port: number }).port;
+    const attention = new LocalAttentionItems(config.stateDir);
+    expect(attention.raise({ id: 'garden', title: 'Choose a garden layout', summary: 'Pick a layout.',
+      category: 'desktop', priority: 'HIGH', source: 'agent' })).toBe(true);
+    const unlock = await request(app).post('/dashboard/unlock').send({ pin }).expect(200);
+    const session = { Authorization: 'Bearer ' + unlock.body.token, 'X-Instar-Request': '1', 'X-Instar-Operator-Session': unlock.body.operatorSessionToken };
+    const list = async (mode: string) => (await request(app).get('/needs?inbox=' + mode).set(session).expect(200)).body;
+    const row = (await list('active')).items.find((r: {title:string}) => r.title.includes('garden'));
+    expect(row?.reminder?.ref).toMatch(/^later:[a-f0-9]{64}$/);
+    const change = { ...row.reminder, until: Date.now() + 3600000 };
+    await request(app).post('/needs/reminder').set('Authorization', 'Bearer e2e-token').send(change).expect(403);
+    const result = await request(app).post('/needs/reminder').set(session).send(change).expect(200);
+    expect((await list('later')).items).toContainEqual(expect.objectContaining({ title: row.title }));
+    await request(app).post('/needs/reminder').set(session).send({ ...result.body.reminder, until: null }).expect(200);
+    expect((await list('active')).items).toContainEqual(expect.objectContaining({ title: row.title }));
+  });
+
   it('is alive for the console and an owner phone, honest about what it could not check', async () => {
     const { server, config } = await boot();
     const app = server.getApp();

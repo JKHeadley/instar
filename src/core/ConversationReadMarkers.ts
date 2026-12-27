@@ -176,11 +176,18 @@ export const READ_MARKERS_IMPACT_TIER: ImpactTier = 'low';
 export const BASELINE_REF = '*';
 
 /** One record on the wire: a marker, or a baseline (`ref: '*'`). */
+// An owner choice is not a read position. A null time explicitly undoes an earlier choice.
+export interface InboxChoice { reader: 'owner'; ref: string; changedMs: number; until: number | null }
+export function validInboxRef(ref: unknown): ref is string {
+  return typeof ref === 'string' && /^later:[a-f0-9]{64}$/.test(ref);
+}
+
 export type ReadMarkerWire =
+  | InboxChoice
   | { reader: string; ref: string; atMs: number; id: string }
   | { reader: string; ref: typeof BASELINE_REF; sinceMs: number };
 
-const KNOWN = ['reader', 'ref', 'atMs', 'id', 'sinceMs'] as const;
+const KNOWN = ['reader', 'ref', 'atMs', 'id', 'sinceMs', 'changedMs', 'until'] as const;
 
 export function deriveReadMarkerRecordKey(reader: string, ref: string): string {
   return crypto.createHash('sha256').update(`${reader}\u0000${ref}`).digest('hex');
@@ -191,6 +198,12 @@ export function validateReadMarkerWire(raw: unknown): ReadMarkerWire | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   if (!isReaderKey(r.reader)) return null;
+  if (r.reader === 'owner' && validInboxRef(r.ref)) {
+    const { changedMs, until } = r;
+    if (typeof changedMs !== 'number' || !Number.isSafeInteger(changedMs) || changedMs <= 0) return null;
+    if (until !== null && (typeof until !== 'number' || !Number.isSafeInteger(until) || until <= changedMs || until > 8640000000000000)) return null;
+    return { reader: 'owner', ref: r.ref, changedMs, until };
+  }
   if (r.ref === BASELINE_REF) {
     return typeof r.sinceMs === 'number' && Number.isSafeInteger(r.sinceMs) && r.sinceMs >= 0 ? { reader: r.reader, ref: BASELINE_REF, sinceMs: r.sinceMs } : null;
   }
@@ -234,6 +247,7 @@ interface StoredBaseline { reader: string; sinceMs: number; emittedSinceMs?: num
 /** One peer's catch-up progress (§3.3): the cursor is kept so a failed page resumes, never restarts. */
 export interface CatchUpState { cursor: string | null; done: boolean; lastAttemptAt: number | null; failures: number }
 interface StateFile {
+  inbox: Record<string, InboxChoice & { pending?: boolean }>;
   v: 1;
   markers: Record<string, StoredMarker>;
   baselines: Record<string, StoredBaseline>;
@@ -299,6 +313,34 @@ export class ConversationReadMarkerStore {
     this.emitThrottleMs = deps.emitThrottleMs ?? EMIT_THROTTLE_MS;
     this.sizeAlarm = deps.sizeAlarm ?? SIZE_ALARM;
     this.state = this.load();
+  }
+
+  inboxReady(): boolean {
+    return Object.values(this.state.catchUp).every(peer => peer.done);
+  }
+
+  inboxChoice(ref: string): InboxChoice | undefined {
+    const row = this.state.inbox[ref];
+    return row && validInboxRef(ref) ? { reader: 'owner', ref, changedMs: row.changedMs, until: row.until } : undefined;
+  }
+
+  changeInbox(ref: string, until: number | null, expected: number): 'saved' | 'stale' | 'invalid' | 'unavailable' {
+    if (!validInboxRef(ref)) return 'invalid';
+    if (!this.inboxReady()) return 'unavailable';
+    const prev = this.state.inbox[ref];
+    if ((prev?.changedMs ?? 0) !== expected) return 'stale';
+    const changedMs = Math.max(this.now(), expected + 1);
+    const row = validateReadMarkerWire({ reader: 'owner', ref, changedMs, until });
+    if (!row || !('changedMs' in row)) return 'invalid';
+    this.state.inbox[ref] = { ...row, pending: true };
+    this.dirty = true;
+    if (!this.flush()) {
+      if (prev) this.state.inbox[ref] = prev;
+      else delete this.state.inbox[ref];
+      return 'unavailable';
+    }
+    this.scheduleEmit(0);
+    return 'saved';
   }
 
   // ── Reads ──
@@ -385,6 +427,18 @@ export class ConversationReadMarkerStore {
   ingestReplicated(raw: unknown): IngestOutcome {
     const w = validateReadMarkerWire(raw);
     if (!w) return 'invalid';
+    if ('changedMs' in w) {
+      const prev = this.state.inbox[w.ref];
+      if (prev && prev.changedMs > w.changedMs) return 'ignored';
+      // Concurrent choices at the same instant disagree: show the request on both machines.
+      if (prev?.changedMs === w.changedMs) {
+        if (prev.until === null || prev.until === w.until) return 'ignored';
+        w.until = null;
+      }
+      this.state.inbox[w.ref] = w;
+      this.touched();
+      return 'accepted';
+    }
     if (w.ref === BASELINE_REF) {
       const b = w as Extract<ReadMarkerWire, { sinceMs: number }>;
       const cur = this.state.baselines[b.reader];
@@ -428,6 +482,9 @@ export class ConversationReadMarkerStore {
     const all: Array<ReadMarkerWire & { recordKey: string }> = [];
     for (const b of Object.values(this.state.baselines)) all.push({ reader: b.reader, ref: BASELINE_REF, sinceMs: b.sinceMs, recordKey: deriveReadMarkerRecordKey(b.reader, BASELINE_REF) });
     for (const m of Object.values(this.state.markers)) all.push({ reader: m.reader, ref: m.ref, atMs: m.atMs, id: m.id, recordKey: deriveReadMarkerRecordKey(m.reader, m.ref) });
+    for (const { reader, ref, changedMs, until } of Object.values(this.state.inbox)) {
+      all.push({ reader, ref, changedMs, until, recordKey: deriveReadMarkerRecordKey(reader, ref) });
+    }
     all.sort((a, b) => (a.recordKey < b.recordKey ? -1 : a.recordKey > b.recordKey ? 1 : 0));
     const after = cursor && /^[0-9a-f]{64}$/.test(cursor) ? all.filter((r) => r.recordKey > cursor) : all;
     const page = after.slice(0, n);
@@ -461,6 +518,7 @@ export class ConversationReadMarkerStore {
     let n = 0;
     for (const m of Object.values(this.state.markers)) if (!m.emitted || comparePositions(m, m.emitted) > 0) n++;
     for (const b of Object.values(this.state.baselines)) if (b.emittedSinceMs === undefined || b.emittedSinceMs > b.sinceMs) n++;
+    for (const row of Object.values(this.state.inbox)) if (row.pending) n++;
     return n;
   }
 
@@ -488,6 +546,14 @@ export class ConversationReadMarkerStore {
       this.lastEmitAt.set(k, t);
       if (out === 'accepted' || out === 'deduped') { b.emittedSinceMs = b.sinceMs; this.touched(); emitted++; } else held++;
     }
+    for (const row of Object.values(this.state.inbox)) {
+      if (!row.pending) continue;
+      const { reader, ref, changedMs, until } = row;
+      if (!force && !markerEmitDue(this.lastEmitAt.get(ref), t, this.emitThrottleMs)) { held++; continue; }
+      this.lastEmitAt.set(ref, t);
+      if (hook({ reader, ref, changedMs, until }) === 'refused') held++;
+      else { row.pending = false; this.touched(); emitted++; }
+    }
     if (held > 0) this.scheduleEmit();
     return { emitted, held };
   }
@@ -504,15 +570,19 @@ export class ConversationReadMarkerStore {
   // ── Persistence ──
 
   private load(): StateFile {
-    const empty: StateFile = { v: 1, markers: {}, baselines: {}, removedRefs: [], catchUp: {}, firstCatchUpSettledAt: null };
+    const empty: StateFile = { v: 1, inbox: {}, markers: {}, baselines: {}, removedRefs: [], catchUp: {}, firstCatchUpSettledAt: null };
     let raw: string;
     try { raw = fs.readFileSync(this.file, 'utf8'); } catch { return empty; } // @silent-fallback-ok — no file yet is the first boot
     try {
       const parsed = JSON.parse(raw) as Partial<StateFile>;
       const out: StateFile = { ...empty };
+      for (const item of Object.values(parsed.inbox ?? {})) {
+        const w = validateReadMarkerWire(item);
+        if (w && 'changedMs' in w) out.inbox[w.ref] = { ...w, pending: item.pending === true };
+      }
       for (const m of Object.values(parsed.markers ?? {})) {
         const w = validateReadMarkerWire(m);
-        if (!w || w.ref === BASELINE_REF) continue;
+        if (!w || !('atMs' in w)) continue;
         const mm = w as Extract<ReadMarkerWire, { atMs: number }>;
         const sm = m as Partial<StoredMarker>;
         const em = sm.emitted as { atMs?: unknown; id?: unknown } | undefined;
