@@ -138,12 +138,13 @@ export class CorrectionCaptureBacklog {
 
   /**
    * Re-scrub turns defensively (belt-and-suspenders over the §3.3 pre-scrub) and
-   * return ONLY {fromUser, text} — never the raw at-timestamp ring metadata.
+   * return ONLY {fromUser, text, messageId} — never the raw at-timestamp ring metadata.
    */
-  private sanitizeTurns(turns: CaptureTurn[]): { fromUser: boolean; text: string }[] {
+  private sanitizeTurns(turns: CaptureTurn[]): { fromUser: boolean; text: string; messageId?: number }[] {
     return (Array.isArray(turns) ? turns : []).map((t) => ({
       fromUser: !!t.fromUser,
       text: scrubSecrets(String(t?.text ?? '')).slice(0, 1000),
+      ...(Number.isSafeInteger(t.messageId) ? { messageId: t.messageId } : {}),
     }));
   }
 
@@ -326,11 +327,12 @@ export class CorrectionCaptureBacklog {
   private rowToEntry(r: Record<string, unknown>): BacklogEntry | null {
     try {
       const parsed = JSON.parse(String(r.scrubbed_turns_json ?? '[]')) as {
-        fromUser?: boolean; text?: string;
+        fromUser?: boolean; text?: string; messageId?: number;
       }[];
       const turns: CaptureTurn[] = (Array.isArray(parsed) ? parsed : []).map((t) => ({
         fromUser: !!t.fromUser,
         text: String(t?.text ?? ''),
+        ...(Number.isSafeInteger(t.messageId) ? { messageId: t.messageId } : {}),
         at: 0, // ring metadata is not persisted; synthesized for the prompt builder.
       }));
       return {

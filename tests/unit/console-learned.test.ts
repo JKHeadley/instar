@@ -210,4 +210,50 @@ describe('what I’ve learned, in a DOM', () => {
     const { _resetLearnedState } = await import('../../dashboard/console/learned.js');
     _resetLearnedState();
   });
+
+  it('one tap on a correction shows the owner’s own words, exactly and newest first; nothing is read before the tap or without a sign-in', async () => {
+    dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: 'http://localhost:4040/dashboard/console/#/settings/learned' });
+    const g = globalThis as Record<string, unknown>;
+    Object.assign(g, { window: dom.window, document: dom.window.document, location: dom.window.location, history: dom.window.history, localStorage: dom.window.localStorage, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
+    dom.window.localStorage.setItem('instar_token', 't');
+    let answer: Record<string, unknown> = {};
+    const reads: Array<{ url: string; proof?: string; cache?: string }> = [];
+    g.fetch = async (url: string, opts: { headers?: Record<string, string>; cache?: string } = {}) => {
+      reads.push({ url, proof: opts.headers?.['X-Instar-Everyday-Proof'], cache: opts.cache });
+      return { ok: true, status: 200, json: async () => answer };
+    };
+    vi.resetModules();
+    const { renderLearned } = await import('../../dashboard/console/learned.js');
+    const { rememberCardProof } = await import('../../dashboard/console/ui.js');
+    const get = async (path: string) => (path.startsWith('/corrections?') ? ok({ records: [rec()], totalRecords: 1, nextBefore: null }) : off());
+    const doc = dom.window.document;
+    await renderLearned(doc.querySelector('main')!, { get, post: async () => off() });
+    const open = async () => {
+      (doc.querySelector('#sec-watching .row') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 0)); await new Promise((r) => setTimeout(r, 0));
+      return doc.querySelector('.sheet .own-words');
+    };
+
+    // Not signed in: a way to sign in, and no read.
+    expect((await open())?.querySelector('button')?.textContent).toBe('Show my words');
+    expect(reads).toEqual([]);
+
+    rememberCardProof({ everydayProof: { token: 'phone', expiresAt: new Date(Date.now() + 600_000).toISOString() } });
+    const exact = 'No.\nThe list still shows   yesterday!';
+    const at = ['2026-10-24T10:00:00.000Z', '2026-10-23T10:00:00.000Z'];
+    answer = { said: [{ topicId: 1, messageId: 9, at: at[0], text: exact }, { topicId: 1, messageId: 7, at: at[1], text: null }] };
+    const words = await open();
+    expect(reads).toEqual([{ url: '/corrections/c1', proof: 'phone', cache: 'no-store' }]);
+    expect([...words!.querySelectorAll('blockquote')].map((n) => n.textContent)).toEqual([exact]);
+    expect([...words!.querySelectorAll('figure')].map((n) => n.textContent)).toEqual([
+      `${exact}${new Date(at[0]!).toLocaleString()}`, `Not available${new Date(at[1]!).toLocaleString()}`]);
+    // The agent's own sentence keeps its own label.
+    expect(doc.querySelector('.sheet .story')!.textContent).toContain('What I noticedPlainer wording');
+
+    answer = { said: [] };
+    expect((await open())!.textContent).toBe('Your wordsSaved without your exact words.');
+    // The server no longer takes this sign-in: never told as if the words were missing.
+    answer = {};
+    expect((await open())!.textContent).toBe('Your wordsShow my words');
+  });
 });

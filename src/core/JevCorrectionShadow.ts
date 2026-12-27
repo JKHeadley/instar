@@ -64,9 +64,9 @@ const KEY_REREAD_MS = 10 * 60_000;
  * agree. The flag uses the forward order.
  */
 export const CORRECTION_CRITERIA: Readonly<Record<string, string>> = {
-  correction: 'The user says the agent got something wrong: a mistake, a misunderstanding, a false claim, unwanted work, or something to undo or redo.',
-  preference: 'The user states a lasting preference or standing rule for how the agent should work from now on (style, process, what to always or never do), without saying the last reply was wrong.',
-  neither: 'An ordinary request, question, answer, approval, thanks or piece of information; no correction and no standing preference.',
+  correction: "The user points out that something is not right with what the agent or its system did, does or failed to do: a mistake, a misunderstanding, unwanted or over-complicated work, needless delay or caution, a missing reply, something that does not work, or a wish that had to be repeated. A complaint put as a question counts too, for example \"why did you ...\", \"why don't you ...\", \"why is it taking so long\".",
+  preference: "The user sets a rule that is meant to hold from now on for all such work: what the agent must always or never do. Not a task, an approval, a setting or a wish for one thing, one machine, one conversation or one moment.",
+  neither: "A new request or task (also one that begins with \"please make sure\"), an idea, a plan, a question that only asks for facts or status, an answer, approval, permission, thanks or a piece of information; no criticism and no lasting rule.",
   cannot_tell: 'Too short or unclear to tell.',
 };
 const INSTRUCTIONS = 'A person sent the USER MESSAGE to their AI agent, replying to the AGENT MESSAGE. Which best describes the USER MESSAGE?';
