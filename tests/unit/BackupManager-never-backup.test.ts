@@ -44,6 +44,18 @@ describe('BackupManager — never-backup judgment-provenance segments', () => {
     SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/unit/BackupManager-never-backup.test.ts' });
   });
 
+  it('excludes both machine-local unlock snapshots even when explicitly included', () => {
+    const root = 'state/machine-local/unlock-proofs';
+    const files = ['dashboard-operator.json', 'everyday-phone.json'];
+    fs.mkdirSync(path.join(stateDir, root), { recursive: true });
+    for (const name of files) fs.writeFileSync(path.join(stateDir, root, name), '{}');
+    const bm = new BackupManager(stateDir, { includeFiles: ['custom-note.md', root + '/', ...files.map(f => root + '/' + f)] });
+    const snap = bm.createSnapshot('manual');
+    expect(snap.files).toContain('custom-note.md');
+    expect(snap.files.some(f => f.includes('unlock-proofs'))).toBe(false);
+    expect(NEVER_BACKUP_PATH_SEGMENTS).toEqual(expect.arrayContaining(['unlock-proofs', ...files]));
+  });
+
   it('exports the segment list with judgment-provenance', () => {
     expect(NEVER_BACKUP_PATH_SEGMENTS).toContain('judgment-provenance');
   });
