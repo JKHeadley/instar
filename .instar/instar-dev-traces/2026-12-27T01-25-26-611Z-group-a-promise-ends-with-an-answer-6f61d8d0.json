@@ -1,0 +1,53 @@
+{
+  "version": 2,
+  "slug": "group-a-promise-ends-with-an-answer",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T01:25:26.611Z",
+  "artifactPath": "upgrades/side-effects/group-a-promise-ends-with-an-answer.md",
+  "artifactSha256": "06046cafdc9a096872426e13094765194aa7f33801e9990573111f8361806c9d",
+  "coveredFiles": [
+    "src/config/ConfigDefaults.ts",
+    "src/core/CommitmentsSync.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/types.ts",
+    "src/data/awareness/commitment-reopen-own-close.md",
+    "src/memory/TopicMemory.ts",
+    "src/monitoring/CommitmentTracker.ts",
+    "src/monitoring/PromiseReview.ts",
+    "src/scaffold/templates.ts",
+    "src/scaffold/templates/jobs/instar/promise-review.md",
+    "src/server/orderRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/commitment-auto-expiry-api-lifecycle.test.ts",
+    "tests/e2e/promise-review-lifecycle.test.ts",
+    "tests/integration/commitment-auto-expiry-lifecycle.test.ts",
+    "tests/integration/follow-through-waiting-promises.test.ts",
+    "tests/integration/promise-review-giving-up-routes.test.ts",
+    "tests/integration/promise-review-routes.test.ts",
+    "tests/unit/CommitmentTracker-auto-expiry.test.ts",
+    "tests/unit/PostUpdateMigrator-attentionLifecycle.test.ts",
+    "tests/unit/PromiseReview-giving-up.test.ts",
+    "tests/unit/PromiseReview.test.ts",
+    "tests/unit/commitment-operator-wait-expiry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/a-promise-ends-with-an-answer.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-promise-ends-with-an-answer.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cb897f489072d494a3dea1de3a1ec1b48e7f871874bc5b6ac7c357dde25a8509",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T01:25:27.725Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

@@ -70,4 +70,34 @@ describe('PostUpdateMigrator — attention lifecycle bullet', () => {
     expect(md).toContain('http://localhost:4321/attention/clear');
     expect(md).toContain('messaging[].config.attentionLifecycle.enabled: false');
   });
+
+  describe('what ends by its age', () => {
+    const OLD = [
+      'Promises waiting on the operator (`owner: "user"`, blocked on user-input / user-authorization) expire after 14 days too (`commitments.operatorWait`).',
+      'The commitment rule skips any row blocked on someone (`blockedOn` not `none`), measures age from the latest dependency probe.',
+    ];
+    const NEW = ['A promise never ends by its age: it stays open until you deliver or withdraw it, and the sweep counts it. Only an order between your own sessions ends by age.', 'The commitment sweep ends only orders between your own sessions; a promise past an age bound stays open and is counted in `leftOpen`. It skips any row blocked on someone (`blockedOn` not `none`)'];
+
+    it('new agents and agents that get the section by an update read that a promise stays open', () => {
+      fs.writeFileSync(claudeMdPath, '# CLAUDE.md\n');
+      run();
+      for (const text of [generateClaudeMd('test', 'Test', 4321, true), fs.readFileSync(claudeMdPath, 'utf8')]) {
+        for (const sentence of NEW) expect(text.split(sentence)).toHaveLength(2);
+        expect(text).not.toContain('expire after 14 days too');
+      }
+    });
+
+    it('corrects the old sentences of an installed agent once, and leaves an edited one', () => {
+      const edited = 'Promises waiting on the operator end after 14 days here.';
+      fs.writeFileSync(claudeMdPath, ['# CLAUDE.md', '- Items: ' + OLD[0], '- **Auto-expiry review ledgers:** ' + OLD[1], '- ' + edited, ''].join('\n'));
+      run();
+      const after = fs.readFileSync(claudeMdPath, 'utf8');
+      expect(after).toContain('- Items: ' + NEW[0]);
+      expect(after).toContain(NEW[1] + ', measures age from the latest dependency probe.');
+      expect(after).not.toContain(OLD[0]);
+      expect(after).toContain(edited);
+      expect(run().upgraded).not.toContain('CLAUDE.md: a promise no longer ends by its age');
+      expect(fs.readFileSync(claudeMdPath, 'utf8')).toBe(after);
+    });
+  });
 });

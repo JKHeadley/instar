@@ -17,6 +17,9 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { applyDefaults, getMigrationDefaults } from '../../src/config/ConfigDefaults.js';
 import type { InstarConfig } from '../../src/core/types.js';
 
+/** Giving up a promise in a conversation needs a look into it first: here nobody asked for it and nobody was told. */
+const LOOKED = { origin: 'neither' as const, searched: 'the words of the promise, last week' };
+
 const AUTH = 'test-promise-review-e2e';
 
 async function boot(developmentAgent: boolean) {
@@ -72,7 +75,7 @@ describe('promise review lifecycle (e2e)', () => {
     expect(q.body).toMatchObject({ enabled: true, closureDryRun: true });
     expect(q.body.items.map((r: { id: string }) => r.id)).toContain(id);
     const a = await request(dev.app).post('/commitments/review/apply').set(auth)
-      .send({ runId: 'e2e-1', decisions: [{ id, action: 'archive', kind: 'obsolete', reason: 'nothing left to check here' }] }).expect(200);
+      .send({ runId: 'e2e-1', decisions: [{ id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'nothing left to check here' }] }).expect(200);
     expect(a.body.results[0].outcome).toBe('would-apply');
     expect(dev.tracker.get(id)!.status).toBe('pending');
     const audit = fs.readFileSync(path.join(dev.stateDir, 'logs', 'promise-review.jsonl'), 'utf-8');

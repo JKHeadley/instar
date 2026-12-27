@@ -15,6 +15,9 @@ import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { OrderBlock } from '../../src/orders/orderModel.js';
 
+/** Giving up a promise in a conversation needs a look into it first: here nobody asked for it and nobody was told. */
+const LOOKED = { origin: 'neither' as const, searched: 'the words of the promise, last week' };
+
 let stateDir: string;
 let projectDir: string;
 let t: CommitmentTracker;
@@ -214,34 +217,34 @@ describe('apply — the floor', () => {
 
   it('a closure needs an assessed priority', async () => {
     const a = mk();
-    const out = await review.apply('r1', [{ id: a.id, action: 'archive', kind: 'obsolete', reason: 'the run this was for ended' }]);
+    const out = await review.apply('r1', [{ id: a.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'the run this was for ended' }]);
     expect(out.results[0].refusal).toBe('closure-needs-assessed-priority');
     // a priority set in the SAME closing decision does not count: it must come from an earlier decision
-    const same = await review.apply('r2', [{ id: mk().id, action: 'archive', kind: 'obsolete', priority: 'low', reason: 'the run this was for ended' }]);
+    const same = await review.apply('r2', [{ id: mk().id, action: 'archive', kind: 'obsolete', ...LOOKED, priority: 'low', reason: 'the run this was for ended' }]);
     expect(same.results[0].refusal).toBe('closure-needs-assessed-priority');
     const row = mk();
     await review.apply('r3', [{ id: row.id, action: 'prioritize', priority: 'low', reason: 'a leftover from an old run' }]);
     // a fresh runId in the same session cannot close it: the priority is under an hour old
-    const rotated = await review.apply('r4', [{ id: row.id, action: 'archive', kind: 'obsolete', reason: 'the run this was for ended' }]);
+    const rotated = await review.apply('r4', [{ id: row.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'the run this was for ended' }]);
     expect(rotated.results[0].refusal).toBe('closure-needs-assessed-priority');
     settle(row.id);
-    const ok = await review.apply('r5', [{ id: row.id, action: 'archive', kind: 'obsolete', reason: 'the run this was for ended' }]);
+    const ok = await review.apply('r5', [{ id: row.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'the run this was for ended' }]);
     expect(ok.results[0].outcome).toBe('applied');
   });
 
   it('a closure refused for no stored priority keeps the offered priority, and the row closes on the next run', async () => {
     const a = mk();
-    const first = await review.apply('n1', [{ id: a.id, action: 'archive', kind: 'obsolete', priority: 'low', reason: 'the run it was for ended' }]);
+    const first = await review.apply('n1', [{ id: a.id, action: 'archive', kind: 'obsolete', ...LOOKED, priority: 'low', reason: 'the run it was for ended' }]);
     expect(first.results[0].refusal).toBe('closure-needs-assessed-priority');
     expect(t.get(a.id)).toMatchObject({ priority: 'low', prioritySetBy: 'promise-review', status: 'pending' });
     // a second apply in the SAME run cannot close it
-    const same = await review.apply('n1', [{ id: a.id, action: 'archive', kind: 'obsolete', reason: 'the run it was for ended' }]);
+    const same = await review.apply('n1', [{ id: a.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'the run it was for ended' }]);
     expect(same.results[0].refusal).toBe('closure-needs-assessed-priority');
     // it is due again within the next 6 h run, not a week later
     const sevenHoursAgo = new Date(Date.now() - 7 * 3_600_000).toISOString(); // ONE instant: the follow-up test compares them for equality
     await t.mutate(a.id, (c) => ({ ...c, lastReviewedAt: sevenHoursAgo, prioritySetAt: sevenHoursAgo }));
     expect(review.queue().items.map((r) => r.id)).toContain(a.id);
-    const next = await review.apply('n2', [{ id: a.id, action: 'archive', kind: 'obsolete', reason: 'the run it was for ended' }]);
+    const next = await review.apply('n2', [{ id: a.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'the run it was for ended' }]);
     expect(next.results[0].outcome).toBe('applied');
   });
 
@@ -250,7 +253,7 @@ describe('apply — the floor', () => {
     expect(a.everHigh).toBe(true);
     t.setPriority(a.id, 'low', 'someone lowered it', 'agent');
     settle(a.id);
-    const out = await review.apply('e1', [{ id: a.id, action: 'archive', kind: 'obsolete', reason: 'probably not needed now' }]);
+    const out = await review.apply('e1', [{ id: a.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'probably not needed now' }]);
     expect(out.results[0].refusal).toBe('waiting-needs-evidence');
   });
 
@@ -309,15 +312,15 @@ describe('apply — the floor', () => {
 
   it('a row a person is or was waiting on cannot be archived or downgraded without evidence', async () => {
     const high = mk({ priority: 'high' });
-    const r1 = await review.apply('r1', [{ id: high.id, action: 'archive', kind: 'obsolete', reason: 'probably no longer needed' }]);
+    const r1 = await review.apply('r1', [{ id: high.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'probably no longer needed' }]);
     expect(r1.results[0].refusal).toBe('waiting-needs-evidence');
     const r2 = await review.apply('r2', [{ id: high.id, action: 'prioritize', priority: 'low', reason: 'downgrade it' }]);
     expect(r2.results[0].refusal).toBe('high-downgrade-needs-evidence');
     const dated = mk({ priority: 'normal', checkInAt: new Date(Date.now() + 86_400_000).toISOString() });
-    const r3 = await review.apply('r3', [{ id: dated.id, action: 'archive', kind: 'obsolete', reason: 'moment has passed now' }]);
+    const r3 = await review.apply('r3', [{ id: dated.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'moment has passed now' }]);
     expect(r3.results[0].refusal).toBe('waiting-needs-evidence');
     // unverifiable proof (a message) keeps a waiting row open
-    const r4 = await review.apply('r4', [{ id: high.id, action: 'archive', kind: 'obsolete', reason: 'the user withdrew the ask', evidence: 'user said on 11-03 it is not needed', evidenceRef: { kind: 'message', ref: 'topic 42 msg 99' } }]);
+    const r4 = await review.apply('r4', [{ id: high.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'the user withdrew the ask', evidence: 'user said on 11-03 it is not needed', evidenceRef: { kind: 'message', ref: 'topic 42 msg 99' } }]);
     expect(r4.results[0].refusal).toBe('waiting-needs-resolved-evidence');
     // a resolved reference (the replacing promise was delivered) lets it close
     const replacement = mk({ priority: 'normal', agentResponse: 'the replacement' });
@@ -338,11 +341,11 @@ describe('apply — the floor', () => {
     const task = mk({ priority: 'normal' });
     const out = await review.apply('r1', [
       { id: rule.id, action: 'deliver', evidence: 'rule followed for weeks', evidenceRef: { kind: 'other', ref: 'x' } },
-      { id: rule.id, action: 'archive', kind: 'obsolete', reason: 'no longer relevant now' },
+      { id: rule.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'no longer relevant now' },
     ]);
     expect(out.results[0].refusal).toBe('behavioral-never-delivered');
     expect(out.results[1].refusal).toBe('duplicate-decision');
-    const r2 = await review.apply('r2', [{ id: rule.id, action: 'archive', kind: 'obsolete', reason: 'no longer relevant now' }]);
+    const r2 = await review.apply('r2', [{ id: rule.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'no longer relevant now' }]);
     expect(r2.results[0].refusal).toBe('behavioral-needs-supersession');
     const r3 = await review.apply('r3', [{ id: rule.id, action: 'archive', kind: 'duplicate', duplicateOf: task.id, reason: 'same as the task row' }]);
     expect(r3.results[0].refusal).toBe('duplicate-target-invalid');
@@ -364,7 +367,7 @@ describe('apply — the floor', () => {
 
   it('repeated evidence wording is audited as a signal, not refused', async () => {
     const rows = [mk({ priority: 'low' }), mk({ priority: 'low' }), mk({ priority: 'low' })];
-    const out = await review.apply('r1', rows.map((r) => ({ id: r.id, action: 'archive' as const, kind: 'obsolete' as const, reason: 'old window program ended' })));
+    const out = await review.apply('r1', rows.map((r) => ({ id: r.id, action: 'archive' as const, kind: 'obsolete' as const, ...LOOKED, reason: 'old window program ended' })));
     expect(out.results.map((r) => r.outcome)).toEqual(['applied', 'applied', 'applied']);
     expect(auditLines().every((l) => l.evidenceReused === true)).toBe(true);
   });
@@ -382,15 +385,15 @@ describe('apply — the floor', () => {
   it('caps closures per run and per day; a capped row is NOT stamped and stays due', async () => {
     cfg.maxClosuresPerRun = 2;
     const rows = Array.from({ length: 3 }, (_, i) => mk({ priority: 'low', agentResponse: `p${i}` }));
-    const out = await review.apply('r1', rows.map((r, i) => ({ id: r.id, action: 'archive' as const, kind: 'obsolete' as const, reason: `ended run number ${i}` })));
+    const out = await review.apply('r1', rows.map((r, i) => ({ id: r.id, action: 'archive' as const, kind: 'obsolete' as const, ...LOOKED, reason: `ended run number ${i}` })));
     expect(out.results.map((r) => r.outcome)).toEqual(['applied', 'applied', 'capped']);
     expect(t.get(rows[2].id)!.lastReviewedAt).toBeUndefined();
     // a second request — same runId or a rotated one — is still capped (a rolling hour, not per request)
-    const again = await review.apply('r1b', [{ id: rows[2].id, action: 'archive', kind: 'obsolete', reason: 'ended run number 2' }]);
+    const again = await review.apply('r1b', [{ id: rows[2].id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'ended run number 2' }]);
     expect(again.results[0].outcome).toBe('capped');
     cfg.maxClosuresPerRun = 50;
     cfg.maxClosuresPerDay = 2;
-    const day = await review.apply('r2', [{ id: rows[2].id, action: 'archive', kind: 'obsolete', reason: 'ended run number 2' }]);
+    const day = await review.apply('r2', [{ id: rows[2].id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'ended run number 2' }]);
     expect(day.results[0].outcome).toBe('capped');
   });
 
@@ -398,9 +401,9 @@ describe('apply — the floor', () => {
     cfg.maxClosuresPerRun = 1;
     const a = mk({ priority: 'low', agentResponse: 'a1' });
     const b = mk({ priority: 'low', agentResponse: 'b1' });
-    await review.apply('rc', [{ id: a.id, action: 'archive', kind: 'obsolete', reason: 'first obsolete row here' }]);
+    await review.apply('rc', [{ id: a.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'first obsolete row here' }]);
     review.reopen(a.id, 'reopened on purpose');
-    const out = await review.apply('rc', [{ id: b.id, action: 'archive', kind: 'obsolete', reason: 'second obsolete row here' }]);
+    const out = await review.apply('rc', [{ id: b.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'second obsolete row here' }]);
     expect(out.results[0].outcome).toBe('capped');
   });
 
@@ -418,7 +421,7 @@ describe('apply — the floor', () => {
   it('closure shadow: would-apply stamps the review with the decision but closes nothing', async () => {
     cfg.closureDryRun = true;
     const a = mk({ priority: 'low' });
-    const out = await review.apply('r1', [{ id: a.id, action: 'archive', kind: 'obsolete', reason: 'the window run ended' }]);
+    const out = await review.apply('r1', [{ id: a.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'the window run ended' }]);
     expect(out.results[0].outcome).toBe('would-apply');
     expect(t.get(a.id)).toMatchObject({ status: 'pending', reviewCount: 1 });
     expect(t.get(a.id)!.shadowDecision).toMatch(/^would-archive:obsolete/);
@@ -430,7 +433,7 @@ describe('apply — the floor', () => {
     const done = mk();
     t.deliver(done.id);
     const out = await review.apply('r1', [
-      { id: a.id, action: 'archive', kind: 'obsolete', reason: 'nobody is waiting now' },
+      { id: a.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'nobody is waiting now' },
       { id: done.id, action: 'keep' },
       { id: 'CMT-999999', action: 'keep' },
     ]);
@@ -454,7 +457,7 @@ describe('apply — the floor', () => {
     const a = t.record({ type: 'one-time-action', userRequest: 'u', agentResponse: 'minted row', priority: 'low' });
     settle(a.id);
     await t.mutate(a.id, (c) => ({ ...c, topicId: -5 }));
-    const out = await review.apply('mt', [{ id: a.id, action: 'archive', kind: 'obsolete', reason: 'the conversation moved on' }]);
+    const out = await review.apply('mt', [{ id: a.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'the conversation moved on' }]);
     expect(out.results[0].refusal).toBe('minted-topic-not-closable');
   });
 
@@ -469,7 +472,7 @@ describe('apply — the floor', () => {
 
   it('audits every decision with source, before/after and the shadow flag', async () => {
     const a = mk({ priority: 'low', source: 'sentinel', agentResponse: 'sentinel row' });
-    await review.apply('r1', [{ id: a.id, action: 'archive', kind: 'obsolete', reason: 'conversation moved on' }]);
+    await review.apply('r1', [{ id: a.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'conversation moved on' }]);
     const [line] = auditLines();
     expect(line).toMatchObject({ runId: 'r1', id: a.id, action: 'archive', outcome: 'applied', source: 'sentinel', statusBefore: 'pending', statusAfter: 'withdrawn', kind: 'obsolete', closureDryRun: false });
   });
@@ -478,7 +481,7 @@ describe('apply — the floor', () => {
 describe('reopen', () => {
   it('undoes a review closure inside the window, audited; refuses anything else', async () => {
     const a = mk({ priority: 'low' });
-    await review.apply('r1', [{ id: a.id, action: 'archive', kind: 'obsolete', reason: 'conversation moved on' }]);
+    await review.apply('r1', [{ id: a.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'conversation moved on' }]);
     expect(review.reopen(a.id, '')).toEqual({ ok: false, error: 'reason-required' });
     const out = review.reopen(a.id, 'still wanted by the user');
     expect(out.ok).toBe(true);
@@ -490,9 +493,40 @@ describe('reopen', () => {
     expect(review.reopen(p.id, 'nothing to undo')).toEqual({ ok: false, error: 'not-closed' });
 
     const c = mk({ priority: 'low', agentResponse: 'c' });
-    await review.apply('r2', [{ id: c.id, action: 'archive', kind: 'obsolete', reason: 'window program ended' }]);
+    await review.apply('r2', [{ id: c.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'window program ended' }]);
     await t.mutate(c.id, (x) => ({ ...x, resolvedAt: '2020-01-01T00:00:00.000Z' }));
     expect(review.reopen(c.id, 'too late now')).toEqual({ ok: false, error: 'reopen-window-passed' });
+  });
+
+  it('a promise that ended by time is reopened at any time, keeps that end on record, and stays open', async () => {
+    const a = mk({ agentResponse: 'I will sort the examples', expiresAt: '2020-01-01T00:00:00.000Z' });
+    t.verify();
+    expect(t.get(a.id)).toMatchObject({ status: 'expired', resolution: 'Expired' });
+    await t.mutate(a.id, (x) => ({ ...x, resolvedAt: '2020-01-01T00:00:00.000Z' }));
+    const resumed: string[] = [];
+    t.on('resumed', (c: Commitment) => resumed.push(c.id));
+    expect(review.reopen(a.id, 'the examples are still unsorted').ok).toBe(true);
+    expect(resumed).toEqual([a.id]);
+    t.verify();
+    expect(t.get(a.id)).toMatchObject({ status: 'pending', reopenCount: 1, priorClosures: [{ status: 'expired', resolution: 'Expired', reopenReason: 'the examples are still unsorted' }] });
+    expect(t.getActive().map((c) => c.id)).toContain(a.id);
+  });
+
+  it('a reopened promise keeps an end date that is still ahead', async () => {
+    const later = new Date(Date.now() + 86_400_000).toISOString();
+    const a = mk({ expiresAt: later });
+    t.deliver(a.id);
+    expect(review.reopen(a.id, 'closed too early').ok).toBe(true);
+    expect(t.get(a.id)!.expiresAt).toBe(later);
+  });
+
+  it('an order and a rule that ended by time are not reopened here', async () => {
+    const o = mk({ topicId: undefined, order: { orderId: 'ord_example' } as Commitment['order'] });
+    t.expire(o.id);
+    expect(review.reopen(o.id, 'do it after all')).toEqual({ ok: false, error: 'reopen-order' });
+    const r = mk({ type: 'behavioral', behavioralRule: 'use short example names', expiresAt: '2020-01-01T00:00:00.000Z' });
+    t.verify();
+    expect(review.reopen(r.id, 'want the rule back')).toEqual({ ok: false, error: 'reopen-behavioral-expired' });
   });
 
   it('a reopened duplicate archive is not silently re-closed by the graveyard reconciler', async () => {
@@ -510,7 +544,7 @@ describe('reopen', () => {
     cfg.closureDryRun = true;
     cfg.maxClosuresPerRun = 1;
     const rows = [mk({ priority: 'low', agentResponse: 's1' }), mk({ priority: 'low', agentResponse: 's2' })];
-    const out = await review.apply('rs', rows.map((r, i) => ({ id: r.id, action: 'archive' as const, kind: 'obsolete' as const, reason: `obsolete shadow row ${i}` })));
+    const out = await review.apply('rs', rows.map((r, i) => ({ id: r.id, action: 'archive' as const, kind: 'obsolete' as const, ...LOOKED, reason: `obsolete shadow row ${i}` })));
     expect(out.results.map((r) => r.outcome)).toEqual(['would-apply', 'capped']);
   });
 

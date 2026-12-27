@@ -7,12 +7,19 @@ import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
+import type { OrderBlock } from '../../src/orders/orderModel.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
 
 function createMockSessionManager() {
   return { listRunningSessions: () => [], getSession: () => null };
 }
+
+/** An order between two of our own sessions: the only kind of row that ends by its age. */
+const ORDER: OrderBlock = {
+  orderId: 'ord_example', issuer: { conversationKey: 'telegram:1', verified: true }, assignee: { conversationKey: 'telegram:2' },
+  expectedResult: 'example result', kind: 'routine', dueAt: '2026-06-01T12:00:00.000Z', createdAt: '2026-06-01T08:00:00.000Z', history: [],
+};
 
 describe('Commitment auto-expiry API lifecycle', () => {
   let tmpDir: string;
@@ -87,7 +94,7 @@ describe('Commitment auto-expiry API lifecycle', () => {
 
     const id = created.body.id;
     const old = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
-    await tracker.mutate(id, c => ({ ...c, createdAt: old }));
+    await tracker.mutate(id, c => ({ ...c, createdAt: old, order: ORDER }));
 
     expect(tracker.sweepAutoExpiry(now).expired).toBe(1);
 
@@ -116,7 +123,7 @@ describe('Commitment auto-expiry API lifecycle', () => {
       .expect(201);
     const id = created.body.id;
     // A hold-only PATCH works even on a row whose beacon shape a beacon PATCH would refuse.
-    await tracker.mutate(id, c => ({ ...c, beaconEnabled: true, topicId: undefined }));
+    await tracker.mutate(id, c => ({ ...c, beaconEnabled: true, topicId: undefined, order: ORDER }));
     await tracker.mutate(id, c => ({ ...c, createdAt: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString() }));
 
     await request(app).patch(`/commitments/${id}`).set(auth()).send({ autoExpiryHold: 'yes' }).expect(400);
@@ -128,5 +135,23 @@ describe('Commitment auto-expiry API lifecycle', () => {
 
     await request(app).patch(`/commitments/${id}`).set(auth()).send({ autoExpiryHold: null }).expect(200);
     expect(tracker.sweepAutoExpiry(now).expired).toBe(1);
+  });
+
+  it('a promise stays in the active view however old it is, and one that ended by time comes back when it is reopened', async () => {
+    const created = await request(app).post('/commitments').set(auth())
+      .send({ type: 'one-time-action', userRequest: 'Water the example plants', agentResponse: 'I will', followThroughOptOutReason: 'no date was named' })
+      .expect(201);
+    const id = created.body.id;
+    await tracker.mutate(id, c => ({ ...c, createdAt: new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000).toISOString() }));
+    expect(tracker.sweepAutoExpiry(now)).toMatchObject({ expired: 0, leftOpen: { 'opted-out': 1 } });
+    const activeIds = async () => (await request(app).get('/commitments?status=active').set(auth()).expect(200)).body.commitments.map((c: any) => c.id);
+    expect(await activeIds()).toContain(id);
+
+    // As an earlier version left it: ended by its age, long ago.
+    await tracker.mutate(id, c => ({ ...c, status: 'expired', resolvedAt: '2026-01-05T12:00:00.000Z', resolution: 'auto-expired' }));
+    expect(await activeIds()).not.toContain(id);
+    const back = await request(app).post(`/commitments/${id}/reopen`).set(auth()).send({ reason: 'the plants still need water' }).expect(200);
+    expect(back.body).toMatchObject({ reopened: true, commitment: { status: 'pending', priorClosures: [{ status: 'expired', resolution: 'auto-expired' }] } });
+    expect(await activeIds()).toContain(id);
   });
 });

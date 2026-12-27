@@ -4,7 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
+import type { OrderBlock } from '../../src/orders/orderModel.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+
+/** An order between two of our own sessions: the only kind of row that ends by its age. */
+const ORDER: OrderBlock = {
+  orderId: 'ord_example', issuer: { conversationKey: 'telegram:1', verified: true }, assignee: { conversationKey: 'telegram:2' },
+  expectedResult: 'example result', kind: 'routine', dueAt: '2026-06-01T12:00:00.000Z', createdAt: '2026-06-01T08:00:00.000Z', history: [],
+};
 
 describe('CommitmentTracker auto-expiry lifecycle', () => {
   let dir: string | null = null;
@@ -36,8 +43,10 @@ describe('CommitmentTracker auto-expiry lifecycle', () => {
       type: 'one-time-action',
       userRequest: 'merge when green',
       agentResponse: 'I will merge it when CI is green',
+      order: ORDER,
     });
-    await first.mutate(c.id, cur => ({ ...cur, createdAt: old }));
+    const promise = first.record({ type: 'one-time-action', userRequest: 'name the example', agentResponse: 'I will name it' });
+    for (const x of [c, promise]) await first.mutate(x.id, cur => ({ ...cur, createdAt: old }));
 
     const report = first.sweepAutoExpiry(now);
     expect(report.expired).toBe(1);
@@ -49,6 +58,7 @@ describe('CommitmentTracker auto-expiry lifecycle', () => {
     });
     expect(second.get(c.id)?.status).toBe('expired');
     expect(second.getActive().map(active => active.id)).not.toContain(c.id);
+    expect(second.getActive().map(active => active.id)).toContain(promise.id);
     expect(second.sweepAutoExpiry(now).expired).toBe(0);
   });
 });
