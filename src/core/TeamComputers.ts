@@ -16,7 +16,7 @@
  * Nothing here decides access on its own: callers add the key ledger's revocation check (not in the log).
  */
 import type { TeamAccessState, ComputerRowEvent } from './TeamAccessLog.js';
-import type { ComputerBindEvent } from './TeamAccessEvents.js';
+import { OWNER_LINKED, type ComputerBindEvent } from './TeamAccessEvents.js';
 import { mergeDefaults } from './mergeDefaults.js';
 
 const DAY_MS = 86_400_000;
@@ -127,7 +127,7 @@ export function computerHomeHosts(state: TeamAccessState, nowMs: number): Set<st
     if (s && typeof s.host === 'string' && s.host) out.add(s.host.toLowerCase());
   }
   for (const l of state.browserLinks.values()) {
-    if (l.unbound || !state.people.has(l.boundTo) || !(Date.parse(l.expiresAt) > nowMs)) continue;
+    if (l.unbound || (l.boundTo !== OWNER_LINKED && !state.people.has(l.boundTo)) || !(Date.parse(l.expiresAt) > nowMs)) continue;
     const h = linkedBrowserHost(l.signed?.bodyB64);
     if (h) out.add(h);
   }

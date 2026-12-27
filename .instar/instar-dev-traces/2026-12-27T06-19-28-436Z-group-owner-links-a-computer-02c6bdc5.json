@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "slug": "group-owner-links-a-computer",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T06:19:28.436Z",
+  "artifactPath": "upgrades/side-effects/group-owner-links-a-computer.md",
+  "artifactSha256": "c4a07b6103d0ac14508fb1aaf0fb9c59740a9466efa72850d37e394544a568fd",
+  "coveredFiles": [
+    "dashboard/docs/doc-page-model.js",
+    "site/src/lib/computer-link-fallback.html",
+    "src/core/MobileDeviceKeys.ts",
+    "src/core/TeamAccessEvents.ts",
+    "src/core/TeamComputers.ts",
+    "src/core/localOwnerTicket.ts",
+    "src/data/awareness/instar-documents.md",
+    "src/documents/originCheck.ts",
+    "src/server/AgentServer.ts",
+    "src/server/documentLinkRoutes.ts",
+    "src/server/historyAcquisitionRoutes.ts",
+    "src/server/mobileLocalOwnerDevice.ts",
+    "src/server/mobilePairingRoutes.ts",
+    "tests/e2e/documents-link-boundaries.test.ts",
+    "tests/integration/documents-link.test.ts",
+    "tests/integration/history-acquisition-chat.test.ts",
+    "tests/unit/documents-link-words.test.ts",
+    "tests/unit/mobile-local-owner-device.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It opens a path that members already use to the owner, for documents only, and adds no new kind of access.",
+  "eli16Path": "upgrades/side-effects/owner-links-a-computer.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-owner-links-a-computer.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fc69e36fb68dfa54d52d14fb779aec228b925673c5954135d0f08eadfbed76f9",
+    "excludedPaths": [],
+    "withheldPathCount": 7,
+    "checkedAt": "2026-12-27T06:19:29.562Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

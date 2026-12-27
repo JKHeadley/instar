@@ -153,7 +153,7 @@ export function mountLocalOwnerDeviceRoute(app: Application, svc: MobilePairingS
     // the revoke route does. The person is told.
     if (ticket.replaces?.length && DeviceRegistry.hasActiveOwner(devices)) {
       const named = new Set(ticket.replaces);
-      const owners = devices.filter((d) => d.status === 'active' && (d.role === undefined || d.role === 'owner'));
+      const owners = devices.filter((d) => d.status === 'active' && !d.scope && (d.role === undefined || d.role === 'owner'));
       if (!selfMachineId) { removeLocalOwnerTicket(stateDir); refuse(409, 'machine-identity-missing', 'This agent does not know which computer it is on yet, so the earlier app connection cannot be replaced. Restart the agent and try again.'); return; }
       if (!owners.every((d) => named.has(d.id) && d.localBinding?.machineId === selfMachineId)) { removeLocalOwnerTicket(stateDir); refuse(409, 'owner-device-exists'); return; }
       // A held key keeps the ticket (the app may retry with a different key); the two refusals above

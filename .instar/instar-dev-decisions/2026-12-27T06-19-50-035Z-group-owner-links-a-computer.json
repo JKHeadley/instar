@@ -1,0 +1,199 @@
+{
+  "ts": "2026-12-27T06:19:50.035Z",
+  "slug": "group-owner-links-a-computer",
+  "headCommit": "1125e970d28c49e0465bffc932fcc5483b5b6568",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 12,
+  "loc": 208,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/docs/doc-page-model.js",
+      "src/core/MobileDeviceKeys.ts",
+      "src/core/TeamAccessEvents.ts",
+      "src/core/TeamComputers.ts",
+      "src/core/localOwnerTicket.ts",
+      "src/data/awareness/instar-documents.md",
+      "src/documents/originCheck.ts",
+      "src/server/AgentServer.ts",
+      "src/server/documentLinkRoutes.ts",
+      "src/server/historyAcquisitionRoutes.ts",
+      "src/server/mobileLocalOwnerDevice.ts",
+      "src/server/mobilePairingRoutes.ts"
+    ],
+    "addedLines": 136,
+    "deletedLines": 72
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fc69e36fb68dfa54d52d14fb779aec228b925673c5954135d0f08eadfbed76f9",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It opens a path that members already use to the owner, for documents only, and adds no new kind of access.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T06-19-28-436Z-group-owner-links-a-computer-02c6bdc5.json",
+      "hash": "518be2d1c8b8a9fe5a7c48a77e9199d7d83427f4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-owner-links-a-computer.md",
+      "hash": "214818d8d3135fd2483755c5805429a3104e2d38",
+      "stagedHash": "214818d8d3135fd2483755c5805429a3104e2d38"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 175
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 155
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 113
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 286
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 196
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 147
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 144
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 301
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1969
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 998
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/docs/doc-page-model.js",
+        "added": 6,
+        "deleted": 7,
+        "baseBlob": "a61e146ee0c093a9b83cbddb23bc96366df5edb9",
+        "stagedBlob": "58808b8d46a960a5d9e7cf3bfaded06e0d0b954f"
+      },
+      {
+        "path": "src/core/MobileDeviceKeys.ts",
+        "added": 6,
+        "deleted": 6,
+        "baseBlob": "7c7ca131d44067e9b440c15f26e8aa07feb2db04",
+        "stagedBlob": "ec0a6d044a430485e4fe1cd459e5eb7250dd3e71"
+      },
+      {
+        "path": "src/core/TeamAccessEvents.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "cd93a8948812ed46fd393b91b271f1ad64e03e85",
+        "stagedBlob": "69749971bcf66870c69e74ecdbebba361e610424"
+      },
+      {
+        "path": "src/core/TeamComputers.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "840e9b333f7ebc13adae47dd9280bad483552bf1",
+        "stagedBlob": "793e0206057b896474655b2551f4b113dabc5de1"
+      },
+      {
+        "path": "src/core/localOwnerTicket.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "00ba5e35e9ec79fe086bbcef8d164af6c13884be",
+        "stagedBlob": "825a1af22cc37a40e59227b213ae182609d49374"
+      },
+      {
+        "path": "src/data/awareness/instar-documents.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "75b5fa5eded47cebe40c12726785ed019b6905f2",
+        "stagedBlob": "04ddb3cb28a100dcf9f3cdfb1da7f36326918bff"
+      },
+      {
+        "path": "src/documents/originCheck.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "bb9edcc0c959fcc1b7c0e68a7ec1c64e103dfa65",
+        "stagedBlob": "021cb65bd456fc07174e2f41ca07dc4fbb1ed5fa"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 23,
+        "deleted": 10,
+        "baseBlob": "ad6f51835e75cdf45645a9698cc55f726839fc5f",
+        "stagedBlob": "045cbce97a548ce0cd154fe5cd5026e9c0751daf"
+      },
+      {
+        "path": "src/server/documentLinkRoutes.ts",
+        "added": 69,
+        "deleted": 37,
+        "baseBlob": "4376a823b162f08894cffe1c95d06e22405db2fb",
+        "stagedBlob": "4d2f009b686c35c5863cd5d1319024bfdf3d8990"
+      },
+      {
+        "path": "src/server/historyAcquisitionRoutes.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "882ff5586ba9d6f688e3df86c656ed8c4c6a8118",
+        "stagedBlob": "175ddd27d566bbf379d0bcbca27fb568d6fbe216"
+      },
+      {
+        "path": "src/server/mobileLocalOwnerDevice.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b841e6dcf4838bf3c8bc6487afc83343f5c84b27",
+        "stagedBlob": "3636b12701c89ebd7242badd82689fb9e25997b5"
+      },
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "ab5c0bdddcb8f57782f21486181b4c10caf0f1a6",
+        "stagedBlob": "32dd2653b29fca81bcc7870f7981b65fc85f351c"
+      }
+    ]
+  }
+}

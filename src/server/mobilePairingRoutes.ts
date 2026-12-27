@@ -729,7 +729,8 @@ export class MobilePairingService {
       // 'owner' (as a team request already binds them), browsers as 'owner-browser', which never
       // counts as the owner in this log.
       const boundTo = d.role === 'team' ? d.userId : (d.role ?? 'owner') === 'owner' ? (isBrowserDevice(d) ? 'owner-browser' : 'owner') : null;
-      if (!boundTo || (d.role === 'team' && isBrowserDevice(d))) continue;
+      // A linked computer (`scope`), a member's or the owner's, keeps the binding its link wrote (`browser-bind`).
+      if (!boundTo || (isBrowserDevice(d) && (d.role === 'team' || d.scope))) continue;
       if (log.state().bindings.get(keyHash) !== boundTo) log.appendMachineEvents([{ type: 'phone-bind', keyHash, deviceId: d.id, boundTo }]);
     }
   }
@@ -2146,6 +2147,11 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
       res.status(500).json(storageErrorResponse({ error: 'Could not record the revocation. Try again.' }, svc.deps.stateDir));
       return;
     }
+    // A linked computer removed here ends in the team log too, as with Forget (instar-document-viewer §3.6a),
+    // so comments it wrote before still stand on every machine.
+    if (held && existing?.scope && existing.browserPublicKey) {
+      try { svc.teamLog()?.appendMachineEvents([{ type: 'browser-unbind', keyHash: deviceKeyHashOf(existing.browserPublicKey), deviceId: id }]); } catch (err) { svc.reportTeamFault('Documents.linkRemove', err); } // @silent-fallback-ok — reported; the ledger row above already ends the computer everywhere
+    }
     if (held) dropApproverClaimFor(id); // piece 3a: a revoked device's claim is dropped
     if (held) { svc.confirm.drop(id); featureEvidence.record('mobilePairing', { kind: 'fired', reason: 'revoked here', context: { deviceId: id, by: p.kind, heldHere: true, ...(requestedBy && requestedBy !== id ? { requestedBy } : {}) } }); res.json({ revoked: true, machine: deps.selfMachineId ?? null }); return; }
     // A request another machine passed on is answered for this machine only.
@@ -3345,7 +3351,7 @@ export function deviceAuthenticator(svc: MobilePairingService) {
     if (admittedAtComputer(peek) && !rule.browser && !AT_COMPUTER_EXTRA_ROUTES.some(([m, re]) => m === req.method && re.test(pathNorm))) {
       return refuse(403, 'cannot-approve-yet');
     }
-    // A member's linked computer (instar-document-viewer §3.6a) is scoped to documents: its page reads
+    // A linked computer, a member's or the owner's (instar-document-viewer §3.6a), is scoped to documents: its page reads
     // and writes never come through here, and the one route it may use is the Send template for the
     // opened document into that document's own conversation (a guest's computer: nothing).
     if (browserDevice && peek!.scope) {

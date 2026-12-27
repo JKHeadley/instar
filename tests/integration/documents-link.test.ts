@@ -18,6 +18,10 @@ import { DOC_PAGE_PATH } from '../../src/server/middleware.js';
 const tmp: string[] = [];
 afterEach(() => { for (const d of tmp.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/documents-link.test.ts' }); });
 
+/** Stored in the replicated log for good, so the test names the stored value itself. */
+const OWNER_LINKED = 'owner:linked-computer';
+/** A time as the iPhone app writes it: no milliseconds. */
+const appTime = (ms: number): string => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
 const HOST = 'echo.example.dev';
 function rawKey(): string {
   const { publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -25,7 +29,7 @@ function rawKey(): string {
   return Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]).toString('base64url');
 }
 
-function setup(tier: 'member' | 'guest' = 'member') {
+function setup(tier: 'member' | 'guest' = 'member', config: Record<string, unknown> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doclink-')); tmp.push(dir);
   const clock = { t: Date.parse('2026-11-10T20:00:00Z') };
   const devices = new DeviceRegistry(dir, () => clock.t);
@@ -51,12 +55,14 @@ function setup(tier: 'member' | 'guest' = 'member') {
     },
     teamLog: () => ({
       healthState: () => log.health,
+      ensureConfinedFile: () => undefined,
       wasRemoved: (k: string) => log.removed.has(k),
       state: () => state,
       appendMachineEvents: (evs: Array<Record<string, unknown>>) => {
         if (log.failAppend) throw new Error('disk full');
         for (const e of evs) {
           events.push(e);
+          if (e.type === 'phone-bind') state.bindings.set(e.keyHash as string, e.boundTo as string);
           if (e.type === 'browser-bind') { state.bindings.set(e.keyHash as string, e.boundTo as string); state.browserLinks.set(e.keyHash as string, e); }
           if (e.type === 'browser-unbind') { state.bindings.delete(e.keyHash as string); const l = state.browserLinks.get(e.keyHash as string); if (l) state.browserLinks.set(e.keyHash as string, { ...l, unbound: true }); }
         }
@@ -72,7 +78,7 @@ function setup(tier: 'member' | 'guest' = 'member') {
     if (req.path.startsWith('/mobile/') && req.headers['x-test-device']) (req as unknown as Record<string, unknown>).instarPrincipal = { kind: 'device', deviceId: req.headers['x-test-device'] };
     next();
   });
-  a.use(createDocumentLinkRoutes({ config: () => ({ developmentAgent: true }), pairing: () => svc as never, machineId: () => 'm_studio', isOwnHost: (h) => h === HOST, now: () => clock.t }));
+  a.use(createDocumentLinkRoutes({ config: () => ({ developmentAgent: true, ...config }), pairing: () => svc as never, machineId: () => 'm_studio', isOwnHost: (h) => h === HOST, now: () => clock.t }));
   return { a, phone, phoneKey, svc, events, clock, devices, revoked, activations, log, faults };
 }
 
@@ -84,24 +90,87 @@ async function link(s: ReturnType<typeof setup>, key = rawKey(), over: Record<st
   return { r, nonce: n.body.nonce as string, key };
 }
 
-describe('linking a member computer', () => {
-  it('directs a paired owner to browser approval even when no team log exists', async () => {
-    const s = setup();
+describe('the owner links their own computer (§3.6a item 7)', () => {
+  /** An owner's phone on an agent that never shared anything: no team log yet. */
+  function ownerSetup(config: Record<string, unknown> = {}) {
+    const s = setup('member', config);
     s.log.health = 'absent';
-    const owner = s.devices.createPending({ deviceName: 'Owner iPhone', label: null, publicKey: rawKey(), host: HOST });
-    if (!owner.ok) throw new Error('owner setup failed');
-    s.devices.applyConfirm(owner.device.id, { ok: true });
-    for (const path of ['/mobile/browsers/link/lookup', '/mobile/browsers/link']) {
-      const result = await request(s.a).post(path).set('x-test-device', owner.device.id).send({});
-      expect(result.status).toBe(403);
-      expect(result.body).toMatchObject({ error: 'member-phone-required', detail: expect.stringContaining('browser approval') });
-    }
-    const member = await request(s.a).post('/mobile/browsers/link').set('x-test-device', s.phone.id).send({});
-    expect(member.status).toBe(503);
-    expect(member.body.error).toBe('team-log-unavailable');
-    expect(s.events).toEqual([]);
+    const key = rawKey();
+    const made = s.devices.createPending({ deviceName: 'Owner iPhone', label: null, publicKey: key, host: HOST });
+    if (!made.ok) throw new Error('owner setup failed');
+    s.devices.applyConfirm(made.device.id, { ok: true });
+    return { ...s, member: s.phone, phone: made.device, phoneKey: key };
+  }
+
+  it('gets the member\'s answers with no team, and the link carries its own mark', async () => {
+    const s = ownerSetup();
+    const { r, nonce, key } = await link(s);
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body).toMatchObject({ host: HOST, scope: 'documents', expiresAt: new Date(s.clock.t + 30 * 86_400_000).toISOString() });
+    const d = s.devices.get(r.body.id)!;
+    expect(d).toMatchObject({ client: 'browser', role: 'owner', scope: 'documents', approvedVia: 'person-phone', linkedByDeviceId: s.phone.id });
+    expect(d.userId).toBeUndefined();
+    // The phone is named as the owner's first, so another machine can trust the link that follows it.
+    expect(s.events.map((e) => [e.type, e.boundTo])).toEqual([['phone-bind', 'owner'], ['browser-bind', OWNER_LINKED]]);
+    expect((await request(s.a).post('/docs/_link/status').set('X-Instar-Request', '1').send({ nonce })).body).toEqual({ state: 'linked', deviceId: d.id });
+    // Listed for the owner only, and only the owner forgets it.
+    expect((await request(s.a).get('/mobile/browsers').set('x-test-device', s.phone.id)).body.browsers).toEqual([expect.objectContaining({ id: d.id, fingerprint: linkFingerprint(key), host: HOST, expiresAt: r.body.expiresAt })]);
+    s.log.health = 'ok';
+    expect((await request(s.a).get('/mobile/browsers').set('x-test-device', s.member.id)).body.browsers).toEqual([]);
+    expect((await request(s.a).post(`/mobile/browsers/${d.id}/forget`).set('x-test-device', s.member.id).send({})).status).toBe(404);
+    expect((await request(s.a).post(`/mobile/browsers/${d.id}/forget`).set('x-test-device', s.phone.id).send({})).status).toBe(200);
+    expect(s.devices.get(d.id)!.status).toBe('revoked');
+    // The next link names the phone no second time.
+    expect((await link(s)).r.status).toBe(201);
+    expect(s.events.filter((e) => e.type === 'phone-bind')).toHaveLength(1);
   });
 
+  it('ends when it expires, and when its phone is removed or stops being the owner\'s', async () => {
+    const s = ownerSetup();
+    const ended = async (end: (id: string) => void) => {
+      const id = (await link(s)).r.body.id as string;
+      s.log.health = 'ok';
+      expect(sweepLinkedBrowsers(s.svc as never, s.clock.t)).toBe(0);
+      end(id);
+      expect(sweepLinkedBrowsers(s.svc as never, s.clock.t)).toBe(1);
+      expect(s.devices.get(id)!.status).toBe('revoked');
+      expect(s.events.at(-1)).toMatchObject({ type: 'browser-unbind', deviceId: id });
+    };
+    await ended(() => { s.clock.t += 30 * 86_400_000 + 1; });
+    const personOf = s.svc.personOfDevice;
+    await ended(() => { s.svc.personOfDevice = (d) => ((d as { id?: string }).id === s.phone.id ? { ok: true, role: 'team', userId: 'mara', name: 'Mara', tier: 'member' } : personOf(d)) as never; });
+    s.svc.personOfDevice = personOf;
+    await ended(() => { s.devices.revoke(s.phone.id, new Date(s.clock.t).toISOString()); });
+  });
+
+  it('allows as many computers as browsers the owner may approve, and says which limit was reached', async () => {
+    const s = ownerSetup({ mobilePairing: { browser: { maxBrowsers: 3, maxSetupsPerHour: 2 } } });
+    expect((await link(s)).r.status).toBe(201);
+    expect((await link(s)).r.status).toBe(201);
+    expect((await link(s)).r.status).toBe(429);
+    s.clock.t += 3_600_001;
+    expect((await link(s)).r.status).toBe(201);
+    const full = (await link(s)).r;
+    expect(full.status).toBe(409);
+    expect(full.body).toEqual({ error: 'browser-link-limit', detail: 'You already have 3 linked computers. Forget one in the app first.' });
+  });
+
+  it('writes nothing over an unreadable log, and a phone with no standing still links nothing', async () => {
+    const s = ownerSetup();
+    s.log.health = 'unreadable';
+    const { r } = await link(s);
+    expect(r.status).toBe(503);
+    expect(r.body).toEqual({ error: 'link-not-recorded', detail: 'The agent can\'t save a linked computer right now. Try again in a minute.' });
+    s.log.health = 'ok';
+    s.svc.personOfDevice = () => ({ ok: false, role: 'msp' }) as never;
+    for (const route of ['/mobile/browsers/link/lookup', '/mobile/browsers/link']) {
+      expect((await request(s.a).post(route).set('x-test-device', s.phone.id).send({})).status).toBe(403);
+    }
+    expect(s.events).toEqual([]);
+  });
+});
+
+describe('linking a member computer', () => {
   it('the page gets a nonce for its key; the phone links it; the page sees it linked', async () => {
     const s = setup();
     const { r, nonce, key } = await link(s);
@@ -301,16 +370,21 @@ describe('a linked computer seen from another machine', () => {
     const p = phone(); const other = phone();
     const browserKey = rawKey();
     const now = Date.parse('2026-11-10T20:00:00Z');
-    const expiresAt = new Date(now + 86_400_000).toISOString();
+    const expiresAt = appTime(now + 86_400_000);
     const body = Buffer.from(JSON.stringify({ browserPublicKey: browserKey, nonce: 'n', machineId: 'm', host: HOST, expiresAt }));
     const sign = (k: ReturnType<typeof phone>) => lowS(crypto.sign('sha256', Buffer.from(canonicalString('mara-phone', HOST, 'POST', '/mobile/browsers/link', String(now), body)), { key: k.privateKey, dsaEncoding: 'der' })).toString('base64url');
     const link = (sig: string, over: Record<string, unknown> = {}) => ({ type: 'browser-bind' as const, keyHash: deviceKeyHashOf(browserKey), deviceId: 'b1', boundTo: 'mara', linkedByDeviceId: 'mara-phone', linkedByKeyHash: p.keyHash, linkedAt: new Date(now).toISOString(), expiresAt, scope: 'documents' as const, signed: { host: HOST, timeMs: String(now), sig, bodyB64: body.toString('base64url') }, ...over });
     const ph = { keyHash: p.keyHash, publicKey: p.raw };
     expect(verifyBrowserLink(link(sign(p)), ph, 'mara', false, now)).toBe(true);
+    // The iPhone app signs without milliseconds; rows written before kept them: one moment, two spellings.
+    expect(verifyBrowserLink(link(sign(p), { expiresAt: new Date(now + 86_400_000).toISOString() }), ph, 'mara', false, now)).toBe(true);
     // A machine can't make one up: another key's signature, another person, a revoked phone, a different key or expiry, or after expiry.
     expect(verifyBrowserLink(link(sign(other)), ph, 'mara', false, now)).toBe(false);
     expect(verifyBrowserLink(link(sign(p)), ph, 'sam', false, now)).toBe(false);
     expect(verifyBrowserLink(link(sign(p)), ph, 'mara', true, now)).toBe(false);
+    // The owner's computer: only from a phone every machine knows as the owner's.
+    expect(verifyBrowserLink(link(sign(p), { boundTo: OWNER_LINKED }), ph, 'owner', false, now)).toBe(true);
+    for (const other of ['mara', 'owner-browser', OWNER_LINKED, null]) expect(verifyBrowserLink(link(sign(p), { boundTo: OWNER_LINKED }), ph, other, false, now)).toBe(false);
     expect(verifyBrowserLink(link(sign(p), { keyHash: deviceKeyHashOf(rawKey()) }), ph, 'mara', false, now)).toBe(false);
     expect(verifyBrowserLink(link(sign(p), { expiresAt: new Date(now + 2 * 86_400_000).toISOString() }), ph, 'mara', false, now)).toBe(false);
     expect(verifyBrowserLink(link(sign(p)), ph, 'mara', false, now + 2 * 86_400_000)).toBe(false);

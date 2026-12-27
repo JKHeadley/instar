@@ -105,7 +105,8 @@ export class HistoryAcquisitionChat {
     let hasNativeOwner = false;
     for (const device of this.pairing.devices.list()) {
       const key = deviceKeyOf(device);
-      if (!key || device.status !== 'active' || (device.role ?? 'owner') !== 'owner') continue;
+      // A computer linked for documents only (`scope`) reads no chats, so it is no second reader here.
+      if (!key || device.status !== 'active' || device.scope || (device.role ?? 'owner') !== 'owner') continue;
       const userId = device.userId ?? null;
       const current = revalidateQueuedOwnerAdmissionSnapshot(this.pairing, {
         deviceId:device.id, identity:{userId,role:'owner',keyHash:deviceKeyHashOf(key)},

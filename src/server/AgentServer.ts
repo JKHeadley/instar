@@ -265,6 +265,7 @@ import { buildGeminiPaygGoLive, type GeminiPaygGoLive } from './geminiPaygGoLive
 import type { MeteredLaneRuntime } from './meteredLaneRuntime.js';
 import { createDocumentLinkRoutes, joinedComputerStanding, linkStillValid, scopedSendTarget, sweepLinkedBrowsers, verifyBrowserLink, callerAddress, ownLoopbackHost } from './documentLinkRoutes.js';
 import { computerStandingIn, computerHomeAt, renewDue } from '../core/TeamComputers.js';
+import { OWNER_LINKED } from '../core/TeamAccessEvents.js';
 import { createDocumentJoinRoutes, joinedEndsAt, reconcileJoinedComputers } from './documentJoinRoutes.js';
 import { PinThrottle, normalizePinSource, UNATTRIBUTED_PIN_SOURCE } from '../core/PinThrottle.js';
 import { PIN_MARKER_COOKIE, issuePinMarker, verifyPinMarker, pinMarkerCookieOptions } from './pinUnlockMarker.js';
@@ -12051,7 +12052,8 @@ export class AgentServer {
    */
   private documentScopedSendOk(device: import('../core/MobileDeviceKeys.js').DeviceRecord, routePath: string, rawBody: Buffer | undefined): boolean {
     const docs = this.documents;
-    if (!docs || !rawBody || !device.userId) return false;
+    const ownerComputer = device.role === 'owner';
+    if (!docs || !rawBody || (!device.userId && !ownerComputer)) return false;
     const svc = this.mobilePairing;
     if (!svc || !svc.browserOn() || !linkStillValid(device, svc, Date.now())) return false;
     let body: Record<string, unknown>;
@@ -12065,13 +12067,15 @@ export class AgentServer {
     // Exactly the template the server would write: this document's real title, a real version,
     // this agent's own document link, and a count no larger than the person's open comments. All
     // read as this person (a shared document is not readable by an owner-reach caller).
-    const standing = this.mobilePairing?.teamStanding(device.userId);
-    if (!standing) return false;
-    const principal = { kind: 'person' as const, personKey: device.userId, tier: standing.tier, client: 'browser' as const };
+    const k = ownerComputer ? 'owner' : device.userId!;
+    const standing = ownerComputer ? null : this.mobilePairing?.teamStanding(k);
+    if (!ownerComputer && !standing) return false;
+    const principal = standing
+      ? { kind: 'person' as const, personKey: k, tier: standing.tier, client: 'browser' as const }
+      : { kind: 'owner-device' as const, client: 'browser' as const, approvedVia: device.approvedVia ?? 'person-phone' };
     // Read with this person's real standing on the conversation, exactly as the page reads for them
     // (their own conversation, else their grant rows on it); with no grants the read sees nothing.
-    const k = device.userId;
-    const reader = this.documentTeamDeps().ownsConversation(k, facts.primary)
+    const reader = ownerComputer ? { kind: 'owner' as const } : this.documentTeamDeps().ownsConversation(k, facts.primary)
       ? { kind: 'own-conversation' as const, personKey: k }
       : { kind: 'person' as const, personKey: k, grants: this.documentPersonGrants(k, facts.primary) };
     const caller = { principal, actor: { type: 'machine' as const }, access: {}, reader };
@@ -12082,7 +12086,7 @@ export class AgentServer {
     let read: ReturnType<typeof docs.service.read>;
     try { read = docs.service.read(t.docId, caller); } catch { return false; } // @silent-fallback-ok — a document this person can't read gets no send
     const labels = new Set([...read.state.versions.values()].map((v) => String(v.label)));
-    const mine = [...read.state.comments.values()].filter((c) => c.author === device.userId && !c.resolved).length;
+    const mine = [...read.state.comments.values()].filter((c) => c.author === k && !c.resolved).length;
     const n = Number(m[1]);
     const expected = `I left ${n} ${n === 1 ? 'comment' : 'comments'} on "${read.title ?? ''}" (version ${m[3]}): ${origin}/docs/${t.docId}`;
     if (String(body.text) !== expected || !labels.has(m[3]) || n < 1 || n > mine) return false;
@@ -12147,8 +12151,10 @@ export class AgentServer {
    */
   private documentDeviceKey(deviceId: string, keyHash: string, at?: { access: Record<string, number>; personKey: string | null }): ReturnType<DeviceKeyLookup> {
     const live = this.documentDeviceKeyNow(deviceId, keyHash);
-    if (live.status !== 'revoked' || !at?.personKey) return live;
-    return this.documentDeviceKeyAt(deviceId, keyHash, at.access, at.personKey) ?? live;
+    if (live.status !== 'revoked' || !at) return live;
+    // A row of the owner names no person: of the owner's devices only a linked computer can have stood (§3.6a item 7).
+    const personKey = at.personKey ?? (this.mobilePairing?.teamLog()?.state().browserLinks.get(keyHash)?.boundTo === OWNER_LINKED ? OWNER_LINKED : null);
+    return personKey ? this.documentDeviceKeyAt(deviceId, keyHash, at.access, personKey) ?? live : live;
   }
 
   /** The device as it stood under the team-log prefix a row's `access` names, or null (refused as revoked). */
@@ -12176,6 +12182,7 @@ export class AgentServer {
       return verifyBrowserLink(l, phone, phone ? prefix.bindings.get(phone.keyHash) ?? null : null, false, Date.parse(l.linkedAt));
     }, (kh) => computerStandingIn(log.state(), kh, Date.now()) === null);
     if (!stood) return null;
+    if (personKey === OWNER_LINKED) return { status: 'ok', publicKey, role: 'owner', personKey: null, client, mayWrite: true, approvedVia: 'person-phone' };
     const role = prefix.people.get(personKey)?.role;
     const guest = !!role && tierOfRole(role as never) === 'guest';
     const mayWrite = !guest && link?.scope !== 'documents-read' && joined?.scope !== 'documents-read';
@@ -12203,7 +12210,13 @@ export class AgentServer {
     let personKey: string | null = null;
     if (person && person.ok && person.role === 'owner') role = 'owner';
     else if (person && person.ok && person.role === 'team' && person.userId) { role = 'person'; personKey = person.userId; }
-    else if (bound === 'owner' || bound === 'owner-browser') role = 'owner';
+    else if (svc.teamLog()?.state().browserLinks.get(keyHash)?.boundTo === OWNER_LINKED) {
+      // The owner's own linked computer (§3.6a item 7), on a machine that holds no record of it: only as
+      // strong as the owner phone that linked it, re-checked here before any owner binding is believed.
+      const linkRow = svc.teamLog()!.state().browserLinks.get(keyHash)!;
+      if (!this.documentBrowserLinkValid(keyHash) || linkRow.deviceId !== deviceId || svc.keyLedger?.keyRevoked(keyHash) || !svc.browserOn()) return { status: 'revoked' };
+      role = 'owner';
+    } else if (bound === 'owner' || bound === 'owner-browser') role = 'owner';
     else if (bound && svc.teamLog()?.state().computerLinks.has(keyHash)) {
       // A member's computer that joined from the owner's team invite (member-browser-any-computer §3.4):
       // standing from the replicated rows and the key ledger, only while the browser switch is on.

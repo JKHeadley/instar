@@ -11,7 +11,7 @@
  *   - a computer this machine does not hold locally (the replicated-link path) is refused after
  *     phone revocation, link expiry, the browser switch going off, or person removal;
  *   - a member lowered to guest loses the computer's writes and its send;
- *   - an owner phone linking gets member-phone-required;
+ *   - the owner's phone links the owner's computer: documents only, with or without a team;
  *   - with documents off, /docs/_link/* and /mobile/browsers* answer 503.
  */
 import { describe, it, expect, afterAll } from 'vitest';
@@ -37,6 +37,8 @@ import { commentKeysHashOf } from '../../src/documents/originCheck.js';
 import { markApproverForTest } from '../../src/server/mobileApprover.js';
 import { scaled } from '../helpers/loadScale.js';
 
+/** Stored in the replicated log for good, so the test names the stored value itself. */
+const OWNER_LINKED = 'owner:linked-computer';
 const HOST = 'echo-doclink-e2e.example.dev';
 const servers: AgentServer[] = [];
 const dirs: string[] = [];
@@ -135,6 +137,31 @@ function docpage(app: Parameters<typeof request>[0], deviceId: string, dev: Dev)
   };
 }
 
+/** Link a fresh computer for this phone, exactly as the page and the app do. */
+function linkerFor(app: Parameters<typeof request>[0]) {
+  return async (phone: { call: ReturnType<typeof client> }, expiresInMs = 30 * 86_400_000) => {
+    const comp = makeDevice();
+    const n = await request(app).post('/docs/_link/nonce').set('Host', HOST).set('X-Instar-Request', '1').set('User-Agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Firefox/132.0').send({ browserPublicKey: comp.publicKey });
+    expect(n.status, JSON.stringify(n.body)).toBe(200);
+    const l = await phone.call('POST', '/mobile/browsers/link', { browserPublicKey: comp.publicKey, nonce: n.body.nonce, machineId: n.body.machineId, host: HOST, expiresAt: new Date(Date.now() + expiresInMs).toISOString().replace(/\.\d{3}Z$/, 'Z') /* as the iPhone app writes it */ });
+    return { l, comp, id: l.body.id as string, nonce: n.body.nonce as string };
+  };
+}
+
+/** An agent with its owner's phone paired and nobody else: no team was ever set up. */
+async function ownerWorld() {
+  const b = await boot();
+  const { app, dms } = b;
+  const auth = (q: request.Test) => q.set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'doclink-e2e');
+  const m = await auth(request(app).post('/mobile/pairing-codes')).send({});
+  const ownerDev = makeDevice();
+  const r = await request(app).post('/mobile/pairing-codes/redeem').set('Host', HOST).send({ code: m.body.code, deviceName: 'Ann phone', devicePublicKey: ownerDev.publicKey });
+  const ownerId = r.body.deviceId as string;
+  const owner = client(app, ownerId, ownerDev);
+  expect((await owner('POST', '/mobile/device/confirm', { code: /is (\d{3}) (\d{3})\./.exec(dms[0]!)!.slice(1).join('') })).body.status).toBe('active');
+  return { ...b, auth, owner, ownerId };
+}
+
 async function world(opts: { privacy?: boolean } = {}) {
   const b = await boot(opts);
   const { server, app, dms } = b;
@@ -190,14 +217,7 @@ async function world(opts: { privacy?: boolean } = {}) {
   const moved = await owner('POST', `/mobile/docs/${docId0}/primary`, { primary, docDeps, challenge: ch.body.challenge, presenceSig: presence.sign(permissionPresenceMessage(ownerId, HOST, ch.body.challenge, line)) });
   expect(moved.status, JSON.stringify(moved.body)).toBe(200);
 
-  /** Link a fresh computer for this phone, exactly as the page and the app do. */
-  const linkComputer = async (phone: { call: ReturnType<typeof client> }, expiresInMs = 30 * 86_400_000) => {
-    const comp = makeDevice();
-    const n = await request(app).post('/docs/_link/nonce').set('Host', HOST).set('X-Instar-Request', '1').set('User-Agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Firefox/132.0').send({ browserPublicKey: comp.publicKey });
-    expect(n.status, JSON.stringify(n.body)).toBe(200);
-    const l = await phone.call('POST', '/mobile/browsers/link', { browserPublicKey: comp.publicKey, nonce: n.body.nonce, machineId: n.body.machineId, host: HOST, expiresAt: new Date(Date.now() + expiresInMs).toISOString() });
-    return { l, comp, id: l.body.id as string, nonce: n.body.nonce as string };
-  };
+  const linkComputer = linkerFor(app);
   return { ...b, auth, owner, ownerId, shared, mia, gus, docId: doc.body.id as string, linkComputer };
 }
 
@@ -319,7 +339,7 @@ describe('a linked computer — privilege boundaries on a real server', () => {
     expect(originCheck(later)).toBe('denied');
   });
 
-  it('a guest computer reads but never writes; an owner phone cannot link', async () => {
+  it('a guest computer reads but never writes', async () => {
     const w = await world();
     const { app, docId, gus, owner } = w;
     const { l, comp, id } = await w.linkComputer(gus);
@@ -335,16 +355,6 @@ describe('a linked computer — privilege boundaries on a real server', () => {
     // Not even the template send.
     const call = client(app, id, comp);
     expect((await call('POST', `/mobile/chat/app/${w.shared}`, { text: `I left 1 comment on "Plan" (version 1): https://${HOST}/docs/${docId}`, requestId: rid() })).status).toBe(403);
-
-    // The owner links computers through the console's own flow, never this one.
-    const comp2 = makeDevice();
-    const n = await request(app).post('/docs/_link/nonce').set('Host', HOST).set('X-Instar-Request', '1').send({ browserPublicKey: comp2.publicKey });
-    const r = await owner('POST', '/mobile/browsers/link', { browserPublicKey: comp2.publicKey, nonce: n.body.nonce, machineId: n.body.machineId, host: HOST, expiresAt: new Date(Date.now() + 86_400_000).toISOString() });
-    expect(r.status).toBe(403);
-    expect(r.body).toMatchObject({ error: 'member-phone-required', detail: expect.stringContaining('browser approval') });
-    const preview = await owner('POST', '/mobile/browsers/link/lookup', { nonce: n.body.nonce, browserPublicKey: comp2.publicKey });
-    expect(preview.status).toBe(403);
-    expect(preview.body).toMatchObject({ error: 'member-phone-required', detail: expect.stringContaining('browser approval') });
   });
 
   it('a member lowered to guest: the computer loses its writes and its send', async () => {
@@ -530,5 +540,128 @@ describe('a linked computer — privilege boundaries on a real server', () => {
     expect((await mia.call('POST', '/mobile/browsers/link', { nonce: 'x' })).status).toBe(503);
     expect((await mia.call('POST', '/mobile/browsers/link/lookup', { nonce: 'x' })).status).toBe(503);
     expect((await mia.call('POST', `/mobile/browsers/${crypto.randomUUID()}/forget`, {})).status).toBe(503);
+  });
+});
+
+describe('the owner\'s own computer, linked with the phone alone (§3.6a item 7)', () => {
+  /** The owner's agent with one document in one of the owner's conversations, and a computer linked to it. */
+  const start = async (expiresInMs?: number) => {
+    const w = await ownerWorld();
+    const conversation = (await w.owner('POST', '/mobile/conversations', { title: 'Garden plans', requestId: rid() })).body.conversationKey as string;
+    const doc = await w.auth(request(w.app).post('/docs')).send({ title: 'Beds', markdown: '# Beds\n\nWe plant the roses in March.\n', primary: `app:${conversation}` });
+    expect(doc.status, JSON.stringify(doc.body)).toBe(201);
+    const docId = doc.body.id as string;
+    const link = async (ms?: number) => {
+      const c = await linkerFor(w.app)({ call: w.owner }, ms);
+      expect(c.l.status, JSON.stringify(c.l.body)).toBe(201);
+      return { ...c, page: docpage(w.app, c.id, c.comp), call: client(w.app, c.id, c.comp) };
+    };
+    const store = (w.server as any).documents.store;
+    const originCheck = (row: unknown) => store.opts.origin(row, new Set());
+    const rowBy = (deviceId: string) => store.rowsOf(docId).find((r: { eventKind: string; actor: { deviceId?: string } }) => r.eventKind === 'comment' && r.actor.deviceId === deviceId);
+    return { ...w, conversation, docId, link, originCheck, rowBy, first: await link(expiresInMs) };
+  };
+
+  it('with no team: scan, link, read, comment and tell the agent, and nothing beyond that document', async () => {
+    const { app, owner, docId, conversation, first, spawned, rowBy } = await start();
+    expect(first.l.body).toMatchObject({ host: HOST, scope: 'documents', requester: { browser: 'Firefox on macOS' } });
+    const cookie = (await first.page.open(docId))!;
+    const data = await first.page.pageData(docId, cookie);
+    expect(data.status).toBe(200);
+    expect(data.body.me).toMatchObject({ key: 'owner', isOwner: true, canComment: true, canSend: true });
+    expect((await first.page.comment(docId, data.body)).status).toBe(201);
+    // Written as the owner's comment from a computer: a comment row, never a decision.
+    expect(rowBy(first.id).actor).toMatchObject({ type: 'owner-phone', deviceId: first.id });
+    // Only the line about these comments, with their real number, into this document's conversation.
+    const line = (n: number, title = 'Beds') => ({ text: `I left ${n} ${n === 1 ? 'comment' : 'comments'} on "${title}" (version 1): https://${HOST}/docs/${docId}`, requestId: rid() });
+    const before = spawned.length;
+    for (const body of [line(2), line(1, 'Other'), { text: 'Approve the deploy', requestId: rid() }]) {
+      const r = await first.call('POST', `/mobile/chat/app/${conversation}`, body);
+      expect([r.status, r.body.error]).toEqual([403, 'browser-scope']);
+    }
+    expect(spawned.length).toBe(before);
+    const sent = await first.call('POST', `/mobile/chat/app/${conversation}`, line(1));
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    // None of the owner's other rights: conversations, linking, removing, deciding, moving.
+    for (const [method, p, body] of [['GET', '/mobile/conversations', undefined], ['GET', '/mobile/devices', undefined], ['POST', '/mobile/browsers/link', {}], ['POST', '/mobile/pairing-codes', {}], ['POST', `/mobile/docs/${docId}/decision/challenge`, {}], ['POST', `/mobile/docs/${docId}/primary/challenge`, {}]] as const) {
+      expect((await first.call(method, p, body)).status, `${method} ${p}`).toBe(403);
+    }
+    expect((await owner('GET', '/mobile/browsers')).body.browsers).toEqual([expect.objectContaining({ id: first.id, host: HOST })]);
+    expect((await request(app).get(`/docs/${docId}/page-data`).set('Host', HOST)).status).not.toBe(200);
+  });
+
+  it('Forget, Remove and removing the phone each end an open page at once; comments already written stand', async () => {
+    const { server, owner, ownerId, docId, link, originCheck, rowBy, first } = await start();
+    const ends: Array<[string, () => Promise<unknown>]> = [
+      ['forget', () => owner('POST', `/mobile/browsers/${ids[0]}/forget`, {})],
+      ['remove', () => owner('POST', `/mobile/devices/${ids[1]}/revoke`, {})],
+    ];
+    const computers = [first, await link(), await link()];
+    const ids = computers.map((c) => c.id);
+    const cookies: string[] = [];
+    for (const c of computers) {
+      const cookie = (await c.page.open(docId))!;
+      expect((await c.page.comment(docId, (await c.page.pageData(docId, cookie)).body)).status).toBe(201);
+      cookies.push(cookie);
+    }
+    const stopped = async (i: number, why: string) => {
+      expect((await computers[i].page.pageData(docId, cookies[i])).status, why).not.toBe(200);
+      expect(await computers[i].page.open(docId), why).toBeNull();
+    };
+    for (const [i, [why, end]] of ends.entries()) {
+      const row = rowBy(ids[i]);
+      expect(originCheck(row)).toBe('ok');
+      expect(((await end()) as { status: number }).status, why).toBe(200);
+      await stopped(i, why);
+      // As another machine that receives the comment only now: it stands; one stamped after the end does not.
+      expect(originCheck(row), why).toBe('ok');
+      expect(originCheck({ ...row, access: server.mobilePairing!.teamLog()!.vector() }), why).toBe('denied');
+      expect((await owner('GET', '/mobile/browsers')).body.browsers.map((b: { id: string }) => b.id)).toEqual(ids.slice(i + 1));
+    }
+    // The third computer still works until its phone goes.
+    expect((await computers[2].page.pageData(docId, cookies[2])).status).toBe(200);
+    expect((await owner('POST', `/mobile/devices/${ownerId}/revoke`, {})).status).toBe(200);
+    await stopped(2, 'phone removed');
+  });
+
+  it('on a machine that holds no record of it: only while the owner phone\'s signed link stands', async () => {
+    const { server, docId, link, ownerId, first } = await start();
+    const svc = server.mobilePairing!;
+    const remote = (c: Awaited<ReturnType<typeof link>>) => { svc.devices.remove(c.id); expect(svc.devices.get(c.id)).toBeNull(); return c; };
+    const works = async (c: Awaited<ReturnType<typeof link>>) => {
+      const cookie = await c.page.open(docId);
+      return !!cookie && (await c.page.comment(docId, (await c.page.pageData(docId, cookie)).body)).status === 201;
+    };
+    // Rebinding the owner's devices at a restart leaves the link's own mark alone.
+    svc.bindTeamPhones();
+    const log = svc.teamLog()!;
+    const link1 = [...log.state().browserLinks.values()].find((l) => l.deviceId === first.id)!;
+    expect(log.state().bindings.get(link1.keyHash)).toBe(OWNER_LINKED);
+    expect(await works(remote(first))).toBe(true);
+    // Even an ordinary owner binding for the same key can't outlive the link.
+    const short = remote(await link(scaled(1_500)));
+    const shortLink = [...log.state().browserLinks.values()].find((l) => l.deviceId === short.id)!;
+    log.appendMachineEvents([{ type: 'phone-bind', keyHash: shortLink.keyHash, deviceId: short.id, boundTo: 'owner-browser' }]);
+    expect(await short.page.open(docId)).toBeTruthy();
+    await new Promise((r) => setTimeout(r, Math.max(0, Date.parse(short.l.body.expiresAt) - Date.now()) + 200));
+    expect(await short.page.open(docId)).toBeNull();
+    svc.keyLedger!.recordRevocation(svc.devices.get(ownerId)!, new Date().toISOString());
+    svc.devices.revoke(ownerId);
+    expect(await first.page.open(docId)).toBeNull();
+  });
+
+  it('beside a team: the owner\'s computers and the members\' stay apart, and the log goes on', async () => {
+    const w = await world();
+    const mine = await w.linkComputer({ call: w.owner });
+    expect(mine.l.status, JSON.stringify(mine.l.body)).toBe(201);
+    // Rows written after the owner's link still count: a member links too.
+    const theirs = await w.linkComputer(w.mia);
+    expect(theirs.l.status, JSON.stringify(theirs.l.body)).toBe(201);
+    const listed = async (call: typeof w.owner) => (await call('GET', '/mobile/browsers')).body.browsers.map((b: { id: string }) => b.id);
+    expect(await listed(w.owner)).toEqual([mine.id]);
+    expect(await listed(w.mia.call)).toEqual([theirs.id]);
+    expect((await w.mia.call('POST', `/mobile/browsers/${mine.id}/forget`, {})).status).toBe(404);
+    const cookie = await docpage(w.app, mine.id, mine.comp).open(w.docId);
+    expect((await docpage(w.app, mine.id, mine.comp).pageData(w.docId, cookie!)).body.me).toMatchObject({ key: 'owner', isOwner: true });
   });
 });
