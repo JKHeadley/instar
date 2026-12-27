@@ -127,6 +127,24 @@ describe('one sign-in, every everyday page', () => {
 });
 
 describe('a request that waits', () => {
+  it('the page draws itself again after the answer only while it is still shown', async () => {
+    const main = open('#/people/mandates'); await byPhone();
+    const { renderMandates } = await import('../../dashboard/console/mandates.js');
+    const waiting = { id: 'ask-1', status: 'pending', kind: 'user-floor-grant', createdAt: new Date().toISOString(), createdByAgent: 'demo', requestExpiresAt: SOON(), headline: 'Let Mia deploy', proposal: { floorAction: 'prod-deploy', grantedToSlackUserId: 'U0EXAMPLE01', durationMs: 3_600_000 } };
+    const get = vi.fn(async (p) => (p === '/authorization-requests?status=pending' ? { ok: true, data: { requests: [waiting] } } : { ok: false, status: 404, reason: 'demo' }));
+    await renderMandates(main, { get });
+    const later = []; const timer = globalThis.setTimeout;
+    vi.stubGlobal('setTimeout', (f, ms, ...rest) => (ms === 900 ? later.push(f) : timer(f, ms, ...rest)));
+    main.querySelector('[data-deny="ask-1"]').click(); await settle();
+    button(document.querySelector('.sheet'), 'Decline').click(); await settle();
+    expect(later).toHaveLength(1);
+    const first = get.mock.calls.length;
+    later[0](); await settle();
+    expect(get.mock.calls.length).toBe(first * 2);
+    main.remove(); later[0](); await settle();
+    expect(get.mock.calls.length).toBe(first * 2);
+  });
+
   it('declining it rests on the sign-in, with and without a reason, and closing the PIN sheet leaves it waiting', async () => {
     const main = open('#/people/mandates');
     const { renderMandates } = await import('../../dashboard/console/mandates.js');

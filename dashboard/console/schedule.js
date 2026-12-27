@@ -55,7 +55,7 @@ function paint() {
   // Only an origin that is present has a button, so a chosen one that is gone has none to clear it: the choice goes with it. Search and sort stay.
   const gone = page.ok && filter.origin && !page.chips.some((c) => c.on);
   if (gone) { filter.origin = null; page = build(); }
-  const refresh = () => renderSchedule(main, ctx);
+  const refresh = async () => { if (main.isConnected) await renderSchedule(main, ctx); };
   if (!page.ok) { setKids(main, el('div', { class: 'schedule-page' }, pageHead({ eyebrow: EYEBROW, headline: 'Schedule', tone: 'muted' }), cantTell(page.reason), setupSection(page.setup || { items: [], notes: [], count: 0 }, refresh), legacyLink())); return; }
   const { sections: s, counts: n } = page;
   const open = (r) => openJob(r, { get: ctx.get, refresh });

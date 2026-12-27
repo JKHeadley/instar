@@ -72,7 +72,7 @@ export async function renderSecrets(main, ctx) {
   const keys = buildKeys(ctxRes, syncRes);
   const sync = buildSync(syncRes, poolRes);
   const multi = poolRes.ok && poolRes.data && Array.isArray(poolRes.data.machines) && poolRes.data.machines.length > 1;
-  const refresh = () => renderSecrets(main, ctx);
+  const refresh = async () => { if (main.isConnected) await renderSecrets(main, ctx); };
   const deps = { refresh, names, origin, askPin: pendingRes.status === 403 };
   const h = deps.askPin ? { text: PIN_WORDS, tone: 'unknown' } : secretsHeadline({ requests, keys, sync });
 

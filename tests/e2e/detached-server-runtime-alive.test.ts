@@ -19,7 +19,10 @@ it('the detached start uses the agent runtime and passes the chosen directory to
   const recorder = path.join(dir, 'tmux');
   try {
     fs.mkdirSync(path.dirname(node), { recursive: true });
-    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'harbour', port: 4040 }));
+    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({
+      projectName: 'harbour', port: 4040,
+      sessions: { framework: 'claude-code', claudePath: process.execPath, tmuxPath: recorder },
+    }));
     fs.writeFileSync(node, '#!/bin/sh\nexec "' + process.execPath + '" "$@"\n', { mode: 0o755 });
     // Capture the real start command. Never launch a second server.
     fs.writeFileSync(recorder, '#!/bin/sh\n[ "$1" = new-session ] || exit 1\nfor last do :; done\nprintf "%s" "$last" > "$0.command"\n', { mode: 0o755 });

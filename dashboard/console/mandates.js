@@ -45,7 +45,7 @@ export async function renderMandates(main, ctx) {
   const slips = buildSlips(slipsRes, { names, users, now });
   const audit = buildAudit(auditRes, { names, users, now, limit: AUDIT_LIMIT });
   const approvals = buildApprovals(approvalsRes);
-  const refresh = () => renderMandates(main, ctx);
+  const refresh = async () => { if (main.isConnected) await renderMandates(main, ctx); }; // the person may have left the page meanwhile
   const deps = { refresh, users, usersKnown, names, selfFp, peers };
   const h = mandatesHeadline({ slips, approvals, audit });
 

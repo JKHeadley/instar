@@ -72,7 +72,7 @@ export async function renderMessages(main, ctx) {
   const list = page.ok ? await newest(names) : null;
   if (list && list.needsUnlock) page = buildMessagesPage(denied, health); // the unlock ran out between the two reads
   if (mine !== run) return;
-  const refresh = () => renderMessages(main, ctx);
+  const refresh = async () => { if (main.isConnected) await renderMessages(main, ctx); };
 
   const heading = pageHead({ eyebrow: 'People', headline: 'Messages to you' });
   if (!page.ok) {

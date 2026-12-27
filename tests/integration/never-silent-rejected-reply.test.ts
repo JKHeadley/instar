@@ -31,12 +31,12 @@ function harness(native = false) {
 }
 
 describe('rejected answer observation at the outbound HTTP boundary', () => {
-  it('a default conversational reply rejection reopens the real waiting record', async () => {
+  it('returns the refusal to the sending session without reopening an answered question', async () => {
     const h = harness();
     const r = await request(h.app).post('/telegram/reply/42').send({ text: 'Please open the portal and complete the payment.' });
     expect(r.status).toBe(422);
-    expect(h.store.openFor('telegram', '42')[0]).toMatchObject({ inboundMessageId: '123', state: 'pending', text: null });
-    expect(h.store.openFor('telegram', '42')[0]!.replyRejectedAt).toBeTypeOf('number');
+    expect(r.body).toMatchObject({ rule: 'B21_USER_TASK_SUBSTITUTION', suggestion: 'Complete the task.' });
+    expect(h.store.openFor('telegram', '42')).toHaveLength(0);
   });
   it('an automated announcement does not resurrect an old user request', async () => {
     const h = harness();
@@ -50,13 +50,13 @@ describe('rejected answer observation at the outbound HTTP boundary', () => {
     expect(r.ok).toBe(false);
     expect(h.store.openFor('telegram', '42')).toHaveLength(0);
   });
-  it('the native origin authority observes attested session replies, including the issues chat', async () => {
+  it('the native session gets its refusal without reopening the answered issues chat', async () => {
     const h = harness(true);
     h.store.accept({ platform: 'telegram', conversationKey: '10000000042', inboundMessageId: '222', text: 'Please check', deadlineMs: 100 });
     h.store.recordReply('telegram', '10000000042');
     const r = await h.policy.review({ producerKind: 'session', destination: { topicId: '42', chatId: '-1002' } }, { text: 'Please open the portal and complete the payment.', reaction: {} });
     expect(r.ok).toBe(false);
-    expect(h.store.openFor('telegram', '10000000042')).toHaveLength(1);
+    expect(h.store.openFor('telegram', '10000000042')).toHaveLength(0);
     expect(h.store.openFor('telegram', '42')).toHaveLength(0);
   });
 });

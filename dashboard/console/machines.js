@@ -21,7 +21,7 @@ export async function renderMachines(main, ctx) {
   const wantAck = new URLSearchParams((location.hash.split('?')[1] || '')).get('ack');
   const found = openBreakers(skew, poolNames(pool));
   const breakers = (found || []).sort((a, b) => Number(b.machineId === wantAck) - Number(a.machineId === wantAck));
-  const breakerCards = breakers.map((b) => breakerCard(b, () => renderMachines(main, ctx)));
+  const breakerCards = breakers.map((b) => breakerCard(b, async () => { if (main.isConnected) await renderMachines(main, ctx); }));
   // Could not be told (failed read, unread lead, missing fields): say so in amber, never show nothing.
   if (found === null) breakerCards.push(el('p', { class: 'card-note breaker-unknown', role: 'status', text: 'Can’t tell whether automatic repair is stopped on any machine right now.' }));
   const usage = poolUsageOf(resources);
