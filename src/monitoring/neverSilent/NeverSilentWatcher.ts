@@ -15,6 +15,7 @@
 import type { TapAnswer } from '../../messaging/settledCard.js';
 import crypto from 'node:crypto';
 import { timedSync } from '../timedSync.js';
+import { REJECTED_REPLY_NOTICE_AFTER_MS } from './NeverSilentStore.js';
 import type { NeverSilentStore, Incident, Obligation, ConversationPlatform, SilenceClass, PendingNotice, PendingNoticeRender, PushBatch, OutcomeRow } from './NeverSilentStore.js';
 import { NOBODY_ASKED, type ConversationSilenceJudge, type SilenceVerdict } from './ConversationSilenceJudge.js';
 import { decideNeverSilentAction, renderNotice, ASK_BUTTON_TEXT, engineName, STALE_LOGIN_HOLD_MS, STALE_LOGIN_WAIT_REASON, type NeverSilentAction } from './NeverSilentPolicy.js';
@@ -249,7 +250,7 @@ export class NeverSilentWatcher {
 
     // A rejection is a receipt fact, not an inference about the engine. Never
     // replay the withheld text or swap accounts to get around its authority.
-    if (open.at(-1)?.replyRejectedAt !== undefined) {
+    if (this.rejectedNoticeDue(open)) {
       if (incident.silenceClass !== 'outbound-review') this.d.store.updateIncident(incident.id, {
         silenceClass: 'outbound-review', confidence: 1, judgeRoute: 'structural',
         evidence: 'An outbound reply was rejected; no later reply delivery was recorded.', action: 'tell',
@@ -259,6 +260,7 @@ export class NeverSilentWatcher {
       });
       return;
     }
+    if (open.at(-1)?.replyRejectedAt !== undefined) return;
     const { verdict, revision } = await this.judgeSafely(incident, session, open, cfg);
     let decision: { action: NeverSilentAction; reason: string; target?: string } = { action: 'tell', reason: 'no verdict' };
     let loginProbe: 'ok' | 'refused' | 'pending' | 'inconclusive' | undefined;
@@ -565,7 +567,17 @@ export class NeverSilentWatcher {
     }
   }
 
+  private rejectedNoticeDue(open: Obligation[]): boolean {
+    // Older versions reopened answered records after clearing their text.
+    return open.some(row => row.replyRejectedAt !== undefined && row.text !== null &&
+      !row.coveredBy.length &&
+      this.now() >= Math.max(row.deadlineAt, row.acceptedAt + REJECTED_REPLY_NOTICE_AFTER_MS));
+  }
+
   private renderPending(incident: Incident, p: Pick<PendingNotice, 'kind' | 'revision' | 'render'>, open: Obligation[]): { text: string; covered: Obligation[]; button?: { text: string; data: string } } | null {
+    if (p.render.silenceClass === 'outbound-review') {
+      if (!this.rejectedNoticeDue(open)) return null;
+    } else if (open.at(-1)?.replyRejectedAt !== undefined || this.rejectedNoticeDue(open)) return null;
     if (p.kind === 'waiting') {
       const covered = open.filter((o) => !o.coveredBy.includes('waiting') && !o.standbySeenAt);
       if (!covered.length) return null;

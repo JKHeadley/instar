@@ -55,7 +55,7 @@ export async function renderAgents(main, ctx) {
     read('/threadline/peers/health?scope=pool', POOL_TIMEOUT_MS), read('/threadline/conversations?scope=mesh'), read('/threadline/observability/threads'), read('/pool'), read('/telegram/topics?scope=pool', POOL_TIMEOUT_MS), read('/threadline/report-texts'),
   ]);
   const page = buildAgentsPage({ health, pairingRes, invitesRes, peersRes, convRes, threadsRes, poolRes, topicNames: topicNameMap(topicsRes) }, Date.now());
-  const refresh = () => renderAgents(main, ctx);
+  const refresh = async () => { if (main.isConnected) await renderAgents(main, ctx); };
   const deps = { refresh, page };
 
   if (page.mode === 'off') {

@@ -66,7 +66,7 @@ export async function renderPromises(main, ctx) {
       text: `${PRIORITY_FILTER_LABELS[p]} ${pc[p]}`, onclick: () => setFilter(p),
     }))) : null;
 
-  const open = (r) => openPromise(r, { post, chatId, names, refresh: () => renderPromises(main, ctx) });
+  const open = (r) => openPromise(r, { post, chatId, names, refresh: async () => { if (main.isConnected) await renderPromises(main, ctx); } });
   setKids(main, 
     pageHead({
       eyebrow: 'Work · Promises', headline: page.headline, sub: page.sub, tone: page.tone,

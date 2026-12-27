@@ -119,32 +119,85 @@ describe('never-silent conversations — production wiring', () => {
     expect(src).toContain('neverSilent.start()');
   });
 
-  it('an acknowledgment then a rejected answer produces one truthful notice until a real reply arrives', async () => {
+  it('stays silent when a later text is stopped long after a question was answered', async () => {
     const { server, stateDir } = await boot();
     const w = wiring(stateDir);
-    setNeverSilentInstance({ store: w.ns.store, enabled: () => true, noticeAfterMs: () => 120_000 });
-    w.ns.observeLogged('telegram', '42', { messageId: '101', text: 'Please check the payment.', fromUser: true });
-    w.ns.observeLogged('telegram', '42', { messageId: '102', text: 'I am checking now.', fromUser: false, provenance: 'agent' });
-    expect(w.ns.store.openFor('telegram', '42')).toHaveLength(0);
+    setNeverSilentInstance({ store: w.ns.store, enabled: () => true });
+    w.ns.observeLogged('telegram', '42', { messageId: '101', text: 'Which train?', fromUser: true });
+    w.ns.observeLogged('telegram', '42', { messageId: '102', text: 'The noon train.', fromUser: false, provenance: 'agent' });
+    w.advance(3_600_000);
     observeRejectedConversationReply('telegram', '42', true);
+    w.advance(31 * 60_000);
     await w.ns.watcher.tick();
     expect(w.sent).toHaveLength(0);
-    w.advance(121_000);
-    observeRejectedConversationReply('telegram', '42', true);
-    await w.ns.watcher.tick();
-    await w.ns.watcher.tick();
-    expect(w.sent).toHaveLength(1);
-    expect(w.sent[0]!.text).toContain('held by the outgoing message check');
     expect(w.respawns).toHaveLength(0);
-    w.ns.observeLogged('telegram', '42', { messageId: '103', text: w.sent[0]!.text, fromUser: false, provenance: 'automation' });
-    let res = await request(server.getApp()).get('/never-silent/incidents?open=1');
-    expect(res.status).toBe(200);
-    expect(res.body.counts.openObligations).toBe(1);
-    w.ns.observeLogged('telegram', '42', { messageId: '104', text: 'The payment needs a secure card detail.', fromUser: false, provenance: 'agent' });
-    res = await request(server.getApp()).get('/never-silent/incidents?open=1');
+    const res = await request(server.getApp()).get('/never-silent/incidents?open=1');
     expect(res.body.counts.openObligations).toBe(0);
+  });
+
+  it('gives one ordinary reminder after thirty minutes from the unanswered message', async () => {
+    const { stateDir } = await boot();
+    const w = wiring(stateDir);
+    setNeverSilentInstance({ store: w.ns.store, enabled: () => true });
+    w.ns.observeLogged('telegram', '42', { messageId: '101', text: 'Which train?', fromUser: true });
+    w.advance(3 * 60_000);
+    observeRejectedConversationReply('telegram', '42', true);
+    w.advance(27 * 60_000 - 1);
+    await w.ns.watcher.tick();
+    expect(w.sent).toHaveLength(0);
+    w.advance(60_001);
+    await w.ns.watcher.tick();
+    await w.ns.watcher.tick();
+    expect(w.sent.map(s => s.text)).toEqual(["I haven't answered your last message yet."]);
+    expect(w.respawns).toHaveLength(0);
+  });
+
+  it('reminds once after a standby line and a refused reply', async () => {
+    const { stateDir } = await boot();
+    const w = wiring(stateDir);
+    setNeverSilentInstance({ store: w.ns.store, enabled: () => true });
+    w.ns.observeLogged('telegram', '42', { messageId: '101', text: 'Which train?', fromUser: true });
+    w.advance(30_000);
+    w.ns.store.recordStandby('telegram', '42');
+    w.advance(270_000);
+    observeRejectedConversationReply('telegram', '42', true);
+    w.advance(25 * 60_000);
+    await w.ns.watcher.tick();
+    await w.ns.watcher.tick();
+    expect(w.sent.map(s => s.text)).toEqual(["I haven't answered your last message yet."]);
+  });
+
+  it('counts both refused questions at the first unanswered deadline', async () => {
+    const { stateDir } = await boot();
+    const w = wiring(stateDir);
+    setNeverSilentInstance({ store: w.ns.store, enabled: () => true });
+    w.ns.observeLogged('telegram', '42', { messageId: '101', text: 'Which train?', fromUser: true });
+    observeRejectedConversationReply('telegram', '42', true);
+    w.advance(20 * 60_000);
+    w.ns.observeLogged('telegram', '42', { messageId: '102', text: 'Which platform?', fromUser: true });
+    observeRejectedConversationReply('telegram', '42', true);
+    w.advance(10 * 60_000);
+    await w.ns.watcher.tick();
+    expect(w.sent.map(s => s.text)).toEqual(["I haven't answered your last 2 messages yet."]);
+    w.advance(20 * 60_000);
     await w.ns.watcher.tick();
     expect(w.sent).toHaveLength(1);
+  });
+
+  it('stays silent when a replacement arrives five minutes after refusal', async () => {
+    const { stateDir } = await boot();
+    const w = wiring(stateDir);
+    setNeverSilentInstance({ store: w.ns.store, enabled: () => true });
+    w.ns.observeLogged('telegram', '42', { messageId: '101', text: 'Which train?', fromUser: true });
+    observeRejectedConversationReply('telegram', '42', true);
+    w.advance(4 * 60_000);
+    await w.ns.watcher.tick();
+    w.advance(60_000);
+    w.ns.observeLogged('telegram', '42', { messageId: '102', text: 'The noon train.', fromUser: false, provenance: 'agent' });
+    w.advance(26 * 60_000);
+    await w.ns.watcher.tick();
+    expect(w.sent).toHaveLength(0);
+    expect(w.respawns).toHaveLength(0);
   });
 
   it('a newer user message can still be diagnosed when an older answer was held', async () => {

@@ -50,7 +50,7 @@ export async function renderLearned(main, ctx) {
   if (prefs.ok && !prefs.stale) lastGood = { prefs, at: now };
   const corrections = buildCorrections([firstPage, ...olderPages], { now });
   const conflicts = buildConflicts(conflictsRes, { machines, now });
-  const refresh = () => renderLearned(main, ctx);
+  const refresh = async () => { if (main.isConnected) await renderLearned(main, ctx); };
   const h = learnedHeadline({ prefs, corrections });
 
   const parts = [pageHead({ eyebrow: 'Settings · What I’ve learned about you', headline: h.text, tone: h.tone, facts: learnedFacts({ prefs, corrections, conflicts }) })];

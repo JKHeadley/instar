@@ -68,7 +68,7 @@ export async function renderWork(main, ctx) {
   workRenders.set(main, run);
   const { get } = ctx;
   readFn = get;
-  const refresh = () => renderWork(main, ctx);
+  const refresh = async () => { if (main.isConnected) await renderWork(main, ctx); };
   firstPaint(main, el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: EYEBROW }), el('h1', { class: 'page-title skeleton', text: 'Loading the work board' })));
   const query = queryOf();
   const page = donePageFrom(query);

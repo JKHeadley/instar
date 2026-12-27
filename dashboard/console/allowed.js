@@ -53,7 +53,7 @@ export async function renderAllowed(main, ctx) {
   const guards = buildGuards(guardsRes, { pool: poolRes });
   const features = buildFeatures(featRes);
   const trust = buildTrustRequests(trustRes);
-  const refresh = () => renderAllowed(main, ctx);
+  const refresh = async () => { if (main.isConnected) await renderAllowed(main, ctx); };
 
   const eyebrow = `Settings · What I’m allowed to do${guards.ok && guards.multi && guards.selfName ? ` · ${guards.selfName}` : ''}`;
   setKids(main, el('div', { class: 'allowed-page' },

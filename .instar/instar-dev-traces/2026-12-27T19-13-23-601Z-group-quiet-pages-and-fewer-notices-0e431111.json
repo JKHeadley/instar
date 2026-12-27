@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "slug": "group-quiet-pages-and-fewer-notices",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T19:13:23.601Z",
+  "artifactPath": "upgrades/side-effects/group-quiet-pages-and-fewer-notices.md",
+  "artifactSha256": "b15149ec10aca2d8169adf58d58d9fc57f6c41fd9a23ca8aded5fe7f46fa5c7d",
+  "coveredFiles": [
+    "dashboard/console/agents.js",
+    "dashboard/console/allowed.js",
+    "dashboard/console/learned.js",
+    "dashboard/console/machines.js",
+    "dashboard/console/mandates.js",
+    "dashboard/console/messages.js",
+    "dashboard/console/promises.js",
+    "dashboard/console/schedule.js",
+    "dashboard/console/secrets.js",
+    "dashboard/console/work.js",
+    "src/monitoring/neverSilent/NeverSilentPolicy.ts",
+    "src/monitoring/neverSilent/NeverSilentStore.ts",
+    "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+    "tests/e2e/detached-server-runtime-alive.test.ts",
+    "tests/e2e/never-silent-alive.test.ts",
+    "tests/integration/never-silent-rejected-reply.test.ts",
+    "tests/unit/console-everyday-pages.test.ts",
+    "tests/unit/neverSilent-rejected-reply.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One line in ten pages, one rule for a notice, and the settings of one test; no route, setting or right is added.",
+  "eli16Path": "upgrades/side-effects/quiet-pages-and-fewer-notices.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-quiet-pages-and-fewer-notices.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "487be36e25d6ca28069d7279260cb7d99e03e6cd9aadac65b50f9ffba2f0e642",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T19:13:24.504Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "At most one reminder for one message whose answer was held; nothing is added that could grow."
+  }
+}

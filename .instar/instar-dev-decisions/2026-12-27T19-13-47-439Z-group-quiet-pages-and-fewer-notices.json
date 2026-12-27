@@ -1,0 +1,183 @@
+{
+  "ts": "2026-12-27T19:13:47.439Z",
+  "slug": "group-quiet-pages-and-fewer-notices",
+  "headCommit": "038a9003854b60b1ca6528c532931b1114bacbf2",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: dashboard/console/secrets.js matches SecretDrop / never-on-disk invariant"
+  ],
+  "belowFloor": true,
+  "files": 13,
+  "loc": 58,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/agents.js",
+      "dashboard/console/allowed.js",
+      "dashboard/console/learned.js",
+      "dashboard/console/machines.js",
+      "dashboard/console/mandates.js",
+      "dashboard/console/messages.js",
+      "dashboard/console/promises.js",
+      "dashboard/console/schedule.js",
+      "dashboard/console/secrets.js",
+      "dashboard/console/work.js",
+      "src/monitoring/neverSilent/NeverSilentPolicy.ts",
+      "src/monitoring/neverSilent/NeverSilentStore.ts",
+      "src/monitoring/neverSilent/NeverSilentWatcher.ts"
+    ],
+    "addedLines": 30,
+    "deletedLines": 28
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "487be36e25d6ca28069d7279260cb7d99e03e6cd9aadac65b50f9ffba2f0e642",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "At most one reminder for one message whose answer was held; nothing is added that could grow."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One line in ten pages, one rule for a notice, and the settings of one test; no route, setting or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T19-13-23-601Z-group-quiet-pages-and-fewer-notices-0e431111.json",
+      "hash": "b8f12c92e4b8e1fa45cb8da9a34fbd13fb7f6b11",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-quiet-pages-and-fewer-notices.md",
+      "hash": "5b3cc12fededc8e5241894ede4afa3634d4d7b51",
+      "stagedHash": "5b3cc12fededc8e5241894ede4afa3634d4d7b51"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 249
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 164
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/agents.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9954d4451b3e1ac8cf39449fed1cf058ba4720f9",
+        "stagedBlob": "778d43777f626b2a1b6887bcde3d48087f0c1283"
+      },
+      {
+        "path": "dashboard/console/allowed.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "712a920a83b5b60216ef3baf692d986ab1c125ff",
+        "stagedBlob": "5676438b54083ba3f5601b5a9fa2b1096de8b412"
+      },
+      {
+        "path": "dashboard/console/learned.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8cd782733c1449ab04e9cca6d39a7fe2cd5686d3",
+        "stagedBlob": "ad93ea96302cf3c35b42d89ee7c6b865f64910a8"
+      },
+      {
+        "path": "dashboard/console/machines.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "81e9189e4b985b6b5d82c67c242486bdb3accccb",
+        "stagedBlob": "3d8e17bb50ed1bd577ff96c3b9fde0a726a92bba"
+      },
+      {
+        "path": "dashboard/console/mandates.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "51d1c56051db1f7224f7fee302fd40c5ee5ac1bb",
+        "stagedBlob": "7b3698042ec4c826a349a60f1836413a6c72d2c9"
+      },
+      {
+        "path": "dashboard/console/messages.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "aeba052262ebe0bdde5556d6727a5f91be29a11a",
+        "stagedBlob": "315ba621d433109dfc8132c3a40ffe516e023226"
+      },
+      {
+        "path": "dashboard/console/promises.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3a36f49524fd038bcd5a6ab2fab3d1d8a9387de9",
+        "stagedBlob": "8fb4632ab0896783d145854c51ddf8d16eab7e1c"
+      },
+      {
+        "path": "dashboard/console/schedule.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "196bd875f8d9851e6d6a3e5bcf5f15dd86216db6",
+        "stagedBlob": "55b8ce202e54a1e0a05f462a8b094c30345e530e"
+      },
+      {
+        "path": "dashboard/console/secrets.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "c972409a5666b3645553062e47b4b63104abd10c",
+        "stagedBlob": "156d87bee5ec914d2a9c984d9019df66020aa14e"
+      },
+      {
+        "path": "dashboard/console/work.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "98f58dd2d4359127f5d049b6acc7b60f04fd90c4",
+        "stagedBlob": "a0e8016009cb6d8ce357d4ef54d88a75e24c0cf4"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentPolicy.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f81e43df6f75f692d6aaf3d2e6efe18e21675202",
+        "stagedBlob": "91e4cd37a1d858969caab4a3687638015e98628b"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentStore.ts",
+        "added": 6,
+        "deleted": 16,
+        "baseBlob": "d95b9e19eff2bf277af5bb36a3ce609687a646e4",
+        "stagedBlob": "91b24197e6de8b7f130be0e5be1255d350722127"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "52629af3951352300695c828ef5eef7a8d966543",
+        "stagedBlob": "7e1aed87a1fa7264b0876a06c33d590d348771a9"
+      }
+    ]
+  }
+}

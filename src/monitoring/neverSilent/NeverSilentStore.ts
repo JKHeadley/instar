@@ -412,25 +412,13 @@ export class NeverSilentStore {
     return ob;
   }
 
-  /**
-   * An explicit reply was not sent. An earlier acknowledgment must not hide that
-   * later delivery failure. Keep the latest real inbound id, never invent a user
-   * message or resurrect an operator release. Repeated rejections do not reset
-   * either the grace period or notice coverage.
-   */
+  /** A refused send can only delay a reminder for an unanswered inbound. */
   recordRejectedReply(platform: ConversationPlatform, conversationKey: string, deadlineMs: number): Obligation | null {
     const row = [...this.data.obligations].reverse().find(o => o.platform === platform && o.conversationKey === conversationKey);
-    if (!row || row.state === 'released') return null;
-    if ((row.state === 'pending' || row.state === 'told-pending') && row.replyRejectedAt !== undefined) return row;
+    if (!row || (row.state !== 'pending' && row.state !== 'told-pending')) return null;
+    if (row.replyRejectedAt !== undefined) return row;
     row.replyRejectedAt = this.now();
-    row.deadlineAt = row.replyRejectedAt + deadlineMs;
-    if (row.state === 'answered') {
-      row.state = 'pending';
-      row.coveredBy = [];
-      delete row.closedAt;
-      delete row.closedReason;
-      delete row.standbySeenAt;
-    }
+    row.deadlineAt = row.acceptedAt + Math.max(deadlineMs, REJECTED_REPLY_NOTICE_AFTER_MS);
     this.flush();
     return row;
   }
@@ -622,3 +610,5 @@ export class NeverSilentStore {
     };
   }
 }
+
+export const REJECTED_REPLY_NOTICE_AFTER_MS = 30 * 60_000;
