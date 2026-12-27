@@ -975,7 +975,7 @@ import { detectRawFilePath } from '../core/raw-file-path.js';
 import { detectParkedOnUser } from '../core/parked-on-user.js';
 import { detectSurfaceReferral } from '../core/operatorSurfaceReferral.js';
 import { telegramMessageLink, slackMessageLink, appConversationLink, workCardLink, classifyAskLinks } from '../core/messageLinks.js';
-import { answerWorkCardTap, workCardButtonLine, workCardButtons, WORK_CARD_TAP_PREFIX } from './workCardTelegramTap.js';
+import { answerWorkCardTap, namedTasksOffer, workCardButtonLine, workCardButtons, WORK_CARD_TAP_PREFIX } from './workCardTelegramTap.js';
 import type { WaitingAskContext, AskLinkability, AskLinkedCard } from '../core/MessagingToneGate.js';
 import { callerHasDocumentHome, detectOldViewLink } from '../documents/readablePages.js';
 import { signViewPath } from './middleware.js';
@@ -3728,14 +3728,15 @@ export function createRoutes(ctx: RouteContext): Router {
       log: (event, detail) => workBoardRouteDeps.log?.(event, detail),
     }, t);
   }
-  /** The buttons for one outgoing message: only when it links exactly one card on this agent's own console. */
+  /** The buttons for one outgoing message: it links one card on this agent's own console, or several that may share one yes. */
   const workCardButtonsFor = (text: string, topicId: number): { line: string; buttons: Array<{ text: string; data: string }> } | null => {
     try {
       const svc = workCardTapOn && workBoardRouteDeps.enabled() ? workBoardRouteDeps.svc() : null;
       if (!svc || !text.includes('#/work/board?card=')) return null;
       const refs = classifyAskLinks(text, { telegramChatId: null, telegramIssuesChatId: null }).cardRefs;
       const own = askConsoleOrigin();
-      if (refs.length !== 1 || 'pending' in own || refs[0].origin !== own.origin) return null;
+      if (refs.length === 0 || 'pending' in own || refs.some((r) => r.origin !== own.origin)) return null;
+      if (refs.length > 1) return namedTasksOffer(text, refs.map((r) => ({ view: svc.view(r.cardId), phoneOnly: workBoardRouteDeps.phoneOnlyCard?.(r.cardId) === true })), topicId);
       const view = svc.view(refs[0].cardId);
       const buttons = workCardButtons(view, workBoardRouteDeps.phoneOnlyCard?.(refs[0].cardId) === true, topicId);
       return view && buttons.length ? { line: workCardButtonLine(view), buttons } : null;
@@ -36498,7 +36499,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // Work card Approve or Hold: the same standard as the trust tap below; an unproven or re-forwarded tap changes nothing.
     if (ctx.telegram && typeof data === 'string' && data.startsWith(WORK_CARD_TAP_PREFIX)) {
       try {
-        await ctx.telegram.handleWorkCardTap({ callbackQueryId, data, fromUserId, fromIsBot, chatId, topicId, messageId,
+        await ctx.telegram.handleWorkCardTap({ callbackQueryId, data, fromUserId, fromIsBot, chatId, topicId, messageId, message: tappedCard(req.body.card),
           verified: callbackDecision.verified === true && req.headers[LIFELINE_INGRESS_CALLER_HEADER] !== LIFELINE_INGRESS_CALLER_SERVER_SELF });
         claimStore.markDone(callbackQueryId);
         res.json({ ok: true, workCardTap: true });

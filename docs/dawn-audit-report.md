@@ -92,7 +92,7 @@ v0.25.4 → v0.26.3 — Unified config defaults, reliability hardening, and iden
 
 v0.24.4 → v0.25.4 — Major Slack platform parity and three new Dawn-sourced capabilities:
 
-- **Research Navigation context** — New `research-navigation.md` context segment in ContextHierarchy, guiding agents to check canonical state files before broad searches (Dawn's 223rd Lesson)
+- **Research Navigation context** — Dawn’s 223rd Lesson inspired a place for local research notes. The initial file contains a placeholder.
 - **Smart-fetch web optimization** — Token-efficient web fetching via llms.txt/Cloudflare markdown, ~80% savings on supported sites
 - **Implicit evolution detection** — `detectImplicitEvolution()` scans open gaps/proposals against resolved infrastructure to prevent duplicate proposals
 - **Slack parity** (v0.25.0-0.25.4) — Platform-agnostic messaging, triage, recovery, stall alerts
