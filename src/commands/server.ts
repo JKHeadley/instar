@@ -14945,7 +14945,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           let candidateReason = e.reason;
           let candidateWorkEvidence = e.workEvidence ?? [];
           const threadMatch = threadResumeMap.getBySessionName(e.session.tmuxSession)[0];
-          const threadInbound = threadMatch && listenerManagerForResume
+          // Messages held for this conversation start it again by themselves; a second start is not queued.
+          const threadInbound = threadMatch && listenerManagerForResume && !threadlineRouterForResume?.holdsMessagesFor(threadMatch.threadId)
             ? listenerManagerForResume.readLatestCanonicalInboxForThread(threadMatch.threadId)
             : null;
           const unsettledThreadInbound = threadInbound && listenerManagerForResume
@@ -24080,6 +24081,21 @@ export async function startServer(options: StartOptions): Promise<void> {
       warmEnabled ? killWarmSessionByName : null,
     );
     threadlineRouterForResume = threadlineRouter;
+    threadlineRouter.keepHeldMessages({
+      stateDir: config.stateDir,
+      isWindowGone: (name) => !sessionManager.isSessionAlive(name),
+      onProblem: (problem) => DegradationReporter.getInstance().report({
+        feature: 'Threadline.heldForRun',
+        primary: 'Start a conversation again with the messages that waited for its run to end',
+        fallback: problem.kind === 'too-long'
+          ? 'The messages stay readable in the inbox; nothing was started'
+          : 'The file with the waiting messages is kept unchanged; the messages stay readable in the inbox',
+        reason: problem.kind === 'too-long'
+          ? `The conversation could not be started for 24 hours; ${problem.messages} message(s) waited`
+          : `The waiting messages could not be read: ${problem.reason}`,
+        impact: 'Another agent may be waiting for an answer.',
+      }),
+    });
 
     // Memory privacy: another agent's place (memory-privacy-agent-places). Inert unless
     // memory privacy is on and the agent serves several people.
@@ -24340,6 +24356,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         isSessionAlive: (sessionName: string) => {
           try { return sessionManager.isSessionAlive(sessionName); } catch { return false; }
         },
+        isOneShotRun: (sessionName: string) => messageDelivery.isOneShotRun(sessionName),
         sendTelegramToTopic: telegram
           ? (topicId: number, text: string) => withNotificationEnvelope(stampNotification(), async () => (telegram)!.sendToTopic(topicId, text))
           : null,

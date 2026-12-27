@@ -42,7 +42,7 @@ export type InboundIngress = (typeof INBOUND_INGRESSES)[number];
  * whether it is DURABLE (would suppress a resend). Today none is durable —
  * making a path durable is ACT-055's per-path work.
  */
-export type HandoffPath = 'listener' | 'warm' | 'approval' | 'store' | 'live' | 'pipe' | 'cold' | 'topic';
+export type HandoffPath = 'listener' | 'warm' | 'approval' | 'store' | 'live' | 'pipe' | 'cold' | 'topic' | 'held';
 export const OUTCOME_ALLOWLIST: Readonly<Record<HandoffPath, { durable: boolean; note: string }>> = {
   listener: { durable: false, note: 'listener writeToInbox returned (an unacked entry is archived by rotate())' },
   warm: { durable: false, note: 'warm keep-alive spawn (PendingInjectStore write can fail silently; final inject is a keystroke)' },
@@ -52,11 +52,12 @@ export const OUTCOME_ALLOWLIST: Readonly<Record<HandoffPath, { durable: boolean;
   pipe: { durable: false, note: 'pipe spawn returned spawned:true (a one-shot)' },
   cold: { durable: false, note: 'headless spawn for a new or resumed thread (the session must start)' },
   topic: { durable: false, note: 'topic linkage live-inject succeeded (a keystroke)' },
+  held: { durable: false, note: 'kept until a one-shot run has ended (heldForRun.ts, which refuses the same message id itself)' },
 };
 export const HANDOFF_PATHS = Object.keys(OUTCOME_ALLOWLIST) as HandoffPath[];
 
 /** The paths ThreadlineRouter itself reports through its `path` discriminator. */
-export const ROUTER_HANDOFF_PATHS: ReadonlySet<HandoffPath> = new Set(['live', 'cold', 'warm', 'topic', 'approval']);
+export const ROUTER_HANDOFF_PATHS: ReadonlySet<HandoffPath> = new Set(['live', 'cold', 'warm', 'topic', 'approval', 'held']);
 
 export function isHandoffPath(p: unknown): p is HandoffPath {
   return typeof p === 'string' && Object.prototype.hasOwnProperty.call(OUTCOME_ALLOWLIST, p);

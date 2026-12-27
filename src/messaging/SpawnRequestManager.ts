@@ -71,6 +71,11 @@ export interface SpawnRequest {
   suggestedMaxDuration?: number;
   pendingMessages?: string[];
   /**
+   * The caller keeps the message itself and asks again, so a refused start is not put into the
+   * queue here as well: two places would each start it once.
+   */
+  keptByCaller?: boolean;
+  /**
    * §4.5: Provenance tag forwarded to `spawnSession` so the resulting
    * session can be filtered, observed, or routed differently based on
    * how it was triggered.
@@ -776,7 +781,9 @@ export class SpawnRequestManager {
   ): PreservedTransientRefusal {
     const agent = spawnAgentKey(request);
     let queued = false;
-    if (reservedPayload) {
+    if (request.keptByCaller) {
+      queued = false;
+    } else if (reservedPayload) {
       queued = this.#admitQueuedMessage(agent, reservedPayload);
     } else if (request.context) {
       queued = this.#queueMessage(agent, request.context, request.pendingMessages?.[0], request.receipt);

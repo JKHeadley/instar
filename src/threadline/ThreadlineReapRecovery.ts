@@ -8,7 +8,7 @@ import type { ThreadLogEntry } from './ThreadLog.js';
 import type { ThreadlineRouter } from './ThreadlineRouter.js';
 import { contentDigest } from './threadDigest.js';
 
-// canonical-migration-consumer: threadline-inbound-canonical-store@8
+// canonical-migration-consumer: threadline-inbound-canonical-store@9
 
 interface RecoverableInbound {
   id: string;
@@ -130,6 +130,11 @@ export function createThreadlineReapRecovery(deps: {
       });
       if (result.error || !result.handled || !result.sessionName) {
         throw new Error(result.error ?? 'Threadline router did not start recovery');
+      }
+      if (result.path === 'held') {
+        // It waits for a run that is still working; the session that starts afterwards must be able to answer.
+        manager.releaseReplyClaim(inbound.id, claimOwner);
+        return result.sessionName;
       }
       if (!manager.transferReplyClaim(inbound.id, claimOwner, result.sessionName)) {
         throw new Error('Threadline recovery claim transfer failed');

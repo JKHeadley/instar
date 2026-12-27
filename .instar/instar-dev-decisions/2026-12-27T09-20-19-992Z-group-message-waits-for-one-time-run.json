@@ -1,0 +1,183 @@
+{
+  "ts": "2026-12-27T09:20:19.992Z",
+  "slug": "group-message-waits-for-one-time-run",
+  "headCommit": "91c978b9f088c61d929f93a355b8b2b68837bab9",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 11,
+  "loc": 516,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/SessionManager.ts",
+      "src/messaging/SpawnRequestManager.ts",
+      "src/threadline/InboundIdLedger.ts",
+      "src/threadline/ThreadLog.ts",
+      "src/threadline/ThreadlineReapRecovery.ts",
+      "src/threadline/ThreadlineReplyValidation.ts",
+      "src/threadline/ThreadlineRouter.ts",
+      "src/threadline/TopicLinkageHandler.ts",
+      "src/threadline/heldForRun.ts",
+      "src/threadline/recordThreadMessage.ts"
+    ],
+    "addedLines": 496,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c9824f49ad287e7278544e140007a64c021ae32c229173f1a69aea1e80849d3d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One question before typing and one small file of waiting messages, with a time limit and a size limit. No setting and no screen changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T09-19-56-222Z-group-message-waits-for-one-time-run-9dcd027f.json",
+      "hash": "c6117250fe77495f0b1c5c0b2307ded6fd1fd74d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-message-waits-for-one-time-run.md",
+      "hash": "5eb0735fc6e3744bf5695863381235d680a3bd2b",
+      "stagedHash": "5eb0735fc6e3744bf5695863381235d680a3bd2b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 171
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 575
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 235
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 221
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 170
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 129
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 158
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2614
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 18,
+        "deleted": 1,
+        "baseBlob": "44fb4012ebabb46247e9da0be1bb33b989346892",
+        "stagedBlob": "c444263abb4d9cd2e68eae7a070ea658a48378b3"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 25,
+        "deleted": 3,
+        "baseBlob": "770ca4156c7ad1475f02750f9fd24cdc1358934d",
+        "stagedBlob": "f87d132ed5eadd54189c479558c5e2a5b0aadff8"
+      },
+      {
+        "path": "src/messaging/SpawnRequestManager.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "79676e2b33b283d1e4852a4d71655bd12e460259",
+        "stagedBlob": "21f9f5f29f674e546ee29ad4fae9ebacaeb3c089"
+      },
+      {
+        "path": "src/threadline/InboundIdLedger.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "6d99df35d2b74c555555b2e10fd123604f567432",
+        "stagedBlob": "1a7d1702789c8e10791f42cc5abd5ead0c74da37"
+      },
+      {
+        "path": "src/threadline/ThreadLog.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f1d2235f7eabd0b105d8d6c73520964834922e1a",
+        "stagedBlob": "9636be518bee5611b84591a93d7f94fef8bf48e8"
+      },
+      {
+        "path": "src/threadline/ThreadlineReapRecovery.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "8f10fa5b9ebf3e55df54dcda948cf82ee36e7ec9",
+        "stagedBlob": "bbc81866590d21369174c70d85464f4a111cb849"
+      },
+      {
+        "path": "src/threadline/ThreadlineReplyValidation.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "632480c336c42fdb53691dd14676b4c9823fc4c0",
+        "stagedBlob": "6a3e0ea6a51f22bdab008a98be40c93b33a6b69c"
+      },
+      {
+        "path": "src/threadline/ThreadlineRouter.ts",
+        "added": 243,
+        "deleted": 8,
+        "baseBlob": "c50524adaa88c78aa0069dfdce8b7d407ad01498",
+        "stagedBlob": "0c1c483c29806354841229e2cb08789e59ea8362"
+      },
+      {
+        "path": "src/threadline/TopicLinkageHandler.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "d681484c22aa8ea1a862b408c99380a88d2ef8e3",
+        "stagedBlob": "d37af3ece0ed364ad4c6a061e865525af98b52c7"
+      },
+      {
+        "path": "src/threadline/heldForRun.ts",
+        "added": 184,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "435a52d8ae0bfecb88c618bc911f9ff92d2a5f7b"
+      },
+      {
+        "path": "src/threadline/recordThreadMessage.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "63b18bcc3353e65bad33ce71f1671bfb402e1885",
+        "stagedBlob": "1a93efc0355b66218514d8c1920f600bc092ec45"
+      }
+    ]
+  }
+}
