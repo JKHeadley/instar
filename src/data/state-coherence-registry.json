@@ -2006,7 +2006,7 @@
     },
     {
       "category": "machine-direct-evidence",
-      "description": "Durable last DIRECT contact per peer machine with RECEIVER-side receipt time and the load average it carried (trustworthy-machine-load-and-mesh-floor A3) - survives local restarts so a peer renders `stale, last direct contact <age> ago` instead of `offline`. Written only at the heartbeat-ingestion chokepoint (registry-keyed identity). Machine-local observability: never makes a machine online, never picks where work goes. Besides display it bounds how old a silent machine's advertised addresses may be as evidence (advertSetFresh).",
+      "description": "Durable last DIRECT contact per peer machine with RECEIVER-side receipt time and the load average it carried (trustworthy-machine-load-and-mesh-floor A3) - survives local restarts so a peer renders `stale, last direct contact <age> ago` instead of `offline`. Written only at the heartbeat-ingestion chokepoint (registry-keyed identity). Machine-local observability: never makes a machine online, never picks where work goes. Besides display it bounds how old a silent machine's advertised addresses may be as evidence (advertSetFresh), and it gives the version of that contact, with the pairing it came under, to the one check whether every machine can read an everyday answer (lastReportedVersion).",
       "scope": "machine-local",
       "freshness": "live",
       "conflictShape": "single-writer",
@@ -2020,7 +2020,7 @@
         "access": "bounded",
         "maxBytes": 262144,
         "maxAgeMs": 7776000000,
-        "note": "One record per paired machine (bounded by pool size); records older than 90 days are dropped at load; rewritten whole (tmp+rename) at most once per minute per machine (MachineEvidenceStore)."
+        "note": "One record per paired machine (bounded by pool size); records older than 90 days are dropped at load; rewritten whole (tmp+rename) at most once per minute per machine, at once when its version or pairing changed, and removed when that write fails (MachineEvidenceStore)."
       }
     },
     {

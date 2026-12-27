@@ -47670,8 +47670,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           return svc && card ? { scope: card, phoneOnly: workBoardRouteDeps.phoneOnlyCard?.(cardId) === true || hasOpenDecision(svc, cardId) } : null;
         },
         // Without the machine list nobody can say what the others run: one unknown version, so Face ID.
+        // A machine asleep since before our last start counts with the version of its last direct contact.
         otherMachineVersions: () => ctx.machinePoolRegistry?.getCapacities()
-          .filter((m) => m.machineId !== ctx.meshSelfId).map((m) => peerVersionOf(m.machineId)) ?? [null],
+          .filter((m) => m.machineId !== ctx.meshSelfId).map((m) => ctx.machinePoolRegistry!.lastReportedVersion(m.machineId)) ?? [null],
       },
       // "Make this group a project" (docs/specs/conversation-groups-phone.md §3): the write gate proved the owner's
       // phone and Face ID over the draft's exact hash; the binding write is POST /chief-of-staff/projects's own.
