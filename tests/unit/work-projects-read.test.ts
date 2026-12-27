@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import request from 'supertest';
-import { composeProjects, projectState, mountProjectsRoutes, readRegistryTopics, UNTRACKED_UNKNOWN_WORDS, UNTRACKED_WHY, type RegistryTopicSources, PROJECT_STATE_WORDS, PROJECTS_MAX_CARDS_PER_PROJECT, WAIT_FACET_WORDS, type CosProjectRow, type ProjectRow } from '../../src/server/workProjectsRoutes.js';
+import { settlementOptions, composeProjects, projectState, mountProjectsRoutes, readRegistryTopics, UNTRACKED_UNKNOWN_WORDS, UNTRACKED_WHY, type RegistryTopicSources, PROJECT_STATE_WORDS, PROJECTS_MAX_CARDS_PER_PROJECT, WAIT_FACET_WORDS, type CosProjectRow, type ProjectRow } from '../../src/server/workProjectsRoutes.js';
 
 const proj = (over: Partial<CosProjectRow> = {}): CosProjectRow => ({
   conversationKey: 'telegram:142909', title: 'Android app', goal: 'An Android app at the iPhone level.', lastVerdict: 'moving', lastCheckAt: '2026-11-16T08:30:50.653Z', parked: false,
@@ -456,4 +456,21 @@ describe('what a project last worked on', () => {
       expect(row).not.toHaveProperty('lastWork');
     }
   });
+});
+
+it('keeps one verified closing stable across checks and gives a second closing a different key', () => {
+  const key = proj({}).conversationKey;
+  const closed = { key, title: 'Garden', closing: 'first', binding: 'bound', by: 'owner-tap' as const, closedAt: new Date().toISOString() };
+  const store = { inboxReady: () => true, inboxChoice: () => undefined } as never;
+  const answer = composeProjects([], board([]));
+  const options = (rows: typeof closed[]) => settlementOptions(answer, store, rows, new Set());
+  const first = options([closed])[0];
+  expect(first.key).toBe(key);
+  const later = { ...closed, lastCheckAt: new Date(Date.now() + 1000).toISOString() };
+  expect(options([later])[0].ref).toBe(first.ref);
+  expect(options([{ ...later, closing: 'second' }])[0].ref).not.toBe(first.ref);
+  expect(options([closed, closed])).toEqual([]);
+  expect(settlementOptions(answer, store, [closed], new Set([key]))).toEqual([]);
+  expect(settlementOptions(composeProjects([proj({})], board([])), store, [closed], new Set())).toEqual([]);
+  expect(settlementOptions({ ...answer, complete: false }, store, [closed], new Set())).toEqual([]);
 });

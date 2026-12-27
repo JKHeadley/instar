@@ -1,4 +1,4 @@
-import { chatRequestLinks } from './needs-strip.js';
+import { chatRequestLinks, setInboxMode } from './needs-strip.js';
 import { machineNames } from './home-model.js';
 // Conversations (docs/specs/dashboard-conversations-browser-device.md §4.8): the iPhone app's chats
 // in the dashboard — app conversations, Telegram topics and Slack conversations, newest first; the
@@ -73,7 +73,7 @@ let projectsCache = null; // { at, data } | { at, pending: Promise }
 function projectsForStrip() {
   const fence = captureSignInFence();
   if (projectsCache && signInFenceMatches(projectsCache.fence) && now() - projectsCache.at < PROJECTS_TTL_MS) return projectsCache.pending || Promise.resolve(projectsCache.data);
-  const pending = fetch('/work/projects', { headers: { Authorization: `Bearer ${bearer()}` }, cache: 'no-store' })
+  const pending = fetch('/work/projects', { headers: { Authorization: `Bearer ${bearer()}`, ...cardProofHeaders() }, cache: 'no-store' })
     .then((r) => (r.ok ? r.json() : null)).catch(() => null)
     .then((data) => {
       if (projectsCache?.pending !== pending || !signInFenceMatches(fence)) return null;
@@ -495,9 +495,13 @@ class ChatsPage {
     this.listFilters = el('div', { class: 'chat-filter-options', hidden: true }, sort, source);
     this.stopChatLinks?.();
     this.requestHost = document.getElementById('needsStrip');
-    const updateLinks = () => { if (this.live) this.paintList(); };
+    const updateLinks = () => { if (this.live) this.paintList(true); };
     this.requestHost?.addEventListener('chat-requests', updateLinks);
-    this.stopChatLinks = () => this.requestHost?.removeEventListener('chat-requests', updateLinks);
+    setInboxMode(this.requestHost, this.listView === 'inbox');
+    this.stopChatLinks = () => {
+      this.requestHost?.removeEventListener('chat-requests', updateLinks);
+      setInboxMode(this.requestHost, false);
+    };
     this.pendingEl = el('section', { class: 'chat-pending', 'aria-label': 'Saved messages', hidden: true });
     const newBtn = el('button', { class: 'btn-primary chat-new', type: 'button', text: 'New conversation' });
     this.newBtn = newBtn;
@@ -533,6 +537,8 @@ class ChatsPage {
     this.pageEl = null;
     this.inboxProjects = null;
     this.inboxOpen.clear();
+    this.settleNotice = null;
+    this.settledQuery = '';
     this.listRequest = null;
     this.listError = null;
     this.listHasLoaded = false;
@@ -604,7 +610,7 @@ class ChatsPage {
         if (result.ok && !this.listReadable(result.data)) result = { ...result, ok: false, status: 0, unreadable: true };
         if (result.ok) {
           result = { ...result, listLimit: limit };
-          this.applyList(result.data, more, limit);
+          this.applyList(result.data, more, limit, background);
         } else if (this.listRevision === request.revision) {
           this.listError = { more, unreadable: result.unreadable, off: result.status === 503 && result.data?.error === 'native-conversations-off' };
           if (this.listError.off) { this.listFeatureOff = true; this.paintList(); }
@@ -625,7 +631,7 @@ class ChatsPage {
     })();
     return request.promise;
   }
-  applyList(data, more, limit = LIST_PAGE_SIZE) {
+  applyList(data, more, limit = LIST_PAGE_SIZE, background = false) {
     if (!this.listReadable(data)) { this.listError = { more, unreadable: true }; this.paintListReadState(); return; }
     const meta = listMeta(data);
     meta.partial = data.listCoverageComplete === false;
@@ -635,13 +641,13 @@ class ChatsPage {
       this.ctx.get('/pool').then(answer => {
         if (!this.live || this.pageEl !== page || !signInFenceMatches(this.authFence)) return;
         this.peerNames = machineNames(answer);
-        this.paintList();
+        this.paintList(background);
       });
     }
     if (limit > LIST_PAGE_SIZE && (data.listCoverageComplete !== true || meta.failed.length)) {
       this.listError = { more, partial: true };
       this.meta = { ...this.meta, failed: meta.failed, partial: true };
-      this.paintList();
+      this.paintList(background);
       this.paintListReadState();
       return;
     }
@@ -659,11 +665,11 @@ class ChatsPage {
       meta.failed = [...new Map([...this.meta.failed, ...meta.failed].map(f => [f.machineId, f])).values()];
     }
     this.meta = firstPageOnly ? { ...meta, nextCursor: this.meta.nextCursor } : meta;
-    this.paintList();
+    this.paintList(background);
     this.paintListReadState();
     if (this.view?.live) this.paintBubbles(this.view);
-    if (!more) void this.loadHierarchy();
-    void this.loadInboxProjects();
+    if (!more) void this.loadHierarchy(false, background);
+    void this.loadInboxProjects(background);
   }
 
   /**
@@ -672,7 +678,7 @@ class ChatsPage {
    * is refused. Refused / missing / off (403, 404, 503) → no hierarchy: the list is flat, exactly as
    * before. Any other failure keeps the last answer, so a blip never reshuffles the list.
    */
-  async loadHierarchy(force = false) {
+  async loadHierarchy(force = false, background = false) {
     if (this.hierarchyLoading || (!force && now() - this.hierarchyAt < HIERARCHY_TTL_MS)) return;
     this.hierarchyLoading = true;
     try {
@@ -692,7 +698,7 @@ class ChatsPage {
         this.groupMemberCounts = members ? new Map([...members].map(([key, rows]) => [key, rows.length])) : new Map();
         this.groupProjects = projectsForGroups(members, projects);
       } else if ([403, 404, 503].includes(r.status)) { this.hierarchy = null; this.groupProjects = new Map(); this.groupMemberCounts = new Map(); }
-      this.paintList();
+      this.paintList(background);
     } finally { this.hierarchyLoading = false; }
   }
   async readHierarchy(get) {
@@ -709,17 +715,45 @@ class ChatsPage {
     }
     return { ok: true, pages };
   }
-  async loadInboxProjects() {
+  async loadInboxProjects(background = false) {
     const page = this.pageEl;
     const revision = this.listRevision;
     const projects = await projectsForStrip();
     if (revision !== this.listRevision || !this.live || !page || this.pageEl !== page || !signInFenceMatches(this.authFence)) return;
     if (this.inboxProjects === projects) return;
     this.inboxProjects = projects;
-    this.paintList();
+    this.paintList(background);
+  }
+  async settle(row, item, undo) {
+    if (this.settling || !this.live || !signInFenceMatches(this.authFence)) return;
+    const here = () => this.live && this.listView === 'inbox' && signInFenceMatches(this.authFence);
+    const throughMs = undo ? null : Date.parse(row.lastActivity);
+    this.settling = true;
+    try {
+      const res = await sendPageAct('/work/projects/settle', { ref: item.ref, changedMs: item.changedMs, throughMs }, {
+        title: undo ? 'Undo Settle' : 'Settle finished work',
+        explain: 'This changes only your Inbox.', isCurrent: here, stillWanted: here,
+      });
+      if (!res || !here()) return;
+      const saved = res.data?.settlement;
+      const projects = this.inboxProjects;
+      if (!res.ok || saved?.ref !== item.ref || saved.throughMs !== throughMs || !(saved.changedMs > item.changedMs) ||
+          !projects?.settlements?.some(v => v.ref === item.ref && v.changedMs === item.changedMs)) {
+        this.settleNotice = { text: 'Couldn’t confirm that change. Check the latest result and try again.' };
+      } else {
+        projectsCache = null;
+        this.inboxProjects = { ...projects, settlements: projects.settlements.map(v => v.ref === item.ref ? saved : v) };
+        this.settleNotice = undo ? { text: row.title + ' is back in Done.' }
+          : { text: row.title + ' is in Settled.', row, saved };
+        if (undo) this.inboxOpen.add('done');
+      }
+      this.paintList();
+    } finally { this.settling = false; }
   }
   setListView(view) {
+    this.settleNotice = null;
     this.listView = listViewFrom(view);
+    setInboxMode(this.requestHost, this.listView === 'inbox');
     try { localStorage.setItem(LIST_VIEW_KEY, this.listView); } catch { /* blocked: the choice lasts for this page */ }
     this.paintList();
   }
@@ -734,9 +768,12 @@ class ChatsPage {
     try { localStorage.setItem(key, String(next)); } catch { /* blocked: the choice lasts for this page */ }
     this.paintList();
   }
-  paintList() {
+  paintList(background = false) {
     if (!this.listEl) return;
     const active = document.activeElement;
+    if (background && this.listView === 'inbox' && !this.listFeatureOff &&
+        ((this.listEl.contains(active) && active.matches?.('[data-settled-search]')) ||
+          this.requestHost?.querySelector('details[open]'))) return;
     const focusedHref = this.listEl.contains(active) && active.matches?.('.chat-row') ? active.getAttribute('href') : null;
     const focusedSection = this.listEl.contains(active) && active.matches?.('.chat-section-toggle') ? active.dataset.section : null;
     const open = this.view ? refString(this.view.ref) : '';
@@ -820,7 +857,30 @@ class ChatsPage {
         if (!known) kids.push(el('p', { class: 'card-line chat-muted', text: 'Project updates are incomplete. Loaded chats are in Recent.' }));
         const buttons = [];
         const expandedRows = [];
-        for (const [key, name] of [['working', 'Working'], ['waiting', 'Waiting'], ['other', 'Recent']]) {
+        const choices = new Map();
+        sections.done = [];
+        sections.settled = [];
+        if (known && Array.isArray(this.inboxProjects.settlements)) {
+          for (const item of this.inboxProjects.settlements) {
+            const key = item.key?.includes(':') ? item.key : 'app:' + item.key;
+            if (!item.ref || !item.closedAt || questions.has(key) || choices.has(key)) { choices.set(key, null); continue; }
+            choices.set(key, item);
+          }
+          sections.other = sections.other.filter(row => {
+            const item = choices.get(row.key);
+            const at = Date.parse(row.lastActivity);
+            if (chatRequestLinks(this.requestHost).some(link => link.chat === hashFor(row.ref))) return true;
+            if (!item || !Number.isFinite(at) || !(at <= Date.parse(item.closedAt)) || row.unread > 0 || row.summaryOnly) return true;
+            (item.throughMs === at ? sections.settled : sections.done).push(row);
+            return false;
+          });
+        }
+        const notice = this.settleNotice;
+        if (notice) kids.push(el('div', { class: 'card-line sort-row', role: 'status' },
+          el('span', { text: notice.text }), notice.saved && el('button', { type: 'button', class: 'btn-quiet', text: 'Undo',
+            onclick: () => this.settle(notice.row, notice.saved, true) })));
+        for (const [key, name] of [['working', 'Working'], ['waiting', 'Waiting'], ['done', 'Done'], ['settled', 'Settled'], ['other', 'Recent']]) {
+          if ((key === 'done' || key === 'settled') && !sections[key].length) continue;
           if (!known && key !== 'other') continue;
           const rows = sections[key];
           if (rows.some(r => r.key === open || hashFor(r.ref) === focusedHref)) this.inboxOpen.add(key);
@@ -839,7 +899,22 @@ class ChatsPage {
           el('span', { 'aria-hidden': 'true', text: expanded ? '⌄' : '›' })));
           if (expanded && rows.length) {
             expandedRows.push(el('div', { class: 'chat-group-label', text: name }));
-            for (const r of orderWithTree(rows)) expandedRows.push(rowEl(r, pinKeys.has(r.key)));
+            const settled = key === 'settled';
+            if (key === 'done' || settled) {
+              const results = el('div', {});
+              const fill = () => {
+                const query = settled ? (this.settledQuery || '').trim().toLocaleLowerCase() : '';
+                const entries = rows.filter(r => !query || (r.title + ' ' + r.preview).toLocaleLowerCase().includes(query));
+                setKids(results, entries.length ? entries.map(r => el('div', { class: 'chat-row-wrap' },
+                  rowEl(r, pinKeys.has(r.key)), el('button', { type: 'button', class: 'btn-quiet', text: settled ? 'Undo' : 'Settle',
+                    'aria-label': (settled ? 'Undo Settle for ' : 'Settle ') + r.title,
+                    onclick: () => this.settle(r, choices.get(r.key), settled) }))) : el('p', { text: 'No matching chats in the loaded results.' }));
+              };
+              if (settled) expandedRows.push(el('input', { type: 'search', class: 'reason-input search-input', 'data-settled-search': 'true', 'aria-label': 'Search Settled', placeholder: 'Search Settled',
+                value: this.settledQuery || '', oninput: e => { this.settledQuery = e.target.value; fill(); } }));
+              fill();
+              expandedRows.push(results);
+            } else for (const r of orderWithTree(rows)) expandedRows.push(rowEl(r, pinKeys.has(r.key)));
           }
         }
         kids.push(el('div', { class: 'chat-inbox-sections' }, buttons), ...expandedRows);
@@ -2104,7 +2179,7 @@ class ChatsPage {
     const list = await this.catchupRead('/mobile/conversations?scope=pool&limit=50');
     if (!this.live) return false;
     if (!list.ok) return this.catchupFinishedWith(list, view);
-    this.applyList(list.data, false);
+    this.applyList(list.data, false, LIST_PAGE_SIZE, true);
     if (view?.live) {
       const history = await this.catchupRead(this.historyPath(view, { pool: view.ref.kind !== 'slack' }));
       if (!this.live || this.view !== view || !view.live) return false;
@@ -2572,10 +2647,10 @@ class ChatsPage {
     if (m.mode === 'list' || m.mode === 'list-window') {
       if (!this.listEl?.isConnected || this.listRequest?.more) return;
       const limit = m.mode === 'list' ? LIST_PAGE_SIZE : m.listLimit;
-      if (limit === this.listLimit()) this.applyList(m.data, false, limit);
+      if (limit === this.listLimit()) this.applyList(m.data, false, limit, true);
       else if (!this.listRequest && document.visibilityState === 'visible' && now() - this.followerListRefreshAt >= FOLLOWER_LIST_REFRESH_MS) {
         this.followerListRefreshAt = now();
-        void this.loadList(false);
+        void this.loadList(false, true);
       }
       return;
     }

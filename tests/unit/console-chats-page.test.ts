@@ -911,6 +911,55 @@ describe('Conversations page', () => {
     expect(doc.querySelector('.chat-inbox-toggle')).toBeNull();
     expect(titles()).toHaveLength(4);
   });
+  it('shows a settled result only under Settled with search, and a newer message in Recent', async () => {
+    const { idb } = await seeded();
+    const list = LIST();
+    const closedAt = at();
+    list.conversations[1].unreadCount = 0;
+    let missing = true;
+    const projects = [2, 3].map(id => ({ conversationKey: 'telegram:' + id, state: 'done', chatActivity: null }));
+    const settlements = projects.map(p => ({ key: p.conversationKey, ref: 'settled:' + p.conversationKey,
+      closedAt, changedMs: Date.now(), throughMs: p.conversationKey === 'telegram:2' ? null : Date.parse(list.conversations[2].lastActivity) }));
+    const { doc, page } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { ...list, listCoverageComplete: !missing, pool: { failed: missing ? [{ machineId: 'm_12345678901234' }] : [] } } };
+      if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [], settlements } };
+    }, '#/work/chats', idb);
+    const chip = () => [...doc.querySelectorAll<HTMLButtonElement>('.chat-view-toggle button')].find(b => b.textContent === 'Inbox');
+    await vi.waitFor(() => expect(chip()?.hidden).toBe(false), { interval: 10 });
+    chip()!.click();
+    const picker = doc.createElement('details');
+    picker.open = true;
+    doc.querySelector('#needsStrip')!.append(picker);
+    const done = doc.querySelector<HTMLButtonElement>('[data-section="done"]')!;
+    await page.loadList(false, true);
+    expect(done.isConnected).toBe(true);
+    done.click();
+    expect(doc.body.textContent).toContain('Build');
+    expect(doc.querySelector('[aria-label^="Settle "]')).toBeTruthy();
+    picker.remove();
+    doc.querySelector<HTMLButtonElement>('[data-section="settled"]')!.click();
+    expect(doc.body.textContent).toContain('Loose');
+    const search = doc.querySelector<HTMLInputElement>('[aria-label="Search Settled"]')!;
+    search.focus();
+    search.value = 'no match';
+    search.dispatchEvent(new doc.defaultView!.Event('input'));
+    await page.loadList(false, true);
+    expect(doc.activeElement).toBe(search);
+    expect(search.value).toBe('no match');
+    expect(doc.body.textContent).toContain('No matching chats');
+    search.blur();
+    missing = false;
+    list.conversations[1].lastActivity = new Date(Date.parse(closedAt) + 1).toISOString();
+    await page.loadList(false, true);
+    expect(doc.querySelector('[data-section="done"]')).toBeNull();
+    doc.querySelector<HTMLButtonElement>('[data-section="other"]')!.click();
+    expect(doc.body.textContent).toContain('Build');
+    page.inboxProjects = { ...page.inboxProjects, complete: false };
+    page.paintList();
+    expect(doc.querySelector('[data-section="settled"]')).toBeNull();
+  });
+
 
   it('a chat beyond the first page shows its own name and keeps the folded project question reachable', async () => {
     const { idb } = await seeded();

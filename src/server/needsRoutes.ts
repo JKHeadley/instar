@@ -117,6 +117,8 @@ export const NEED_SOURCE_POSTURE: Record<string, { posture: 'replicated' | 'pool
 export type NeedsViewerRole = 'owner' | 'member' | 'guest' | 'team' | 'msp';
 
 export interface NeedItem {
+  waitEpisode?: string;
+  reminder?: { ref: string; changedMs: number; until: number | null };
   id: string;
   title: string;
   /** Why this needs the person (the row's own reason, or the source's). */
@@ -167,6 +169,7 @@ export interface NeedItem {
 }
 
 export interface NeedsAnswer {
+  inbox?: { later: number; active: number; showingLater: boolean; available: boolean };
   schemaVersion: number;
   generatedAt: string;
   machineId: string | null;
@@ -190,6 +193,8 @@ export interface NeedsAnswer {
 export type NeedsReadOrigin = 'needs' | 'mobile-needs';
 
 export interface NeedsDeps {
+  inboxOwner?: (req: Request) => boolean;
+  inboxMarkers?: import('../core/ConversationReadMarkers.js').ConversationReadMarkerStore | null;
   /** GET one of this server's own routes with its own token. */
   read: (path: string, origin?: NeedsReadOrigin) => Promise<NeedsSelfRead>;
   bearerOk: (req: Request) => boolean;
@@ -349,6 +354,8 @@ function toItem(row: Rec, source: string): NeedItem {
     sourceLabel: NEED_SOURCE_LABELS[source] || STRICT_SOURCE_LABELS[source] || source,
     action,
     refs: Array.isArray(row.refs) ? row.refs.filter((x): x is string => typeof x === 'string').slice(0, 8).map((x) => clean(x, 80)) : [],
+    ...(source === 'chief-of-staff' && typeof row.waitEpisode === 'string' && /^[0-9a-f]{16}$/.test(row.waitEpisode)
+      ? { waitEpisode: row.waitEpisode } : {}),
     ...cardOf(row.card),
     ...alsoOpensOf(row.alsoOpens),
     ...githubOf(row),
@@ -1073,6 +1080,35 @@ export function teamMayReadBoard(req: Request): boolean {
   return !!person.tier && tierAtLeast(person.tier, rule.tier ?? 'owner');
 }
 
+// Keep one opaque key per exact question. The underlying request, deadline and read position never change.
+const REMINDABLE = new Set(['attention', 'workBoard', 'document-decisions', 'plans']);
+export function reminderRef(item: NeedItem): string | null {
+  const waiting = item.source === 'chief-of-staff' && /^(?:need:)?cos:waiting:/.test(item.id) && !!item.waitEpisode;
+  if (!waiting && !REMINDABLE.has(item.source)) return null;
+  return 'later:' + createHash('sha256').update(JSON.stringify([
+    item.source, item.id, item.waitEpisode, item.refs, item.action, item.alsoOpens?.href, item.headSha,
+    item.title, item.why, item.detail, item.card?.id,
+  ])).digest('hex');
+}
+
+export function inboxPageSource(answer: Composed, store: NeedsDeps['inboxMarkers'], later: boolean, now: number): Composed {
+  const available = !!store?.inboxReady();
+  const active: NeedItem[] = [];
+  const deferred: NeedItem[] = [];
+  for (const item of answer.items) {
+    if (!available || !store) { active.push(item); continue; }
+    const ref = reminderRef(item);
+    if (!ref) { active.push(item); continue; }
+    const choice = store.inboxChoice(ref);
+    const until = choice?.until && choice.until > now ? choice.until : null;
+    (until ? deferred : active).push({ ...item, reminder: { ref, changedMs: choice?.changedMs ?? 0, until } });
+  }
+  const showingLater = later && deferred.length > 0;
+  const items = showingLater ? deferred : active;
+  return { ...answer, items, count: items.length, truncated: items.length > NEEDS_MAX_ITEMS,
+    inbox: { active: active.length, later: deferred.length, showingLater, available } };
+}
+
 export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: NeedsCanary }): void {
   const composer = createFullComposer(deps);
   const now = () => (deps.now ? deps.now() : Date.now());
@@ -1128,11 +1164,16 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
       // In schema 2 it is a plain link row, typed like every other row kept as today.
       const canaryRow: NeedItem | null = synthetic && strict ? { ...synthetic, legacy: true, parser: NEEDS_LEGACY_PARSER } : synthetic;
       const origin: NeedsReadOrigin = req.path.toLowerCase().startsWith('/mobile/') ? 'mobile-needs' : 'needs';
-      const full = role === 'owner'
+      const inbox = role === 'owner' && !canaryRow && (req.query.inbox === 'active' || req.query.inbox === 'later');
+      let full = role === 'owner'
         ? strict
           ? snapshot(await composer.owner(req, 'v2', origin))
-          : (!cursorBytes && !canaryRow && last && now() - last.at < NEEDS_CACHE_MS ? last.first : await ownerFresh(origin))
+          : (!inbox && !cursorBytes && !canaryRow && last && now() - last.at < NEEDS_CACHE_MS ? last.first : await ownerFresh(origin))
         : snapshot(await composer.team(teamMayReadBoard(req) ? deps.boardFor(req) : null));
+      if (inbox) {
+        full = snapshot(inboxPageSource(full.answer, deps.inboxMarkers, req.query.inbox === 'later', now()));
+        full.digest += ':' + req.query.inbox;
+      }
       const device = deviceAdmissionIdentity(req);
       // A cursor is bound to its reader and its contract: a schema 1 cursor never pages a schema 2 list.
       const principal = [role, device?.keyHash ?? null, devicePersonOf(req)?.userId ?? null, ...(strict ? ['in-place-v2'] : [])];
@@ -1178,6 +1219,30 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
       res.status(500).json({ error: 'needs-read-failed', detail: clean(operatorError(err), 200) });
     }
   };
+  router.post('/needs/reminder', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (res.locals.dashboardScopedSession !== true && !deps.inboxOwner?.(req)) { res.status(403).json({ error: 'owner-dashboard-required', proof: 'sign-in' }); return; }
+    const store = deps.inboxMarkers;
+    if (!store?.inboxReady()) { res.status(503).json({ error: 'inbox-unavailable' }); return; }
+    const { ref, changedMs, until } = req.body ?? {};
+    if (typeof ref !== 'string' || !Number.isSafeInteger(changedMs) || (until !== null && (!Number.isSafeInteger(until) || until <= now()))) {
+      res.status(400).json({ error: 'invalid-reminder' }); return;
+    }
+    try {
+      const strict = deps.ownerCardCandidate && req.get('X-Instar-Needs-Contract') === NEEDS_CONTRACT_V2;
+      const current = strict ? await composer.owner(req, 'v2', 'needs') : (await ownerFresh('needs')).answer;
+      if (current.items.filter(item => reminderRef(item) === ref).length !== 1) {
+        res.status(409).json({ error: 'question-changed' }); return;
+      }
+      const status = store.changeInbox(ref, until, changedMs);
+      if (status !== 'saved') {
+        res.status(status === 'stale' ? 409 : status === 'invalid' ? 400 : 503).json({ error: status }); return;
+      }
+      res.json({ reminder: store.inboxChoice(ref) });
+    } catch (err) {
+      res.status(503).json({ error: 'inbox-unavailable', detail: clean(operatorError(err), 200) });
+    }
+  });
   router.post('/needs/withdrawals', async (req, res) => {
     if (!deps.withdrawalJournalFor) { res.status(503).json({ error: 'needs-withdrawal-unavailable' }); return; }
     try {

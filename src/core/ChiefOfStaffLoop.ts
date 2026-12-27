@@ -30,7 +30,7 @@ import crypto from 'node:crypto';
 import { readPriorities, type PriorityRecord } from './MomentumPriorityRegister.js';
 import {
   foldBindingState, foldProjectCheckState, projectCheckFolds, deriveLeaseExpiry, foldIntentState, latestPerKey,
-  buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildGraduation, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildMeasureEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
+  buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildGraduation, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildMeasureEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, isHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
   type BindingState, COS_RECORD_TYPES, buildOwnerWordEvent, lastOwnerDecisionTime, ownerGoOnTime, ownerWordRecorded, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, lateDeliveries, deliveredNoteCount, lastOwnerActionAt, verdictSince, trailingUnknownChecks, noteRecordKey, buildBindingPut,
   type CheckStateConfig, type CosWaitFacet, boundProgressEvidenceIds, buildLinkedProgressEvent, linkedProgressRecordKey, linkedProgressScope, type LinkedProgressScope, type LinkedProgressRecord, foldLinkedProgress, buildChainLinkEvent, chainLinkRecordKey, foldChainLinks, buildBackgroundLiveEvent, backgroundLiveRecordKey } from './ChiefOfStaffStore.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
@@ -905,6 +905,31 @@ export class ChiefOfStaffLoop {
   /** The same projects with the time of their closing (ms). THROWS when the records cannot be read, so that a list can say so. */
   closedProjectTimes(): ReadonlyMap<string, number> {
     return new Map([...foldBindingState(this.unionMemo())].filter(([, bs]) => bs.closed).map(([key, bs]) => [key, bs.closedAtMs ?? 0]));
+  }
+
+  /** Only a verified result in this binding and opening can be put away.
+   * Later checks do not rename a closing. Use the journal directly even on
+   * a write immediately after a reopen, before the overview memo expires. */
+  verifiedClosings() {
+    const entries = this.d.journal.loadUnion();
+    const bindings = foldBindingState(entries);
+    const checks = new Map<string, { hlc: NonNullable<BindingState['bindingHlc']>; verified: boolean }>();
+    for (const { data } of entries) {
+      if (data.recordType !== 'check-event' || typeof data.conversationKey !== 'string' || !isHlc(data.hlc)) continue;
+      const key = data.conversationKey;
+      const closing = bindings.get(key)?.closing;
+      if (!closing || compareHlc(data.hlc, closing.since) <= 0 || compareHlc(data.hlc, closing.hlc) >= 0) continue;
+      const previous = checks.get(key);
+      if (!previous || compareHlc(data.hlc, previous.hlc) > 0) checks.set(key, { hlc: data.hlc, verified: data.verdict === 'done-verified' });
+    }
+    const now = this.d.now();
+    return [...bindings.values()].flatMap(b => {
+      if (!b.closed || !b.confirmed || !b.closing || !b.bindingHlc || !checks.get(b.conversationKey)?.verified ||
+          !b.closedAtMs || b.closedAtMs > now || now - b.closedAtMs > 30 * 86400000) return [];
+      return [{ key: b.conversationKey, title: shortProjectTitle(String(b.binding?.goal ?? ''), 60),
+        by: b.closing.by, closedAt: new Date(b.closedAtMs).toISOString(),
+        binding: hlcKey(b.bindingHlc), closing: hlcKey(b.closing.hlc) }];
+    }).sort((a, b) => b.closedAt.localeCompare(a.closedAt) || a.key.localeCompare(b.key)).slice(0, 100);
   }
 
   /** Read-path memo (2 s): the app list and the console poll these; the union fold must not run per request. Carrier for the durable fix: CMT-1415 (store compaction). */

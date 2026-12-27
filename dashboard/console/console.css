@@ -1655,6 +1655,14 @@ a.needs-row:hover { background: var(--surface-raised); }
 .needs-text { display: flex; flex-direction: column; min-width: 0; }
 .needs-title { font-weight: 600; overflow-wrap: anywhere; }
 .needs-why { font-size: 13px; color: var(--text-muted); overflow-wrap: anywhere; }
+/* "Remind me" stands beside its row where both fit, else on a line of its own. */
+.needs-rows li:has(> .btn-quiet, > .needs-reminder) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-2); padding-bottom: var(--s-2); }
+.needs-rows li > .needs-row:has(~ .btn-quiet) { flex: 1 1 300px; }
+.needs-rows li > .needs-row:has(~ .needs-reminder), .needs-rows li > .needs-reminder { flex: 1 1 100%; }
+.needs-rows li > .btn-quiet { margin-inline: auto var(--s-2); font-size: 13px; }
+.needs-reminder { padding: 0 var(--s-2); font-size: 13px; color: var(--text-muted); }
+.needs-reminder summary { min-height: 44px; line-height: 44px; cursor: pointer; }
+.needs-line p { margin: 0; }
 .needs-also { display: inline-block; margin: 0 8px 6px 34px; font-size: 13px; }
 .needs-more, .needs-line { padding: 4px 14px; font-size: 13px; color: var(--text-muted); }
 .needs-strip > :last-child { border-bottom: 1px solid var(--strip-line); border-radius: 0 0 var(--r-md, 12px) var(--r-md, 12px); padding-bottom: 10px; }

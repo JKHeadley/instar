@@ -4,11 +4,13 @@
  * (ok, off or named as could-not-check, never silently absent), refuses an unknown caller, and the console
  * page that draws it is served.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
+import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, type ChiefOfStaffLoopDeps } from '../../src/core/ChiefOfStaffLoop.js';
+import { buildLifecycleEvent, foldBindingState, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { createMockSessionManager } from '../helpers/setup.js';
@@ -23,6 +25,74 @@ afterAll(async () => {
 });
 
 describe('Projects on the Work door — production wiring', () => {
+  it('offers a verified closing from the live loop and refuses the same result after reopening', async () => {
+    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'projects-e2e-'));
+    dirs.push(dir);
+    const stateDir = path.join(dir, '.instar');
+    for (const d of ['state/sessions', 'state/jobs', 'logs']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
+    const config = {
+      dashboardPin: '424242', projectName: 'projects-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent: true,
+      sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
+      scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
+    } as unknown as InstarConfig;
+    const sessionManager = createMockSessionManager() as any;
+    sessionManager.on = () => undefined;
+    const entries: UnionEntry[] = [];
+    const journal: ChiefOfStaffLoopDeps['journal'] = {
+      loadUnion: () => entries.slice(),
+      emit: (_key, build) => {
+        const data = build({ physical: Date.now(), logical: entries.length, node: 'm1' }, 'm1');
+        if (!data) throw new Error('Invalid test record');
+        entries.push({ data, origin: 'm1' });
+        return { outcome: 'emitted', seq: entries.length };
+      },
+    };
+    const loop = new ChiefOfStaffLoop({
+      journal, enabled: () => true, holdsLease: () => true, machineId: 'm1', now: () => Date.now(),
+      config: () => CHIEF_OF_STAFF_LOOP_DEFAULTS, verifyRenewal: () => true,
+      gather: async () => ({ doneItems: { pot: 'pass' }, items: [], conversationTail: [] }),
+    } as unknown as ChiefOfStaffLoopDeps);
+    const key = 'telegram:33';
+    const bind = () => loop.bindProject({ conversationKey: key, goal: 'Choose a garden pot',
+      doneDefinition: [{ id: 'pot', kind: 'deterministic', text: 'A pot is selected' }] });
+    expect(bind().ok).toBe(true);
+    expect(loop.recordRenewal({ renewedVia: 'console', principal: 'owner', sign: () => 'fixture' })).toBe(true);
+    const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), chiefOfStaffLoop: loop });
+    servers.push(server);
+    const app = server.getApp();
+    const unlocked = await request(app).post('/dashboard/unlock').send({ pin: '424242' }).expect(200);
+    const signed = { Authorization: 'Bearer ' + unlocked.body.token, 'X-Instar-Operator-Session': unlocked.body.operatorSessionToken };
+    const read = async () => (await request(app).get('/work/projects').set(signed).expect(200)).body;
+    const close = () => loop.ownerTap('cos:confirm-done:' + key, 'owner-tap');
+    expect(await close()).toBe('ok');
+    const after = await read();
+    expect(after.projects).toEqual([]);
+    expect(after.settlements).toMatchObject([{ key, by: 'owner-tap' }]);
+    const choice = after.settlements[0];
+    const throughMs = Date.parse(choice.closedAt) - 1000;
+    await request(app).post('/work/projects/settle').set(signed).send({ ...choice, throughMs }).expect(200);
+    const saved = (await read()).settlements[0];
+    expect(saved.throughMs).toBe(throughMs);
+    const binding = foldBindingState(entries).get(key)!;
+    journal.emit('again', buildLifecycleEvent(key, 'reopened', binding.bindingHlc!, 'owner-tap', new Date().toISOString()));
+    await request(app).post('/work/projects/settle').set(signed).send({ ...saved, throughMs: null }).expect(409);
+    // Advance only the page cache clock. A write above already refused the
+    // reopened result while its old read was still cached.
+    const realNow = Date.now;
+    let offset = 11000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    try {
+      expect((await read()).settlements).toEqual([]);
+      expect(await close()).toBe('ok');
+      offset += 11000;
+      expect((await read()).settlements[0].ref).not.toBe(choice.ref);
+      expect(bind().ok).toBe(true);
+      offset += 11000;
+      expect((await read()).settlements).toEqual([]);
+    } finally { clock.mockRestore(); }
+  }, 60_000);
+
   it('is alive for the owner and honest about each source', async () => {
     const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'projects-e2e-'));
     dirs.push(dir);
@@ -30,7 +100,7 @@ describe('Projects on the Work door — production wiring', () => {
     for (const d of ['state/sessions', 'state/jobs', 'logs']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
     fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
     const config = {
-      projectName: 'projects-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent: true,
+      dashboardPin: '424242', projectName: 'projects-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent: true,
       sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
       scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
     } as unknown as InstarConfig;
@@ -40,6 +110,13 @@ describe('Projects on the Work door — production wiring', () => {
     servers.push(server);
     const app = server.getApp();
 
+    const unlocked = await request(app).post('/dashboard/unlock').send({ pin: '424242' }).expect(200);
+    const signed = { Authorization: 'Bearer ' + unlocked.body.token, 'X-Instar-Operator-Session': unlocked.body.operatorSessionToken };
+    const result = await request(app).get('/work/projects').set(signed).expect(200);
+    expect(result.body.settlements).toEqual([]);
+    await request(app).post('/work/projects/settle').set('Authorization', 'Bearer e2e-token').send({}).expect(403);
+    await request(app).post('/work/projects/settle').set(signed)
+      .send({ ref: 'settled:' + '0'.repeat(64), changedMs: 0, throughMs: null }).expect(409);
     expect((await request(app).get('/work/projects')).status).toBe(401);
     const r = await request(app).get('/work/projects').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'projects-e2e');
     expect(r.status, JSON.stringify(r.body)).toBe(200);
