@@ -2647,6 +2647,26 @@ describe('peer — accepting and running', () => {
     expect(h.svc.peerStatus().inFlight).toBeNull();
   });
 
+  it('a green written before its folders are gone is answered at once; the next run is taken only when the program has ended', async () => {
+    const h = peerSide();
+    await h.svc.peerRun(runReq(), notHolder);
+    const next = runReq({ attemptId: 'b'.repeat(32), pr: 2, headSha: sha('c') });
+    const attempt = { id: ATT, coordinatorMachineId: 'coord', leaseEpoch: 7 };
+    // A red one keeps what it needs beside the run: it is answered at the end, as before.
+    fs.writeFileSync(h.spawned[0].resultPath, JSON.stringify(ok(record({ outcome: 'failure', machineId: 'peer1', attempt }))));
+    expect(h.svc.peerResult(ATT)).toEqual({ state: 'running' });
+    const green = ok(record({ machineId: 'peer1', attempt }));
+    fs.writeFileSync(h.spawned[0].resultPath, JSON.stringify(green));
+    expect(h.svc.peerResult(ATT)).toMatchObject({ state: 'done', record: { outcome: 'success', attempt: { id: ATT } } });
+    expect(h.svc.peerStatus()).toMatchObject({ inFlight: null, slotBusy: true });
+    expect(await h.svc.peerRun(next, notHolder)).toEqual({ ok: false, reason: 'peer-busy' });
+    await h.finish(0, green);
+    expect(h.svc.peerResult(ATT)).toMatchObject({ state: 'done', record: { outcome: 'success', attempt: { id: ATT } } });
+    const done = fs.readFileSync(path.join(h.stateDir, 'logs', 'local-verify.jsonl'), 'utf-8').split('\n').filter((l) => l.includes('"peer-attempt-done"'));
+    expect(done).toHaveLength(1);
+    expect(h.svc.peerStatus().slotBusy).toBe(false);
+  });
+
   it('a crashed run answers an error record for that attempt (the coordinator re-schedules it)', async () => {
     const h = peerSide();
     await h.svc.peerRun(runReq(), notHolder);
