@@ -1,0 +1,176 @@
+{
+  "ts": "2026-12-27T01:25:50.086Z",
+  "slug": "group-a-promise-ends-with-an-answer",
+  "headCommit": "d4d15017522a9e2d74eddaae8665ceb32a22730b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 12,
+  "loc": 332,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/config/ConfigDefaults.ts",
+      "src/core/CommitmentsSync.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/types.ts",
+      "src/data/awareness/commitment-reopen-own-close.md",
+      "src/memory/TopicMemory.ts",
+      "src/monitoring/CommitmentTracker.ts",
+      "src/monitoring/PromiseReview.ts",
+      "src/scaffold/templates.ts",
+      "src/scaffold/templates/jobs/instar/promise-review.md",
+      "src/server/orderRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 289,
+    "deletedLines": 43
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cb897f489072d494a3dea1de3a1ec1b48e7f871874bc5b6ac7c357dde25a8509",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T01-25-26-611Z-group-a-promise-ends-with-an-answer-6f61d8d0.json",
+      "hash": "2cc5a811930da5faebf5eba3c4ce3b8cb116d532",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-promise-ends-with-an-answer.md",
+      "hash": "3524b0715cb776584a971273a9bb7f76a44953d2",
+      "stagedHash": "3524b0715cb776584a971273a9bb7f76a44953d2"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 74
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "0ef2da654d6ffeb675bfd49804675fa609756929",
+        "stagedBlob": "dac4a9b0d5ccab9ad8a2cbfffeac3178929400eb"
+      },
+      {
+        "path": "src/core/CommitmentsSync.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "100cd266aa39af47455d1600058aca0f176ac31e",
+        "stagedBlob": "53c8beeaaf675a172259793ee495234bb7c0fcad"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "00784823ab6bcd8151ce75346dabc507e8d4c597",
+        "stagedBlob": "1965ffd26f7ae0607aaf1908d92cd9b2f2eb2487"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "8d71ee8cc67a5977b727b73771e4e32451696033",
+        "stagedBlob": "76cf75586cf60a786582098eab1f4ec78e1c420a"
+      },
+      {
+        "path": "src/data/awareness/commitment-reopen-own-close.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f9dc44a814464a9a58c80941cb1bf159e41b8814",
+        "stagedBlob": "02136ede5e4476ccf6e30535aab343f9f280b929"
+      },
+      {
+        "path": "src/memory/TopicMemory.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "1927b5971220674dd77ff3ae4bcdd3ecc1276ee8",
+        "stagedBlob": "bb816f17b6dbf39f2121e809c7dc7c6a9f467bb4"
+      },
+      {
+        "path": "src/monitoring/CommitmentTracker.ts",
+        "added": 49,
+        "deleted": 13,
+        "baseBlob": "2e3f683c106561a052c8c48e5d676d11070db56b",
+        "stagedBlob": "cfa00cf8859c3ea49e1fa759cf84c57eaf292fe9"
+      },
+      {
+        "path": "src/monitoring/PromiseReview.ts",
+        "added": 138,
+        "deleted": 11,
+        "baseBlob": "116c81bd45dce714841c11f5301007b2e8b7b5d8",
+        "stagedBlob": "ba2f989d5cea2fccd43fccdfc079b3a67cd09c40"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "6ee70d448c34fbf67b2b18f0f6882af3ae1b7783",
+        "stagedBlob": "dc271b33a0989285b87ea0fe8312506c33ad4e74"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/promise-review.md",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "31bfe98a3963095da4d8fe46c3aefa854cc17e12",
+        "stagedBlob": "e8a8cc27a5463ca016720141476691c7297fe372"
+      },
+      {
+        "path": "src/server/orderRoutes.ts",
+        "added": 28,
+        "deleted": 7,
+        "baseBlob": "deb2d562522be8fa5a021981ac7d502dcf150154",
+        "stagedBlob": "d21cbd42fd31c6bcb7fdf79714887fcc3ff734e7"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 22,
+        "deleted": 2,
+        "baseBlob": "4b21659ce0e06b9728e85922fec444f11594b3a6",
+        "stagedBlob": "e2aa9f8d42bb2b1612524ec4de2d534dde06e701"
+      }
+    ]
+  }
+}

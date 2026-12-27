@@ -13,6 +13,9 @@ import { createTempProject, createMockSessionManager } from '../helpers/setup.js
 import type { TempProject } from '../helpers/setup.js';
 import type { InstarConfig } from '../../src/core/types.js';
 
+/** Giving up a promise in a conversation needs a look into it first: here nobody asked for it and nobody was told. */
+const LOOKED = { origin: 'neither' as const, searched: 'the words of the promise, last week' };
+
 const AUTH = 'test-promise-review-auth';
 
 function makeServer(project: TempProject, tracker: CommitmentTracker, extra: Record<string, unknown>) {
@@ -91,7 +94,7 @@ describe('promise review + priority (integration)', () => {
     const peek = await auth(request(app).get('/commitments/review/queue?peek=1'));
     expect(peek.body).toMatchObject({ enabled: true });
     const applied = await auth(request(app).post('/commitments/review/apply').send({
-      runId: 'it-run-1', decisions: [{ id: c.id, action: 'archive', kind: 'obsolete', reason: 'the moment for this has passed' }],
+      runId: 'it-run-1', decisions: [{ id: c.id, action: 'archive', kind: 'obsolete', ...LOOKED, reason: 'the moment for this has passed' }],
     }));
     expect(applied.status).toBe(200);
     expect(applied.body.results[0].outcome).toBe('applied');

@@ -853,6 +853,22 @@ export class TopicMemory {
     return row ? mapRow(row) : null;
   }
 
+  /** One row by its message number in the conversation (the unique index answers; also for rows from before the channel id was kept). */
+  getMessageByNumber(topicId: number, messageId: number): TopicMessage | null {
+    if (!this.db) return null;
+    const row = this.db.prepare(`
+      SELECT message_id AS messageId, topic_id AS topicId, text, from_user AS fromUser,
+             timestamp, session_name AS sessionName,
+             sender_name AS senderName, sender_username AS senderUsername, telegram_user_id AS telegramUserId,
+             user_id AS userId, privacy_scope AS privacyScope, forwarded,
+             channel_message_id AS channelMessageId, origin
+      FROM messages
+      WHERE topic_id = ? AND message_id = ?
+      LIMIT 1
+    `).get(topicId, messageId);
+    return row ? mapRow(row) : null;
+  }
+
   /**
    * Which of these integer keys does the topic hold (context-budget §14)? The
    * fold precondition reads it to confirm the carried rows are really present,

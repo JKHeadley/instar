@@ -217,9 +217,19 @@ export interface Commitment {
   reopenReason?: string;
   reopenCount?: number;
   /** Each closure a reopen undid, newest last (capped at 20), so a reopen never loses who closed it, when and why. */
-  priorClosures?: Array<{ status: 'delivered' | 'withdrawn'; resolvedAt?: string; resolution?: string; closedBy?: 'promise-review'; reopenedAt: string; reopenReason: string }>;
+  priorClosures?: Array<{ status: 'delivered' | 'withdrawn' | 'expired'; resolvedAt?: string; resolution?: string; closedBy?: 'promise-review'; reopenedAt: string; reopenReason: string }>;
   /** A sentinel capture whose request + promise text matched this open row in the same topic within 24 h (a signal for the review, never a merge). */
   duplicateCandidateOf?: string;
+  /** The new day the review gave this promise; it rests until then. */
+  reviewDateAt?: string;
+  /** How often it got a new day, and the last reason (from the second one on: what is missing and who does it). */
+  reviewDateCount?: number;
+  reviewDateReason?: string;
+  /** Given up, but the person was told of it: this sentence stands in the next note of that conversation, then the row closes. */
+  noteLine?: string;
+  noteLineAt?: string;
+  /** The person's message this promise answers, found later by the review. Kept apart from `sourceMessageId`, which opens a work card. */
+  askedMessageId?: string;
   /** True when the promise review wrote `supersededBy` (reopen then clears it). */
   reviewSetSupersededBy?: boolean;
   /** Every closure the review made on this row (kept through reopen; the caps count these). */
@@ -568,13 +578,13 @@ export interface CommitmentTrackerConfig {
    * Absent = pr-merged promises are never closed automatically.
    */
   readPrState?: (ref: string) => Promise<{ state: string; mergedAt: string | null } | null>;
-  /** Auto-expire old agent-owned open commitments. Defaults: enabled, 21d, 6h, dry-run. */
+  /** Age bound of the sweep. It closes orders only; a promise past it stays open and is counted. Defaults: enabled, 21d, 6h, dry-run. */
   autoExpiry?: CommitmentAutoExpiryConfig;
   /**
    * attention-lifecycle-close-on-cause §3.5: a commitment WAITING ON THE
    * OPERATOR (owner:'user', or blocked on user-input / user-authorization)
-   * expires after `maxAgeDays` (default 14) with a per-row resolution instead
-   * of waiting forever. Own `dryRun` (default FALSE — `autoExpiry.dryRun`
+   * is past its bound after `maxAgeDays` (default 14). Only an order is closed
+   * then; a promise stays open and is counted. Own `dryRun` (default FALSE — `autoExpiry.dryRun`
    * defaults true and would make this inert). Rides the auto-expiry sweep.
    */
   operatorWait?: CommitmentOperatorWaitConfig;
@@ -614,6 +624,8 @@ export interface CommitmentAutoExpirySweepReport {
   capped: boolean;
   /** §3.5 operator-wait branch: its own switches and counts. */
   operatorWait: { enabled: boolean; dryRun: boolean; maxAgeDays: number; eligible: number; expired: number };
+  /** Promises past an age bound that stay open all the same, by the bound they passed: only an order ends by age. */
+  leftOpen: Record<'operator-wait' | 'opted-out' | 'no-activity', number>;
   /** Per-row disposition for every row the sweep touched (or would touch). */
   dispositions: Array<{ id: string; branch: 'agent' | 'operator-wait'; waitedDays: number; reason: string; applied: boolean; class?: 'opted-out' | 'no-activity' }>;
 }
@@ -1446,6 +1458,10 @@ export class CommitmentTracker extends EventEmitter {
     shadowDecision?: string;
     /** A would-apply closure: recorded in shadowClosures so shadow mode counts the same caps, durably. */
     shadowClosure?: boolean;
+    redate?: { at: string; reason: string };
+    /** `undefined` leaves the waiting sentence as it is; `null` takes it back. */
+    noteLine?: string | null;
+    askedMessageId?: string;
     /** Re-validates against the row as it is NOW before a priority write. */
     guard?: (current: Commitment) => boolean;
   }): Commitment | null {
@@ -1458,6 +1474,9 @@ export class CommitmentTracker extends EventEmitter {
       lastReviewedAt: stamp.at,
       reviewCount: (c.reviewCount ?? 0) + 1,
       reviewRunId: stamp.runId,
+      ...(stamp.redate ? { reviewDateAt: stamp.redate.at, reviewDateReason: stamp.redate.reason.slice(0, 500), reviewDateCount: (c.reviewDateCount ?? 0) + 1 } : {}),
+      ...(stamp.noteLine === null ? { noteLine: undefined, noteLineAt: undefined } : stamp.noteLine ? { noteLine: stamp.noteLine, noteLineAt: stamp.at } : {}),
+      ...(stamp.askedMessageId ? { askedMessageId: stamp.askedMessageId } : {}),
       ...(stamp.priority ? {
         priority: stamp.priority,
         priorityReason: stamp.priorityReason ? stamp.priorityReason.slice(0, 200) : c.priorityReason,
@@ -1519,22 +1538,26 @@ export class CommitmentTracker extends EventEmitter {
 
   /**
    * Undo a closure made in error (§2.4): one the promise review made, or a
-   * deliver or withdraw by a session. Inside the window only. The closure
-   * being undone is kept in `priorClosures`, so the row keeps its history and
+   * deliver or withdraw by a session. Inside the window only. A promise that
+   * ended by time is reopened at any time: nobody decided that end, so there is
+   * no decision a window would protect. The closure being undone is kept in `priorClosures`, so the row keeps its history and
    * the correction is on record. A row a card superseded stays closed: the card
    * owns that work.
    */
   reopenFromReview(id: string, reason: string, windowDays: number, now = new Date()):
     | { ok: true; commitment: Commitment }
-    | { ok: false; error: 'not-found' | 'not-closed' | 'reopen-superseded' | 'reopen-behavioral-withdrawn' | 'reopen-window-passed' | 'reopen-unsupported-minted-topic' } {
+    | { ok: false; error: 'not-found' | 'not-closed' | 'reopen-superseded' | 'reopen-behavioral-withdrawn' | 'reopen-behavioral-expired' | 'reopen-order' | 'reopen-window-passed' | 'reopen-unsupported-minted-topic' } {
     const existing = this.store.commitments.find(c => c.id === id);
     if (!existing) return { ok: false, error: 'not-found' };
     // A minted (negative) conversation id's binding was released on close;
     // re-acquiring it is the binder's job, not this route's. Refuse honestly.
     if (typeof existing.topicId === 'number' && existing.topicId < 0) return { ok: false, error: 'reopen-unsupported-minted-topic' };
-    if (existing.status !== 'delivered' && existing.status !== 'withdrawn') {
+    const endedByTime = existing.status === 'expired';
+    if (existing.status !== 'delivered' && existing.status !== 'withdrawn' && !endedByTime) {
       return { ok: false, error: 'not-closed' };
     }
+    // An order's state comes from its own history, so it is given again, not reopened here.
+    if (endedByTime && existing.order) return { ok: false, error: 'reopen-order' };
     // A card superseded it: the graveyard reconciler would re-close it, and the card owns the work.
     if (existing.supersededBy && !existing.reviewSetSupersededBy) {
       return { ok: false, error: 'reopen-superseded' };
@@ -1546,8 +1569,10 @@ export class CommitmentTracker extends EventEmitter {
     if (existing.type === 'behavioral' && existing.status === 'withdrawn' && existing.closedBy !== 'promise-review') {
       return { ok: false, error: 'reopen-behavioral-withdrawn' };
     }
+    // The same for a rule past its own end date: that date was part of the rule.
+    if (existing.type === 'behavioral' && endedByTime) return { ok: false, error: 'reopen-behavioral-expired' };
     const resolvedMs = Date.parse(existing.resolvedAt ?? '');
-    if (!Number.isFinite(resolvedMs) || now.getTime() - resolvedMs > windowDays * 86_400_000) {
+    if (!endedByTime && (!Number.isFinite(resolvedMs) || now.getTime() - resolvedMs > windowDays * 86_400_000)) {
       return { ok: false, error: 'reopen-window-passed' };
     }
     const at = now.toISOString();
@@ -1555,7 +1580,7 @@ export class CommitmentTracker extends EventEmitter {
     const updated = this.mutateSync(id, c => ({
       ...c,
       priorClosures: [...(c.priorClosures ?? []), {
-        status: c.status as 'delivered' | 'withdrawn',
+        status: c.status as 'delivered' | 'withdrawn' | 'expired',
         ...(c.resolvedAt ? { resolvedAt: c.resolvedAt } : {}),
         ...(c.resolution ? { resolution: c.resolution } : {}),
         ...(c.closedBy ? { closedBy: c.closedBy } : {}),
@@ -1563,6 +1588,8 @@ export class CommitmentTracker extends EventEmitter {
         reopenReason: why,
       }].slice(-20),
       status: 'pending' as CommitmentStatus,
+      // An end date that has passed would close the row again at the next check.
+      ...(c.expiresAt && c.expiresAt < at ? { expiresAt: undefined } : {}),
       resolvedAt: undefined,
       resolution: undefined,
       closedBy: undefined,
@@ -2405,6 +2432,10 @@ export class CommitmentTracker extends EventEmitter {
 
   // ── Expiration ─────────────────────────────────────────────────
 
+  /**
+   * Closes ORDERS between our own sessions that passed an age bound. A promise is never closed by age: nobody decided
+   * that it is done, and nobody would be told. It stays open until somebody delivers or withdraws it, and is counted.
+   */
   sweepAutoExpiry(now = new Date()): CommitmentAutoExpirySweepReport {
     const config = this.resolveAutoExpiryConfig();
     const timestamp = now.toISOString();
@@ -2418,6 +2449,7 @@ export class CommitmentTracker extends EventEmitter {
       expired: 0,
       capped: false,
       operatorWait: { enabled: false, dryRun: false, maxAgeDays: DEFAULT_OPERATOR_WAIT_MAX_AGE_DAYS, eligible: 0, expired: 0 },
+      leftOpen: { 'operator-wait': 0, 'opted-out': 0, 'no-activity': 0 },
       dispositions: [],
     };
 
@@ -2432,6 +2464,7 @@ export class CommitmentTracker extends EventEmitter {
       // never falls through to the agent rule's "presumed completed" wording.
       const wait = ow.enabled ? this.operatorWaitDisposition(commitment, now, ow.maxAgeDays) : null;
       if (wait) {
+        if (!commitment.order) { report.leftOpen['operator-wait']++; continue; }
         report.operatorWait.eligible++;
         report.dispositions.push({ id: commitment.id, branch: 'operator-wait', waitedDays: wait.waitedDays, reason: wait.reason, applied: !ow.dryRun });
         if (targets.length < AUTO_EXPIRY_SWEEP_CAP) targets.push({ id: commitment.id, reason: wait.reason, apply: !ow.dryRun, branch: 'operator-wait' });
@@ -2440,6 +2473,7 @@ export class CommitmentTracker extends EventEmitter {
       }
       const agent = config.enabled ? this.autoExpiryDisposition(commitment, now, config.maxAgeDays) : null;
       if (!agent) continue;
+      if (!commitment.order) { report.leftOpen[agent.class]++; continue; }
       report.eligible++;
       report.dispositions.push({ id: commitment.id, branch: 'agent', waitedDays: agent.waitedDays, reason: agent.reason, applied: !config.dryRun, class: agent.class });
       if (targets.length < AUTO_EXPIRY_SWEEP_CAP) {
@@ -2469,7 +2503,7 @@ export class CommitmentTracker extends EventEmitter {
     // rule — review what it would expire — can actually be met.
     this.autoExpiryLedger.record({
       dryRun: report.dryRun,
-      extra: { held: this.store.commitments.filter((c) => c.autoExpiryHold && c.status === 'pending').length, agentEnabled: config.enabled, operatorWaitEnabled: ow.enabled, operatorWaitDryRun: ow.dryRun, operatorWaitMaxAgeDays: ow.maxAgeDays },
+      extra: { held: this.store.commitments.filter((c) => c.autoExpiryHold && c.status === 'pending').length, agentEnabled: config.enabled, operatorWaitEnabled: ow.enabled, operatorWaitDryRun: ow.dryRun, operatorWaitMaxAgeDays: ow.maxAgeDays, leftOpen: report.leftOpen },
       maxAgeDays: report.maxAgeDays,
       scanned: report.scanned,
       eligible: report.eligible + report.operatorWait.eligible,
@@ -2486,7 +2520,8 @@ export class CommitmentTracker extends EventEmitter {
 
     console.log(
       `[CommitmentTracker] Auto-expiry sweep: scanned=${report.scanned} eligible=${report.eligible} expired=${report.expired} dryRun=${report.dryRun} maxAgeDays=${report.maxAgeDays} capped=${report.capped}` +
-      ` operatorWait(eligible=${report.operatorWait.eligible} expired=${report.operatorWait.expired} dryRun=${ow.dryRun} maxAgeDays=${ow.maxAgeDays})`,
+      ` operatorWait(eligible=${report.operatorWait.eligible} expired=${report.operatorWait.expired} dryRun=${ow.dryRun} maxAgeDays=${ow.maxAgeDays})` +
+      ` leftOpen(waiting=${report.leftOpen['operator-wait']} optedOut=${report.leftOpen['opted-out']} noActivity=${report.leftOpen['no-activity']})`,
     );
     return report;
   }
@@ -2536,6 +2571,7 @@ export class CommitmentTracker extends EventEmitter {
     };
   }
 
+  /** Rows past the end date their maker gave them (`expiresAt`). One that was delivered keeps saying so. */
   private expireCommitments(): void {
     const now = new Date().toISOString();
     let changed = false;
@@ -2543,7 +2579,7 @@ export class CommitmentTracker extends EventEmitter {
     // Snapshot ids before mutating so we don't iterate a live array under
     // concurrent mutateSync() index-preserving writes.
     const targets = this.store.commitments
-      .filter(c => c.expiresAt && c.expiresAt < now && c.status !== 'expired' && c.status !== 'withdrawn')
+      .filter(c => c.expiresAt && c.expiresAt < now && c.status !== 'expired' && c.status !== 'withdrawn' && c.status !== 'delivered')
       .map(c => c.id);
 
     for (const id of targets) {

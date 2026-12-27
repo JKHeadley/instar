@@ -39,6 +39,9 @@ const execFile = promisify(execFileCb);
 export interface PromiseReviewConfig {
   enabled?: boolean;
   closureDryRun?: boolean;
+  /** Practice for the sentence of a given-up promise: it is recorded, and no session is asked to say it. */
+  noteDryRun?: boolean;
+  oldAfterDays?: number;
   batchSize?: number;
   maxClosuresPerRun?: number;
   maxClosuresPerDay?: number;
@@ -50,6 +53,8 @@ export interface PromiseReviewConfig {
 export interface ResolvedPromiseReviewConfig {
   enabled: boolean;
   closureDryRun: boolean;
+  noteDryRun: boolean;
+  oldAfterDays: number;
   batchSize: number;
   maxClosuresPerRun: number;
   maxClosuresPerDay: number;
@@ -60,6 +65,8 @@ export interface ResolvedPromiseReviewConfig {
 
 export const PROMISE_REVIEW_DEFAULTS: Omit<ResolvedPromiseReviewConfig, 'enabled'> = {
   closureDryRun: true,
+  noteDryRun: true,
+  oldAfterDays: 21,
   batchSize: 30,
   maxClosuresPerRun: 15,
   maxClosuresPerDay: 60,
@@ -71,6 +78,11 @@ export const PROMISE_REVIEW_DEFAULTS: Omit<ResolvedPromiseReviewConfig, 'enabled
 export const MAX_DECISIONS_PER_APPLY = 50;
 export const MAX_QUEUE_LIMIT = 50;
 const MIN_REASON = 12;
+const NOTE_LINE_MAX = 300;
+/** A new day lies at most this far ahead: a later one would be a way of forgetting. */
+const REDATE_MAX_DAYS = 90;
+/** Refusals after which a row comes back at the next run, not a week later. */
+const COMES_BACK = ['refused:old-promise-needs-date', 'refused:give-up-needs-origin'];
 const RUN_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
 const SHA_RE = /^[0-9a-f]{7,40}$/;
 const EVIDENCE_CHECK_BUDGET_MS = 10_000;
@@ -94,6 +106,8 @@ export function resolvePromiseReviewConfig(raw: PromiseReviewConfig | undefined,
   return {
     enabled,
     closureDryRun: typeof r.closureDryRun === 'boolean' ? r.closureDryRun : PROMISE_REVIEW_DEFAULTS.closureDryRun,
+    noteDryRun: typeof r.noteDryRun === 'boolean' ? r.noteDryRun : PROMISE_REVIEW_DEFAULTS.noteDryRun,
+    oldAfterDays: posNum(r.oldAfterDays, PROMISE_REVIEW_DEFAULTS.oldAfterDays),
     batchSize: Math.min(posNum(r.batchSize, PROMISE_REVIEW_DEFAULTS.batchSize), MAX_QUEUE_LIMIT),
     maxClosuresPerRun: posNum(r.maxClosuresPerRun, PROMISE_REVIEW_DEFAULTS.maxClosuresPerRun),
     maxClosuresPerDay: posNum(r.maxClosuresPerDay, PROMISE_REVIEW_DEFAULTS.maxClosuresPerDay),
@@ -103,7 +117,9 @@ export function resolvePromiseReviewConfig(raw: PromiseReviewConfig | undefined,
   };
 }
 
-export type ReviewAction = 'keep' | 'prioritize' | 'deliver' | 'archive';
+export type ReviewAction = 'keep' | 'redate' | 'prioritize' | 'deliver' | 'archive';
+/** Where a promise that is given up comes from, as found in its conversation. */
+export type PromiseOrigin = 'asked' | 'told' | 'neither';
 export type ArchiveKind = 'superseded' | 'duplicate' | 'obsolete';
 
 export interface ReviewDecision {
@@ -116,6 +132,16 @@ export interface ReviewDecision {
   kind?: ArchiveKind;
   duplicateOf?: string;
   supersededBy?: string;
+  /** `redate`: the new day; from the second one on for something a person asked for, also what is missing and who does it. */
+  date?: string;
+  missing?: string;
+  who?: string;
+  /** `archive` as obsolete: asked / told + the message that shows it, or neither + what was searched for. */
+  origin?: PromiseOrigin;
+  originMessage?: string;
+  searched?: string;
+  /** `told`: the one sentence for the next note of that conversation. */
+  note?: string;
 }
 
 export type DecisionOutcome = 'applied' | 'refused' | 'capped' | 'would-apply';
@@ -141,6 +167,14 @@ export class PromiseReviewError extends Error {
   }
 }
 
+export interface FoundMessage {
+  at: number;
+  fromAgent: boolean;
+  /** Written by the owner themself, not forwarded and not from a team member's phone. */
+  fromOwner?: boolean;
+  text?: string;
+}
+
 export interface PromiseReviewDeps {
   tracker: CommitmentTracker;
   /** The agent's state dir (`.instar`). Audit goes to `<stateDir>/logs/`, caps to `<stateDir>/state/`. */
@@ -155,15 +189,15 @@ export interface PromiseReviewDeps {
    * null = not found / no log. Makes a `message` reference resolvable — the
    * usual proof for "I'll send you X".
    */
-  findMessage?: (topicId: number, messageId: number) => { at: number; fromAgent: boolean } | null;
+  findMessage?: (topicId: number, messageId: number) => FoundMessage | null;
 }
 
 const SLIM_FIELDS = [
   'id', 'type', 'createdAt', 'topicId', 'source', 'owner', 'blockedOn', 'externalKey',
   'hardDeadlineAt', 'nextUpdateDueAt', 'checkInAt', 'priority', 'priorityReason', 'everHigh',
-  'lastReviewedAt', 'reviewCount', 'supersededBy', 'duplicateCandidateOf', 'prioritySetAt', 'prioritySetBy', 'reopenedAt', 'reopenReason', 'reopenCount',
+  'lastReviewedAt', 'reviewCount', 'supersededBy', 'duplicateCandidateOf', 'prioritySetAt', 'prioritySetBy', 'sourceMessageId', 'askedMessageId', 'reviewDateAt', 'reviewDateCount', 'noteLineAt', 'reopenedAt', 'reopenReason', 'reopenCount',
 ] as const;
-const SLIM_TEXT = ['userRequest', 'agentResponse', 'behavioralRule', 'priorityReason', 'reopenReason'] as const;
+const SLIM_TEXT = ['userRequest', 'agentResponse', 'behavioralRule', 'priorityReason', 'reopenReason', 'reviewDateReason', 'noteLine'] as const;
 
 function redact(text: unknown, max: number): string | undefined {
   if (typeof text !== 'string' || !text) return undefined;
@@ -200,15 +234,80 @@ export class PromiseReview {
       if (!c.lastReviewedAt) return true;
       const last = Date.parse(c.lastReviewedAt);
       if (!Number.isFinite(last)) return true;
+      const day = this.restsUntil(c);
+      if (day !== null) return now >= day;
       return now - last > this.rereviewWindowDays(c) * DAY_MS;
     });
   }
 
   /** When a row became due: its last review + its window, or its creation if never reviewed. */
   private dueSince(c: Commitment): number {
+    const day = this.restsUntil(c);
+    if (day !== null) return day;
     return c.lastReviewedAt
       ? Date.parse(c.lastReviewedAt) + this.rereviewWindowDays(c) * DAY_MS
       : Date.parse(c.createdAt);
+  }
+
+  /** The new day of a row, while its last review is older than that day. A row a person waits for is looked at daily anyway. */
+  private restsUntil(c: Commitment): number | null {
+    if (c.priority === 'high' || c.everHigh || c.checkInAt) return null;
+    const day = Date.parse(c.reviewDateAt ?? '');
+    return Number.isFinite(day) && Date.parse(c.lastReviewedAt ?? '') < day ? day : null;
+  }
+
+  /** Older than the limit, with no day ahead. The beacon's next pulse is no day; a standing rule has none. */
+  private isOldWithoutDay(c: Commitment): boolean {
+    const now = this.now();
+    if (c.type !== 'one-time-action' || c.order) return false;
+    if (!(now - Date.parse(c.createdAt) > this.deps.config().oldAfterDays * DAY_MS)) return false;
+    return ![c.reviewDateAt, c.checkInAt, c.softDeadlineAt, c.hardDeadlineAt].some((d) => Date.parse(d ?? '') > now);
+  }
+
+  private findIn(row: Commitment, ref: string | undefined): FoundMessage | null {
+    return this.deps.findMessage && typeof row.topicId === 'number' && /^\d{1,12}$/.test(ref ?? '') ? this.deps.findMessage(row.topicId, Number(ref)) : null;
+  }
+
+  /** The owner's own word, later than the promise, ends it, wherever it came from. An older message says nothing about it. */
+  private ownerEndedIt(row: Commitment, ref: ReviewDecision['evidenceRef']): boolean {
+    const m = ref?.kind === 'message' ? this.findIn(row, ref.ref) : null;
+    return m?.fromOwner === true && m.at > Date.parse(row.createdAt);
+  }
+
+  /**
+   * A promise in a conversation is given up only after a look into it. Returns the refusal, or null when it may close.
+   * The server checks that a named message exists in THIS conversation and who wrote it; what it means is the review's word.
+   */
+  private giveUpRefusal(row: Commitment, d: ReviewDecision): { refusal: string; noteLine?: string; askedMessageId?: string } | null {
+    if (typeof row.topicId !== 'number' || row.order || row.relatedAgent) return null;
+    const find = (ref: string | undefined) => this.findIn(row, ref);
+    const cited = d.evidenceRef?.kind === 'message' ? find(d.evidenceRef.ref) : null;
+    if (this.ownerEndedIt(row, d.evidenceRef)) return null;
+    const needsWord = 'request-needs-proof-or-word';
+    if (row.sourceMessageId || row.askedMessageId) return { refusal: needsWord };
+    if (row.noteLine) {
+      const sentAt = Date.parse(row.noteLineAt ?? '');
+      const plain = (s: string) => s.replace(/[\s*_`]+/g, ' ').trim().toLowerCase();
+      if (cited?.fromAgent && cited.at > sentAt && plain(cited.text ?? '').includes(plain(row.noteLine))) return null;
+      return { refusal: 'waits-for-the-note' };
+    }
+    if (d.origin === 'asked') return find(d.originMessage)?.fromOwner ? { refusal: needsWord, askedMessageId: d.originMessage } : { refusal: 'origin-message-not-found' };
+    if (d.origin === 'told') {
+      if (!find(d.originMessage)?.fromAgent) return { refusal: 'origin-message-not-found' };
+      const note = typeof d.note === 'string' ? d.note.trim() : '';
+      return note.length < MIN_REASON || note.length > NOTE_LINE_MAX ? { refusal: 'told-needs-note' } : { refusal: 'waits-for-the-note', noteLine: redact(note, NOTE_LINE_MAX) };
+    }
+    if (d.origin === 'neither') return (typeof d.searched === 'string' ? d.searched.trim() : '').length < MIN_REASON ? { refusal: 'neither-needs-searched' } : null;
+    return { refusal: 'give-up-needs-origin' };
+  }
+
+  /** The one sentence that belongs in the next note of a conversation: the most important first, then the oldest. */
+  noteLineFor(topicId: number): { id: string; text: string } | null {
+    const cfg = this.deps.config();
+    if (!cfg.enabled || cfg.noteDryRun) return null;
+    const rows = this.deps.tracker.getAll().filter((c) => c.status === 'pending' && c.topicId === topicId && !!c.noteLine)
+      .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || Date.parse(a.createdAt) - Date.parse(b.createdAt));
+    return rows[0] ? { id: rows[0].id, text: rows[0].noteLine! } : null;
   }
 
   /** The review just assessed this row for the first time (or nearly); it comes back next run. */
@@ -224,7 +323,8 @@ export class PromiseReview {
     // First assessment just made: come back next run (6 h) so a row judged
     // obsolete on first sight closes one cycle later, not a week later.
     // ~5 h, under the 6-hourly cadence minus a run's length, so it is due at the NEXT run.
-    if (this.isFirstAssessmentFollowUp(c)) return FOLLOW_UP_DAYS;
+    if (this.isFirstAssessmentFollowUp(c) || COMES_BACK.includes(c.shadowDecision ?? '')) return FOLLOW_UP_DAYS;
+    if (c.noteLine) return cfg.highRereviewAfterDays;
     // Standing rules change rarely; re-reading them weekly is pure spend.
     if (c.type === 'behavioral') return cfg.rereviewAfterDays * 4;
     if (c.priority === 'low') return cfg.rereviewAfterDays * 2;
@@ -417,7 +517,7 @@ export class PromiseReview {
 
 
     type Plan = { d: ReviewDecision; row: Commitment; refResolved?: boolean | null };
-    const planned: Array<{ plan?: Plan; result: DecisionResult; before?: Commitment; storePriority?: { priority: CommitmentPriority; reason?: string } }> = [];
+    const planned: Array<{ plan?: Plan; result: DecisionResult; before?: Commitment; storePriority?: { priority: CommitmentPriority; reason?: string }; noteLine?: string; askedMessageId?: string }> = [];
 
     // ── Pass 1: validate (async evidence checks happen here, BEFORE any mutation) ──
     for (const raw of decisions) {
@@ -429,7 +529,7 @@ export class PromiseReview {
       seenIds.add(id);
       const row = tracker.get(id);
       if (!row || row.status !== 'pending') { refuse('not-own-pending'); continue; }
-      if (!['keep', 'prioritize', 'deliver', 'archive'].includes(action)) { refuse('bad-action', row); continue; }
+      if (!['keep', 'redate', 'prioritize', 'deliver', 'archive'].includes(action)) { refuse('bad-action', row); continue; }
       if (d.priority !== undefined && !COMMITMENT_PRIORITIES.includes(d.priority)) { refuse('bad-priority', row); continue; }
       const reason = typeof d.reason === 'string' ? d.reason.trim() : '';
       const evidence = typeof d.evidence === 'string' ? d.evidence.trim() : '';
@@ -449,6 +549,20 @@ export class PromiseReview {
         if (resolved !== true) { refuse('high-downgrade-needs-evidence', row); continue; }
       }
 
+      if (action === 'redate') {
+        const day = Date.parse(typeof d.date === 'string' ? d.date : '');
+        if (!(day > atMs && day <= atMs + REDATE_MAX_DAYS * DAY_MS)) { refuse('redate-needs-day-ahead', row); continue; }
+        if (reason.length < MIN_REASON) { refuse('redate-needs-reason', row); continue; }
+        const [missing, who] = [d.missing, d.who].map((x) => (typeof x === 'string' ? x.trim() : ''));
+        if ((row.sourceMessageId || row.askedMessageId) && (row.reviewDateCount ?? 0) >= 1 && (missing.length < MIN_REASON || who.length < 3)) { refuse('second-date-needs-missing-and-who', row); continue; }
+        planned.push({ plan: { d: { ...d, reason: [reason, missing && `missing: ${missing}`, who && `who: ${who}`].filter(Boolean).join('; '), date: new Date(day).toISOString(), evidence, evidenceRef: ref }, row }, result: { id, action, outcome: 'applied' }, before: row });
+        continue;
+      }
+      // An old promise is not simply kept: a new day, done with proof, or given up. A first priority is still taken (it closes nothing).
+      if ((action === 'keep' || action === 'prioritize') && this.isOldWithoutDay(row) && !(d.priority && !row.priority) && !row.noteLine) {
+        refuse('old-promise-needs-date', row);
+        continue;
+      }
       if (action === 'keep' || action === 'prioritize') {
         planned.push({ plan: { d: { ...d, reason, evidence, evidenceRef: ref }, row }, result: { id, action, outcome: 'applied' }, before: row });
         continue;
@@ -490,6 +604,15 @@ export class PromiseReview {
           if (!targetOk) { refuse(d.kind === 'duplicate' ? 'duplicate-target-invalid' : 'supersede-target-invalid', row); continue; }
         }
       }
+      let ownerWord = false;
+      if (action === 'archive' && d.kind === 'obsolete') {
+        const no = this.giveUpRefusal(row, { ...d, evidenceRef: ref });
+        if (no) {
+          planned.push({ result: { id, action, outcome: 'refused', refusal: no.refusal }, before: row, noteLine: no.noteLine, askedMessageId: no.askedMessageId });
+          continue;
+        }
+        ownerWord = this.ownerEndedIt(row, ref);
+      }
       // Repeated wording is a SIGNAL for the reader (audited), not a refusal:
       // several promises can legitimately share one completion.
       const evKey = (evidence || reason).toLowerCase().replace(/\s+/g, ' ');
@@ -499,7 +622,7 @@ export class PromiseReview {
       // closes only on a RESOLVED reference; unverifiable proof keeps it open.
       let refResolved: boolean | null | undefined;
       if (ref) {
-        refResolved = await this.resolveRef(row, ref, deadline);
+        refResolved = ownerWord || await this.resolveRef(row, ref, deadline);
         if (refResolved === false) { refuse('evidence-ref-unresolved', row); continue; }
       }
       if (waiting && refResolved !== true) { refuse('waiting-needs-resolved-evidence', row); continue; }
@@ -517,14 +640,16 @@ export class PromiseReview {
         if (!p.plan) {
           // Refused: stamp so the same row does not spin back next run (not for missing / non-pending rows).
           if (r.refusal !== 'not-own-pending' && r.refusal !== 'bad-id' && r.refusal !== 'duplicate-decision' && p.before) {
-            tracker.stampReview(r.id, { runId, at, shadowDecision: `refused:${r.refusal}`,
+            tracker.stampReview(r.id, { runId, at, shadowDecision: `refused:${r.refusal}`, noteLine: p.noteLine, askedMessageId: p.askedMessageId,
               ...(p.storePriority ? { priority: p.storePriority.priority, priorityReason: p.storePriority.reason, guard: (now) => !now.priority } : {}) });
           }
           continue;
         }
         const { d, row, refResolved } = p.plan;
-        if (d.action === 'keep' || d.action === 'prioritize') {
+        if (d.action === 'keep' || d.action === 'redate' || d.action === 'prioritize') {
           const s = tracker.stampReview(row.id, { runId, at, priority: d.priority, priorityReason: d.reason || undefined,
+            ...(d.action === 'redate' ? { redate: { at: d.date!, reason: redact(d.reason, 500) ?? '' }, noteLine: null } : {}),
+            ...(COMES_BACK.includes(row.shadowDecision ?? '') ? { shadowDecision: '' } : {}),
             guard: (now) => now.priority === row.priority && !!now.everHigh === !!row.everHigh });
           if (!s) { r.outcome = 'refused'; r.refusal = 'changed-under-review'; }
           continue;
@@ -535,7 +660,7 @@ export class PromiseReview {
           continue;
         }
         const kindWord = d.action === 'deliver' ? 'delivered' : d.kind;
-        const summary = d.action === 'deliver' ? d.evidence! : `${d.reason}${d.evidence ? ` (evidence: ${d.evidence})` : ''}`;
+        const summary = d.action === 'deliver' ? d.evidence! : `${d.reason}${d.origin === 'neither' && d.searched ? ` (nobody asked or was told; searched: ${d.searched.trim()})` : ''}${d.evidence ? ` (evidence: ${d.evidence})` : ''}`;
         if (cfg.closureDryRun) {
           // Shadow counts against the same caps, so shadow numbers predict a live run.
           const s = tracker.stampReview(row.id, { runId, at, shadowDecision: redact(`would-${d.action}:${kindWord}: ${summary}`, 300), shadowClosure: true });
@@ -571,6 +696,8 @@ export class PromiseReview {
       this.audit({
         feature: 'promiseReview', at, runId, id: r.id, action: r.action, outcome: r.outcome,
         ...(r.refusal ? { refusal: r.refusal } : {}),
+        ...(d.origin ? { origin: String(d.origin).slice(0, 20) } : {}),
+        ...(p.noteLine ? { noteLine: p.noteLine, noteDryRun: cfg.noteDryRun } : {}),
         source: p.before?.source ?? null,
         type: p.before?.type ?? null,
         statusBefore: p.before?.status ?? null,

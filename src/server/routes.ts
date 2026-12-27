@@ -43844,10 +43844,20 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // "From the agent" = not from the user AND sent by a session (template
         // notices such as check-in reminders carry no session).
         findMessage: ctx.telegram ? (topicId, messageId) => {
-          const hit = ctx.telegram!.getCachedTopicTail(topicId)?.find((m) => m.messageId === messageId);
+          // The memory of this conversation answers for older messages: one indexed row, no file read.
+          const held = ctx.telegram!.getCachedTopicTail(topicId)?.find((m) => m.messageId === messageId);
+          const hit = held ?? ctx.topicMemory?.getMessageByNumber(topicId, messageId);
           if (!hit) return null;
           const at = Date.parse(hit.timestamp);
-          return Number.isFinite(at) ? { at, fromAgent: hit.fromUser === false && !!hit.sessionName } : null;
+          const row = hit as { telegramUserId?: number; forwarded?: boolean; teamPhone?: boolean; text?: string };
+          const owner = ctx.telegram!.getVerifiedOwner?.();
+          return Number.isFinite(at) ? {
+            at, fromAgent: hit.fromUser === false && !!hit.sessionName, text: row.text,
+            // The memory does not keep whose phone a message came from; there only a row proven not forwarded counts,
+            // which a message typed in the app never is. Unknown is not the owner's word.
+            fromOwner: hit.fromUser === true && owner !== undefined && row.telegramUserId === owner
+              && (held ? row.forwarded !== true && row.teamPhone !== true : row.forwarded === false),
+          } : null;
         } : undefined,
       });
     }
@@ -44296,6 +44306,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       service: () => ctx.orderRuntime?.service ?? null,
       ticker: () => ctx.orderRuntime?.ticker ?? null,
       selfMachineId: selfId,
+      noteLineFor: (key) => (/^telegram:\d{1,15}$/.test(key) ? getPromiseReview()?.noteLineFor(Number(key.slice(9))) ?? null : null),
+      waitingPromises: (key) => {
+        if (!/^telegram:\d{1,15}$/.test(key)) return [];
+        const topicId = Number(key.slice(9));
+        return (ctx.commitmentTracker?.getActive() ?? [])
+          .filter((c) => c.topicId === topicId && c.status === 'pending' && c.priority === 'high' && !c.order)
+          .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+          .map((c) => ({ id: c.id, text: c.agentResponse || c.userRequest }));
+      },
       conversationOfSessionId: (id) => {
         const s = ctx.sessionManager.getSessionById(id);
         return s ? conversationOfTmux(s.tmuxSession) : null;
@@ -45138,6 +45157,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.json({ observed: true, registered: false, reason: 'per-topic-cap', lane, ...(verb ? { verb } : {}), cap, activityNote });
       return;
     }
+
     const expiresHrs = acGet<number>('expiresHours', 6) ?? 6;
     const expiresAt = new Date(Date.now() + expiresHrs * 3600_000).toISOString();
 

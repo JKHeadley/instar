@@ -1,6 +1,6 @@
 ---
 name: Promise Review
-description: "The agent reviews its own open promises (commitments) so the user never has to. Every 6 hours, when enough are due, it reads up to 30 open promises, checks the evidence, and decides one action each — keep, set a priority, mark done (with proof), or archive as superseded/duplicate/obsolete (with a reason) — through POST /commitments/review/apply, whose server-side floors refuse any closure without its evidence and cap closures per run and per day. Closures run in shadow (closureDryRun) until the feature graduates. Never messages anyone. Live on a development agent, dark on the fleet (commitments.promiseReview). Spec: docs/specs/promise-review-and-priority.md."
+description: "The agent reviews its own open promises (commitments) so the user never has to. Every 6 hours, when enough are due, it reads up to 30 open promises, checks the evidence, and decides one action each — keep, give a new day, set a priority, mark done (with proof), or archive as superseded/duplicate/obsolete (with a reason) — through POST /commitments/review/apply, whose server-side floors refuse any closure without its evidence and cap closures per run and per day. Closures run in shadow (closureDryRun) until the feature graduates. Never messages anyone. Live on a development agent, dark on the fleet (commitments.promiseReview). Spec: docs/specs/promise-review-and-priority.md."
 schedule: "23 */6 * * *"
 priority: medium
 expectedDurationMinutes: 20
@@ -34,13 +34,19 @@ RUN_ID="pr-$(date -u +%Y%m%dT%H%M%SZ)"
    - if this project is a git repository: git log --since=<createdAt> --oneline | grep -i <words>;
    - for an "fb-…" feedback id: curl -s -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $AGENT_ID" "http://localhost:$PORT/feedback".
    A row with `duplicateCandidateOf` was captured with the same words as another open promise in the same topic within a day; check whether it really is the same ask before archiving it as a duplicate of that id.
-   When you cannot find evidence either way, the answer is `keep`.
+   When you cannot find evidence either way, the answer is `keep` (or `redate`, for one older than 21 days).
 
 4. Choose ONE action per row:
-   - `deliver` — the work clearly happened. The proof must cover EVERY part of what was asked; a run that happened or a summary that was sent does not prove the result, so when any part has no proof, `keep` the row. Needs `evidence` (one line, at least 12 characters, naming the proof) and `evidenceRef` {kind, ref}: kind `commit` (a sha in this repo), `file` (a path in this project), `commitment` (another promise id that was delivered), `message` (the `messageId` of my own later message in that conversation), `pr`, or `other`. The server checks commit/file/commitment/message references and refuses one that does not exist or pre-dates the promise.
+   - `deliver` — the work clearly happened. The proof must cover EVERY part of what was asked; a run that happened or a summary that was sent does not prove the result, so when any part has no proof, `keep` or `redate` the row. Needs `evidence` (one line, at least 12 characters, naming the proof) and `evidenceRef` {kind, ref}: kind `commit` (a sha in this repo), `file` (a path in this project), `commitment` (another promise id that was delivered), `message` (the `messageId` of my own later message in that conversation), `pr`, or `other`. The server checks commit/file/commitment/message references and refuses one that does not exist or pre-dates the promise.
    - `archive` — it no longer needs doing. Needs `kind`: `superseded` (with `supersededBy`: the id of the promise that replaced it), `duplicate` (with `duplicateOf`: the id kept), or `obsolete` (its moment passed, the machine/feature/topic is gone, or a status cadence for a run that ended), plus `reason` (one line, at least 12 characters).
+   - `redate` — still live, and it needs a day: `date` (ISO, within 90 days) and `reason` (why that day). From the second new day on, a promise with a `sourceMessageId` or `askedMessageId` also needs `missing` (what is missing) and `who` (who does it). The row rests until that day. This sends nothing to anyone.
    - `prioritize` — still live; set `priority` and `reason`.
-   - `keep` — still live and its priority is right, or you are unsure.
+   - `keep` — still live and its priority is right, or you are unsure. A promise older than 21 days with no day ahead is not simply kept (`old-promise-needs-date`): give it a day with `redate`, or deliver it, or give it up.
+   GIVING UP (`archive` as `obsolete`) a promise that stands in a conversation needs a look into that conversation first, and `origin`:
+   - `asked`: a person asked for it. `originMessage` = the id of THEIR message. It cannot be given up by us: deliver it, give it a new day, or cite their own later word that ends it (`evidenceRef` kind `message`, their message).
+   - `told`: nobody asked, but we told them it would come. `originMessage` = the id of OUR message, and `note` = one plain sentence that it does not come and why. The row stays open; the sentence waits for the next daily note of that conversation. A row that already carries `noteLine`: look whether that sentence was sent; if so, archive it with `evidenceRef` kind `message` and the id of that note. If not, `keep`.
+   - `neither`: nobody asked and nobody was told. `searched` = the words or days you searched. A mere "next update at 3 PM" whose time is past is `neither`.
+   Not certain = no `origin`, and `keep`; one older than 21 days takes `redate`. Never guess `told`: it would tell a person about something they never heard of.
    A row with no priority yet can only be kept or prioritized this run. If you would close it, still send the closure WITH a `priority` and a `reason`: it is refused, but that priority is stored and the row comes back next run, when the closure is accepted. A priority set less than an hour ago (by anyone) cannot be closed on yet. The priority scale:
    - `high`: a person is waiting on something concrete from me.
    - `normal`: real work I own; nobody is actively waiting.

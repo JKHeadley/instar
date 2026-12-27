@@ -51,6 +51,8 @@ const TEXT_FIELDS = [
   'priorityReason',
   'reopenReason',
   'shadowDecision',
+  'reviewDateReason',
+  'noteLine',
   // agent-work-cards-default §3: the owner's whole request text travels redacted like every free-text field.
   'requestText',
   'recommendation',
@@ -215,7 +217,9 @@ export function clampReplicatedRow(row: ReplicatedCommitment): ReplicatedCommitm
   const closedByOk = r.closedBy === undefined || r.closedBy === 'promise-review';
   const lengthsOk = (typeof r.priorityReason !== 'string' || r.priorityReason.length <= 200)
     && (typeof r.reopenReason !== 'string' || r.reopenReason.length <= 500)
-    && (typeof r.shadowDecision !== 'string' || r.shadowDecision.length <= 300);
+    && (typeof r.shadowDecision !== 'string' || r.shadowDecision.length <= 300)
+    && (typeof r.reviewDateReason !== 'string' || r.reviewDateReason.length <= 500)
+    && (typeof r.noteLine !== 'string' || r.noteLine.length <= 300);
   const ev = r.evidenceRef as { kind?: unknown; ref?: unknown } | undefined;
   const evidenceOk = ev === undefined || (typeof ev === 'object' && ev !== null
     && ['commitment', 'file', 'commit', 'pr', 'message', 'other'].includes(String(ev.kind))
@@ -233,6 +237,8 @@ export function clampReplicatedRow(row: ReplicatedCommitment): ReplicatedCommitm
   if (typeof out.priorityReason === 'string') out.priorityReason = (out.priorityReason as string).slice(0, 200);
   if (typeof out.reopenReason === 'string') out.reopenReason = (out.reopenReason as string).slice(0, 500);
   if (typeof out.shadowDecision === 'string') out.shadowDecision = (out.shadowDecision as string).slice(0, 300);
+  if (typeof out.reviewDateReason === 'string') out.reviewDateReason = (out.reviewDateReason as string).slice(0, 500);
+  if (typeof out.noteLine === 'string') out.noteLine = (out.noteLine as string).slice(0, 300);
   if (!evidenceOk) delete out.evidenceRef;
   return out as unknown as ReplicatedCommitment;
 }
