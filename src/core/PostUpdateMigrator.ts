@@ -617,6 +617,7 @@ export function SCRIPT_JOBS_CLAUDEMD_SECTION(port: number): string {
 ${SCRIPT_JOBS_CLAUDEMD_MARKER} (no session unless one is needed)
 
 Seventeen existing built-in jobs can run as small scripts with NO Claude session: each run prints one result line (ok, skipped or failed) and the scheduler records it. Three of them do so by default, on every agent: llm-decision-grading, health-check and feedback-factory-process. Correction-class-review-backstop remains a session because its endpoint can call an LLM whose benchmark task is pending. The other converted jobs still run as sessions, and the new daily script-job-supervisor is inactive, even with a saved opt-in, until its model calls have benchmark and decision-quality audit coverage. Script runners are on for every agent; on a fleet agent a job listed in its \`jobs.scriptRunners.disabledSlugs\` keeps its session, so turning runners on adds no session or model call.
+- **A script job of your own**: ending with 0 is a success. If it leaves its work out, for example because of a pause file, let it print \`JOB_RESULT skipped <reason>\` on a line of its own and end with 0. The run then shows as skipped with that reason instead of as a success, and if the work is still not done when the job was due again, the session that owns it (its \`owner:SESSION\` tag) is told. "Nothing to do" is a success, not a skip.
 - **When health-check runs as a script**, it pushes critical problems at once (disk nearly full, reminders that could not be delivered). Other problems show as a calm attention item and send one message only if they last 6 hours or keep coming back.
 - **After both code gates open**, every trustworthy script result gets a decision record. Exact certified routine shapes may use a fixed rule; Jev judges the rest. Only during a Jev outage may benchmarked Haiku or Luna replace Jev for those judgment results. An uncertain answer keeps the result open and requests isolated diagnosis. Until benchmark and outcome-audit coverage is verified, the model path stays inactive. Active scripts still get a daily must-fail canary.
 - Where to look (Registry First — read it, never guess): \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/jobs\` (per job: \`runner\`, \`lockTrust\`, \`tokens\`, \`triage\`), \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/jobs/triage\` (recent triage decisions and the sessions they started) and \`curl -H "Authorization: Bearer $AUTH" "http://localhost:${port}/jobs/cost?sinceDays=7"\` (tokens per job against the baseline; \`?scope=pool\` for every machine). The Jobs dashboard tab shows the same.
@@ -11935,6 +11936,14 @@ setTimeout(() => process.exit(0), 2000);
       result.upgraded.push('CLAUDE.md: added Scheduled jobs run as scripts section');
     } else {
       result.skipped.push('CLAUDE.md: Scheduled jobs run as scripts section already present');
+    }
+    const ownScriptAwareness = '- **A script job of your own**';
+    const healthCheckLine = '- **When health-check runs as a script**';
+    if (!content.includes(ownScriptAwareness) && content.includes(healthCheckLine)) {
+      const line = SCRIPT_JOBS_CLAUDEMD_SECTION(port).split('\n').find((l) => l.startsWith(ownScriptAwareness));
+      content = content.replace(healthCheckLine, () => `${line}\n${healthCheckLine}`);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added how a script job of your own reports a skip');
     }
 
     // Job tool limits (EVO-008 §9): content-sniffed on the heading.

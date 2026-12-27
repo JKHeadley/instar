@@ -563,12 +563,11 @@ describe('JobScheduler bounded failure escalation', () => {
     const scriptJob: JobDefinition = { ...job, execute: { type: 'script', value: 'true' } };
     const inner = () => scheduler as unknown as {
       jobs: JobDefinition[];
-      gateNoWork: Set<string>;
       runScriptJob(j: JobDefinition, reason: string): void;
       untrustedParse(reason: string): Record<string, unknown>;
       finishScriptRun(j: JobDefinition, runId: string, supervisionId: string, parsed: unknown, text: string, startedAt: string, supervised: boolean): void;
       recordCapacityWait(slug: string): void;
-      observeContinuitySkip(slug: string, reason: string): void;
+      observeContinuitySkip(slug: string, reason: string, noWork?: boolean): void;
     };
     /** What /health counts for this job, and everything that is kept about it. */
     const open = () => DegradationReporter.getInstance().getRecentEvents().filter((e) => e.feature === FEATURE);
@@ -657,8 +656,7 @@ describe('JobScheduler bounded failure escalation', () => {
       }, 'pending'],
       ['a wait for a free place', async () => inner().recordCapacityWait(job.slug), undefined],
       ['a check that found no work', async () => {
-        inner().gateNoWork.add(job.slug);
-        inner().observeContinuitySkip(job.slug, 'gate');
+        inner().observeContinuitySkip(job.slug, 'gate', true);
       }, undefined],
     ] as const)('%s is no recovery and leaves it open', async (_name, happen, result) => {
       await happen();

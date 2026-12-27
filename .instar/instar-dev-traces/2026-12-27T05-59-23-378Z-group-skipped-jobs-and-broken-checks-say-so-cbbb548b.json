@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-skipped-jobs-and-broken-checks-say-so",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T05:59:23.378Z",
+  "artifactPath": "upgrades/side-effects/group-skipped-jobs-and-broken-checks-say-so.md",
+  "artifactSha256": "3ae757c13826682160e3d449afab57a9f3478507a1f6b4447bc2f64494bc6a29",
+  "coveredFiles": [
+    "dashboard/console/schedule-model.js",
+    "docs/design/rule-ids.lock.json",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/types.ts",
+    "src/scheduler/JobScheduler.ts",
+    "src/scheduler/SkipLedger.ts",
+    "src/server/mobileOpsRoutes.ts",
+    "tests/e2e/mobile-native-ops-screens-alive.test.ts",
+    "tests/unit/JobScheduler-script-job.test.ts",
+    "tests/unit/PostUpdateMigrator-scriptJobs.test.ts",
+    "tests/unit/console-schedule.test.ts",
+    "tests/unit/design-standard-parser.test.ts",
+    "tests/unit/job-continuity-alert.test.ts",
+    "tests/unit/job-failure-alert-escalation.test.ts",
+    "tests/unit/mobile-native-ops-screens.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added. Two optional fields and new words on one page.",
+  "eli16Path": "upgrades/side-effects/skipped-jobs-and-broken-checks-say-so.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-skipped-jobs-and-broken-checks-say-so.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dc34d64c6438c7fdc85bfb86fb193142cc438b8c9f670ae33442e41d5cc594ff",
+    "excludedPaths": [],
+    "withheldPathCount": 17,
+    "checkedAt": "2026-12-27T05:59:25.141Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

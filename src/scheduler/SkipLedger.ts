@@ -42,12 +42,13 @@ export class SkipLedger {
   /**
    * Record a skipped job run.
    */
-  recordSkip(slug: string, reason: SkipReason, scheduledAt?: string): void {
+  recordSkip(slug: string, reason: SkipReason, scheduledAt?: string, noWork?: boolean): void {
     const event: SkipEvent = {
       slug,
       timestamp: new Date().toISOString(),
       reason,
       scheduledAt,
+      noWork,
     };
     this.appendLine(this.skipFile, event);
     try { this.onSkip?.(event); } catch (error) {

@@ -66,6 +66,11 @@ describe('summarizeJobs', () => {
     const r = summarizeJobs({ jobs: [job('x', { lastResult: 'pending', lastRun: at(-60_000), consecutiveFailures: 2 })] }, NOW).jobs;
     expect(r[0]).toMatchObject({ status: 'failing', needsLook: true, statusLine: 'Running for 1 min · failed its last 2 runs' });
   });
+  it('a skip after failures stays failing, and is not called one of them', () => {
+    const line = (consecutiveFailures: number) => summarizeJobs({ jobs: [job('x', { lastResult: 'skipped', consecutiveFailures })] }, NOW).jobs[0];
+    expect(line(2)).toMatchObject({ status: 'failing', statusLine: 'Skipped after 2 failed runs' });
+    expect(line(1).statusLine).toBe('Skipped after a failed run');
+  });
   it('one row per slug across machines; worst status wins and shows its own times', () => {
     const r = summarizeJobs({ jobs: [
       job('a', { nextScheduled: at(300_000) }, { machineId: 'm1', machineNickname: 'Studio' }),

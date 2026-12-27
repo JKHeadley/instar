@@ -147,6 +147,13 @@ export interface JobFailureOwnerNotifier {
   send: (session: string, subject: string, body: string) => Promise<boolean>;
 }
 
+/** The reason a run gave for skipping its work, as the job state keeps it. */
+function storedSkipReason(reason: string | null): string | undefined {
+  const text = reason ? scrubForStore(reason).text : '';
+  // People read it on a page and in a notice, so the cut shows as an ellipsis; never half of an emoji.
+  return text.length > 200 ? `${text.slice(0, 199).replace(/[\uD800-\uDBFF]$/, '')}…` : text || undefined;
+}
+
 /** The owner a job names in its tags: `owner:SESSION`. */
 export function jobOwnerSession(job: Pick<JobDefinition, 'tags'>): string | null {
   const tag = job.tags?.find((t) => typeof t === 'string' && t.startsWith('owner:'));
@@ -311,8 +318,6 @@ export class JobScheduler {
   /** When this scheduler started; a scheduled time just before it may have been lost to the restart. */
   private startedAtMs: number | null = null;
   private silenceAlertsInFlight = new Set<string>();
-  /** Jobs whose gate just answered "nothing to do" (a clean exit 1): a healthy check, not lost coverage. */
-  private gateNoWork = new Set<string>();
   /** Origin for operator links (tunnel URL when up); null = the public link is not ready yet. */
   private operatorLinkOrigin: (() => string | null) | null = null;
   private silenceAlertEpoch = new Map<string, number>();
@@ -483,7 +488,7 @@ export class JobScheduler {
       },
     });
     this.skipLedger = new SkipLedger(stateDir);
-    this.skipLedger.onSkip = (event) => this.observeContinuitySkip(event.slug, event.reason);
+    this.skipLedger.onSkip = (event) => this.observeContinuitySkip(event.slug, event.reason, event.noWork);
     this.runHistory = new JobRunHistory(stateDir);
     this.promotionCatchUpStore = new PromotionCatchUpStore(stateDir);
   }
@@ -2138,7 +2143,8 @@ export class JobScheduler {
       clampedAllowlist: observability.clampedAllowlist,
     });
 
-    const priorConsecutiveFailures = this.state.getJobState(job.slug)?.consecutiveFailures ?? 0;
+    const prior = this.state.getJobState(job.slug);
+    const priorConsecutiveFailures = prior?.consecutiveFailures ?? 0;
     this.state.saveJobState({
       slug: job.slug,
       lastRun: new Date().toISOString(),
@@ -2189,6 +2195,11 @@ export class JobScheduler {
       const rawOutput = [stdout, stderr].filter(Boolean).join('\n');
       const output = rawOutput.slice(-1000);
       const lastAssessment = parseInstrumentAssessment(rawOutput) ?? undefined;
+      // Only an explicit `JOB_RESULT skipped <reason>` counts: these scripts need not know the
+      // protocol, so every other answer of its parser (a missing line too) stays a success here.
+      const declared = parseScriptOutput(stdout, 0);
+      const skipped = declared.result === 'skipped';
+      const skipReason = skipped ? storedSkipReason(declared.reason) : undefined;
       // Charter clause 1(c): durable job state is saved BEFORE the run-history
       // completion is recorded, matching the model-session and wake-reaper paths.
       // A crash between the two must never leave a completed run pointing at
@@ -2196,16 +2207,22 @@ export class JobScheduler {
       this.state.saveJobState({
         slug: job.slug,
         lastRun: new Date().toISOString(),
-        lastResult: 'success',
-        lastError: undefined,
+        lastResult: skipped ? 'skipped' : 'success',
+        lastSkipReason: skipReason,
+        lastError: skipped ? prior?.lastError : undefined,
         lastAssessment,
-        consecutiveFailures: 0,
+        // A skip is neither: it leaves the failure streak where it was.
+        consecutiveFailures: skipped ? priorConsecutiveFailures : 0,
         nextScheduled: this.getNextRun(job.slug),
       });
-      this.runHistory.recordCompletion({ runId, result: 'success', outputSummary: output || undefined });
-      this.clearFailureAlertState(job.slug);
-      this.noteContinuitySuccess(job.slug);
-      this.resolveFailureAlertProblem(job.slug);
+      this.runHistory.recordCompletion({
+        runId, result: skipped ? 'skipped' : 'success', error: skipReason, outputSummary: output || undefined,
+      });
+      if (!skipped) {
+        this.clearFailureAlertState(job.slug);
+        this.noteContinuitySuccess(job.slug);
+        this.resolveFailureAlertProblem(job.slug);
+      }
       this.releaseClaim(job.slug, 'success');
     }).catch((err: unknown) => {
       const errorMsg = err instanceof Error ? err.message : String(err);
@@ -3023,6 +3040,7 @@ export class JobScheduler {
       // (neither raised nor reset), no retry.
       this.state.saveJobState({
         slug, lastRun: finishedAt, lastResult: 'skipped', lastError: previous?.lastError, lastAssessment,
+        lastSkipReason: storedSkipReason(parsed.reason),
         consecutiveFailures: previous?.consecutiveFailures ?? 0, nextScheduled: this.getNextRun(slug),
       });
       historyRecorded = this.completeScriptHistory(runId, slug, { runId, result: 'skipped', error: parsed.reason || undefined, outputSummary });
@@ -3794,6 +3812,7 @@ export class JobScheduler {
       slug: job.slug,
       lastRun: existingState?.lastRun ?? new Date().toISOString(),
       lastResult: failed ? 'failure' : skipped ? 'skipped' : 'success',
+      lastSkipReason: skipped ? storedSkipReason(declaredSkip) : undefined,
       // A skip keeps the last error, as the script runner does (§5.2).
       lastError: skipped ? existingState?.lastError : failureError,
       // A skip is neither: it leaves the failure streak where it was.
@@ -4281,8 +4300,7 @@ export class JobScheduler {
     // A gate that ran and exited 1 answered "nothing to do this time" (the shell's false), which is
     // how polling jobs work. Only an error, a timeout or another exit code means the check is broken.
     const answeredNoWork = !errShape?.signal && errShape?.code === 1;
-    if (answeredNoWork) this.gateNoWork.add(job.slug);
-    try { this.skipLedger.recordSkip(job.slug, 'gate'); } finally { this.gateNoWork.delete(job.slug); }
+    this.skipLedger.recordSkip(job.slug, 'gate', undefined, answeredNoWork);
     if (!this.state.readOnly) this.state.appendEvent({
       type: 'job_gate_skip',
       summary: `Job "${job.slug}" skipped — gate returned exit ${exitCode} after ${maxAttempts} attempts${stderr ? `: ${stderr.slice(0, 200)}` : ''}`,
@@ -4541,8 +4559,8 @@ export class JobScheduler {
    * A broken gate or a machine pin is evidence of lost job coverage. A gate that answered "nothing to
    * do" is the job working as designed (a poller with an empty inbox), so it counts as a healthy check.
    */
-  private observeContinuitySkip(slug: string, reason: SkipReason): void {
-    if (reason === 'gate' && this.gateNoWork.has(slug)) { this.noteContinuitySuccess(slug); return; }
+  private observeContinuitySkip(slug: string, reason: SkipReason, noWork?: boolean): void {
+    if (reason === 'gate' && noWork) { this.noteContinuitySuccess(slug); return; }
     if (this.state.readOnly || (reason !== 'gate' && reason !== 'machine-scope' && reason !== 'machine-too-small' && reason !== 'definition-changed')) return;
     const job = this.jobs.find((candidate) => candidate.slug === slug);
     if (!job?.enabled) return;
@@ -4592,7 +4610,8 @@ export class JobScheduler {
     }
   }
 
-  private raiseContinuityAlert(job: JobDefinition, detail: string, key: string): void {
+  /** `skipping`: the job does run but leaves its work out. That is for the session that owns it, and for the person only when no session can be reached. */
+  private raiseContinuityAlert(job: JobDefinition, detail: string, key: string, skipping = false): void {
     if (this.state.readOnly) return;
     const previous = this.state.get<{ count: number; lastSkip: string; lastNotified?: string; recordedAt?: string; lastAttemptAt?: string }>(key);
     const now = Date.now();
@@ -4610,12 +4629,25 @@ export class JobScheduler {
       if (!origin) return;
       link = `${origin}/dashboard/console/#/work/schedule?job=${encodeURIComponent(job.slug)}`;
     }
-    const message = `Scheduled job "${job.name}" is not running: ${detail}.${link ? `\nOpen the job (its runs, skips and Run now): ${link}` : ''}`;
-    const send = this.telegram && topicId
+    const message = `Scheduled job "${job.name}" ${skipping ? 'has not done its work' : 'is not running:'} ${detail}.${link ? `\nOpen the job (its runs, skips and Run now): ${link}` : ''}`;
+    const notifier = this.failureOwnerNotifier;
+    const owners = skipping && notifier
+      ? [...new Set([jobOwnerSession(job), notifier.fallbackSession()])].filter((s): s is string => !!s) : [];
+    const tellPerson = this.telegram && topicId
       ? () => withNotificationEnvelope(verifiedJobEnvelope(job.slug), async () => (this.telegram!)!.sendToTopic(topicId!, message))
       : !this.telegram && this.messenger
         ? () => this.messenger!.send({ userId: 'system', content: message })
         : null;
+    const send = notifier && owners.length > 0
+      ? async () => {
+        for (const session of owners) {
+          // @silent-fallback-ok — the next session is tried, then the person, as for a job that keeps failing.
+          if (await notifier.send(session, `Scheduled job has not done its work: ${job.slug}`, message).catch(() => false)) return true;
+        }
+        if (!tellPerson) throw new Error(`none of its sessions could be reached (${owners.join(', ')})`);
+        return tellPerson();
+      }
+      : tellPerson;
     if (!send) return; // No sink yet: the next five-minute check retries.
     this.silenceAlertsInFlight.add(key);
     const epoch = this.silenceAlertEpoch.get(key) ?? 0;
@@ -4685,7 +4717,8 @@ export class JobScheduler {
       if (!job.enabled) continue;
       // A failure episode already has a durable alert and reminder cadence.
       // Keep silence alerts focused on jobs that stopped being attempted.
-      if (this.state.get(this.failureAlertStateKey(job.slug))) continue;
+      // A job that skips now is no longer failing: its reminders rest, so this watch takes it.
+      if (this.state.get(this.failureAlertStateKey(job.slug)) && !this.lastRunSkipped(job.slug)) continue;
       // Switched off by configuration: triggerJob can only skip it. A safety hold is no switch and still alerts.
       if (job.slug === 'script-job-supervisor' && this.isScriptRunnerJob(job) && !this.scriptRunnerConfiguredFor(job.slug)) continue;
       if (!this.isJobScopedToThisMachine(job)) {
@@ -4714,6 +4747,8 @@ export class JobScheduler {
       try {
         const cron = new Cron(job.schedule, { paused: true });
         const next = cron.nextRuns(2, new Date(last));
+        const skippedAt = state?.lastResult === 'skipped' ? Date.parse(state.lastRun ?? '') : NaN;
+        const dueAfterSkip = Number.isFinite(skippedAt) ? cron.nextRun(new Date(skippedAt)) : null;
         cron.stop();
         if (next.length < 2) continue;
         const intervalMs = next[1].getTime() - next[0].getTime();
@@ -4730,12 +4765,23 @@ export class JobScheduler {
             const elapsed = now - Date.parse(state.lastRun);
             if (elapsed >= 0 && elapsed <= job.expectedDurationMinutes * 60_000) continue;
           }
+          // Only while it still runs: a job that skipped once and then stopped is not running.
+          if (dueAfterSkip && now <= dueAfterSkip.getTime() + graceMs) {
+            // For a job that worked until now one skip is no news; it is told when due again and still without its work.
+            if (now <= following + graceMs) continue;
+            this.raiseContinuityAlert(job, `since ${new Date(last).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}; its last run skipped it. Reason: ${(state?.lastSkipReason ?? 'none given').replace(/\.+$/, '')}`, `job-silence-${job.slug}`, true);
+            continue;
+          }
           this.raiseContinuityAlert(job, `it has not finished a run since ${new Date(last).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}, and it was due again by now`, `job-silence-${job.slug}`);
         }
       } catch (error) {
         console.error(`[scheduler] Could not check silence for ${job.slug}:`, error);
       }
     }
+  }
+
+  private lastRunSkipped(slug: string): boolean {
+    return this.state.getJobState(slug)?.lastResult === 'skipped';
   }
 
   private failureAlertStateKey(slug: string): string {
@@ -4788,6 +4834,8 @@ export class JobScheduler {
       const liveJob = this.jobs.find(candidate => candidate.slug === job.slug);
       const persisted = this.state.get<JobFailureAlertState>(this.failureAlertStateKey(job.slug));
       if (!liveJob?.enabled || persisted?.version !== 1) return;
+      // The episode stays open, but nothing fails while the job skips; its next failure sends the reminder.
+      if (this.lastRunSkipped(job.slug)) return;
 
       void this.alertOnConsecutiveFailures(
         liveJob,

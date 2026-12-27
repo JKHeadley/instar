@@ -509,6 +509,15 @@ These rules can be measured without a person. They are the ones to build automat
 - **Check**: review. Follow the button through its handler and verify that the same item and revision are current before it acts.
 - **Earned from**: DF-0017.
 
+### DS-ACTION-12 · An unanswered request stays within reach
+- **Rule**: Use one Needs you list and one count of requests across views. Count each current request once, even when several belong to one chat. Reading a chat, folding a group, settling a chat or sending a message does not by itself answer a request. Keep each open request reachable until its source confirms the outcome. If the owner puts one off, keep that revision reachable in Later with its return time. Bring it back when due if still open. A new request or a changed revision appears in Needs you immediately, even while the old revision is deferred.
+- **Why**: Clearing a chat from view can hide a decision that still needs an answer.
+- **Bad**: Reading a chat clears its two questions, or postponing one hides both.
+- **Good**: Putting one question off leaves the other in Needs you. A revision brings the deferred question back immediately and replaces the old reminder.
+- **Surfaces**: All.
+- **Check**: review. Trace two requests in one chat across views. Read it, fold its group and send an unrelated reply. Verify both remain reachable. Defer one and verify one remains in Needs you and one in Later. Revise the deferred request and verify two in Needs you with no duplicate at the old return time. Check that an unchanged open request returns when due and a resolved one stays closed.
+- **Source**: Work front doors, decision 2 (docs/specs/work-front-doors.md), and the December 2026 phone inbox design review.
+
 ## 6. Words and status vocabulary
 
 ### DS-WORDS-1 · One word and one colour per state

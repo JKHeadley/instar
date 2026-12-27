@@ -258,6 +258,7 @@ describe('job continuity alerts', () => {
     expect(raise).not.toHaveBeenCalled();
     expect(project.state.get('job-silence-gci-review')).toBeNull();
     expect(project.state.get('job-last-success-gci-review')).toBeTruthy();
+    expect(scheduler.getSkipLedger().getSkips({ slug: job.slug }).map((s) => [s.reason, s.noWork])).toEqual(Array(4).fill(['gate', true]));
   }, 60_000);
 
   it('still warns when the gate itself is broken, in plain words with a direct link to the job', async () => {
@@ -273,6 +274,7 @@ describe('job continuity alerts', () => {
     expect(text).toContain('has failed 3 times in a row');
     expect(text).toContain('https://agent.example.dev/dashboard/console/#/work/schedule?job=gci-review');
     expect(text).not.toContain('Check its gate');
+    expect(scheduler.getSkipLedger().getSkips({ slug: job.slug }).map((s) => [s.reason, s.noWork])).toEqual(Array(3).fill(['gate', false]));
   }, 60_000);
 
   it('waits for the public link instead of sending a warning with no link', async () => {
@@ -280,5 +282,124 @@ describe('job continuity alerts', () => {
     (scheduler as any).raiseContinuityAlert(job, 'fixture', 'job-silence-gci-review');
     await Promise.resolve();
     expect(raise).not.toHaveBeenCalled();
+  });
+
+  describe('a job that runs but skipped its work', () => {
+    const tenMinutesAgo = () => new Date(Date.now() - 10 * 60_000).toISOString();
+    const keepsSkipping = (tags?: string[], lastRunAt = Date.now()) => {
+      scheduler.start();
+      (scheduler as any).jobs = [{ ...job, ...(tags ? { tags } : {}) }];
+      project.state.set('job-last-success-gci-review', tenMinutesAgo());
+      project.state.saveJobState({ slug: job.slug, lastRun: new Date(lastRunAt).toISOString(), lastResult: 'skipped', lastSkipReason: 'garden closed.', consecutiveFailures: 0 });
+      (scheduler as any).checkSilentJobs();
+    };
+
+    it('is named to the session that owns it, with the reason, and not to the person', async () => {
+      const send = vi.fn().mockResolvedValue(true);
+      scheduler.setFailureOwnerNotifier({ fallbackSession: () => 'example-fallback', send });
+      keepsSkipping(['owner:example-owner']);
+      await vi.waitFor(() => expect(project.state.get<any>('job-silence-gci-review')?.lastNotified).toBeDefined());
+      const [session, subject, body] = send.mock.calls[0];
+      expect(session).toBe('example-owner');
+      expect(subject).toBe('Scheduled job has not done its work: gci-review');
+      expect(body).toMatch(/^Scheduled job "GCI review" has not done its work since .+; its last run skipped it\. Reason: garden closed\.$/);
+      expect(raise).not.toHaveBeenCalled();
+      (scheduler as any).checkSilentJobs();
+      await Promise.resolve();
+      expect(send).toHaveBeenCalledOnce();
+    });
+
+    it('goes to the fallback session when its owner cannot be reached', async () => {
+      const send = vi.fn(async (session: string) => session === 'example-fallback');
+      scheduler.setFailureOwnerNotifier({ fallbackSession: () => 'example-fallback', send });
+      keepsSkipping(['owner:example-owner']);
+      await vi.waitFor(() => expect(project.state.get<any>('job-silence-gci-review')?.lastNotified).toBeDefined());
+      expect(send.mock.calls.map(([session]) => session)).toEqual(['example-owner', 'example-fallback']);
+      expect(raise).not.toHaveBeenCalled();
+    });
+
+    it.each(['answers that it was not delivered', 'throws'])('is told to the person once a day, without hourly copies, when every session %s', async how => {
+      const send = vi.fn(async (): Promise<boolean> => { if (how === 'throws') throw new Error('no such session'); return false; });
+      scheduler.setFailureOwnerNotifier({ fallbackSession: () => 'example-fallback', send });
+      const start = Date.now();
+      vi.useFakeTimers({ toFake: ['Date'], now: start });
+      try {
+        for (let hour = 0; hour <= 25; hour++) {
+          vi.setSystemTime(start + hour * 3_600_000);
+          if (hour === 0) keepsSkipping(['owner:example-owner']);
+          else {
+            project.state.saveJobState({ slug: job.slug, lastRun: new Date().toISOString(), lastResult: 'skipped', lastSkipReason: 'garden closed', consecutiveFailures: 0 });
+            (scheduler as any).checkSilentJobs();
+          }
+          while ((scheduler as any).silenceAlertsInFlight.size > 0) await new Promise(resolve => setImmediate(resolve));
+          if (hour === 23) {
+            expect(raise).toHaveBeenCalledOnce();
+            expect(send).toHaveBeenCalledTimes(2);
+          }
+        }
+      } finally { vi.useRealTimers(); }
+      expect(raise).toHaveBeenCalledTimes(2);
+      expect(send).toHaveBeenCalledTimes(4);
+      expect(raise.mock.calls[0][1]).toContain('has not done its work since');
+    });
+
+    it('is reported as not running, to the person, once its last skip is itself overdue', async () => {
+      const send = vi.fn().mockResolvedValue(true);
+      scheduler.setFailureOwnerNotifier({ fallbackSession: () => 'example-fallback', send });
+      keepsSkipping(['owner:example-owner'], Date.now() - 3 * 86_400_000);
+      await vi.waitFor(() => expect(raise).toHaveBeenCalledOnce());
+      expect(raise.mock.calls[0][1]).toContain('is not running: it has not finished a run since');
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('one skip is no news; the second time without work is', async () => {
+      const send = vi.fn().mockResolvedValue(true);
+      scheduler.setFailureOwnerNotifier({ fallbackSession: () => 'example-fallback', send });
+      const day = new Date(2026, 11, 21).getTime();
+      const at = (hour: number, minute: number) => day + (hour * 60 + minute) * 60_000;
+      vi.useFakeTimers({ toFake: ['Date'], now: at(0, 1) });
+      try {
+        scheduler.start();
+        (scheduler as any).jobs = [{ ...job, schedule: '0 * * * *' }];
+        project.state.set('job-last-success-gci-review', new Date(at(0, 0) + 2000).toISOString());
+        const skipThenCheck = (hour: number) => {
+          project.state.saveJobState({ slug: job.slug, lastRun: new Date(at(hour, 0) + 1000).toISOString(), lastResult: 'skipped', lastSkipReason: 'garden closed', consecutiveFailures: 0 });
+          vi.setSystemTime(at(hour, 45));
+          (scheduler as any).checkSilentJobs();
+        };
+        skipThenCheck(1);
+        expect(send).not.toHaveBeenCalled();
+        skipThenCheck(2);
+        await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+      } finally { vi.useRealTimers(); }
+      expect(raise).not.toHaveBeenCalled();
+    });
+
+    it('after failures: no more failure reminders while it skips, and the skip notice comes instead', async () => {
+      const send = vi.fn().mockResolvedValue(true);
+      scheduler.setFailureOwnerNotifier({ fallbackSession: () => 'example-fallback', send });
+      const episode = { version: 1, lastObservedFailures: 3, lastError: 'exit 1', deliveryAttempts: 1, deliveredCount: 1, nextEligibleAt: new Date(0).toISOString() };
+      const again = vi.spyOn(scheduler as any, 'alertOnConsecutiveFailures').mockResolvedValue(undefined);
+      scheduler.start();
+      (scheduler as any).failureAlertDeliveryActive = true;
+      project.state.set('job-failure-alert-gci-review', episode);
+      project.state.saveJobState({ slug: job.slug, lastRun: new Date().toISOString(), lastResult: 'failure', consecutiveFailures: 3 });
+      (scheduler as any).scheduleFailureAlert(job, episode);
+      await vi.waitFor(() => expect(again).toHaveBeenCalledOnce()); // a failing job is reminded
+      keepsSkipping();
+      (scheduler as any).scheduleFailureAlert(job, episode);
+      await vi.waitFor(() => expect((scheduler as any).failureAlertTimers.has(job.slug)).toBe(false));
+      expect(again).toHaveBeenCalledOnce();
+      expect(project.state.get('job-failure-alert-gci-review')).toMatchObject({ lastObservedFailures: 3 }); // still open
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+      expect(send.mock.calls[0][2]).toContain('its last run skipped it');
+    });
+
+    it('tells the person only where no session is named at all, and says what is true', async () => {
+      keepsSkipping();
+      await vi.waitFor(() => expect(raise).toHaveBeenCalledOnce());
+      expect(raise.mock.calls[0][1]).toContain('its last run skipped it');
+      expect(raise.mock.calls[0][1]).not.toContain('is not running');
+    });
   });
 });

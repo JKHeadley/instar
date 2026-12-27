@@ -102,11 +102,23 @@ export function whenWords(ts, now = Date.now()) {
 const RESULT_WORD = { success: 'succeeded', failure: 'failed', timeout: 'timed out', 'spawn-error': 'could not start', pending: 'still running' };
 export function resultWord(r) { return RESULT_WORD[r] || (r ? String(r).replace(/[-_]/g, ' ') : 'no result'); }
 
+/** A run that left its work out, with the reason it gave. A one-word code reads as words. */
+function skippedRunWords(reason, when = '') {
+  const r = String(reason || '').trim();
+  return `skipped${when}${r ? ` (${/\s/.test(r) ? r : r.replace(/[-_]/g, ' ')})` : ''}`;
+}
+function lastResultWords(s) { return s.lastResult === 'skipped' ? skippedRunWords(s.lastSkipReason) : resultWord(s.lastResult); }
+
 const SKIP_WORD = {
   disabled: 'switched off', paused: 'the scheduler was paused', quota: 'usage limit', 'memory-pressure': 'low memory', capacity: 'no free session slot',
-  claimed: 'another machine took it', 'machine-scope': 'not this machine', 'already-running': 'already running', 'role-guard': 'this machine was standby', 'throwaway-agent': 'test agent in a temporary folder', gate: 'nothing to do, by its pre-flight check', 'definition-changed': 'its settings changed while it was starting',
+  claimed: 'another machine took it', 'machine-scope': 'not this machine', 'already-running': 'already running', 'role-guard': 'this machine was standby', 'throwaway-agent': 'test agent in a temporary folder', gate: 'the pre-flight check did not start the job', 'definition-changed': 'its settings changed while it was starting',
 };
-export function skipWords(reason) { return `skipped (${reason ? (SKIP_WORD[reason] || String(reason).replace(/[-_]/g, ' ')) : 'no reason recorded'})`; }
+/** noWork: true = the check itself answered "nothing to do", false = it broke. An older record says neither. */
+export function skipWords(reason, noWork) {
+  if (reason === 'gate' && noWork === true) return 'skipped (nothing to do, by its pre-flight check)';
+  if (reason === 'gate' && noWork === false) return 'skipped (the pre-flight check failed)';
+  return `skipped (${reason ? (SKIP_WORD[reason] || String(reason).replace(/[-_]/g, ' ')) : 'no reason recorded'})`;
+}
 
 const ORIGIN_WORD = { instar: 'instar default', user: 'yours' };
 export function originWords(job) {
@@ -144,6 +156,12 @@ export function baselineFor(job, medians = {}) {
 }
 
 // ── one job on one machine ─────────────────────────────────────────────────
+// After a skip the failures are still open, but they are no longer the last runs.
+function failedWords(s, failures) {
+  if (s.lastResult === 'skipped') return `skipped after ${failures === 1 ? 'a failed run' : `${failures} failed runs`}`;
+  return failures === 1 ? 'failed its last run' : `failed its last ${failures} runs`;
+}
+
 /**
  * The status of one job on one machine.
  * kind: off | running-long | running | failing | late | elsewhere | finished | next-unknown | ok
@@ -151,7 +169,7 @@ export function baselineFor(job, medians = {}) {
 export function entryStatus(e, now = Date.now(), medians = {}) {
   const s = e.state || {};
   const failures = Number(s.consecutiveFailures) || 0;
-  const failWords = failures ? (failures === 1 ? 'failed its last run' : `failed its last ${failures} runs`) : null;
+  const failWords = failures ? failedWords(s, failures) : null;
   if (!e.enabled) return { kind: 'off', tone: null, words: 'off', failures };
   if (s.lastResult === 'pending') {
     const since = Date.parse(s.lastRun);
@@ -187,6 +205,7 @@ function lastRunWords(s, now) {
   if (!s || !s.lastRun) return 'never ran';
   const a = ago(s.lastRun, now);
   if (s.lastResult === 'pending') return `started ${a}`;
+  if (s.lastResult === 'skipped') return skippedRunWords(s.lastSkipReason, ` ${a}`);
   const mark = s.lastResult === 'success' ? ' ✓' : s.lastResult ? ' ✕' : '';
   return `last ran ${a}${mark}`;
 }
@@ -204,11 +223,13 @@ export function jobRow(entries, now = Date.now(), medians = {}) {
   const sched = scheduleWords(job.schedule);
   const where = grouped ? ` on ${worst.entry.machine}` : '';
   let sub;
-  if (needsLook) sub = `${worst.status.words}${where} · ${lastRunWords(worst.entry.state, now)}`;
+  const last = lastRunWords(worst.entry.state, now);
+  // "skipped after 2 failed runs · 40 min ago (reason)": the word is not said twice side by side
+  if (needsLook) sub = `${worst.status.words}${where} · ${kind === 'failing' && !worst.status.late ? last.replace(/^skipped /, '') : last}`;
   else if (kind === 'running') sub = `${worst.status.words}${where} · ${sched}`;
   else if (kind === 'off') sub = `${sched} · off${grouped ? ` on ${machines.join(' and ')}` : ''}`;
   else if (kind === 'elsewhere') sub = `${sched} · ${worst.status.words}`;
-  else sub = `${sched} · ${lastRunWords(worst.entry.state, now)}${grouped ? ` · on ${machines.join(' and ')}` : ''}`;
+  else sub = `${sched} · ${last}${grouped ? ` · on ${machines.join(' and ')}` : ''}`;
   const nexts = statuses.map((x) => x.status.next).filter((t) => Number.isFinite(t) && t > now);
   const nextAt = nexts.length ? Math.min(...nexts) : null;
   const lasts = sorted.map((e) => Date.parse(e.state && e.state.lastRun)).filter(Number.isFinite);
@@ -330,7 +351,7 @@ export function buildSchedulePage(res, now = Date.now(), opts = {}) {
     const clauses = [];
     if (counts.failing) {
       const one = counts.failing === 1 ? needs.find((x) => x.anyFailing) : null;
-      clauses.push(one ? `1 ${one.failures === 1 ? 'failed its last run' : `failed its last ${one.failures} runs`}` : `${counts.failing} are failing`);
+      clauses.push(one ? `1 ${failedWords(one.worst.entry.state, one.worst.status.failures)}` : `${counts.failing} are failing`);
     }
     if (counts.late) clauses.push(`${plural(counts.late, 'is', 'are')} late`);
     if (counts.runningLong) clauses.push(`${plural(counts.runningLong, 'is', 'are')} running longer than usual`);
@@ -392,8 +413,8 @@ export function storySentence(entry, status, now = Date.now(), lastRun = null) {
   else if (!entry.local) bits.push(`It ${machinesWords(entry.job)}, not here.`);
   if (status.kind === 'running' || status.kind === 'running-long') bits.push(`It has been running ${status.runningFor !== null && status.runningFor !== undefined ? `for ${spell(status.runningFor)}` : 'since an unrecorded time'}${status.kind === 'running-long' ? `, longer than its usual ${spell(status.usual.seconds)}` : ''}.`);
   else if (s.lastRun) {
-    const took = lastRun && Number(lastRun.durationSeconds) > 0 ? ` took ${spell(lastRun.durationSeconds)} and` : '';
-    bits.push(`Last run ${ago(s.lastRun, now)}${took} ${resultWord(s.lastResult)}${status.failures > 1 ? `, the ${ordinal(status.failures)} failure in a row` : ''}.`);
+    const took = lastRun && s.lastResult !== 'skipped' && Number(lastRun.durationSeconds) > 0 ? ` took ${spell(lastRun.durationSeconds)} and` : '';
+    bits.push(`Last run ${ago(s.lastRun, now)}${took} ${lastResultWords(s)}${status.failures > 1 && s.lastResult !== 'skipped' ? `, the ${ordinal(status.failures)} failure in a row` : ''}.`);
   } else bits.push('It has not run yet.');
   if (entry.enabled && entry.local && status.kind !== 'running' && status.kind !== 'running-long') {
     const next = Date.parse(s.nextScheduled);
@@ -410,7 +431,7 @@ export function storySentence(entry, status, now = Date.now(), lastRun = null) {
 export function storyLines(entry, status, now = Date.now()) {
   const s = entry.state || {};
   const lines = [{ label: 'State', text: status.words }];
-  if (s.lastRun) lines.push({ label: 'Last run', text: `${whenWords(Date.parse(s.lastRun), now)} (${ago(s.lastRun, now)}) · ${resultWord(s.lastResult)}` });
+  if (s.lastRun) lines.push({ label: 'Last run', text: `${whenWords(Date.parse(s.lastRun), now)} (${ago(s.lastRun, now)}) · ${lastResultWords(s)}` });
   if (s.lastError) lines.push({ label: 'Last error', text: String(s.lastError) });
   if (entry.enabled && entry.local) {
     const next = Date.parse(s.nextScheduled);
@@ -459,6 +480,7 @@ export function runFollowWords(state, startedAt, now = Date.now(), seenPending =
   if (s.lastResult === 'success') return { done: true, ok: true, text: `Done: succeeded${took}.` };
   if (s.lastResult === 'failure') return { done: true, ok: false, text: `Failed${s.lastError ? `: ${s.lastError}` : '.'}` };
   if (s.lastResult === 'timeout') return { done: true, ok: false, text: 'Timed out.' };
+  if (s.lastResult === 'skipped') return { done: true, ok: true, text: `Done: ${lastResultWords(s)}${took}.` };
   return { done: true, ok: false, text: `Ended: ${resultWord(s.lastResult)}.` };
 }
 
@@ -492,7 +514,7 @@ export function buildHistory(histRes, skipRes, now = Date.now()) {
     const events = Array.isArray(skipRes.data && skipRes.data.events) ? skipRes.data.events : [];
     for (const e of events) {
       if (!e || !e.timestamp) continue;
-      marks.push({ key: `skip:${e.timestamp}`, at: Date.parse(e.timestamp), kind: 'skipped', word: skipWords(e.reason), duration: null, error: null, reason: e.reason || null, record: e });
+      marks.push({ key: `skip:${e.timestamp}`, at: Date.parse(e.timestamp), kind: 'skipped', word: skipWords(e.reason, e.noWork), duration: null, error: null, reason: e.reason || null, record: e });
     }
   } else if (skipRes && !skipRes.ok) notes.push(`Couldn't read its skips: ${skipRes.reason}.`);
   marks.sort((a, b) => b.at - a.at);
