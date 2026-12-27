@@ -95,9 +95,13 @@ describe('local tone replay boundaries', () => {
       expect(fs.existsSync(path.join(backups.getSnapshotPath(snap.id), local))).toBe(false);
       const sync = new GitSyncManager({ projectDir, stateDir, machineId: 'sample', autoPush: false,
         identityManager: {} as GitSyncConfig['identityManager'], securityLog: {} as GitSyncConfig['securityLog'] });
-      const selector = sync as unknown as { gitExecRaw(): string; syncEligibleDirtyPaths(paths: string[]): string[] };
+      const selector = sync as unknown as { gitExecRaw(): string; syncEligibleDirtyPaths(paths: string[]): { filesToAdd: string[]; selected: string[]; stagedConflict: boolean } };
       selector.gitExecRaw = () => [' M .instar/' + local + '/sample.jsonl', '?? .instar/' + local + '/', ' M .instar/example.md', ''].join('\0');
-      expect(selector.syncEligibleDirtyPaths([stateDir])).toEqual(['.instar/example.md']);
+      expect(selector.syncEligibleDirtyPaths([stateDir])).toEqual({
+        filesToAdd: ['.instar/example.md'],
+        selected: ['.instar/example.md'],
+        stagedConflict: false,
+      });
     } finally {
       SafeFsExecutor.safeRmSync(projectDir, { recursive: true, force: true, operation: 'tests/unit/tone-gate-replay-boundaries.test.ts:cleanup' });
     }

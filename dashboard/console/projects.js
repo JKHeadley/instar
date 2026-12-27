@@ -178,6 +178,7 @@ function projectRow(p, ctx) {
     summary,
     el('div', { class: 'project-body' },
       el('p', { class: 'need-sub project-facts', text: [p.stateWords, p.doneLine, p.cardsLine].filter(Boolean).join(' · ') }),
+      p.workLine ? el('p', { class: 'need-sub project-last-work', text: p.workLine }) : null,
       p.stoppedLine ? el('p', { class: 'card-line', text: p.stoppedLine }) : null,
       p.pausedLine ? el('p', { class: 'need-sub', text: p.pausedLine }) : null,
       p.whyLine ? el('p', { class: 'need-sub', text: p.whyLine }) : null,

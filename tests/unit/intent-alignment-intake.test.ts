@@ -165,6 +165,66 @@ describe('intake', () => {
     expect(intake.receipt(tg(5, 'Hello there', { fromUser: false }))).toBeNull();
   });
 
+  describe('a message that extends an earlier request', () => {
+    const says = (kind: string) => (p: string): string => JSON.stringify({ asks: [{ kind, id: firstCandidate(p), quotes: [message(p)], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'about it' }] });
+    const setState = (requestId: string, state: 'open' | 'done' | 'withdrawn'): void => {
+      store.put({
+        t: 'state', requestId, state, checkedAt: new Date(now).toISOString(), lastOutcomeChangeAt: null, outcomeHash: null, inputHash: 'x',
+        evidence: [], expectedAt: null, rank: null, rankReason: null, link: { project: null, card: null, commitment: null }, ownerSession: null,
+        fallback: false, challengeHoldHash: null,
+      });
+      expect(store.fold(false).requests.get(requestId)?.state).toBe(state);
+    };
+    const first = async (): Promise<string> => {
+      intake.receipt(tg(1, 'Rename the Phones page to Devices'));
+      await intake.queue.drain();
+      const id = [...store.fold(false).requests.keys()][0];
+      judge = says('more-of');
+      return id;
+    };
+
+    it.each(['done', 'withdrawn'] as const)('is a request of its own when that one is %s', async (state) => {
+      const id = await first();
+      setState(id, state);
+      const second = intake.receipt(tg(2, 'And show the battery there'))!;
+      await intake.queue.drain();
+      const check = (): void => {
+        const fold = store.fold(false);
+        const all = [...fold.requests.values()];
+        expect(all.map((r) => [r.id === id, r.state])).toEqual([[true, state], [false, 'open']]);
+        expect(all.map((r) => r.sources.map((s) => s.kind))).toEqual([['new-request'], ['new-request']]);
+        // It names the closed one, so the connection is not lost.
+        expect(fold.receipts.find((r) => r.sourceKey === second.sourceKey)!.asks).toMatchObject([{ requestId: all[1].id, targetId: id }]);
+      };
+      check();
+      // Judged a second time about the same earlier request, it is still one request.
+      judge = (p) => says('more-of')(p).replace(/"id":"ir-[0-9a-f]+"/, `"id":"${id}"`);
+      await intake.classify(second.sourceKey, true);
+      check();
+    });
+
+    it.each(['check-in', 'answer-or-approval', 'confirmed-done', 'conversation'])('makes no request out of a message about a closed one that asks for nothing new (%s)', async (kind) => {
+      const id = await first();
+      setState(id, 'done');
+      judge = says(kind);
+      intake.receipt(tg(2, 'How did that go'));
+      await intake.queue.drain();
+      expect([...store.fold(false).requests.values()].map((r) => [r.id, r.state])).toEqual([[id, 'done']]);
+    });
+
+    it('stays with that one while it is open, also when the message is judged again after it was closed', async () => {
+      const id = await first();
+      setState(id, 'open');
+      const second = intake.receipt(tg(2, 'And show the battery there'))!;
+      await intake.queue.drain();
+      setState(id, 'done');
+      await intake.classify(second.sourceKey, true);
+      const all = [...store.fold(false).requests.values()];
+      expect(all.map((r) => r.id)).toEqual([id]);
+      expect(all[0].sources.map((s) => s.kind)).toEqual(['new-request', 'more-of']);
+    });
+  });
+
   it('a confined conversation marks its request confined', async () => {
     intake.receipt(fromTelegram({ messageId: 1, topicId: 99, text: 'Private ask here', fromUser: true, timestamp: new Date(now).toISOString(), telegramUserId: OWNER_TG, forwarded: false } as never)!);
     await intake.queue.drain();

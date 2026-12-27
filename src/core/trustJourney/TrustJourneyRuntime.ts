@@ -122,6 +122,8 @@ export interface TrustJourneyRuntimeDeps {
   notifyOwner?: (text: string) => Promise<void>;
   /** Decision 5 amendment, Change A: the Threadline trust profile's display name and fingerprint, for the plain card sentence. */
   peerProfile?: SummaryLookups['peerProfile'];
+  /** Read-only paired acknowledgment resolver. It derives the peer from server-owned ack references. */
+  ackPeerProfile?: SummaryLookups['ackPeerProfile'];
   log?: (event: string, detail: Record<string, unknown>) => void;
   /**
    * Rounds 9 and 10: delivers one re-invocation message to the asking session (by its session name, a delivery hint only;
@@ -252,6 +254,8 @@ export interface SummaryLookups {
    * the name or fingerprint the tool call names. Null when no profile exists.
    */
   peerProfile?: (agentNameOrFingerprint: string) => { displayName?: string | null; fingerprint?: string | null } | null;
+  /** Resolves threadline_ack ackRefs through the server-owned paired-ack ledger. */
+  ackPeerProfile?: (input: Record<string, unknown>) => { displayName?: string | null; fingerprint?: string | null } | null;
 }
 
 /** A peer- or tool-supplied word shown on a card: no control or reordering characters, bounded. */
@@ -275,17 +279,55 @@ export function oneActionSentence(change: { toolName: string; effectKind: string
   const parts = change.toolName.split('__');
   const service = parts.length >= 3 && parts[0] === 'mcp' ? parts[1] : '';
   const action = parts.length >= 3 && parts[0] === 'mcp' ? parts.slice(2).join('_') : change.toolName;
+  // For a fingerprint only the profile that carries this fingerprint counts, never an entry that merely has it as its name.
+  const profileOf = (ref: string): ReturnType<NonNullable<SummaryLookups['peerProfile']>> => {
+    try {
+      const p = lookups.peerProfile?.(ref) ?? null;
+      return p && looksLikeFingerprint(ref) && p.fingerprint !== ref ? null : p;
+    } catch { return null; } // @silent-fallback-ok: a failed lookup names the peer by what the call gave
+  };
   // threadline.modify: threadline_send names its peer by name or fingerprint.
   if (service === 'threadline' && action === 'threadline_send' && typeof input.agentId === 'string' && plainWord(input.agentId)) {
     const ref = input.agentId.trim();
-    let profile: { displayName?: string | null; fingerprint?: string | null } | null = null;
-    try { profile = lookups.peerProfile?.(ref) ?? null; } catch { profile = null; } // @silent-fallback-ok: a failed lookup names the peer by what the call gave
+    const profile = profileOf(ref);
     const name = profile?.displayName ? plainWord(profile.displayName) : '';
     const fp = profile?.fingerprint ? plainWord(profile.fingerprint, 128) : looksLikeFingerprint(ref) ? ref : '';
     if (name && !looksLikeFingerprint(name)) return `Send a message to ${name}.`;
     if (fp) return `Send a message to ${shortFingerprint(fp)}.`;
     return `Send a message to an agent named ${q(plainWord(ref))}.`;
   }
+  // The card names the agent the tool acts on: a fingerprint counts before a name, and an odd one names nobody.
+  const target = (): { short: string; full: string } | null => {
+    const fp = input.fingerprint;
+    if (typeof fp !== 'string' || !/^[0-9a-f]{32}$/.test(fp)) return null;
+    const profile = profileOf(fp);
+    const name = profile?.displayName ? plainWord(profile.displayName) : '';
+    const sixteen = fp.slice(0, 16);
+    return name && !looksLikeFingerprint(name) ? { short: name, full: `${name} (fingerprint ${sixteen})` } : { short: shortFingerprint(fp), full: `the agent with fingerprint ${sixteen}` };
+  };
+  if (service === 'threadline' && action === 'threadline_ack') {
+    let peer: { displayName?: string | null; fingerprint?: string | null } | null = null;
+    try { peer = lookups.ackPeerProfile?.(input) ?? null; } catch { peer = null; } // @silent-fallback-ok: a failed lookup leaves the sentence without a name
+    const name = peer?.displayName ? plainWord(peer.displayName) : '';
+    const fp = peer?.fingerprint ? plainWord(peer.fingerprint, 128) : '';
+    return `Tell ${name && !looksLikeFingerprint(name) ? name : fp ? shortFingerprint(fp) : 'another agent'} that its message has arrived.`;
+  }
+  if (service === 'threadline' && action === 'threadline_delete') return 'Delete a conversation with another agent for good.';
+  if (service === 'threadline' && action === 'threadline_trust') {
+    // A name alone acts on the entry with exactly that key, whoever else shows the same name: no lookup, no fingerprint.
+    const named = input.fingerprint === undefined && typeof input.agent === 'string' && plainWord(input.agent) ? `the agent entry named ${q(plainWord(input.agent, 120))}` : null;
+    const t = target();
+    const level = typeof input.level === 'string' ? plainWord(input.level) : '';
+    if (input.action === 'grant' && level && (t || named)) return `Set the trust level of ${t?.full ?? named} to ${q(level)}.`;
+    if (input.action === 'revoke' && (t || named)) return `Take back the trust given to ${t?.short ?? named}.`;
+  }
+  if (service === 'threadline' && action === 'threadline_pair') {
+    const t = target();
+    if (input.action === 'invite' && (t || input.fingerprint === undefined)) return `Make a pairing invite for ${t?.full ?? 'another agent'}.`;
+    if (input.action === 'start' && t) return `Start pairing with ${t.full}.`;
+    if (input.action === 'deny' && t) return `Show how to refuse the pairing with ${t.short}.`; // the tool only answers with the way; a person refuses
+  }
+  if (service === 'threadline' && action === 'threadline_request_secret' && typeof input.label === 'string' && plainWord(input.label)) return `Make a one-time link for receiving a secret, titled ${q(plainWord(input.label))}.`;
   // GitHub pull-request effects (codex_apps.write / codex_apps.modify): the verb and the repository.
   const pr = /(?:^|_)(create|open|update|edit|merge|close)_(?:pull_request|pr)$/.exec(action);
   const repo = repositoryOf(input.repository_full_name);
@@ -294,10 +336,10 @@ export function oneActionSentence(change: { toolName: string; effectKind: string
     const n = [input.pr_number, input.pull_number, input.number].find((x) => typeof x === 'number' && Number.isSafeInteger(x) && x > 0) as number | undefined;
     return n !== undefined && verb !== 'Open' ? `${verb} pull request #${n} on ${repo}.` : `${verb} a pull request on ${repo}.`;
   }
-  const dot = change.effectKind.lastIndexOf('.');
-  const svc = plainWord(dot > 0 ? change.effectKind.slice(0, dot) : (service || change.toolName), 60);
-  const op = plainWord(dot > 0 ? change.effectKind.slice(dot + 1) : change.effectKind, 30);
-  return `Use ${svc}: ${op} (details in the record).`;
+  const svc = plainWord(service || change.effectKind.split('.')[0] || change.toolName, 60);
+  let does = service && action.startsWith(`${service}_`) ? action.slice(service.length + 1) : action;
+  if (service === 'threadline' && (does === 'trust' || does === 'pair') && typeof input.action === 'string') does += ` ${input.action}`;
+  return `Use ${svc} to do ${q(plainWord(does.replace(/_/g, ' ')))} (details in the record).`;
 }
 
 /**
@@ -603,7 +645,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
     ownerPlatformId: (a) => (a === 'telegram' ? (d.telegram?.getOwnerUserId() !== undefined ? String(d.telegram.getOwnerUserId()) : null) : d.slackOwnerUserId()),
     installationId: d.installationId,
     raisesOf,
-    summarize: (c, surface) => summarizeChange(c, raisesOf(c), surface === 'chat' ? { peerProfile: d.peerProfile } : undefined),
+    summarize: (c, surface) => summarizeChange(c, raisesOf(c), surface === 'chat' ? { peerProfile: d.peerProfile, ackPeerProfile: d.ackPeerProfile } : undefined),
     apply,
     cardTtlDays: () => {
       const v = (d.runtimeConfig.trustJourney as { cardTtlDays?: unknown } | undefined)?.cardTtlDays;

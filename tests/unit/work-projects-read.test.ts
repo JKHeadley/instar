@@ -362,3 +362,41 @@ describe('topics with an active registry project that nobody tracks', () => {
     expect(bad.body.projects).toHaveLength(1);
   });
 });
+
+describe('what a project last worked on', () => {
+  const NOW = Date.parse('2026-11-19T16:00:00Z'); const MIN = 60_000;
+  const read = async (newestSummary: (topicId: number) => { data: Record<string, unknown> } | null, over: Partial<CosProjectRow> = {}) => {
+    const app = express(); const router = express.Router();
+    mountProjectsRoutes(router, { projects: () => [proj(over)], boardFor: () => board([]), bearerOk: () => true, now: () => NOW, newestSummary });
+    app.use(router);
+    const r = await request(app).get('/work/projects');
+    expect(r.status).toBe(200);
+    return r.body.projects[0] as { title: string; lastWork?: { text: string; at: string } };
+  };
+  const said = (attempted: unknown, minutesAgo = 12) => () => ({ writtenAt: NOW, data: { attempted, entryRange: { lastTs: new Date(NOW - minutesAgo * MIN).toISOString() } } });
+
+  it('shows the newest summary of its own conversation with its time', async () => {
+    const asked: number[] = [];
+    const row = await read((id) => { asked.push(id); return said('  Mended the   kite\nand flew it. ')(); });
+    expect(asked).toEqual([142909]);
+    expect(row.lastWork).toEqual({ text: 'Mended the kite and flew it.', at: new Date(NOW - 12 * MIN).toISOString() });
+  });
+  it('the time is that of the work, not of the writing: an old stretch written up just now shows nothing', async () => {
+    expect((await read(said('Mended the kite.', 40))).lastWork?.at).toBe(new Date(NOW - 40 * MIN).toISOString());
+    expect(await read(said('Mended the kite.', 14 * 60))).not.toHaveProperty('lastWork');
+    expect(await read(() => ({ writtenAt: NOW, data: { attempted: 'Mended the kite.' } }))).not.toHaveProperty('lastWork');
+  });
+  it('a long one ends at a whole word', async () => {
+    const text = (await read(said('kite '.repeat(100)))).lastWork!.text;
+    expect(text).toMatch(/ kite…$/);
+    expect(text.length).toBeLessThanOrEqual(201);
+  });
+  it('three hours is the limit; an empty or missing one, a failed read and a paused project show nothing', async () => {
+    expect((await read(said('Mended the kite.', 180))).lastWork).toBeDefined();
+    for (const row of [await read(said('Mended the kite.', 181)), await read(said('  ')), await read(said(undefined)), await read(() => null), await read(() => { throw new Error('locked'); }),
+      await read(said('Mended the kite.'), { pausedBy: { who: 'owner', at: '2026-11-18T08:00:00Z', quote: 'Pause it', messageRef: 'telegram:101:1' } })]) {
+      expect(row.title).toBe('Android app');
+      expect(row).not.toHaveProperty('lastWork');
+    }
+  });
+});

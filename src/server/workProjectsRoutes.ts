@@ -20,6 +20,9 @@ export const PROJECTS_SCHEMA_VERSION = 1;
 /** One shared build for this long after it finishes (the owner's read; the union read is not free). */
 export const PROJECTS_CACHE_MS = 10_000;
 export const PROJECTS_MAX_CARDS_PER_PROJECT = 50;
+/** "Last worked on": nothing older than this is shown, and no more than this many characters. */
+export const LAST_WORK_MAX_AGE_MS = 3 * 60 * 60_000;
+export const LAST_WORK_MAX_CHARS = 200;
 
 export type ProjectState = 'paused' | 'done' | 'claims-done' | 'waiting-on-you' | 'moving' | 'stalled' | 'drifting' | 'stopped-retrying' | 'quiet' | 'unknown';
 
@@ -95,6 +98,8 @@ export interface ProjectRow {
   stateSince: string | null;
   /** s12 §1: the Momentum wait facet behind a `moving` state ("all steps waiting"), or null. Never progress. */
   waitFacet: ProjectWaitFacet | null;
+  /** What the project's conversation last worked on, as its own summary says (a model wrote it: never the owner's words). */
+  lastWork?: { text: string; at: string };
   /** Project apps (docs/specs/project-apps.md §3.3): present only when the feature is on. */
   apps?: unknown[]; offers?: unknown[]; answers?: unknown[]; addable?: unknown[];
   /** When paused: the owner's own words and when (shown under the state), and where the tap was made. */
@@ -478,6 +483,16 @@ export function readRegistryTopics(src: RegistryTopicSources): RegistryTopics {
   return { topics, couldNotCheck: namesFailed ? [...couldNotCheck, 'the topic names'] : couldNotCheck };
 }
 
+/** The summary of a finished stretch of work as a row shows it; null when it is empty, undated or too old. */
+export function lastWorkOf(r: { data: Record<string, unknown> } | null, now: number): { text: string; at: string } | null {
+  const said = typeof r?.data.attempted === 'string' ? r.data.attempted.replace(/\s+/g, ' ').trim() : '';
+  // The time is that of the work's last entry, never of the writing: a summary can be written many hours later.
+  const at = Date.parse(String((r?.data.entryRange as { lastTs?: unknown } | null | undefined)?.lastTs));
+  if (!said || !Number.isFinite(at) || now - at > LAST_WORK_MAX_AGE_MS) return null;
+  const text = said.length <= LAST_WORK_MAX_CHARS ? said : `${said.slice(0, LAST_WORK_MAX_CHARS).replace(/\s+\S*$/, '')}…`;
+  return { text, at: new Date(at).toISOString() };
+}
+
 export interface ProjectsDeps {
   /** The Chief of Staff's projects: null when it is off on this agent; throws or returns null-from-loop when unreadable. */
   projects: () => CosProjectRow[] | null | 'failed';
@@ -487,6 +502,8 @@ export interface ProjectsDeps {
   boardFor: (req: Request) => { status: number; body: unknown } | null;
   bearerOk: (req: Request) => boolean;
   now?: () => number;
+  /** The newest finished summary of a topic's conversation; null: none here, or the conversation is not the owner's alone. */
+  newestSummary?: (topicId: number) => { data: Record<string, unknown> } | null;
   /** Project apps for one project (docs/specs/project-apps.md §3.3); null/absent when the feature is off. */
   appsFor?: (conversationKey: string) => { apps: unknown[]; offers: unknown[]; answers: unknown[]; addable: unknown[] } | null;
   /** Whether this machine runs the checks, and the "Ask for an update" gap (work-door-project-rows §3.1.4, §3.2). */
@@ -556,6 +573,14 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
           try { v = deps.appsFor(p.key); } catch { v = null; } // @silent-fallback-ok — apps are additive; a failed read leaves the row without them
           if (v) Object.assign(p, v);
         }
+      }
+      for (const p of composed.projects) {
+        const topic = /^telegram:(\d+)$/.exec(p.key);
+        if (!topic || p.state === 'paused' || p.state === 'done') continue; // nobody works on these
+        try {
+          const work = lastWorkOf(deps.newestSummary?.(Number(topic[1])) ?? null, now());
+          if (work) p.lastWork = work;
+        } catch { /* @silent-fallback-ok — the line is extra; a failed read leaves the row without it */ }
       }
       last = { at: now(), answer: composed };
     }

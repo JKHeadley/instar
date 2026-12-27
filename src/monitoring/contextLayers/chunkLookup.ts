@@ -91,6 +91,18 @@ export function listChunks(store: LayerStore, archive: TranscriptArchive, topicK
   return { topicKey, total: recs.length, offset, limit, nextOffset: offset + limit < recs.length ? offset + limit : null, items: page.map((r) => item(r, idx)) };
 }
 
+/**
+ * The newest finished chunk of a topic, or null. It opens the newest few files only, never the whole folder: the
+ * projects read asks this for every project at once.
+ */
+export function newestClosedChunk(store: Pick<LayerStore, 'keys' | 'read'>, topicKey: string): StoredRecord | null {
+  for (const key of store.keys(topicKey, 'chunk').slice(0, 5)) {
+    const r = store.read(topicKey, 'chunk', key);
+    if (r?.status === 'closed') return r;
+  }
+  return null;
+}
+
 /** One record (a chunk key, or a C2 range id), with its spans' states; null when absent. */
 export function readChunk(store: LayerStore, archive: TranscriptArchive, topicKey: string, key: string): { record: StoredRecord; summary: ChunkListItem; truncated: boolean } | null {
   const rec = store.read(topicKey, 'chunk', key) ?? store.read(topicKey, 'c2', key);

@@ -1,0 +1,173 @@
+{
+  "ts": "2026-12-27T01:13:14.887Z",
+  "slug": "group-saved-shown-and-owned",
+  "headCommit": "d4d15017522a9e2d74eddaae8665ceb32a22730b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 12,
+  "loc": 252,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/projects-model.js",
+      "dashboard/console/projects.js",
+      "src/commands/server.ts",
+      "src/core/FileClassifier.ts",
+      "src/core/GitSync.ts",
+      "src/core/trustJourney/TrustJourneyRuntime.ts",
+      "src/intentAlignment/IntentIntake.ts",
+      "src/intentAlignment/types.ts",
+      "src/monitoring/contextLayers/LayerStore.ts",
+      "src/monitoring/contextLayers/chunkLookup.ts",
+      "src/server/routes.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 209,
+    "deletedLines": 43
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7c191eca671a4f1fbabc97461681f4b71ce0f64f954a96a020b03aaf7674f069",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T01-12-50-106Z-group-saved-shown-and-owned-a77ae093.json",
+      "hash": "050ac99ef9e78e0293130cf791f088bc73d662b5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-saved-shown-and-owned.md",
+      "hash": "793eb815629183c1f8896a3e4b178381f05afc5a",
+      "stagedHash": "793eb815629183c1f8896a3e4b178381f05afc5a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 468
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 957
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 657
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/projects-model.js",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "288205a31649411eff63a987aaa4fff23bc583e0",
+        "stagedBlob": "25742d52f0f5fbed132c283f7145155730d173b3"
+      },
+      {
+        "path": "dashboard/console/projects.js",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "d41aa77e507d157245427ced81406d0e55d05d0b",
+        "stagedBlob": "2bd12c83042807f3a3a2b71d00be358e02ba31b7"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 16,
+        "deleted": 1,
+        "baseBlob": "1278ece425c7e1ab74e9162d83c36c8e83e13ddf",
+        "stagedBlob": "55385416227f073cea9470f98812931877a0ea19"
+      },
+      {
+        "path": "src/core/FileClassifier.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "e05fe4860682ca46fe4b6ff3c6ea24ff7c98edb1",
+        "stagedBlob": "1ea9aa66e0e5a4131610b546e10df89a3f08bf74"
+      },
+      {
+        "path": "src/core/GitSync.ts",
+        "added": 82,
+        "deleted": 32,
+        "baseBlob": "2aeb1204dbb0cd197126347c980787ba20e99d9c",
+        "stagedBlob": "1cea89efeeb1407f24d50726d7ce79e64ebfb540"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyRuntime.ts",
+        "added": 49,
+        "deleted": 7,
+        "baseBlob": "1090263804c6a722350f3af75d49b0decf39ba0f",
+        "stagedBlob": "31842d32cea4652c142c7dd51e259baa8fc0658e"
+      },
+      {
+        "path": "src/intentAlignment/IntentIntake.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "ba17cc0c1790d7373d1b7acba9941a0f13a59aeb",
+        "stagedBlob": "3565af52967333e844914e6e188138fbcede5df8"
+      },
+      {
+        "path": "src/intentAlignment/types.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "58d5ec0ec979ad6ed9c11883b3ceb904bf387ecc",
+        "stagedBlob": "0b664c60e92081584a04c6fa9c253de1c1b5d9c2"
+      },
+      {
+        "path": "src/monitoring/contextLayers/LayerStore.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "7d2744ab8f32d870570407f35f5239e684c86bf2",
+        "stagedBlob": "4725d69f79fba749e19c9a035600014cd25aeffe"
+      },
+      {
+        "path": "src/monitoring/contextLayers/chunkLookup.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "ed315fae8125f760d998df61003decc7ebb852b6",
+        "stagedBlob": "3f08a108d2e3701d8a948e522dcb5fc299aa3d63"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "4b21659ce0e06b9728e85922fec444f11594b3a6",
+        "stagedBlob": "7aa5b797942ce93e4a642ebdcc9643e4cfd737cb"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 25,
+        "deleted": 0,
+        "baseBlob": "a5a689ed49811e7028b9f1c1b8d1843031c58f00",
+        "stagedBlob": "548316070b9c56c97c347455cfe1744d610acd1c"
+      }
+    ]
+  }
+}

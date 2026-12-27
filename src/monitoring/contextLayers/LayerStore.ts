@@ -327,6 +327,14 @@ export class LayerStore {
     try { return JSON.parse(fs.readFileSync(path.join(this.dirFor(topicKey, recordType), `${entryKey}.json`), 'utf-8')) as StoredRecord; } catch { return null; }
   }
 
+  /** The keys of one type for a topic, newest name first (a chunk's name begins with its time); no record is opened. */
+  keys(topicKey: string, recordType: string): string[] {
+    if (!SAFE_TOPIC.test(topicKey) || !/^[a-z0-9-]{1,32}$/.test(recordType)) return [];
+    try {
+      return fs.readdirSync(this.dirFor(topicKey, recordType)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort().reverse();
+    } catch { return []; } // @silent-fallback-ok — no folder yet: this topic has no records
+  }
+
   /** Records of one type for a topic, newest write first. A torn file is skipped. */
   list(topicKey: string, recordType: string): StoredRecord[] {
     if (!SAFE_TOPIC.test(topicKey) || !/^[a-z0-9-]{1,32}$/.test(recordType)) return [];

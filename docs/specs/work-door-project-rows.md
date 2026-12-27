@@ -52,6 +52,7 @@ Every field below is additive on `ProjectRow`; no existing field changes meaning
 
 ```
 latestReport: { text: string, at: ISO, confirmed: boolean } | null   // §3.1.1
+lastWork?: { text: string, at: ISO }   // tracked or not: the newest finished summary of the conversation (context-budget-layered-summaries), at most 200 characters, never older than three hours, never for a paused or finished project, nor for a conversation that is not the owner's alone
 waitingOnYou: { why: string, items: string[] } | null                // only when state is 'waiting-on-you' (§3.1.2)
 checks: { last: ISO | null, next: ISO | null, nextWords: string | null, here: boolean, requested: { eligibleAt: ISO } | null }
 stopped: { reason: 'no-progress' | 'breaker', restarts: number, words: string } | null

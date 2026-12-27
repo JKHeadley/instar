@@ -39107,8 +39107,23 @@ export async function startServer(options: StartOptions): Promise<void> {
         // name (fallback: short fingerprint). A label only; the request's exact input and hash are unchanged.
         peerProfile: (ref: string) => {
           const tm = _requiredAckTrustManager();
-          const p = tm ? (tm.getProfile(ref) ?? tm.getProfileByFingerprint(ref)) : null;
+          const p = tm ? (tm.getProfileByFingerprint(ref) ?? tm.getProfile(ref)) : null;
           return p ? { displayName: p.agent ?? null, fingerprint: p.fingerprint ?? null } : null;
+        },
+        // Resolve threadline_ack receipt handles through RequiredAckService, never a caller-supplied name.
+        ackPeerProfile: (input: Record<string, unknown>) => {
+          if (!_requiredAckService || !Array.isArray(input.ackRefs) || input.ackRefs.length === 0) return null;
+          if (input.ackRefs.some((r) => typeof r !== 'string')) return null;
+          try {
+            const refs = input.ackRefs.filter((r): r is string => typeof r === 'string');
+            const threadId = typeof input.threadId === 'string' ? input.threadId : null;
+            const resolved = _requiredAckService.resolveAckRefs(refs, threadId, undefined);
+            if (resolved.unknown.length || !resolved.rows.length) return null;
+            const fp = resolved.rows[0].peerFp;
+            if (resolved.rows.some((row) => row.peerFp !== fp)) return null;
+            const profile = _requiredAckTrustManager()?.getProfileByFingerprint(fp);
+            return profile ? { displayName: profile.agent ?? null, fingerprint: profile.fingerprint ?? fp } : { fingerprint: fp };
+          } catch { return null; } // @silent-fallback-ok — a failed read leaves the card anonymous
         },
         // CMT-2662: the owner's private Telegram chat exactly as before, and the paired Instar app too (an
         // attention row the app reads plus one push), so an app-only owner hears these notices.

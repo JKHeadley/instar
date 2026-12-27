@@ -131,17 +131,24 @@ describe('GitSyncManager', () => {
 
   // ── Constructor & Config Defaults ───────────────────────────────
 
+  // Match operations, not call positions. Inspecting the index must not consume the push response.
+  function mockSave(mode?: 'no upstream' | 'empty') {
+    vi.mocked(execFileSync).mockImplementation((_cmd, args) => {
+      const [verb, flag] = args as string[];
+      if (verb === 'status') return ' M .instar/jobs.json\0';
+      if (verb === 'diff' && flag === '--cached' && mode !== 'empty') return '.instar/jobs.json\0';
+      if (verb === 'push' && !flag && mode === 'no upstream') throw new Error('no upstream');
+      if (verb === 'symbolic-ref') return 'main\n';
+      return '';
+    });
+  }
+
   describe('constructor and config defaults', () => {
     it('defaults autoPush to true', () => {
       const config = createConfig();
       const manager = new GitSyncManager(config);
       // Verify via commitAndPush behavior: when autoPush is true, it calls git push
-      vi.mocked(execFileSync)
-        .mockReturnValueOnce('') // git status --porcelain -z (no scoped entries; preserve existing add/diff path)
-        .mockReturnValueOnce('') // git add
-        .mockReturnValueOnce('some-file.json\n') // git diff --cached --name-only (staged files exist)
-        .mockReturnValueOnce('') // git commit
-        .mockReturnValueOnce(''); // git push (called because autoPush=true)
+      mockSave();
 
       manager.commitAndPush('test commit');
 
@@ -157,12 +164,7 @@ describe('GitSyncManager', () => {
     it('does NOT add an explicit upstream when the bare push succeeds', () => {
       const config = createConfig();
       const manager = new GitSyncManager(config);
-      vi.mocked(execFileSync)
-        .mockReturnValueOnce('')                  // git status --porcelain -z
-        .mockReturnValueOnce('')                  // git add
-        .mockReturnValueOnce('some-file.json\n')  // git diff --cached --name-only
-        .mockReturnValueOnce('')                  // git commit
-        .mockReturnValueOnce('');                 // git push (succeeds)
+      mockSave();
 
       manager.commitAndPush('test commit');
 
@@ -175,16 +177,7 @@ describe('GitSyncManager', () => {
     it('retries with an explicit upstream when the bare push fails', () => {
       const config = createConfig();
       const manager = new GitSyncManager(config);
-      vi.mocked(execFileSync)
-        .mockReturnValueOnce('')                  // git status --porcelain -z
-        .mockReturnValueOnce('')                  // git add
-        .mockReturnValueOnce('some-file.json\n')  // git diff --cached --name-only
-        .mockReturnValueOnce('')                  // git commit
-        .mockImplementationOnce(() => {           // git push -> no upstream
-          throw new Error('fatal: The current branch has no upstream branch');
-        })
-        .mockReturnValueOnce('main\n')            // git symbolic-ref --short HEAD
-        .mockReturnValueOnce('');                 // git push -u origin main
+      mockSave('no upstream');
 
       const ok = manager.commitAndPush('test commit');
 
@@ -200,11 +193,7 @@ describe('GitSyncManager', () => {
       const config = createConfig({ autoPush: false });
       const manager = new GitSyncManager(config);
 
-      vi.mocked(execFileSync)
-        .mockReturnValueOnce('') // git status --porcelain -z
-        .mockReturnValueOnce('') // git add
-        .mockReturnValueOnce('some-file.json\n') // git diff --cached
-        .mockReturnValueOnce(''); // git commit
+      mockSave();
 
       manager.commitAndPush('test commit');
 
@@ -221,6 +210,7 @@ describe('GitSyncManager', () => {
       // Mock: git add succeeds, git diff --cached returns staged files, commit succeeds, push succeeds
       vi.mocked(execFileSync).mockImplementation((_cmd, args) => {
         const a = args as string[];
+        if (a[0] === 'status') return ' M .instar/jobs.json\0';
         if (a[0] === 'diff' && a.includes('--cached')) return 'file.json\n';
         return '';
       });
@@ -248,6 +238,7 @@ describe('GitSyncManager', () => {
 
       vi.mocked(execFileSync).mockImplementation((_cmd, args) => {
         const a = args as string[];
+        if (a[0] === 'status') return ' M .instar/jobs.json\0';
         if (a[0] === 'diff' && a.includes('--cached')) return 'file.json\n';
         return '';
       });
@@ -291,6 +282,7 @@ describe('GitSyncManager', () => {
       const manager = new GitSyncManager(config);
       vi.mocked(execFileSync).mockImplementation((_cmd, args) => {
         const a = args as string[];
+        if (a[0] === 'status') return ' M .instar/jobs.json\0';
         if (a[0] === 'diff' && a.includes('--cached')) return 'file.json\n';
         return '';
       });
@@ -323,6 +315,7 @@ describe('GitSyncManager', () => {
       const manager = new GitSyncManager(config);
       vi.mocked(execFileSync).mockImplementation((_cmd, args) => {
         const a = args as string[];
+        if (a[0] === 'status') return ' M /path/relationships/alice.json\0 M /path/jobs.json\0 M /path/evolution/proposal-1.json\0';
         if (a[0] === 'diff' && a.includes('--cached')) return 'file.json\n';
         return '';
       });
@@ -361,6 +354,7 @@ describe('GitSyncManager', () => {
       const manager = new GitSyncManager(config);
       vi.mocked(execFileSync).mockImplementation((_cmd, args) => {
         const a = args as string[];
+        if (a[0] === 'status') return ' M .instar/jobs.json\0';
         if (a[0] === 'diff' && a.includes('--cached')) return 'file.json\n';
         return '';
       });
@@ -392,6 +386,7 @@ describe('GitSyncManager', () => {
       const manager = new GitSyncManager(config);
       vi.mocked(execFileSync).mockImplementation((_cmd, args) => {
         const a = args as string[];
+        if (a[0] === 'status') return ' M .instar/jobs.json\0';
         if (a[0] === 'diff' && a.includes('--cached')) return 'file.json\n';
         return '';
       });
@@ -421,6 +416,7 @@ describe('GitSyncManager', () => {
       const manager = new GitSyncManager(config);
       vi.mocked(execFileSync).mockImplementation((_cmd, args) => {
         const a = args as string[];
+        if (a[0] === 'status') return ' M .instar/jobs.json\0';
         if (a[0] === 'diff' && a.includes('--cached')) return 'file.json\n';
         return '';
       });
@@ -441,6 +437,7 @@ describe('GitSyncManager', () => {
       const manager = new GitSyncManager(config);
       vi.mocked(execFileSync).mockImplementation((_cmd, args) => {
         const a = args as string[];
+        if (a[0] === 'status') return ' M .instar/jobs.json\0';
         if (a[0] === 'diff' && a.includes('--cached')) return 'file.json\n';
         return '';
       });
@@ -461,6 +458,7 @@ describe('GitSyncManager', () => {
       const manager = new GitSyncManager(config);
       vi.mocked(execFileSync).mockImplementation((_cmd, args) => {
         const a = args as string[];
+        if (a[0] === 'status') return ' M .instar/jobs.json\0';
         if (a[0] === 'diff' && a.includes('--cached')) return 'file.json\n';
         return '';
       });
@@ -481,10 +479,7 @@ describe('GitSyncManager', () => {
   describe('commitAndPush', () => {
     it('returns false when nothing is staged', () => {
       const manager = new GitSyncManager(createConfig());
-      vi.mocked(execFileSync)
-        .mockReturnValueOnce('') // git status --porcelain -z
-        .mockReturnValueOnce('') // git add
-        .mockReturnValueOnce(''); // git diff --cached --name-only (empty)
+      mockSave('empty');
 
       const result = manager.commitAndPush('test');
       expect(result).toBe(false);
@@ -492,12 +487,7 @@ describe('GitSyncManager', () => {
 
     it('returns true on successful commit', () => {
       const manager = new GitSyncManager(createConfig());
-      vi.mocked(execFileSync)
-        .mockReturnValueOnce('') // git status --porcelain -z
-        .mockReturnValueOnce('') // git add
-        .mockReturnValueOnce('file.json\n') // git diff --cached
-        .mockReturnValueOnce('') // git commit
-        .mockReturnValueOnce(''); // git push
+      mockSave();
 
       const result = manager.commitAndPush('test');
       expect(result).toBe(true);
@@ -515,7 +505,7 @@ describe('GitSyncManager', () => {
 
     it('adds specific paths when provided', () => {
       const manager = new GitSyncManager(createConfig());
-      vi.mocked(execFileSync).mockReturnValue('');
+      vi.mocked(execFileSync).mockReturnValue('').mockReturnValueOnce(' M /path/a\0 M /path/b\0');
 
       manager.commitAndPush('test', ['/path/a', '/path/b']);
 
@@ -555,6 +545,7 @@ describe('GitSyncManager', () => {
           if (arg === '--pathspec-from-file=-') throw new Error('unknown option');
         }
         if (verb === 'commit') calls.push(verb);
+        if (verb === 'status') return ' M a\0 M b\0';
         return verb === 'diff' ? 'a\nb\n' : '';
       });
       expect(manager.commitAndPush('sync', ['a', 'b'])).toBe(true);
@@ -570,6 +561,7 @@ describe('GitSyncManager', () => {
           if (arg === '--pathspec-from-file=-' || arg === 'bad') throw new Error('unreadable path');
           staged.push(arg);
         }
+        if (verb === 'status') return ' M first\0 M bad\0 M last\0';
         return verb === 'diff' ? 'first\nlast\n' : '';
       });
       expect(manager.commitAndPush('sync', ['first', 'bad', 'last'])).toBe(false);
@@ -584,11 +576,9 @@ describe('GitSyncManager', () => {
 
       manager.commitAndPush('test');
 
-      const addCalls = vi.mocked(execFileSync).mock.calls.filter(
-        (call) => call[0] === 'git' && (call[1] as string[])[0] === 'add'
-      );
-      expect(addCalls.length).toBe(1);
-      expect((addCalls[0][1] as string[])[1]).toBe(path.join(tmpDir, '.instar'));
+      const status = vi.mocked(execFileSync).mock.calls.find(([, args]) => (args as string[])[0] === 'status');
+      expect(status?.[1]).toContain(':(literal)' + path.join(tmpDir, '.instar'));
+      expect(vi.mocked(execFileSync).mock.calls.some(([, args]) => (args as string[])[0] === 'add')).toBe(false);
     });
   });
 
@@ -696,7 +686,7 @@ describe('GitSyncManager', () => {
       expect(addCalls).toEqual(['.instar/jobs.json']);
     });
 
-    it('stages rename destinations from porcelain -z status', () => {
+    it('commits a staged rename without adding either path again', () => {
       const config = createConfig({ debounceMs: 60_000 });
       const manager = new GitSyncManager(config);
       vi.mocked(execFileSync).mockImplementation((_cmd, args) => {
@@ -715,7 +705,8 @@ describe('GitSyncManager', () => {
         .filter((call) => call[0] === 'git' && (call[1] as string[])[0] === 'add')
         .map((call) => (call[1] as string[])[1]);
 
-      expect(addCalls).toEqual(['.instar/jobs-renamed.json']);
+      expect(addCalls).toEqual([]);
+      expect(vi.mocked(execFileSync).mock.calls.some(([, args]) => (args as string[])[0] === 'commit')).toBe(true);
     });
 
     it('allows deletions of paths that otherwise classify never-sync', () => {
@@ -738,9 +729,9 @@ describe('GitSyncManager', () => {
       expect(addCalls).toEqual(['.instar/config.json']);
     });
 
-    it('falls back to original paths when dirty status lookup fails', () => {
-      const config = createConfig({ debounceMs: 60_000 });
-      const manager = new GitSyncManager(config);
+    it('logs a failed status once without adding the folder or committing', () => {
+      const manager = new GitSyncManager(createConfig({ debounceMs: 60_000 }));
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       vi.mocked(execFileSync).mockImplementation((_cmd, args) => {
         const a = args as string[];
         if (a[0] === 'status' && a.includes('--porcelain')) throw new Error('status failed');
@@ -755,7 +746,10 @@ describe('GitSyncManager', () => {
         .filter((call) => call[0] === 'git' && (call[1] as string[])[0] === 'add')
         .map((call) => (call[1] as string[])[1]);
 
-      expect(addCalls).toEqual([path.join(tmpDir, '.instar')]);
+      try { expect(warn.mock.calls).toEqual([['[GitSync] Could not read the changed files.']]); }
+      finally { warn.mockRestore(); }
+      expect(addCalls).toEqual([]);
+      expect(vi.mocked(execFileSync).mock.calls.some(([, args]) => ['commit', 'push'].includes((args as string[])[0]))).toBe(false);
     });
   });
 

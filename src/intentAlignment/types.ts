@@ -34,7 +34,7 @@ export interface ReceiptAsk {
   kind: AskKind;
   /** The request this ask creates (new-request, standing-rule) — a permanent id derived from the source. */
   requestId?: string;
-  /** The request this ask refers to (more-of, check-in, challenges-done, confirmed-done, withdrawal, answer-or-approval). */
+  /** The request this ask refers to (more-of, check-in, challenges-done, confirmed-done, withdrawal, answer-or-approval); on a new request, the closed one it extends. */
   targetId?: string;
   projectTag?: string | null;
   /** Resolved due time from the stated timing, in the requester's timezone; null when none was stated. */

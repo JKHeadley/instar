@@ -635,16 +635,41 @@ export class GitSyncManager {
    * Stage files and commit with machine signing.
    */
   commitAndPush(message: string, paths?: string[]): boolean {
-    const filesToAdd = this.syncEligibleDirtyPaths(paths || [this.stateDir]);
-    if (filesToAdd.length === 0) return false;
-
+    let step = 'read the changed files';
     try {
+      let only: string[] | undefined;
+      const { filesToAdd, selected, stagedConflict } = this.syncEligibleDirtyPaths(paths || [this.stateDir]);
+      step = 'check the staged files';
+      const local = this.stagedLocalPaths();
+      if (local.length) {
+        // Do this before add. In particular, AD and MD have no worktree copy.
+        const changed = new Set(this.gitExecRaw(['diff', '--no-renames', '--name-only', '-z'], [this.stateDir]).split('\0'));
+        const differing = local.filter(file => changed.has(file));
+        const blocked = differing.length ? this.protectedVersions(differing) : [];
+        if (blocked.length) {
+          // A lease renewal can still commit its own file. --only reads the
+          // working copy, so never replace a different staged version of it.
+          const named = new Set(paths?.map(file => path.resolve(this.projectDir, file)));
+          if (!selected.length || stagedConflict || selected.some(file => {
+            const full = path.join(this.projectDir, file);
+            return !named.has(full) || this.staysLocal(file) || !fs.lstatSync(full, { throwIfNoEntry: false })?.isFile();
+          })) {
+            console.warn(`[GitSync] Save stopped. Local files with a different or missing disk copy: ${blocked.length}. Review the staged versions and save any needed copies before unstaging them.`);
+            return false;
+          }
+          only = selected;
+        } else {
+          step = 'unstage files that must stay local';
+          this.gitExec(['reset', '-q', '--pathspec-from-file=-', '--pathspec-file-nul'], local.join('\0') + '\0');
+        }
+      }
+      step = 'stage the selected files';
+      const addOne = (file: string) => this.gitExec(file.startsWith('-') ? ['add', '--', file] : ['add', file]);
       if (filesToAdd.length === 1) {
-        this.gitExec(['add', filesToAdd[0]]);
-      } else {
+        addOne(filesToAdd[0]);
+      } else if (filesToAdd.length > 1) {
         // A release can remove thousands of tracked files. Pass the selected paths
         // through stdin so Git writes the index once without hitting argv limits.
-        if (filesToAdd.some(p => p.includes('\0'))) return false;
         try {
           this.gitExec(['add', '--pathspec-from-file=-', '--pathspec-file-nul'], filesToAdd.join('\0') + '\0');
         } catch (err) {
@@ -652,22 +677,24 @@ export class GitSyncManager {
           if (err instanceof SourceTreeGuardError || err instanceof SafeGitExecutorError) throw err;
           let failed = false;
           for (const p of filesToAdd) {
-            try { this.gitExec(['add', p]); }
+            try { addOne(p); }
             catch (error) {
               // @silent-fallback-ok — stage the rest but never commit a partial batch.
               if (error instanceof SourceTreeGuardError || error instanceof SafeGitExecutorError) throw error;
               failed = true;
             }
           }
-          if (failed) return false;
+          if (failed) throw new Error('Incomplete staging');
         }
       }
 
-      // Check if there's anything staged
-      const diff = this.gitExec(['diff', '--cached', '--name-only']);
-      if (!diff.trim()) return false;
+      step = 'verify the staged files';
+      if (this.stagedLocalPaths(only).length) throw new Error('Local files are still staged');
+      if (!selected.length || !this.gitExecRaw(['diff', '--cached', '--name-only', '-z'], only)) return false;
 
-      this.gitExec(['commit', '-m', message]);
+      step = 'commit the selected files';
+      this.gitExec(['commit', '-m', message, ...(only ? ['--only', '--', ...only] : [])]);
+      step = 'push the saved commit';
 
       if (this.autoPush) {
         try {
@@ -691,9 +718,34 @@ export class GitSyncManager {
 
       return true;
     } catch {
-      // @silent-fallback-ok — push failure boolean return
+      // @silent-fallback-ok — report the failed step without exposing private paths in Git stderr.
+      console.warn(`[GitSync] Could not ${step}.`);
       return false;
     }
+  }
+
+  private protectedVersions(files: string[]): string[] {
+    // AppMediaStore continually updates this live database. Its staged snapshot
+    // may be stale even on a healthy installation. Never touch the working file.
+    const db = path.join(this.stateDir, 'app-media', 'uploads', 'index.sqlite');
+    const relative = path.relative(this.projectDir, db).split(path.sep).join('/');
+    return files.filter(file => {
+      if (file !== relative || !fs.lstatSync(db, { throwIfNoEntry: false })?.isFile()) return true;
+      const entry = this.gitExecRaw(['ls-files', '--stage', '-z'], [db]);
+      return !/^100(644|755) [0-9a-f]+ 0\t/.test(entry);
+    });
+  }
+
+  private staysLocal(file: string): boolean {
+    const { strategy } = this.fileClassifier.classify(path.join(this.projectDir, file));
+    return strategy === 'never-sync' || strategy === 'exclude';
+  }
+
+  // Git commits the whole index. Disable rename detection so the destination is
+  // checked as an addition. Deletions carry no private contents into the commit.
+  private stagedLocalPaths(scope: string[] = [this.stateDir]): string[] {
+    const raw = this.gitExecRaw(['diff', '--cached', '--no-renames', '--diff-filter=d', '--name-only', '-z'], scope);
+    return raw.split('\0').filter(file => file && this.staysLocal(file));
   }
 
   /**
@@ -706,22 +758,14 @@ export class GitSyncManager {
    * newer .gitignore existed. Enumerating porcelain status first lets the
    * FileClassifier make the sync decision path-by-path.
    */
-  private syncEligibleDirtyPaths(paths: string[]): string[] {
-    const args = ['status', '--porcelain', '-z', '--', ...paths];
-    let raw = '';
-    try {
-      raw = this.gitExecRaw(args);
-    } catch {
-      // @silent-fallback-ok — status preflight failure preserves the previous
-      // broad add/diff behavior rather than disabling GitSync entirely.
-      return paths;
-    }
-
+  private syncEligibleDirtyPaths(paths: string[]): { filesToAdd: string[]; selected: string[]; stagedConflict: boolean } {
+    const raw = this.gitExecRaw(['status', '--porcelain', '-z', '--untracked-files=all'], paths);
+    const selected: string[] = [];
+    let stagedConflict = false;
     let keptLocal = 0;
     const eligible: string[] = [];
     const seen = new Set<string>();
     const entries = raw.split('\0').filter(Boolean);
-    if (entries.length === 0) return paths;
 
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
@@ -738,20 +782,20 @@ export class GitSyncManager {
       if (!relPath || seen.has(relPath)) continue;
       seen.add(relPath);
 
-      const deleting = status.includes('D');
-      const classification = this.fileClassifier.classify(path.join(this.projectDir, relPath));
-      if (!deleting && (classification.strategy === 'never-sync' || classification.strategy === 'exclude')) {
+      if (status !== 'D ' && status !== ' D' && this.staysLocal(relPath)) {
         keptLocal++;
         continue;
       }
 
-      eligible.push(relPath);
+      selected.push(relPath);
+      if (status[0] === 'D' || (status !== '??' && status[0] !== ' ' && status[1] !== ' ')) stagedConflict = true;
+      if (status[1] !== ' ') eligible.push(relPath);
     }
 
     if (keptLocal > 0) {
       console.log(`[GitSync] Kept ${keptLocal} ${keptLocal === 1 ? 'file' : 'files'} local by policy.`);
     }
-    return eligible;
+    return { filesToAdd: eligible, selected, stagedConflict };
   }
 
   /**
@@ -1365,9 +1409,12 @@ export class GitSyncManager {
   // ── Git Helpers ─────────────────────────────────────────────────
 
   private gitExec(args: string[], input?: string): string {
+    // Hooks inherit this setting. Skip the -m argument and its value on ordinary commits.
+    const literalPaths = ['add', 'reset'].includes(args[0]) || (args[0] === 'commit' && args[3] === '--only');
     return SafeGitExecutor.run(args, {
       cwd: this.projectDir,
       encoding: 'utf-8',
+      ...(literalPaths ? { env: { GIT_LITERAL_PATHSPECS: '1' } } : {}),
       // Allow a full minute for bulk staging. execFileSync uses SIGTERM so Git
       // can remove its own index lock before the per-path retry.
       input,
@@ -1377,12 +1424,15 @@ export class GitSyncManager {
     }).trim();
   }
 
-  private gitExecRaw(args: string[]): string {
-    return SafeGitExecutor.run(args, {
+  private gitExecRaw(args: string[], paths: string[] = []): string {
+    // These reads take pathspecs. Keep names such as *.md literal without changing Git's environment.
+    const specs = paths.map(file => `:(literal)${file}`);
+    return SafeGitExecutor.run(specs.length ? [...args, '--', ...specs] : args, {
       cwd: this.projectDir,
       encoding: 'utf-8',
       timeout: 30_000,
       stdio: ['pipe', 'pipe', 'pipe'],
+      maxBuffer: 32 * 1024 * 1024,
       operation: 'src/core/GitSync.ts:gitExecRaw',
     });
   }

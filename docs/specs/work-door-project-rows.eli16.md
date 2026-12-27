@@ -21,6 +21,10 @@ And three buttons on the phone:
 2. **Pause / Resume.** Stops the Chief of Staff from checking, restarting or nudging the project, until resumed. This needs Face ID on Justin's phone.
 3. **Mark checked** on an item only Justin can judge. Also Face ID. When every such item is checked and every automatic check passes, the Chief of Staff finishes the project on its next check, just like the existing "Confirm it's done" button does.
 
+## What it worked on last (26 Dec)
+
+An opened project also says what its conversation last worked on, with the time. The agent already writes such a summary each time a stretch of work ends; the page shows the newest one if it is less than three hours old. It is the agent's own note, not a promise and not proof that something is finished.
+
 ## The safeguards
 
 - Pause and Mark checked are Justin's own decisions, so only his phone's Face ID can make them. The agent cannot do it for him, and the dashboard PIN cannot either (any session can read the PIN, so it does not prove Justin pressed anything).

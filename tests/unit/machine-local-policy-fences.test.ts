@@ -429,9 +429,13 @@ describe('machine-local fences — git-sync classifies them never-synced', () =>
       ].join('\0') + '\0';
       // Only the git subprocess is stubbed; path joining and classification are the real code.
       (manager as unknown as { gitExecRaw: () => string }).gitExecRaw = () => porcelain;
-      const eligible = (manager as unknown as { syncEligibleDirtyPaths: (p: string[]) => string[] })
+      const eligible = (manager as unknown as { syncEligibleDirtyPaths: (p: string[]) => { filesToAdd: string[]; selected: string[]; stagedConflict: boolean } })
         .syncEligibleDirtyPaths(['.instar', 'notes']);
-      expect(eligible).toEqual(['notes/keep.md']);
+      expect(eligible).toEqual({
+        filesToAdd: ['notes/keep.md'],
+        selected: ['notes/keep.md'],
+        stagedConflict: false,
+      });
     } finally {
       rm(projectDir);
     }

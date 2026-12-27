@@ -10,7 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { sampleSpan, spanEntriesFromArchive, archiveEntriesFromTranscriptLine, DEFAULT_SAMPLER_MAX_CHARS, type SpanEntry } from '../../src/monitoring/contextLayers/spanSampler.js';
 import { ChunkBuilder, readTranscriptSpan, validateChunkJson, validateC2Json, MAX_ATTEMPTS } from '../../src/monitoring/contextLayers/chunkBuilder.js';
-import { listChunks, readChunk } from '../../src/monitoring/contextLayers/chunkLookup.js';
+import type { LayerMeta } from '../../src/monitoring/contextLayers/LayerStore.js';
+import { listChunks, newestClosedChunk, readChunk } from '../../src/monitoring/contextLayers/chunkLookup.js';
 import { LayerStore } from '../../src/monitoring/contextLayers/LayerStore.js';
 import { TranscriptArchive } from '../../src/monitoring/contextLayers/TranscriptArchive.js';
 import { TopicLayerBudget } from '../../src/monitoring/contextLayers/layerCadence.js';
@@ -482,5 +483,29 @@ describe('ChunkBuilder', () => {
     expect(readChunk(r.store, r.archive, '141133', page.items[0].key)?.record.data.summary).toBe('The agent built and tested the sampler.');
     expect(readChunk(r.store, r.archive, '141133', 'nope')).toBeNull();
     expect(listChunks(r.store, r.archive, '141133', { limit: 10_000 }).limit).toBe(200);
+  });
+});
+
+describe('the newest finished chunk of a topic', () => {
+  const store = (rows: Record<string, string>) => {
+    const opened: string[] = [];
+    return { opened, keys: () => Object.keys(rows).sort().reverse(), read: (_t: string, _r: string, k: string) => { opened.push(k); return { entryKey: k, status: rows[k] } as never; } };
+  };
+  it('passes over one that is still being written and opens a few files only', () => {
+    const s = store({ sa1: 'closed', sa2: 'closed', sa3: 'pending' });
+    expect(newestClosedChunk(s, '101')?.entryKey).toBe('sa2');
+    expect(s.opened).toEqual(['sa3', 'sa2']);
+    const none = store(Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`sb${10 + i}`, 'pending'])));
+    expect(newestClosedChunk(none, '101')).toBeNull();
+    expect(none.opened).toHaveLength(5);
+  });
+  it('the real store gives the names newest first, and none for a topic without records or with an unsafe name', () => {
+    const r = rig();
+    const author = { kind: 'derived', machine: 'm' };
+    for (const k of ['sa1', 'sa3', 'sa2']) expect(r.store.writeDerived('101', 'chunk', k, { attempted: k }, { author, asOf: { at: 1, lastMessageId: null }, status: 'closed', spanIds: [] } as LayerMeta).written).toBe(true);
+    expect(r.store.keys('101', 'chunk')).toEqual(['sa3', 'sa2', 'sa1']);
+    expect(newestClosedChunk(r.store, '101')?.data.attempted).toBe('sa3');
+    expect(r.store.keys('102', 'chunk')).toEqual([]);
+    expect(r.store.keys('../101', 'chunk')).toEqual([]);
   });
 });
