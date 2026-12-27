@@ -658,6 +658,7 @@ export function headline(allCards) {
     const context = withContext ? `${withContext[2].replace(/,\s*/g, ' · ')}.` : null;
     // warning-path: inline
     return { text: title || (cards.needs?.authoritative ? `${plural(count, 'request')} ${count === 1 ? 'needs' : 'need'} your attention` : 'Open what needs your attention'), tone: 'attn',
+      short: `${plural(count, 'request')} ${count === 1 ? 'needs' : 'need'} your attention`,
       sub: [context, first?.action ? 'Tap to review and respond.' : null,
         count > 1 ? `${count - 1 === 1 ? 'One more thing needs' : `${count - 1} more things need`} you.` : null].filter(Boolean).join(' '),
       action: first?.action || null };
