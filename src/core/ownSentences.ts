@@ -11,10 +11,45 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import readline from 'node:readline';
+import { isOwnersOwnWords, type MaybeOwnerWords } from './ownerWords.js';
 import { matchesPolicyRelaxation } from '../monitoring/CorrectionLoopDriver.js';
-import { namesAnEnd } from '../monitoring/correctionFirstMention.js';
-import { readOriginals } from '../monitoring/olderWishes.js';
 import { scrubSecrets } from '../monitoring/scrubSecrets.js';
+
+interface Ref { topicId: number; messageId: number }
+interface Logged extends MaybeOwnerWords { topicId?: number; channelId?: number; messageId?: number; text?: string; timestamp?: string }
+type Original = Ref & { text: string; at: number };
+
+/** The owner's own messages among the wanted ones. Two different messages under one number count as none. */
+async function readOriginals(log: string, wanted: Ref[], owner: number | undefined): Promise<Map<string, Original>> {
+  const keys = new Set(wanted.map((r) => `${r.topicId}:${r.messageId}`));
+  const found = new Map<string, Original | null>();
+  if (keys.size === 0) return new Map();
+  for await (const line of readline.createInterface({ input: fs.createReadStream(log, 'utf8'), crlfDelay: Infinity })) {
+    const id = /"messageId":(\d+)/.exec(line)?.[1];
+    if (!id) continue;
+    let row: Logged;
+    try { row = JSON.parse(line) as Logged; } catch { continue; } // @silent-fallback-ok — a broken line is no original
+    const topicId = row.topicId ?? row.channelId;
+    const key = `${topicId}:${row.messageId}`;
+    if (!keys.has(key)) continue;
+    const at = Date.parse(row.timestamp ?? '');
+    const mine = isOwnersOwnWords(row, owner) && typeof row.text === 'string' && Number.isFinite(at)
+      ? { topicId: topicId!, messageId: row.messageId!, text: row.text, at } : null;
+    const before = found.get(key);
+    found.set(key, before === undefined ? mine : before && mine && before.text === mine.text && before.at === mine.at ? before : null);
+  }
+  return new Map([...found].filter((e): e is [string, Original] => e[1] !== null));
+}
+
+const END_WORDS = [
+  /\b(?:until|till)\b[^.;:!?,\n)]{2,160}/i,
+  /\b(?:for now|for the time being|for the moment|temporarily|for today|today only|just today|for tonight|tonight only|this week only|for this week|for the rest of (?:the |this |today|tonight)?(?:day|week|month|sprint|session)?|for the next \d+ (?:minutes?|hours?|days?|weeks?))\b/i,
+];
+
+function namesAnEnd(text: string): boolean {
+  return END_WORDS.some((re) => re.test(text));
+}
 
 /** A longer sentence is left out and counted, never cut. */
 export const MAX_OWN_SENTENCE = 400;

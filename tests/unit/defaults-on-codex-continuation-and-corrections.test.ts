@@ -43,7 +43,7 @@ describe('two features that are on by default', () => {
     for (const type of ['managed-project', 'standalone'] as const) {
       const config = getInitDefaults(type) as Json;
       expect(config.autonomousSessions.codexTaskContinuation).toEqual({ ...shipped(), enabled: true });
-      expect(config.monitoring.correctionLearning).toMatchObject({ enabled: true, selfViolationSignal: false, firstMention: false, autoFeedback: false, telegramDigest: false, llmDailyCents: 25 });
+      expect(config.monitoring.correctionLearning).toMatchObject({ enabled: true, selfViolationSignal: false, autoFeedback: false, telegramDigest: false, llmDailyCents: 25 });
     }
   });
 

@@ -1,0 +1,208 @@
+{
+  "ts": "2026-12-27T16:55:06.657Z",
+  "slug": "group-passing-requests-are-not-kept",
+  "headCommit": "ae2b3ad434c6ba3d5c66714fc8260a87ae87eb45",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 16,
+  "loc": 604,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/ownSentences.ts",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json",
+      "src/monitoring/CorrectionAnalyzer.ts",
+      "src/monitoring/CorrectionCaptureLoop.ts",
+      "src/monitoring/CorrectionLedger.ts",
+      "src/monitoring/CorrectionLoopDriver.ts",
+      "src/monitoring/GrowthDigestPublisher.ts",
+      "src/monitoring/GrowthMilestoneAnalyst.ts",
+      "src/scaffold/templates.ts",
+      "src/server/routes.ts",
+      "src/monitoring/correctionFirstMention.ts",
+      "src/monitoring/olderWishes.ts"
+    ],
+    "addedLines": 81,
+    "deletedLines": 523
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9736eb072d0fa35f731d282f0c0c4e194da38495aae280faf32b1ef4589119a5",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One removal of an optional review, one correction of the words of a report; no new route, store, setting, timer or model call is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T16-54-37-188Z-group-passing-requests-are-not-kept-16a50736.json",
+      "hash": "8ac841f2a6cc8f7bb6ec00d4964993c7a5c98d5e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-passing-requests-are-not-kept.md",
+      "hash": "dc84a642fdf45f85248325f7fcd06ed24cff10d6",
+      "stagedHash": "dc84a642fdf45f85248325f7fcd06ed24cff10d6"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 87
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 58,
+        "baseBlob": "06ee4569cf9317aca5b7ca65947b2caa426c132b",
+        "stagedBlob": "e2eccf2e91946aa119ba12fd845033c1271fc43c"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 0,
+        "deleted": 2,
+        "baseBlob": "c42840522e3bf5121ab05c84fd8fb6baf1821c62",
+        "stagedBlob": "97a9b520e21cfbfbc5f4ec262e21f7c97b7b9679"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 9,
+        "deleted": 10,
+        "baseBlob": "203db19c504b0b20fafa041ffed98de2e555c812",
+        "stagedBlob": "d6a5be64b124ccf234cd35915295b7bf31393054"
+      },
+      {
+        "path": "src/core/ownSentences.ts",
+        "added": 37,
+        "deleted": 2,
+        "baseBlob": "a31b60f8a1317e8b412da94e2f9744ddcedbe64d",
+        "stagedBlob": "034a9392e1c6d518a2bdacb53c1bc49b5472bb9a"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 0,
+        "deleted": 5,
+        "baseBlob": "c5c7eaecb07f80286f81b9b5b68412b97ebe4618",
+        "stagedBlob": "61c172df14fc08c6d3f5f7192f7f786ef6016a07"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "e76d895211a10b27380772417398e3d97d5c9af5",
+        "stagedBlob": "e1cb5c7a8e283ed9b238ad00a6cd5339ba4b476c"
+      },
+      {
+        "path": "src/monitoring/CorrectionAnalyzer.ts",
+        "added": 0,
+        "deleted": 22,
+        "baseBlob": "cb504615cedf0bc5c3a782a2e0808bd7975ae5e3",
+        "stagedBlob": "94f362a4cbebdb2d12b6818ada75a9678a155b6e"
+      },
+      {
+        "path": "src/monitoring/CorrectionCaptureLoop.ts",
+        "added": 6,
+        "deleted": 30,
+        "baseBlob": "b06c79166c809d259f5e0cecbb32a582c876b6d2",
+        "stagedBlob": "05cb2ec29692e2b87758b74fa584d22f3925072f"
+      },
+      {
+        "path": "src/monitoring/CorrectionLedger.ts",
+        "added": 1,
+        "deleted": 31,
+        "baseBlob": "0108a119c2bb6c3b4da72f70c372ae428e7bc431",
+        "stagedBlob": "76a57d097e1f048e18512f9f9f6ddbd8ed130ab6"
+      },
+      {
+        "path": "src/monitoring/CorrectionLoopDriver.ts",
+        "added": 2,
+        "deleted": 11,
+        "baseBlob": "2a82f68e1d5c4318eaa237e7fefd76932f86ca09",
+        "stagedBlob": "7c7f94e63dff0aef759d4501563752dc3cd98a31"
+      },
+      {
+        "path": "src/monitoring/GrowthDigestPublisher.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4e1d09ad5c6eb25a210d6d313e04b55233ec8ce8",
+        "stagedBlob": "8374471efe0667f0bbd8c747d11f6ea249165ade"
+      },
+      {
+        "path": "src/monitoring/GrowthMilestoneAnalyst.ts",
+        "added": 12,
+        "deleted": 8,
+        "baseBlob": "92043d5ac62cc32aed75d3a9391cdcd552f4f123",
+        "stagedBlob": "40c0f6b08d79e8f37889c0b50b670509957e1b07"
+      },
+      {
+        "path": "src/monitoring/correctionFirstMention.ts",
+        "added": 0,
+        "deleted": 138,
+        "baseBlob": "4372e1e133ffd4a08d342e5066444977961dd113",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/monitoring/olderWishes.ts",
+        "added": 0,
+        "deleted": 195,
+        "baseBlob": "a0abb3ba22205bf00b781eb673129f9eefa5804c",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 2,
+        "baseBlob": "67a3dcb5150c14a0ffb8c3b927fca31bc4689331",
+        "stagedBlob": "7486baf66df340a6aa8daae73f738c94cd99e3e8"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 8,
+        "deleted": 7,
+        "baseBlob": "2ea67950e62bbb962c320b49ec3fe8cfeff099bf",
+        "stagedBlob": "5c06907fcbd3a8e143595b2a5c41963b023216e7"
+      }
+    ]
+  }
+}
