@@ -445,8 +445,8 @@ export class BlockerLedger {
   // ─── public API ─────────────────────────────────────────────────────────────
 
   /**
-   * Open a `candidate` entry. Used directly by the deferral-detector auto-open
-   * trigger (Structure > Willpower — the agent doesn't choose to log it).
+   * Open a `candidate` entry. Always a deliberate act: the deferral-detector only
+   * hands the agent the ready command, a word match alone opens nothing.
    */
   async open(input: { detectedText: string; origin: string }): Promise<BlockerEntry> {
     const detectedText = this.boundText(input.detectedText, 'detectedText');
