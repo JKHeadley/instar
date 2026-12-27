@@ -1,0 +1,232 @@
+{
+  "ts": "2026-12-27T21:13:11.747Z",
+  "slug": "group-heard-complaints-phone-first-approval-token-levels",
+  "headCommit": "ae61861386efb2ddb0ab33c47ec753af04683905",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/accountSetupToken.ts matches token handling",
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 19,
+  "loc": 533,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/owner-send.js",
+      "dashboard/console/work-model.js",
+      "dashboard/console/work.js",
+      "src/commands/server.ts",
+      "src/core/JevCorrectionShadow.ts",
+      "src/core/MobilePush.ts",
+      "src/core/QuotaPoller.ts",
+      "src/core/WorkBoardService.ts",
+      "src/core/accountSetupToken.ts",
+      "src/core/freshLoginProbe.ts",
+      "src/core/types.ts",
+      "src/core/workBoardViews.ts",
+      "src/data/awareness/phone-work-cards.md",
+      "src/data/awareness/work-board-cards-instead-of-asking.md",
+      "src/monitoring/CorrectionCaptureLoop.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/everydayCards.ts",
+      "src/server/routes.ts",
+      "src/server/workBoardRoutes.ts"
+    ],
+    "addedLines": 498,
+    "deletedLines": 35
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3d53d2bf473c03356dbc65e7a0976afd7604db5010628a0a4f1f912957f5d6bf",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The limit on attempts and the expiry end a case that keeps running out of time; each small call ends after 30 seconds at the latest, and a token that is refused twice is not asked again; the wait of the page ends after ten minutes or with its sheet."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three texts of one question and one condition; one small call more for each account that is named in the setup; one request that sends one notice to the phone, once a minute for a card and ten in an hour, with two new refusals.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T21-12-37-410Z-group-heard-complaints-phone-first-approval-token-levels-2de0d6ef.json",
+      "hash": "fd86bbaae44b1818a0eaa83d9bdbfe9bf3a82aa2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-heard-complaints-phone-first-approval-token-levels.md",
+      "hash": "3a31fec5593fd249f2b2b557c39e3397e7e9daf9",
+      "stagedHash": "3a31fec5593fd249f2b2b557c39e3397e7e9daf9"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 200
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1504
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1406
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/owner-send.js",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "5087dedcb0f3091164dbe20467001058425ceb4a",
+        "stagedBlob": "68008a77e700179c2031cf2cac6836acdec75583"
+      },
+      {
+        "path": "dashboard/console/work-model.js",
+        "added": 41,
+        "deleted": 0,
+        "baseBlob": "db3fcd30ee575104d7ca48b9982a9bfa09362168",
+        "stagedBlob": "47a4cc15d7e2957a183e8672de80e316a6bd16c7"
+      },
+      {
+        "path": "dashboard/console/work.js",
+        "added": 63,
+        "deleted": 3,
+        "baseBlob": "98f58dd2d4359127f5d049b6acc7b60f04fd90c4",
+        "stagedBlob": "04079c6e99fe23680debb1834ef683564ccd88d9"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 15,
+        "deleted": 6,
+        "baseBlob": "cf8ffab1e2f5b0116750e90a7a0a27b65bb529eb",
+        "stagedBlob": "dec0fbc399671902e2e4dcb8208c157886370d1b"
+      },
+      {
+        "path": "src/core/JevCorrectionShadow.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "1fba655ba4cdab977b872bb9aa95e90ed0e6f26b",
+        "stagedBlob": "66713e0926bedc856b3c0277607e56a175475bee"
+      },
+      {
+        "path": "src/core/MobilePush.ts",
+        "added": 51,
+        "deleted": 2,
+        "baseBlob": "0f4b08e30363280b7f88844f4f0ccbe03206579e",
+        "stagedBlob": "2a57de018d15abcca8ef79acbc6977443d4c0105"
+      },
+      {
+        "path": "src/core/QuotaPoller.ts",
+        "added": 36,
+        "deleted": 0,
+        "baseBlob": "3a7731883b08a0b6f04971558f56b2eb26b2adb3",
+        "stagedBlob": "95e2b02ffec0b0a5b4917f2790230afd18125a39"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "5d75577d9b070f04644abb1e1e4facf094b3fa5b",
+        "stagedBlob": "99242edc2af059538faf7d64783819b64cea64c4"
+      },
+      {
+        "path": "src/core/accountSetupToken.ts",
+        "added": 159,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "369167aba956a90eadf34b875a89d3eecfde0e9e"
+      },
+      {
+        "path": "src/core/freshLoginProbe.ts",
+        "added": 15,
+        "deleted": 6,
+        "baseBlob": "97272df9cedb70ab0b854029e6f2a10d177e81c5",
+        "stagedBlob": "0989ad57731ae4e493fc03e64ea673057f265776"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "280b0bd0ee1000e07740f05456df6a9cf00fef6d",
+        "stagedBlob": "81d33ebd884c68f4f4790861b87f36394e2557af"
+      },
+      {
+        "path": "src/core/workBoardViews.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "029dc327523bf09a69605a05c39258dc8fbbe2b1",
+        "stagedBlob": "ebf51cf06f096064f0e432e56deae0aec55d9f8b"
+      },
+      {
+        "path": "src/data/awareness/phone-work-cards.md",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "2e703f5576757e867be9c9bba537b269ce316d0a",
+        "stagedBlob": "aa27d5796afd2f0a924b7de5cacbd309cba3cb43"
+      },
+      {
+        "path": "src/data/awareness/work-board-cards-instead-of-asking.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a58604135ad6cef409c1d124984371862ebd7ccf",
+        "stagedBlob": "b91322cc4c030ee6df284fba5397d61accbeef2f"
+      },
+      {
+        "path": "src/monitoring/CorrectionCaptureLoop.ts",
+        "added": 2,
+        "deleted": 3,
+        "baseBlob": "05cb2ec29692e2b87758b74fa584d22f3925072f",
+        "stagedBlob": "736246b71bb281871be23e568b1082a8916d7518"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5f7a627e73c4e44dc21af5fe1e81d3a8863dfb27",
+        "stagedBlob": "a3b044e6350c4b642934d4fa53167c7f08128555"
+      },
+      {
+        "path": "src/server/everydayCards.ts",
+        "added": 26,
+        "deleted": 1,
+        "baseBlob": "d595de39598cc74921a48a7da24f76cc0958ab24",
+        "stagedBlob": "4319f088ecdeaa2ca146d9e927f4c8da6f9933eb"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "daa3bcb4a840eeb7b35efd76606f8bcb53342adc",
+        "stagedBlob": "bc10906763f9c593a42204ddb8fa4bc2641376dc"
+      },
+      {
+        "path": "src/server/workBoardRoutes.ts",
+        "added": 51,
+        "deleted": 7,
+        "baseBlob": "42423df20cbd67261487324e8b6e45132a2bef88",
+        "stagedBlob": "4fcf0e67d4cc4cf97bb66cfb0dd27aec44b12be5"
+      }
+    ]
+  }
+}

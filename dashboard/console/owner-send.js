@@ -53,9 +53,11 @@ async function freshSignIn() {
  * agent's own without one (making a card). `stillWanted`: false once the person closed the form;
  * asked before and after each question to the phone. A PIN sheet takes the form's place itself: from then on closing that sheet is the no.
  * `refused(res)`: true for an answer that means the sign-in did not count, where a route says so in its own words.
+ * `onPhone(res, pin)`: asked first when the server says a phone can decide this act. Resolves to the answer to go on with, to null when
+ * the person closed it, or to 'pin' for the PIN after all; `pin`: false where the server takes no PIN for it.
  * `isCurrent`: false once the place the question belongs to is gone; then no PIN sheet opens and an open one closes.
  */
-export async function sendAsOwner(post, { title, explain, signInFirst = false, stillWanted = () => true, signedInWords = SIGNED_IN_WORDS, refused = () => false, isCurrent = () => true }) {
+export async function sendAsOwner(post, { title, explain, signInFirst = false, stillWanted = () => true, signedInWords = SIGNED_IN_WORDS, refused = () => false, onPhone = null, isCurrent = () => true }) {
   let pinShown = false;
   const wanted = () => pinShown || stillWanted();
   const signIn = () => { pinShown = true; return askPin({ title, explain: `${explain} ${signedInWords}`, adapter: 'session', isCurrent }); };
@@ -72,11 +74,21 @@ export async function sendAsOwner(post, { title, explain, signInFirst = false, s
     if (expired) forgetCardProof();
     if (!expired && !wants(res, 'sign-in')) break;
     if (!wanted()) return null;
+    if (way === signIn && onPhone && res.data?.phone) {
+      const byPhone = await onPhone(res, true);
+      if (byPhone !== 'pin') return byPhone;
+      pinShown = true;
+    }
     const done = await way();
     if (!wanted()) return null;
     if (!done && way === signIn) return null;
     const headers = done && cardProofHeaders();
     if (headers) res = await post({}, headers);
+  }
+  if (onPhone && res.data?.phone && (wants(res, 'pin') || res.data.error === 'phone-only-card')) {
+    if (!wanted()) return null;
+    const byPhone = await onPhone(res, res.data.error !== 'phone-only-card');
+    if (byPhone !== 'pin') return byPhone;
   }
   if (wants(res, 'pin')) {
     if (!wanted()) return null;

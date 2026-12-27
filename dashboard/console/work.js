@@ -16,7 +16,7 @@ import { projectsSection } from './projects.js';
 import { conversationHref } from './projects-model.js';
 import { workDiscoveryPanel } from './work-discovery.js';
 import {
-  LANES, actionLabel, readBoard, readMyBoard, notStartedTag, headline, pickupLine, behindLine, machineWords, isOff, cardRow, cardActions, phoneOnlyLine, tapBody, tapCovers, pinExplain,
+  LANES, actionLabel, readBoard, readMyBoard, notStartedTag, headline, pickupLine, behindLine, machineWords, isOff, cardRow, cardActions, phoneOnlyLine, phoneOutcome, PHONE_WORDS, tapBody, tapCovers, pinExplain,
   cardSourceLink, cardProjectLink, refusalWords, donePageFrom, cardFromQuery, cardsInQuery, donePaging, evidenceByItem, linkLines, principalWords,
   byWords, approvalWords, tapWords, capacityWords, whenWords, POLICIES, SETTING_FIELDS, settingValue, settingsPatch, policyPinExplain,
   damagedCardLink, cardBrief, CHECK_LOOK, statusChip, waitingWords, tileAsk, neutralProjectAnswer, closesProject, closeWords, closedByYes, yesOutcome, YES_CLOSE, rankActions, chatLines, messagesPathOf,
@@ -357,6 +357,62 @@ function keptNote(card, action) {
 /** Cards whose tap is on its way: a second tap meanwhile is not sent a second time. */
 const onItsWay = new Set();
 
+/** How the card gets to the phone: one notice that opens it there. 200 = it is on its way; what is decided is only read afterwards. */
+function bringToPhone(card, action, tap) {
+  return send(`/work-board/cards/${encodeURIComponent(card.id)}/ask-phone`, { action, materialHash: tap.materialHash, questionId: tap.questionId, claimId: tap.claimId });
+}
+const PHONE_LOOK_MS = 3000;
+const PHONE_WAIT_MS = 10 * 60_000;
+/**
+ * One card, decided on the owner's phone. The page asks for one notice and then only reads the card: the decision is the
+ * phone's own tap with its own proof, and nothing it proves comes back here. Resolves to the outcome, to 'pin', or to null.
+ */
+function decideOnPhone(card, action, tap, pin) {
+  return new Promise((resolve) => {
+    let over = false, timer = null;
+    const place = location.hash;
+    const end = (v) => { if (over) return; over = true; clearTimeout(timer); closeSheet(); resolve(v); };
+    // The words stand above the buttons, in plain sight on a small screen too.
+    const line = el('p', { hidden: 'hidden' });
+    line.style.margin = '0';
+    const say = (words, more = '') => { line.hidden = false; line.replaceChildren(words, ...(more ? [el('br'), el('span', { class: 'need-sub', text: more })] : [])); };
+    const go = el('button', { class: 'btn-primary btn-inline', type: 'button', text: PHONE_WORDS.buttons[action] });
+    // The phone on top, the PIN under it; what was said and both ways stay in sight while a long card scrolls.
+    const ways = el('div', { class: 'confirm-row' });
+    ways.style.flexDirection = 'column'; ways.style.alignItems = 'flex-end';
+    const byPin = pin ? el('button', { class: 'btn-quiet', type: 'button', text: PHONE_WORDS.pin, onclick: () => end('pin') }) : null;
+    const read = async () => { const r = await readFn(`/work-board/cards/${encodeURIComponent(card.id)}`); return r && r.ok !== false ? r.data?.card || null : null; };
+    go.addEventListener('click', async () => {
+      go.disabled = true; say(PHONE_WORDS.asking);
+      const before = await read();
+      if (over) return;
+      const r = before ? await bringToPhone(card, action, tap) : { status: 0, data: {} };
+      if (over) return;
+      if (r.status === 409 && r.data?.error === 'stale-card') { end({ status: 409, data: { error: 'phone-card-changed' } }); return; }
+      if (r.status !== 200) { say(refusalWords(r.status, r.data)); go.disabled = false; return; }
+      go.hidden = true; say(PHONE_WORDS.waiting, PHONE_WORDS.hint);
+      const until = Date.now() + PHONE_WAIT_MS;
+      const look = async () => {
+        if (over) return;
+        if (location.hash !== place) { end(null); return; }
+        const now = await read().catch(() => null); // @silent-fallback-ok: read again in three seconds
+        if (over) return;
+        const what = phoneOutcome(before, now, action, { ...tap, materialHash: card.materialHash });
+        if (what === 'done') { end({ status: 200, data: { card: now }, byPhone: true }); return; }
+        if (what) { end({ status: 409, data: { error: { stale: 'phone-card-changed', settled: 'phone-card-settled', unclear: 'phone-card-unclear' }[what] } }); return; }
+        if (Date.now() >= until) { say(PHONE_WORDS.late); return; }
+        timer = setTimeout(look, PHONE_LOOK_MS);
+      };
+      timer = setTimeout(look, PHONE_LOOK_MS);
+    });
+    ways.append(...[go, byPin].filter(Boolean));
+    const foot = el('div', { class: 'sheet-block' }, el('div', { role: 'status', 'aria-live': 'polite' }, line), ways);
+    Object.assign(foot.style, { position: 'sticky', bottom: '0', padding: '12px 0', background: 'var(--surface-solid)' });
+    const covered = tapCovers(card, action, {}).filter((l) => l.label !== 'Your answer');
+    sheet({ title: tapWordsTitle(action, card), onClose: () => end(null) }, coversNode(covered), foot);
+  });
+}
+
 /** Show exactly what the tap covers, then send it; the PIN only when the sign-in of this page is not enough. */
 function confirmTap(card, action, extra, status, refresh, onRefused = null) {
   const built = tapBody(card, action, extra);
@@ -372,12 +428,14 @@ function confirmTap(card, action, extra, status, refresh, onRefused = null) {
     status.textContent = 'Working…';
     onItsWay.add(card.id);
     const res = await sendAsOwner((proof, headers) => send(`/work-board/cards/${encodeURIComponent(card.id)}/tap`, { ...built.body, ...proof }, undefined, headers),
-      { title: tapWordsTitle(action, card), explain: pinExplain(card, action) }).finally(() => onItsWay.delete(card.id));
+      { title: tapWordsTitle(action, card), explain: pinExplain(card, action), onPhone: (_res, pin) => decideOnPhone(card, action, built.body, pin) }).finally(() => onItsWay.delete(card.id));
     if (!res) {
       status.textContent = '';
       if (draft && draftFor(typedKey(card, action)) === draft) toast(`Not sent. Your ${action === 'answer' ? 'answer' : 'note'} is kept while this page stays open.`);
       return;
     }
+    // The phone's own answer stands on the card; it may differ from the one chosen here.
+    if (res.byPhone) { if (draft) dropDraft(typedKey(card, action), draft); toast(PHONE_WORDS.done); status.textContent = PHONE_WORDS.done; setTimeout(refresh, 300); return; }
     if (res.status === 200 && draft) dropDraft(typedKey(card, action), draft);
     // The steps above took the place of an opened card, so its own line is no longer on the page.
     const say = (words, elsewhere = false) => { status.textContent = words; if (!status.isConnected && !elsewhere) toast(words); };
@@ -390,7 +448,9 @@ function confirmTap(card, action, extra, status, refresh, onRefused = null) {
     if (res.status === 200) { say(action === 'ask-again' ? askAgainLine(card, true) : action === 'approve-kind' ? stopAskingLine(res.data?.card) || 'Approved. Your wish not to be asked again was not recorded, so agents may still ask.' : 'Done.'); setTimeout(refresh, 600); return; }
     say(refusalWords(res.status, res.data), !!onRefused);
     if (onRefused) onRefused(status.textContent);
-    if (res.data && (res.data.error === 'stale-card' || res.data.error === 'question-replaced')) setTimeout(refresh, 1500);
+    // What changed is said above the button that would decide it again.
+    if (/^phone-card-/.test(res.data?.error)) status.previousElementSibling?.before(status);
+    if (res.data && (/^phone-card-|^already-decided$/.test(res.data.error) || res.data.error === 'stale-card' || res.data.error === 'question-replaced')) setTimeout(refresh, 1500);
   });
   sheet({ title: `${tapWordsTitle(action, card)}: what this covers` },
     coversNode(tapCovers(card, action, extra)),

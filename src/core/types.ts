@@ -5556,6 +5556,12 @@ export interface InstarConfig {
      *  the old rollout-only behaviour. */
     codexLiveQuota?: boolean;
     /**
+     * Accounts whose level is also read with their own long-lived token (`claude setup-token`): the
+     * account id and the name of the entry in this machine's vault. Names only, never a token. Stands
+     * here and not in the pool entry, so it stays on this machine. Absent = no such reading.
+     */
+    setupTokens?: Array<{ accountId: string; vaultName: string; createdOn?: string }>;
+    /**
      * Quota pacing, step 1 (docs/specs/quota-pacing-forecast.md): a durable history of every
      * quota reading and a read-only forecast (GET /quota-pacing). `enabled` is OMITTED from the
      * defaults and resolved through resolveDevAgentGate: live on a development agent, off on the

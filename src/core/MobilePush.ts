@@ -64,6 +64,12 @@ export interface PushTrigger {
   sourceMachine: string;
 }
 
+/** The owner asked at a computer to decide one work card on the phone: never a word of the card. */
+export const CARD_ASK_TEXT = 'A card needs your decision. Tap to review it.';
+export const CARD_ASK_AGAIN_MS = 60_000;
+export const CARD_ASKS_PER_HOUR = 10;
+export type CardAskResult = 'sent' | 'already' | 'too-often' | 'no-phone' | 'failed';
+
 /** Information notices: fixed wording, no action asked, never sent as an approval. */
 export type InfoSubject = 'unanswered-message';
 export const INFO_SUBJECT_TEXT: Record<InfoSubject, string> = {
@@ -129,6 +135,8 @@ interface PushState {
   /** The last FCM credential hash seen, so a key change clears `sender-id-mismatch` backoffs. */
   fcmKeyHash: string | null;
   fanout: { sent: number; received: number; deduped: number; refused: number };
+  /** When the owner's phone was asked to decide a card (askCard's limits). */
+  cardAsks: Array<{ card: string; at: number }>;
 }
 
 export interface MobilePushDeps {
@@ -223,10 +231,11 @@ export class MobilePushService {
         devices: raw.devices ?? {}, dedupe: raw.dedupe ?? {}, paused: raw.paused ?? null,
         pausedFcm: readFcmPause(raw.pausedFcm), fcmKeyHash: typeof raw.fcmKeyHash === 'string' ? raw.fcmKeyHash : null,
         fanout: raw.fanout ?? { sent: 0, received: 0, deduped: 0, refused: 0 },
+        cardAsks: Array.isArray(raw.cardAsks) ? raw.cardAsks.filter((a) => typeof a?.card === 'string' && Number.isFinite(a?.at)) : [],
       };
     } catch (err) { // @silent-fallback-ok — absent = empty state; unreadable is reported and sends nothing
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        this.state = { devices: {}, dedupe: {}, paused: null, pausedFcm: null, fcmKeyHash: null, fanout: { sent: 0, received: 0, deduped: 0, refused: 0 } };
+        this.state = { devices: {}, dedupe: {}, paused: null, pausedFcm: null, fcmKeyHash: null, fanout: { sent: 0, received: 0, deduped: 0, refused: 0 }, cardAsks: [] };
       } else {
         // Unknown allowance: send nothing and say so once (spec 3b).
         if (!this.stateError) this.deps.reportDegradation?.('MobilePush.state', err);
@@ -310,6 +319,45 @@ export class MobilePushService {
     if (r.status === 'off') out.reason = this.load() ? 'push-off' : 'state-unreadable';
     else if (r.status === 'accepted' && r.accepted + r.queued === 0) out.reason = r.eligible === 0 ? 'no-eligible-phone' : r.noCredentials ? 'no-credentials' : undefined;
     return out;
+  }
+
+  /** The phones here that can be notified and may decide with Face ID. */
+  private deciders(): DeviceRecord[] {
+    return this.pushDevices().filter((d) => {
+      try { return !!this.deps.canApprove?.(d.id); } catch { return false; } // @silent-fallback-ok — fail closed: a phone that may not decide is not asked
+    });
+  }
+
+  /** Is there a phone here that a card can be brought to? */
+  reachesDecider(): boolean { return this.deps.enabled() && this.deciders().length > 0; }
+
+  /**
+   * The owner pressed "Approve on your phone" for this one card: a notice that opens exactly it, to the phones that may
+   * decide. Sent by itself and at once, because a folded notice ("2 more things need you") names no card. Once per card
+   * and minute, and CARD_ASKS_PER_HOUR in an hour for every caller together; the times are on disk, so a restart does
+   * not open a new hour. A phone that Apple or Google asked us to leave alone is left alone.
+   */
+  async askCard(cardId: string): Promise<CardAskResult> {
+    const st = this.deps.enabled() ? this.load() : null;
+    if (!st) return 'failed';
+    const phones = this.deciders();
+    if (!phones.length) return 'no-phone';
+    const at = this.now();
+    st.cardAsks = st.cardAsks.filter((a) => at - a.at < 60 * CARD_ASK_AGAIN_MS);
+    if (st.cardAsks.some((a) => a.card === cardId && at - a.at < CARD_ASK_AGAIN_MS)) return 'already';
+    if (st.cardAsks.length >= CARD_ASKS_PER_HOUR) return 'too-often';
+    const ask = { card: cardId, at };
+    st.cardAsks.push(ask);
+    try { this.save(); } catch { return 'failed'; } // @silent-fallback-ok: fail closed, a request that cannot be counted is not sent, and the page says so
+    const payload: PushPayloadInput = { kind: 'item', itemId: `work:${cardId}`, cardAsk: true, machine: this.deps.machineId, count: 1 };
+    const sent = await Promise.all(phones.map(async (d) => {
+      const until = this.dev(st, d.id).backoffUntil;
+      if (until && until > this.now()) return false;
+      return (d.pushProvider ?? 'apns') === 'fcm' ? (await this.sendFcm(d.id, payload, false)).label === 'sent' : (await this.send(d.id, payload, false)) === 'sent';
+    }));
+    if (sent.includes(true)) return 'sent';
+    ask.card = ''; // no notice arrived: it counts for the hour, and the next press may try again at once
+    return 'failed';
   }
 
   /** `receive` with the per-device result. */
@@ -876,7 +924,7 @@ function prune(ds: DeviceState, t0: number): void {
   if (ds.backoffUntil && ds.backoffUntil <= t0) ds.backoffUntil = null;
 }
 
-export interface PushPayloadInput { kind: 'item' | 'notice' | 'reply' | 'document' | 'aggregate'; subject?: PushSubject; /** never-silent-notice-delivery §2.3 */ infoSubject?: InfoSubject; itemId?: string; commentKey?: string; /** document-decisions §3.7 */ decide?: boolean | 'approve' | 'decline'; conversationKey?: string; messageId?: string; machine?: string; count: number; /** The app-conversation unread total for this phone (mobile-unread-messages §3.6). */ badge?: number }
+export interface PushPayloadInput { kind: 'item' | 'notice' | 'reply' | 'document' | 'aggregate'; subject?: PushSubject; /** never-silent-notice-delivery §2.3 */ infoSubject?: InfoSubject; itemId?: string; /** This item is a work card the owner asked for (askCard). */ cardAsk?: true; commentKey?: string; /** document-decisions §3.7 */ decide?: boolean | 'approve' | 'decline'; conversationKey?: string; messageId?: string; machine?: string; count: number; /** The app-conversation unread total for this phone (mobile-unread-messages §3.6). */ badge?: number }
 
 export function buildPayload(agentName: string, agentId: string, deviceId: string, p: PushPayloadInput): Record<string, unknown> {
   const body = bodyText(p, SUBJECT_TEXT);
@@ -891,6 +939,7 @@ export function buildPayload(agentName: string, agentId: string, deviceId: strin
 function bodyText(p: PushPayloadInput, subjects: Record<PushSubject, string>): string {
   return p.kind === 'aggregate' ? `${p.count} more ${p.count === 1 ? 'thing needs' : 'things need'} you`
     : p.kind === 'reply' ? 'New reply'
+    : p.kind === 'item' && p.cardAsk ? CARD_ASK_TEXT
     : p.kind === 'document' && p.decide ? 'A document asks for your decision'
     : p.kind === 'document' ? 'New answers to your comments'
     : p.kind === 'notice' && p.subject && subjects[p.subject] ? subjects[p.subject]

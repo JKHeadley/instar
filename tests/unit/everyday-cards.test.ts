@@ -86,3 +86,28 @@ describe('the phone proof', () => {
     expect(store.verify(second, still, 'bearer-1')).toBeNull();
   });
 });
+
+describe('what a card must name before a phone may allow it', () => {
+  const need = (sum: string) => `Hold Saturday.\nAction: Pay the deposit\nAmount: ${sum}\nTo: The example garden hall`;
+  it('an act that spends needs its sum also when the card is not marked as going outside, and never says "none"', () => {
+    expect(m.missingForPhone).toBeTypeOf('function');
+    for (const outward of [true, false]) {
+      expect(m.missingForPhone({ outward, act: 'spend-over-budget', need: need('USD 40.00') })).toBeNull();
+      for (const sum of ['none', 'later', '40', '$40', 'USD 0.00']) expect(m.missingForPhone({ outward, act: 'spend-over-budget', need: need(sum) }), sum).toBe('spending');
+    }
+  });
+  it('two lines for one of the three are never settled by leaving one out, however the second is written', () => {
+    expect(m.missingForPhone).toBeTypeOf('function');
+    const card = (more: string) => ({ outward: true, act: 'spend-over-budget', need: `${need('USD 40.00')}${more}` });
+    expect(m.missingForPhone(card('\nThe hall sends the receipt to: nobody'))).toBeNull();
+    for (const more of ['\nAmount:USD 400.00', '\n  amount : USD 400.00', '\n- AMOUNT: USD 400.00', '\nAmount:', '\nAm\u200bount: USD 400.00', '\nAmount\uff1a USD 400.00', '\u2028Amount: USD 400.00', '\rAmount: USD 400.00', '\nTo:Another hall', '\naction:Buy the hall']) {
+      expect(m.missingForPhone(card(more)), JSON.stringify(more)).toBe('spending');
+    }
+  });
+  it('"none" counts only beside a named act that does not spend; work inside the team needs no lines', () => {
+    expect(m.missingForPhone).toBeTypeOf('function');
+    expect(m.missingForPhone({ outward: true, act: 'private-info-out', need: need('none') })).toBeNull();
+    expect(m.missingForPhone({ outward: true, act: null, need: need('none') })).toBe('unknown');
+    expect(m.missingForPhone({ outward: false, act: 'merge', need: 'Land the change' })).toBeNull();
+  });
+});

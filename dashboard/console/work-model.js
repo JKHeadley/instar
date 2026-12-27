@@ -499,11 +499,52 @@ export function pinExplain(card, action) {
   return `${card && card.phoneOnly && action === 'withdraw-approval' ? 'Stop this app' : action === 'reopen' && closedByYes(card) ? 'Reopen project' : CLOSE_TITLES[action] || actionLabel(action)}: “${String(card.title || '').slice(0, 80)}”. Your PIN confirms exactly what you were just shown.`;
 }
 
+// ── deciding on the phone ─────────────────────────────────────────────────
+/** What the page says while the owner decides a card on the phone. */
+export const PHONE_WORDS = {
+  buttons: { approve: 'Approve on your phone', answer: 'Answer on your phone', 'confirm-done': 'Confirm on your phone' },
+  pin: 'Use your PIN instead',
+  asking: 'Asking your phone…',
+  waiting: 'Waiting for your phone. Tap the notice, check the card and confirm there.',
+  hint: 'No notice? Open the Instar app and look under Needs you.',
+  done: 'Decided on your phone.',
+  late: 'No answer yet. The card stays open for you in the app.',
+};
+/**
+ * What became of the card since the phone was asked: null while nothing did, 'done' when a new tap stands on it that covers
+ * exactly what this page asked with (`asked`), 'settled' when something else ended the wait, 'stale' when the card itself
+ * changed, 'unclear' when a decision stands there and nothing says what it covered. The page only reads this.
+ */
+export function phoneOutcome(before, now, action, asked) {
+  if (!now || now.id !== before.id) return null;
+  if (now.removed) return 'settled';
+  const seen = new Set((before.taps || []).map((t) => t.id));
+  const fresh = (now.taps || []).filter((t) => !seen.has(t.id));
+  const same = fresh.filter((t) => t.action === action);
+  if (action === 'answer') {
+    // An answered question leaves the card, that is no change of it. One that was replaced first was not answered.
+    const row = (now.questions || []).find((q) => q.id === asked.questionId);
+    if (same.some((t) => t.questionId && t.questionId === asked.questionId) && (!row || row.state === 'answered')) return now.materialHash === asked.materialHash ? 'done' : 'unclear';
+  } else if (same.some((t) => t.materialHash && t.materialHash === asked.materialHash && (action !== 'confirm-done' || t.claimId === asked.claimId))) return 'done';
+  if (now.materialHash !== before.materialHash || now.question?.id !== before.question?.id || now.claim?.id !== before.claim?.id) return 'stale';
+  if (same.length) return 'unclear';
+  return fresh.length || now.status !== before.status ? 'settled' : null;
+}
+
 // ── refusals, in words ────────────────────────────────────────────────────
 const REFUSAL_WORDS = {
   'ask-kind-invalid': ASK_KIND_WORDS.missing,
   'ask-kind-not-offered': 'This card no longer offers that choice. Nothing was recorded.',
   'stale-card': 'The card changed since you opened it. Look at it again before deciding.',
+  'phone-card-changed': 'This card changed. Read it again before you decide.',
+  'phone-card-settled': 'This card was settled another way.',
+  'phone-card-unclear': 'This page cannot tell what was decided. Look at the card again.',
+  'details-missing': 'This card spends money but does not name the action, the amount and the recipient. The agent has to add them first.',
+  'already-decided': 'This card is decided already. Nothing was recorded a second time.',
+  'phone-cannot-take-it': 'This card cannot be decided on the phone just now.',
+  'phone-asked-too-often': 'Your phone was asked ten times in the last hour. Open the card in the Instar app.',
+  'phone-not-reached': 'Your phone could not be reached. Open the card in the Instar app.',
+  'no-phone': 'No phone here can decide this card.',
   'question-replaced': 'The agent replaced that question with a new one. Look at the new question.',
   'card-removed': 'This card was removed.',
   'answer-required': 'Type or choose an answer.',

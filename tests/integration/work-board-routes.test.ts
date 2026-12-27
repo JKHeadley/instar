@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
+import type { CardAskResult } from '../../src/core/MobilePush.js';
 import request from 'supertest';
 import { authMiddleware } from '../../src/server/middleware.js';
 import { MobilePairingService, deviceAuthenticator, devicePersonOf, deviceMayUse, type MobilePairingDeps } from '../../src/server/mobilePairingRoutes.js';
@@ -44,7 +45,7 @@ afterAll(() => {
 const ASK = { recommendation: 'Venue A: closest to everyone.', whyYou: 'Only you know who is coming.' };
 const CARD = { title: 'Pick a venue', need: 'Choose one', doneWhen: [{ id: 'd1', text: 'Booked' }], outward: false, ...ASK };
 
-function setup(opts: { testCaller?: (req: express.Request) => ResolvedCaller | null; specApprovalJudge?: WorkBoardRouteDeps['specApprovalJudge']; phoneOnlyCard?: (id: string) => boolean } = {}) {
+function setup(opts: { testCaller?: (req: express.Request) => ResolvedCaller | null; specApprovalJudge?: WorkBoardRouteDeps['specApprovalJudge']; phoneOnlyCard?: (id: string) => boolean; phoneAsk?: WorkBoardRouteDeps['phoneAsk'] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'work-board-int-'));
   dirs.push(dir);
   fs.writeFileSync(path.join(dir, 'users.json'), JSON.stringify([{ id: 'justin', name: 'Justin', channels: [], permissions: ['user'] }, { id: 'adriana', name: 'Adriana', channels: [], permissions: ['user'] }]));
@@ -90,6 +91,7 @@ function setup(opts: { testCaller?: (req: express.Request) => ResolvedCaller | n
     saveSettings: () => true,
     pageProof: (req) => ({ live: 'pin', phone: 'presence', old: 'expired' } as const)[String(req.headers['x-test-sign-in'])] ?? null,
     ...(opts.phoneOnlyCard ? { phoneOnlyCard: opts.phoneOnlyCard } : {}),
+    ...(opts.phoneAsk ? { phoneAsk: opts.phoneAsk } : {}),
     ...(opts.specApprovalJudge ? { specApprovalJudge: opts.specApprovalJudge } : {}),
   };
   const app = express();
@@ -283,6 +285,128 @@ describe('console PIN taps and the agent', () => {
   });
 });
 
+describe('a card brought to the owner\'s phone', () => {
+  /** The three lines name what the yes allows; the phone is offered for a card that spends only with them. */
+  const PAYS = { outward: true, need: 'Hold Saturday for the party.\nAction: Pay the deposit\nAmount: USD 40.00\nTo: The example garden hall' };
+  const shown = (card: ReturnType<typeof agentCard>) => ({ action: 'approve', materialHash: card.materialHash, titleHash: card.titleHash });
+  const post = (c: ReturnType<typeof setup>, id: string, what: 'tap' | 'ask-phone', body: Record<string, unknown>) => request(c.app).post(`/work-board/cards/${id}/${what}`).set(bearer()).send(body);
+  const withPhone = (over: Parameters<typeof setup>[0] = {}) => {
+    const asked: string[] = []; const phone = { ready: true, answer: 'sent' as CardAskResult };
+    return { asked, phone, c: setup({ ...over, phoneAsk: { ready: () => phone.ready, send: async (id) => { asked.push(id); return phone.answer; } } }) };
+  };
+
+  it('the refusal says that a phone can decide it only while one can, and never for a wish not to be asked again or another tap', async () => {
+    let only = '';
+    const { c, phone } = withPhone({ phoneOnlyCard: (id) => id === only });
+    const spends = agentCard(c.svc, PAYS); const plain = agentCard(c.svc); only = agentCard(c.svc, { outward: true }).id; // no other way than the phone, so it needs no details
+    expect((await post(c, spends.id, 'tap', shown(spends))).body).toMatchObject({ proof: 'pin', phone: true });
+    // An everyday question: only the sign-in ran out. A card nobody let start yet is no question of its own on the phone.
+    expect((await post(c, plain.id, 'tap', { ...shown(plain), pin: PIN })).status).toBe(200);
+    await request(c.app).post(`/work-board/cards/${plain.id}/records`).set(bearer()).send({ kind: 'waiting-on', principal: { personKey: 'justin' }, question: { text: 'Venue A or venue B?' } });
+    const answer = { action: 'answer', questionId: c.svc.view(plain.id)!.card.openQuestion!.id, answer: 'A', titleHash: plain.titleHash };
+    expect((await post(c, plain.id, 'tap', answer)).body).toMatchObject({ proof: 'sign-in', phone: true });
+    expect((await post(c, plain.id, 'ask-phone', answer)).body).toEqual({ asked: 'sent' });
+    const idle = agentCard(c.svc);
+    expect((await post(c, idle.id, 'tap', shown(idle))).body.phone).toBeUndefined();
+    expect((await post(c, only, 'tap', { action: 'approve' })).body).toMatchObject({ error: 'phone-only-card', phone: true });
+    for (const body of [{ ...shown(spends), stopAskingAbout: 'venues', askKindShown: 'venues' }, { action: 'archive' }, { action: 'redact' }, { action: 'answer', questionId: 'q1', answer: 'A' }]) {
+      const r = await post(c, spends.id, 'tap', body);
+      expect(r.status, body.action).toBe(403); expect(r.body.phone, body.action).toBeUndefined();
+      expect((await post(c, spends.id, 'ask-phone', body)).status, body.action).toBe(409);
+    }
+    phone.ready = false;
+    expect((await post(c, spends.id, 'tap', shown(spends))).body.phone).toBeUndefined();
+    expect((await post(c, spends.id, 'ask-phone', shown(spends))).status).toBe(409);
+    expect(c.svc.view(spends.id)!.card.taps).toEqual([]);
+    // The page tells the answer it waited for by its question; giving it is no change of the card's content.
+    const cardNow = async () => (await request(c.app).get('/work-board/cards/' + plain.id).set(bearer())).body.card;
+    const before = await cardNow();
+    expect((await post(c, plain.id, 'tap', { ...answer, pin: PIN })).status).toBe(200);
+    const now = await cardNow();
+    expect(now.taps.at(-1)).toMatchObject({ action: 'answer', questionId: answer.questionId });
+    expect(now).toMatchObject({ question: null, materialHash: before.materialHash, questions: [{ id: answer.questionId, state: 'answered' }] });
+  });
+
+  it('asking decides nothing; the phone\'s own signed tap does, and afterwards the card cannot be asked for again', async () => {
+    const { c, asked } = withPhone(); const owner = c.pair(); const card = agentCard(c.svc, PAYS);
+    expect((await post(c, card.id, 'ask-phone', { ...shown(card), materialHash: 'a'.repeat(64) })).body.error).toBe('stale-card');
+    expect(asked).toEqual([]);
+    expect((await post(c, card.id, 'ask-phone', shown(card))).body).toEqual({ asked: 'sent' });
+    expect(c.svc.view(card.id)!.card).toMatchObject({ taps: [], approvalValid: false });
+    const fields = shown(card);
+    const ch = await send(c.app, owner, 'POST', '/mobile/permissions/challenge', { action: 'work-card-tap', target: card.id, tapAction: 'approve', materialHash: card.materialHash, titleHash: card.titleHash });
+    const presenceSig = owner.presence.sign(permissionPresenceMessage(owner.id, HOST, ch.body.challenge, tapActionLine({ cardId: card.id, ...fields } as Parameters<typeof tapActionLine>[0])));
+    const r = await send(c.app, owner, 'POST', `/mobile/work-board/cards/${card.id}/tap`, { ...fields, challenge: ch.body.challenge, presenceSig });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const read = await request(c.app).get(`/work-board/cards/${card.id}`).set(bearer());
+    expect(read.body.card).toMatchObject({ approved: true, taps: [{ action: 'approve', by: { proof: 'phone' } }] });
+    expect((await post(c, card.id, 'ask-phone', shown(card))).body.error).toBe('phone-cannot-take-it');
+    expect(asked).toEqual([card.id]);
+  });
+
+  /** What the phone sends for this tap: its own challenge, signed with the key behind Face ID or the passcode. */
+  const askChallenge = (c: ReturnType<typeof setup>, phone: ReturnType<ReturnType<typeof setup>['pair']>, id: string, f: ReturnType<typeof shown>) => send(c.app, phone, 'POST', '/mobile/permissions/challenge', { action: 'work-card-tap', target: id, tapAction: 'approve', materialHash: f.materialHash, titleHash: f.titleHash });
+  const phoneTap = (c: ReturnType<typeof setup>, phone: ReturnType<ReturnType<typeof setup>['pair']>, id: string, f: ReturnType<typeof shown>, challenge: string) =>
+    send(c.app, phone, 'POST', `/mobile/work-board/cards/${id}/tap`, { ...f, challenge, presenceSig: phone.presence.sign(permissionPresenceMessage(phone.id, HOST, challenge, tapActionLine({ cardId: id, ...f } as Parameters<typeof tapActionLine>[0]))) });
+
+  it('a card that spends or goes outside is offered to the phone only when it names action, sum and recipient, each once', async () => {
+    const { c, asked } = withPhone(); const without = (l: string) => PAYS.need.split('\n').filter((x) => !x.startsWith(l)).join('\n'); const sum = (a: string) => PAYS.need.replace('USD 40.00', a);
+    const offered = async (over: Record<string, unknown>) => {
+      const card = agentCard(c.svc, over); const seen = (await post(c, card.id, 'tap', shown(card))).body;
+      if (!seen.phone) expect((await post(c, card.id, 'ask-phone', shown(card))).status).toBe(409);
+      expect(seen).toMatchObject({ error: 'person-required', proof: 'pin' }); // the PIN stays in every case
+      return seen.phone === true;
+    };
+    for (const need of ['Pay the deposit for the example garden hall.', without('Action: '), without('Amount: '), without('To: '), `${PAYS.need}\nAmount: USD 400.00`, ...['', 'later', '40', '$40', '40 dollars', 'USD 0', 'USD 40 or more', 'none'].map(sum)]) {
+      expect(await offered({ outward: true, need }), need).toBe(false);
+      expect(await offered({ outward: true, act: 'spend-over-budget', need }), need).toBe(false);
+    }
+    expect(await offered({ outward: true, need: sum('0.65 EUR') }), '0.65 EUR').toBe(true);
+    expect(await offered({ outward: true, act: 'spend-over-budget', need: PAYS.need }), 'spend-over-budget').toBe(true);
+    // Nothing is paid: known only when the card also names an act, and never for one that spends.
+    expect(await offered({ outward: true, act: 'private-info-out', need: sum('none') }), 'private-info-out').toBe(true);
+    expect(asked).toEqual([]);
+    const made = await request(c.app).post('/work-board/cards').set(bearer()).send({ ...CARD, outward: true, recommendation: 'Yes', whyYou: 'It is your money' });
+    expect(made.status, JSON.stringify(made.body)).toBe(201); expect(made.body.missingForPhone).toContain('Amount: USD 40.00');
+  });
+
+  it('a sheet that was open before cannot approve spending without its details, nor a card whose recipient changed', async () => {
+    const { c } = withPhone(); const phone = c.pair();
+    const vague = agentCard(c.svc, { act: 'spend-over-budget', need: PAYS.need.replace('USD 40.00', 'later') });
+    const no = await phoneTap(c, phone, vague.id, shown(vague), (await askChallenge(c, phone, vague.id, shown(vague))).body.challenge);
+    expect(no.status).toBe(409); expect(no.body.error).toBe('details-missing'); expect(c.svc.view(vague.id)!.card.taps).toEqual([]);
+    expect((await post(c, vague.id, 'tap', { ...shown(vague), pin: PIN })).status).toBe(200);
+    const card = agentCard(c.svc, { ...PAYS, act: 'spend-over-budget' }); const { challenge } = (await askChallenge(c, phone, card.id, shown(card))).body;
+    expect(c.svc.edit({ kind: 'agent' }, card.id, { need: PAYS.need.replace('The example garden hall', 'Another hall') })).toMatchObject({ ok: true });
+    const old = await phoneTap(c, phone, card.id, shown(card), challenge);
+    expect(old.status).toBe(409); expect(old.body.error).toBe('stale-card'); expect(c.svc.view(card.id)!.card).toMatchObject({ taps: [], approvalValid: false });
+  });
+
+  it('two phones with a proof each, both asked before the first yes: the second is refused and nothing is written twice', async () => {
+    const { c } = withPhone(); const card = agentCard(c.svc, PAYS); const fields = shown(card);
+    const phones = [c.pair(), c.pair()]; const asked = []; const answers = [];
+    for (const phone of phones) asked.push((await askChallenge(c, phone, card.id, fields)).body.challenge);
+    for (const [k, phone] of phones.entries()) answers.push(await phoneTap(c, phone, card.id, fields, asked[k]));
+    expect(answers.map((a) => a.status), JSON.stringify(answers.map((a) => a.body))).toEqual([200, 409]);
+    expect(answers[1].body.error).toBe('already-decided');
+    expect((await post(c, card.id, 'tap', { ...fields, pin: PIN })).body.error).toBe('already-decided');
+    expect(c.svc.view(card.id)!.card.taps).toHaveLength(1);
+    // The page reads here what the yes covered; without it, it says nothing was decided for what it showed.
+    expect((await request(c.app).get('/work-board/cards/' + card.id).set(bearer())).body.card.taps).toMatchObject([{ action: 'approve', materialHash: card.materialHash }]);
+    // Taken back, the card waits again and takes a new yes.
+    expect((await post(c, card.id, 'tap', { action: 'withdraw-approval', pin: PIN })).status).toBe(200);
+    expect((await post(c, card.id, 'tap', { ...fields, pin: PIN })).status).toBe(200);
+  });
+
+  it('says in plain answers what became of the notice', async () => {
+    const { c, phone } = withPhone(); const card = agentCard(c.svc, PAYS);
+    for (const [answer, status, body] of [['sent', 200, { asked: 'sent' }], ['already', 200, { asked: 'already' }], ['too-often', 429, { error: 'phone-asked-too-often' }], ['no-phone', 503, { error: 'no-phone' }], ['failed', 503, { error: 'phone-not-reached' }]] as const) {
+      phone.answer = answer; const r = await post(c, card.id, 'ask-phone', shown(card));
+      expect(r.status, answer).toBe(status); expect(r.body, answer).toEqual(body);
+    }
+  });
+});
+
 describe('the page\'s sign-in instead of a PIN at every card', () => {
   const as = (signIn: string) => ({ ...bearer(), 'x-test-sign-in': signIn });
   const tap = (c: ReturnType<typeof setup>, id: string, h: Record<string, string>, body: Record<string, unknown>) => request(c.app).post(`/work-board/cards/${id}/tap`).set(h).send(body);
@@ -314,7 +438,7 @@ describe('the page\'s sign-in instead of a PIN at every card', () => {
     let only = '';
     const c = setup({ phoneOnlyCard: (id) => id === only });
     const outward = agentCard(c.svc, { outward: true }); const secret = agentCard(c.svc, { act: 'secret' }); const plain = agentCard(c.svc);
-    only = agentCard(c.svc).id;
+    only = agentCard(c.svc, { outward: true }).id;
     const cases: Array<[string, Record<string, unknown>, string]> = [
       [outward.id, shown(outward), 'outward'], [outward.id, { action: 'archive' }, 'outward'], [secret.id, shown(secret), 'sensitive-act'],
       [plain.id, { action: 'redact' }, 'removes'], [plain.id, { ...shown(plain), stopAskingAbout: 'picking venues', askKindShown: 'picking venues' }, 'stops-asking'],

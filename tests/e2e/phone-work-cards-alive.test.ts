@@ -149,6 +149,22 @@ describe('Work cards from the owner phone E2E (feature is alive)', () => {
       expect(one.status, JSON.stringify(one.body)).toBe(200);
       expect(one.body.card.id).toBe(agentCard.body.cardId);
 
+      // "Approve on your phone" for a card that spends: offered only once this phone can be notified, and wired to the real notice.
+      const paid = await request(app).post('/work-board/cards').set(auth()).send({ title: 'Pay the deposit', need: 'Action: Pay the deposit\nAmount: USD 10.00\nTo: The example venue', doneWhen: [{ id: 'd1', text: 'Paid' }], outward: true, recommendation: 'Pay it: the date is held.', whyYou: 'It spends money.' });
+      const shown = (await send(app, owner, 'GET', `/mobile/work-board/cards/${paid.body.cardId}`)).body.card;
+      const approve = { action: 'approve', materialHash: shown.materialHash, titleHash: shown.titleHash };
+      const refused = () => request(app).post(`/work-board/cards/${shown.id}/tap`).set(auth()).send(approve);
+      expect((await refused()).body).toMatchObject({ error: 'person-required', proof: 'pin' }); expect((await refused()).body.phone).toBeUndefined();
+      pairing.devices.setPush(owner.id, { token: 'a'.repeat(64), environment: 'sandbox', notifyTokenHash: 'b'.repeat(64), revision: 1 });
+      expect((await refused()).body).toMatchObject({ proof: 'pin', phone: true });
+      const notices: string[] = [];
+      const askCard = pairing.push!.askCard.bind(pairing.push);
+      pairing.push!.askCard = async (id) => { notices.push(id); return askCard(id); };
+      // This server holds no key for Apple's service, so the page is told that the phone was not reached; nothing is decided.
+      const ask = await request(app).post(`/work-board/cards/${shown.id}/ask-phone`).set(auth()).send(approve);
+      expect(ask.status, JSON.stringify(ask.body)).toBe(503); expect(ask.body.error).toBe('phone-not-reached'); expect(notices).toEqual([shown.id]);
+      expect(rig.runtime.svc.view(shown.id)!.card.taps).toEqual([]);
+
       // Make a card from a Telegram message with Face ID.
       const body = { requestId: '6f1c2a40-0b1e-4c8e-9a51-3d2b7e9f0c11', title: 'Book the venue', need: 'Adriana asked us to book the venue.', doneWhen: [{ id: 'd1', text: 'Booked' }], source: { conversationKey: 'telegram:4242', messageId: '991' } };
       const parsed = parsePhoneCardDraft(body); if (!parsed.ok) throw new Error(parsed.error);

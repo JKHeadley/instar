@@ -5,7 +5,7 @@
  */
 import type { Request } from 'express';
 import { ASK_KIND_ACTS } from '../core/WorkCardStore.js';
-import type { OwnerAct } from '../core/ownerActionLevels.js';
+import { isOwnerAct, type OwnerAct } from '../core/ownerActionLevels.js';
 
 /** Why an act needs the PIN itself. The page turns each into one plain sentence. */
 export type PinReason = 'removes' | 'stops-asking' | 'phone-only' | 'outward' | 'sensitive-act' | 'not-everyday';
@@ -29,6 +29,31 @@ export function tapPinReason(card: CardScope, phoneOnly: boolean, body: Record<s
   if (phoneOnly) return 'phone-only';
   return scopeReason(card) ?? (EVERYDAY_TAPS.has(body.action) ? null : 'not-everyday');
 }
+
+/** What a card that spends or goes outside names in its own `need`, one line each: the approval binds `need` and the phone shows it. */
+const LABELS = ['action', 'amount', 'to'];
+/** Any line a reader would take for one of them, however it is spaced, marked or written, so no second one can hide. */
+const LABEL_LINE = /^[^\p{L}\p{N}]*(action|amount|to)\s*:(.*)$/iu;
+/** One definite sum with the currency's three letters, so "$" or a bare number never has to be guessed: "USD 40.00", "0.65 EUR". */
+const SUM = /^(?:[A-Z]{3} \d{1,9}(?:\.\d{1,2})?|\d{1,9}(?:\.\d{1,2})? [A-Z]{3})$/;
+/**
+ * The one answer to "does this card say what a yes on the phone would allow?", used for the offer, for the notice and
+ * for the approval itself. Null: it does, or it needs no details (work inside the team). `spending`: it spends and lacks
+ * a line or a definite sum, so no phone may approve it. `unknown`: it goes outside and does not say that nothing is
+ * paid, so the page offers no phone for it. "Amount: none" counts only when the act is named and is not spending.
+ */
+export function missingForPhone(card: CardScope & { need: string }): 'spending' | 'unknown' | null {
+  const spends = card.act === 'spend-over-budget';
+  if (!spends && scopeReason(card) !== 'outward') return null;
+  const missing = spends ? 'spending' : 'unknown';
+  const lines = card.need.normalize('NFKC').replace(/\p{Cf}/gu, '').split(/[\n\r\v\f\u0085\u2028\u2029]/).map((l) => LABEL_LINE.exec(l));
+  const named = LABELS.map((k) => lines.flatMap((m) => (m && m[1].toLowerCase() === k ? [m[2].trim()] : [])));
+  if (named.some((n) => n.length !== 1 || !n[0])) return missing;
+  const amount = named[1][0];
+  if (SUM.test(amount) && /[1-9]/.test(amount)) return null;
+  return amount === 'none' && !spends && isOwnerAct(card.act) ? null : missing;
+}
+export const MISSING_FOR_PHONE_WORDS = 'To let the owner decide this on the phone, name in `need`, one line each: "Action: …", "Amount: USD 40.00" (or "Amount: none" with an `act` that does not spend) and "To: …".';
 
 /** A new card: only with `outward: false` said in the request, because a person's card is outward when nothing is said. */
 export function createPinReason(body: Record<string, unknown>): PinReason | null { return scopeReason(body); }
