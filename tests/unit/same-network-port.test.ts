@@ -15,6 +15,7 @@ import {
 import { FETCH_BLOCKED_PORTS } from '../../src/core/AgentRegistry.js';
 import type { NetworkObservation } from '../../src/core/SameNetworkNetwork.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { freePort } from '../helpers/freePort.js';
 
 const HOME: NetworkObservation = { kind: 'observed', network: { iface: 'eth0', router: '192.168.1.1', address: '192.168.1.20', range: '192.168.1.0/24' } };
 const dirs: string[] = [];
@@ -38,13 +39,6 @@ function make(opts: { mainPort?: number; port?: number; observe?: () => Promise<
 }
 
 /** A port free right now on 127.0.0.1 (taken by the OS, then released). */
-async function freePort(): Promise<number> {
-  const s = net.createServer();
-  await new Promise<void>((r) => s.listen(0, '127.0.0.1', () => r()));
-  const p = (s.address() as net.AddressInfo).port;
-  await new Promise((r) => s.close(() => r(undefined)));
-  return p;
-}
 async function hold(): Promise<number> {
   const s = net.createServer();
   await new Promise<void>((r) => s.listen(0, '127.0.0.1', () => r()));

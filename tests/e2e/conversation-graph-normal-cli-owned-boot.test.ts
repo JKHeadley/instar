@@ -5,7 +5,7 @@ import {it,expect,vi} from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import net from 'node:net';
+import http from 'node:http';
 import {execFileSync,spawn,type ChildProcess} from 'node:child_process';
 import crypto from 'node:crypto';
 import {MachineIdentityManager} from '../../src/core/MachineIdentity.js';
@@ -14,11 +14,11 @@ import {detectTmuxPath} from '../../src/core/Config.js';
 import {testEvidenceDir} from '../helpers/test-evidence-dir.js';
 import {routeEngineClisToFixtures} from '../helpers/fixtureEngineClis.js';
 import {waitDeadlineMs} from '../helpers/loadScale.js';
+import {startOwnServer} from '../helpers/freePort.js';
 // Multi-machine graph proof: takes longer than the push lane's 10 s default on slower Linux CI runners.
 vi.setConfig({testTimeout:120_000});
 
 const pause=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
-async function freePort(){const server=net.createServer();await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw new Error('fixture-port');const port=address.port;await new Promise<void>(resolve=>server.close(()=>resolve()));return port;}
 /** Exact current GlobalInstallCleanup search, read-only. Fail on read error. */
 function globalCleanupCandidates():string[]{
  const found:string[]=[],home=os.homedir();
@@ -41,11 +41,11 @@ export function normalCliFixtureConfig(projectDir:string,port:number,token:strin
 }
 it('boots the real CLI and preserves owner-created effort across a same-file cold restart',async()=>{
  const temporary=fs.mkdtempSync(path.join(os.tmpdir(),'graph-normal-cli-')),project=path.join(temporary,'project'),stateDir=path.join(project,'.instar'),registry=path.join(temporary,'registry'),token=crypto.randomUUID(),pin='synthetic-'+crypto.randomUUID();
- fs.mkdirSync(stateDir,{recursive:true});const port=await freePort(),config=normalCliFixtureConfig(project,port,token,pin);fs.writeFileSync(path.join(stateDir,'config.json'),JSON.stringify(config));fs.writeFileSync(path.join(stateDir,'jobs.json'),'[]');
+ fs.mkdirSync(stateDir,{recursive:true});const config=normalCliFixtureConfig(project,0,token,pin);fs.writeFileSync(path.join(stateDir,'config.json'),JSON.stringify(config));fs.writeFileSync(path.join(stateDir,'jobs.json'),'[]');
  // Same actual crypto initializer as normal init.ts, which ALWAYS creates identity.
  const identity=new MachineIdentityManager(stateDir);await identity.generateIdentity({role:'awake'});const originalId=identity.loadIdentity().machineId;
- let child:ChildProcess|undefined,output='',generation=0;const censuses:unknown[]=[];const base=`http://127.0.0.1:${port}`;
- const request=async(route:string,body?:unknown,proof?:string,auth=true)=>{const response=await fetch(base+route,{method:body===undefined?'GET':'POST',headers:{...(auth?{Authorization:`Bearer ${token}`} : {}),...(proof?{'X-Instar-Operator-Session':proof}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(waitDeadlineMs(10_000))});return{status:response.status,data:await response.json().catch(()=>({}))};};
+ let child:ChildProcess|undefined,output='',generation=0;const censuses:unknown[]=[];let port:number|undefined;
+ const request=async(route:string,body?:unknown,proof?:string,auth=true)=>{const response=await fetch(`http://127.0.0.1:${port}${route}`,{method:body===undefined?'GET':'POST',headers:{...(auth?{Authorization:`Bearer ${token}`} : {}),...(proof?{'X-Instar-Operator-Session':proof}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(waitDeadlineMs(10_000))});return{status:response.status,data:await response.json().catch(()=>({}))};};
  const exited=(process:ChildProcess)=>process.exitCode!==null||process.signalCode!==null;
  const stop=async()=>{if(!child||exited(child))return;const owned=child;owned.kill('SIGTERM');for(let i=0;i<60&&!exited(owned);i++)await pause(100);if(!exited(owned)){owned.kill('SIGKILL');await new Promise<void>(resolve=>owned.once('exit',()=>resolve()));}child=undefined;};
  const childEnv:NodeJS.ProcessEnv={};for(const key of ['PATH','HOME','TMPDIR','LANG','LC_ALL','SHELL','USER','LOGNAME','TERM'])if(process.env[key]!==undefined)childEnv[key]=process.env[key];childEnv.INSTAR_TEST_REGISTRY_DIR=registry;childEnv.npm_config_cache=path.join(temporary,'npm-cache');childEnv.npm_config_offline='true';
@@ -53,7 +53,12 @@ it('boots the real CLI and preserves owner-created effort across a same-file col
  childEnv.VITEST='true';childEnv.HOME=path.join(temporary,'home');fs.mkdirSync(childEnv.HOME,{recursive:true});
  // No real engine CLI from the server or anything it starts, whichever way the code looks one up.
  const clis=routeEngineClisToFixtures(childEnv,temporary);
- const start=async()=>{const candidates=globalCleanupCandidates();for(const file of [path.join(os.homedir(),'Library','LaunchAgents',`ai.instar.${config.projectName}.plist`),path.join(os.homedir(),'.config','systemd','user',`instar-${config.projectName}.service`)])if(fs.existsSync(file))throw new Error('normal CLI launch refused: fixture label collides with a host service');censuses.push({at:new Date().toISOString(),readOnly:true,candidates});if(candidates.length)throw new Error('normal CLI launch refused: global cleanup candidates exist');generation++;output+=`\n--- generation ${generation} ---\n`;child=spawn(process.execPath,[path.resolve('dist/cli.js'),'server','start','--foreground','--no-telegram','--dir',project],{cwd:project,env:childEnv,stdio:['ignore','pipe','pipe']});child.stdout!.on('data',chunk=>{output+=String(chunk);});child.stderr!.on('data',chunk=>{output+=String(chunk);});for(let i=0;i<350;i++){if(exited(child))throw new Error(`CLI exited ${child.exitCode}; see preserved fixture log`);try{const result=await request('/health');if(result.status===200)return;}catch{/* bounded readiness polling of own loopback child */}await pause(100);}throw new Error('normal CLI fixture did not listen');};
+ const start=async()=>{const candidates=globalCleanupCandidates();for(const file of [path.join(os.homedir(),'Library','LaunchAgents',`ai.instar.${config.projectName}.plist`),path.join(os.homedir(),'.config','systemd','user',`instar-${config.projectName}.service`)])if(fs.existsSync(file))throw new Error('normal CLI launch refused: fixture label collides with a host service');censuses.push({at:new Date().toISOString(),readOnly:true,candidates});if(candidates.length)throw new Error('normal CLI launch refused: global cleanup candidates exist');generation++;output+=`\n--- generation ${generation} ---\n`;
+  // The second start keeps the port of the first, as a restarted agent does.
+  port=await startOwnServer({token,project:config.projectName,output:()=>output,withinMs:50_000,port,launch:chosen=>{
+   const file=path.join(stateDir,'config.json');fs.writeFileSync(file,JSON.stringify({...JSON.parse(fs.readFileSync(file,'utf8')),port:chosen}));
+   child=spawn(process.execPath,[path.resolve('dist/cli.js'),'server','start','--foreground','--no-telegram','--dir',project],{cwd:project,env:childEnv,stdio:['ignore','pipe','pipe']});child.stdout!.on('data',chunk=>{output+=String(chunk);});child.stderr!.on('data',chunk=>{output+=String(chunk);});return child;
+  }});};
  try{
   await start();expect((await request('/conversation-graph/roots',undefined,undefined,false)).status).toBeGreaterThanOrEqual(400);expect((await request('/conversation-graph/roots')).status).toBe(403);
   let unlock=await request('/dashboard/unlock',{pin});expect(unlock.status).toBe(200);let proof=unlock.data.operatorSessionToken;expect(typeof proof).toBe('string');
@@ -70,4 +75,20 @@ it('boots the real CLI and preserves owner-created effort across a same-file col
   await stop();expect(new MachineIdentityManager(stateDir).loadIdentity().machineId).toBe(originalId);await start();unlock=await request('/dashboard/unlock',{pin});expect(unlock.status).toBe(200);proof=unlock.data.operatorSessionToken;
   const retained=await request(`/conversation-graph/changes/${requestId}`,undefined,proof);expect(retained.data.state).toBe('committed');const reopened=await request('/conversation-graph/roots?view=overview',undefined,proof);expect(reopened.status).toBe(200);expect(reopened.data.items.map((item:any)=>item.ref)).toEqual(agreed.data.items.map((item:any)=>item.ref));expect(new MachineIdentityManager(stateDir).loadIdentity().machineId).toBe(originalId);
  }finally{const phase={generation,pid:child?.pid,localLock:fs.existsSync(path.join(stateDir,'local','server-instance.lock')),migrated:fs.existsSync(path.join(stateDir,'state','last-migrated-version.json')),stateNames:fs.existsSync(path.join(stateDir,'state'))?fs.readdirSync(path.join(stateDir,'state')):[],rootNames:fs.readdirSync(stateDir),isolatedRegistry:fs.existsSync(path.join(registry,'registry.json'))};await stop();const evidence=path.join(testEvidenceDir(),'normal-cli-owned-boot-child.log');fs.mkdirSync(path.dirname(evidence),{recursive:true});fs.writeFileSync(evidence,output);fs.writeFileSync(path.join(testEvidenceDir(),'normal-cli-owned-boot-launch-censuses.json'),JSON.stringify(censuses,null,2));fs.writeFileSync(path.join(testEvidenceDir(),'normal-cli-owned-boot-phase.json'),JSON.stringify(phase,null,2));const serverLog=path.join(project,'logs','server.log');if(fs.existsSync(serverLog))fs.copyFileSync(serverLog,path.join(testEvidenceDir(),'normal-cli-owned-boot-server.log'));const tmux=detectTmuxPath();if(tmux)try{execFileSync(tmux,['-S',clis.tmuxSocket,'kill-server'],{env:childEnv,stdio:'ignore',timeout:10_000});}catch{/* no tmux server */}SafeFsExecutor.safeRmSync(clis.tmuxDir,{recursive:true,force:true,operation:'graph-normal-cli-proof:owned-tmux-cleanup'});SafeFsExecutor.safeRmSync(temporary,{recursive:true,force:true,maxRetries:25,retryDelay:100,operation:'graph-normal-cli-proof:owned-fixture-cleanup'});}
+});
+// Another test's program had taken the port, answered /health with 200 and was gone at the next request.
+it.each([['answers first and goes away',true],['stays on the port',false]] as const)('does not take a stranger for its own server: one that %s',async(_name,leaves)=>{
+ // Our server: listens when told to, and names its project only to its own token, as the real /health does.
+ const script=`const http=require('http');process.stdin.once('data',()=>http.createServer((q,s)=>s.end(JSON.stringify({status:'ok',...(q.headers.authorization==='Bearer own'?{project:'ours'}:{})}))).listen(+process.argv[1],'127.0.0.1'))`;
+ const children:ChildProcess[]=[],strangers:http.Server[]=[],ports:number[]=[];let output='';
+ try{
+  const port=await startOwnServer({token:'own',project:'ours',output:()=>output,withinMs:20_000,launch:chosen=>{
+   ports.push(chosen);const child=spawn(process.execPath,['-e',script,String(chosen)],{stdio:['pipe','ignore','pipe']});children.push(child);child.stderr!.on('data',chunk=>{output+=String(chunk);});
+   if(ports.length>1){child.stdin!.write('go');return child;}
+   const stranger=http.createServer((_request,response)=>{response.setHeader('Connection','close');response.end('{"status":"ok"}');if(leaves)stranger.close(()=>child.stdin!.write('go'));});strangers.push(stranger);
+   stranger.listen(chosen,'127.0.0.1',()=>{if(!leaves)child.stdin!.write('go');});return child;
+  }});
+  expect(await (await fetch(`http://127.0.0.1:${port}/health`,{headers:{Authorization:'Bearer own'}})).json()).toMatchObject({project:'ours'});
+  expect(ports).toHaveLength(leaves?1:2);
+ }finally{for(const child of children)child.kill('SIGKILL');for(const stranger of strangers)stranger.close();}
 });

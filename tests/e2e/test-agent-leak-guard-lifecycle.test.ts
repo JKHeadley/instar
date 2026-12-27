@@ -17,6 +17,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { buildThrowawayJobGuard, expiredMarkerPath, throwawayStartupDecision } from '../../src/core/ThrowawayAgentGuard.js';
+import { freePort } from '../helpers/freePort.js';
 
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tlg-e2e-'));
 afterAll(() => {
@@ -24,7 +25,7 @@ afterAll(() => {
 });
 
 async function makeAgent(name: string, cfg: Record<string, unknown>) {
-  const port = await bindAndRelease(0);
+  const port = await freePort();
   const dir = path.join(base, name);
   fs.mkdirSync(path.join(dir, '.instar', 'state'), { recursive: true });
   // loadConfig checks these binary paths before the expired-agent startup gate.
@@ -39,7 +40,7 @@ async function makeAgent(name: string, cfg: Record<string, unknown>) {
   return { dir, port };
 }
 
-// Zero asks the OS to select a port. After startup we probe the very same number.
+// After startup we probe the very same number.
 function bindAndRelease(port: number): Promise<number> {
   return new Promise((resolve, reject) => {
     const s = net.createServer();

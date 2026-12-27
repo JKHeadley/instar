@@ -6,7 +6,6 @@
  */
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
@@ -21,6 +20,7 @@ import { makeDevice } from '../helpers/mobileDevice.js';
 import { pinnedRequest, signedHeaders } from '../helpers/pinnedPhone.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
+import { freePort } from '../helpers/freePort.js';
 
 const PIN = '482915';
 const MAIN = 4321;
@@ -89,13 +89,6 @@ const post = (app: express.Express, body: Record<string, unknown>, host = LOCAL_
   request(app).post('/mobile/phone-setup').set('Authorization', 'Bearer tok-1').set('Host', host).send(body);
 const spent = (dir: string) => !fs.existsSync(ceremonyCredentialPath(dir));
 
-async function freePort(): Promise<number> {
-  const s = net.createServer();
-  await new Promise<void>((r) => s.listen(0, '127.0.0.1', () => r()));
-  const p = (s.address() as net.AddressInfo).port;
-  await new Promise((r) => s.close(() => r(undefined)));
-  return p;
-}
 
 describe('identity A5: the app on the agent\'s own computer adds the first phone with a one-time credential', () => {
   it('end to end without the PIN (the agent has none anybody knows): credential, QR, pinned redeem, number, signed activation', async () => {
