@@ -47,6 +47,19 @@ describe('interrupted-move-resume is alive in server boot', () => {
     expect(block).toContain('return _interruptedMoveResumeReceiver.receive(req);');
   });
 
+  it('interrupted and moved: the resume asks for the engine setting, and every start waits for it', () => {
+    const at = server.indexOf("'interrupted-move-resume': async (cmd) =>");
+    const block = server.slice(at, server.indexOf('_interruptedMoveResumeReceiver.receive(req)', at));
+    const asks = block.indexOf('_topicProfileCarrier?.onTopicAcquired(topicId)');
+    expect(asks).toBeGreaterThan(0);
+    expect(asks).toBeLessThan(block.indexOf('spawnSessionForTopic('));
+    const spawn = server.slice(server.indexOf('export async function spawnSessionForTopic('));
+    const waits = spawn.indexOf('_topicProfileCarrier.settle(topicId');
+    expect(waits).toBeGreaterThan(0);
+    expect(waits).toBeLessThan(spawn.indexOf('_topicProfileResolver?.resolve(topicId)'));
+    expect(server).toContain('_topicProfileCarrier?.copyAhead()');
+  });
+
   it('the forwarded-message spawn and the resume share one history pull', () => {
     expect(server).toContain('const pullMovedTopicContext = async (tg: TelegramAdapter, topicId: number)');
     expect(server).toContain('const movedContext = await pullMovedTopicContext(tg, topicId);');

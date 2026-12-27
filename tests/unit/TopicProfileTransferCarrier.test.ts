@@ -545,3 +545,65 @@ describe('TopicProfileTransferCarrier — supersede & updatedAt backstop', () =>
     expect(h.store.previousFor(1)?.framework).toBe('gemini-cli');
   });
 });
+
+describe('TopicProfileTransferCarrier — the engine is known before the start', () => {
+  it('moved while the old machine lives: settle waits for the pull, also behind one already in flight', async () => {
+    let release!: () => void;
+    const first = new Promise<void>((r) => { release = r; });
+    let calls = 0;
+    const { carrier, store } = newCarrier({
+      batchWindowMs: 60_000,
+      sendPull: async (_peer, topics) => {
+        if (++calls === 1) await first;
+        return { kind: 'ok', entries: topics.map((t) => entryFor(t, profile())) };
+      },
+    });
+    carrier.onTopicAcquired(1, 'old');
+    const one = carrier.settle(1, 5_000);
+    carrier.onTopicAcquired(2, 'old');
+    const two = carrier.settle(2, 5_000);
+    release();
+    expect(await Promise.all([one, two])).toEqual([true, true]);
+    expect(store.resolve(1)?.framework).toBe('codex-cli');
+    expect(store.resolve(2)?.framework).toBe('codex-cli');
+  });
+
+  it('old machine silent: settle ends at its limit and says the setting is missing', async () => {
+    const { carrier } = newCarrier({ sendPull: () => new Promise<SendPullOutcome>(() => {}) });
+    carrier.onTopicAcquired(1, 'old');
+    expect(await carrier.settle(1, 20)).toBe(false);
+    expect(await carrier.settle(9, 20)).toBe(true);
+  });
+
+  it('old machine gone: the copy made beforehand names the engine', async () => {
+    let owner = 'old';
+    let up = true;
+    const { carrier, store } = newCarrier({
+      ownerOf: () => ({ owner }),
+      copyAheadTopics: () => ['1'],
+      copyAheadPeers: () => ['self', 'old'],
+      sendPull: async (_peer, topics) => (up
+        ? { kind: 'ok', entries: topics.map((t) => entryFor(t, profile())) }
+        : { kind: 'unreachable' }),
+    });
+    await carrier.copyAhead();
+    up = false;
+    owner = 'self';
+    carrier.onTopicAcquired(1, 'old');
+    expect(await carrier.settle(1, 1_000)).toBe(false);
+    expect(store.resolve(1)?.framework).toBe('codex-cli');
+  });
+
+  it('a copy never replaces a newer setting nor one of a topic this machine owns', async () => {
+    const { carrier, store } = newCarrier({
+      ownerOf: (key) => ({ owner: key === 'mine' ? 'self' : 'old' }),
+      copyAheadTopics: () => ['newer', 'older', 'mine'],
+    });
+    const local = (updatedAt: string) => ({ current: profile({ framework: 'claude-code', updatedAt }) });
+    await store.replaceEntry('newer', local('2026-07-01T00:00:00.000Z'));
+    await store.replaceEntry('older', local('2026-05-01T00:00:00.000Z'));
+    await store.replaceEntry('mine', local('2026-05-01T00:00:00.000Z'));
+    await carrier.copyAhead(['old']);
+    expect(['newer', 'older', 'mine'].map((k) => store.resolve(k)?.framework)).toEqual(['claude-code', 'codex-cli', 'claude-code']);
+  });
+});

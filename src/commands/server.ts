@@ -2155,6 +2155,15 @@ export async function spawnSessionForTopic(
     bootstrapMessage = newSessionParts.join('\n');
   }
 
+  // A conversation that just came from another machine: its setting (engine, model) may still be
+  // on the way. Wait a few seconds; without it, start anyway and say so.
+  if (_topicProfileCarrier && !(await _topicProfileCarrier.settle(topicId, 5_000)) && !_topicProfileStore?.resolve(topicId)) {
+    console.warn(`[spawnSessionForTopic] topic ${topicId}: its engine setting has not arrived from its previous machine; starting with the default engine`);
+    if (bootstrapMessage !== undefined) {
+      bootstrapMessage += '\n\n[This conversation came from another machine and its engine setting has not arrived yet: this session runs on the default engine. The setting applies at the next start.]';
+    }
+  }
+
   // Resolve the FULL topic profile EARLY (Topic Profile §5.2 — the single
   // resolution point: framework + model + thinking mode, with the read-time
   // clamp + launchability fallback already applied). resolveTopicFramework
@@ -33132,6 +33141,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                     if (injected === false) throw new Error('inject-returned-false');
                     return 'injected';
                   }
+                  _topicProfileCarrier?.onTopicAcquired(topicId);
                   // Hold the topic's start-in-progress token (taken with no await after the check
                   // above) until the session is bound, so a message arriving meanwhile waits for
                   // this start instead of starting a second session under another name.
@@ -34982,6 +34992,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                 store: _topicProfileStore,
                 effectiveFramework: () => _defaultFramework,
                 ownerOf: (topicKey) => ({ owner: ownReg.ownerOf(topicKey) }),
+                copyAheadTopics: () => ownReg.all().filter((r) => r.ownerMachineId !== meshSelfId).map((r) => r.sessionKey),
+                copyAheadPeers: () => meshIdMgr.getActiveMachines().map((m) => m.machineId),
                 // Previous-owner evidence from the journal's topic-placement
                 // history (the most-recent entry naming a prevOwner). Used only
                 // when an acquire seam could not name the previous owner.
@@ -35042,7 +35054,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               // §5.3(e) drain: the slow retry tick (10 min) — retries pending
               // pulls whose backoff is due and drops expired (7d) records.
               const tpcTickTimer = setInterval(timedTick('server:tpcTickTimer', () => {
-                void _topicProfileCarrier?.tick().catch(() => {});
+                void _topicProfileCarrier?.tick().then(() => _topicProfileCarrier?.copyAhead()).catch(() => {});
               }), 600_000);
               if (typeof tpcTickTimer.unref === 'function') tpcTickTimer.unref();
               console.log(pc.dim('  [topic-profile-pull] transfer carrier wired'));
@@ -36727,7 +36739,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // §5.3(e): a returning peer drains any pending topic-profile pulls
             // that were parked for-protocol or backed-off against it.
             selectivityGate.preferences?.peerReturned(machineId);
-            void _topicProfileCarrier?.onPeerOnline(machineId).catch(() => {});
+            void _topicProfileCarrier?.onPeerOnline(machineId).then(() => _topicProfileCarrier?.copyAhead([machineId])).catch(() => {});
             // Read markers (mobile-unread-messages §3.3): a returning peer's catch-up resumes from its saved cursor.
             _conversationUnreadRef?.onPeerOnline(machineId);
           };
