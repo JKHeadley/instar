@@ -97,7 +97,7 @@ export class MessageDelivery implements IMessageDelivery {
     };
   }
 
-  async deliverToSession(sessionId: string, envelope: MessageEnvelope): Promise<DeliveryResult> {
+  async deliverToSession(sessionId: string, envelope: MessageEnvelope, ahead: AgentMessage[] = []): Promise<DeliveryResult> {
     let safety: InjectionSafety;
     try {
       // These operations only inspect state; no physical injection has begun.
@@ -131,11 +131,12 @@ export class MessageDelivery implements IMessageDelivery {
 
     // Step 3: Format the message
     // A session in another agent's place has no Threadline tools (memory-privacy-agent-places §5).
-    const formatted = typeof sessionId === "string" && sessionId.includes(PEER_PLACE_SESSION_MARKER)
+    const letter = typeof sessionId === "string" && sessionId.includes(PEER_PLACE_SESSION_MARKER)
       ? this.formatter.formatInline(envelope.message, undefined, {
         replyHint: `.instar/scripts/threadline-reply.sh --thread ${envelope.message.threadId ?? '<thread id>'} "your reply" (one argument; no heredoc).`,
       })
       : this.formatter.formatInline(envelope.message);
+    const formatted = ahead.length > 0 ? `${this.formatter.formatWaiting(ahead)}\n${letter}` : letter;
 
     // Generation is checked AFTER the safety await and directly before the
     // synchronous injection. A same-name respawn during pin persistence or the
@@ -161,8 +162,10 @@ export class MessageDelivery implements IMessageDelivery {
       return { success: false, phase: 'failed', failureReason: 'holder retry work window ended before injection', shouldRetry: false };
     // Step 4: Inject via tmux send-keys
     const onSubmitted = this.tmux.onDelivered && (() => {
-      try { this.tmux.onDelivered?.(sessionId, envelope.message.id, envelope.message.from); }
-      catch { /* @silent-fallback-ok: submission observers cannot change delivery */ }
+      for (const m of [...ahead, envelope.message]) {
+        try { this.tmux.onDelivered?.(sessionId, m.id, m.from); }
+        catch { /* @silent-fallback-ok: submission observers cannot change delivery */ }
+      }
     });
     let success = false;
     try {
