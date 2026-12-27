@@ -55,6 +55,8 @@ export const USER_CORPUS_LABELS: readonly UserCorpusLabel[] = ['operator', 'forw
  * a paste longer than the extractor can read whole is the class §8 names.
  */
 export const PASTED_ARTIFACT_CHARS = 4000;
+/** A line of dashes often parts his own words from pasted ones. */
+export const mayHoldPaste = (text: string): boolean => /^\s*[-—]{2,}\s*$/m.test(text);
 /** §15: a stub is one line of at most ~160 characters. */
 export const MAX_STUB_CHARS = 160;
 /** A user sentence at least this long (normalised) found inside a stub is a copied quote. */
@@ -410,7 +412,7 @@ export class UserCorpus {
       pastedArtifact: m.text.length > PASTED_ARTIFACT_CHARS,
       ...(m.text.length > PASTED_ARTIFACT_CHARS ? { pasteHandling: 'whole-until-superseded' } : {}),
       // A part set off by a line of dashes is often somebody else's text the sender pasted in.
-      ...(/^\s*[-—]{2,}\s*$/m.test(m.text) ? { mayHoldPaste: true } : {}),
+      ...(mayHoldPaste(m.text) ? { mayHoldPaste: true } : {}),
       ...(m.fromUser !== true ? { agentAuthored: true } : {}),
       ...(m.fromUser === true && senderKeyOf(m) === null ? { unattributed: true } : {}),
     });
@@ -555,10 +557,16 @@ export class UserCorpus {
     return { written: true };
   }
 
-  /** Is this restored message the operator's own? The question a live row is asked, on the stored row itself: known sender, not forwarded. */
+  /** Is this restored message the operator's own? */
   restoredIsOperators(topicId: number, messageId: number): boolean {
+    return this.operatorMessage(topicId, messageId)?.origin === 'imported';
+  }
+
+  /** One message, live or restored, when it is the operator's own: known sender, not forwarded. Asked of the stored row itself. */
+  operatorMessage(topicId: number, messageId: number): TopicMessage | null {
     const m = this.o.rows.getUserCorpusRows(topicId, { messageId, limit: 10 }).rows.at(-1)?.message;
-    return m?.origin === 'imported' && classifyRow({ ...m, origin: undefined }, this.o.isOperator).label === 'operator';
+    if (!m) return null;
+    return classifyRow(m.origin === 'imported' ? { ...m, origin: undefined } : m, this.o.isOperator).label === 'operator' ? m : null;
   }
 
   /** Store the recorder's lasting mark beside the operator's message it was given for. Never throws. */

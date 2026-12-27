@@ -261,6 +261,21 @@ describe('the second text after a compaction: what the operator said to last', (
     expect(ids).toEqual([...ids].sort((x, y) => y - x));
   });
 
+  it('every message of the last 7 days stands there: whole when short, else its beginning, and one replaced since says so', () => {
+    const a = withLasting(0);
+    const newest = Date.UTC(2026, 9, 1, 0, 92);
+    const lines = (builtAt: number) => renderLastingPages(a.store, { getRow: (_t, id) => a.rows.get(id) ?? null }, { topicKey: T, deliveredSpans: [], fullPacketPath: '/x', builtAt } as unknown as StandingPacket, []).join('\n').split('\n').filter((l) => /^- #9[0-2] /.test(l));
+    const beginning = `Always open the window. ${'And so on. '.repeat(300)}`.trim();
+    expect(lines(newest + 7 * 86_400_000)).toEqual(['- #92 2026-10-01: Close it today.']);
+    expect(lines(newest + 7 * 86_400_000 + 1)).toEqual([]);
+    a.store.writeProtected(T, 'ledger-entry', 'dc-shut', [rowRefFor(92, 'Close it today.')], { ...meta(), status: 'superseded' }, { type: 'decision', refId: 'shut', boundMessageId: 92, at: newest });
+    expect(lines(newest)).toEqual([
+      '- #92 2026-10-01 (replaced or withdrawn since): Close it today.',
+      `- #91 2026-10-01: ${beginning.slice(0, 160)} … (${beginning.length} characters)`,
+      '- #90 2026-10-01: Always close the door.',
+    ]);
+  });
+
   const pages = (a: ReturnType<typeof agent>) => Array.from({ length: LASTING_TEXT_PAGES }, (_, i) => second(a, 'compact', i + 1));
   const numbers = (text: string) => [...text.matchAll(/^- #(\d+)/gm)].map((m) => Number(m[1]));
 
