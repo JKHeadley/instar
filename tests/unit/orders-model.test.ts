@@ -167,10 +167,12 @@ describe('digest', () => {
     }
   });
 
-  it('an unsigned withdrawal or new date stays in the list', () => {
-    const withdrawn = block({ history: [ev('create', T0), ev('withdraw', T0 + H, { actor: { verified: false }, reason: 'not needed' })] });
-    const moved = block({ history: [ev('create', T0), ev('reschedule', T0 + H, { actor: { verified: false }, to: iso(T0 + 9 * H), reason: 'later' })] });
-    expect(listed(withdrawn, moved).actedOnByOthers.map((a) => a.kind)).toEqual(['withdraw', 'reschedule']);
+  it('an unsigned withdrawal or new date is not called somebody else\'s; a signed one stays in the list', () => {
+    const acts = (actor: { session?: string; verified: boolean }) => listed(
+      block({ history: [ev('create', T0), ev('withdraw', T0 + H, { actor, reason: 'not needed' })] }),
+      block({ history: [ev('create', T0), ev('reschedule', T0 + H, { actor, to: iso(T0 + 9 * H), reason: 'later' })] }));
+    expect(isEmptyDigest(acts({ verified: false }))).toBe(true);
+    expect(acts({ session: 'other', verified: false }).actedOnByOthers.map((a) => a.kind)).toEqual(['withdraw', 'reschedule']);
   });
 
   it('each line says what the order was about, fenced, and only an open order is asked to be closed', () => {
