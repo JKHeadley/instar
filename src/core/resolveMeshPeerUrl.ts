@@ -1,3 +1,4 @@
+import type { MachineIdentityManager } from './MachineIdentity.js';
 import type { MeshEndpoint } from './types.js';
 import type { PeerEndpointResolver } from './PeerEndpointResolver.js';
 import {
@@ -27,6 +28,26 @@ export function resolveMeshPeerUrl(
 ): string | null {
   if (!resolver) return lastKnownUrl ?? null;
   return resolver.resolve(machineId, endpoints, lastKnownUrl)[0]?.url ?? null;
+}
+
+/**
+ * The machines this one sends signed messages to, each with one address. Revoked machines and this one are left out.
+ *
+ * These senders do not report a failed try back to the resolver, so its first choice would stay a dead one. A machine
+ * with a tunnel address therefore keeps that address and comes first; only a machine without one gets the resolver's.
+ */
+export function machineSendPeers(
+  machines: Pick<MachineIdentityManager, 'getActiveMachines' | 'getSigningPublicKeyPem'>,
+  selfMachineId: string,
+  resolver: PeerEndpointResolver | undefined,
+): Array<{ machineId: string; url: string; publicKeyPem?: string }> {
+  const others = machines.getActiveMachines().filter((m) => m.machineId !== selfMachineId);
+  return [...others.filter((m) => m.entry.lastKnownUrl), ...others.filter((m) => !m.entry.lastKnownUrl)].flatMap(({ machineId, entry }) => {
+    const url = entry.lastKnownUrl || resolveMeshPeerUrl(resolver, machineId, entry.endpoints, undefined);
+    if (!url) return [];
+    const publicKeyPem = (() => { try { return machines.getSigningPublicKeyPem(machineId); } catch { return null; } })() /* @silent-fallback-ok: an unreadable key means no refusal retry, never a skipped peer */;
+    return [{ machineId, url, ...(publicKeyPem ? { publicKeyPem } : {}) }];
+  });
 }
 
 export interface RopeRefusal {

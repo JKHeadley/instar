@@ -55,7 +55,7 @@ export interface HandoffBeginManifest {
 
 export interface HandoffReceiverWiringDeps {
   /** Push the caught-up ack to the outgoing machine (HandoffWireTransport.sendAck). */
-  sendAck: (ack: HandoffAck) => Promise<boolean>;
+  sendAck: (ack: HandoffAck, toMachineId: string) => Promise<boolean>;
   /** Acquire the lease on the verified yield (coordinator.acquireLeaseOnConsent). */
   acquireLeaseOnConsent: (fromMachineId: string) => Promise<boolean>;
   /** Thread history for the hash (telegram.getTopicHistory). */
@@ -86,7 +86,7 @@ export function createHandoffReceiverWiring(deps: HandoffReceiverWiringDeps): Ha
           threadHistoryHash: hashTopicHistory(deps.getTopicHistory, m.topic),
         };
       },
-      sendAck: (ack) => deps.sendAck(ack),
+      sendAck: (ack) => deps.sendAck(ack, pendingFrom ?? ''),
       acquireOnYield: () => deps.acquireLeaseOnConsent(pendingFrom ?? ''),
     },
     {

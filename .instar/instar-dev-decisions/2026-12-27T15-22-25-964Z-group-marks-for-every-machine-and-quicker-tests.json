@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-27T15:22:25.964Z",
+  "slug": "group-marks-for-every-machine-and-quicker-tests",
+  "headCommit": "554ccad3638437dbcf204757c7dedeffaedb3a79",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 105,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/HandoffWireTransport.ts",
+      "src/core/handoffReceiverWiring.ts",
+      "src/core/resolveMeshPeerUrl.ts"
+    ],
+    "addedLines": 51,
+    "deletedLines": 54
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dd3b1be68469f10b837db60c86054d24d1ff1b6bbc43238a1dfdebbbd7be6f41",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One correction of the senders between machines and one change of test files; no authority, timer, route or setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T15-22-02-206Z-group-marks-for-every-machine-and-quicker-tests-cf388fe1.json",
+      "hash": "3f802e56ae3d0a44f3b9396a66fa69087b7384b9",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-marks-for-every-machine-and-quicker-tests.md",
+      "hash": "244792a680ed32e8c7afb90b5d657cb3592839bf",
+      "stagedHash": "244792a680ed32e8c7afb90b5d657cb3592839bf"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 70
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 20,
+        "deleted": 44,
+        "baseBlob": "507bfc1dcd6af88635275e8cf819afa85f6f54a5",
+        "stagedBlob": "cedb0b0319e7deb05c9c34b6cbd082afb0a6760d"
+      },
+      {
+        "path": "src/core/HandoffWireTransport.ts",
+        "added": 8,
+        "deleted": 8,
+        "baseBlob": "f1a48fe4fdc0436922f673dd9c7d5135255c7e43",
+        "stagedBlob": "9a1af1888324bd008b59278c7f8f4fd2d2ea2e76"
+      },
+      {
+        "path": "src/core/handoffReceiverWiring.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "c5b3ee78c6e51e31919e556c5314b2e404a1767a",
+        "stagedBlob": "e0dc004e60fdbee19f4ef8526352f5c064928fff"
+      },
+      {
+        "path": "src/core/resolveMeshPeerUrl.ts",
+        "added": 21,
+        "deleted": 0,
+        "baseBlob": "e3638773ab0697932b7646fc04834d7b4e9e5f43",
+        "stagedBlob": "a2d00dae9b1c58887732cdaf07e5f46079e2147c"
+      }
+    ]
+  }
+}

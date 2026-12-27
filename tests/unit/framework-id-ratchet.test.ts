@@ -21,7 +21,7 @@
  *   0 when checkRatchet passes and non-zero (printing the reasons) when it fails.
  * Red on main: the script does not exist.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, afterAll, beforeEach, afterEach } from 'vitest';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -307,15 +307,28 @@ function runCli(args: string[]) {
   const r = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: ROOT, encoding: 'utf-8', timeout: 120_000 });
   return { status: r.status, stdout: r.stdout ?? '', stderr: (r.stderr ?? '') + (r.error ? String(r.error) : '') };
 }
-const srcFiles = () => walk(path.join(ROOT, 'src')).map((f) => ({ path: path.relative(ROOT, f).split(path.sep).join('/'), content: fs.readFileSync(f, 'utf-8') }));
+/** The source tree, read once for both counters and let go after them. */
+let srcRead: { path: string; content: string }[] | undefined;
+const srcFiles = () => (srcRead ??= walk(path.join(ROOT, 'src')).map((f) => ({ path: path.relative(ROOT, f).split(path.sep).join('/'), content: fs.readFileSync(f, 'utf-8') })));
 const excluded = (p: string) => EXCLUDE.some((x) => (x.endsWith('/') ? p.startsWith(x) : p === x));
+
+/**
+ * Matches every spelling a literal with a framework id as its value can have in the source: each character
+ * plain or escaped (\c, \xHH, \uHHHH, \u{H}, octal), with line continuations between them. A file without
+ * a match cannot hold such a literal, so the reference counter does not parse it (about nine of ten files).
+ */
+const CAN_SPELL_AN_ID = new RegExp([...IDS].map((id) => [...id].map((c) => {
+  const code = c.charCodeAt(0);
+  const hex = code.toString(16).replace(/[a-f]/g, (h) => `[${h}${h.toUpperCase()}]`);
+  return `(?:\\\\?${c}|\\\\x${hex}|\\\\u00${hex}|\\\\u\\{0*${hex}\\}|\\\\0*${code.toString(8)})`;
+}).join('(?:\\\\(?:\\r\\n|[\\n\\r\\u2028\\u2029]))*')).join('|'));
 
 /** Reference counter (independent of the module under test). */
 function referenceCount(files: { path: string; content: string }[]): Counts {
   const perFile: Record<string, number> = {};
   let total = 0;
   for (const f of files) {
-    if (excluded(f.path)) continue;
+    if (excluded(f.path) || !CAN_SPELL_AN_ID.test(f.content)) continue;
     const sf = ts.createSourceFile(f.path, f.content, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
     let n = 0;
     const visit = (node: ts.Node): void => {
@@ -329,13 +342,14 @@ function referenceCount(files: { path: string; content: string }[]): Counts {
 }
 
 describe('T8 this PR against FROZEN main counts (D7: zero delta)', { timeout: 60_000 }, () => {
-  // This suite reads a fixed checkout. Parse it once per independent counter.
+  // This suite reads a fixed checkout. Read it once, and count it once per independent counter.
   // Lazy evaluation keeps filtered runs independent and retains only the totals by file.
   let reference: Counts | undefined;
   let measured: Counts | undefined;
   const referenceCounts = () => (reference ??= referenceCount(srcFiles()));
   const moduleCounts = (count: Mod['countFrameworkLiterals']) =>
     (measured ??= count(srcFiles(), { exclude: EXCLUDE }));
+  afterAll(() => { srcRead = undefined; });
 
   // Decreases are allowed (the ratchet permits them), so this is <=, not ===.
   // AFTER A REBASE onto a main that gained literals, re-capture FROZEN_MAIN from the new main

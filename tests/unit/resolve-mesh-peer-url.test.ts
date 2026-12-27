@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import { isRegistryEntryActive } from '../../src/core/MachineIdentity.js';
+import { PeerEndpointResolver } from '../../src/core/PeerEndpointResolver.js';
 import {
+  machineSendPeers,
   resolveMeshPeerUrl,
   resolveMeshPeerSelection,
   resolveMeshPeerPreferredSelection,
@@ -24,6 +27,40 @@ describe('resolveMeshPeerUrl', () => {
   it('does not bypass an available resolver that rejects every candidate', () => {
     const resolver = { resolve: vi.fn(() => []) } as never;
     expect(resolveMeshPeerUrl(resolver, 'm-peer', [], 'http://legacy-peer')).toBeNull();
+  });
+});
+
+describe('machineSendPeers', () => {
+  const STORED = 'https://peer.dawn-tunnel.dev';
+  const ANNOUNCED = 'https://b.dawn-tunnel.dev';
+  const resolver = new PeerEndpointResolver({
+    config: {
+      enabled: true, hedgeDelayMs: 1500, priorityTailscale: 10, priorityLan: 20, priorityCloudflare: 30, tailscaleEnabled: true, lanSubnetGate: true,
+      unhealthyAfterFailures: 3, endpointEvictionMs: 60_000, maxProbeBackoffMs: 60_000, requestTimeoutMs: 5000,
+    },
+  });
+  const endpoints = [{ kind: 'cloudflare', url: ANNOUNCED }];
+  const all: Record<string, { status: string; revokedAt?: string; lastKnownUrl?: string; endpoints?: unknown[] }> = {
+    self: { status: 'active', lastKnownUrl: STORED },
+    announcedOnly: { status: 'active', endpoints },
+    both: { status: 'active', lastKnownUrl: STORED, endpoints },
+    revoked: { status: 'active', revokedAt: '2026-12-01T00:00:00Z', endpoints },
+    silent: { status: 'active' },
+  };
+  const machines = {
+    getActiveMachines: () => Object.entries(all).filter(([, e]) => isRegistryEntryActive(e)).map(([machineId, entry]) => ({ machineId, entry })),
+    getSigningPublicKeyPem: (id: string) => { if (id === 'announcedOnly') return 'KEY'; throw new Error('unreadable'); },
+  } as never;
+
+  it('reaches a machine that only announced an address; one with a stored address keeps it and stays first', () => {
+    expect(machineSendPeers(machines, 'self', resolver)).toEqual([
+      { machineId: 'both', url: STORED },
+      { machineId: 'announcedOnly', url: ANNOUNCED, publicKeyPem: 'KEY' },
+    ]);
+  });
+
+  it('uses stored addresses alone while the resolver is missing', () => {
+    expect(machineSendPeers(machines, 'self', undefined).map((p) => p.machineId)).toEqual(['both']);
   });
 });
 

@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "slug": "group-marks-for-every-machine-and-quicker-tests",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T15:22:02.206Z",
+  "artifactPath": "upgrades/side-effects/group-marks-for-every-machine-and-quicker-tests.md",
+  "artifactSha256": "6d81f60ab0ed0f5a8ec8fe278ba77256742359f980a85e5f84c216aace51a5d9",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/HandoffWireTransport.ts",
+    "src/core/handoffReceiverWiring.ts",
+    "src/core/resolveMeshPeerUrl.ts",
+    "tests/e2e/planned-handoff-e2e.test.ts",
+    "tests/e2e/reply-marker-cross-machine-e2e.test.ts",
+    "tests/helpers/ecosystemFixture.ts",
+    "tests/integration/ecosystem-idea-service.test.ts",
+    "tests/integration/instar-worktree-create.test.ts",
+    "tests/integration/migration-guarantee.test.ts",
+    "tests/unit/HandoffWireTransport.test.ts",
+    "tests/unit/framework-id-ratchet.test.ts",
+    "tests/unit/handoff-receiver-wiring.test.ts",
+    "tests/unit/resolve-mesh-peer-url.test.ts",
+    "tests/unit/standards-registry-asset.test.ts",
+    "tests/unit/voice-transcription-local.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One correction of the senders between machines and one change of test files; no authority, timer, route or setting is added.",
+  "eli16Path": "upgrades/side-effects/marks-for-every-machine-and-quicker-tests.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-marks-for-every-machine-and-quicker-tests.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dd3b1be68469f10b837db60c86054d24d1ff1b6bbc43238a1dfdebbbd7be6f41",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T15:22:03.017Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

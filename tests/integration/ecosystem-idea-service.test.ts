@@ -1,5 +1,5 @@
 /** The service against real git on a local fixture (docs/specs/ecosystem-idea-pipeline.md): cursor, stages, admission, launch, failure. */
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,16 +10,27 @@ import { GitSourceSearch } from '../../src/ecosystem/sourceSearch.js';
 import { orderFiles } from '../../src/ecosystem/projectFetch.js';
 import { EpochFencedError } from '../../src/ecosystem/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { fakeSearch, gitIn, makeFixtureProject, scriptedCaller, GOOD_GOAL, PLANTED } from '../helpers/ecosystemFixture.js';
+import { copyFixtureProject, fakeSearch, gitIn, makeFixtureProject, scriptedCaller, GOOD_GOAL, PLANTED } from '../helpers/ecosystemFixture.js';
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/ecosystem-idea-service.test.ts' }); });
 
+// The project every case starts from is built once; each case gets its own copy. The hostile script in all
+// copies writes the one marker below, so an execution in any case is seen by the case that checks it.
+let templateRoot: string;
+let template: string;
+let marker: string;
+beforeAll(() => {
+  templateRoot = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'eco-template-'));
+  marker = path.join(templateRoot, 'EXECUTED');
+  template = makeFixtureProject(templateRoot, marker).dir;
+});
+afterAll(() => { if (templateRoot) SafeFsExecutor.safeRmSync(templateRoot, { recursive: true, force: true, operation: 'tests/integration/ecosystem-idea-service.test.ts' }); });
+
 function setup(over: Partial<EcosystemIdeaServiceOptions> = {}, fixtureRepo = 'o/project') {
   const root = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'eco-svc-'));
   dirs.push(root);
-  const marker = path.join(root, 'EXECUTED');
-  const project = makeFixtureProject(root, marker);
+  const project = copyFixtureProject(template, root);
   const dir = path.join(root, 'state');
   const ledger = new EcosystemLedger({ dir, machineId: () => 'm1' });
   ledger.append('watchlist-add', { repo: fixtureRepo, addedBy: 'test', reason: 't' }, 0);
