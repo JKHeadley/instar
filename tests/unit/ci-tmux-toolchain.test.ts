@@ -4,7 +4,7 @@ import yaml from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
 type Step = { name?: string; run?: string; uses?: string };
-const workflow = yaml.load(readFileSync('.github/workflows/ci.yml', 'utf8')) as {
+const workflow = yaml.load(readFileSync('.github/workflows/main-tests.yml', 'utf8')) as {
   jobs: Record<string, { steps: Step[] }>;
 };
 

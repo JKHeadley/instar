@@ -334,9 +334,21 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
       } catch { return null; } // @silent-fallback-ok: an unreadable pull request stays an open survivor
     },
     async hostMainRun() {
-      const raw = await readRepositoryResource(`actions/workflows/${HOST_MAIN.workflow}/runs?branch=main&event=push&status=completed&per_page=100`,
+      const raw = await readRepositoryResource(`actions/workflows/${HOST_MAIN.workflow}/runs?branch=main&status=completed&per_page=100`,
         '[.workflow_runs[] | {id, sha: .head_sha, conclusion}]');
-      try { return raw ? newestHostMainRun(JSON.parse(raw)) : null; } catch { return null; } // @silent-fallback-ok: unreadable is no answer
+      try {
+        let rows = raw ? JSON.parse(raw) as Array<{ id: number }> : null;
+        // A red whose test jobs never started says nothing about main: the run before it counts.
+        for (let left = 5; left > 0; left--) {
+          const run = rows ? newestHostMainRun(rows) : null;
+          if (!rows || !run || run === 'none' || !run.red) return run;
+          const jobs = await readRepositoryResource(`actions/runs/${run.id}/jobs?per_page=100&filter=latest`, '[.jobs[] | select(.conclusion != "skipped") | .name]');
+          if (!jobs) return null;
+          if ((JSON.parse(jobs) as string[]).some(isTestJob)) return run;
+          rows = rows.filter((r) => r.id !== run.id);
+        }
+        return null;
+      } catch { return null; } // @silent-fallback-ok: unreadable is no answer
     },
     async hostRunFailures(id) {
       const raw = await readRepositoryResource(`actions/runs/${id}/jobs?per_page=100&filter=latest`,

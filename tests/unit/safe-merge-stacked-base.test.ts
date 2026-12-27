@@ -83,9 +83,10 @@ describe('stacked guard composed with dependent retargeting (fakes only)', () =>
       events.push('child'); return child;
     };
     const writes = () => events.filter(e => e === 'PATCH' || e === 'POST' || e === 'merge');
-    const run = () => runStackedMergeWithGuard({
+    const run = (hasDependents?: () => boolean) => runStackedMergeWithGuard({
       expectedBaseSha: base,
       pinnedHead: head,
+      hasDependents,
       readCurrentPr: async () => { events.push('pr'); return opts.pr ?? readyPr; },
       readLiveMain: async () => {
         events.push('main');
@@ -101,8 +102,20 @@ describe('stacked guard composed with dependent retargeting (fakes only)', () =>
       prepare: () => stackedBranchProtection({ repo, pr: 1, pinnedHead: head, api }),
       merge: async (moved: number[]) => { events.push('merge'); return { status: 0, moved }; },
     });
-    return { events, writes, run };
+    const counted = () => stackedBranchProtection({ repo, pr: 1, pinnedHead: head, api, listOnly: true }).length > 0;
+    return { events, writes, run, counted };
   }
+
+  it('counting dependents writes nothing; with one, or with an unread count, the check still precedes the first write', async () => {
+    for (const unread of [false, true]) {
+      const gh = fakeGitHub();
+      const guarded = await gh.run(unread ? () => { throw new Error('502'); } : gh.counted);
+      expect(guarded.prepared).toEqual([7]);
+      const beforeWrite = gh.events.slice(0, gh.events.indexOf('PATCH'));
+      expect(beforeWrite).toEqual(expect.arrayContaining(['pr', 'main', 'health']));
+      expect(gh.events.slice(-4)).toEqual(['pr', 'main', 'health', 'merge']);
+    }
+  });
 
   it('checks eligibility before any dependent write, then re-guards fresh before the merge', async () => {
     const gh = fakeGitHub();

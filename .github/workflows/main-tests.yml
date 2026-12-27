@@ -1,0 +1,167 @@
+name: Main tests
+
+# The whole test set on Linux and Node 22, for main: every file once, in three parts per kind. Our own machine has
+# tested each landing before (Local Verify, the only required check); this is the second look with another system.
+#
+# WHEN. Every landing and the clock ask, `due` answers (.github/scripts/main-tests-due.mjs): once an hour if something
+# has landed, at once after a red run if something has landed since, never the same commit again. By hand at any time.
+# A run that tests nothing ends as CANCELLED, never as a success, so the newest success or failure here is always
+# a real answer. src/localVerify/hostMain.ts reads it.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time; behind the running one waits only the newest. A start by hand has its own place, so that a landing
+# does not push it out.
+concurrency:
+  group: main-tests-${{ github.event_name == 'workflow_dispatch' && 'by-hand' || 'due' }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  due:
+    name: Is a test due
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Only to cancel this run when nothing is to be tested.
+      actions: write
+    outputs:
+      go: ${{ steps.due.outputs.go }}
+      base: ${{ steps.due.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/main-tests-due.mjs
+
+  unit:
+    name: Unit Tests (shard ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    needs: due
+    if: needs.due.outputs.go == 'true'
+    timeout-minutes: 60
+    strategy:
+      # Don't cancel other shards if one fails — we want the full picture.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # lint-template-sha-history walks `git log -- src/templates/scripts/
+          # telegram-reply.sh` to assert every historical SHIPPED content is
+          # in the migrator's prior-shipped set. A shallow clone (default
+          # depth=1) defeats that — and silently rubber-stamps the assertion.
+          fetch-depth: 0
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+          GIT_HTTP_LOW_SPEED_TIME: '60'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Ensure tmux
+        run: bash .github/scripts/setup-ci-tmux.sh
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      # vitest shard syntax: --shard=<index>/<total>. Each runner executes a
+      # deterministic disjoint slice of the test files; union is the full suite.
+      - run: npm test -- --shard=${{ matrix.shard }}/3
+        env:
+          INSTAR_TEST_WORKERS: '3'
+          # The audits of a change look at everything that landed since the last tested commit.
+          AUDIT_CHANGE_KIND: ${{ needs.due.outputs.base != '' && 'push' || '' }}
+          AUDIT_CHANGE_BASE_SHA: ${{ needs.due.outputs.base }}
+          AUDIT_CHANGE_HEAD_SHA: ${{ needs.due.outputs.base != '' && github.sha || '' }}
+      - name: Working-tree integrity check
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::Test suite mutated the working tree. SafeGitExecutor / SafeFsExecutor likely bypassed."
+            git status --porcelain
+            git diff
+            exit 1
+          fi
+
+  integration:
+    name: Integration Tests (shard ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    needs: due
+    if: needs.due.outputs.go == 'true'
+    # 50 was cancelling green-in-progress runs: main itself was cancelled at 50 min on
+    # 2026-11-10 (run 42878286348), and the conversations release adds about 15 min of
+    # multi-machine graph suites. Same bound as the E2E job.
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Ensure tmux
+        run: bash .github/scripts/setup-ci-tmux.sh
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm run test:integration -- --shard=${{ matrix.shard }}/3
+      - name: Working-tree integrity check
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::Integration tests mutated the working tree. SafeGitExecutor / SafeFsExecutor likely bypassed."
+            git status --porcelain
+            git diff
+            exit 1
+          fi
+
+  e2e:
+    name: E2E Tests (shard ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    needs: due
+    if: needs.due.outputs.go == 'true'
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The compiled preflight E2E runs lint, whose deferral-carrier ratchet
+          # needs origin/main and its merge base to inspect the actual PR diff.
+          fetch-depth: 0
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+          GIT_HTTP_LOW_SPEED_TIME: '60'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Ensure tmux
+        run: bash .github/scripts/setup-ci-tmux.sh
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      # E2E subprocesses exercise the compiled CLI and registry in this checkout.
+      # The separate build job has its own filesystem and cannot supply dist/.
+      - run: npm run build
+      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/3
+      - name: Working-tree integrity check
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::E2E tests mutated the working tree. SafeGitExecutor / SafeFsExecutor likely bypassed."
+            git status --porcelain
+            git diff
+            exit 1
+          fi

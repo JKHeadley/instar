@@ -411,19 +411,20 @@ describe('ruleset review policy — request the approval up front, never a revie
 });
 
 describe('ACTIONS_FLOOR_CONTEXTS — one shared floor incl. the classic-protection contexts (local-verify-merge-authority §3)', () => {
-  // The names as ci.yml gives them: a job renamed there but not in the floor could never be satisfied.
-  const jobs = (yaml.load(fs.readFileSync('.github/workflows/ci.yml', 'utf8')) as {
+  // The names as the workflows give them: a job renamed there but not in the floor could never be satisfied.
+  const jobsOf = (file: string) => (yaml.load(fs.readFileSync(`.github/workflows/${file}`, 'utf8')) as {
     jobs: Record<string, { name: string; strategy?: { matrix?: { shard?: number[] } } }>;
   }).jobs;
-  const CLASSIC = ['lint', 'integration', 'e2e', 'build', 'unit'].flatMap(id =>
-    (jobs[id].strategy?.matrix?.shard ?? [0]).map(shard => jobs[id].name.replace('${{ matrix.shard }}', String(shard))));
+  const PINS = [['ci.yml', 'lint'], ['main-tests.yml', 'integration'], ['main-tests.yml', 'e2e'], ['ci.yml', 'build'], ['main-tests.yml', 'unit']].flatMap(([file, id]) => {
+    const job = jobsOf(file)[id];
+    return (job.strategy?.matrix?.shard ?? [0]).map(shard => ({
+      context: job.name.replace('${{ matrix.shard }}', String(shard)), workflowPath: `.github/workflows/${file}`, appSlug: 'github-actions',
+    }));
+  });
+  const CLASSIC = PINS.map(p => p.context);
 
-  it('pins exactly the test, type and build jobs of ci.yml, each bound to ci.yml + github-actions', () => {
-    expect(CLASSIC_PROTECTION_CONTEXTS_PINNED.map(p => p.context)).toEqual(CLASSIC);
-    for (const pin of CLASSIC_PROTECTION_CONTEXTS_PINNED) {
-      expect(pin.workflowPath).toBe('.github/workflows/ci.yml');
-      expect(pin.appSlug).toBe('github-actions');
-    }
+  it('pins exactly the test, type and build jobs, each bound to the workflow that has it + github-actions', () => {
+    expect(CLASSIC_PROTECTION_CONTEXTS_PINNED).toEqual(PINS);
   });
 
   it('is REQUIRED_CONTEXTS_FLOOR plus those, deduplicated, without instar/local-verify', () => {

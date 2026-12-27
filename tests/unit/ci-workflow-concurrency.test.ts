@@ -21,10 +21,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import yaml from 'js-yaml';
 
-const CI_PATH = join(process.cwd(), '.github/workflows/ci.yml');
 
-function loadCi(): Record<string, unknown> {
-  const parsed = yaml.load(readFileSync(CI_PATH, 'utf8'));
+function loadCi(file = 'ci.yml'): Record<string, unknown> {
+  const parsed = yaml.load(readFileSync(join(process.cwd(), '.github/workflows', file), 'utf8'));
   // A workflow that does not parse as a mapping is a broken workflow, not a pass.
   expect(parsed).toBeTypeOf('object');
   return parsed as Record<string, unknown>;
@@ -62,9 +61,16 @@ describe('ci.yml concurrency invariant', () => {
   it('keeps the test jobs at the number the capacity math assumes', () => {
     // Not a style check: 20 jobs run at once for the whole account, and these nine hold their places for the
     // whole run. If they grow, the question of capacity has to be re-opened deliberately.
-    const jobs = loadCi().jobs as Record<string, { strategy?: { matrix?: Record<string, unknown[]> } }>;
+    const jobs = loadCi('main-tests.yml').jobs as Record<string, { strategy?: { matrix?: Record<string, unknown[]> } }>;
     const places = ['unit', 'integration', 'e2e'].map((id) =>
       Object.values(jobs[id].strategy!.matrix!).reduce((n, values) => n * values.length, 1));
     expect(places).toEqual([3, 3, 3]);
+  });
+
+  it('the long tests of main run one at a time, and a landing does not push out a start by hand', () => {
+    const c = loadCi('main-tests.yml').concurrency as { group: string; 'cancel-in-progress': unknown };
+    expect(c['cancel-in-progress']).toBe(false);
+    expect(c.group).toContain("github.event_name == 'workflow_dispatch' && 'by-hand' || 'due'");
+    expect(c.group).toContain('github.ref');
   });
 });

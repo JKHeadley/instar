@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "slug": "group-hourly-long-tests-and-questions-asked-at-once",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T12:01:57.316Z",
+  "artifactPath": "upgrades/side-effects/group-hourly-long-tests-and-questions-asked-at-once.md",
+  "artifactSha256": "316a801ff2ae6a5a819f43daf5db3d54aa8f16b84f036d762a3529f1741ae3cd",
+  "coveredFiles": [
+    ".github/scripts/main-tests-due.mjs",
+    ".github/workflows/ci.yml",
+    ".github/workflows/main-tests.yml",
+    ".github/workflows/newer-node-daily.yml",
+    "scripts/safe-merge.mjs",
+    "src/localVerify/hostMain.ts",
+    "src/localVerify/serviceSeams.ts",
+    "tests/integration/safe-merge-asks-together.test.ts",
+    "tests/unit/ci-tmux-toolchain.test.ts",
+    "tests/unit/ci-workflow-concurrency.test.ts",
+    "tests/unit/ci-workflow-timeouts.test.ts",
+    "tests/unit/localVerify/serviceSeams-listOpenPrs.test.ts",
+    "tests/unit/main-tests-due.test.ts",
+    "tests/unit/safe-merge-hardening.test.ts",
+    "tests/unit/safe-merge-stacked-base.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A new workflow decides when the long tests of main start, and the merge step asks in a new order, so sessions that did not write them read both. No authority is added.",
+  "eli16Path": "upgrades/side-effects/hourly-long-tests-and-questions-asked-at-once.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-hourly-long-tests-and-questions-asked-at-once.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0917cd8a865f5b11767664667b92b180111d66eba4be51e0b9e20b5dab63f120",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T12:01:57.987Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/main-tests-due.test.ts",
+      "howCaught": "The tests start at most once an hour or after a red run with a newer landing, never twice for one commit; each case turns red if that changes."
+    }
+  }
+}
