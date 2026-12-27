@@ -155,6 +155,8 @@ export interface OriginAuditRecord {
 }
 export interface OriginListQuery {
   cursor?: string;
+  /** Newest first; without it the list runs from the oldest. One machine's own list only, not the pool's merge. */
+  order?: 'newest';
   limit?: number;
   machineId?: string;
   originId?: string;

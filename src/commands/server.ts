@@ -34192,6 +34192,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               });
               loop.start();
               _cosLoop = loop;
+              if (_workBoardRuntime) _workBoardRuntime.onTap = (cardId) => { void loop.onCardTap(cardId); };
               _cosOwnerOnlyTopicId = _cosTopicId;
               if (telegram) {
                 // §3 taps: Unpark / Confirm done. The adapter has verified the owner principal; a tap also

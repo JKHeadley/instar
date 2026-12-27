@@ -1,9 +1,9 @@
 // Messages to you (docs/specs/console-features/people-settings.md, "Messages to you").
-// Message records need an operator session (PIN adapter b); the held count on Home
-// comes from /health and needs none.
+// The newest messages lead; what waits or was not sent is one quiet line at the end.
+// Message records need an operator session (PIN adapter b).
 
-import { buildMessagesPage, displayModel, heldHeadline } from './messages-model.js';
-import { el, setKids, pageHead, section, sheet, closeSheet, story, note, askLink, cantTell, askPin, operatorSession, forgetOperatorSession, firstPaint } from './ui.js';
+import { buildMessagesPage, displayModel, messageRows } from './messages-model.js';
+import { el, setKids, pageHead, section, sheet, closeSheet, story, note, cantTell, askPin, operatorSession, forgetOperatorSession, firstPaint } from './ui.js';
 import { legacyHref } from './nav-model.js';
 import { verifiedDisplayName, uniqueNamedChoices } from './display-identity.js';
 import { topicNameMap, isRealTopicName } from './topic-names.js';
@@ -22,9 +22,43 @@ async function opFetch(path, opts = {}) {
   } catch { return { ok: false, reason: 'the server could not be reached' }; }
 }
 
+const PAGE = 10;
+/** One tap looks through at most this many records; most are edits and the like at some times. */
+const LOOK = 600;
+/** How many messages the person asked to see, and how far back to look for them; the 30-second refresh keeps both. */
+let wanted = PAGE, reach = LOOK;
+/** The latest run paints; an older one that ends later does not. */
+let run = 0;
+
+/** The newest messages, read from the top each time so that their state is the present one. */
+async function newest(names) {
+  const rows = []; let cursor = null, read = 0;
+  do {
+    const r = await opFetch(`/telegram/origins?order=newest&limit=${read ? 100 : wanted * 2 > 100 ? 100 : wanted * 2}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+    if (!r.ok || !Array.isArray(r.data.records)) return rows.length ? { ok: true, rows: rows.slice(0, wanted), more: true, read, cut: true } : { ok: false, needsUnlock: r.needsUnlock };
+    rows.push(...messageRows(r.data.records, Date.now(), names));
+    read += r.data.records.length;
+    cursor = r.data.records.length ? r.data.cursor : null;
+  } while (cursor && rows.length <= wanted && read < reach);
+  return { ok: true, rows: rows.slice(0, wanted), more: rows.length > wanted || Boolean(cursor), read };
+}
+
+function messagesSection(list, showMore) {
+  if (!list.ok) return cantTell('The messages could not be read right now.');
+  const wrap = section({ id: 'recent', title: 'Newest messages', rows: list.rows, limit: list.rows.length || 1, empty: list.more ? 'The newest records hold no message. Look further back with the button.' : 'No message is recorded on this computer yet.',
+    onRow: (r) => { if (r.href) { location.hash = r.href; return; }
+      sheet({ title: r.main }, story([{ label: 'Written by', text: r.by }, { label: 'When', text: r.end || 'Time unavailable' }, ...(r.state ? [{ label: 'State', text: r.state }] : [])])); } });
+  wrap.querySelector('.list-count').remove(); // a count of what is shown says nothing about how many there are
+  if (list.more) wrap.append(el('button', { class: 'link-btn show-more', type: 'button', text: `Show ${PAGE} more`, onclick: showMore }));
+  wrap.append(note(list.cut ? 'Older messages could not be read right now.' : 'These are the messages recorded on this computer. A message sent from another one can be missing.'));
+  return wrap;
+}
+
 export async function renderMessages(main, ctx) {
   const { get } = ctx;
   const first = !main.querySelector('.msg-page');
+  const mine = ++run;
+  if (first) { wanted = PAGE; reach = LOOK; }
   if (first) firstPaint(main, el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: 'People' }), el('h1', { class: 'page-title skeleton', text: 'Loading' })));
   // A locked page is not re-polled against the PIN-gated routes every 30 s: only the
   // first render (and a render after an unlock) asks for the records.
@@ -33,19 +67,20 @@ export async function renderMessages(main, ctx) {
   const [status, health, display, topics] = await Promise.all([locked ? denied : opFetch('/telegram/origins/status'), get('/health'), locked ? denied : opFetch('/telegram/origin-display'), get('/telegram/topics?scope=pool')]);
   const dm = displayModel(display);
   const names = { ...(dm.ok ? Object.fromEntries(dm.topics.filter((t) => isRealTopicName(t.name, t.id)).map((t) => [String(t.id), t.name])) : {}), ...topicNameMap(topics) };
-  const page = buildMessagesPage(status, health, Date.now(), names);
+  let page = buildMessagesPage(status, health);
+  const list = page.ok ? await newest(names) : null;
+  if (list && list.needsUnlock) page = buildMessagesPage(denied, health); // the unlock ran out between the two reads
+  if (mine !== run) return;
   const refresh = () => renderMessages(main, ctx);
 
   const heading = pageHead({ eyebrow: 'People', headline: 'Messages to you' });
   if (!page.ok) {
-    const hf = page.heldForward;
-    const unlock = status.needsUnlock ? el('div', { class: 'need-card' },
+    const unlock = page.needsUnlock ? el('div', { class: 'need-card' },
       el('span', { class: 'need-title', text: 'Message records need your PIN' }),
       el('span', { class: 'need-sub', text: 'Who wrote each message is private to you. One unlock lasts about 15 minutes in this page.' }),
       el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Unlock', onclick: async () => { const a = await askPin({ title: 'Message records', explain: 'Unlock message records. Your PIN is not kept; the unlock lives in this page until it expires.', adapter: 'session' }); if (a) refresh(); } })) : null;
     setKids(main, el('div', { class: 'msg-page' },
-      heading, unlock || cantTell(page.reason), legacyLink(),
-      hf && hf.count ? delivery(heldHeadline(hf.count, hf.sessionReplies, hf.automaticMessages, hf.otherMessages), 'attn') : null));
+      heading, unlock || cantTell(page.reason), legacyLink(), waitingNote(page.waiting)));
     return;
   }
 
@@ -55,23 +90,19 @@ export async function renderMessages(main, ctx) {
     el('span', { class: 'acct-line', text: dm.ok ? [dm.defaults.machine && 'machine', dm.defaults.harness && 'app', dm.defaults.model && 'model'].filter(Boolean).join(' · ') || 'nothing' : `Couldn't read the settings: ${dm.reason}.` }));
 
   setKids(main, el('div', { class: 'msg-page' },
-    heading, legacyLink(),
-    page.tone === 'ok' ? (page.sub ? note(page.sub) : null) : delivery(page.headline, page.tone, page.sub, page.facts),
+    heading,
     el('div', { class: 'page-sections' },
-      page.rows.length ? section({ id: 'held', title: 'Where delivery is delayed', rows: page.rows, onRow: (r) => sheet({ title: r.main },
-        story([{ label: 'What happened', text: r.sub }, { label: 'Affected replies', text: String(r.count) },
-          { label: 'Oldest delay', text: r.end || 'Time unavailable' },
-          { label: 'Who handles it', text: 'I need to restore delivery. You do not need to resend these replies.' }])) }) : null,
+      messagesSection(list, async (ev) => { ev.currentTarget.disabled = true; wanted = list.rows.length + PAGE; reach = list.read + LOOK; await refresh(); })),
+    legacyLink(),
+    el('div', { class: 'page-sections' },
       el('section', { class: 'list-section' }, el('div', { class: 'list-head' }, el('h2', { class: 'eyebrow', text: 'Settings' })), el('div', { class: 'list-rows' }, settingsRow)),
-      page.notReady.length ? section({ id: 'recording', title: 'Recording details', rows: page.notReady, collapsed: true, empty: 'Every part of message recording is ready.' }) : null,
-    )));
+      page.notReady.length ? section({ id: 'recording', title: 'Recording details', rows: page.notReady, collapsed: true, empty: 'Every part of message recording is ready.' }) : null),
+    waitingNote(page.waiting)));
 }
 
-function delivery(summary, tone, sub, facts = []) {
-  return el('section', { class: 'hero', 'data-tone': tone },
-    el('h2', { class: 'eyebrow', text: 'Delivery' }),
-    el('p', { text: summary }), sub ? el('p', { text: sub }) : null,
-    facts.map((f) => el('p', { text: `${f.n} ${f.label}` })), askLink(summary));
+/** Last on the page: a fault of ours is told, and stays small. */
+function waitingNote(words) {
+  return words ? el('div', { class: 'page-sections' }, note(words)) : null;
 }
 
 function legacyLink() {

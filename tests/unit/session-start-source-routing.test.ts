@@ -100,6 +100,18 @@ describe('session-start hook routes on the stdin source (§9.1)', () => {
     }
   });
 
+  it('finds the matching file although a second pattern matches nothing, also in zsh', () => {
+    fs.mkdirSync(path.join(projectDir, 'logs'));
+    fs.writeFileSync(path.join(projectDir, 'logs', 'run-A7.log'), '');
+    const envFile = path.join(projectDir, 'env.sh');
+    run('{"source":"startup"}', { CLAUDE_ENV_FILE: envFile });
+    // Claude Code reads the file before each command. Linux machines without zsh check the bash half.
+    for (const shell of ['bash', ...(fs.existsSync('/bin/zsh') ? ['/bin/zsh'] : [])]) {
+      const r = spawnSync(shell, ['-c', '. "$1"; n=$(ls logs/*A7* logs/*a7x* 2>/dev/null | wc -l); echo $n', shell, envFile], { cwd: projectDir, timeout: 20_000 });
+      expect(`${r.stdout}${r.stderr}`.trim(), shell).toBe('1');
+    }
+  });
+
   it('is bounded when stdin is an open pipe that never closes', async () => {
     const started = Date.now();
     const out = await new Promise<string>((resolve) => {

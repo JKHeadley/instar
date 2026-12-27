@@ -168,29 +168,27 @@ with the operator session (`X-Instar-Operator-Session`), **Unlock with PIN** on 
 - Settings are a drill-down tile, so the most common change takes three taps.
 
 **The new design.**
-- *Arrival:* The title stays **Messages to you**. Show the unlock prompt if needed, then a neutral **Open the message log** link. Delivery details follow the link and use `/health` `telegramOrigin.heldForward` plus status. The quick summary separates `sessionReplies`, `automaticMessages`, and `otherMessages`; it never calls all held sends “replies.” For example: “1 reply and 23 automatic messages are held on this machine.” If the breakdown is unavailable, say “24 messages are held.” A held send is a delivery problem Echo owns, not a feature or an operator task. Expired messages appear only when present; incomplete recording is explained in the detail section. Whether the footer is shown is the first line of Settings, not a fact.
-- *Layout:* (1) **Open the message log** links to the legacy tab showing who wrote each message. (2) **Where delivery is delayed** when any — named conversations stay distinct; anonymous sends with the same cause become one row with the affected count and oldest delay. The sheet says what happened and that Echo owns restoring delivery, without raw operation IDs. The rows come from `held[]` in `/telegram/origins/status` (`src/messaging/telegram-origin/TelegramOriginRuntime.ts:266`). (3) **Settings** — the **Footer on messages** row → settings sheet. (4) **Recording details**, collapsed, only when some part of recording is not ready.
+- *Arrival:* The title stays **Messages to you**. After the unlock the ten newest messages stand first. The page is about the messages; whether one waits to be sent is our own work and never a headline, a count at the top or a section.
+- *Layout:* (1) **Newest messages**: conversation, who wrote it (computer, app, model, or "Automatic"), when, and one word on its state only when it did not simply arrive. A tap opens the conversation; a message outside the topics has none here and opens a small sheet. **Show 10 more** goes on behind them, and also looks further back when the newest records hold fewer than ten messages. (2) **Open the message log** links to the legacy tab. (3) Settings. (4) Recording details. (5) At the very end one quiet line, only when there is something to say: messages still waiting, and apart from them messages not sent in time. It promises no repair.
 - *Primary action:* reading. The settings sheet: "Show who wrote each message" master switch, then machine / app / model switches, a "For one conversation" picker with "Same as everywhere" — one Save, conflict shown as "Changed elsewhere — reload to see it".
 - *Secondary:* a "Recording details" disclosure holds the parts of recording that are not ready, verbatim for support.
-- *Recent messages, later:* a native list (conversation, time, "Mac Studio · Claude Code · Opus 5.5", delivered/held/failed dot, tap for the full record in plain labels, Load more) is built only when the server can return the newest messages first. `GET /telegram/origins` takes a `limit`, a `cursor` and exact-match filters and nothing else (`src/server/telegramOriginRoutes.ts:141`–`:149`), so a native page could not promise "recent". Asked for as feedback fb-bd38d155-5ea; until it lands, the legacy tab keeps the log.
-- *Honest states:* operator session missing → one unlock card ("Message records need your PIN") using the shared PIN sheet with adapter (b): `POST /dashboard/unlock`, the session token held in page memory only until its server expiry (15 minutes by default, `src/server/DashboardOperatorSessionStore.ts:18`), then asked again; the raw PIN is not kept; status unavailable → can't tell, held count never shown as zero; pool audit failing → local list with "Only this machine's messages — the others didn't answer"; `topicsMayBeIncomplete` → "Some conversations aren't listed".
-- *Multi-machine:* held messages are this machine's (the status route is local); the page says "on this machine" when the pool has more than one. When the native message log arrives it uses `scope=pool` with a coverage line ("All 3 machines" / "This machine only").
+- *Newest messages:* `GET /telegram/origins?order=newest` with the cursor of the page before. Only this computer's own list can be read from the newest on; with `scope=pool` the server refuses the order, because the pool merges its machines from the oldest on. Edits, reactions and "is typing" are records too and get no row, and neither does what was ended on purpose before it left: a second copy, a draft handed back to its author, a message replaced by another. A record without an ending never looks as if it had arrived. The records hold no text, so the page shows none.
+- *Honest states:* operator session missing → one unlock card ("Message records need your PIN") using the shared PIN sheet with adapter (b): `POST /dashboard/unlock`, the session token held in page memory only until its server expiry (15 minutes by default, `src/server/DashboardOperatorSessionStore.ts:18`), then asked again; the raw PIN is not kept; status unavailable → can't tell, held count never shown as zero; the list alone unreadable → "The messages could not be read right now", settings and log stay; a list that breaks off keeps what was read and says so.
+- *Multi-machine:* one line under the list says that these are the messages recorded on this computer and that one sent from another computer can be missing. The waiting line says "from this computer".
 - *Rough sketch:*
 ```
 ┌ Messages to you ────────────────┐
+│ NEWEST MESSAGES                 │
+│ Example garden        3 min ago │
+│ Garden Mac · Claude Code      › │
+│ …                               │
+│ Show 10 more                    │
+├─────────────────────────────────┤
 │ Open the message log          ↗ │
-├ Delivery ───────────────────────┤
-│ 1 reply, 2 automatic messages   │
-│ are held on this machine.       │
-│ Oldest since 09:40.             │
-│ held 3 · expired 0 · recording on│
-├ Held messages ──────────────────┤
-│ ▌Instar 2.0             42 min  │
-│ ▌waiting to be routed through │
-│ ▌the machine that holds it    › │
 ├ Settings ───────────────────────┤
 │ Footer on messages: shown     › │
 │ ▸ Recording details             │
+│ 1 message is still waiting …    │
 └─────────────────────────────────┘
 ```
 
@@ -200,8 +198,7 @@ Nothing cut; the support fields move under "Recording details".
 
 **Data.** Existing: `/health` (`telegramOrigin.heldForward`), `/telegram/origins/status`
 (its `held[]` list, confirmed at build), `/telegram/origin-display`, `/dashboard/unlock`.
-Later, with the native message log: `/telegram/origins?scope=pool` and
-`/telegram/origins/:id`, once a newest-first option exists (fb-bd38d155-5ea).
+The list: `/telegram/origins?order=newest`.
 
 **Effort and order.** M. README step 3; introduces the adapter-(b) operator session in the console.
 

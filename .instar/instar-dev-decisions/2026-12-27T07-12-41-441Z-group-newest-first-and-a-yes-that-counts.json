@@ -1,0 +1,200 @@
+{
+  "ts": "2026-12-27T07:12:41.441Z",
+  "slug": "group-newest-first-and-a-yes-that-counts",
+  "headCommit": "1125e970d28c49e0465bffc932fcc5483b5b6568",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 15,
+  "loc": 636,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/messages-model.js",
+      "dashboard/console/messages.js",
+      "dashboard/console/work-model.js",
+      "dashboard/console/work.js",
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffStore.ts",
+      "src/core/ChiefOfStaffWaitCards.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/WorkBoardRuntime.ts",
+      "src/core/WorkCardStore.ts",
+      "src/data/awareness/chief-of-staff-measured-done-items.md",
+      "src/messaging/telegram-origin/OriginStoreBackend.ts",
+      "src/messaging/telegram-origin/StoreTypes.ts",
+      "src/server/telegramOriginRoutes.ts"
+    ],
+    "addedLines": 458,
+    "deletedLines": 178
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ffa05743bd96ee29f269ad8f2ca32cd1dde70ca091e60c1771562558bad03f06",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A page lists what its title says, an answer runs the close that exists with all its checks, and one shell option is set; no new proof level, route, timer or setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T07-12-14-722Z-group-newest-first-and-a-yes-that-counts-5797e2c6.json",
+      "hash": "e16c60eb69dbf08290f92b58cb80e449096d735d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-newest-first-and-a-yes-that-counts.md",
+      "hash": "3347b4196b860c7327412467ef8e7f77a9eb3a53",
+      "stagedHash": "3347b4196b860c7327412467ef8e7f77a9eb3a53"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 263
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 2952
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1858
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/messages-model.js",
+        "added": 41,
+        "deleted": 85,
+        "baseBlob": "6e759e9f3d067f295d2e87ff5ad91d18f50df8c4",
+        "stagedBlob": "a734a1ce3834e4e5672b06b4ad7b7a6850649dba"
+      },
+      {
+        "path": "dashboard/console/messages.js",
+        "added": 53,
+        "deleted": 22,
+        "baseBlob": "489ca408a371aa998d8b537034ee276b69f88077",
+        "stagedBlob": "80b82228fc0bfec53e63f3dcae47cefd84191590"
+      },
+      {
+        "path": "dashboard/console/work-model.js",
+        "added": 33,
+        "deleted": 15,
+        "baseBlob": "560d188fb57f3eba8d325f463bc2618a261afe1b",
+        "stagedBlob": "db3fcd30ee575104d7ca48b9982a9bfa09362168"
+      },
+      {
+        "path": "dashboard/console/work.js",
+        "added": 36,
+        "deleted": 20,
+        "baseBlob": "22eed2e5bfabdb05d00901f5eb0dd32fb3d00448",
+        "stagedBlob": "98f58dd2d4359127f5d049b6acc7b60f04fd90c4"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "e22215f353a9393b3e4b4eccb835d9f7e9d34d9f",
+        "stagedBlob": "21c4834a4b87ebb837fd7fabd5d5d40112cf51ba"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 99,
+        "deleted": 8,
+        "baseBlob": "fce8574c41de07998f50f4e30f269c007d478e48",
+        "stagedBlob": "ba7ef37b971c7fa7f655009fb85f7ef0ff6e3f66"
+      },
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 46,
+        "deleted": 8,
+        "baseBlob": "93d11db933c050d5e9544a87388f85a8250e19be",
+        "stagedBlob": "961d269856be001d8eac2cf112dbf3f39f15ac7f"
+      },
+      {
+        "path": "src/core/ChiefOfStaffWaitCards.ts",
+        "added": 119,
+        "deleted": 15,
+        "baseBlob": "28c826f83ff2b51e32f97f7522352f0f838324eb",
+        "stagedBlob": "634fc9296c2b81a1a9894a75d0297a6b9e74a91b"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "d8699a74ca07f99ca77dfea7019cc6ca7aeee503",
+        "stagedBlob": "087fc9c87a6ee01e1241cd146b3cd410ac19d2fa"
+      },
+      {
+        "path": "src/core/WorkBoardRuntime.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "670f4b583301e231dec4c21ce203633f15706405",
+        "stagedBlob": "8f6eccf2dfa5132e0a1fed38d47a686dc57d28c5"
+      },
+      {
+        "path": "src/core/WorkCardStore.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "9b5316e1043eb0de5af96dac08dd2157f36263c4",
+        "stagedBlob": "eda00cbdc71b3d091ed207ce44f39c18ddc8498f"
+      },
+      {
+        "path": "src/data/awareness/chief-of-staff-measured-done-items.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ada93522e4ce0aed7d6d6b7e1b9c6779b5add3b6",
+        "stagedBlob": "15e3dfec99f55d67e9b7b643cd298717b90453cf"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginStoreBackend.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "e684f4109c5e2f704fce7287a0560bff03475bdc",
+        "stagedBlob": "cc88c942812533ff6677d7fe59a98dfc107ac478"
+      },
+      {
+        "path": "src/messaging/telegram-origin/StoreTypes.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "7c258090edda751b4ab2f8bb4d52b3ae26b14a31",
+        "stagedBlob": "ccac1f7cd5c414af9aa79989e28791b3d8f402f0"
+      },
+      {
+        "path": "src/server/telegramOriginRoutes.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "12473641d74d82d73c35b3251325308b9123eee8",
+        "stagedBlob": "222ec7bd450f107d0b05b1d5460ec05272297532"
+      }
+    ]
+  }
+}

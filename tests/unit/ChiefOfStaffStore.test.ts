@@ -16,6 +16,7 @@ import {
   ownerNeedsCompletionRecordKey,
   confirmsOwnerNeedsDecision,
   buildLinkedProgressEvent, linkedProgressRecordKey, foldLinkedProgress, boundProgressEvidenceIds, LINKED_PROGRESS_WRITER, COS_LIFECYCLE_EVENTS, unknownLifecycleEvents,
+  buildOwnerItemCheckEvent, doneItemCheckRef, ownerGoOnTime,
   type UnionEntry,
 } from '../../src/core/ChiefOfStaffStore.js';
 import { JOURNAL_KINDS, DEFAULT_RETENTION } from '../../src/core/CoherenceJournal.js';
@@ -58,6 +59,46 @@ describe('ChiefOfStaffStore — registration + retention', () => {
 });
 
 describe('ChiefOfStaffStore — schema (both sides of each boundary)', () => {
+  it("keeps the owner's Yes a close rests on, and drops an unfit one without losing the close", () => {
+    const yes = `wc:wc_${'a'.repeat(16)}:t:${'b'.repeat(16)}`;
+    const kept = (event: 'closed' | 'reopened', by: 'owner-tap' | 'chief-of-staff', ref?: string) => entry(buildLifecycleEvent(CK, event, hlc(2), by, iso(T0), ref ? { tapRef: ref } : {}), hlc(3)).data;
+    expect(kept('closed', 'owner-tap', yes)).toMatchObject({ event: 'closed', tapRef: yes });
+    for (const data of [kept('closed', 'owner-tap'), kept('closed', 'owner-tap', 'not a tap'), kept('closed', 'chief-of-staff', yes), kept('reopened', 'owner-tap', yes)]) {
+      expect(data).toMatchObject({ recordType: 'binding-lifecycle' }); expect(data).not.toHaveProperty('tapRef');
+    }
+    expect(foldBindingState([entry(buildBindingPut(bindingInput), hlc(2)), entry(buildLifecycleEvent(CK, 'closed', hlc(2), 'owner-tap', iso(T0), { tapRef: yes }), hlc(3))]).get(CK)!.closed).toBe(true);
+  });
+  it('a reopening that names its close undoes that close only, and resets the judgments only then, in whatever order the records arrive', () => {
+    const at = (n: number) => iso(T0 + n * 1000);
+    const binding = entry(buildBindingPut(bindingInput), hlc(1));
+    const close = (n: number) => entry(buildLifecycleEvent(CK, 'closed', hlc(1), 'owner-tap', at(n)), hlc(n));
+    const reopen = (n: number, closeHlc?: HlcTimestamp) => entry(buildLifecycleEvent(CK, 'reopened', hlc(1), 'owner-tap', at(n), closeHlc ? { closeHlc } : {}), hlc(n));
+    const check = (n: number) => entry(buildOwnerItemCheckEvent(CK, hlc(1), { itemId: 'ok', checked: true, checkRef: doneItemCheckRef(bindingInput.goal, 'ok', 'Owner happy'), at: at(n), who: 'owner', messageRef: 'm' }, `a${n}`), hlc(n));
+    const read = (...e: UnionEntry[]) => { const s = foldBindingState([binding, ...e]).get(CK)!; return { closed: s.closed, checked: Object.keys(s.ownerChecks), generations: s.measureEvents.length, goOn: ownerGoOnTime([binding, ...e], CK) }; };
+    const undone = { closed: false, checked: [], generations: 1, goOn: at(30) };
+    expect(read(check(5), close(10), reopen(30, hlc(10)))).toEqual(undone);
+    // Another close, written between the two on another machine, arrives before or after the reopening: it stays, and so do the judgments.
+    const kept = { closed: true, checked: ['ok'], generations: 0, goOn: '' };
+    expect(read(check(5), close(10), close(20), reopen(30, hlc(10)))).toEqual(kept);
+    expect(read(reopen(30, hlc(10)), close(10), check(5), close(20))).toEqual(kept);
+    // A close after the reopening closes; naming the later close, or none, undoes it as before.
+    expect(read(close(10), reopen(30, hlc(10)), close(40)).closed).toBe(true);
+    expect(read(check(5), close(10), close(20), reopen(30, hlc(20)))).toEqual(undone);
+    expect(read(check(5), close(10), close(20), reopen(30))).toEqual(undone);
+    // A close of an earlier list is not in force; an unfit reference names no close at all.
+    const closeOfEarlierList = (n: number) => entry(buildLifecycleEvent(CK, 'closed', hlc(0), 'owner-tap', at(n)), hlc(n));
+    expect(read(check(5), closeOfEarlierList(10), reopen(30, hlc(10)))).toEqual({ closed: false, checked: ['ok'], generations: 0, goOn: '' });
+    // It does not hide the close in force when it arrives late; and a reopening made on an earlier list undoes nothing.
+    expect(read(check(5), close(10), closeOfEarlierList(20), reopen(30, hlc(10)))).toEqual(undone);
+    expect(read(check(5), close(10), entry(buildLifecycleEvent(CK, 'reopened', hlc(0), 'owner-tap', at(30), { closeHlc: hlc(10) }), hlc(30)))).toEqual(kept);
+    expect(read(close(10), reopen(30, 'x' as never)).closed).toBe(true);
+    // A list changed AFTER a genuine reopening takes nothing from it; a reopening of the old list written after the change does nothing.
+    const relisted = (n: number) => entry(buildBindingPut(bindingInput), hlc(n));
+    expect(read(check(5), close(10), reopen(30, hlc(10)), relisted(35))).toEqual(undone);
+    expect(read(check(5), close(10), relisted(25), reopen(30, hlc(10)))).toEqual({ closed: false, checked: ['ok'], generations: 0, goOn: '' });
+    // A third list does not bring that one back.
+    expect(read(check(5), close(10), relisted(25), reopen(30, hlc(10)), relisted(35))).toEqual({ closed: false, checked: ['ok'], generations: 0, goOn: '' });
+  });
   it('accepts every record type via its builder', () => {
     expect(() => entry(buildTreePut(CK, 'app:cos', 'project'), hlc(1))).not.toThrow();
     expect(() => entry(buildBindingPut(bindingInput), hlc(2))).not.toThrow();

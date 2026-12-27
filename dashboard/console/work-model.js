@@ -185,7 +185,7 @@ export function cardRow(card) {
   if (card.mayHaveBeenHandedOver) notes.push('This may already have been handed over');
   if (card.mayHaveChangedOn) notes.push(`This card may have changed on ${machineWords(card.mayHaveChangedOnName, card.mayHaveChangedOn)}`);
   if (card.capacity) notes.push(capacityWords(card.capacity));
-  return { key: `card:${card.id}`, main: String(card.title || 'Untitled card'), sub: String(card.needLine || ''), notes, outward: Boolean(card.outward) };
+  return { key: `card:${card.id}`, main: yesOutcome(card) || String(card.title || 'Untitled card'), sub: String(card.needLine || ''), notes, outward: Boolean(card.outward) };
 }
 
 /** capacity.words carries a raw time; say the same thing with the time in words. */
@@ -263,13 +263,29 @@ export function neutralProjectAnswer(card) {
   return !card.recommendation || PROJECT_DIRECTIONS.includes(card.recommendation);
 }
 
-/** A project card that asks one yes-or-no question: its Done button is the owner's "Yes", with no note to write. */
-export function yesNoProjectQuestion(card) {
-  if (!neutralProjectAnswer(card)) return false;
-  const checks = cardBrief(card).checks; // one Yes must never answer an item the owner was not asked about
-  return checks.every((c) => c.status) && checks.filter((c) => c.status === 'needs-you').length === 1
-    && /^(?:Is this true\?|Do you) /.test(String(card.question.text));
+export const YES_CLOSE = 'Yes, close the project';
+/** A project card whose Yes closes the project: the server put that choice on the question, so its words are never guessed at. */
+export function closesProject(card) {
+  const options = card?.question?.options;
+  return chiefOfStaffCard(card) && Array.isArray(options) && options.length === 2 && options[0] === YES_CLOSE && options[1] === 'Not yet';
 }
+/** What the answers of such a card do: the question's sentences after the one the card already shows as its ask. */
+export function closeWords(card) {
+  const text = String(card?.question?.text || ''); const ask = cardBrief(card).ask;
+  return ask && text.startsWith(ask) ? text.slice(ask.length).trim() : text;
+}
+/**
+ * What became of the owner's Yes, in the server's sentence, while no newer question stands on the card; null before it is
+ * known. The card's title still asks for a decision then, so the sentence leads and nothing asks to be decided.
+ */
+export function yesOutcome(card) {
+  if (!chiefOfStaffCard(card) || card.question || (card.waitKind && card.waitKind !== 'confirm')) return null; // a finished card names no kind
+  const last = (card.questions || []).filter((q) => q.state !== 'replaced').at(-1);
+  const ask = cardBrief(card).ask;
+  return last?.answer === YES_CLOSE && ask && !String(last.text).startsWith(ask) ? ask : null;
+}
+/** A project card that the owner's own Yes finished: its Reopen brings the project back too. The server names it in the finish's id. */
+export function closedByYes(card) { return chiefOfStaffCard(card) && /:c:cos-yes-[0-9a-f]{16}$/.test(String(card.claim?.id || '')); }
 
 /** Whose turn it is, for the card's colour: you (light red), agent or others (light blue), nobody. */
 export function turnOf(card) { return card && ['you', 'agent', 'others', 'nobody'].includes(card.turn) ? card.turn : null; }
@@ -311,10 +327,10 @@ export function cardActions(card, { inSheet = false } = {}) {
   if (!closed) {
     // A card still waiting for approval has nothing done yet: it can only be dismissed as Not important.
     if (canClose(card)) { if (card.status !== 'needs-approval') add('close-done'); add('close-not-important'); } else add('archive');
-    if (yesNoProjectQuestion(card)) { // Yes is the main button and stands first; the delay comes second
-      for (const x of out) if (x.action === 'close-done') { x.label = 'Yes'; x.tone = 'primary'; } else if (x.action === 'answer') x.tone = 'quiet';
-      out.sort((x, y) => Number(y.action === 'close-done') - Number(x.action === 'close-done'));
-    }
+    // "Done" would stand beside "Yes, close the project" and do something else; "Not yet" takes the card off the list.
+    // After a Yes there is nothing left to answer or to close here.
+    const done = yesOutcome(card) !== null;
+    if (closesProject(card) || done) out.splice(0, out.length, ...out.filter((x) => x.action !== 'close-done' && !(done && x.action === 'close-not-important')));
   }
   if (inSheet) {
     if (card.status !== 'held' && !closed && card.status !== 'done') add('hold');
@@ -325,6 +341,7 @@ export function cardActions(card, { inSheet = false } = {}) {
     for (const x of out) if (x.action === 'unarchive') x.label = 'Reopen';
     return out.filter((x) => x.action !== 'reopen');
   }
+  if (closedByYes(card)) for (const x of out) if (x.action === 'reopen') x.label = 'Reopen project';
   return out;
 }
 
@@ -443,7 +460,7 @@ export function tapCovers(card, action, extra = {}) {
     case 'ask-again': lines.push({ label: 'Kind of question', text: String((card.stopAsking && card.stopAsking.about) || '') }, { label: 'Taking it back', text: `${askAgainLine(card)} Nothing else on this card changes.` }); break;
     case 'answer':
       lines.push({ label: 'Question', text: String((card.question && card.question.text) || '') });
-      if (card.recommendation && !yesNoProjectQuestion(card)) lines.push({ label: neutralProjectAnswer(card) ? 'How to reply' : 'The agent recommends', text: String(card.recommendation) });
+      if (card.recommendation && !closesProject(card)) lines.push({ label: neutralProjectAnswer(card) ? 'How to reply' : 'The agent recommends', text: String(card.recommendation) });
       lines.push({ label: 'Your answer', text: String(extra.answer || '') }); break;
     case 'confirm-done':
       lines.push({ label: 'Each done item and its evidence', items: claimEvidence(card).map((it) => `${it.text}: ${it.evidence.length ? it.evidence.join(' / ') : 'no evidence listed'}`) });
@@ -460,14 +477,14 @@ export function tapCovers(card, action, extra = {}) {
         : { label: 'Restoring', text: more ? 'This releases one of its archives. The card stays archived until every archive is released.' : 'The card comes back to the board.' });
       break;
     }
-    case 'reopen': lines.push({ label: 'Reopening', text: 'The card is not finished. From now on every finish of this card needs your sign-off.' }); break;
+    case 'reopen': if (closedByYes(card)) { lines.push({ label: 'Reopening', text: 'The project is open again, and the Chief of Staff checks it again.' }); break; }
+      lines.push({ label: 'Reopening', text: 'The card is not finished. From now on every finish of this card needs your sign-off.' }); break;
     case 'hold': lines.push({ label: 'Putting on hold', text: 'The agent stops work on this card until you release it. This always goes through.' }); break;
     case 'withdraw-approval': lines.push(card.phoneOnly
       ? { label: 'Stopping this app', text: 'The app stops running. Turning it back on comes in a later update. This always goes through.' }
       : { label: 'Withdrawing approval', text: `The agent stops and waits for your approval again. ${stopAskingLine(card) ? `${askAgainLine(card)} ` : ''}This always goes through.` }); break;
     case 'archive': lines.push({ label: 'Archiving', text: 'The card leaves the board. You can restore it later.' }); break;
     case 'close-done':
-      if (yesNoProjectQuestion(card)) { lines.push({ label: 'Question', text: String(card.question.text) }, { label: 'Your answer', text: 'Yes' }, { label: 'What happens', text: 'The question leaves your list. You can reopen it later.' }); break; }
       lines.push({ label: 'Your note', text: String(extra.note || '').trim() }, { label: 'Closing as done', text: 'The card moves to Done with your note. You can reopen it later.' }); break;
     case 'close-not-important': lines.push({ label: 'Your reason', text: String(extra.note || '').trim() }, { label: 'Closing as not important', text: 'The card is archived. The agent reads your reason before it raises a new card. You can reopen it later.' }); break;
     case 'redact': lines.push({ label: 'Removing for good', text: 'The card’s text is hidden from every read and its conversation is deleted. This cannot be undone.' }); break;
@@ -479,7 +496,7 @@ export function tapCovers(card, action, extra = {}) {
 export const CLOSE_TITLES = { 'close-done': 'Close as done', 'close-not-important': 'Close as not important' };
 /** The one line the PIN prompt says. */
 export function pinExplain(card, action) {
-  return `${card && card.phoneOnly && action === 'withdraw-approval' ? 'Stop this app' : action === 'close-done' && yesNoProjectQuestion(card) ? 'Answer yes' : CLOSE_TITLES[action] || actionLabel(action)}: “${String(card.title || '').slice(0, 80)}”. Your PIN confirms exactly what you were just shown.`;
+  return `${card && card.phoneOnly && action === 'withdraw-approval' ? 'Stop this app' : action === 'reopen' && closedByYes(card) ? 'Reopen project' : CLOSE_TITLES[action] || actionLabel(action)}: “${String(card.title || '').slice(0, 80)}”. Your PIN confirms exactly what you were just shown.`;
 }
 
 // ── refusals, in words ────────────────────────────────────────────────────
@@ -836,6 +853,7 @@ export function waitingWords(card, since, now = Date.now(), { short = false } = 
 /** The tile's one line under the title: a closed card says how it closed; an open one says its ask. */
 export function tileAsk(card, brief) {
   const c = isObj(card) ? card : {};
+  if (yesOutcome(c)) return ''; // it is the tile's title already
   if (c.closeout || c.status === 'archived' || c.status === 'done' || c.status === 'removed') return str(c.needLine);
   return (brief && brief.ask) || str(c.needLine);
 }

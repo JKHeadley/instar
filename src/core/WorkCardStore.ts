@@ -1432,7 +1432,10 @@ const TERMINAL_OUTCOMES: ReadonlySet<string> = new Set(['injected', 'spawned', '
 export type CauseKind = 'work' | 'answer' | 'retry' | 'stop';
 /** The owner's one answer on a Chief of Staff card whose project may be done. The checks read it; no session is told. */
 export const COS_NOT_YET = 'Not yet';
-export const isCosNotYetQuestion = (q: Pick<QuestionState, 'options' | 'writer'>): boolean => q.writer?.via === 'bearer' && q.options?.length === 1 && q.options[0] === COS_NOT_YET;
+/** Offered beside it when one judged point is all that is open: this answer closes the project itself. */
+export const COS_YES_CLOSE = 'Yes, close the project';
+export const isCosCloseQuestion = (q: Pick<QuestionState, 'options' | 'writer'>): boolean => q.writer?.via === 'bearer' && q.options?.length === 2 && q.options[0] === COS_YES_CLOSE && q.options[1] === COS_NOT_YET;
+export const isCosNotYetQuestion = (q: Pick<QuestionState, 'options' | 'writer'>): boolean => isCosCloseQuestion(q) || (q.writer?.via === 'bearer' && q.options?.length === 1 && q.options[0] === COS_NOT_YET);
 
 /**
  * `repickup`: a `work` cause minted by the holder's `quiet-repickup` record (agent-work-cards-default §3): the one

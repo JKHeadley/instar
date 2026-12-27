@@ -23,7 +23,7 @@ import { CreationPlacementSnapshot, type CreationPlacementView } from './Creatio
  */
 
 import { ownerNeedsAskKey, type OwnerNeedsAskIdentity, type OwnerNeedsWithdrawal } from './OwnerNeedsWithdrawal.js';
-import { resolveOwnerNeedsWaitIdentity, waitKindOf, NOT_YET_DAYS, decideAsk, type WaitMeasured, currentWaitRef, waitEpisodeId, type WaitKind, type ProjectQuestionInput, type ProjectQuestionResult, type CurrentWait } from './ChiefOfStaffWaitCards.js';
+import { resolveOwnerNeedsWaitIdentity, waitKindOf, NOT_YET_DAYS, decideAsk, type WaitMeasured, currentWaitRef, waitEpisodeId, type WaitKind, type ProjectQuestionInput, type ProjectQuestionResult, type CurrentWait, waitCardId, type WaitCardProject } from './ChiefOfStaffWaitCards.js';
 import { opensTelegramConversation } from './messageLinks.js';
 import crypto from 'node:crypto';
 import { readPriorities, type PriorityRecord } from './MomentumPriorityRegister.js';
@@ -569,7 +569,7 @@ export interface ChiefOfStaffLoopDeps {
   pauseAsk?: PauseAskDeps;
   log?: (line: string) => void;
   /** The Chief of Staff's own Work Board cards (docs/specs/work-board-cards-appear.md §1), synced at the end of each tick. */
-  waitCards?: Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'sync'> & Partial<Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'askQuestion' | 'questionState' | 'notYet' | 'confirmedDone'>>;
+  waitCards?: Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'sync'> & Partial<Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'askQuestion' | 'questionState' | 'notYet' | 'confirmedDone' | 'ownerActed' | 'standingYes' | 'standingReopen' | 'say'>>;
 }
 
 /** One open ask, machine-local (it lives where the owner's callback for that exact message arrives). */
@@ -1907,6 +1907,8 @@ export class ChiefOfStaffLoop {
       if (this.d.waitCards && !graceTick) {
         try { this.d.waitCards.sync({ union: noteUnion, projects: projects.map((p) => ({ conversationKey: p.conversationKey, title: this.label(p), goal: p.goal, doneDefinition: p.doneDefinition, measured: this.waitMeasured(p) })), states: noteStates }); }
         catch (e) { /* @silent-fallback-ok: logged; the cards are re-synced next tick */ this.d.log?.(`[chief-of-staff] wait cards failed: ${(e as Error)?.message}`); }
+        // A Yes or Reopen that no arriving tap carried out: one given while paused, before a restart, or refused at an older check.
+        await this.settleCardAnswers();
       }
       const lastTick = this.d.journal.emit(`last-tick:${this.d.machineId}`, buildLastTick(this.d.machineId, new Date(now).toISOString()));
       this.health.lastTickAt = new Date(now).toISOString(); this.health.lastTickMachine = this.d.machineId; this.health.ticks++; this.health.lastError = null;
@@ -2086,8 +2088,12 @@ export class ChiefOfStaffLoop {
     return { restarted };
   }
 
+  /** The key of the check this machine wrote last: a close tells its own check from any other by it. */
+  private lastCheckKey: string | null = null;
   private recordCheck(p: BoundProject, verdict: CosVerdict, note: string, hash: string, ids: string[], progress: boolean, highWater: number, now: number, doneItems?: Record<string, 'pass' | 'fail' | 'unknown'>, extra: Pick<CheckEventInput, 'waitFacet' | 'progressEvidenceIds' | 'progressEvidenceTruncated'> = {}): number | undefined {
-    return this.d.journal.emit(`check:${p.conversationKey}:${now}`, buildCheckEvent({ conversationKey: p.conversationKey, verdict, evidenceHash: hash, evidenceIds: ids, progressSeen: progress, netDiffHighWater: highWater, machine: this.d.machineId, at: new Date(now).toISOString(), note: cutAtWord(note, 500), ...(doneItems ? { doneItems } : {}), ...extra })).seq;
+    const build = buildCheckEvent({ conversationKey: p.conversationKey, verdict, evidenceHash: hash, evidenceIds: ids, progressSeen: progress, netDiffHighWater: highWater, machine: this.d.machineId, at: new Date(now).toISOString(), note: cutAtWord(note, 500), ...(doneItems ? { doneItems } : {}), ...extra });
+    this.lastCheckKey = null;
+    return this.d.journal.emit(`check:${p.conversationKey}:${now}`, (...a) => { const record = build(...a); this.lastCheckKey = typeof record?.recordKey === 'string' ? record.recordKey : null; return record; }).seq;
   }
 
   linkedProgressAttempt(conversationKey: string, excludeIntentKey?: string): LinkedProgressScope | null {
@@ -2556,6 +2562,90 @@ export class ChiefOfStaffLoop {
     return event === 'owner-pause' ? 'paused' : event === 'owner-resume' ? 'resumed' : event;
   }
 
+  /** Card answers are settled one after another: an arriving tap and a tick never close the same project twice. */
+  private settling: Promise<void> = Promise.resolve();
+  /** The Yes and the check it was last refused at, per project: tried again only once a newer check is recorded (machine-local). */
+  private yesTried = new Map<string, string>();
+
+  /** An owner's tap landed on a work card, here or from another machine: a Yes or a Reopen on a project's card is carried out now. */
+  async onCardTap(cardId: string): Promise<void> {
+    await new Promise<void>((resolve) => { setImmediate(resolve); }); // the tap itself is answered first
+    return this.settleCardAnswers(cardId);
+  }
+
+  /** The owner's Yes and Reopen on the projects' own cards, carried out only by the machine that holds the lease. */
+  settleCardAnswers(onlyCard?: string): Promise<void> {
+    this.settling = this.settling.then(() => this.settleCardsNow(onlyCard)).catch((e) => { /* @silent-fallback-ok: logged; the answer stands on the card and the next tick reads it again */ this.d.log?.(`[chief-of-staff] card answers failed: ${(e as Error)?.message}`); });
+    return this.settling;
+  }
+
+  private async settleCardsNow(onlyCard?: string): Promise<void> {
+    const wc = this.d.waitCards;
+    if (!wc?.ownerActed || !wc.standingYes || !wc.standingReopen || !wc.say || !this.checksHere()) return;
+    this.memo = null;
+    const union = this.d.journal.loadUnion();
+    // The first tick after a holder change acts on nothing: the previous holder's records may still be on their way.
+    const last = newestTickMachine(union);
+    if (last !== null && last !== this.d.machineId) return;
+    for (const [ck, bs] of foldBindingState(union)) {
+      if (!bs.confirmed || !bs.bindingHlc || (onlyCard && waitCardId(ck) !== onlyCard) || !wc.ownerActed(ck)) continue;
+      if (bs.closed) await this.reopenFromCard(ck); else await this.closeFromCard(ck);
+    }
+  }
+
+  private waitProjectOf(p: BoundProject): WaitCardProject {
+    return { conversationKey: p.conversationKey, title: this.label(p), goal: p.goal, doneDefinition: p.doneDefinition, measured: this.waitMeasured(p) };
+  }
+
+  private async closeFromCard(ck: string): Promise<void> {
+    const wc = this.d.waitCards!;
+    const union = this.d.journal.loadUnion();
+    const bs = foldBindingState(union).get(ck); const p = boundProjects(union).find((x) => x.conversationKey === ck);
+    if (!bs || !p) return;
+    const yes = wc.standingYes!(union, this.waitProjectOf(p));
+    if (!yes) return;
+    const name = this.label(p);
+    if (yes === 'list-changed') { wc.say!(ck, `${name} is still open: its list changed after I asked.`); return; }
+    // Tried once per newest check, by its time and not by a count: an old check leaves the view when a new one arrives.
+    let newest: HlcTimestamp | null = null;
+    for (const { data: d } of union) if (d.recordType === 'check-event' && d.conversationKey === ck && (!newest || compareHlc(d.hlc as HlcTimestamp, newest) > 0)) newest = d.hlc as HlcTimestamp;
+    const tried = `${yes}|${newest ? hlcKey(newest) : ''}`;
+    if (this.yesTried.get(ck) === tried) return;
+    const r = await this.confirmDoneCore(ck, union, bs, new Date(this.d.now()).toISOString(), (fresh, ownCheck) => {
+      if (!this.checksHere() || !this.lease(this.d.now(), fresh).live) return 'not-live';
+      // The close writes its own verified check first; that one record must not read as the end of the wait it answers.
+      const now = ownCheck ? fresh.filter((e) => e.data.recordKey !== ownCheck) : fresh; const q = boundProjects(now).find((x) => x.conversationKey === ck);
+      return q && wc.standingYes!(now, this.waitProjectOf(q)) === yes ? null : 'project-changed';
+    }, yes);
+    if (r === 'ok') { this.yesTried.delete(ck); this.syncWaitCards(); wc.say!(ck, `${name} is closed.`, { confirmed: true }); return; }
+    if (typeof r === 'object') {
+      this.yesTried.set(ck, tried);
+      wc.say!(ck, `${name} is still open: “${cutAtWord(r.failing[0], 200)}” does not pass its check right now${r.failing.length > 1 ? `, and ${r.failing.length - 1} more` : ''}.`, { failing: r.failing });
+    } else if (r === 'not-live') { if (this.checksHere()) wc.say!(ck, `Your Yes is saved. ${name} closes after your next check-in.`); }
+    // Changed while it was being checked: nothing is said, the next round reads what stands now.
+    else if (r !== 'project-changed') wc.say!(ck, `Your Yes is saved. ${name} could not be checked just now; I try again by myself.`);
+  }
+
+  private async reopenFromCard(ck: string): Promise<void> {
+    const wc = this.d.waitCards!;
+    const union = this.d.journal.loadUnion(); const bs = foldBindingState(union).get(ck);
+    if (!bs?.bindingHlc || !this.checksHere()) return;
+    const project = boundProjects(union).find((x) => x.conversationKey === ck); const name = project ? this.label(project) : null;
+    const closeHlc = wc.standingReopen!(union, ck);
+    // Another close, that arrived after the reopening of the first, is in force: the card says so again.
+    if (!closeHlc) { if (name) wc.say!(ck, `${name} is closed.`, null, `${name} is open again.`); return; }
+    const r = this.d.journal.emit(`lifecycle:${ck}:${this.d.now()}`, buildLifecycleEvent(ck, 'reopened', bs.bindingHlc, 'owner-tap', new Date(this.d.now()).toISOString(), { closeHlc }));
+    if (!(await this.durable(r))) return; // not on record: the Reopen stands on the card and the next round reads it again
+    this.memo = null;
+    this.dirty.add(ck);
+    const now = this.d.journal.loadUnion();
+    const p = boundProjects(now).find((x) => x.conversationKey === ck);
+    // A close that arrived meanwhile keeps the project closed: then nothing is said, and its initiative stays completed.
+    if (!p || foldBindingState(now).get(ck)?.closed) return;
+    if (p.initiativeId) this.safe(() => { this.d.mirrorInitiativeStatus(p.initiativeId!, 'active'); return true; }, false);
+    wc.say!(ck, `${this.label(p)} is open again.`);
+  }
+
   /** Remove every open ask for a project (its decision is recorded); best-effort button removal. */
   private clearAsksFor(conversationKey: string): void {
     const pa = this.d.pauseAsk; if (!pa) return;
@@ -2595,10 +2685,10 @@ export class ChiefOfStaffLoop {
   }
 
   /**
-   * The shared Confirm-done steps (the note's button, the console PIN tap, and the phone's Finish). `recheck` runs on
+   * The shared Confirm-done steps (the note's button, the console PIN tap, the phone's Finish, and the Yes on the project's card). `recheck` runs on
    * a FRESH union after the gather (the only wait) and before anything is written; a refusal there writes nothing.
    */
-  private async confirmDoneCore(conversationKey: string, union: UnionEntry[], bs: BindingState, at: string, recheck: ((fresh: UnionEntry[]) => AppTapRefusal | null) | null): Promise<'ok' | 'not-live' | 'no-project' | 'gather-failed' | 'not-recorded' | AppTapRefusal | { title: string; failing: string[] }> {
+  private async confirmDoneCore(conversationKey: string, union: UnionEntry[], bs: BindingState, at: string, recheck: ((fresh: UnionEntry[], ownCheck: string | null) => AppTapRefusal | 'not-live' | null) | null, tapRef?: string): Promise<'ok' | 'not-live' | 'no-project' | 'gather-failed' | 'not-recorded' | AppTapRefusal | { title: string; failing: string[] }> {
     if (!this.lease(this.d.now(), union).live) return 'not-live';
     const project = boundProjects(union).find((x) => x.conversationKey === conversationKey);
     if (!project || !bs.bindingHlc) return 'no-project';
@@ -2614,10 +2704,11 @@ export class ChiefOfStaffLoop {
       this.memo = null;
       let now: UnionEntry[];
       try { now = this.d.journal.loadUnion(); } catch { /* @silent-fallback-ok: nothing is written without re-reading the state; the caller is told */ return 'union-unreadable'; }
-      const refusal = recheck(now);
+      const refusal = recheck(now, null);
       if (refusal) return refusal;
     }
     const verified = this.recordCheck(project, 'done-verified', 'owner-confirmed', evidenceHash(bundle), bundle.items.filter((i) => !i.unknown).map((i) => i.id).slice(0, 64), false, prev.netDiffHighWater, this.d.now(), bundle.doneItems);
+    const ownCheck = this.lastCheckKey;
     if (verified === undefined) return 'not-recorded'; // the verified close must be on record BEFORE the project closes
     if (this.d.journal.awaitDurable) { try { await this.d.journal.awaitDurable(verified); } catch { /* @silent-fallback-ok: the verified check is not durable ⇒ nothing closes; the caller is told */ return 'not-recorded'; } }
     // The re-check runs AFTER the last wait and immediately before the close is written (no await between them), so
@@ -2626,11 +2717,11 @@ export class ChiefOfStaffLoop {
       this.memo = null;
       let fresh: UnionEntry[];
       try { fresh = this.d.journal.loadUnion(); } catch { /* @silent-fallback-ok: nothing closes without re-reading the state; the caller is told */ return 'union-unreadable'; }
-      const refusal = recheck(fresh);
+      const refusal = recheck(fresh, ownCheck);
       if (refusal) return refusal;
     }
     // The close itself is checked and made durable (work-door-project-rows §3.5): a refused close never answers "ok".
-    const closed = this.d.journal.emit(`lifecycle:${conversationKey}:${this.d.now()}`, buildLifecycleEvent(conversationKey, 'closed', bs.bindingHlc, 'owner-tap', at));
+    const closed = this.d.journal.emit(`lifecycle:${conversationKey}:${this.d.now()}`, buildLifecycleEvent(conversationKey, 'closed', bs.bindingHlc, 'owner-tap', at, tapRef ? { tapRef } : {}));
     if (!(await this.durable(closed))) return 'not-recorded';
     this.memo = null;
     const initiativeId = bs.binding && typeof bs.binding.initiativeId === 'string' ? bs.binding.initiativeId : null;

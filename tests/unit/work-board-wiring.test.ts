@@ -45,6 +45,7 @@ describe('Work Board wiring — 1. SOURCE assertions', () => {
     expect(src).toContain('new WorkBoardRuntime({');
     expect(src).toContain('workBoard: () => _workBoardRuntime');
     expect(src).toContain("if (kind === 'work-card-record') _workBoardRuntime?.onCommitted(entries, null);");
+    expect(src).toContain('_workBoardRuntime.onTap = (cardId) => { void loop.onCardTap(cardId); };'); // an owner's answer reaches the Chief of Staff at once
     expect(src).toContain("if (kind === 'work-card-record') _workBoardRuntime?.onCommitted(entries, senderMachineId);");
     expect(src).toContain('_workBoardRuntime?.noteJournalExchange(');
     expect(src).toContain("origin: 'system', systemSource: 'work-board'");

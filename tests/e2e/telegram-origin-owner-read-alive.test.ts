@@ -101,5 +101,11 @@ describe('owner-read outcome route lifecycle', () => {
 
     // The counters the 2026-11-25 review reads.
     expect((await runtime.status()).ownerRead).toMatchObject({ enabled: true, asks: 2, timeouts: 1, routeReads: 2 });
+
+    // The page "Messages to you" reads the same records after one PIN: the newest first.
+    const unlocked = await (await fetch(`${base}/dashboard/unlock`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: '654321' }) })).json();
+    const listed = await fetch(`${base}/telegram/origins?order=newest&limit=10`, { headers: { ...auth, 'X-Instar-Operator-Session': unlocked.operatorSessionToken } });
+    expect(listed.status).toBe(200);
+    expect((await listed.json()).records.map((r) => r.record.originId)).toEqual([second.record.originId, operation.record.originId]);
   }, 60_000);
 });

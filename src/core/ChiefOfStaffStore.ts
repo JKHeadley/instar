@@ -437,7 +437,12 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
           return v ? { ...base, ...v } : null;
         }
         if (raw.by !== 'owner-tap' && raw.by !== 'chief-of-staff') return null;
-        return { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, at: raw.at };
+        // `tapRef` ties a close to the owner's Yes on the project's card. An older build drops it, and an unfit one is
+        // dropped here: the close still counts, only the card's "Reopen project" is then not offered.
+        // `closeHlc` ties a reopening to the one close it undoes. An unfit one names no close at all (never every close).
+        const closeHlc = raw.event === 'reopened' && raw.by === 'owner-tap' && raw.closeHlc !== undefined ? { closeHlc: isHlc(raw.closeHlc) ? raw.closeHlc : raw.bindingHlc } : {};
+        const tapRef = raw.event === 'closed' && raw.by === 'owner-tap' && typeof raw.tapRef === 'string' && CARD_TAP_REF_RE.test(raw.tapRef) ? { tapRef: raw.tapRef } : {};
+        return { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, at: raw.at, ...tapRef, ...closeHlc };
       }
       case 'check-event': {
         if (!isValidConversationKey(ck)) return null;
@@ -592,10 +597,13 @@ export function buildBindingPut(b: BindingInput): Build {
   };
 }
 
-export function buildLifecycleEvent(conversationKey: string, event: CosLifecycleEvent, bindingHlc: HlcTimestamp, by: 'owner-tap' | 'chief-of-staff', at: string): Build {
+/** The id of an owner's tap on a work card. */
+const CARD_TAP_REF_RE = /^wc:wc_[0-9a-f]{16}:t:[A-Za-z0-9_.:-]{1,198}$/;
+
+export function buildLifecycleEvent(conversationKey: string, event: CosLifecycleEvent, bindingHlc: HlcTimestamp, by: 'owner-tap' | 'chief-of-staff', at: string, link: { tapRef?: string; closeHlc?: HlcTimestamp } = {}): Build {
   return (hlc, origin, observed) => {
     if (!isValidConversationKey(conversationKey)) return null;
-    return envelope(`lifecycle:${conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { recordType: 'binding-lifecycle', conversationKey, event, bindingHlc, by, at });
+    return envelope(`lifecycle:${conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { recordType: 'binding-lifecycle', conversationKey, event, bindingHlc, by, at, ...link });
   };
 }
 
@@ -626,6 +634,36 @@ export function ownerDecisionView(d: Record<string, unknown>): Record<string, un
   return { ...d, event, by: 'owner-tap', who: d.who ?? 'owner', quote: d.quote ?? 'in your own words', messageRef: d.messageRef ?? d.by, askId: d.askId ?? `${d.event}:${String(d.at)}` };
 }
 
+/** When each list of each project was bound, older ones too where the records still hold them. */
+function listsOf(entries: UnionEntry[]): Map<string, HlcTimestamp[]> {
+  const out = new Map<string, HlcTimestamp[]>();
+  for (const { data: d } of entries) {
+    const hlc = d.recordType === 'binding' ? hlcOf(d) : null;
+    if (hlc && typeof d.conversationKey === 'string') (out.get(d.conversationKey) ?? out.set(d.conversationKey, []).get(d.conversationKey)!).push(hlc);
+  }
+  return out;
+}
+
+/**
+ * The lifecycle events of one project, in order, without a reopening that names a close it could not undo when it was
+ * written: another close was in force on its list, or the project already had a newer list. It undoes nothing and resets
+ * nothing. A reopening that names no close counts always, as before. `lists`: when each list of the project was bound, as
+ * far as the records still hold it; a change of the list after a reopening takes nothing from it.
+ */
+function withoutMissedReopens<E extends { data: Record<string, unknown>; hlc: HlcTimestamp }>(events: E[], lists: HlcTimestamp[]): E[] {
+  const listOf = (d: Record<string, unknown>): string => (isHlc(d.bindingHlc) ? hlcKey(d.bindingHlc) : '');
+  const inForce = new Map<string, string>();
+  return events.filter(({ data: d, hlc }) => {
+    if (d.event === 'closed' || d.event === 'owner-ask-completed') inForce.set(listOf(d), hlcKey(hlc));
+    else if (d.event === 'reopened' && d.by === 'owner-tap') {
+      const listGone = lists.some((l) => isHlc(d.bindingHlc) && compareHlc(l, d.bindingHlc) > 0 && compareHlc(l, hlc) < 0);
+      if (isHlc(d.closeHlc) && (listGone || inForce.get(listOf(d)) !== hlcKey(d.closeHlc))) return false;
+      inForce.clear();
+    }
+    return true;
+  });
+}
+
 /** When the owner last paused, resumed, closed or reopened a project, by tap, phone or word. '' when never. */
 export function lastOwnerDecisionTime(entries: UnionEntry[], conversationKey: string): string {
   return lastOwnerDecision(entries, conversationKey).at;
@@ -633,9 +671,8 @@ export function lastOwnerDecisionTime(entries: UnionEntry[], conversationKey: st
 
 function lastOwnerDecision(entries: UnionEntry[], conversationKey: string): { at: string; event: string } {
   let last = { at: '', event: '' };
-  for (const e of entries) {
-    if (e.data.recordType !== 'binding-lifecycle' || e.data.conversationKey !== conversationKey) continue;
-    const d = ownerDecisionView(e.data);
+  const events = entries.flatMap((e) => { const hlc = hlcOf(e.data); return e.data.recordType === 'binding-lifecycle' && e.data.conversationKey === conversationKey && hlc ? [{ data: ownerDecisionView(e.data), hlc }] : []; }).sort((a, b) => compareHlc(a.hlc, b.hlc));
+  for (const { data: d } of withoutMissedReopens(events, listsOf(entries).get(conversationKey) ?? [])) {
     if (d.by === 'owner-tap' && ['owner-pause', 'owner-resume', 'closed', 'reopened'].includes(String(d.event)) && isIso(d.at) && d.at > last.at) last = { at: d.at, event: String(d.event) };
   }
   return last;
@@ -1074,10 +1111,11 @@ export function foldBindingState(entries: UnionEntry[]): Map<string, BindingStat
     if (!hlc || typeof ck !== 'string') continue;
     (byConv.get(ck) ?? byConv.set(ck, []).get(ck)!).push({ data: ownerDecisionView(e.data), hlc });
   }
-  for (const [ck, events] of byConv) {
+  const lists = listsOf(entries);
+  for (const [ck, all] of byConv) {
     const st = out.get(ck);
     if (!st || !st.bindingHlc) continue;
-    events.sort((a, b) => compareHlc(a.hlc, b.hlc));
+    const events = withoutMissedReopens(all.sort((a, b) => compareHlc(a.hlc, b.hlc)), lists.get(ck) ?? []);
     // Owner pause / resume (spec cos-owner-pause-record §3.1): the newest owner tap wins, by record HLC like every
     // lifecycle event here. Never written by the Chief of Staff; the validator already refuses that.
     // One ask decides once: a second event carrying an askId already seen (a crash between write and ask-delete,
