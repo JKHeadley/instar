@@ -20,7 +20,7 @@ single-run-completable: true
 frontloaded-decisions: 18
 cheap-to-change-tags: 1
 contested-then-cleared: 1
-related-work-review-sha256: 700d609a193b6d4271ef460ce2b87652402f5a9d68a10e613e30f05c9f16e003
+related-work-review-sha256: 98394e1097dbf45958a8c0301410ca769a009e5efb4f9ac3bfee387007abb820
 ---
 
 # A failed test file that imports a changed file may be re-run alone when the same test has already failed and passed on main
@@ -241,7 +241,7 @@ Inherited sites this spec does not touch: the bare slices at `laneReport.ts:92` 
 
 **Audit.** No new event for clears; `run-detail` is the carrier. The build adds `finishedAt` to `main-record` and to every `run-detail` line (see the review).
 
-**Existing flaky tracking still applies.** A clear is a `flakyRetried` entry, so it counts in `flakyFiles` and raises `local-verify:flaky:<file>` and its repeat. No new attention signal.
+**Existing flaky tracking still applies.** A clear is a `flakyRetried` entry, so it counts in `flakyFiles`. A single one raises no notice; three passes on a second try for the same file within seven days raise a notice with the count, at most once in seven days. A repeated retry that prevents the reuse of a result for an identical tree still raises its own notice.
 
 ## Limits and worst case
 

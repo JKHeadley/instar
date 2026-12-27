@@ -32,6 +32,7 @@ import path from 'node:path';
 import { scrubForStore } from './durableSecretScrub.js';
 import { resolveDevAgentGate } from './devAgentGate.js';
 import { splitTag } from './agentSignatureProvenance.js';
+import type { TopicMemory } from '../memory/TopicMemory.js';
 import { isOwnersOwnWords } from './ownerWords.js';
 
 export const JEV_CORRECTION_FEATURE = 'jev-correction-shadow';
@@ -170,7 +171,7 @@ export type CorrectionRow =
       /** Live-feed outcome for a Jev-only flag (absent when the feed is off). */
       fed?: FeedOutcome;
     }
-  | { kind: 'skipped'; ts: string; topic: number | null; reason: CorrectionSkipReason };
+  | { kind: 'skipped'; ts: string; topic: number | null; messageId?: number | null; reason: CorrectionSkipReason };
 
 /**
  * What happened to a Jev-only flag when the live feed is on (closed set,
@@ -240,6 +241,8 @@ export interface JevCorrectionShadowDeps {
   /** The sentinel's own Layer-0 classifier (HumanAsDetectorLog.classify). */
   layer0: (text: string) => { learningKind: 'preference' | 'frustration' | null; deterministicWeight: number } | null;
   logPath: string;
+  memory?: Pick<TopicMemory, 'getOwnerMessagesBetween' | 'getAgentMessagesBefore'>;
+  ownerId?: () => number | undefined;
   /** This agent's name, for the "From <agent>" desk-note exclusion. */
   agentName?: string | null;
   metrics?: { record(r: Record<string, unknown>): void } | null;
@@ -254,6 +257,8 @@ export class JevCorrectionShadow {
   /** topic → tail of the agent's last conversational message (never persisted, never served). */
   private readonly lastAgent = new Map<number, string>();
   private inFlight = 0;
+  private readonly active = new Set<string>();
+  private pass: Map<string, number> | null = null;
   private cachedKey: string | null = null;
   private keyReadAt = 0;
   private keyNoted = false;
@@ -272,7 +277,50 @@ export class JevCorrectionShadow {
   private now(): number { return (this.deps.now ?? Date.now)(); }
 
   /** server.ts wires the sentinel's capture path here once the sentinel is constructed; null unwires. */
-  setSentinelFeed(feed: SentinelFeed | null): void { this.sentinelFeed = feed; }
+  setSentinelFeed(feed: SentinelFeed | null): void {
+    const connected = feed && !this.sentinelFeed;
+    this.sentinelFeed = feed;
+    if (connected && this.deps.memory) {
+      this.lastCheck = new Promise<void>(resolve => setImmediate(resolve)).then(() => this.readLater());
+    }
+  }
+
+  private recordedAttempts(): Map<string, number> {
+    const attempts = new Map<string, number>();
+    for (const r of readRows(this.deps.logPath, true)) {
+      if (r.messageId == null) continue;
+      const id = r.topic + ':' + r.messageId;
+      if (r.kind === 'check') attempts.set(id, 3);
+      else if (CALL_REASONS.has(r.reason)) attempts.set(id, (attempts.get(id) ?? 0) + 1);
+    }
+    return attempts;
+  }
+
+  /** No new queue: a missing check includes an interrupted call that left no skip row. */
+  private async readLater(): Promise<void> {
+    const { memory, ownerId } = this.deps;
+    if (!memory || !this.sentinelFeed || this.pass) return;
+    try {
+      const owner = ownerId?.();
+      if (owner === undefined || !this.deps.getConfig()?.enabled) return;
+      const now = this.now();
+      const rows = memory.getOwnerMessagesBetween(owner, new Date(now - 48 * 3600_000).toISOString(), new Date(now - 60_000).toISOString());
+      if (!rows.length) return;
+      const attempts = this.pass = this.recordedAttempts();
+      let count = 0;
+      for (const row of rows) {
+        const id = row.topicId + ':' + row.messageId;
+        if (!row.text || !isOwnersOwnWords(row, owner) || (attempts.get(id) ?? 0) >= 3 || this.active.has(id)) continue;
+        const cfg = this.deps.getConfig();
+        if (!cfg?.enabled || !this.sentinelFeed || ownerId?.() !== owner || this.inFlight >= MAX_IN_FLIGHT) break;
+        const prev = memory.getAgentMessagesBefore(row.topicId, row.messageId, 1)[0]?.text ?? '';
+        await this.check(row.topicId, row.messageId, row.text, prev, cfg, row.sessionName);
+        if (++count >= 5) break;
+      }
+    } catch {
+      // @silent-fallback-ok — leave unread work in topic memory for the next pass.
+    } finally { this.pass = null; }
+  }
 
   private refreshKey(): void {
     this.keyReadAt = this.now();
@@ -308,17 +356,24 @@ export class JevCorrectionShadow {
       // Deferred to a later turn: nothing of the check (vault read, cap seed,
       // scrub, Layer 0) runs inside the message-logging call stack.
       this.lastCheck = new Promise<void>((resolve) => setImmediate(resolve))
-        .then(() => this.check(topic, messageId, text, prev, cfg, sessionName))
+        .then(() => {
+          if (this.deps.memory && messageId !== null) {
+            const attempts = this.pass ?? this.recordedAttempts();
+            if ((attempts.get(topic + ':' + messageId) ?? 0) >= 3) return;
+          }
+          return this.check(topic, messageId, text, prev, cfg, sessionName);
+        })
+        .then(() => this.readLater())
         .catch(() => {
-          /* @silent-fallback-ok — check() records its own reason rows; a throw here only means a row write failed */
+          /* @silent-fallback-ok — check() records its own reason rows; an unreadable log defers the check to a later pass */
         });
     } catch {
       // @silent-fallback-ok — a research instrument must never touch the message seam.
     }
   }
 
-  private skip(topic: number | null, reason: CorrectionSkipReason): void {
-    this.write({ kind: 'skipped', ts: new Date(this.now()).toISOString(), topic, reason });
+  private skip(topic: number | null, reason: CorrectionSkipReason, messageId?: number | null): void {
+    this.write({ kind: 'skipped', ts: new Date(this.now()).toISOString(), topic, reason, messageId });
   }
 
   private layer0(text: string): Layer0Verdict {
@@ -355,6 +410,12 @@ export class JevCorrectionShadow {
     if (state === null) return this.skip(topic, 'scrub-error');
     const layer0 = this.layer0(text);
 
+    const id = topic + ':' + messageId;
+    if (this.deps.memory && messageId !== null) {
+      if (this.active.has(id)) return;
+      this.active.add(id);
+      this.pass?.set(id, 3); // a concurrent live check owns this row for the rest of the pass
+    }
     this.dayCalls++;
     this.inFlight++;
     const model = cfg.model || CORRECTION_MODEL;
@@ -375,7 +436,7 @@ export class JevCorrectionShadow {
       });
       if (!res.ok) {
         if (res.status === 401 || res.status === 403) { this.cachedKey = null; this.keyReadAt = this.now(); }
-        return this.skip(topic, 'http-error');
+        return this.skip(topic, 'http-error', messageId);
       }
       const json = (await res.json()) as {
         model?: string;
@@ -384,9 +445,9 @@ export class JevCorrectionShadow {
       };
       modelServed = typeof json.model === 'string' ? json.model : undefined;
       tokensIn = json.usage?.input_tokens;
-      if (modelServed !== model) return this.skip(topic, 'model-mismatch');
+      if (modelServed !== model) return this.skip(topic, 'model-mismatch', messageId);
       const fwd = readChoice(json.answers?.kind);
-      if (!fwd) return this.skip(topic, 'no-answers');
+      if (!fwd) return this.skip(topic, 'no-answers', messageId);
       const rev = readChoice(json.answers?.kind_rev);
       const jevFlag = (fwd.p.correction ?? 0) + (fwd.p.preference ?? 0) >= CORRECTION_THRESHOLD;
       outcome = jevFlag ? 'fired' : 'noop';
@@ -417,10 +478,11 @@ export class JevCorrectionShadow {
         ...(fed ? { fed } : {}),
       });
     } catch (err) {
-      return this.skip(topic, (err as Error)?.name === 'AbortError' ? 'timeout' : 'http-error');
+      return this.skip(topic, (err as Error)?.name === 'AbortError' ? 'timeout' : 'http-error', messageId);
     } finally {
       clearTimeout(timer);
       this.inFlight--;
+      this.active.delete(id);
       try {
         this.deps.metrics?.record({
           feature: JEV_CORRECTION_FEATURE,
@@ -486,7 +548,7 @@ function readChoice(a: { choice?: unknown; probabilities?: Record<string, unknow
   return { label: a.choice, confidence: p[a.choice], p };
 }
 
-function readRows(logPath: string): CorrectionRow[] {
+function readRows(logPath: string, strict = false): CorrectionRow[] {
   let text: string;
   try {
     const size = fs.statSync(logPath).size;
@@ -500,7 +562,8 @@ function readRows(logPath: string): CorrectionRow[] {
     } finally {
       fs.closeSync(fd);
     }
-  } catch {
+  } catch (err) {
+    if (strict && (err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     // @silent-fallback-ok — no log yet means no rows.
     return [];
   }
@@ -580,6 +643,8 @@ export function buildJevCorrectionShadow(opts: {
   agentName?: string | null;
   layer0: JevCorrectionShadowDeps['layer0'];
   stateDir: string;
+  memory?: JevCorrectionShadowDeps['memory'];
+  ownerId?: JevCorrectionShadowDeps['ownerId'];
   metrics?: JevCorrectionShadowDeps['metrics'];
   fetchImpl?: typeof fetch;
 }): JevCorrectionShadow {
@@ -599,6 +664,7 @@ export function buildJevCorrectionShadow(opts: {
     layer0: opts.layer0,
     agentName: opts.agentName ?? null,
     logPath: path.join(opts.stateDir, '..', 'logs', 'jev-correction-shadow.jsonl'),
+    memory: opts.memory, ownerId: opts.ownerId,
     metrics: opts.metrics,
     fetchImpl: opts.fetchImpl,
   });

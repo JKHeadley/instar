@@ -1660,7 +1660,6 @@ export class LocalVerifyService {
   private readonly releaseAlias = new Map<string, string>();
   /** Flaky files seen in records: file → { count, lastSeen }. */
   private readonly flaky = new Map<string, { count: number; lastSeen: string; lane: string }>();
-  private readonly flakySignalled = new Set<string>();
   /** Set while restoreQueue() runs: request() waits behind it, pump() starts nothing, nothing is persisted. */
   private restoring: Promise<unknown> | null = null;
   /** The last queue.json content written (write only on change). */
@@ -15986,10 +15985,7 @@ export class LocalVerifyService {
     fs.writeFileSync(this.closedSeenPath, JSON.stringify(o)); /* state-registry: local-verify-journal */
   }
 
-  /**
-   * Every record with `flakyRetried` (PR or main) counts each file and raises ONE deduped
-   * signal per file (`local-verify:flaky:<file>`), so each flaky test becomes a tracked item.
-   */
+  /** Count every retry on pull requests and main. Only repeated retries raise a notice here. */
   private noteFlaky(record: LocalVerifyRecord, opts: { signal?: boolean; mainEvidence?: { runLog: string; lines?: unknown } } = {}): void {
     if (!record.flakyRetried?.length) return;
     const hist = this.readFlakyHistory();
@@ -16009,10 +16005,6 @@ export class LocalVerifyService {
       }
       if (opts.mainEvidence && record.kind === 'main' && record.outcome === 'success') this.noteMainSeen(h, f, record.finishedAt, opts.mainEvidence, nowMs);
       hist.files[f.file] = h;
-      const key = `local-verify:flaky:${f.file}`;
-      if (this.flakySignalled.has(key)) continue;
-      this.flakySignalled.add(key);
-      this.signal(key, base);
     }
     if (opts.signal !== false) {
       this.writeFlakyHistory(hist);
