@@ -14,7 +14,7 @@
  *  10. Execute script calls the export-memory API with correct params
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -26,7 +26,8 @@ describe('Memory Export Job definition', () => {
   let tmpDir: string;
   let stateDir: string;
 
-  beforeEach(() => {
+  // One install serves all cases: they only read the jobs.json it writes.
+  beforeAll(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mem-export-job-'));
     stateDir = path.join(tmpDir, '.instar');
     fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
@@ -45,9 +46,9 @@ describe('Memory Export Job definition', () => {
 
     // Refresh to populate with default jobs
     refreshHooksAndSettings(tmpDir, stateDir);
-  });
+  }, 120_000);
 
-  afterEach(() => {
+  afterAll(() => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/memory-export-job.test.ts:51' });
   });
 

@@ -29,7 +29,7 @@
  * immunity property); (4) the frozen legacy JSONL is not appended to.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -55,49 +55,63 @@ async function runHook(env: NodeJS.ProcessEnv, cwd: string): Promise<RunResult> 
   });
 }
 
+// One template sandbox (a tiny git repo with a copy of the hook), copied for each case.
+let template: string;
+beforeAll(() => {
+  template = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-staging-template-'));
+  execFileSync('git', ['init', '-q'], { cwd: template });
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: template });
+  execFileSync('git', ['config', 'user.name', 'test'], { cwd: template });
+  fs.mkdirSync(path.join(template, 'scripts', 'lib'), { recursive: true });
+  fs.mkdirSync(path.join(template, 'docs', 'specs'), { recursive: true });
+  fs.mkdirSync(path.join(template, 'upgrades', 'side-effects'), { recursive: true });
+  fs.mkdirSync(path.join(template, '.instar', 'instar-dev-traces'), { recursive: true });
+  fs.mkdirSync(path.join(template, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(template, 'skills', 'instar-dev', 'scripts'), { recursive: true });
+
+  // Stub the eli16 + promotion deps (imported at module load).
+  fs.writeFileSync(
+    path.join(template, 'scripts', 'eli16-overview-check.mjs'),
+    `import path from 'node:path';\n` +
+    `export const MIN_ELI16_CHARS = 800;\n` +
+    `export function checkEli16Overview(specPath) {\n` +
+    `  const eli16Path = path.join(path.dirname(specPath), path.basename(specPath, '.md') + '.eli16.md');\n` +
+    `  return { ok: true, eli16Path, charCount: 9999, minChars: 1 };\n` +
+    `}\n`,
+  );
+  fs.writeFileSync(
+    path.join(template, 'skills', 'instar-dev', 'scripts', 'verify-proposal-derived-runbook.mjs'),
+    'export function verifyProposalDerivedRunbooks() { return { ok: true, reason: "ok" }; }\n',
+  );
+  // Copy the whole scripts/lib dir so all of the hook's pure lib imports
+  // (classify-tier.mjs, convergence-recognition.mjs, …) resolve in the sandbox.
+  fs.cpSync(
+    path.join(path.dirname(HOOK_SCRIPT), 'lib'),
+    path.join(template, 'scripts', 'lib'),
+    { recursive: true },
+  );
+  fs.copyFileSync(HOOK_SCRIPT, path.join(template, 'scripts', 'instar-dev-precommit.js'));
+  // audit-convergence-enforcement §2: the hook now imports these two sibling
+  // scripts — copy them so the sandbox hook resolves its imports.
+  fs.copyFileSync(path.join(path.dirname(HOOK_SCRIPT), 'write-audit-convergence.mjs'), path.join(template, 'scripts', 'write-audit-convergence.mjs'));
+  fs.copyFileSync(path.join(path.dirname(HOOK_SCRIPT), 'audit-secret-patterns.mjs'), path.join(template, 'scripts', 'audit-secret-patterns.mjs'));
+  fs.copyFileSync(path.join(path.dirname(HOOK_SCRIPT), 'standards-registry-article-core.mjs'), path.join(template, 'scripts', 'standards-registry-article-core.mjs'));
+});
+
+afterAll(() => {
+  SafeFsExecutor.safeRmSync(template, { recursive: true, force: true, operation: 'tests/unit/instar-dev-precommit-audit-staging.test.ts:template' });
+});
+
+function newSandbox(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  fs.cpSync(template, dir, { recursive: true });
+  return dir;
+}
+
 describe('instar-dev pre-commit — decision-audit line rides the commit (self-staging)', () => {
   let sandbox: string;
 
-  beforeEach(() => {
-    sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-staging-hook-'));
-    execFileSync('git', ['init', '-q'], { cwd: sandbox });
-    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: sandbox });
-    execFileSync('git', ['config', 'user.name', 'test'], { cwd: sandbox });
-    fs.mkdirSync(path.join(sandbox, 'scripts', 'lib'), { recursive: true });
-    fs.mkdirSync(path.join(sandbox, 'docs', 'specs'), { recursive: true });
-    fs.mkdirSync(path.join(sandbox, 'upgrades', 'side-effects'), { recursive: true });
-    fs.mkdirSync(path.join(sandbox, '.instar', 'instar-dev-traces'), { recursive: true });
-    fs.mkdirSync(path.join(sandbox, 'src'), { recursive: true });
-    fs.mkdirSync(path.join(sandbox, 'skills', 'instar-dev', 'scripts'), { recursive: true });
-
-    // Stub the eli16 + promotion deps (imported at module load).
-    fs.writeFileSync(
-      path.join(sandbox, 'scripts', 'eli16-overview-check.mjs'),
-      `import path from 'node:path';\n` +
-      `export const MIN_ELI16_CHARS = 800;\n` +
-      `export function checkEli16Overview(specPath) {\n` +
-      `  const eli16Path = path.join(path.dirname(specPath), path.basename(specPath, '.md') + '.eli16.md');\n` +
-      `  return { ok: true, eli16Path, charCount: 9999, minChars: 1 };\n` +
-      `}\n`,
-    );
-    fs.writeFileSync(
-      path.join(sandbox, 'skills', 'instar-dev', 'scripts', 'verify-proposal-derived-runbook.mjs'),
-      'export function verifyProposalDerivedRunbooks() { return { ok: true, reason: "ok" }; }\n',
-    );
-    // Copy the whole scripts/lib dir so all of the hook's pure lib imports
-    // (classify-tier.mjs, convergence-recognition.mjs, …) resolve in the sandbox.
-    fs.cpSync(
-      path.join(path.dirname(HOOK_SCRIPT), 'lib'),
-      path.join(sandbox, 'scripts', 'lib'),
-      { recursive: true },
-    );
-    fs.copyFileSync(HOOK_SCRIPT, path.join(sandbox, 'scripts', 'instar-dev-precommit.js'));
-    // audit-convergence-enforcement §2: the hook now imports these two sibling
-    // scripts — copy them so the sandbox hook resolves its imports.
-    fs.copyFileSync(path.join(path.dirname(HOOK_SCRIPT), 'write-audit-convergence.mjs'), path.join(sandbox, 'scripts', 'write-audit-convergence.mjs'));
-    fs.copyFileSync(path.join(path.dirname(HOOK_SCRIPT), 'audit-secret-patterns.mjs'), path.join(sandbox, 'scripts', 'audit-secret-patterns.mjs'));
-    fs.copyFileSync(path.join(path.dirname(HOOK_SCRIPT), 'standards-registry-article-core.mjs'), path.join(sandbox, 'scripts', 'standards-registry-article-core.mjs'));
-  });
+  beforeEach(() => { sandbox = newSandbox('audit-staging-hook-'); });
 
   afterEach(() => {
     try { SafeFsExecutor.safeRmSync(sandbox, { recursive: true, force: true, operation: 'tests/unit/instar-dev-precommit-audit-staging.test.ts:cleanup' }); } catch { /* ignore */ }
@@ -481,43 +495,8 @@ describe('instar-dev pre-commit — causalAutopsy (advisory slice)', () => {
   let sandbox: string;
 
   beforeEach(() => {
-    sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-autopsy-hook-'));
-    execFileSync('git', ['init', '-q'], { cwd: sandbox });
-    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: sandbox });
-    execFileSync('git', ['config', 'user.name', 'test'], { cwd: sandbox });
-    fs.mkdirSync(path.join(sandbox, 'scripts', 'lib'), { recursive: true });
-    fs.mkdirSync(path.join(sandbox, 'docs', 'specs'), { recursive: true });
-    fs.mkdirSync(path.join(sandbox, 'upgrades', 'side-effects'), { recursive: true });
+    sandbox = newSandbox('audit-autopsy-hook-');
     fs.mkdirSync(path.join(sandbox, 'upgrades', 'next'), { recursive: true });
-    fs.mkdirSync(path.join(sandbox, '.instar', 'instar-dev-traces'), { recursive: true });
-    fs.mkdirSync(path.join(sandbox, 'src'), { recursive: true });
-    fs.mkdirSync(path.join(sandbox, 'skills', 'instar-dev', 'scripts'), { recursive: true });
-    fs.writeFileSync(
-      path.join(sandbox, 'scripts', 'eli16-overview-check.mjs'),
-      `import path from 'node:path';\n` +
-      `export const MIN_ELI16_CHARS = 800;\n` +
-      `export function checkEli16Overview(specPath) {\n` +
-      `  const eli16Path = path.join(path.dirname(specPath), path.basename(specPath, '.md') + '.eli16.md');\n` +
-      `  return { ok: true, eli16Path, charCount: 9999, minChars: 1 };\n` +
-      `}\n`,
-    );
-    fs.writeFileSync(
-      path.join(sandbox, 'skills', 'instar-dev', 'scripts', 'verify-proposal-derived-runbook.mjs'),
-      'export function verifyProposalDerivedRunbooks() { return { ok: true, reason: "ok" }; }\n',
-    );
-    // Copy the whole scripts/lib dir so all of the hook's pure lib imports
-    // (classify-tier.mjs, convergence-recognition.mjs, …) resolve in the sandbox.
-    fs.cpSync(
-      path.join(path.dirname(HOOK_SCRIPT), 'lib'),
-      path.join(sandbox, 'scripts', 'lib'),
-      { recursive: true },
-    );
-    fs.copyFileSync(HOOK_SCRIPT, path.join(sandbox, 'scripts', 'instar-dev-precommit.js'));
-    // audit-convergence-enforcement §2: the hook now imports these two sibling
-    // scripts — copy them so the sandbox hook resolves its imports.
-    fs.copyFileSync(path.join(path.dirname(HOOK_SCRIPT), 'write-audit-convergence.mjs'), path.join(sandbox, 'scripts', 'write-audit-convergence.mjs'));
-    fs.copyFileSync(path.join(path.dirname(HOOK_SCRIPT), 'audit-secret-patterns.mjs'), path.join(sandbox, 'scripts', 'audit-secret-patterns.mjs'));
-    fs.copyFileSync(path.join(path.dirname(HOOK_SCRIPT), 'standards-registry-article-core.mjs'), path.join(sandbox, 'scripts', 'standards-registry-article-core.mjs'));
   });
 
   afterEach(() => {

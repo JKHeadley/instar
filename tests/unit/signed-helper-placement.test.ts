@@ -19,7 +19,7 @@ import {
   forwardSignedPlacement, mintPlacementRequestId, normalizePlacementCommand, placementAnswerToOutcome,
   placementPayloadHash, placementReceiptCanonical, signedPlacementReceiveAdvertised, signedPlacementReceivePolicy, signedPlacementSendEnabled,
   verifyPlacementReceipt,
-  type HelperPlacementCommand, type HelperPlacementPayload, type PlacementReceipt, type SignedPlacementReceivePolicy,
+  type HelperPlacementCommand, type HelperPlacementPayload, type PlacementReceipt, type PlacementRequestRow, type SignedPlacementReceivePolicy,
 } from '../../src/core/signedHelperPlacement.js';
 import { generateSigningKeyPair, sign as edSign, verify as edVerify } from '../../src/core/MachineIdentity.js';
 import { NO_SIGNED_PLACEMENT_REASON, previewPlacement, type ForwardOutcome } from '../../src/core/heavyWorkPlacement.js';
@@ -414,11 +414,21 @@ describe('the receiver', () => {
   });
 });
 
+/** Writes a full ledger of admitting rows in one go; begin() would rewrite the growing file for every row. */
+function writeFullLedger(file: string, origin: string, atMs: number): void {
+  const rows: Record<string, PlacementRequestRow> = {};
+  for (let i = 0; i < PLACEMENT_LEDGER_MAX; i++) {
+    const requestId = `request-id-${String(i).padStart(16, '0')}`;
+    rows[HelperPlacementLedger.key(origin, requestId)] = { origin, recipient: MINI, requestId, payloadHash: 'h', name: `n${i}`, state: 'admitting', at: new Date(atMs).toISOString(), bootId: 'boot', admissions: 1 };
+  }
+  fs.writeFileSync(file, JSON.stringify({ v: 1, recipient: MINI, rows }));
+}
+
 describe('the ledger', () => {
   it('drops only settled rows past their keep time when full; a recent outcome and every admitting row are kept', () => {
     let nowMs = Date.parse('2026-12-12T10:00:00Z');
+    writeFullLedger(path.join(dir, 'l.json'), STUDIO, nowMs);
     const l = new HelperPlacementLedger(path.join(dir, 'l.json'), MINI, () => nowMs);
-    for (let i = 0; i < PLACEMENT_LEDGER_MAX; i++) l.begin(STUDIO, `request-id-${String(i).padStart(16, '0')}`, 'h', `n${i}`, 'boot');
     expect(l.isFull()).toBe(true);
     // Settled just now: a delayed retry must still find it, so it is not dropped and the ledger stays full.
     l.patch(STUDIO, 'request-id-0000000000000000', { state: 'started', settledAt: new Date(nowMs).toISOString() });
@@ -433,8 +443,8 @@ describe('the ledger', () => {
 
   it('a row still admitting after a day is droppable, so unconfirmed outcomes cannot fill the table for good', () => {
     let nowMs = Date.parse('2026-12-12T10:00:00Z');
+    writeFullLedger(path.join(dir, 'l2.json'), STUDIO, nowMs);
     const l = new HelperPlacementLedger(path.join(dir, 'l2.json'), MINI, () => nowMs);
-    for (let i = 0; i < PLACEMENT_LEDGER_MAX; i++) l.begin(STUDIO, `request-id-${String(i).padStart(16, '0')}`, 'h', `n${i}`, 'boot');
     nowMs += PLACEMENT_UNSETTLED_KEEP_MS - 1;
     expect(l.isFull()).toBe(true);
     nowMs += 2;
@@ -443,8 +453,9 @@ describe('the ledger', () => {
   });
 
   it('a full ledger refuses a new request and admits nothing', async () => {
+    writeFullLedger(path.join(dir, 'helper-placement-requests.json'), 'm_laptop', Date.now());
     const r = rig();
-    for (let i = 0; i < PLACEMENT_LEDGER_MAX; i++) r.ledger.begin('m_laptop', `request-id-${String(i).padStart(16, '0')}`, 'h', `n${i}`, 'boot');
+    expect(r.ledger.size()).toBe(PLACEMENT_LEDGER_MAX);
     expect(await r.receiver.handle(cmd(), STUDIO)).toMatchObject({ ok: false, status: 'refused', code: 'ledger-full' });
     expect(r.admitted).toHaveLength(0);
   });

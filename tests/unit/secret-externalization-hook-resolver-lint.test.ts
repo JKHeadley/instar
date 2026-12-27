@@ -195,11 +195,12 @@ describe('Node reads of authToken: same rule applies', () => {
       if (ALLOWLIST.has(rel)) continue;
       const content = fs.readFileSync(f, 'utf-8');
 
-      // Does this file do a raw disk read of config.json AND access .authToken?
+      // Does this file access .authToken AND do a raw disk read of config.json?
+      // The cheap test goes first: the two config.json patterns are slow over every source file.
+      if (!/\.authToken\b/.test(content)) continue;
       const doesRawDiskRead = /JSON\.parse\(\s*(?:fs|nodeFs)\.readFileSync\([^)]*config\.json/.test(content)
         || /readFileSync\(\s*[^,]*config\.json/.test(content);
-      const accessesAuthTokenField = /\.authToken\b/.test(content);
-      if (!doesRawDiskRead || !accessesAuthTokenField) continue;
+      if (!doesRawDiskRead) continue;
 
       // Must have INSTAR_AUTH_TOKEN env-first OR a typeof-string check
       // protecting every read of .authToken. The typeof check can be either

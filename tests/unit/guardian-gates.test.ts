@@ -16,7 +16,7 @@
  * failures that no structural test would catch.
  */
 
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -94,13 +94,21 @@ function runGate(gate: string, cwd: string): boolean {
 describe('Guardian Job Gates', () => {
   let project: TestProject;
 
+  // One install serves all cases: a gate only reads. The two files a case may write are removed after it.
+  beforeAll(() => { project = createTestProject(); }, 120_000);
+
   afterEach(() => {
+    for (const file of ['degradations.json', 'MEMORY.md']) {
+      SafeFsExecutor.safeRmSync(path.join(project.stateDir, file), { force: true, operation: 'tests/unit/guardian-gates.test.ts:case-files' });
+    }
+  });
+
+  afterAll(() => {
     project?.cleanup();
   });
 
   describe('degradation-digest gate', () => {
     it('skips when degradation events file does not exist', () => {
-      project = createTestProject();
       const gate = getGateCommand(project, 'degradation-digest');
       expect(gate).toBeTruthy();
 
@@ -110,7 +118,6 @@ describe('Guardian Job Gates', () => {
     });
 
     it('skips when degradation events file is empty array', () => {
-      project = createTestProject();
       const gate = getGateCommand(project, 'degradation-digest');
 
       // Create empty events file at the path DegradationReporter actually writes
@@ -124,7 +131,6 @@ describe('Guardian Job Gates', () => {
     });
 
     it('passes when degradation events exist', () => {
-      project = createTestProject();
       const gate = getGateCommand(project, 'degradation-digest');
 
       // Create events file at the path DegradationReporter actually writes
@@ -146,7 +152,6 @@ describe('Guardian Job Gates', () => {
 
   describe('memory-hygiene gate', () => {
     it('skips when MEMORY.md does not exist', () => {
-      project = createTestProject();
       const gate = getGateCommand(project, 'memory-hygiene');
       expect(gate).toBeTruthy();
 
@@ -156,7 +161,6 @@ describe('Guardian Job Gates', () => {
     });
 
     it('skips when MEMORY.md has fewer than 100 words', () => {
-      project = createTestProject();
       const gate = getGateCommand(project, 'memory-hygiene');
 
       // Create a tiny MEMORY.md (< 100 words)
@@ -170,7 +174,6 @@ describe('Guardian Job Gates', () => {
     });
 
     it('passes when MEMORY.md has more than 100 words', () => {
-      project = createTestProject();
       const gate = getGateCommand(project, 'memory-hygiene');
 
       // Create a substantial MEMORY.md (> 100 words)
@@ -185,44 +188,8 @@ describe('Guardian Job Gates', () => {
     });
   });
 
-  describe('state-integrity-check gate', () => {
-    it('skips when server is not running (no health endpoint)', () => {
-      project = createTestProject();
-      const gate = getGateCommand(project, 'state-integrity-check');
-      expect(gate).toBeTruthy();
-
-      // No server running — curl to localhost should fail
-      const result = runGate(gate!, project.dir);
-      expect(result).toBe(false);
-    });
-  });
-
-  describe('guardian-pulse gate', () => {
-    it('skips when server is not running', () => {
-      project = createTestProject();
-      const gate = getGateCommand(project, 'guardian-pulse');
-      expect(gate).toBeTruthy();
-
-      const result = runGate(gate!, project.dir);
-      expect(result).toBe(false);
-    });
-  });
-
-  describe('session-continuity-check gate', () => {
-    it('skips when server is not running', () => {
-      project = createTestProject();
-      const gate = getGateCommand(project, 'session-continuity-check');
-      expect(gate).toBeTruthy();
-
-      const result = runGate(gate!, project.dir);
-      expect(result).toBe(false);
-    });
-  });
-
   describe('gate consistency', () => {
     it('all guardian gates evaluate without crashing (even if they skip)', () => {
-      project = createTestProject();
-
       const guardianSlugs = [
         'degradation-digest',
         'state-integrity-check',
@@ -243,8 +210,6 @@ describe('Guardian Job Gates', () => {
     });
 
     it('gates that depend on server health all skip when no server is running', () => {
-      project = createTestProject();
-
       const serverDependentGates = [
         'state-integrity-check',
         'guardian-pulse',
@@ -259,8 +224,6 @@ describe('Guardian Job Gates', () => {
     });
 
     it('file-based gates only depend on files within .instar/', () => {
-      project = createTestProject();
-
       // degradation-digest and memory-hygiene are file-based gates
       const fileSlugs = ['degradation-digest', 'memory-hygiene'];
 

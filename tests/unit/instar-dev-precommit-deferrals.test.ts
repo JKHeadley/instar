@@ -13,7 +13,7 @@
  * Spec: docs/specs/auto-updater-lifeline-coordination.md
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -47,25 +47,26 @@ async function runHook(env: NodeJS.ProcessEnv, cwd: string): Promise<RunResult> 
 
 describe('instar-dev pre-commit — orphan deferrals enforcement', () => {
   let sandbox: string;
+  let template: string;
 
-  beforeEach(() => {
-    // Sandbox is a tiny git repo with a copy of the hook + a fixture spec.
-    sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'deferrals-hook-'));
-    execFileSync('git', ['init', '-q'], { cwd: sandbox });
-    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: sandbox });
-    execFileSync('git', ['config', 'user.name', 'test'], { cwd: sandbox });
-    fs.mkdirSync(path.join(sandbox, 'scripts'), { recursive: true });
-    fs.mkdirSync(path.join(sandbox, 'docs', 'specs'), { recursive: true });
-    fs.mkdirSync(path.join(sandbox, 'upgrades', 'side-effects'), { recursive: true });
-    fs.mkdirSync(path.join(sandbox, '.instar', 'instar-dev-traces'), { recursive: true });
-    fs.mkdirSync(path.join(sandbox, 'src'), { recursive: true });
-    fs.mkdirSync(path.join(sandbox, 'skills', 'instar-dev', 'scripts'), { recursive: true });
+  // One template sandbox (a tiny git repo with a copy of the hook), copied for each case.
+  beforeAll(() => {
+    template = fs.mkdtempSync(path.join(os.tmpdir(), 'deferrals-hook-template-'));
+    execFileSync('git', ['init', '-q'], { cwd: template });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: template });
+    execFileSync('git', ['config', 'user.name', 'test'], { cwd: template });
+    fs.mkdirSync(path.join(template, 'scripts'), { recursive: true });
+    fs.mkdirSync(path.join(template, 'docs', 'specs'), { recursive: true });
+    fs.mkdirSync(path.join(template, 'upgrades', 'side-effects'), { recursive: true });
+    fs.mkdirSync(path.join(template, '.instar', 'instar-dev-traces'), { recursive: true });
+    fs.mkdirSync(path.join(template, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(template, 'skills', 'instar-dev', 'scripts'), { recursive: true });
 
     // Stub out the eli16 + promotion gate dependencies so we only exercise
     // the deferrals path. The eli16Path must be absolute and resolve under
     // the sandbox so the hook's "is-it-staged" check finds it.
     fs.writeFileSync(
-      path.join(sandbox, 'scripts', 'eli16-overview-check.mjs'),
+      path.join(template, 'scripts', 'eli16-overview-check.mjs'),
       `import path from 'node:path';\n` +
       `export const MIN_ELI16_CHARS = 800;\n` +
       `export function checkEli16Overview(specPath) {\n` +
@@ -74,7 +75,7 @@ describe('instar-dev pre-commit — orphan deferrals enforcement', () => {
       `}\n`,
     );
     fs.writeFileSync(
-      path.join(sandbox, 'skills', 'instar-dev', 'scripts', 'verify-proposal-derived-runbook.mjs'),
+      path.join(template, 'skills', 'instar-dev', 'scripts', 'verify-proposal-derived-runbook.mjs'),
       'export function verifyProposalDerivedRunbooks() { return { ok: true, reason: "no-proposal-derived-runbooks-or-all-verified" }; }\n',
     );
 
@@ -85,21 +86,30 @@ describe('instar-dev pre-commit — orphan deferrals enforcement', () => {
     // this test with ERR_MODULE_NOT_FOUND.
     fs.cpSync(
       path.join(path.dirname(HOOK_SCRIPT), 'lib'),
-      path.join(sandbox, 'scripts', 'lib'),
+      path.join(template, 'scripts', 'lib'),
       { recursive: true },
     );
-    fs.copyFileSync(HOOK_SCRIPT, path.join(sandbox, 'scripts', 'instar-dev-precommit.js'));
+    fs.copyFileSync(HOOK_SCRIPT, path.join(template, 'scripts', 'instar-dev-precommit.js'));
     const convergeScripts = path.join('skills', 'spec-converge', 'scripts');
-    fs.mkdirSync(path.join(sandbox, convergeScripts), { recursive: true });
+    fs.mkdirSync(path.join(template, convergeScripts), { recursive: true });
     fs.copyFileSync(
       path.join(path.dirname(HOOK_SCRIPT), '..', convergeScripts, 'related-work-preflight.mjs'),
-      path.join(sandbox, convergeScripts, 'related-work-preflight.mjs'),
+      path.join(template, convergeScripts, 'related-work-preflight.mjs'),
     );
     // audit-convergence-enforcement §2: the hook now imports these two sibling
     // scripts — copy them so the sandbox hook resolves its imports.
-    fs.copyFileSync(path.join(path.dirname(HOOK_SCRIPT), 'write-audit-convergence.mjs'), path.join(sandbox, 'scripts', 'write-audit-convergence.mjs'));
-    fs.copyFileSync(path.join(path.dirname(HOOK_SCRIPT), 'audit-secret-patterns.mjs'), path.join(sandbox, 'scripts', 'audit-secret-patterns.mjs'));
-    fs.copyFileSync(path.join(path.dirname(HOOK_SCRIPT), 'standards-registry-article-core.mjs'), path.join(sandbox, 'scripts', 'standards-registry-article-core.mjs'));
+    fs.copyFileSync(path.join(path.dirname(HOOK_SCRIPT), 'write-audit-convergence.mjs'), path.join(template, 'scripts', 'write-audit-convergence.mjs'));
+    fs.copyFileSync(path.join(path.dirname(HOOK_SCRIPT), 'audit-secret-patterns.mjs'), path.join(template, 'scripts', 'audit-secret-patterns.mjs'));
+    fs.copyFileSync(path.join(path.dirname(HOOK_SCRIPT), 'standards-registry-article-core.mjs'), path.join(template, 'scripts', 'standards-registry-article-core.mjs'));
+  });
+
+  afterAll(() => {
+    SafeFsExecutor.safeRmSync(template, { recursive: true, force: true, operation: 'tests/unit/instar-dev-precommit-deferrals.test.ts:template' });
+  });
+
+  beforeEach(() => {
+    sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'deferrals-hook-'));
+    fs.cpSync(template, sandbox, { recursive: true });
   });
 
   afterEach(() => {

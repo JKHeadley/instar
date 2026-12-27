@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { SafeGitExecutor } from '../../../src/core/SafeGitExecutor.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { releaseDelta } from '../../../src/localVerify/releaseDelta.js';
@@ -24,14 +24,14 @@ import {
 import { STALE_PREVIEW_LIMITS, realScratchGit, type GitStepResult } from '../../../src/localVerify/stalePreviewProof.js';
 
 const roots: string[] = [];
-afterEach(() => {
+afterAll(() => {
   for (const d of roots.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'releaseLocalProof.test' });
 });
 
 const pkg = (v: string, priv = true) => `{\n  "name": "x",\n  "version": "${v}",\n  "private": ${priv}\n}\n`;
 const lock = (v: string) => `{\n  "name": "x",\n  "version": "${v}",\n  "packages": {\n    "": {\n      "name": "x",\n      "version": "${v}"\n    }\n  }\n}\n`;
 
-function fixture(opts: { verifierClone?: boolean; olderNotes?: number } = {}) {
+function buildFixture(opts: { verifierClone?: boolean; olderNotes?: number }) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvrp-')));
   roots.push(root);
   const work = path.join(root, 'work');
@@ -89,7 +89,19 @@ function fixture(opts: { verifierClone?: boolean; olderNotes?: number } = {}) {
   return { root, work, verifyRoot, remote: work, ids: { T, H, Hp, Hc, R, X }, tree, mergeTree, read, git };
 }
 
-type Fx = ReturnType<typeof fixture>;
+type Fx = ReturnType<typeof buildFixture>;
+
+// The proof only fetches from the work repository, so each kind of fixture is built once.
+// Each case gets its own copy of the agent home, the only place the proof may write.
+const built = new Map<string, Fx>();
+function fixture(opts: { verifierClone?: boolean; olderNotes?: number } = {}): Fx {
+  const key = JSON.stringify(opts);
+  const shared = built.get(key) ?? buildFixture(opts);
+  built.set(key, shared);
+  const root = fs.mkdtempSync(path.join(shared.root, 'case-'));
+  fs.cpSync(path.join(shared.root, 'home'), path.join(root, 'home'), { recursive: true });
+  return { ...shared, root, verifyRoot: path.join(root, 'home', '.worktrees', '.verify') };
+}
 const certifiedOf = async (f: Fx) => releaseDelta(f.read, f.tree(f.ids.T), f.tree(f.ids.R), '1.0.2');
 const scratchLeft = (f: Fx) => {
   const d = path.join(f.verifyRoot, 'release-proof');

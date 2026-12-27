@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +8,25 @@ import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 describe('CanonicalIdentityManager', () => {
   let tmpDir: string;
   let manager: CanonicalIdentityManager;
+
+  // Creating an identity with a passphrase or a recovery phrase runs a key derivation that is slow
+  // on purpose, so each is done once; a case that loads the encrypted one gets its own copy.
+  let sharedDir: string;
+  let encrypted: CanonicalIdentityManager;
+  let recoverable: CanonicalIdentityManager;
+  let encryptedCreated: ReturnType<CanonicalIdentityManager['create']>;
+  let recoverableCreated: ReturnType<CanonicalIdentityManager['create']>;
+  beforeAll(() => {
+    sharedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-test-shared-'));
+    encrypted = new CanonicalIdentityManager(path.join(sharedDir, 'encrypted'));
+    encryptedCreated = encrypted.create({ passphrase: 'my-pass', skipRecovery: true });
+    recoverable = new CanonicalIdentityManager(path.join(sharedDir, 'recoverable'));
+    recoverableCreated = recoverable.create();
+  }, 120_000);
+  afterAll(() => {
+    SafeFsExecutor.safeRmSync(sharedDir, { recursive: true, force: true, operation: 'tests/unit/identity/IdentityManager.test.ts:shared' });
+  });
+  const copyEncrypted = () => fs.copyFileSync(encrypted.filePath, path.join(tmpDir, 'identity.json'));
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-test-'));
@@ -57,8 +76,8 @@ describe('CanonicalIdentityManager', () => {
 
   describe('create (encrypted)', () => {
     it('encrypts private key with passphrase', () => {
-      const { identity } = manager.create({ passphrase: 'test-pass', skipRecovery: true });
-      const raw = manager.readRaw();
+      const { identity } = encryptedCreated;
+      const raw = encrypted.readRaw();
       expect(raw!.privateKeyEncryption).toBe('xchacha20-poly1305+argon2id');
       expect(raw!.keySalt).toBeDefined();
       // The raw privateKey in file should NOT be a simple base64 of the raw key
@@ -69,14 +88,13 @@ describe('CanonicalIdentityManager', () => {
 
   describe('create with recovery', () => {
     it('returns a 24-word recovery phrase', () => {
-      const { recoveryPhrase } = manager.create();
+      const { recoveryPhrase } = recoverableCreated;
       expect(recoveryPhrase).toBeDefined();
       expect(recoveryPhrase!.split(' ')).toHaveLength(24);
     });
 
     it('stores recovery commitment in identity file', () => {
-      manager.create();
-      const raw = manager.readRaw();
+      const raw = recoverable.readRaw();
       expect(raw!.recoveryCommitment).toBeDefined();
       expect(raw!.recoverySalt).toBeDefined();
     });
@@ -104,17 +122,17 @@ describe('CanonicalIdentityManager', () => {
 
   describe('load (encrypted)', () => {
     it('decrypts with correct passphrase', () => {
-      const { identity: created } = manager.create({ passphrase: 'my-pass', skipRecovery: true });
+      copyEncrypted();
 
       const manager2 = new CanonicalIdentityManager(tmpDir);
       const loaded = manager2.load({ passphrase: 'my-pass' });
 
       expect(loaded).not.toBeNull();
-      expect(loaded!.privateKey.equals(created.privateKey)).toBe(true);
+      expect(loaded!.privateKey.equals(encryptedCreated.identity.privateKey)).toBe(true);
     });
 
     it('throws on wrong passphrase', () => {
-      manager.create({ passphrase: 'my-pass', skipRecovery: true });
+      copyEncrypted();
 
       const manager2 = new CanonicalIdentityManager(tmpDir);
       expect(() => manager2.load({ passphrase: 'wrong-pass' }))
@@ -122,7 +140,7 @@ describe('CanonicalIdentityManager', () => {
     });
 
     it('throws when passphrase is required but not provided', () => {
-      manager.create({ passphrase: 'my-pass', skipRecovery: true });
+      copyEncrypted();
 
       const manager2 = new CanonicalIdentityManager(tmpDir);
       expect(() => manager2.load())

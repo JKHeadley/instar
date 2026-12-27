@@ -131,8 +131,9 @@ describe('stated fail-open exceptions', () => {
 });
 
 describe('no-silent-llm-fallback — every LLM-gating callsite is swap/fail-closed/reported or reviewed-advisory', () => {
+  const files = llmCallsiteFiles();
+
   it('every LLM callsite carries a safety marker OR is reviewed-advisory (no new silent fallback)', () => {
-    const files = llmCallsiteFiles();
     expect(files.length, 'expected to discover LLM .evaluate() callsites').toBeGreaterThan(10);
     const violations = files.filter((rel) => !hasMarker(rel) && !(rel in REVIEWED_ADVISORY));
     expect(
@@ -146,10 +147,10 @@ describe('no-silent-llm-fallback — every LLM-gating callsite is swap/fail-clos
   });
 
   it('REVIEWED_ADVISORY has no stale entries (each is still an un-marked LLM callsite)', () => {
-    const files = new Set(llmCallsiteFiles());
+    const callsites = new Set(files);
     const stale: string[] = [];
     for (const rel of Object.keys(REVIEWED_ADVISORY)) {
-      if (!files.has(rel)) stale.push(`${rel} (no longer an LLM callsite — remove)`);
+      if (!callsites.has(rel)) stale.push(`${rel} (no longer an LLM callsite — remove)`);
       else if (hasMarker(rel)) stale.push(`${rel} (now carries a safety marker — remove from REVIEWED_ADVISORY)`);
     }
     expect(

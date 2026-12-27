@@ -23,6 +23,7 @@ import {
   readProvisionAllowFile,
   PROVISION_ENTRY_ALLOWLIST,
   type SingleEntryProvisionDeps,
+  type ProvisionRecord,
   type ProvisionTarget,
 } from '../../src/core/SingleEntryProvision.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -342,10 +343,15 @@ describe('SingleEntryProvision — the sender', () => {
     const first = await build().provision({ requestId: 'req-first-0001', targetMachineId: TARGET });
     expect(first.record?.state).toBe('acknowledged');
     expect(sends).toHaveLength(1);
+    // 519 later records go into the file in one write; the last one goes through put(), which must drop nothing.
+    const filler = (i: number): ProvisionRecord => ({ requestId: `filler-${String(i).padStart(6, '0')}`, state: 'refused', request: { targetMachineId: TARGET, entry: 'authToken' }, binding: null, reason: 'pair-not-allowed', createdAt: new Date(Date.now() + i).toISOString(), updatedAt: new Date(Date.now() + i).toISOString() });
+    const file = path.join(dir, PROVISION_JOURNAL_FILE);
+    const onDisk = JSON.parse(fs.readFileSync(file, 'utf8')) as { v: number; records: Record<string, ProvisionRecord> };
+    for (let i = 0; i < 519; i++) onDisk.records[filler(i).requestId] = filler(i);
+    fs.writeFileSync(file, JSON.stringify(onDisk));
     const j = new ProvisionJournal(dir);
-    for (let i = 0; i < 520; i++) {
-      j.put({ requestId: `filler-${String(i).padStart(6, '0')}`, state: 'refused', request: { targetMachineId: TARGET, entry: 'authToken' }, binding: null, reason: 'pair-not-allowed', createdAt: new Date(Date.now() + i).toISOString(), updatedAt: new Date(Date.now() + i).toISOString() });
-    }
+    j.put(filler(519));
+    expect(j.size()).toBe(521);
     const restarted = build(); // a new instance over the same journal file
     const retry = await restarted.provision({ requestId: 'req-first-0001', targetMachineId: TARGET });
     expect(retry.record?.state).toBe('acknowledged');

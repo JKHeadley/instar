@@ -9,7 +9,7 @@
  * since the script reads from the real filesystem.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,10 +19,6 @@ const ROOT = path.resolve(__dirname, '..', '..');
 const gatePath = path.join(ROOT, 'scripts', 'pre-push-gate.js');
 
 describe('Pre-push gate script', () => {
-  it('exists', () => {
-    expect(fs.existsSync(gatePath)).toBe(true);
-  });
-
   it('parses without crashing when invoked against the live repo state', () => {
     // The gate's job is to surface errors as exit code 1 with messages, not
     // to always pass against an arbitrary repo state. This test only asserts
@@ -74,25 +70,12 @@ describe('Pre-push gate script', () => {
     expect(content).toContain("f.startsWith('upgrades/next/')");
   });
 
-  it('verifies the internal-only lane marker against the diff (objective gate)', () => {
-    // Like #23 above, the git-diff path is exercised by source inspection here;
-    // the behavioural core (marker detection + assembler auto-fill) is covered by
-    // tests/unit/assemble-next-md.test.ts. This asserts the gate REJECTS an
-    // <!-- internal-only --> fragment that accompanies a runtime src/ change, so
-    // the marker (which lets a fragment skip the user-facing sections) can't be
-    // misused to hide a user-facing change.
-    const content = fs.readFileSync(gatePath, 'utf-8');
-    expect(content).toContain('hasInternalOnlyMarker');
-    expect(content).toContain('Internal-only release fragment(s) accompany');
-    expect(content).toContain('internalOnlyFragments.length > 0 && srcChanges.length > 0');
-  });
-
   it('diffs against the main merge-target ref, not @{u}, so merge-from-main updates are not false-flagged', () => {
     // A PR updated by MERGING main in (the no-force-push path) must NOT see all of
     // main's already-shipped files as its own changes — that produced false
     // "src changed without a fragment" errors (forcing INSTAR_PRE_PUSH_SKIP=1).
     // The gate now prefers the main merge-target ref over the branch's upstream,
-    // so the three-dot diff is the PR's true diff. Source-presence (like #23):
+    // so the three-dot diff is the PR's true diff. Source-presence:
     // the git-diff path is not executed in unit tests.
     const content = fs.readFileSync(gatePath, 'utf-8');
     expect(content).toContain('show-ref');
@@ -193,13 +176,37 @@ describe('Pre-push gate integration — malformed NEXT.md', () => {
     fs.writeFileSync(path.join(scratch, 'upgrades', 'next', file), note);
   }
 
+  // Each git history is built once, in the first case that asks for it, and copied for the later ones.
+  // It holds no scratch path, so a copy behaves like a fresh build.
+  const histories = new Map<string, { dir: string; ids: { baseline: string; liveMain: string } }>();
+  afterAll(() => {
+    for (const { dir } of histories.values()) SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/pre-push-gate.test.ts:afterAll-histories' });
+  });
+  function history(key: string, build: () => { baseline: string; liveMain: string }): { baseline: string; liveMain: string } {
+    const kept = histories.get(key);
+    if (kept) {
+      fs.cpSync(kept.dir, scratch, { recursive: true });
+      return kept.ids;
+    }
+    const ids = build();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prepush-gate-history-'));
+    histories.set(key, { dir, ids });
+    fs.cpSync(scratch, dir, { recursive: true });
+    return ids;
+  }
+
   function mergeMainWithStaleAlias(): void {
+    history('one stale alias', buildMainWithStaleAlias);
+  }
+
+  function buildMainWithStaleAlias(): { baseline: string; liveMain: string } {
     git('init', '-b', 'main');
     const url = 'https://github.com/example/instar.git';
     git('remote', 'add', 'JKHeadley', url);
     git('remote', 'add', 'origin', url);
     git('add', '.');
     git('commit', '-m', 'baseline');
+    const baseline = readHead(scratch);
     git('update-ref', 'refs/remotes/JKHeadley/main', 'HEAD');
     git('branch', 'work');
 
@@ -207,6 +214,7 @@ describe('Pre-push gate integration — malformed NEXT.md', () => {
     writeFragment('from-main.md', true);
     git('add', 'upgrades');
     git('commit', '-m', 'main fixture');
+    const liveMain = readHead(scratch);
     git('update-ref', 'refs/remotes/origin/main', 'HEAD');
 
     git('checkout', 'work');
@@ -216,6 +224,7 @@ describe('Pre-push gate integration — malformed NEXT.md', () => {
     git('add', 'src', 'upgrades');
     git('commit', '-m', 'feature branch');
     git('merge', '--no-edit', 'origin/main');
+    return { baseline, liveMain };
   }
 
   it('ignores an inherited internal fragment when a fresh alias tracks the same main', () => {
@@ -300,6 +309,10 @@ describe('Pre-push gate integration — malformed NEXT.md', () => {
   }
 
   function mergeNewerMainWithAllAliasesStale(url = 'https://github.com/example/instar.git'): { baseline: string; liveMain: string } {
+    return history(`all aliases stale: ${url}`, () => buildNewerMainWithAllAliasesStale(url));
+  }
+
+  function buildNewerMainWithAllAliasesStale(url: string): { baseline: string; liveMain: string } {
     git('init', '-b', 'main');
     git('remote', 'add', 'JKHeadley', url);
     git('remote', 'add', 'origin', url);
@@ -769,18 +782,9 @@ describe('Pre-push gate integration — release-note fragments', () => {
 
     const { status, stdout } = runGate();
     expect(status).toBe(0);
-    expect(stdout).not.toContain('side-effects review artifact');
-  });
-
-  it('does not demand a version-named side-effects artifact even when one has never existed', () => {
-    writeFrozenGuideClaimingAFix('0.28.999');
-
-    const { stdout } = runGate();
     // The old message named upgrades/side-effects/<version>.md as the remedy,
-    // which is what taught three placeholder files into the repo. Assert the
-    // gate never asks for a version-named artifact again. (The frozen guide's own
-    // FILENAME may still appear in unrelated content-validation messages — what
-    // must not appear is the side-effects artifact demand.)
+    // which is what taught three placeholder files into the repo. The gate never
+    // asks for a version-named artifact again.
     expect(stdout).not.toContain('side-effects review artifact');
     expect(stdout).not.toContain('side-effects/0.28.999.md');
   });

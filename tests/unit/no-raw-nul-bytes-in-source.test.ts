@@ -134,6 +134,8 @@ function containsRawNul(absPath: string): boolean {
 }
 
 describe('no raw NUL bytes in text source', () => {
+  const files = SCAN_ROOTS.flatMap((root) => collectTextFiles(join(REPO_ROOT, root)));
+
   it('the detector actually detects — a NUL file is flagged, an escaped file is not', () => {
     // Guard against a dead check. A lint that has never said anything is
     // output-identical to a lint that cannot say anything, so this makes the
@@ -162,12 +164,7 @@ describe('no raw NUL bytes in text source', () => {
   });
 
   it('no tracked text file contains a raw NUL byte', () => {
-    const offenders: string[] = [];
-    for (const root of SCAN_ROOTS) {
-      for (const file of collectTextFiles(join(REPO_ROOT, root))) {
-        if (containsRawNul(file)) offenders.push(relative(REPO_ROOT, file));
-      }
-    }
+    const offenders = files.filter(containsRawNul).map((file) => relative(REPO_ROOT, file));
 
     expect(
       offenders,
@@ -184,10 +181,6 @@ describe('no raw NUL bytes in text source', () => {
   it('scans a non-trivial number of files (the scan itself is not silently empty)', () => {
     // A scan that finds nothing because it looked nowhere would pass the test
     // above forever. Assert the corpus is real.
-    const total = SCAN_ROOTS.reduce(
-      (n, root) => n + collectTextFiles(join(REPO_ROOT, root)).length,
-      0,
-    );
-    expect(total).toBeGreaterThan(500);
+    expect(files.length).toBeGreaterThan(500);
   });
 });

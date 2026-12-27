@@ -54,13 +54,16 @@ describe('D-032: the dangerous-command guard no longer asks for a yes nothing re
   const RISKY = [['git', 'reset', '--hard', 'HEAD~1'].join(' '), 'psql -c "' + ['DR' + 'OP', 'TABLE', 'users'].join(' ') + '"'];
 
   describe.each(['init', 'migrated', 'template'])('%s guard', (name) => {
+    // Each command runs once; the two checks below read the same result.
+    const results = new Map<string, ReturnType<typeof run>>();
+    beforeAll(() => { for (const command of RISKY) results.set(command, run(scripts[name], command)); });
     it.each(RISKY)('still blocks at level 1: %s', (command) => {
-      const r = run(scripts[name], command);
+      const r = results.get(command)!;
       expect(r.status).toBe(2);
       expect(r.stderr).toContain('BLOCKED: Potentially destructive');
     });
     it.each(RISKY)('no longer tells the agent to ask the user and run it on a yes: %s', (command) => {
-      const r = run(scripts[name], command);
+      const r = results.get(command)!;
       expect(r.stderr).not.toMatch(/Ask the user whether to proceed/);
       expect(r.stderr).not.toMatch(/Once they confirm/);
       expect(r.stderr).toContain('No reply lifts this block');
