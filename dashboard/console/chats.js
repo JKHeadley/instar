@@ -1320,18 +1320,22 @@ class ChatsPage {
       const s = appStripFor(data, refString(v.ref));
       if (!s) { v.appStrip.hidden = true; return; }
       // A stopped or unapproved app has nothing to open: the strip says so with no Open button.
-      const open = s.href ? el('a', { class: 'btn-quiet btn-inline chat-appstrip-open', href: s.href, text: s.label, 'aria-label': `Open ${s.title}` }) : null;
-      if (open) open.addEventListener('click', (ev) => {
-        ev.preventDefault();
-        fetch(appPath(s.projectKey, s.appRef, 'opened'), { method: 'POST', headers: { Authorization: `Bearer ${bearer()}`, 'Content-Type': 'application/json', 'X-Instar-Request': '1' }, body: '{}', keepalive: true }).catch(() => {});
-        const nav = appNavigation(s.href);
-        if (nav && nav.kind === 'hash') location.hash = nav.href; else if (nav) location.assign(nav.href);
-      });
+      const link = (app) => {
+        if (!app.href) return null;
+        const open = el('a', { class: 'btn-quiet btn-inline chat-appstrip-open', href: app.href, text: app.label, 'aria-label': `Open ${app.title}` });
+        open.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          fetch(appPath(app.projectKey, app.appRef, 'opened'), { method: 'POST', headers: { Authorization: `Bearer ${bearer()}`, 'Content-Type': 'application/json', 'X-Instar-Request': '1' }, body: '{}', keepalive: true }).catch(() => {});
+          const nav = appNavigation(app.href);
+          if (nav && nav.kind === 'hash') location.hash = nav.href; else if (nav) location.assign(nav.href);
+        });
+        return open;
+      };
       setKids(v.appStrip,
         el('div', { class: 'chat-appstrip-text' },
           el('span', { class: 'chat-appstrip-title', text: s.title }),
           el('span', { class: `chat-appstrip-line app-${s.line.state}`, text: s.line.text })),
-        open);
+        link(s), s.metrics ? link(s.metrics) : null);
       v.appStrip.hidden = false;
     }).catch(() => {});
   }

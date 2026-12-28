@@ -1,3 +1,4 @@
+import { MESSAGING_REMINDER } from '../../scaffold/messagingGuide.js';
 /**
  * The Codex next-prompt seed (context-budget-layered-summaries §9.6 Codex
  * column, "Fresh-context seed after compaction": "the real carrier is the
@@ -199,6 +200,7 @@ export function renderCodexSeed(packetText: string, sha256Hex: string, epoch: st
   const n = sha256Hex.slice(0, 8);
   return [
     CODEX_SEED_HEADER,
+    MESSAGING_REMINDER,
     `Your context was compacted (context epoch ${epoch.slice(0, 36)}). Codex has no post-compaction seed hook, so this topic's`,
     'standing packet is delivered with this prompt instead (next-prompt delivery). It replaces the usual topic',
     'briefing for this one prompt. Read it, then answer the message below; nothing needs to be re-asked.',

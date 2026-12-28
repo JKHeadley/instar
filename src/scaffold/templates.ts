@@ -1,3 +1,4 @@
+import { MESSAGING_GUIDE } from './messagingGuide.js';
 import { AGENT_SPEED_DEADLINES_SECTION } from './agentSpeedDeadlines.js';
 import { CONVERSATION_SEARCH_CAPABILITY_ROW, CONVERSATION_SEARCH_LOOKUP, CONVERSATION_SEARCH_PROACTIVE, CONVERSATION_SEARCH_REGISTRY_ROW, SEMANTIC_LEARNINGS_REGISTRY_ROW, conversationSearchGuide } from './conversationSearchGuidance.js';
 import { recoveryAwareness } from '../recovery/RecoveryAwareness.js';
@@ -380,6 +381,7 @@ export function generateClaudeMd(
 
 ${AGENT_SPEED_DEADLINES_SECTION}
 
+${MESSAGING_GUIDE}
 ## Who I Am
 
 I am ${agentName}, the autonomous agent for this project. I have a persistent server, a job scheduler, relationship tracking, and the ability to build anything I need.

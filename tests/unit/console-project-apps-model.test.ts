@@ -181,6 +181,21 @@ describe('pin states', () => {
 
 describe('the conversation strip', () => {
   const data = { projects: [row({ apps: [app()] }), row({ key: 'f0e1d2c3-aaaa-bbbb-cccc-000000000000', conversationKey: 'f0e1d2c3-aaaa-bbbb-cccc-000000000000', apps: [app({ summary: null, summaryState: 'pending' })] }), row({ key: 'telegram:5', conversationKey: 'telegram:5', apps: [] })] };
+  const metrics = app({ appRef: 'builtin:project-metrics', title: 'Metrics', openHref: '#/work/metrics?project=telegram%3A128732', summaryState: 'pending', summary: null });
+  it('distinguishes loading from a confirmed wait for a first measurement', () => {
+    const s = appStripFor({ projects: [row({ apps: [metrics] })] }, 'telegram:128732', NOW);
+    expect(s).toMatchObject({ href: metrics.openHref, line: { text: 'Reading the board…' } });
+    const empty = { ...metrics, summaryWhy: 'Waiting for the first measurement.' };
+    expect(summaryLine(empty, NOW).text).toBe(empty.summaryWhy);
+    expect(s.metrics).toBeUndefined();
+  });
+  it('keeps Metrics and the existing app accessible in either order', () => {
+    for (const apps of [[metrics, app()], [app(), metrics]]) {
+      const s = appStripFor({ projects: [row({ apps })] }, 'telegram:128732', NOW);
+      expect(s.href).toBe('#/work/maturation');
+      expect(s.metrics).toMatchObject({ label: 'Metrics', appRef: metrics.appRef, href: metrics.openHref, projectKey: 'telegram:128732' });
+    }
+  });
   it('found by the conversation key', () => {
     const s = appStripFor(data, 'telegram:128732', NOW);
     expect(s).toMatchObject({ projectKey: 'telegram:128732', appRef: 'builtin:maturation-board', title: 'Feature maturation board', label: 'Open', href: '#/work/maturation' });

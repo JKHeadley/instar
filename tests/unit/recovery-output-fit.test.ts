@@ -447,3 +447,20 @@ describe('startup briefing (the same 10,000-character limit)', () => {
     expect(fitted).toContain('STARTUP BRIEFING CONDENSED');
   });
 });
+
+it('keeps the messaging reference once in long recovery output with and without a standing packet', () => {
+  const dir = tmp();
+  const inner = '=== STANDING PACKET ===\n' + 'An invented request. '.repeat(210);
+  const nonce = createHash('sha256').update(inner).digest('hex').slice(0, 8);
+  const packet = '--- STANDING PACKET ' + nonce + ' ---\n' + inner + '\n--- END STANDING PACKET ' + nonce + ' ---';
+  const reminder = 'Before replying on Telegram or Slack, read Writing for Telegram and Slack in .instar/reference/messaging.md.';
+  for (const block of ['', packet]) {
+    const input = bigBlock().replace('=== IDENTITY RECOVERY (post-compaction) ===', marker => [marker, reminder, block].join('\n'));
+    expect(input.length).toBeGreaterThan(9000);
+    const r = spawnSync(process.execPath, [fitter(dir), '9000', path.join(dir, 'saved.txt')], { input, encoding: 'utf8' });
+    expect(r.status).toBe(0);
+    expect(r.stdout.length).toBeLessThanOrEqual(9000);
+    if (block) expect(r.stdout).toContain(block);
+    expect(r.stdout.split(reminder)).toHaveLength(2);
+  }
+});

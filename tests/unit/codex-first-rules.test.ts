@@ -49,6 +49,26 @@ beforeEach(() => {
 afterEach(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/codex-first-rules.test.ts' }));
 
 describe('needed rules inside the part of AGENTS.md that Codex reads', () => {
+  it('puts the messaging reference within the Codex reading limit on creation and update only once', () => {
+    render();
+    const old = read();
+    complete();
+    const check = () => {
+      expect(Buffer.from(read()).subarray(0, CODEX_READ_LIMIT_BYTES).toString()).toContain('.instar/reference/messaging.md');
+      expect(read().split('.instar/reference/messaging.md')).toHaveLength(2);
+      expect(read()).toContain('## Clear replies (Codex)\n\nBefore replying on Telegram or Slack,');
+      expect(read().indexOf('# Agent')).toBeLessThan(read().indexOf('.instar/reference/messaging.md'));
+    };
+    check();
+    fs.writeFileSync(file(), old);
+    update();
+    update();
+    check();
+    fs.writeFileSync(file(), old.replace('# Agent', '# Agent\n' + 'Ä long line.\n'.repeat(3000)));
+    complete();
+    expect(Buffer.from(read()).subarray(0, CODEX_READ_LIMIT_BYTES).toString()).toContain('.instar/reference/messaging.md');
+  });
+
   it('has them in a file made at the first conversation, with no update after it', () => {
     render();
     expect(complete()).toBe(true);
@@ -103,7 +123,8 @@ describe('needed rules inside the part of AGENTS.md that Codex reads', () => {
 
   it('leaves the order alone when it is right already', () => {
     const right = `# Agent\n\n${NEEDED.map(rule).join('\n\n')}\n\n## Notes\n\n${'Filler.\n'.repeat(6000)}`;
-    expect(updateOf(right).startsWith(right.trimEnd())).toBe(true);
+    const ordered = updateOf(right);
+    expect(ordered.startsWith(right.trimEnd())).toBe(true);
   });
 
   it('does not move a heading that stands there twice', () => {

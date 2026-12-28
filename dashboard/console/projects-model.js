@@ -242,7 +242,7 @@ export function summaryLine(app, now = Date.now()) {
     const when = !Number.isFinite(t) ? '' : now - t > DAY_MS ? ` · last updated ${shortDate(app.summary.asOf)}` : ` · as of ${hhmm(t)}`;
     return { text: `${String(app.summary.headline)}${when}`, state: 'ok' };
   }
-  if (state === 'pending') return { text: 'Reading the board…', state: 'pending' };
+  if (state === 'pending') return { text: app.summaryWhy ? String(app.summaryWhy) : 'Reading the board…', state: 'pending' };
   const action = app && app.summaryAction && safeHash(app.summaryAction.href) ? { label: String(app.summaryAction.label || 'Open'), href: safeHash(app.summaryAction.href) } : null;
   return { text: app && app.summaryWhy ? String(app.summaryWhy) : 'The summary could not be read.', state: 'unreadable', ...(action ? { action } : {}) };
 }
@@ -338,10 +338,12 @@ export function appStripFor(data, ref, now = Date.now()) {
   const p = data.projects.find((x) => x && conversationRefOf(x.conversationKey || x.key) === want);
   if (!p) return null;
   const v = appsView(p, now);
-  // The first app that opens; else the first that does not run, said plainly with nothing to open.
-  const first = v.apps.find((a) => a.href) || v.apps.find((a) => a.notRunning);
+  // Keep the existing app in reach even when Metrics is first in attachment order.
+  const metrics = v.apps.find(a => a.appRef === 'builtin:project-metrics' && a.href);
+  const first = v.apps.find(a => a !== metrics && a.href) || metrics || v.apps.find(a => a.notRunning);
   if (!first) return null;
-  return { projectKey: String(p.key), appRef: first.appRef, title: first.title, label: first.href ? 'Open' : null, href: first.href || null, line: first.line };
+  const strip = a => ({ projectKey: String(p.key), appRef: a.appRef, title: a.title, label: a.href ? 'Open' : null, href: a.href || null, line: a.line });
+  return metrics && first !== metrics ? { ...strip(first), metrics: { ...strip(metrics), label: 'Metrics' } } : strip(first);
 }
 
 /** What "Ask for an update" answered, in words: checked now, queued with the server's words, or the refusal. */

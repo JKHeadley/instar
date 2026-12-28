@@ -39,6 +39,7 @@ describe('CLAUDE.md reference layout — full migrate() on a legacy agent', () =
     fs.writeFileSync(path.join(stateDir, 'AGENT.md'), '# Legacy\n\n## Who I Am\n\nI am Legacy.\n');
     // A legacy agent: the old full template plus an operator's own section.
     legacy = generateClaudeMd('legacy', 'Legacy', 4043, false)
+      .replace(/## Writing for Telegram and Slack[\s\S]*?(?=## Who I Am)/, '')
       .replace('When response review is enabled, specialist reviewers check each finished conversational turn.', 'Beyond the tone gate, a response-review pipeline (nine specialist reviewers driven by a Stop hook) evaluates each finished conversational turn.')
       .replace(/^Beyond the tone gate, .*$/m, line => line + ' Keep this local edit.\n' + line)
       .replaceAll('| Where did we discuss this before? | `GET /mobile/conversations/search?q=...&scope=pool` (app, Telegram, and Slack history) |',
@@ -51,6 +52,15 @@ describe('CLAUDE.md reference layout — full migrate() on a legacy agent', () =
 
   afterAll(() => {
     SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/integration/claude-md-reference-layout-migration.test.ts' });
+  });
+
+  it('restores the writing guide on update and points a compacted conversation to that file', () => {
+    const text = fs.readFileSync(path.join(projectDir, REFERENCE_DIR_REL, 'messaging.md'), 'utf8');
+    expect(text.split('## Writing for Telegram and Slack')).toHaveLength(2);
+    expect(text).toContain('Reply in the same topic.');
+    const hook = new PostUpdateMigrator({ projectDir, stateDir, port: 4043, hasTelegram: false, projectName: 'legacy' })
+      .getHookContent('compaction-recovery');
+    expect(hook).toContain('Writing for Telegram and Slack in .instar/reference/messaging.md');
   });
 
   it('produces the small CLAUDE.md, the backup, the reference files and keeps the operator section', () => {
@@ -238,3 +248,26 @@ describe('agent-speed deadlines in an existing full Claude file', () => {
     }
   }, 300_000);
 });
+
+it('refreshes just the messaging guide for a full Claude file and keeps the surrounding sections', () => {
+  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'full-guide-'));
+  const stateDir = path.join(projectDir, '.instar');
+  try {
+    fs.mkdirSync(path.join(stateDir, 'reference'), { recursive: true });
+    fs.writeFileSync(path.join(projectDir, 'CLAUDE.md'), '# Existing agent\n');
+    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'example', port: 4043, claudeMd: { layout: 'full' } }));
+    const file = path.join(stateDir, 'reference', 'messaging.md');
+    const head = '# Messages\n\n';
+    const tail = '## Notes\n\nKeep this.\n';
+    fs.writeFileSync(file, head + '## Writing for Telegram and Slack\n\nOld guide.\n\n' + tail);
+    const migrate = () => new PostUpdateMigrator({ projectDir, stateDir, port: 4043, hasTelegram: false, projectName: 'example' }).migrate();
+    migrate();
+    const text = fs.readFileSync(file, 'utf8');
+    expect(text).toContain('Keep follow-ups in the original thread.');
+    expect(text).not.toContain('Old guide.');
+    expect(text.startsWith(head) && text.endsWith(tail)).toBe(true);
+    expect(text.split('## Writing for Telegram and Slack')).toHaveLength(2);
+    migrate();
+    expect(fs.readFileSync(file, 'utf8')).toBe(text);
+  } finally { SafeFsExecutor.safeRmSync(projectDir, { recursive: true, force: true, operation: 'full guide cleanup' }); }
+}, 300_000);

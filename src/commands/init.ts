@@ -1,3 +1,4 @@
+import { installMessagingGuide } from '../scaffold/messagingGuide.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { scriptFrameworks, installGitSyncGate, syncCommand } from '../core/gitSyncGate.js';
 import { PR_DESCRIPTION_GUARD } from '../core/prDescriptionGuard.js';
@@ -583,6 +584,8 @@ async function initFreshProject(projectName: string, options: InitOptions): Prom
     applyClaudeMdReferenceLayout(projectDir, stateDir, port, projectName);
     console.log(`  ${pc.green('✓')} Created CLAUDE.md (+ ${CLAUDE_MD_REFERENCE_DIR_REL}/ reference files)`);
   }
+
+  if (!claudeEnabled) installMessagingGuide(stateDir);
 
   // Additively render non-Claude identity shadows (AGENTS.md / GEMINI.md)
   // from canonical .instar/AGENT.md so a Codex/Gemini install has its
@@ -1236,6 +1239,8 @@ async function initStandaloneAgent(agentName: string, options: InitOptions): Pro
     applyClaudeMdReferenceLayout(projectDir, stateDir, port, agentName);
     console.log(`  ${pc.green('✓')} Created CLAUDE.md (+ ${CLAUDE_MD_REFERENCE_DIR_REL}/ reference files)`);
   }
+
+  if (!claudeEnabled) installMessagingGuide(stateDir);
 
   // Additively render non-Claude identity shadows (AGENTS.md / GEMINI.md)
   // from canonical .instar/AGENT.md — see the paired call in the primary
