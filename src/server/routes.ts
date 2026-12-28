@@ -6532,6 +6532,7 @@ export function createRoutes(ctx: RouteContext): Router {
       const runGateReview = (reviewReach: AgentReach | undefined, budgetMs: number) => reviewWithinBudget(
         ctx.messagingToneGate!.review(text, {
           channel,
+          ...(channel === 'telegram' && options.topicId !== undefined ? { topicId: options.topicId } : {}),
           recentMessages,
           ...(recentAuthorship ? { recentAuthorship } : {}),
           turnOutsideContent,
@@ -7065,7 +7066,7 @@ export function createRoutes(ctx: RouteContext): Router {
                 ? attribution.recentConversation(channel as SourceChannel, options.attributionConversation).map((m) => `${m.role}: ${m.text}`).join('\n')
                 : undefined;
           } catch { /* @silent-fallback-ok — with no recent messages the recap exemption simply does not apply */ }
-          attribution.recordInBackground(text, { surface: 'send', path: `${channel}:${options.topicId ?? ''}`, recentConversation });
+          attribution.recordInBackground(text, { surface: 'send', path: `${channel}:${options.topicId ?? ''}`, recentConversation, ...(channel === 'telegram' && options.topicId !== undefined ? { topicId: options.topicId } : {}) });
         }
       });
     }

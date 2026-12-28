@@ -233,8 +233,8 @@ describe('check B source: the Telegram topic log (Jobs and Projects 948af216)', 
     const r = telegramNoticeReceipt(log, 1, '42')!;
     expect(r).toEqual({ messageRef: '42', outbound: true, status: 'delivered', conversationKey: 'telegram:1', text });
     // The pending notice recorded id 40: the receipt for 42 does not satisfy it, though the text and link match.
-    expect(receiptMatches(r, { messageRef: '40', root: 'telegram:1', itemText: 'Retest passes', why: 'measurable', restoreAction: 'https://x/restore?t=abc' })).toBe(false);
-    expect(receiptMatches(r, { messageRef: '42', root: 'telegram:1', itemText: 'Retest passes', why: 'measurable', restoreAction: 'https://x/restore?t=abc' })).toBe(true);
+    expect(receiptMatches(r, { messageRef: '40', root: 'telegram:1', restoreAction: 'https://x/restore?t=abc' })).toBe(false);
+    expect(receiptMatches(r, { messageRef: '42', root: 'telegram:1', restoreAction: 'https://x/restore?t=abc' })).toBe(true);
   });
 });
 

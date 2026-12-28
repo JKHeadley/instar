@@ -17,6 +17,7 @@
  *   - a throwing sink is contained (the judgment path never breaks).
  */
 
+import { conversationOf } from '../../src/core/DecisionQualityRecorderImpl.js';
 import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
 import { CompletionEvaluator } from '../../src/core/CompletionEvaluator.js';
@@ -137,6 +138,17 @@ describe('evaluate() enrollment (decision point completion-evaluate)', () => {
     const v = await e.evaluate('cond', 'tail');
     expect(v.met).toBe(true);
     expect(v.correlationId).toBeUndefined();
+  });
+
+  it('the record of both judges names the topic of the run, and none where the run is not known', async () => {
+    const run = { topicId: '771', runId: 'run-x1' };
+    const seen: Array<string | undefined> = [];
+    for (const ref of [run, undefined]) {
+      const met = capturingProvider('MET\nok'); await new CompletionEvaluator({ intelligence: met.provider }).evaluate('cond', 'tail', undefined, ref);
+      const stop = capturingProvider('STOP_OK\nok'); await new CompletionEvaluator({ intelligence: stop.provider }).evaluateStopRationale('tail', undefined, ref);
+      seen.push(...[met, stop].map((p) => conversationOf(p.captured.opts?.provenance?.context)));
+    }
+    expect(seen).toEqual(['telegram:topic:771', 'telegram:topic:771', undefined, undefined]);
   });
 
   it('persists the id through the run-state sink at mint — with kind "completion" and the runRef identity', async () => {

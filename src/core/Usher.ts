@@ -26,7 +26,8 @@ export interface FadedCandidate { refId: string; text: string; kind: string }
 
 /** The LLM step: given the new turn + faded candidates, which does it re-activate? */
 export interface UsherReactivation { refId: string; reason: string }
-export type UsherCheckFn = (turnText: string, candidates: FadedCandidate[]) => Promise<UsherReactivation[]>;
+/** `topicId` is kept with the decision record only. */
+export type UsherCheckFn = (turnText: string, candidates: FadedCandidate[], topicId?: number) => Promise<UsherReactivation[]>;
 
 export type UsherDegradeReason = 'no-intelligence' | 'error';
 
@@ -116,7 +117,7 @@ export function createUsherCheckFn(
   intelligence?: IntelligenceProvider,
   onDegrade?: (reason: UsherDegradeReason) => void,
 ): UsherCheckFn {
-  return async (turnText, candidates) => {
+  return async (turnText, candidates, topicId) => {
     if (!intelligence) { try { onDegrade?.('no-intelligence'); } catch { /* */ } return []; }
     if (candidates.length === 0) return [];
     const prompt = buildUsherPrompt(turnText, candidates);
@@ -128,7 +129,7 @@ export function createUsherCheckFn(
         attribution: { component: 'Usher' },
         provenance: {
           decisionPoint: DP_USHER_TOPIC_ROUTE,
-          context: buildUsherDecisionContext({ promptText: prompt, turnText, candidates }),
+          context: { ...buildUsherDecisionContext({ promptText: prompt, turnText, candidates }), ...(topicId !== undefined ? { topicId } : {}) },
           optionsPresented: ['no-reactivation', 'reactivate'],
           promptId: USHER_TOPIC_ROUTE_PROMPT_ID,
         },
@@ -192,7 +193,7 @@ export async function usherCheckTurn(deps: UsherDeps, entry: CaptureTurnEntry, r
     const candidates = fadedCandidates(deps.store, topicId);
     if (candidates.length === 0) return 'no-candidates';
 
-    const reactivations = await deps.checkFn(entry.text ?? '', candidates);
+    const reactivations = await deps.checkFn(entry.text ?? '', candidates, topicId);
     if (reactivations.length === 0) return 'no-reactivation';
 
     const turn = deps.store.read(topicId).turn ?? 0;

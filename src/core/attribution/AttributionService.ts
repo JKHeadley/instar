@@ -55,6 +55,8 @@ export interface CheckResult {
 export interface CheckContext {
   surface: AttributionSurface;
   path?: string;
+  /** The Telegram topic a sent message went to, for the decision record. */
+  topicId?: number;
   /** Lines around the changed text, so a heading change is seen. Defaults to the text. */
   surroundingText?: string;
   recentConversation?: string;
@@ -160,7 +162,7 @@ export class AttributionService {
 
     const scanned = context.surroundingText ?? text;
     const judge = typeof this.deps.judge === 'function' ? this.deps.judge(context.surface) : this.deps.judge;
-    const claims = await judge.extract(scanned, context.surface === 'send' ? 'send' : 'note', context.recentConversation);
+    const claims = await judge.extract(scanned, context.surface === 'send' ? 'send' : 'note', context.recentConversation, context.topicId);
     if (claims === null) {
       // No model, or over budget. The whole text is kept so the audit can judge it later.
       record({
@@ -316,7 +318,7 @@ export class AttributionService {
     const rootHadThisRef = history[0]?.ref?.channel === ref.channel && history[0]?.ref?.conversation === ref.conversation && history[0]?.ref?.message === ref.message;
     const attachedLater = context.attachedLater ?? (history.length > 0 && !rootHadThisRef);
     const relation: ClaimRelation = attachedLater || context.surface === 'audit' ? 'reconstructed' : 'origin';
-    const ruling = await judge.support(surroundingLines(scanned, claim.span), recordText(row), signals);
+    const ruling = await judge.support(surroundingLines(scanned, claim.span), recordText(row), signals, context.topicId);
     const held = { ...withRef, strength: eligibility.strength, relation, ...(attachedLater ? { attachedLater } : {}) };
     if (!ruling) return { ...held, verdict: 'unchecked' };
 

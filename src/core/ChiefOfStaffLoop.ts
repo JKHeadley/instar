@@ -1446,7 +1446,7 @@ export class ChiefOfStaffLoop {
     const dAt = Date.parse(String(desig.data.at ?? ''));
     if (Number.isFinite(dAt)) sentAts.push(dAt);
     const at = sentAts.length ? new Date(Math.min(...sentAts) - 10 * 60_000).toISOString() : undefined;
-    const ok = receiptMatches(this.d.noticeReceipt(notice.messageRef, at), { messageRef: notice.messageRef, root, itemText: item.text, why: String(desig.data.why ?? ''), restoreAction: action });
+    const ok = receiptMatches(this.d.noticeReceipt(notice.messageRef, at), { messageRef: notice.messageRef, root, restoreAction: action });
     if (ok) this.receiptOk.add(cacheKey);
     return ok;
   }

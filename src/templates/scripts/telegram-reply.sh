@@ -32,6 +32,9 @@
 #                     times. Each becomes a button under the message, and a tap arrives here
 #                     as that typed answer. For a step at a device: --answer Done --answer "Not now".
 #                     Not needed when "What I need from you" says: Reply "yes, ..." or "no".
+#   --outcome <ID>    Ask what became of an earlier reply of this session, by the delivery id
+#                     this script printed when the connection ended without an answer.
+#                     Only reads: takes no topic id and no text, and sends nothing.
 #   --ack-advisory    Acknowledge a preflight advisory and send the message
 #                     unchanged. The preflight still runs (so the override is
 #                     audited) but never withholds. FLAG ONLY — there is
@@ -104,6 +107,7 @@ TONE_ACK_REASON=""
 TONE_COMPLIED=""
 TONE_DECISION_REF=""
 ANSWERS=()
+OUTCOME_ID=""
 
 # Parse leading flags before positional args.
 while [ $# -gt 0 ]; do
@@ -122,6 +126,10 @@ while [ $# -gt 0 ]; do
       ;;
     --answer)
       ANSWERS+=("${2:-}")
+      shift; [ $# -gt 0 ] && shift
+      ;;
+    --outcome)
+      OUTCOME_ID="${2:-none}"
       shift; [ $# -gt 0 ] && shift
       ;;
     --ack-advisory)
@@ -163,6 +171,13 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# The id goes into the address of the question, so only an id is accepted.
+if [ -n "$OUTCOME_ID" ] && ! [[ "$OUTCOME_ID" =~ ^[0-9a-fA-F-]{16,64}$ ]]; then
+  echo "--outcome needs the delivery id this script printed. Nothing was sent." >&2
+  exit 1
+fi
+
+if [ -z "$OUTCOME_ID" ]; then
 TOPIC_ID="$1"
 shift
 
@@ -231,6 +246,7 @@ sys.stdout.write(base64.b64decode(raw, validate=True).decode("utf-8"))
     exit 1
   fi
   MSG="$DECODED_MSG"
+fi
 fi
 
 # Resolve the owning agent home before reading config or recovery state.
@@ -439,6 +455,53 @@ ir_curl() (
     printf '%s' "$_ir_headers" | curl -q ${INSTAR_MEMORY_SCOPE:+${CURL_HOME:+--noproxy ,}} --header @- "$@"
   fi
 )
+
+# A surviving session can be re-enrolled after a server update without killing
+# its process. Read only its own server-published tmux credential; never send a
+# destination topic's credential or print the value in diagnostics.
+read_origin_token() {
+  [ -n "${INSTAR_SESSION_NAME:-}" ] && command -v tmux >/dev/null 2>&1 || return 0
+  ORIGIN_ENV_ROW=$(tmux show-environment -t "=${INSTAR_SESSION_NAME}" INSTAR_ORIGIN_TOKEN 2>/dev/null || true)
+  case "$ORIGIN_ENV_ROW" in
+    INSTAR_ORIGIN_TOKEN=ior1_*) INSTAR_ORIGIN_TOKEN="${ORIGIN_ENV_ROW#INSTAR_ORIGIN_TOKEN=}" ;;
+  esac
+  unset ORIGIN_ENV_ROW
+}
+
+# ── What became of a reply whose connection ended? ──
+# Asks by the delivery id, which the server ties to the session that sent the
+# reply. Only reads. curl itself waits up to 40 s for a server that is starting.
+# Status: 0 arrived, 1 not sent and safe to send again, 2 anything else.
+ask_outcome() {
+  read_origin_token
+  ASK_HEADERS=("X-Instar-Origin-Session: ${INSTAR_ORIGIN_TOKEN:-}")
+  [ -n "$AUTH_TOKEN" ] && ASK_HEADERS+=("Authorization: Bearer ${AUTH_TOKEN}")
+  [ -n "$AGENT_ID" ] && ASK_HEADERS+=("X-Instar-AgentId: ${AGENT_ID}")
+  ir_curl "" "${ASK_HEADERS[@]}" -- -s --max-time 10 --retry 8 --retry-delay 5 --retry-max-time 40 --retry-connrefused \
+    "http://localhost:${PORT}/telegram/origins/deliveries/${1}/outcome" 2>/dev/null | python3 -c 'import sys,json
+raw=sys.stdin.read()
+try:
+    # Answers of a server that was still starting may stand before the last one.
+    d=json.loads(raw[raw.rindex("{\"deliveryId\""):]); outcome=d["outcome"]
+    assert d["deliveryId"]==sys.argv[1]
+except Exception:
+    print("NO ANSWER: the server did not say what became of this reply. Do NOT resend it."); sys.exit(2)
+detail=d.get("detail") or ""
+ids=", ".join(str(i) for i in d.get("messageIds") or [])
+status=2
+if outcome == "delivered":
+    status=0; print("DELIVERED%s. Do NOT resend it." % (" (message id %s)" % ids if ids else ""))
+elif d.get("safeToResend") is True:
+    status=1; print("NOT SENT. It is safe to send it again.")
+else:
+    print("%s. Do NOT resend it." % str(outcome).replace("-", " ").upper())
+if detail: print("  "+detail)
+sys.exit(status)' "$1"
+}
+if [ -n "$OUTCOME_ID" ]; then
+  ask_outcome "$OUTCOME_ID"
+  exit $?
+fi
 
 # ── Outbound advisory preflight (inform-only; spec outbound-jargon-filepath-gap §2.4) ──
 # Validate the scheduler-stamped env values against the literal enums BEFORE
@@ -713,18 +776,9 @@ fi
 if [ -n "$AGENT_ID" ]; then
   REPLY_HEADERS+=("X-Instar-AgentId: ${AGENT_ID}")
 fi
-# A surviving session can be re-enrolled after a server update without killing
-# its process. Read only its own server-published tmux credential; never send a
-# destination topic's credential or print the value in diagnostics.
-if [ -n "${INSTAR_SESSION_NAME:-}" ] && command -v tmux >/dev/null 2>&1; then
-  ORIGIN_ENV_ROW=$(tmux show-environment -t "=${INSTAR_SESSION_NAME}" INSTAR_ORIGIN_TOKEN 2>/dev/null || true)
-  case "$ORIGIN_ENV_ROW" in
-    INSTAR_ORIGIN_TOKEN=ior1_*) INSTAR_ORIGIN_TOKEN="${ORIGIN_ENV_ROW#INSTAR_ORIGIN_TOKEN=}" ;;
-  esac
-  unset ORIGIN_ENV_ROW
-fi
-# The origin credential rides ONLY this reply call; the preflight, outcome
-# lookup and failure event never carry it.
+read_origin_token
+# The origin credential rides ONLY this reply call and the --outcome question;
+# the preflight, the held-reply lookup and the failure event never carry it.
 if [ -n "${INSTAR_ORIGIN_TOKEN:-}" ]; then
   REPLY_HEADERS+=("X-Instar-Origin-Session: ${INSTAR_ORIGIN_TOKEN}")
 fi
@@ -861,11 +915,18 @@ case "$CURL_STATUS" in
   6|7) SEND_ATTEMPTS=0; CURL_STATUS=0; RESPONSE=$'\n000' ;;
 esac
 if [ "$CURL_STATUS" -ne 0 ]; then
+  # Ask at once instead of leaving it to the session; only a definite answer replaces the warning below.
+  read_origin_token # without a credential the server refuses the question
+  if [ -n "$DELIVERY_ID" ] && [ -n "${INSTAR_ORIGIN_TOKEN:-}" ]; then
+    ASKED=$(ask_outcome "$DELIVERY_ID"); ASKED_STATUS=$?
+    if [ "$ASKED_STATUS" -lt 2 ]; then echo "$ASKED"; exit "$ASKED_STATUS"; fi
+  fi
   echo "AMBIGUOUS: Telegram relay transport ended without an HTTP outcome (curl ${CURL_STATUS})." >&2
   echo "  The message MAY still be delivered. Do NOT retry blindly or create a replacement send." >&2
   echo "  Keep the delivery id and inspect the authoritative receipt/outbox state; hold while the outcome is unknown." >&2
   echo "  Absence from the conversation is not proof of non-delivery." >&2
   [ -n "$DELIVERY_ID" ] && echo "  Delivery id: ${DELIVERY_ID}" >&2
+  [ -n "$DELIVERY_ID" ] && echo "  In three minutes, ask what became of it (sends nothing): $0 --outcome ${DELIVERY_ID}" >&2
   echo "AMBIGUOUS: no HTTP outcome — hold pending authoritative receipt/outbox resolution"
   exit 0
 fi
@@ -915,6 +976,7 @@ elif [ "$HTTP_CODE" = "408" ]; then
   echo "  Keep the delivery id and inspect the authoritative receipt/outbox state; hold while the outcome is unknown." >&2
   echo "  Absence from the conversation is not proof of non-delivery." >&2
   [ -n "$DELIVERY_ID" ] && echo "  Delivery id: ${DELIVERY_ID}" >&2
+  [ -n "$DELIVERY_ID" ] && echo "  In three minutes, ask what became of it (sends nothing): $0 --outcome ${DELIVERY_ID}" >&2
   echo "AMBIGUOUS (HTTP 408): outcome unknown — hold pending authoritative receipt/outbox resolution"
   exit 0
 elif [ "$HTTP_CODE" = "422" ]; then

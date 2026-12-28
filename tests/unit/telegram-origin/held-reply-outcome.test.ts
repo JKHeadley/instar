@@ -15,7 +15,7 @@ import { RuntimeOriginObserver } from '../../../src/messaging/telegram-origin/Ru
 import { TelegramOriginService } from '../../../src/messaging/telegram-origin/TelegramOriginService.js';
 import { TelegramOriginRuntime } from '../../../src/messaging/telegram-origin/TelegramOriginRuntime.js';
 import { OriginUnrecordedReceipts } from '../../../src/messaging/telegram-origin/OriginUnrecordedReceipts.js';
-import { classifyOperationOutcome, receiptMessageIds } from '../../../src/messaging/telegram-origin/OriginOperationOutcome.js';
+import { classifyOperationOutcome, receiptMessageIds, REPLY_STILL_RUNNING_MS, replyOutcome } from '../../../src/messaging/telegram-origin/OriginOperationOutcome.js';
 import { TelegramOriginHoldError } from '../../../src/messaging/telegram-origin/types.js';
 import { compileOriginWorker, temporaryState } from '../../helpers/telegramOriginStore.js';
 import { fixtureOriginContentDedup } from '../../helpers/originContentDedup.js';
@@ -294,5 +294,25 @@ describe('resolveOutcome, one case per table row (§3b item 4)', () => {
   });
   it('an author row held with ownerVerdict reads not holding: owner not-delivered answers at once', () => {
     expect(answer(resolveOutcome(L(V('pending')), O('not-delivered'), A(false), 'author'))).toMatchObject({ outcome: 'not-delivered', row: 6 });
+  });
+});
+
+describe('one reply asked for by its delivery number', () => {
+  const message = (operationId: string, outcome: 'delivered' | 'not-delivered' | 'unknown', safeToResend = false) =>
+    ({ operationId, outcome, safeToResend, messageIds: outcome === 'delivered' ? ['91'] : [], detail: outcome });
+  const refused = message('first', 'not-delivered', true);
+  const LATER = REPLY_STILL_RUNNING_MS;
+  it('a refused first form does not hide the second one that arrived or is still open', () => {
+    expect(replyOutcome([refused, message('second', 'delivered')], 0, LATER)).toMatchObject({ operationId: 'second', outcome: 'delivered', safeToResend: false, messageIds: ['91'] });
+    expect(replyOutcome([refused, message('second', 'unknown')], 0, LATER)).toMatchObject({ operationId: 'second', outcome: 'unknown', safeToResend: false });
+  });
+  it('allows sending again only when the reply can no longer be under way', () => {
+    expect(replyOutcome([refused], 0, LATER - 1)).toMatchObject({ outcome: 'pending', safeToResend: false });
+    expect(replyOutcome([refused], 0, LATER)).toMatchObject({ outcome: 'not-delivered', safeToResend: true });
+    // One message that must not be sent again holds for the whole reply, whatever its place.
+    const forbidden = message('forbidden', 'not-delivered');
+    for (const parts of [[forbidden], [forbidden, refused], [refused, forbidden]]) {
+      expect(replyOutcome(parts, 0, LATER)).toMatchObject({ operationId: 'forbidden', outcome: 'not-delivered', safeToResend: false });
+    }
   });
 });

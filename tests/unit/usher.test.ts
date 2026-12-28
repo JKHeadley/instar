@@ -7,6 +7,7 @@
  *   - UsherSignalStore: record / markActed / getSignals / metrics + precision
  */
 
+import { conversationOf } from '../../src/core/DecisionQualityRecorderImpl.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -111,6 +112,14 @@ function seedFaded(topicId: number) {
 describe('usherCheckTurn', () => {
   const TOPIC = 808;
   const entry = (over: Record<string, unknown> = {}) => ({ messageId: 's1', topicId: TOPIC, text: 'wait, how are we verifying this again?', fromUser: true, ...over });
+
+  it('the decision record names the topic of the turn', async () => {
+    seedFaded(TOPIC);
+    let context: Record<string, unknown> | undefined;
+    const prov: IntelligenceProvider = { evaluate: async (_p: string, o?: any) => { context = o.provenance.context; return '[]'; } };
+    await usherCheckTurn({ store, signalStore: signals, checkFn: createUsherCheckFn(prov) }, entry());
+    expect(conversationOf(context)).toBe(`telegram:topic:${TOPIC}`);
+  });
 
   it('signals when the check fn re-activates a faded candidate', async () => {
     seedFaded(TOPIC);

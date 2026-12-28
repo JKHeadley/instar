@@ -4,6 +4,7 @@
  * Only the IntelligenceProvider and the other machines are stand-ins: the routes, the runtime, the
  * resolver, the tone gate, the disposition map and the 422 plumbing are real.
  */
+import { conversationOf } from '../../src/core/DecisionQualityRecorderImpl.js';
 import { TopicMemory } from '../../src/memory/TopicMemory.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
@@ -406,6 +407,27 @@ describe('B23 through checkOutboundMessage', () => {
     expect(r.status).toBe(200);
     expect(h.prompts[0]).not.toContain('B23_UNSOURCED_ATTRIBUTION');
     await vi.waitFor(() => expect(h.runtime.ledger.rows().some((stored) => stored.surface === 'send' && stored.verdict === 'unsourced')).toBe(true));
+  });
+
+  it('the records of the send check and of the credit check name the topic; a Slack reply names no topic', async () => {
+    const seen: Array<{ who: string; conversation?: string }> = [];
+    const keep = (who: string, answer: () => string) => async (_p: string, o?: any) => { seen.push({ who, conversation: conversationOf(o?.provenance?.context) }); return answer(); };
+    const agent = makeAgent();
+    const { url } = await serve(agent, {
+      attribution: runtimeFor(agent, keep('credit', () => claims([])), {}, 'record'),
+      messagingToneGate: new MessagingToneGate({ evaluate: keep('send', () => JSON.stringify(PASS)) } as unknown as IntelligenceProvider),
+      telegram: { sendToTopic: async () => ({ messageId: 1 }) },
+      slack: { sendToChannel: async () => '1', inboundThreadFor: () => undefined },
+    });
+    const text = 'The lamp blinked twice. Its battery is low [my inference]';
+    expect((await postJson(`${url}/telegram/reply/771`, { text })).status).toBe(200);
+    await vi.waitFor(() => expect(seen.some((s) => s.who === 'credit')).toBe(true));
+    expect(seen.map((s) => s.conversation)).toEqual(seen.map(() => 'telegram:topic:771'));
+    expect(seen.some((s) => s.who === 'send')).toBe(true);
+    seen.length = 0;
+    expect((await postJson(`${url}/slack/reply/C0123ABCD`, { text })).status).toBe(200);
+    await vi.waitFor(() => expect(seen.some((s) => s.who === 'credit')).toBe(true));
+    expect(seen.map((s) => s.conversation)).toEqual(seen.map(() => undefined));
   });
 
   it('a held message leaves no send row: the record runs only after delivery', async () => {

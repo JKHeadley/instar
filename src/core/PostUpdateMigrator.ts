@@ -28776,6 +28776,8 @@ main().catch(function () {
     '86cb7afb0f31d9440d4d6bb96fe6f7a4ee2e828b8cd33a7669fcaf6390d58623',
     // Shipped before a question could name its possible answers as buttons (--answer).
     'b65db0692ab2cb7e87943f02f6f2d97ee2330ef92bc46960532df7661a4a4d1c',
+    // Shipped before a session could ask what became of a reply by its delivery id (--outcome).
+    '6f3643a887307f815c55659403941569f62b18b61a231c964cb7be5b2ccf0c35',
   ]);
 
   /**

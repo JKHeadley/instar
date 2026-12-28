@@ -6,7 +6,7 @@ import { TelegramOriginHoldError } from '../messaging/telegram-origin/types.js';
 import { renderOriginSetupGreeting } from '../messaging/telegram-origin/OriginSetupGreeting.js';
 import { OriginSendPolicyRefusal } from '../messaging/telegram-origin/OriginSendPolicy.js';
 import { originToolGuardDigest } from '../messaging/telegram-origin/OriginToolGuard.js';
-import { classifyOperationOutcome } from '../messaging/telegram-origin/OriginOperationOutcome.js';
+import { classifyOperationOutcome, isReplyDeliveryId, replyOutcome, type ReplyMessageOutcome } from '../messaging/telegram-origin/OriginOperationOutcome.js';
 import { readOperationOutcome } from '../messaging/telegram-origin/OriginOwnerRead.js';
 import { devicePersonOf, principalOf } from './mobilePairingRoutes.js';
 
@@ -198,6 +198,39 @@ export function mountTelegramOriginRoutes(router: Router, deps: {
     if (!isOperationIdParam(operationId)) { res.status(400).json({ error: 'invalid-operation-id' }); return; }
     const runtime = deps.runtime();
     if (!runtime) { res.status(503).json({ error: 'origin-runtime-unavailable', operationId, outcome: 'unknown', safeToResend: false }); return; }
+    const answer = await operationOutcome(runtime, operationId, req.app.locals.stateDir);
+    res.status(answer.status).json(answer.body);
+  });
+  // The same question by the sender's own delivery number, for a reply whose connection ended before the
+  // server could name an operation. Reads only. The number is bound to the session that sent the reply, so
+  // the credential of another session finds nothing.
+  router.get('/telegram/origins/deliveries/:deliveryId/outcome', async (req, res) => {
+    const deliveryId = req.params.deliveryId;
+    if (!isReplyDeliveryId(deliveryId)) { res.status(400).json({ error: 'invalid-delivery-id' }); return; }
+    const runtime = deps.runtime();
+    if (!runtime) { res.status(503).json({ error: 'origin-runtime-unavailable', deliveryId, outcome: 'unknown', safeToResend: false }); return; }
+    try {
+      const answers: ReplyMessageOutcome[] = [];
+      let newestAt = 0;
+      // A reply's next message is made only after the one before was recorded and refused, so the first missing number is the end.
+      for (let nth = 0; ; nth++) {
+        const operationId = runtime.service.replyOperationId(req.get('X-Instar-Origin-Session') ?? '', deliveryId, nth);
+        const row = await runtime.store.getOperation(operationId);
+        if (!row) break;
+        newestAt = Math.max(newestAt, row.record.createdAt);
+        const answer = await operationOutcome(runtime, operationId, req.app.locals.stateDir);
+        answers.push(answer.body as unknown as ReplyMessageOutcome);
+      }
+      const answer = replyOutcome(answers, newestAt, Date.now());
+      res.status(answer.outcome === 'unknown' && !answers.length ? 404 : 200).json({ deliveryId, ...answer });
+    } catch (error) {
+      if (error instanceof TelegramOriginHoldError) { res.status(403).json({ error: 'origin-session-unverified', reason: error.reason, deliveryId, outcome: 'unknown', safeToResend: false }); return; }
+      // @silent-fallback-ok — not silent: answers 503 with outcome unknown and "do not resend"
+      res.status(503).json(storageErrorResponse({ error: 'origin-store-unavailable', deliveryId, outcome: 'unknown', safeToResend: false,
+        detail: 'The delivery record cannot be read right now. Do not resend; ask again in a minute.' }, req.app.locals.stateDir));
+    }
+  });
+  async function operationOutcome(runtime: TelegramOriginRuntime, operationId: string, stateDir: string): Promise<{ status: number; body: Record<string, unknown> }> {
     let captured: import('../messaging/telegram-origin/OriginUnrecordedReceipts.js').UnrecordedReceiptEntry[] = [];
     try { captured = runtime.unrecordedReceipts?.forOperation(operationId) ?? []; } catch { /* @silent-fallback-ok — the fallback file is unreadable; the store answers alone and the verdict degrades to unknown, never to not-delivered */ }
     // native-conversation-base §3b — answer locally when the local row is enough,
@@ -208,15 +241,15 @@ export function mountTelegramOriginRoutes(router: Router, deps: {
         getOperation: id => runtime.store.getOperation(id),
         unrecorded: id => id === operationId ? captured : runtime.unrecordedReceipts?.forOperation(id) ?? [],
         reader: runtime.ownerReader }, operationId);
-      res.status(answer.status).json(answer.body);
+      return { status: answer.status, body: answer.body };
     } catch {
       // @silent-fallback-ok — not silent: answers 503 origin-store-unavailable (or delivered from the fallback record)
       const verdict = classifyOperationOutcome(operationId, null, captured);
-      if (verdict.outcome === 'delivered') { res.json({ ...verdict, storeAvailable: false }); return; }
-      res.status(503).json(storageErrorResponse({ error: 'origin-store-unavailable', operationId, outcome: 'unknown', safeToResend: false,
-        detail: 'The delivery record cannot be read right now. Do not resend; ask again in a minute.' }, req.app.locals.stateDir));
+      if (verdict.outcome === 'delivered') return { status: 200, body: { ...verdict, storeAvailable: false } };
+      return { status: 503, body: storageErrorResponse({ error: 'origin-store-unavailable', operationId, outcome: 'unknown', safeToResend: false,
+        detail: 'The delivery record cannot be read right now. Do not resend; ask again in a minute.' }, stateDir) };
     }
-  });
+  }
   // held-and-startup-parked-send-release §5 — retire ONE held or startup-parked reply on THIS
   // machine by operation id, so it is never sent. Agent API token only (a device token is refused);
   // the agent is the operator's interface. Only ever stops a send; every success writes an audit row.
@@ -325,10 +358,11 @@ export function mountTelegramOriginRoutes(router: Router, deps: {
         });
         return;
       }
+      const deliveryId = req.get('X-Instar-DeliveryId');
       await runtime.service.runWithSessionToken(req.get('X-Instar-Origin-Session') ?? '', async () => {
         if (typeof req.body?.text === 'string') runtime.service.runWithSendPolicyInput(req.body.text, req.body.metadata, next);
         else next();
-      });
+      }, isReplyDeliveryId(deliveryId) ? deliveryId : undefined);
     } catch (error) {
       if (error instanceof TelegramOriginHoldError) sendOriginHoldResponse(res, error);
       else res.status(409).json({ error: 'telegram-origin-held', reason: 'origin-session-unavailable', retryable: false });

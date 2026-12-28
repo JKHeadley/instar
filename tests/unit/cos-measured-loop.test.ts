@@ -58,20 +58,20 @@ function loop(w: W, over: Partial<ChiefOfStaffLoopDeps> = {}): ChiefOfStaffLoop 
   };
   return new ChiefOfStaffLoop(deps);
 }
-function bind(w: W) {
-  w.j.emit('m_a')(`binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: 'Agent Management', checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }, { id: 'b', kind: 'judgment', text: ITEM }], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: new Date(T0 - 3_600_000).toISOString() } as never));
+function bind(w: W, more: string[] = []) {
+  w.j.emit('m_a')(`binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: 'Agent Management', checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }, { id: 'b', kind: 'judgment', text: ITEM }, ...more.map((id) => ({ id, kind: 'judgment', text: `Retest ${id} passes` }))], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: new Date(T0 - 3_600_000).toISOString() } as never));
 }
 const refOf = (w: W, ck = CK, id = 'b') => { const p = boundProjects(w.j.entries).find((x) => x.conversationKey === ck)!; const it = p.doneDefinition.find((i) => i.id === id)!; return doneItemCheckRef(p.goal, it.id, it.text); };
 const project = (w: W) => boundProjects(w.j.entries).find((p) => p.conversationKey === CK)!;
 const measured = (l: ChiefOfStaffLoop) => (l.projectDetail(CK) as { measured: MeasuredProject }).measured;
 const itemB = (l: ChiefOfStaffLoop) => measured(l).items.find((i) => i.itemId === 'b')!;
 
-async function designated(w: W, l: ChiefOfStaffLoop, restoreKey = 'none') {
-  const c = await l.classifyItem({ conversationKey: CK, itemId: 'b', checkRef: refOf(w), classification: 'technical', reason: 'A measurable retest', reviewerConversation: REVIEWER, session: 'echo-reviewer' });
+async function designated(w: W, l: ChiefOfStaffLoop, restoreKey = 'none', id = 'b') {
+  const c = await l.classifyItem({ conversationKey: CK, itemId: id, checkRef: refOf(w, CK, id), classification: 'technical', reason: 'A measurable retest', reviewerConversation: REVIEWER, session: 'echo-reviewer' });
   if (!c.ok) throw new Error(c.error);
-  const rv = await l.measureReview({ conversationKey: CK, itemId: 'b', checkRef: refOf(w), verdict: 'agree', condition: COND, restoreKey, reviewerConversation: REVIEWER, session: 'echo-reviewer' });
+  const rv = await l.measureReview({ conversationKey: CK, itemId: id, checkRef: refOf(w, CK, id), verdict: 'agree', condition: COND, restoreKey, reviewerConversation: REVIEWER, session: 'echo-reviewer' });
   if (!rv.ok) throw new Error(rv.error);
-  const d = await l.designate({ conversationKey: CK, itemId: 'b', condition: COND, why: WHY, reviewKey: rv.reviewKey, restoreKey, session: 'echo-chief' });
+  const d = await l.designate({ conversationKey: CK, itemId: id, condition: COND, why: WHY, reviewKey: rv.reviewKey, restoreKey, session: 'echo-chief' });
   if (!d.ok) throw new Error(d.error);
   return { reviewKey: rv.reviewKey, assignmentId: d.assignmentId };
 }
@@ -103,7 +103,7 @@ describe('designate → notice → verified receipt (tests 14, 22, 23)', () => {
     ['queued only', { status: 'queued' }],
     ['retrying', { status: 'retrying' }],
     ['the wrong recipient', { conversationKey: 'telegram:999' }],
-    ['no why', { text: `Moved to agents: ${ITEM}. Restore: LINK` }],
+    ['another restore link', { text: `Moved to agents: ${ITEM}. Why: ${WHY}. Restore: LINK` }],
     ['no restore action', { text: `Moved to agents: ${ITEM}. Why: ${WHY}.` }],
   ];
   it.each(misses)('a receipt with %s keeps the item visible', async (_n, receipt) => {
@@ -141,6 +141,56 @@ describe('designate → notice → verified receipt (tests 14, 22, 23)', () => {
     expect(itemB(loop(w)).moved).toBe(false);
     expect(itemB(loop(w, { restoreSecret: () => null })).moved).toBe(false);
     expect(itemB(loop(w, { rootConversationKey: () => null })).moved).toBe(false);
+  });
+});
+
+describe('one plain message about several items (check B by the restore link)', () => {
+  const IDS = ['b', 'c', 'd'];
+  const three = async () => {
+    const w = w0(); bind(w, ['c', 'd']); const l = loop(w);
+    const ids: Record<string, string> = {}, links: Record<string, string> = {};
+    for (const id of IDS) { ids[id] = (await designated(w, l, 'none', id)).assignmentId; links[id] = l.restoreAction(CK, id, ids[id])!; }
+    const send = async (text: string, ref = 'msg-1') => {
+      w.receipts[ref] = { messageRef: ref, outbound: true, status: 'delivered', conversationKey: ROOT, text };
+      for (const id of IDS) await l.recordMoveNotice({ conversationKey: CK, itemId: id, assignmentId: ids[id], messageRef: ref });
+      await l.confirmNotices(project(w));
+    };
+    const told = (from = l) => measured(from).items.filter((i) => i.moved).map((i) => i.itemId);
+    return { w, l, links, send, told };
+  };
+  it('three complete links in one message tell about three items, also after a restart; a missing one is not told', async () => {
+    const a = await three();
+    await a.send(`Agents now check three tests themselves, because anyone can read the result. Take one back: first ${a.links.b}, second (${a.links.c}), third ${a.links.d}.`);
+    expect(a.told()).toEqual(IDS);
+    expect(a.told(loop(a.w))).toEqual(IDS);
+    const b = await three();
+    await b.send(`Agents now check these tests themselves. Take one back: [the first](${b.links.b}) or "${b.links.d}"!`);
+    expect(b.told()).toEqual(['b', 'd']);
+  });
+  it('a part of a link, a longer one, one inside another address, or links without a word tell nothing', async () => {
+    const a = await three();
+    const bad = [(x: string) => x.slice(0, -1), (x: string) => `${x}0`, (x: string) => `${x}.0`, (x: string) => `${x}&x=1`, (x: string) => `${x}$more`, (x: string) => `${x})extra`, (x: string) => `see:${x}`, (x: string) => `https://other.example/?u=${x}`];
+    for (const [n, change] of bad.entries()) await a.send(`Agents now check these tests themselves. Take one back: ${IDS.map((id) => change(a.links[id])).join(' ')}`, `msg-${n}`);
+    await a.send(IDS.map((id) => a.links[id]).join('\n'), 'msg-bare');
+    expect(a.told()).toEqual([]);
+  });
+  it('after a restore and a new designation only a message with the new link tells about the item', async () => {
+    const a = await three();
+    await a.send(`Agents now check this test themselves. Take it back: ${a.links.b}`);
+    expect(a.told()).toEqual(['b']);
+    expect((await a.l.restoreItem({ conversationKey: CK, itemId: 'b', token: a.links.b.split('t=')[1] })).ok).toBe(true);
+    const again = await designated(a.w, a.l, itemB(a.l).restoreKey);
+    const link = a.l.restoreAction(CK, 'b', again.assignmentId)!;
+    expect(link).not.toBe(a.links.b);
+    const tell = async (ref: string, text: string) => {
+      a.w.receipts[ref] = { messageRef: ref, outbound: true, status: 'delivered', conversationKey: ROOT, text };
+      expect((await a.l.recordMoveNotice({ conversationKey: CK, itemId: 'b', assignmentId: again.assignmentId, messageRef: ref })).ok).toBe(true);
+      await a.l.confirmNotices(project(a.w));
+    };
+    await tell('msg-2', `Agents now check this test themselves. Take it back: ${a.links.b}`);
+    expect(a.told()).toEqual([]);
+    await tell('msg-3', `Agents check this test again. Take it back: ${link}`);
+    expect(a.told()).toEqual(['b']);
   });
 });
 
