@@ -992,6 +992,8 @@ export function decideMergeHandoff(
 
 /** After silence outside nothing is sent there for so long. */
 const OUTSIDE_PAUSE_MS = 60 * 60_000;
+/** When the file was put at its place; null: it is not there. */
+const placedAt = (file: string): number | null => fs.lstatSync(file, { throwIfNoEntry: false })?.mtimeMs ?? null;
 
 export type VerifyRetryAction = 're-run' | 'requeue' | 'stop';
 
@@ -1080,6 +1082,11 @@ export function decideStart(
   // Suspect or red: `main` keeps priority (the repair path), but at most every other start.
   return { kind: 'start', index: fs.lastStartWasMain ? prIdx : mainIdx };
 }
+
+/** The hours (this machine's time) in which `mainOnPeers: 'day'` keeps full checks of main off this machine. */
+const isDay = (at: number): boolean => { const h = new Date(at).getHours(); return h >= 8 && h < 21; };
+/** Names one finished run, whichever machine it ran on. */
+const passKey = (r: LocalVerifyRecord): string => `${r.mergeTree}:${r.finishedAt}`;
 
 /**
  * A record that ran every gating lane in full and passed. A short run (record.shortRun, tests and
@@ -1763,7 +1770,7 @@ export class LocalVerifyService {
   /** Peer role switch (`monitoring.localVerify.peer.enabled`; absent ⇒ off). */
   private peerRoleEnabled: (() => boolean) | null = null;
   /** Coordinator: the live switch for handing `main` verifies to peers (absent or false ⇒ `main` stays here). */
-  private mainOnPeersEnabled: (() => boolean) | null = null;
+  private mainOnPeersEnabled: (() => boolean | 'day') | null = null;
   private peerSigner: MachineSigner | null = null;
   /** Signed-import provenance: one proof line per verified peer import that reached the journal unchanged. */
   private readonly signedImportProofs: SignedImportProofStore;
@@ -3250,7 +3257,7 @@ export class LocalVerifyService {
         // A diagnostic never completes a full main record or supplies a late parent verdict.
         const fullMain = (entry: QueueEntry) => entry.kind === 'main' && !entry.mainFailureFiles;
         const coveredHeads = () => {
-          const trusted = this.cfg.peerOnly || !this.mainOnPeersOn() ? this.verifiedMainHeads : [...this.trust().locallyVerified, ...(this.trust().anchor ? [this.trust().anchor!.head] : [])];
+          const trusted = this.cfg.peerOnly || !this.mainOnPeersSetting() ? this.verifiedMainHeads : [...this.trust().locallyVerified, ...(this.trust().anchor ? [this.trust().anchor!.head] : [])];
           const covered = new Set<string>(trusted);
           const green = this.health.snapshot().lastGreenHead;
           if (green && this.health.isHealthy() && this.equalTreeMainCreditedHeads.has(green) && !this.mainBaselineRequired()) covered.add(green);
@@ -5597,7 +5604,7 @@ export class LocalVerifyService {
     /** Resource-aware placement §4: a peer's fit for a full verify (heavy work). Absent ⇒ today's order, no filter. */
     peerFit?: ((machineId: string, peer?: PeerTarget) => PeerFit) | null;
     /** `monitoring.localVerify.mainOnPeers`, read at each dispatch. */
-    mainOnPeers?: (() => boolean) | null;
+    mainOnPeers?: (() => boolean | 'day') | null;
     /** SEC-113 D1, peer side: this machine's signer for peer answers. Absent ⇒ answers go out unsigned (and are refused). */
     signer?: MachineSigner | null;
     /** SEC-113 D1, coordinator side: builds an uncached pinned-key lookup per import. Absent ⇒ no peer is dispatchable. */
@@ -5684,8 +5691,14 @@ export class LocalVerifyService {
     return this.borrowedCall<BorrowedHttpAnswer>('peer-baseline', (s) => s.acceptPeerBaseline(body, ctx), { status: 404, body: { error: 'not found' } });
   }
 
+  /** The switch itself: always, never, or `'day'` (mainByDay). */
+  private mainOnPeersSetting(): boolean | 'day' {
+    try { const v = this.mainOnPeersEnabled?.(); return v === 'day' ? v : v === true; } catch { return false; } // @silent-fallback-ok: an unreadable switch reads as off (main stays on the coordinator)
+  }
+
   private mainOnPeersOn(): boolean {
-    try { return this.mainOnPeersEnabled ? this.mainOnPeersEnabled() === true : false; } catch { return false; } // @silent-fallback-ok: an unreadable switch reads as off (main stays on the coordinator)
+    const v = this.mainOnPeersSetting();
+    return v === 'day' ? isDay(this.now()) : v;
   }
 
   private peerRoleOn(): boolean {
@@ -6042,7 +6055,7 @@ export class LocalVerifyService {
     if (head === null) return;
     const since = t.notLocallyVerifiedAt;
     const age = this.mainRefreshAgeMs(t.durations) ?? 2 * 60 * 60 * 1000;
-    const byClock = since !== null && this.now() - since > Math.max(0, age) && this.corroborationFiredFor !== `${head}:${since}`;
+    const byClock = since !== null && this.now() - since > Math.max(0, age) && this.corroborationFiredFor !== `${head}:${since}` && !(this.health.isHealthy() && this.checkedByDay());
     const landing = byClock ? null : this.landingToProve(head);
     if (!byClock && !landing) return;
     const snap = this.health.snapshot();
@@ -6087,6 +6100,10 @@ export class LocalVerifyService {
     if (f && !f.cancelled && f.startedAt > landed.at && complete(f.entry)) return null;
     if (this.queue.some((e) => e.remote && e.remote.sentAt > landed.at && complete(e))) return null;
     if (waitedMs < APART_PROOF.pastWaitingMs && this.queue.some((e) => !e.remote && complete(e))) return null;
+    // A complete pass that ended since the landing may be the proof already. settleSurvivors is asking
+    // GitHub; its answer comes first, whatever it is, and never later than the end of the longer wait.
+    const pass = this.lastCompletePass();
+    if (waitedMs < APART_PROOF.pastWaitingMs && pass && Date.parse(pass.finishedAt) > landed.at && this.survivorsAskedOf !== passKey(pass)) return null;
     return { pr: landed.pr, waitedMs };
   }
 
@@ -7633,18 +7650,33 @@ export class LocalVerifyService {
   private readonly outsideRuns: Array<{ pr: number; headSha: string; red: boolean; false?: true }> = [];
   /** Until when nothing is sent outside: after silence out there, or too many false reds. In memory; a restart asks again. */
   private outsidePausedUntil = 0;
+  /** Silence out there: how often in a row, and of which placing of the program. A program put there anew has a new server and ends that pause. */
+  private outsideSilence: { times: number; placed: number | null } | null = null;
   /** The change was given outside once: its next run is the first lane's. By change and head. */
   private readonly triedOutside = new Map<number, string>();
-  /** The program that starts the outside part, while the setting is on and no pause runs. This machine is the second lane then. */
+  /**
+   * The program that starts the outside part, while the setting is on, the program is there and no pause runs. This machine
+   * is the second lane then. Whoever rents a server puts the program there when it is ready and takes it away before
+   * its end: without a server every change goes to the first lane at once, and nothing is paused.
+   */
   private outsideProgram(): string | null {
-    return this.now() >= this.outsidePausedUntil ? this.readRoutineMainDispatch()?.secondLaneOutside ?? null : null;
+    const program = this.readRoutineMainDispatch()?.secondLaneOutside;
+    const placed = program ? placedAt(program) : null;
+    if (placed === null) return null;
+    return this.now() >= this.outsidePausedUntil || (this.outsideSilence && this.outsideSilence.placed !== placed) ? program! : null;
   }
   private outsideWaiting(): number { return this.readRoutineMainDispatch()?.secondLaneOutsideWaiting ?? 2; }
 
-  /** What came of a run outside. Silence pauses the lane for an hour; more than two false reds in the last ten for a day. */
+  /** What came of a run outside. Silence pauses the lane for an hour, a second one in a row for a day; so do more than two false reds in the last ten. */
   private noteOutside(entry: { pr: number; headSha: string }, reason: string | null): void {
-    if (reason === 'outside-incomplete') this.pauseOutside(OUTSIDE_PAUSE_MS, reason);
-    else if (reason === null || reason === 'outside-red') {
+    if (reason === 'outside-incomplete') {
+      const program = this.readRoutineMainDispatch()?.secondLaneOutside;
+      const placed = program ? placedAt(program) : null;
+      const times = this.outsideSilence?.placed === placed ? this.outsideSilence.times + 1 : 1;
+      this.pauseOutside((times > 1 ? 24 : 1) * OUTSIDE_PAUSE_MS, reason);
+      this.outsideSilence = { times, placed };
+    } else if (reason === null || reason === 'outside-red') {
+      this.outsideSilence = null;
       this.outsideRuns.push({ pr: entry.pr, headSha: entry.headSha, red: reason !== null });
       if (this.outsideRuns.length > 10) this.outsideRuns.shift();
     }
@@ -7656,6 +7688,7 @@ export class LocalVerifyService {
     if (this.outsideRuns.filter((r) => r.false).length > 2) { this.outsideRuns.length = 0; this.pauseOutside(24 * OUTSIDE_PAUSE_MS, 'false-reds'); }
   }
   private pauseOutside(ms: number, reason: string): void {
+    this.outsideSilence = null;
     this.outsidePausedUntil = this.now() + ms;
     this.audit({ event: 'outside-paused', reason, untilMs: this.outsidePausedUntil });
   }
@@ -7674,7 +7707,7 @@ export class LocalVerifyService {
       const now = this.now();
       const waiting = this.queue.filter((e) => e.kind !== 'main' && !e.remote && !e.stack && !(e.notBefore && e.notBefore > now)
         && !this.operatorHeld(e.pr) && !this.markHolds(e));
-      if (outside && !this.outsideProgram()) reason = 'outside-paused';
+      if (outside && !this.outsideProgram()) reason = this.now() < this.outsidePausedUntil ? 'outside-paused' : 'no-outside-program';
       else if (this.pairs.active) reason = 'pair-credit-loaded';
       else if (!this.mergeLineOn()) reason = 'merge-line-off';
       else if (!this.mainIsHealthy()) reason = 'main-not-healthy';
@@ -7820,11 +7853,13 @@ export class LocalVerifyService {
     // A peer is offered `main` only while the switch is on and main is healthy: a peer can make
     // main suspect, never red (the confirming re-run and every run while suspect or red are the
     // coordinator's own).
-    if (e.kind === 'main' && (e.mainFailureFiles || !this.mainOnPeersOn() || !this.health.isHealthy() || this.mainBaselineRequired())) return false;
+    // By day a full check goes there also when it is due or main is only unknown (mainByDay).
+    const byDay = e.kind === 'main' && !e.mainFailureFiles && this.mainByDay();
+    if (e.kind === 'main' && !byDay && (e.mainFailureFiles || !this.mainOnPeersOn() || !this.health.isHealthy() || this.mainBaselineRequired())) return false;
     // SEC-113 D2.3: no local anchor, no measurement, or main commits only peers have checked past the
     // refresh age: `main` runs here, so a peer's green can never carry main past the 6 h bound alone.
-    if (e.kind === 'main' && !this.mainKeptForPeer(e) && this.reserveLocalMain(this.fairShareState(), this.now(), false)) return false;
-    if (e.kind === 'main' && !this.peerMainAllowed()) return false;
+    if (e.kind === 'main' && !byDay && !this.mainKeptForPeer(e) && this.reserveLocalMain(this.fairShareState(), this.now(), false)) return false;
+    if (e.kind === 'main' && !byDay && !this.peerMainAllowed()) return false;
     if (e.kind === 'main' && (this.inFlight?.entry.kind === 'main' || this.starting?.kind === 'main' || this.remoteMain())) return false;
     // The same active grace holds a routine main on either path. Rechecked at
     // reservation after the peer/protected-head awaits; PR choices remain eligible.
@@ -7943,10 +7978,11 @@ export class LocalVerifyService {
           const hold = this.holdDecision();
           const held = new Set(hold.active ? hold.heldPrs.map((x) => x.pr) : []);
           const sorted = this.orderQueue([...this.queue], this.now());
-          // CMT-2085 D1/D2b: a peer held to scaled limits, or kept only by its busy opt-in, never takes `main`
+          // CMT-2085 D1/D2b: a peer held to scaled limits, or kept only by its busy opt-in, never takes `main`,
+          // but by day, when main belongs to the preferred machine: between two changes that one is still busy from the last
           // (arbitration is chosen separately and excludes both: startArbitration).
           const busyAdmitted = this.peerBusyAllowedNow.has(peer.machineId);
-          const prOnly = restartPause || !!trial || carrierScale(peer) > 1 || busyAdmitted;
+          const prOnly = restartPause || !!trial || carrierScale(peer) > 1 || (busyAdmitted && !this.mainByDay());
           // Planned gaps: an entry a binding gap on this peer holds back is passed over, so the next
           // eligible one (a ladder car during a drain, say) can still go to it.
           let gapHeld = false;
@@ -9136,7 +9172,7 @@ export class LocalVerifyService {
           this.peerHealth.set(peer.machineId, h);
           // Main stopped being healthy while the peer holds its verify: the verdict would not be
           // taken (see the import below), so the run is ended now and the coordinator runs it.
-          if (entry.kind === 'main' && !this.health.isHealthy() && !(res && res.state === 'done')) {
+          if (entry.kind === 'main' && !this.health.isHealthy() && !this.mainByDay(m.sentAt) && !(res && res.state === 'done')) {
             this.audit({ event: 'peer-main-unjudged', peer: peer.machineId, attemptId: m.attemptId, headSha: entry.headSha, outcome: null, state: this.health.snapshot().state });
             this.abandonRemote(entry, 'main-not-healthy', { failure: false, cancel: true });
             return;
@@ -9270,7 +9306,7 @@ export class LocalVerifyService {
             this.abandonRemote(entry, peerFault ? 'peer-error' : 'merge-conflict', { failure: peerFault, cancel: false });
             return;
           }
-          if (entry.kind === 'main' && !this.health.isHealthy()) {
+          if (entry.kind === 'main' && !this.health.isHealthy() && !this.mainByDay(m.sentAt)) {
             // Main stopped being healthy while the peer ran (an unverified-too-long suspect, a lease
             // or boot state): its verdict is not taken. The entry comes back and, not being
             // dispatchable while unhealthy, runs here. Only the coordinator's own run judges then.
@@ -10667,8 +10703,8 @@ export class LocalVerifyService {
 
   // Classify the work itself. Lack of a free peer slot never makes an ordinary change local.
   private reservedPeer(e: QueueEntry, hold: MainRedHoldDecision): string | null {
-    if (e.landingProof !== undefined) return this.mainKeptForPeer(e);
-    if (e.kind === 'main' || e.stack || e.peerAttempt || e.preflightBypassRetry || e.ruleTestsBypassRetry
+    if (e.kind === 'main') return this.mainKeptForPeer(e);
+    if (e.stack || e.peerAttempt || e.preflightBypassRetry || e.ruleTestsBypassRetry
       || (e.remoteAttempts ?? 0) >= PEER_LIMITS.maxAttemptsPerEntry
       || (hold.active && hold.repairPrs.some(r => r.pr === e.pr))) return null;
     const policy = this.readRoutineMainDispatch();
@@ -10682,11 +10718,30 @@ export class LocalVerifyService {
    * here (health, baseline, its own check due), and only for a while: a machine that is away never leaves it lying.
    */
   private mainKeptForPeer(e: QueueEntry): string | null {
+    if (!e.mainFailureFiles && (e.remoteAttempts ?? 0) < PEER_LIMITS.maxAttemptsPerEntry && this.mainByDay()) return this.readRoutineMainDispatch()!.preferredPeerMachineId!;
     if (e.landingProof === undefined || this.now() - e.landingProof >= APART_PROOF.pastWaitingMs
       || (e.remoteAttempts ?? 0) >= PEER_LIMITS.maxAttemptsPerEntry || !this.mainOnPeersOn() || !this.health.isHealthy()
       || this.mainBaselineRequired() || !this.peerMainAllowed()) return null;
     const policy = this.readRoutineMainDispatch();
     return policy?.reserveOrdinaryForPreferredPeer ? policy.preferredPeerMachineId : null;
+  }
+
+  /**
+   * `mainOnPeers: 'day'`: from 8 to 21 o'clock a full check of main belongs to the preferred machine, because beside
+   * one the server on this machine stands still for seconds each minute. Also when it is due, or main is only unknown:
+   * there a peer's green ends the doubt. If that machine is away the check waits until the evening. A head that
+   * failed is this machine's own at any hour, and so is every check at night.
+   */
+  private mainByDay(at: number = this.now()): boolean {
+    const policy = this.readRoutineMainDispatch();
+    return this.mainOnPeersSetting() === 'day' && isDay(at) && !this.cfg.peerOnly
+      && this.health.snapshot().redHead === null && !!policy?.reserveOrdinaryForPreferredPeer && !!policy.preferredPeerMachineId;
+  }
+
+  /** A peer's green since the last nightly hour is enough for the day; the check at that hour is this machine's own. */
+  private checkedByDay(): boolean {
+    const since = lastLocalHour(this.now(), MAIN_HEALTH_LIMITS.dailyCheckHour);
+    return this.mainOnPeersSetting() === 'day' && this.mainCheckByClockOn() && this.trust().peerMainGreens.some((g) => g.at >= since && g.verifierVersion === this.cfg.verifierVersion);
   }
 
   private reservationWait: { peer: string; since: number; alerted: boolean } | null = null;
@@ -11380,6 +11435,8 @@ export class LocalVerifyService {
    */
   private readonly survivorMayLandUntil = new Map<number, number>();
   private settlingSurvivors = false;
+  /** The complete pass the last finished round of settleSurvivors asked about, readable answer or not. */
+  private survivorsAskedOf: string | null = null;
 
   /** The list readers outside this process use (main-health.json). Null: it could not be read. */
   private untestedLandings(): UntestedLanding[] | null {
@@ -11427,6 +11484,7 @@ export class LocalVerifyService {
     const open = readOpenSurvivors(this.trust());
     if (this.settlingSurvivors || this.stopped || open?.length === 0) return;
     this.settlingSurvivors = true;
+    const newest = this.lastCompletePass();
     try {
       if (!open) {
         const main = await this.seams.baseHead?.('main') ?? null;
@@ -11464,7 +11522,10 @@ export class LocalVerifyService {
       }
     } catch (e) { // @silent-fallback-ok: audited; every survivor stays open and the next round asks again
       this.audit({ event: 'landing-apart-settle-error', detail: e instanceof Error ? e.message : String(e) });
-    } finally { this.settlingSurvivors = false; }
+    } finally {
+      this.settlingSurvivors = false;
+      this.survivorsAskedOf = newest && passKey(newest);
+    }
   }
 
   /** A run tested outside is good for the landing of its own change (`forItsLanding`), never as the run that ends another landing's wait. */
