@@ -91,7 +91,7 @@ describe('MessageFormatter', () => {
       expect(result).toContain('POST /messages/send to session "deploy-job"');
       expect(result).toContain('Never answer an agent message in a user topic.');
       expect(result).not.toContain('threadline_send');
-      expect(result).toContain('Message ID: msg-same-agent');
+      expect(result).toContain('Message ID: msg-same-agent\nWhole letter: GET /messages/ + its first 8 characters');
     });
 
     it('same-agent reply hint names to.machine (the route refuses a send without it)', () => {
