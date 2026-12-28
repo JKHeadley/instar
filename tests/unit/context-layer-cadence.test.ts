@@ -9,7 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { TopicLayerBudget, tickDue, tickInterval, buildTickDigest, readTranscriptTail, TICK_MAX_CHARS, DEFAULT_TICK_BASE_MS } from '../../src/monitoring/contextLayers/layerCadence.js';
 import { projectAwareness, phasePresent, layerFreshness } from '../../src/monitoring/contextLayers/layerProjection.js';
-import { LayerTicker } from '../../src/monitoring/contextLayers/layerTicker.js';
+import { wireLayerCapture } from '../../src/monitoring/contextLayers/layerCaptureWiring.js';
+import { LayerTicker, dropLockWindows } from '../../src/monitoring/contextLayers/layerTicker.js';
 import { LayerStore } from '../../src/monitoring/contextLayers/LayerStore.js';
 import { renderTopicIntentBriefing } from '../../src/core/TopicIntentBriefing.js';
 import type { TopicAwarenessState } from '../../src/core/TopicAwareness.js';
@@ -240,4 +241,129 @@ describe('briefing freshness stamp', () => {
     expect(renderTopicIntentBriefing(store, 1, { freshness: { line: 'as of X, stale: unknown', stale: 'unknown' } }).text).toContain('freshness unknown');
     expect(renderTopicIntentBriefing(store, 1).text).not.toContain('as of');
   });
+});
+
+const responseItem = (type: string, fields: Record<string, unknown>) =>
+  JSON.stringify({ type: 'response_item', payload: { type, ...fields } });
+
+describe('running notes from Codex tools', () => {
+  it('samples only tool names and results, newest first, through a Claude lock window', () => {
+    const lines = [
+      responseItem('message', { content: [{ text: 'private message' }] }),
+      responseItem('reasoning', { output: 'private reasoning' }),
+      responseItem('function_call', { name: 'inspect', arguments: 'private arguments' }),
+      responseItem('function_call_output', { output: 'older answer' }),
+      responseItem('custom_tool_call', { name: 'paint', input: 'private input' }),
+      responseItem('custom_tool_call_output', { output: [{ type: 'input_text', text: 'newest answer' }, { text: 'second part' }] }),
+    ];
+    const allowed = dropLockWindows(lines, [{ fromEntry: 'old-entry', toEntry: 'later-entry' }]);
+    expect(allowed).toEqual(lines);
+    const d = buildTickDigest(allowed);
+    expect(d).toMatchObject({ sampled: 2, seen: 2, toolNames: ['inspect', 'paint'] });
+    expect(d!.text).toMatch(/newest answer[\s\S]*second part[\s\S]*older answer/);
+    expect(d!.text).not.toContain('private');
+    expect(buildTickDigest(lines.slice(0, 2))).toBeNull();
+  });
+
+  it('cleans the complete Codex result before taking either edge, even across text blocks', () => {
+    const value = 'INVENTED-LIVE-0123456789abcdef';
+    const d = buildTickDigest([
+      responseItem('custom_tool_call_output', { output: [{ text: 'p'.repeat(485) + value.slice(0, 13) }, { text: value.slice(13) + 'q'.repeat(1700) }] }),
+      responseItem('function_call_output', { output: 'start ' + 'x'.repeat(1800) + ' ghp_' + 'b'.repeat(36) + ' ' + 'z'.repeat(480) }),
+    ], { liveSecrets: [value] });
+    expect(d?.sampled).toBe(2);
+    expect(d!.text).not.toMatch(/INVENTED|0123456789|b{8}/);
+    expect(d!.text).toContain('start');
+  });
+});
+
+describe('running notes use the live Codex session', () => {
+  const id = '019cf121-1111-7000-8888-111111111111';
+  const file = (home: string, key = id) => {
+    const dir = path.join(home, 'sessions', '2026', '12', '02');
+    fs.mkdirSync(dir, { recursive: true });
+    const p = path.join(dir, 'rollout-2026-12-02T00-00-00-' + key + '.jsonl');
+    fs.writeFileSync(p, '');
+    return p;
+  };
+  const wiring = (pick: (account: string) => string | null, framework = 'codex-cli') => {
+    const session = { tmuxSession: 'orchard', telegramTopicId: 98, claudeSessionId: id, framework, subscriptionAccountId: 'day' };
+    const home = tmp();
+    const capture = wireLayerCapture({
+      layers: {} as never, store: {} as never, machine: 'desk', projectDir: home,
+      sessions: {
+        listRunningSessions: () => [session], checkSessionWorkState: async () => 'idle',
+        getCodexMoveRollout: (s) => { expect(s).toBe(session); return pick(session.subscriptionAccountId); },
+        configHomeForSession: () => home,
+      },
+    });
+    return { capture, session };
+  };
+  it('ticks a running Codex session from its own home and switches homes with the account', () => {
+    const first = file(tmp()); const next = file(tmp());
+    const { capture, session } = wiring((account) => account === 'day' ? first : next);
+    expect(capture.tickSessions()).toMatchObject([{ topicId: 98, transcriptPath: first, sessionKey: id }]);
+    session.subscriptionAccountId = 'night';
+    expect(capture.tickSessions()).toMatchObject([{ transcriptPath: next }]);
+  });
+  it('counts missing and mismatched rollouts without taking a neighbour or a symlink', () => {
+    const other = file(tmp(), 'other');
+    const target = file(tmp());
+    const link = path.join(path.dirname(other), 'rollout-copy-' + id + '.jsonl');
+    fs.symlinkSync(target, link);
+    let answer: string | null = null;
+    const { capture } = wiring(() => answer);
+    for (answer of [null, other, link]) expect(capture.tickSessions()).toEqual([]);
+    expect(capture.counts.codexSkipped).toBe(3);
+    answer = target;
+    expect(capture.tickSessions()).toMatchObject([{ transcriptPath: target }]);
+  });
+  it('keeps resolving Claude transcripts without looking for a rollout', () => {
+    const { capture } = wiring(() => { throw new Error('unexpected Codex lookup'); }, 'claude-code');
+    expect(capture.tickSessions()[0].transcriptPath).toContain(id + '.jsonl');
+  });
+});
+
+it('cleans escaped lines inside JSON strings before sampling Codex output', () => {
+  const live = 'orchard-first-line\norchard-second-line';
+  const token = 'ghp_' + 'd'.repeat(36);
+  const wrapped = (o: unknown) => responseItem('function_call_output', { output: JSON.stringify(o) });
+  const digest = buildTickDigest([
+    wrapped({ output: 'first\n' + token + '\n' + live }),
+    wrapped([{ text: 'second\n' + token + '\n' + live }]),
+    responseItem('custom_tool_call_output', { output: '[still plain text' }),
+  ], { liveSecrets: [live] });
+  expect(digest?.sampled).toBe(3);
+  expect(digest!.text).toMatch(/still plain text[\s\S]*second[\s\S]*first/);
+  expect(digest!.text).not.toMatch(/orchard-|d{8}/);
+});
+
+it('a Codex session with only its resident helper reaches the extractor through startTicker', async () => {
+  const home = tmp();
+  const dir = path.join(home, 'sessions', '2026', '12', '03');
+  fs.mkdirSync(dir, { recursive: true });
+  const id = '019cf121-1111-7000-8888-111111111112';
+  const rollout = path.join(dir, 'rollout-2026-12-03T00-00-00-' + id + '.jsonl');
+  fs.writeFileSync(rollout, '');
+  const fed: string[] = [];
+  const store = { read: () => ({}), getRefsAtOrAbove: () => [], arcIdFor: () => 'garden', bumpCaptureCounters() {} };
+  const capture = wireLayerCapture({
+    machine: 'desk', projectDir: home, store: store as never,
+    layers: { budget: new TopicLayerBudget(), attachTicker() {}, spend: { recordAttempt() {} } } as never,
+    sessions: {
+      listRunningSessions: () => [{ tmuxSession: 'garden', framework: 'codex-cli', claudeSessionId: id, telegramTopicId: 67 }],
+      getCodexMoveRollout: () => rollout,
+      checkSessionWorkState: async (_name, opts) => opts?.residentHelpersIdle ? 'idle' : 'working',
+    },
+  });
+  const extractor = { ingest: async (input: { message: { text: string } }) => { fed.push(input.message.text); return { awarenessUpdated: false }; } };
+  const live = capture.startTicker({ store, extractor } as never, { baseMs: 0 });
+  try {
+    await live.ticker.pass();
+    fs.appendFileSync(rollout, responseItem('custom_tool_call_output', { output: 'seedlings counted' }) + '\n');
+    await live.ticker.pass();
+    expect(fed).toHaveLength(1);
+    expect(fed[0]).toContain('seedlings counted');
+    expect(live.ticker.status()).toMatchObject({ ticks: 1, codexSkipped: 0 });
+  } finally { live.stop(); }
 });

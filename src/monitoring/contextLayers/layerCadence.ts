@@ -161,9 +161,21 @@ function edges(s: string, n: number): string {
   return `${s.slice(0, n)} … [${s.length - 2 * n} chars] … ${s.slice(-n)}`;
 }
 
-function resultText(content: unknown): string {
+function codexResultText(value: unknown): string {
+  if (typeof value === 'string' && /^\s*[{[]/.test(value)) {
+    try {
+      const decoded: unknown = JSON.parse(value);
+      const output = Array.isArray(decoded) ? decoded : (decoded as { output?: unknown })?.output;
+      if (typeof output === 'string') return output;
+      if (Array.isArray(output) && output.some((part) => typeof part?.text === 'string')) return resultText(output, '');
+    } catch { /* @silent-fallback-ok — ordinary tool text can begin with a bracket. Scrub the original below. */ }
+  }
+  return resultText(value, '');
+}
+
+function resultText(content: unknown, separator = '\n'): string {
   if (typeof content === 'string') return content;
-  if (Array.isArray(content)) return content.map((c) => (c && typeof c === 'object' && typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : '')).join('\n');
+  if (Array.isArray(content)) return content.map((c) => (c && typeof c === 'object' && typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : '')).join(separator);
   return '';
 }
 
@@ -181,8 +193,18 @@ export function buildTickDigest(lines: string[], o: { maxToolNames?: number; liv
   const calls: string[] = [];
   const results: string[] = [];
   for (const line of lines) {
-    let e: { type?: string; message?: { content?: unknown } } | null;
+    let e: { type?: string; payload?: { type?: string; name?: unknown; output?: unknown }; message?: { content?: unknown } } | null;
     try { e = JSON.parse(line); } catch { continue; /* @silent-fallback-ok — a torn tail line is skipped */ }
+    if (e?.type === 'response_item') {
+      const p = e.payload;
+      if ((p?.type === 'function_call' || p?.type === 'custom_tool_call') && typeof p.name === 'string') calls.push(p.name);
+      if (p?.type === 'function_call_output' || p?.type === 'custom_tool_call_output') {
+        // A value can span text blocks. Reassemble it before the shared scrub and edge cut.
+        const text = codexResultText(p.output);
+        if (text) results.push(text);
+      }
+      continue;
+    }
     const content = e?.message?.content;
     if (!e || !Array.isArray(content)) continue;
     for (const c of content as Array<Record<string, unknown>>) {

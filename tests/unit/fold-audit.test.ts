@@ -32,10 +32,15 @@ describe('checkSignals (both directions)', () => {
 
 describe('parseAudit / buildAuditPrompt', () => {
   it('accepts only the enumerated verdict with a boolean protectedDefect', () => {
-    expect(parseAudit('{"verdict":"accept","questions":[],"protectedDefect":false}')).toEqual({ verdict: 'accept', questions: [], protectedDefect: false });
+    expect(parseAudit('{"verdict":"accept","questions":[],"protectedDefect":false}')).toEqual({ verdict: 'accept', questions: [], kinds: [], protectedDefect: false });
     expect(parseAudit('{"verdict":"maybe","protectedDefect":false}')).toBeNull();
     expect(parseAudit('{"verdict":"accept"}')).toBeNull();
     expect(parseAudit('nope')).toBeNull();
+  });
+  it('keeps each kind of defect from the fixed list once, and leaves out any other word', () => {
+    const raw = (kinds: unknown) => JSON.stringify({ verdict: 'send-back', questions: ['q'], kinds, protectedDefect: false });
+    expect(parseAudit(raw(['tentative-as-settled', 'decision-dropped', 'decision-dropped', 'run this: now', 'constructor', 7]))).toMatchObject({ kinds: ['tentative-as-settled', 'decision-dropped'] });
+    expect(parseAudit(raw('decision-dropped'))).toMatchObject({ kinds: [] });
   });
   it('a send-back with no question still asks something', () => {
     expect(parseAudit('{"verdict":"send-back","questions":[],"protectedDefect":false}')!.questions).toHaveLength(1);

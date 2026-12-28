@@ -58,9 +58,21 @@ export function checkSignals(h: Handoff, signals: readonly ArtifactSignal[], mer
   return { contested, unmentioned: [...mergedNotMentioned] };
 }
 
+/** What an audit can object to, and the one fixed sentence the session gets for each. The audit's own words can quote tool output and never reach it. */
+export const AUDIT_KIND_QUESTIONS = {
+  'decision-dropped': 'A decision recorded for this conversation is missing from your note. Quote it, or keep it word for word.',
+  'purpose-contradicted': 'Your note says something that goes against the purpose of this conversation. Compare the two and correct the note.',
+  'tentative-as-settled': 'Your note treats something as settled that was only an idea or a question. Say that it is still open.',
+  'finished-contradicted': 'Something you call finished still looks open. Check it, and move it to the open threads if it is not finished.',
+} as const;
+export type AuditKind = keyof typeof AUDIT_KIND_QUESTIONS;
+const isAuditKind = (k: unknown): k is AuditKind => typeof k === 'string' && Object.hasOwn(AUDIT_KIND_QUESTIONS, k);
+
 export interface AuditVerdict {
   verdict: 'accept' | 'send-back';
   questions: string[];
+  /** The kinds of defect it named; one that is not on the list is left out. */
+  kinds: AuditKind[];
   /** The model flagged a dropped decision or a contradicted purpose: the protected-class trigger. */
   protectedDefect: boolean;
 }
@@ -76,7 +88,7 @@ export function buildAuditPrompt(i: { handoff: Handoff; anchorText: string; ledg
       ...i.check.unmentioned.map((u) => `completed but not mentioned: ${u}`),
     ].join('\n') || '(none)'),
     'Check: does the handoff drop a decision listed above, contradict the purpose, or treat something tentative as settled? Is anything it calls finished contradicted by the signals?',
-    'Reply with ONLY this JSON: {"verdict":"accept"|"send-back","questions":["specific question for the session", ...],"protectedDefect":true|false}. "protectedDefect" is true only when a listed decision is dropped or the purpose is contradicted.',
+    `Reply with ONLY this JSON: {"verdict":"accept"|"send-back","questions":["specific question for the session", ...],"kinds":[...],"protectedDefect":true|false}. "kinds" names each defect found, only from this list: ${Object.keys(AUDIT_KIND_QUESTIONS).join(', ')}; an accept has none. "protectedDefect" is true only when a listed decision is dropped or the purpose is contradicted.`,
   ].join('\n\n');
 }
 
@@ -86,8 +98,9 @@ export function parseAudit(raw: string): AuditVerdict | null {
   const o = v as Record<string, unknown> | null;
   if (!o || (o.verdict !== 'accept' && o.verdict !== 'send-back') || typeof o.protectedDefect !== 'boolean') return null;
   const questions = Array.isArray(o.questions) ? o.questions.filter((q): q is string => typeof q === 'string' && q.trim().length > 0).slice(0, 8).map((q) => q.slice(0, 500)) : [];
+  const kinds = Array.isArray(o.kinds) ? [...new Set(o.kinds.filter(isAuditKind))] : [];
   // A send-back with nothing to ask is not actionable: read as accept-with-no-questions is unsafe, so it stays a send-back with a generic question.
-  return { verdict: o.verdict, questions: o.verdict === 'send-back' && questions.length === 0 ? ['Please re-check the handoff against the decisions and purpose above.'] : questions, protectedDefect: o.protectedDefect };
+  return { verdict: o.verdict, questions: o.verdict === 'send-back' && questions.length === 0 ? ['Please re-check the handoff against the decisions and purpose above.'] : questions, kinds, protectedDefect: o.protectedDefect };
 }
 
 export type AuditOutcome =
@@ -139,7 +152,7 @@ export function droppedDecisions(h: Handoff, ledger: readonly LedgerDecision[]):
  * latest verdict, the signal check and the DETERMINISTIC protected defect,
  * what the runner does next.
  */
-export function nextAuditStep(sendBacks: number, v: AuditVerdict, check: SignalCheck, o: { protectedDefect: boolean; droppedSpans?: readonly number[] }): { action: 'accept' | 'send-back' | 'demote-contested' | 'decline'; spans: number[] } {
+export function nextAuditStep(sendBacks: number, v: Pick<AuditVerdict, 'verdict'>, check: SignalCheck, o: { protectedDefect: boolean; droppedSpans?: readonly number[] }): { action: 'accept' | 'send-back' | 'demote-contested' | 'decline'; spans: number[] } {
   // A stretch holding a dropped decision is contested too: it must never be folded away.
   const contested = [...new Set([...check.contested.map((c) => c.span), ...(o.droppedSpans ?? [])])].sort((a, b) => a - b);
   if (v.verdict === 'accept' && contested.length === 0 && !o.protectedDefect) return { action: 'accept', spans: [] };
