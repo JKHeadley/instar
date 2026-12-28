@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-answered-before-hint",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T02:21:53.363Z",
+  "artifactPath": "upgrades/side-effects/group-answered-before-hint.md",
+  "artifactSha256": "c5990bb0d504a8d1049f33c53e47a0592b77a0e57c3a41f431cabebdf90304b3",
+  "coveredFiles": [
+    "src/core/answeredBefore.ts",
+    "src/core/componentCategories.ts",
+    "src/data/llmBenchCoverage.ts",
+    "src/data/provenanceCoverage.ts",
+    "src/memory/ConversationEmbeddingIndex.ts",
+    "src/memory/TopicMemory.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/answered-before-alive.test.ts",
+    "tests/integration/telegram-reply-answered-before.test.ts",
+    "tests/unit/answered-before.test.ts",
+    "tests/unit/llm-bench-coverage-ratchet.test.ts",
+    "tests/unit/provenance-coverage-ratchet.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A hint with no authority: it reads stored messages, asks one small judgement, and every fault lets the message go out; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/answered-before-hint.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-answered-before-hint.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e10876bf39eef02ece970e99c143041d6fe52736aefe1dd880bed6371b470749",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T02:21:54.039Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
