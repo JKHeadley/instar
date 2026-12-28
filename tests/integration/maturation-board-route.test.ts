@@ -10,6 +10,7 @@ import { readMeasurementOwner } from '../../src/server/measurementCoverageRead.j
 import { measurementCoverage } from '../../src/monitoring/MeasurementCoverage.js';
 import { CapabilityRegistryWriter } from '../../src/core/CapabilityRegistry.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { conditionLine, readyToMove } from '../../dashboard/console/maturation-board-model.js';
 
 const rm = (p: string) => SafeFsExecutor.safeRmSync(p, { recursive: true, force: true, operation: 'tests/integration/maturation-board-route.test.ts:cleanup' });
 
@@ -236,6 +237,29 @@ describe('GET /maturation/board', () => {
     const rv = await request(app).get('/maturation/board?scope=local&part=review');
     expect(rv.body).toMatchObject({ part: 'review', date: today(), hash: owners.body.reviewDigest.hash });
     expect(rv.body.commitments[0]).toMatchObject({ id: 'CMT-1', checkInAt: '2026-10-05T00:00:00Z' });
+  });
+
+  it('pool: an open condition arrives whole from the machine that knows it, beside one that still calls the step ready', async () => {
+    const ladder = (more: Record<string, unknown>) => ({ maturationLadder: () => ({ error: null, entries: [], measurementContracts: () => new Map(), features: () => [{
+      id: 'feat.a', subject: 'feat-a', aliases: [], title: 'Feature A', rung: 'dev-agent-live', next: 'fleet', passing: 2, total: 2, soak: { days: 7, needed: 7 }, ...more,
+    }] }) });
+    const peerFx = makeFixture();
+    const condition = { kind: 'waits-for-operator', reason: 'The operator reads the invented report first.', source: 'docs/specs/invented.md:12', quote: 'after the operator has read it' };
+    const server = http.createServer(appFor(ctxFor(peerFx, { meshSelfId: 'm_peer', ...ladder({ state: 'condition-open', openCondition: condition }) })));
+    servers.push(server);
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()));
+    const port = (server.address() as { port: number }).port;
+    const res = await request(appFor(ctxFor(fx, { ...ladder({ state: 'ready-to-advance' }), resolvePeerUrls: () => [{ machineId: 'm_peer', url: `http://127.0.0.1:${port}`, kind: 'lan' }] })))
+      .get('/maturation/board?scope=pool');
+    rm(peerFx.root);
+    expect(res.status).toBe(200);
+    const row = res.body.features.find((f: { id: string }) => f.id === 'feat-a');
+    const facts = (machine: string) => row.owners.find((o: { machine: string; source: string }) => o.machine === machine && o.source === 'ladder').facts;
+    expect(facts('Peer')).toMatchObject({ state: 'condition-open', openKind: 'waits-for-operator', openReason: condition.reason, openSource: condition.source });
+    expect(facts('Self')).toMatchObject({ state: 'ready-to-advance' });
+    expect(facts('Self')).not.toHaveProperty('openKind');
+    expect(conditionLine(row)).toBe('Waits for the operator: The operator reads the invented report first. (docs/specs/invented.md:12)');
+    expect(readyToMove(res.body.features)).toEqual([]);
   });
 
   it('pool: takes review rows from the machine with the newest review and tags peer facts', async () => {

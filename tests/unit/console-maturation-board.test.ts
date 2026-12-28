@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { JSDOM } from 'jsdom';
 import {
   GROUPS, groupOf, headline, subline, sortRows, SORTS, parseState, stateQuery, openGroups, filterRows, orderInGroup, squares,
-  humanName, humanArea, ownerChip, statusLine, nextStep, timeline, attention, card, measureText,
+  humanName, humanArea, ownerChip, statusLine, nextStep, timeline, attention, card, measureText, readyToMove, ladderLine,
 } from '../../dashboard/console/maturation-board-model.js';
 
 const NOW = Date.parse('2026-10-30T16:00:00Z');
@@ -131,6 +131,27 @@ describe('the 80/20 card', () => {
     expect(c.map(x => x.label)).toEqual(['What it does', 'To move up', 'Now', 'Plan', 'Due']);
     expect(c.find(x => x.label === 'Now')!.tone).toBe('bad');
     expect(card(feature('b', 'live')).map(x => x.label)).toEqual([]);
+  });
+});
+
+describe('a feature with an open condition', () => {
+  const ladder = (machine: string, facts: Record<string, unknown>) => ({ machine, source: 'ladder', ownerId: 'x', facts: { rung: 'dev-agent-live', next: 'fleet', passing: 2, total: 2, ...facts } });
+  const ready = { state: 'ready-to-advance' };
+  const open = { state: 'condition-open', openKind: 'waits-for-operator', openReason: 'The operator has to read the invented report first.', openSource: 'docs/specs/invented.md:12' };
+  const row = (id: string, ...owners: unknown[]) => feature(id, null, { owners });
+
+  it('is not ready to move up, also when a machine with older facts still calls it ready', () => {
+    const rows = [row('a', ladder('m1', ready)), row('b', ladder('m1', open)), row('c', ladder('m1', ready), ladder('m2', open)), row('d', ladder('m1', open), ladder('m2', ready))];
+    expect(readyToMove(rows).map((f: { id: string }) => f.id)).toEqual(['a']);
+  });
+
+  it('says what is open and where the design says so', () => {
+    const f = row('c', ladder('m1', ready), ladder('m2', open));
+    expect(ladderLine(f)).toBe('On for development agents · Numbers met; a condition is still open · 2 of 2 numbers met');
+    expect(card(f).find(x => x.label === 'Still open')!.text).toBe('Waits for the operator: The operator has to read the invented report first. (docs/specs/invented.md:12)');
+    const evidence = row('e', ladder('m1', { ...open, openKind: 'evidence-missing' }));
+    expect(card(evidence).find(x => x.label === 'Still open')!.text).toMatch(/^Evidence missing: /);
+    expect(card(row('a', ladder('m1', ready))).map(x => x.label)).not.toContain('Still open');
   });
 });
 

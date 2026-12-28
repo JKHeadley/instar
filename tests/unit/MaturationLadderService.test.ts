@@ -213,6 +213,43 @@ describe('raise()', () => {
   });
 });
 
+describe('an open condition of the design', () => {
+  const open = { kind: 'waits-for-operator', reason: 'The operator has to read the invented report first.', source: 'docs/specs/invented.md:12', quote: 'after the operator has read it' };
+  const conditional = { ...xEntry, rungs: { 'dev-agent-live': { ...devRung, openCondition: open }, fleet: fleetRung } };
+
+  it('is not counted, not raised and not moved, and the numbers stay the same', async () => {
+    const plain = await readyService(), { svc, state } = await readyService({ entries: [conditional] });
+    const [was] = plain.svc.features(), [f] = svc.features();
+    expect(was.state).toBe('ready-to-advance');
+    expect(f).toMatchObject({ state: 'condition-open', because: open.reason, openCondition: open, stuck: null, stuckDays: null });
+    expect({ metrics: f.metrics, soak: f.soak, passing: f.passing, total: f.total }).toEqual({ metrics: was.metrics, soak: was.soak, passing: was.passing, total: was.total });
+    expect(svc.counts().byState).toEqual({ 'condition-open': 1 });
+    expect(svc.raise()).toEqual([]);
+    expect(svc.applyMove(moveBody())).toMatchObject({ ok: false, refused: 'not-ready' });
+    expect(state.writes).toEqual([]);
+  });
+
+  it('a later step does not hold back the step before it', async () => {
+    const { svc } = await readyService({ entries: [{ ...xEntry, rungs: { 'dev-agent-live': devRung, fleet: { ...fleetRung, openCondition: open } } }] });
+    expect(svc.features()[0].openCondition).toBeUndefined();
+    expect(svc.applyMove(moveBody())).toMatchObject({ ok: true });
+  });
+
+  it('a feature nothing runs is not proposed for the blocked step, but may begin its own local trial', async () => {
+    const off = { developmentAgent: true, monitoring: { x: { enabled: false } } };
+    const fleetOnly = { ...xEntry, rungs: { fleet: { ...fleetRung, openCondition: open } } };
+    const none = make({ entries: [fleetOnly], config: off });
+    await none.svc.refresh();
+    expect(none.svc.features()[0]).toMatchObject({ state: 'not-started', openCondition: open });
+    expect(none.svc.raise()).toEqual([]);
+    expect(none.svc.applyMove(moveBody({ target: 'fleet', from: {} }))).toMatchObject({ refused: 'not-ready', detail: `condition open: ${open.reason}` });
+    const trial = make({ entries: [{ ...fleetOnly, start: { set: { 'monitoring.x.enabled': true, 'monitoring.x.dryRun': true } } }], config: off });
+    await trial.svc.refresh();
+    expect(trial.svc.raise()).toEqual(['monitoring.x']);
+    expect(trial.svc.applyMove(moveBody({ target: 'fleet', from: { 'monitoring.x.enabled': false } }))).toMatchObject({ ok: true });
+  });
+});
+
 describe('an unreadable config', () => {
   it('raises nothing, arms no watch, and leaves the scorer input alone', async () => {
     const { svc, state, deps, projectDir } = await readyService();
