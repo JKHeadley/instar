@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "slug": "group-silent-machine-chat-and-own-server",
+  "sessionId": "f874a42c-f152-4bd0-9aea-1d1a0243f811",
+  "timestamp": "2026-12-28T01:09:58.664Z",
+  "artifactPath": "upgrades/side-effects/group-silent-machine-chat-and-own-server.md",
+  "artifactSha256": "5390645c4fc0d7a2e0a79a2190cec7708ce15eb333f4051546fc91e551a1e20c",
+  "coveredFiles": [
+    "src/server/conversationPeerDeadline.ts",
+    "src/server/conversationPeerPages.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/conversation-graph-normal-cli-owned-boot.test.ts",
+    "tests/e2e/evolution-session-brief-alive.test.ts",
+    "tests/e2e/fleet-watchdog-outage-notice.test.ts",
+    "tests/e2e/graph-witness-lifecycle.test.ts",
+    "tests/e2e/job-launch-lifecycle.test.ts",
+    "tests/e2e/stall-coverage-gate-lifecycle.test.ts",
+    "tests/e2e/test-agent-leak-guard-lifecycle.test.ts",
+    "tests/e2e/verified-topic-names-lifecycle.test.ts",
+    "tests/helpers/freePort.ts",
+    "tests/integration/phone-setup-ceremony-credential.test.ts",
+    "tests/integration/same-network-review-3-lifecycle.test.ts",
+    "tests/integration/team-access-guards.test.ts",
+    "tests/integration/telegram-issue-topics-route.test.ts",
+    "tests/integration/telegram-reads-silent-machine.test.ts",
+    "tests/unit/conversation-peer-deadline.test.ts",
+    "tests/unit/same-network-port.test.ts",
+    "tests/unit/same-network-review-3-lifecycle.test.ts",
+    "tests/unit/same-network-wsl-listener.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two reads use a memory that the chat list already has, and twelve test files share one helper; no new route or setting.",
+  "eli16Path": "upgrades/side-effects/silent-machine-chat-and-own-server.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-silent-machine-chat-and-own-server.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "14e547cc9ed99cbd430ec77bf71c23fea51c451ec9e02d4e97ac62e36de1db65",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T01:09:59.684Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

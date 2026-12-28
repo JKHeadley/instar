@@ -63,18 +63,18 @@ describe('GET /telegram/topics?scope=pool', () => {
       telegram: null,
       resolvePeerUrls: () => [{ machineId: 'studio', url: 'http://127.0.0.1:4567' }],
     } as any));
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ topics: [{ topicId: 127504, topicName: 'Instar dashboard makeover' }] }) })));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ topics: [{ topicId: 1234, topicName: 'Garden' }] })));
     const res = await request(plain).get('/telegram/topics?scope=pool').expect(200);
-    expect(res.body.topics[0].topicName).toBe('Instar dashboard makeover');
+    expect(res.body.topics[0].topicName).toBe('Garden');
   });
 
   it('joins the real name from another machine while keeping the ID bound to it', async () => {
     const { app } = makeApp(undefined, [{ machineId: 'studio', url: 'http://127.0.0.1:4567' }]);
     const localAdapter = adapters[adapters.length - 1];
-    localAdapter.registerTopicSession(127504, 'echo-topic', 'topic-127504');
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ topics: [{ topicId: 127504, sessionName: 'studio-topic', topicName: 'Instar dashboard makeover' }] }) })));
+    localAdapter.registerTopicSession(1234, 'here-topic', 'topic-1234');
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ topics: [{ topicId: 1234, sessionName: 'there-topic', topicName: 'Garden' }] })));
     const res = await request(app).get('/telegram/topics?scope=pool').expect(200);
-    expect(res.body.topics).toEqual([{ topicId: 127504, sessionName: 'studio-topic', topicName: 'Instar dashboard makeover' }]);
+    expect(res.body.topics).toEqual([{ topicId: 1234, sessionName: 'there-topic', topicName: 'Garden' }]);
     expect(res.body.pool.unresolved).toEqual([]);
   });
 
@@ -108,8 +108,8 @@ describe('GET /telegram/topics?scope=pool', () => {
 
   it('uses the serving machine title when a standby has an older real title', async () => {
     const { app } = makeApp(undefined, [{ machineId: 'studio', url: 'http://127.0.0.1:4567' }]);
-    adapters[adapters.length - 1].registerTopicSession(127504, 'echo-topic', 'Old title');
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ serving: true, topics: [{ topicId: 127504, sessionName: 'studio-topic', topicName: 'Renamed title' }] }) })));
+    adapters[adapters.length - 1].registerTopicSession(1234, 'here-topic', 'Old title');
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ serving: true, topics: [{ topicId: 1234, sessionName: 'there-topic', topicName: 'Renamed title' }] })));
     const res = await request(app).get('/telegram/topics?scope=pool').expect(200);
     expect(res.body.topics[0].topicName).toBe('Renamed title');
   });

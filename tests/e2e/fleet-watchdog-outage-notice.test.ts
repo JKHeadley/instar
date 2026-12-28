@@ -24,6 +24,7 @@ import { NotificationSelectivityGate } from '../../src/messaging/NotificationSel
 import { MessagingToneGate } from '../../src/core/MessagingToneGate.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { freePort } from '../helpers/freePort.js';
 
 const WATCHDOG = path.resolve(__dirname, '..', '..', 'src', 'templates', 'scripts', 'instar-watchdog.sh');
 // The watchdog runs under launchd; like its other shell tests this one runs on darwin.
@@ -111,9 +112,7 @@ async function neighbour(name: string, over: { port?: number; upMs?: number; tel
 
 /** An agent whose server is down, and a way to bring it up again on the same port. */
 async function deadAgent(name: string): Promise<{ up: (answer?: () => number, as?: string) => Promise<() => Promise<void>> }> {
-  const reserve = createServer();
-  const port = await listen(reserve);
-  await close(reserve);
+  const port = await freePort();
   install(name, port);
   return {
     up: async (answer = () => 200, as = name) => {

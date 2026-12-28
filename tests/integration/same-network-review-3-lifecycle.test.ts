@@ -7,7 +7,6 @@
  */
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
@@ -21,6 +20,7 @@ import { makeDevice } from '../helpers/mobileDevice.js';
 import { pinnedRequest, signedHeaders } from '../helpers/pinnedPhone.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
+import { freePort } from '../helpers/freePort.js';
 
 const PIN = '482915';
 const HOME: NetworkObservation = { kind: 'observed', network: { iface: 'wlan0', router: '192.168.1.1', address: '192.168.1.20', range: '192.168.1.0/24' } };
@@ -83,13 +83,6 @@ async function phoneRedeem(port: number, scanned: ReturnType<typeof parseV2>, de
 async function phoneSigned(port: number, scanned: ReturnType<typeof parseV2>, dev: ReturnType<typeof makeDevice>, deviceId: string, method: 'GET' | 'POST', p: string, body?: Record<string, unknown>) {
   const raw = body === undefined ? undefined : JSON.stringify(body);
   return pinnedRequest({ port, pin: scanned.pin, method, path: p, body: raw, headers: signedHeaders(dev, deviceId, scanned.host, method, p, raw) });
-}
-async function freePort(): Promise<number> {
-  const s = net.createServer();
-  await new Promise<void>((r) => s.listen(0, '127.0.0.1', () => r()));
-  const p = (s.address() as net.AddressInfo).port;
-  await new Promise((r) => s.close(() => r(undefined)));
-  return p;
 }
 /** Add a phone at the computer, end to end; returns what the later checks need. */
 async function addPhone(ctx: ReturnType<typeof setup>, redeemExtra: Record<string, unknown> = {}) {
