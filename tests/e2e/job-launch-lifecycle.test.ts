@@ -251,13 +251,14 @@ sleep 120
     // headless one-shot calls spawn the same configured binary with `-p <prompt> --model …` and
     // no `--effort` (anthropic-headless oneShotCompletion.ts / agenticSessionHeadless.ts, resolved
     // through frameworkBinaryPaths['claude-code']), and the mock logs every invocation whose $1 is
-    // not --version, so such a block can land before the job's own argv (where `--effort` is
-    // argv[2], one printf write). The flag still has to appear within the budget; when it does not,
-    // the whole argv log is in the failure message so the extra launch is named, not guessed at.
+    // not --version, so such a block can land before the job's own argv. The flag still has to
+    // appear within the budget; when it does not, the whole argv log is in the failure message
+    // so the extra launch is named, not guessed at.
     const readArgv = () => (fs.existsSync(argvLog) ? fs.readFileSync(argvLog, 'utf-8') : '');
-    const seen = await until(async () => (readArgv().includes('--effort') ? true : undefined), 15_000);
-    const log = readArgv();
-    expect(seen, `mock claude was never launched with --effort; argv log:\n${log}`).toBe(true);
+    // The mock's bash writes the block in more than one piece: the flag can stand there before its value.
+    const seen = await until(async () => { const log = readArgv(); return /^--effort\n.*\n/m.test(log) ? log : undefined; }, 15_000);
+    const log = seen ?? readArgv();
+    expect(seen, `mock claude was never launched with --effort and a value; argv log:\n${log}`).toBeDefined();
     const argv = log.split('\n');
     const at = argv.flatMap((a, i) => (a === '--effort' ? [i] : []));
     expect(at, `mock claude was not launched with exactly one --effort; argv log:\n${log}`).toHaveLength(1);
