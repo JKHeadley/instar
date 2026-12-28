@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-lookups-by-index-and-a-port-on-a-busy-machine",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T12:04:02.327Z",
+  "artifactPath": "upgrades/side-effects/group-lookups-by-index-and-a-port-on-a-busy-machine.md",
+  "artifactSha256": "fdc2b45bf9da8561dd8ae5275e642fb555662f48822524c814a351a4d8c0815a",
+  "coveredFiles": [
+    "src/core/AgentRegistry.ts",
+    "src/core/MomentumRolloutLookup.ts",
+    "src/monitoring/BlockerLifecycleLedger.ts",
+    "src/monitoring/UsageLedger.ts",
+    "tests/unit/BlockerLifecycleMaturation.test.ts",
+    "tests/unit/MomentumRolloutLookup.test.ts",
+    "tests/unit/UsageLedger.test.ts",
+    "tests/unit/agent-registry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One word in a query and two indexes, and one question asked directly instead of through another program.",
+  "eli16Path": "upgrades/side-effects/lookups-by-index-and-a-port-on-a-busy-machine.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-lookups-by-index-and-a-port-on-a-busy-machine.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "89666d17cf41c663522463427dd824bc299f811607cbe16597c652fe00dafb2e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T12:04:02.827Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

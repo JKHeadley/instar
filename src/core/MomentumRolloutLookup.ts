@@ -5,7 +5,7 @@
  * store's database READ-ONLY (it never writes, migrates or locks it for writing) and returns the rollout of the
  * conversation's newest delivery to this session: `incarnation` is the session's tmux name, and the binding must
  * have been touched since the session started (the delivery that spawned it may be created just before the start).
- * The newest-created row wins over an older one a sweep touched later. A missing or unreadable database is null:
+ * The newest row (highest ordinal) wins over an older one a sweep touched later; the store has an index in that order. A missing or unreadable database is null:
  * no Codex turn ends for that session, never an error.
  */
 import fs from 'node:fs';
@@ -38,7 +38,7 @@ export class MomentumRolloutLookup {
     if (!db) return null;
     try {
       const r = db.prepare(`SELECT rollout_path FROM inbound_delivery WHERE conversation_id = ? AND incarnation = ? AND rollout_path IS NOT NULL
-        AND updated_at >= ? ORDER BY created_at DESC LIMIT 1`).get(conversationId, incarnation, sinceMs) as { rollout_path?: unknown } | undefined;
+        AND updated_at >= ? ORDER BY ordinal DESC LIMIT 1`).get(conversationId, incarnation, sinceMs) as { rollout_path?: unknown } | undefined;
       return typeof r?.rollout_path === 'string' && path.isAbsolute(r.rollout_path) ? r.rollout_path : null;
     } catch {
       return null; // @silent-fallback-ok: a schema it doesn't recognise, or a busy database, is "no rollout this poll"
