@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-complete-chats-and-dashboard-links",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T02:57:21.274Z",
+  "artifactPath": "upgrades/side-effects/group-complete-chats-and-dashboard-links.md",
+  "artifactSha256": "abe9fae8808ebf82d9783e1ece2e2b7ce072b046a618e68aeba5fe619173667c",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/topicHistoryPull.ts",
+    "src/messaging/NotificationSelectivityGate.ts",
+    "src/messaging/notificationCategories.ts",
+    "src/server/ProjectAppsRuntime.ts",
+    "src/server/routes.ts",
+    "tests/e2e/project-apps-alive.test.ts",
+    "tests/e2e/session-transcript-pull-alive.test.ts",
+    "tests/integration/pool-reads-signed.test.ts",
+    "tests/unit/ProjectAppsRuntime.test.ts",
+    "tests/unit/notification-selectivity.test.ts",
+    "tests/unit/telegram-origin/origin-service.test.ts",
+    "tests/unit/topicHistoryPull.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more field in an answer between machines and one more kind of notice; no new setting.",
+  "eli16Path": "upgrades/side-effects/complete-chats-and-dashboard-links.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-complete-chats-and-dashboard-links.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bc8a0bc9bfd913af8cda60917396b64be380c56789f0ce96b96f94ed7c624ce8",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T02:57:22.029Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

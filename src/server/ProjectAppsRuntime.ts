@@ -23,7 +23,7 @@ type Build = (hlc: HlcTimestamp, origin: string, observed?: HlcTimestamp) => Rec
 
 export interface PinPlatformOps {
   /** Send the link message; resolves to the platform message id, or null when the send was held/quiet. */
-  send(conversationKey: string, text: string): Promise<string | null>;
+  send(conversationKey: string, text: string, appRef: string): Promise<string | null>;
   pin(conversationKey: string, messageId: string, pinned: boolean): Promise<void>;
   /** Edit a message's text in place. `missing` = the message is gone; other failures throw. */
   edit(conversationKey: string, messageId: string, text: string): Promise<'edited' | 'not-modified' | 'missing'>;
@@ -369,6 +369,36 @@ export class ProjectAppsRuntime {
     return { ok: true };
   }
 
+  /** Called by the metrics producer when a project's first measured summary becomes available.
+   * The lease holder records the intent. The acting machine still runs the usual pin steps. */
+  ensureMetricsPin(ck: string): boolean {
+    const ref = 'builtin:project-metrics';
+    if (!this.d.holdsLease() || !this.d.projectKeys()?.includes(ck) || !this.d.publicBase()) return false;
+    const platform = this.d.platformFor(ck)?.platform;
+    if (platform !== 'telegram' || this.pair(ck, ref)?.state !== 'attached') return false;
+    const row = this.view(ck).apps.find(a => a.appRef === ref);
+    if (!row?.summary || row.summaryState !== 'ok') return false;
+    const { union } = this.load();
+    const pins = foldPins(union, ck, ref);
+    if (pins) {
+      // Retry a missed act or a known non-delivery once a day. A pending or ambiguous
+      // network send may already have reached Telegram. Never create a second message.
+      const last = pins.last;
+      const cutoff = this.d.now() - 86_400_000;
+      if (pins.live.length || !last || !(Date.parse(last.at) <= cutoff)) return false;
+      // The fold retains the last delivery outcome even after another act. Count
+      // that act for a full day, including after its ten-minute lease expires.
+      if (union.some(({ data }) => data.recordType === 'project-app-pin' &&
+        data.conversationKey === ck && data.appRef === ref && data.state === 'act' &&
+        !(Date.parse(String(data.at)) <= cutoff))) return false;
+      if (last.state !== 'act' && !(last.state === 'failed' &&
+        (last.reason === 'The link message was held instead of sent.' || last.reason === 'no-public-address'))) return false;
+    }
+    if (!this.writeAct(ck, ref, platform, 'attach')) return false;
+    this.onCommitted();
+    return true;
+  }
+
   private writeAct(conversationKey: string, appRef: string, platform: PinPlatform, act: PinAct): boolean {
     const opId = crypto.randomBytes(9).toString('base64url');
     return written(this.emit(`apppin-act:${opId}`, buildPinEvent({ conversationKey, appRef, platform, state: 'act', act, opId, at: new Date(this.d.now()).toISOString() })).outcome);
@@ -449,8 +479,9 @@ export class ProjectAppsRuntime {
       try {
         if (action.kind === 'post') {
           if (!base) { record('failed', { reason: 'no-public-address' }); return; }
-          record('pending', action.replacesMessageId ? { replacesMessageId: action.replacesMessageId } : {});
-          const id = await pf.ops.send(ck, text);
+          const pending = record('pending', action.replacesMessageId ? { replacesMessageId: action.replacesMessageId } : {});
+          if (!written(pending.outcome)) return;
+          const id = await pf.ops.send(ck, text, ref);
           if (!id) { record('failed', { reason: 'The link message was held instead of sent.' }); return; }
           record('posted', { messageId: id, baseUrl: base, ...(action.replacesMessageId ? { replacesMessageId: action.replacesMessageId } : {}) });
         } else if (action.kind === 'pin') {

@@ -40,7 +40,7 @@ import { notificationStamper, responseNotificationStamper, withNotificationEnvel
 const stampNotification = notificationStamper('src/commands/server.ts');
 const stampReapNotification = notificationStamper('src/commands/server.ts', 'reap-notifier');
 const stampResponse = responseNotificationStamper('src/commands/server.ts');
-import { NotificationSelectivityGate, QuietRecordedError, requireTelegramDelivery, verifiedReplyEnvelope, verifiedJobEnvelope, notificationContext } from '../messaging/NotificationSelectivityGate.js';
+import { NotificationSelectivityGate, projectLinkEnvelope, QuietRecordedError, requireTelegramDelivery, verifiedReplyEnvelope, verifiedJobEnvelope, notificationContext } from '../messaging/NotificationSelectivityGate.js';
 import type { SelectivityConfig } from '../messaging/NotificationSelectivityGate.js';
 import { resolveFailureReplicationTransport, isFailureReplicationKindAllowed, filterFailureReplicationBatch } from '../core/FailureCalloutReplicatedStore.js';
 import { CHIEF_OF_STAFF_TOPIC_STATE_KEY } from '../messaging/ChiefOfStaffTopic.js';
@@ -32791,6 +32791,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           _poolReadServers = {
             history: createTopicHistoryPoolHandler({
               clean,
+              messageFile: path.join(config.stateDir, 'telegram-messages.jsonl'),
               readPool: telegram ? async (q) => {
                 const qs = new URLSearchParams({ limit: String(q.limit), includeOrigin: '1' });
                 if (q.before !== undefined) qs.set('before', String(q.before));
@@ -34317,8 +34318,10 @@ export async function startServer(options: StartOptions): Promise<void> {
                   const t = topicOf(ck);
                   if (t === null || !paTelegram) return null;
                   return { platform: 'telegram', ops: {
-                    send: async (_ck, text) => {
-                      const r = await withNotificationEnvelope(stampNotification(), async () => paTelegram.sendToTopic(t, text, { silent: true }));
+                    send: async (_ck, text, ref) => {
+                      const requested = ref === 'builtin:maturation-board' || ref === 'builtin:project-metrics';
+                      const envelope = requested ? projectLinkEnvelope(t, text) : stampNotification();
+                      const r = await withNotificationEnvelope(envelope, async () => paTelegram.sendToTopic(t, text, { silent: true }));
                       const id = (r as { messageId?: unknown }).messageId;
                       return typeof id === 'number' && id > 0 ? String(id) : null;
                     },
