@@ -195,6 +195,29 @@ describe('a message starts a conversation that was not closed on purpose', () =>
       expect(typed).toHaveLength(1);
     });
 
+    it('no letter waits for the first read of all stored letters after a restart, and the reports of before still arrive', async () => {
+      await send(TO, { report: true, text: 'Made-up report one.' });
+      await store.destroy();
+      store = new MessageStore(path.join(dir, 'messages')); await store.initialize();
+      router = new MessageRouter(store, (router as any).delivery, (router as any).config);
+      let readAll!: () => void, reads = 0;
+      const goOn = new Promise<void>((done) => { readAll = done; });
+      const unfinished = store.queryUnfinishedInbox.bind(store);
+      store.queryUnfinishedInbox = async (agent) => { reads++; await goOn; return unfinished(agent); };
+      expect((await send(TO, { text: 'A made-up task.' })).phase).toBe('delivered');
+      const second = await send(TO, { report: true, text: 'Made-up report two.' });
+      expect(await phase(second.messageId)).toBe('received');
+      await send(TO, { text: 'Another task.' });
+      expect(typed[0].text).not.toContain('Made-up report');
+      expect(typed[1].text).toContain('Made-up report two.');
+      readAll();
+      await (router as any).heldReportsRead;
+      await send(TO, { text: 'One more task.' });
+      expect(typed[2].text).toContain('Made-up report one.');
+      expect(typed[2].text).not.toContain('Made-up report two.');
+      expect(reads).toBe(1);
+    });
+
     it('a great many characters arrive as several texts in one go, none left out', async () => {
       for (const word of ['one', 'two', 'three']) { await send(TO, { report: true, text: `Made-up report ${word}.${'x'.repeat(15_000)}` }); later(1); }
       await send(TO, { text: 'A made-up task.' });

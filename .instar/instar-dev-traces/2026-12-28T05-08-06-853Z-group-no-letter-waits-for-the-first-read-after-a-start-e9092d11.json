@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-no-letter-waits-for-the-first-read-after-a-start",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T05:08:06.853Z",
+  "artifactPath": "upgrades/side-effects/group-no-letter-waits-for-the-first-read-after-a-start.md",
+  "artifactSha256": "c78524463bad96b1e3311b2e3a19a3f975f370948bc07865d8f69f796708d08e",
+  "coveredFiles": [
+    "src/messaging/MessageRouter.ts",
+    "tests/integration/message-starts-closed-conversation.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One private list in one file is filled in the background instead of being waited for; every report is still read again before it is typed.",
+  "eli16Path": "upgrades/side-effects/no-letter-waits-for-the-first-read-after-a-start.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-no-letter-waits-for-the-first-read-after-a-start.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e588061e6b2329cc7404891d9793328feee96309e6445c877c2bc891800edf4f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T05:08:07.039Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none. The same read as before runs after a start, and nothing waits for it"
+  }
+}

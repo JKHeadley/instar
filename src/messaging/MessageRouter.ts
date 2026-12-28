@@ -218,7 +218,8 @@ export class MessageRouter implements IMessageRouter {
   private refusalAuditWarned = false;
   private readonly generationLanes = new Map<string, Promise<void>>();
   /** Ids of held reports, read from the store once; each is read again before it is typed. */
-  private heldReports: Promise<Set<string>> | null = null;
+  private readonly heldReports = new Set<string>();
+  private heldReportsRead: Promise<void> | null = null;
   private readonly store: MessageStore;
   private readonly delivery: MessageDelivery;
   private readonly config: MessageRouterConfig;
@@ -1110,9 +1111,8 @@ export class MessageRouter implements IMessageRouter {
         reason: `report: waits for the next letter to ${target}, at the latest until ${new Date(heldUntil).toISOString()}` }],
     };
     try {
-      const held = await this.heldReportIds();
       await this.store.updateDelivery(envelope.message.id, envelope.delivery);
-      held.add(envelope.message.id);
+      this.heldReportIds().add(envelope.message.id);
       return true;
     } catch (err) {
       // @silent-fallback-ok: a report that cannot be kept is typed at once, as before
@@ -1122,17 +1122,25 @@ export class MessageRouter implements IMessageRouter {
     }
   }
 
-  private heldReportIds(): Promise<Set<string>> {
-    this.heldReports ??= this.unfinishedInbox()
-      .then((all) => new Set(all.filter((e) => e.delivery.heldUntil !== undefined).map((e) => e.message.id)))
-      .catch((err) => { this.heldReports = null; throw err; });
+  /**
+   * The reports known to wait. Those of before a start join when the first read of the store ends;
+   * no letter waits for it, because it opens every stored letter. Until then such a report comes at its own time.
+   */
+  private heldReportIds(): Set<string> {
+    this.heldReportsRead ??= this.unfinishedInbox()
+      .then((all) => { for (const e of all) if (e.delivery.heldUntil !== undefined) this.heldReports.add(e.message.id); })
+      .catch((err) => {
+        // @silent-fallback-ok: the next letter reads again, and each report still comes at its own time
+        this.heldReportsRead = null;
+        console.warn(`[message-router] the waiting reports of before the start are not read yet: ${err instanceof Error ? err.message : err}`);
+      });
     return this.heldReports;
   }
 
   /** Claims the reports that wait for exactly this session, oldest first, into `ahead`; the caller releases them. */
   private async takeHeldReports(ahead: WaitingReport[], ownId: string, sessionId: string): Promise<void> {
     if (!this.config.reportHoldMinutes) return;
-    const ids = await this.heldReportIds();
+    const ids = this.heldReportIds();
     for (const id of [...ids]) {
       const claim = id === ownId ? null : beginDeliveryAttempt(id);
       if (!claim) continue;
@@ -1245,7 +1253,11 @@ export class MessageRouter implements IMessageRouter {
         target = res.session.tmuxSession;
         const waitsUntil = this.reportWaitsUntil(envelope, target);
         if (waitsUntil !== null && await this.holdReport(envelope, target, waitsUntil)) return;
-        try { await this.takeHeldReports(ahead, envelope.message.id, res.session.id); } catch (err) {
+        try {
+          // Nobody waits for a report whose own time has come: it takes the others along, also right after a start.
+          if (envelope.delivery.heldUntil !== undefined) { this.heldReportIds(); await this.heldReportsRead; }
+          await this.takeHeldReports(ahead, envelope.message.id, res.session.id);
+        } catch (err) {
           // @silent-fallback-ok: the letter goes alone; the reports keep their own last moment
           console.warn(`[message-router] waiting reports were not read: ${err instanceof Error ? err.message : err}`);
         }
