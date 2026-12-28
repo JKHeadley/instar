@@ -65,11 +65,15 @@ export async function renderMachines(main, ctx) {
     el('p', { class: 'need-line', text: f.action }),
     el('p', { class: 'need-sub', text: f.ifMissing }),
     el('p', { class: 'confirm-row' }, el('a', { class: 'btn-primary btn-inline', href: f.retryHref, text: `Then open ${f.machine}’s remote desktop` }))));
+  // A link from a warning names one computer: its sheet opens once, by the same tap as its card.
+  const wantOpen = query.get('fix') || query.get('ack') ? null : query.get('m');
+  const openAt = wantOpen ? page.machines.findIndex((m) => m.id === wantOpen) : -1;
   const wantedGone = wantFix && !fixes.some((f) => f.machineId === wantFix) && attention && attention.ok;
   setKids(main, 
     pageHead({ eyebrow: 'Capacity · Machines', headline: page.headline, sub: page.sub, tone: page.tone, facts: page.facts }),
     ...breakerCards,
     ...fixCards,
+    wantOpen && openAt < 0 ? note('That computer is no longer listed.') : null,
     wantedGone ? note('Remote desktop on that Mac no longer reports a permission problem.') : null,
     wantFix && attention && !attention.ok ? note(`Couldn't check the remote desktop permission: ${attention.reason || 'no answer'}.`) : null,
     !sessions.ok ? note(`Couldn't count sessions: ${sessions.reason}.`) : null,
@@ -80,6 +84,12 @@ export async function renderMachines(main, ctx) {
     cards,
     legacyLink(),
   );
+  if (wantOpen) {
+    query.delete('m'); // used up, so a refresh does not open the sheet again
+    const rest = query.toString();
+    history.replaceState(history.state, '', `${location.pathname}${location.search}${location.hash.split('?')[0]}${rest ? `?${rest}` : ''}`);
+    if (openAt >= 0) cards.children[openAt].click();
+  }
 }
 
 /** One stopped test-line repair: amber dot and machine name first, one short reason, the one button. */
