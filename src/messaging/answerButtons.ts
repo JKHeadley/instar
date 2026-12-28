@@ -17,7 +17,13 @@ export const ANSWER_HISTORY_ROWS = 1000;
 /** After this the pop-up says that the answer is on its way; the lifeline waits 10 seconds for the route. */
 export const ANSWER_TAP_WAIT_MS = 5000;
 /** What became of a tap. `refused`: it does not count, or the conversation turned it away. */
-export type AnswerTapOutcome = 'delivered' | 'refused' | 'failed';
+export type AnswerTapOutcome = 'delivered' | 'refused' | 'failed' | 'queued' | 'handled' | 'forwarded';
+
+export function acceptedTap(outcome: unknown): outcome is 'delivered' | 'queued' | 'forwarded' | 'handled' {
+  return outcome === 'delivered' || outcome === 'queued' || outcome === 'forwarded' || outcome === 'handled';
+}
+
+export const ANSWER_HINT = 'Tap an answer, or just write it.';
 
 export const ANSWER_TAP_TEXT = {
   unverified: 'This tap could not be confirmed as coming from Telegram, so nothing changed.',
@@ -25,7 +31,10 @@ export const ANSWER_TAP_TEXT = {
   unreadable: 'This question is too old for its buttons. Please type your answer.',
   closed: 'This question was already answered, so nothing changed. You can still type.',
   onItsWay: 'Your answer is on its way.',
-  failed: 'Your answer did not get through. Please type it, or tap again.',
+  uncertain: "I'm not sure yet that your tap arrived. If I don't reply in a few minutes, please write your answer.",
+  failed: "Your tap didn't arrive. Please write your answer.",
+  queued: "Got your answer. I'll read it soon.",
+  queuedLine: "Got your answer. I'll read it as soon as I'm back.",
   closedLine: 'Already answered in this conversation.',
 } as const;
 

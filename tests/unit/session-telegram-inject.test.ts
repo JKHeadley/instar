@@ -144,6 +144,43 @@ describe('SessionManager.injectTelegramMessage', () => {
     expect(countFilesFor(topicId)).toBe(2);
   });
 
+  it('a refused tap is not replayed on death and a new tap reaches the session once', async () => {
+    const sm = mkSm();
+    const name = 'tap-room';
+    project.state.saveSession({ id: name, name, status: 'running', tmuxSession: name,
+      startedAt: new Date(Date.now() - 120000).toISOString(), framework: 'claude-code' });
+    vi.spyOn(sm as unknown as { isSessionAliveAsync(s: string): Promise<boolean> }, 'isSessionAliveAsync').mockResolvedValue(false);
+    const dropped = vi.fn();
+    sm.on('injectionDropped', dropped);
+    const paste = vi.spyOn(sm, 'injectMessage').mockReturnValueOnce(false).mockReturnValue(true);
+    const tap = (id: number) => sm.injectTelegramMessage(name, 42, 'choose blue', 'Garden', 'Robin', 12, id, { answerTap: true });
+    expect(tap(501)).toBe(false);
+    await maintenanceTicks.get(sm)!();
+    expect(project.state.getSession(name)?.status).toBe('completed');
+    expect(dropped).not.toHaveBeenCalled();
+    expect(tap(502)).toBe(true);
+    expect(tap(502)).toBe(true);
+    expect(paste).toHaveBeenCalledTimes(2);
+    expect(sm.getPendingInjection(name)?.text).toBe('choose blue');
+  });
+
+  it('a refused tap leaves a prior failed typed message for the death monitor', async () => {
+    const sm = mkSm();
+    const name = 'typed-room';
+    project.state.saveSession({ id: name, name, status: 'running', tmuxSession: name,
+      startedAt: new Date(Date.now() - 120000).toISOString(), framework: 'claude-code' });
+    vi.spyOn(sm as unknown as { isSessionAliveAsync(s: string): Promise<boolean> }, 'isSessionAliveAsync').mockResolvedValue(false);
+    const dropped = vi.fn();
+    sm.on('injectionDropped', dropped);
+    vi.spyOn(sm, 'injectMessage').mockReturnValue(false);
+    expect(sm.injectTelegramMessage(name, 42, 'typed first')).toBe(false);
+    const prior = sm.getPendingInjection(name);
+    expect(sm.injectTelegramMessage(name, 42, 'choose blue', 'Garden', 'Robin', 12, 503, { answerTap: true })).toBe(false);
+    await maintenanceTicks.get(sm)!();
+    expect(dropped).toHaveBeenCalledOnce();
+    expect(dropped.mock.calls[0][0]).toEqual({ ...prior, sessionName: name, text: 'typed first' });
+  });
+
   it('Gemini pending Telegram injection emits a detected reply from a completed final pane block', async () => {
     const sm = mkSm();
     const session = {
