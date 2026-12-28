@@ -1,0 +1,157 @@
+{
+  "ts": "2026-12-28T01:36:09.457Z",
+  "slug": "group-own-repairs-real-purpose-and-key-check",
+  "headCommit": "adf247917279c25648c2694668f6abc5c002722b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 382,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/home-model.js",
+      "src/commands/server.ts",
+      "src/core/credentialSweepRunner.ts",
+      "src/monitoring/contextLayers/purposeLine.ts",
+      "src/monitoring/contextLayers/standingPacket.ts",
+      "src/monitoring/contextLayers/standingPacketBoot.ts",
+      "src/monitoring/contextLayers/userCorpus.ts",
+      "src/monitoring/foldPacket.ts",
+      "src/server/needsRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 288,
+    "deletedLines": 94
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e83173c8ebd3e3180aa0a7aca0321d9b00c00adb85c0f0e1320cdd78863e3018",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more look at answers that are already there, one line chosen from an approved record, and a new order in an existing check; no new route or setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T01-35-34-747Z-group-own-repairs-real-purpose-and-key-check-fca6f3ad.json",
+      "hash": "dea7d62cc2749aa6d1067db01dc02b5df4704640",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-own-repairs-real-purpose-and-key-check.md",
+      "hash": "2ecb951984056bbd59161c5ccf11151ccded674b",
+      "stagedHash": "2ecb951984056bbd59161c5ccf11151ccded674b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 173
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 482
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 755
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/home-model.js",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "b314266b5b82075ac9c78b285438abcf0d0a6976",
+        "stagedBlob": "ba3575b0bf22e4ed5456447f5a11a7abd4a47410"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "0340992bddd9e7075490e9a3a36d76e00232e904",
+        "stagedBlob": "8f01f2a719ef93b466d0633458a681e730e96573"
+      },
+      {
+        "path": "src/core/credentialSweepRunner.ts",
+        "added": 106,
+        "deleted": 55,
+        "baseBlob": "883f9e440024d10b647f0aa1ca33ac936fe39e45",
+        "stagedBlob": "3e13f7734bdf5668ab71528065396cafac40a39f"
+      },
+      {
+        "path": "src/monitoring/contextLayers/purposeLine.ts",
+        "added": 77,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b9a189f0f6fd6c34c10f8d5fcf4296677c30c73b"
+      },
+      {
+        "path": "src/monitoring/contextLayers/standingPacket.ts",
+        "added": 32,
+        "deleted": 26,
+        "baseBlob": "a22d8b6813433a42a1fe20638bc3bfc8e2c82bd7",
+        "stagedBlob": "de34935902251825b645f2a5e3d751e823b08e9c"
+      },
+      {
+        "path": "src/monitoring/contextLayers/standingPacketBoot.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "eaf61cf1a5f14617138c77326257c70e456c45a2",
+        "stagedBlob": "82f710ade5d66001be449f0083b57969f4e6e5fe"
+      },
+      {
+        "path": "src/monitoring/contextLayers/userCorpus.ts",
+        "added": 11,
+        "deleted": 3,
+        "baseBlob": "458a02a0e32db7583b3eeccbd0d9a1c905947f8b",
+        "stagedBlob": "825cdb2e7951fcfff9f285a8c6b346e4d8cb4c39"
+      },
+      {
+        "path": "src/monitoring/foldPacket.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "0f2bcaf7600f514a905a68c3cc068f2442ae3cf5",
+        "stagedBlob": "4e464a03829de9d92b6d7ebbcd68aa319e97aae1"
+      },
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 36,
+        "deleted": 3,
+        "baseBlob": "dfa3f657efd4e3d58b9f920ebefa401466ec4994",
+        "stagedBlob": "9bbd1839d8056aa2a38ccb85faab6572da6c4691"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 2,
+        "baseBlob": "8302ac77aeec7db6e3471ba9af9ab86c1e42aea9",
+        "stagedBlob": "fd7628b7dc220df46528e7bafdeeaf8a8cb571a3"
+      }
+    ]
+  }
+}

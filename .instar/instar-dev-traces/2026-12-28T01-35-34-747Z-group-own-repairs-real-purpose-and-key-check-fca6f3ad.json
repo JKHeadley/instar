@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-own-repairs-real-purpose-and-key-check",
+  "sessionId": "f874a42c-f152-4bd0-9aea-1d1a0243f811",
+  "timestamp": "2026-12-28T01:35:34.747Z",
+  "artifactPath": "upgrades/side-effects/group-own-repairs-real-purpose-and-key-check.md",
+  "artifactSha256": "3fb0d299b2fa81727c669a5d1a6a1af5003c3a1c1aa640e8529149157e13f209",
+  "coveredFiles": [
+    "dashboard/console/home-model.js",
+    "src/commands/server.ts",
+    "src/core/credentialSweepRunner.ts",
+    "src/monitoring/contextLayers/purposeLine.ts",
+    "src/monitoring/contextLayers/standingPacket.ts",
+    "src/monitoring/contextLayers/standingPacketBoot.ts",
+    "src/monitoring/contextLayers/userCorpus.ts",
+    "src/monitoring/foldPacket.ts",
+    "src/server/needsRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/context-layer-standing-packet-alive.test.ts",
+    "tests/e2e/needs-read-alive.test.ts",
+    "tests/integration/context-layer-standing-packet.test.ts",
+    "tests/integration/needs-owner-admission-replay-fidelity.test.ts",
+    "tests/unit/console-home-model.test.ts",
+    "tests/unit/context-layer-standing-packet.test.ts",
+    "tests/unit/fold-packet.test.ts",
+    "tests/unit/purpose-line.test.ts",
+    "tests/unit/sec164-sweeper.test.ts",
+    "tests/unit/standing-packet-hook.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more look at answers that are already there, one line chosen from an approved record, and a new order in an existing check; no new route or setting.",
+  "eli16Path": "upgrades/side-effects/own-repairs-real-purpose-and-key-check.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-own-repairs-real-purpose-and-key-check.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e83173c8ebd3e3180aa0a7aca0321d9b00c00adb85c0f0e1320cdd78863e3018",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-28T01:35:36.059Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

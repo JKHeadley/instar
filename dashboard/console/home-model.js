@@ -187,6 +187,10 @@ export function buildNeeds(res, now = Date.now(), names = {}) {
     const top = g.items.slice().sort((a, b) => (PRIORITY[a.priority] ?? 9) - (PRIORITY[b.priority] ?? 9))[0];
     const stale = !g.items.some(neverStale) && now - g.last > STALE_DAYS * DAY;
     return {
+      // Keep every origin of a folded repair. A missing id is evidence that coverage is unknown.
+      ...(/^subscription-relogin[|]/i.test(groupKey(top)) ? {
+        repairOrigins: g.items.flatMap((i) => [i.machineId, ...(Array.isArray(i.coalescedFrom) ? i.coalescedFrom : [])]),
+      } : {}),
       key: groupKey(top), stale, last: g.last, prio: PRIORITY[top.priority] ?? 9,
       // The lead attention item's own id: an app opens its attention panel on it (needs-you-owner-source-adapters appendix).
       ...(typeof top.id === 'string' && top.id ? { askId: top.id } : {}),
@@ -566,7 +570,7 @@ export function needsCardList(model, leadIsLink) {
  * are unread, so a slow read cannot hide a known need. A row naming the same thing as a queue
  * item (its refs appear in that item) is dropped by identity: the queue item carries the action.
  */
-export function combineNeeds(needs, promised, surfaced) {
+export function combineNeeds(needs, promised, surfaced, { repairsChecked = false } = {}) {
   // Nothing surfaced was asked for: the queue alone, exactly as before.
   if (!surfaced && (!needs || !Number.isFinite(needs.count) || !promised || promised.state === 'loading')) return needs;
   const known = surfaced && Array.isArray(surfaced.rows) ? surfaced : { rows: [], pending: [], failed: [] };
@@ -592,7 +596,7 @@ export function combineNeeds(needs, promised, surfaced) {
   const promisesKnown = !promisesRead || Number.isFinite(promised.count);
   // A queue notice that a sign-in repair is waiting says the same thing as the Accounts rows that
   // name each sign-in: the named rows carry the action, so the general notice is not listed again.
-  const accountRows = rows.some((r) => String(r.key || '').startsWith('need:account:'));
+  const accountRows = !repairsChecked && rows.some((r) => String(r.key || '').startsWith('need:account:'));
   const queueShown = accountRows ? queue.filter((r) => !/^subscription-relogin\|/i.test(String(r.key || ''))) : queue;
   // Urgent queue items lead (the headline names the first row), then what is surfaced, then promises, then the rest.
   // A queue row is counted unless it is stale; surfaced rows and waiting promises are always counted.

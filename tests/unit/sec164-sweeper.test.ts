@@ -365,6 +365,94 @@ describe('SEC-164 1d: the runner', () => {
     r.stop();
   });
 
+  // One pass under a saturated machine reads 20 MB, 4 MB of each file. The log folder is listed before the Local Verify folder.
+  const MB = 1024 * 1024;
+  const plain = Buffer.from('an ordinary line of a record\n'.repeat(Math.ceil((5 * MB) / 29)));
+  function big(name: string, minutesAgo: number, dir = path.join(stateDir, 'logs')): string {
+    fs.mkdirSync(dir, { recursive: true });
+    const f = path.join(dir, name);
+    fs.writeFileSync(f, plain);
+    const at = new Date(Date.now() - minutesAgo * 60_000);
+    fs.utimesSync(f, at, at);
+    return f;
+  }
+  function small(name: string, minutesAgo: number): string {
+    const dir = path.join(stateDir, 'state', 'local-verify');
+    fs.mkdirSync(dir, { recursive: true });
+    const f = path.join(dir, name);
+    fs.writeFileSync(f, `leaked ${gh}\n`);
+    const at = new Date(Date.now() - minutesAgo * 60_000);
+    fs.utimesSync(f, at, at);
+    return f;
+  }
+
+  it('checks what was written last before an old backlog', async () => {
+    for (let i = 0; i < 8; i++) big(`backlog-${i}.log`, 600 + i);
+    const fresh = small('fresh.log', 0);
+    const { r } = runner({ loadVerdict: () => 'saturated' });
+    await r.tick();
+    expect(fs.readFileSync(fresh, 'utf8')).not.toContain(gh);
+    r.stop();
+  });
+
+  it('still reaches the file that has waited longest when fresh files alone would fill the pass', async () => {
+    for (let i = 0; i < 8; i++) big(`fresh-${i}.log`, i);
+    const old = small('old.log', 600);
+    const { r } = runner({ loadVerdict: () => 'saturated' });
+    await r.tick();
+    expect(fs.readFileSync(old, 'utf8')).not.toContain(gh);
+    r.stop();
+  });
+
+  it('stops when its bytes are used: the rest is not opened, counts as not checked, and is done by the next passes', async () => {
+    const files = Array.from({ length: 12 }, (_, i) => big(`backlog-${i}.log`, 600 + i));
+    const { r, clock } = runner({ loadVerdict: () => 'saturated' });
+    const open = vi.spyOn(fs, 'openSync');
+    let opened: Set<unknown>;
+    try { await r.tick(); opened = new Set(open.mock.calls.map(([p]) => p).filter((p) => files.includes(p as string))); } finally { open.mockRestore(); }
+    expect(opened.size).toBeLessThan(files.length);
+    const s = r.status().firstPass;
+    expect(s.done).toBe(false);
+    expect(s.bytesChecked + r.status().roots.logs!.bytesPending).toBe(s.bytesTotal);
+    for (let i = 0; i < 8 && !r.status().firstPass.done; i++) { clock.t += 60_000; await r.tick(); }
+    expect(r.status().firstPass).toMatchObject({ done: true, bytesChecked: s.bytesTotal });
+    r.stop();
+  });
+
+  it('opens a file with a line too long to check only once, and goes on counting it as not checked', async () => {
+    const f = path.join(stateDir, 'logs', 'long.jsonl');
+    fs.writeFileSync(f, '{}\n' + 'x'.repeat(33 * MB));
+    const { r, clock } = runner();
+    await r.tick();
+    const first = r.status();
+    clock.t += 60_000;
+    const open = vi.spyOn(fs, 'openSync');
+    try { await r.tick(); expect(open.mock.calls.filter(([p]) => p === f)).toEqual([]); } finally { open.mockRestore(); }
+    expect(r.status().firstPass).toMatchObject({ done: false, bytesChecked: first.firstPass.bytesChecked });
+    expect(r.status().roots.logs!.bytesPending).toBeGreaterThanOrEqual(33 * MB);
+    expect(r.status().unmeasured.map((u) => u.reason)).toEqual(['unscannable']);
+    r.stop();
+  });
+
+  it('a folder that waits after a failed read keeps how far its files were checked', async () => {
+    const f = path.join(stateDir, 'logs', 'server.log');
+    const gone = path.join(stateDir, 'logs', 'a-gone.log');
+    fs.writeFileSync(f, `leaked ${gh}\n`);
+    fs.writeFileSync(gone, 'boot\n');
+    const real = fs.promises.lstat.bind(fs.promises);
+    const look = vi.spyOn(fs.promises, 'lstat').mockImplementation(((p: string) => {
+      if (p === gone) fs.renameSync(gone, path.join(root, 'moved.log')); // it leaves after the listing: the folder waits 15 seconds
+      return real(p);
+    }) as never);
+    const { r, clock } = runner({ mode: () => 'dry-run' });
+    try { await r.tick(); } finally { look.mockRestore(); }
+    clock.t += 5_000; await r.tick();
+    clock.t += 60_000; await r.tick();
+    const rows = fs.readFileSync(path.join(stateDir, 'logs', 'credential-scrub.jsonl'), 'utf8').trim().split('\n');
+    expect(rows).toHaveLength(1);
+    r.stop();
+  });
+
   it('with the switch off it touches nothing', async () => {
     const f = path.join(stateDir, 'logs', 'server.log');
     fs.writeFileSync(f, `leaked ${gh}\n`);

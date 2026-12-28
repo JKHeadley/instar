@@ -427,6 +427,27 @@ const AGENT_WORK_FLAG_SOURCES = new Set(['workBoard', 'repos', 'context', 'healt
 /** The floor alone, for a grace copy: the row's own stored flag is a known negative, so it needs no fresh read. */
 // A card the board marks with-person is never agent work, whatever else the row says (needs-you-with-person-never-hidden).
 const flaggedAgentWork = (source: string, row: Rec): boolean => AGENT_WORK_FLAG_SOURCES.has(source) && row.ownerAction === false && !isWithPersonBoardRow(row);
+// Use this answer's source rows only. The ownerAction floor runs before either contract's provider.
+function automaticRepairNotice(row: Rec, accounts: Rec[], reads: Readonly<Record<string, Rec>> | undefined, self: string | null): boolean {
+  if (!/^subscription-relogin[|]/i.test(String(row.key)) || !Array.isArray(row.repairOrigins) || !row.repairOrigins.length) return false;
+  if (!reads?.pool?.ok || !reads.relogin?.ok) return false;
+  const pool = reads.pool.data as Rec;
+  const repair = reads.relogin.data as Rec;
+  if (!Array.isArray(pool?.accounts) || !Array.isArray(repair?.episodes) || !Array.isArray(repair.blockers)) return false;
+  const coverage = repair.pool as Rec;
+  const gaps = [(pool.pool as Rec)?.failed, coverage?.failed, coverage?.unavailable, coverage?.configsMissing,
+    coverage?.episodesUnknown, coverage?.blockersUnknown];
+  return row.repairOrigins.every(id => {
+    if (typeof id !== 'string' || !id.trim()) return false;
+    if (gaps.some(list => list != null && (!Array.isArray(list) || list.some(entry => {
+      const missing = typeof entry === 'string' ? entry : entry?.machineId;
+      return !missing || missing === id || (missing === 'self' && id === self);
+    })))) return false;
+    const matching = accounts.filter(a => (a.relogin as Rec)?.machineId === id);
+    return matching.length > 0 && matching.every(a => flaggedAgentWork('accounts', a));
+  });
+}
+
 /** A Work Board row whose card waits on the person to act (work-model.js `board.withPerson`). */
 const isWithPersonBoardRow = (row: Rec): boolean => !!row.board && typeof row.board === 'object' && (row.board as Rec).withPerson === true;
 
@@ -701,7 +722,7 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     if (mode === 'filtered') {
       // The schema 1 noise filter (§1): the provider runs on each source row BEFORE rows are linked and combined, so a
       // merged row is made only of rows that are not hidden and never keeps a hidden row's words or link. A row merged
-      // with a kept row therefore stays. Attention and promise rows are never hidden.
+      // with a kept row therefore stays. Folded repair notices are checked separately below.
       const hidden = new Set<string>();
       for (const { row, source, index } of freshRows) {
         let result: OwnerNeedsSourceResult = { legacy: true };
@@ -726,7 +747,17 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     const peers = pd && Array.isArray(pd.machines) ? (pd.machines as Rec[]).filter((m) => m && !m.isSelf && m.machineId !== pd.selfMachineId).length : null;
     const queue = H.buildNeeds(attention, t, names);
     const promised = H.buildPromised(commitments, t, peers);
-    const combined = (strict ? {} : H.combineNeeds(queue, promised, surfaced)) as Rec;
+    // Legacy clients with the filter off retain the console's original duplicate rule. With it on,
+    // an unrelated visible account cannot stand in for a repair on a different machine.
+    if (mode !== 'legacy' && Array.isArray(queue.all)) {
+      const accounts = freshRows.filter(r => r.source === 'accounts').map(r => r.row);
+      queue.all = queue.all.filter((row: Rec) => {
+        if (row.stale || !automaticRepairNotice(row, accounts, builtResults.accounts, deps.machineId())) return true;
+        deps.onVerdict?.({ mode, source: 'attention', id: toItem(row, 'attention').id, row, floor: false, result: undefined });
+        return false;
+      });
+    }
+    const combined = (strict ? {} : H.combineNeeds(queue, promised, surfaced, { repairsChecked: mode === 'filtered' })) as Rec;
 
     // Which source each surfaced row came from: the rows each source produced on this read.
     const rowSource = new Map<string, string>();
@@ -912,7 +943,9 @@ export async function composeOwnerAdmissionReplay(deps: ComposerDeps & { replayC
       rows.set(k, r);
     }
     for (const v of vs) {
-      const verdict = v.floor ? 'hidden: the source flagged it agent work (ownerAction false)'
+      const verdict = source === 'attention' && v.result === undefined && Array.isArray(v.row.repairOrigins)
+        ? 'hidden: every named machine repairs this sign-in automatically'
+        : v.floor ? 'hidden: the source flagged it agent work (ownerAction false)'
         : v.result === 'provider-failed' ? 'kept: the provider could not answer'
         : v.result === undefined ? 'hidden: a known negative from the source record'
         : v.result === null || isLegacyResult(v.result) ? 'kept as today' : `candidate: ${String((v.result as OwnerNeedsCandidate)?.presentation ?? 'unnamed')}`;
