@@ -566,6 +566,9 @@ export interface RetryInboxEntry {
   delivery: Pick<DeliveryState, 'phase' | 'expiresAt' | 'heldUntil'> & { lastDeliveredAt: string | undefined };
 }
 
+/** `unreadable`: something is there, but nobody can say what; never the same as `none`. */
+export type ThreadPresence = 'none' | 'present' | 'unreadable';
+
 /** Interface for the message persistence layer */
 export interface IMessageStore {
   /** Initialize the store (create dirs, rebuild indexes) */
@@ -627,6 +630,8 @@ export interface IMessageStore {
 
   /** Get a thread by ID */
   getThread(threadId: string): Promise<MessageThread | null>;
+  /** What is stored under this thread number, without opening a message */
+  threadPresence(threadId: string): Promise<ThreadPresence>;
 
   /** List all threads with optional status filter */
   listThreads(status?: ThreadStatus): Promise<MessageThread[]>;
@@ -729,6 +734,8 @@ export interface IMessageRouter {
 
   /** Get a thread and its messages */
   getThread(threadId: string): Promise<{ thread: MessageThread; messages: MessageEnvelope[] } | null>;
+  /** What is stored under this thread number, without opening a message */
+  threadPresence(threadId: string): Promise<ThreadPresence>;
 
   /** List all threads with optional status filter */
   listThreads(status?: ThreadStatus): Promise<MessageThread[]>;

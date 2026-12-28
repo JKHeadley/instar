@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "slug": "group-chats-answers-and-projects-go-on",
+  "sessionId": "1d70348d-301c-4813-ab3e-4c238d4c0cd3",
+  "timestamp": "2026-12-28T20:16:27.633Z",
+  "artifactPath": "upgrades/side-effects/group-chats-answers-and-projects-go-on.md",
+  "artifactSha256": "f3efcdff36d3a7bff6d73351a57dbb0bddf37a799aaa76719d2477731697d72a",
+  "coveredFiles": [
+    "dashboard/console/chats.js",
+    "src/core/MomentumS10.ts",
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/MessageStore.ts",
+    "src/messaging/types.ts",
+    "src/scaffold/messagingGuide.ts",
+    "src/server/conversationPeerPages.ts",
+    "src/server/routes.ts",
+    "src/threadline/ThreadResumeMap.ts",
+    "src/threadline/client/ThreadlineClient.ts",
+    "tests/e2e/claude-md-reference-layout-init-lifecycle.test.ts",
+    "tests/e2e/project-momentum-s10-alive.test.ts",
+    "tests/e2e/verified-topic-names-lifecycle.test.ts",
+    "tests/integration/claude-md-reference-layout-migration.test.ts",
+    "tests/integration/project-momentum-s10-capture.test.ts",
+    "tests/integration/telegram-reads-silent-machine.test.ts",
+    "tests/integration/threadline-relay-send-paired-name.test.ts",
+    "tests/integration/threadline/relay-send-exact-name.test.ts",
+    "tests/unit/claude-md-reference-layout.test.ts",
+    "tests/unit/console-chats-page.test.ts",
+    "tests/unit/conversation-peer-pages.test.ts",
+    "tests/unit/momentum-s10-replay-b.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A first wait gets shorter for a reader that asks again, a missing number has a fallback, a guide gets a paragraph, and a thread is taken over under narrower conditions. No setting is added.",
+  "eli16Path": "upgrades/side-effects/chats-answers-and-projects-go-on.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-chats-answers-and-projects-go-on.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ba7932efe57cbf4c95773073a06d1d305af3fd05446cbbcc3dd21691652be09b",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-28T20:16:29.657Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

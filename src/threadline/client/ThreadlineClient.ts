@@ -261,6 +261,11 @@ export class ThreadlineClient extends EventEmitter {
     this.nowFn = nowFn ?? (() => Date.now());
   }
 
+  /** The thread a send that names none would continue with this agent; null when it would start a new one. */
+  continuedThread(recipientId: AgentFingerprint): string | null {
+    return this.peekClientAffinity(recipientId);
+  }
+
   /** Peek affinity for a recipient. Returns null on miss or TTL expiry. */
   private peekClientAffinity(recipientId: AgentFingerprint): string | null {
     const entry = this.lastThreadByPeer.get(recipientId);

@@ -199,6 +199,9 @@ const DEFAULT_INACTIVE_RETIRE_MS = 24 * 60 * 60 * 1000;
  */
 export type ThreadFrameworkResolver = (sessionName: string) => string | undefined;
 
+/** A thread record as a send finds it. */
+export interface ThreadPlace { owner: string | null; ownerless: boolean; peer: string | null; topicId: number | null }
+
 export class ThreadResumeMap {
   private store: ConversationStore;
   private legacyPath: string;
@@ -355,6 +358,12 @@ export class ThreadResumeMap {
   ownership(threadId: string): { owner: string | null; claimedAt: string | null } {
     const c = this.store.get(threadId);
     return { owner: c?.peerFingerprint ?? null, claimedAt: c?.ownerClaimedAt ?? null };
+  }
+
+  /** Whose the raw record is and which topic its answers go to; null without a record. Reads the store directly. */
+  place(threadId: string): ThreadPlace | null {
+    const c = this.store.get(threadId);
+    return c ? { owner: c.peerFingerprint ?? null, ownerless: c.ownerless === true, peer: c.remoteAgent ?? null, topicId: c.boundTopicId ?? null } : null;
   }
 
   /** The verified local signer a thread is kept for. Reads the store directly: it counts without a transcript too. */

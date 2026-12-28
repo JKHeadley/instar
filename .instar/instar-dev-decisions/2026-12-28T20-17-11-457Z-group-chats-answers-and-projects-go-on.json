@@ -1,0 +1,157 @@
+{
+  "ts": "2026-12-28T20:17:11.457Z",
+  "slug": "group-chats-answers-and-projects-go-on",
+  "headCommit": "b1de7ccfac3d028d9c8a17c7e902cfc65213a1be",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 228,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats.js",
+      "src/core/MomentumS10.ts",
+      "src/messaging/MessageRouter.ts",
+      "src/messaging/MessageStore.ts",
+      "src/messaging/types.ts",
+      "src/scaffold/messagingGuide.ts",
+      "src/server/conversationPeerPages.ts",
+      "src/server/routes.ts",
+      "src/threadline/ThreadResumeMap.ts",
+      "src/threadline/client/ThreadlineClient.ts"
+    ],
+    "addedLines": 198,
+    "deletedLines": 30
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ba7932efe57cbf4c95773073a06d1d305af3fd05446cbbcc3dd21691652be09b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A first wait gets shorter for a reader that asks again, a missing number has a fallback, a guide gets a paragraph, and a thread is taken over under narrower conditions. No setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T20-16-27-633Z-group-chats-answers-and-projects-go-on-b3d088b6.json",
+      "hash": "4e14c23ea7c2edad5a7a9e4e1e58494f7e8bccd5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-chats-answers-and-projects-go-on.md",
+      "hash": "01b3dea3864d6dca9f8f8cb47ea24aa5d96e5111",
+      "stagedHash": "01b3dea3864d6dca9f8f8cb47ea24aa5d96e5111"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 187
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1013
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 785
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 60,
+        "deleted": 2,
+        "baseBlob": "bd8d6eca7ddfa9755655f3b2d0b8174b2bc35663",
+        "stagedBlob": "2a610a5904b71a8626d44f9579d5673ffe8b1833"
+      },
+      {
+        "path": "src/core/MomentumS10.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "84be09d627f32f357d5f4383f5a4902afa867382",
+        "stagedBlob": "92168f889df665b49d9a6c989754e249963be591"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "7163b9e8f1aa4214734e9863026444eefd9a0dc8",
+        "stagedBlob": "0c837ae220eca519d7c40e2c0f2bbf316f47d3a2"
+      },
+      {
+        "path": "src/messaging/MessageStore.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "727ec17a808128e8dcef19acfcc8c4369a6d0245",
+        "stagedBlob": "f41bb2e8e633efac49d2faf95b2723e9f24d8076"
+      },
+      {
+        "path": "src/messaging/types.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "001eabc0cb1942c1f699e31812c3f53c7fad68e8",
+        "stagedBlob": "a38c04c855a5013c2960f6de77630e8e86737dce"
+      },
+      {
+        "path": "src/scaffold/messagingGuide.ts",
+        "added": 14,
+        "deleted": 3,
+        "baseBlob": "6d916a558e4de96129b11a144a0d71d7beccbb4d",
+        "stagedBlob": "e4afb76b9ac877b11f4eb3f0384293ba9c4c1b6c"
+      },
+      {
+        "path": "src/server/conversationPeerPages.ts",
+        "added": 13,
+        "deleted": 6,
+        "baseBlob": "049c40293f3af8249d049489984a61f24053392e",
+        "stagedBlob": "56a9be92a8db59f6a0cf47391d063286e1d8c733"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 60,
+        "deleted": 18,
+        "baseBlob": "79ac1b5f084457b7819fcbc915aee9dff791feac",
+        "stagedBlob": "00fcd85843e183cac7ba6df3faf12ef7abf5f6a7"
+      },
+      {
+        "path": "src/threadline/ThreadResumeMap.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "e649359fcd3b8d788d230954071dc1596a2faea5",
+        "stagedBlob": "916428bb8c91489908acbb4df99269cd0e7389dc"
+      },
+      {
+        "path": "src/threadline/client/ThreadlineClient.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "524a1dd1bb90421b2a5af41972ba3f8d1bef770b",
+        "stagedBlob": "8702efcdc6292816c1d4af868a02f556ffeb3ea4"
+      }
+    ]
+  }
+}

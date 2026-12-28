@@ -38,6 +38,7 @@ import type {
   MessageEnvelope,
   MessageFilter,
   MessageThread,
+  ThreadPresence,
   ThreadStatus,
   MessageType,
   MessagePriority,
@@ -875,6 +876,10 @@ export class MessageRouter implements IMessageRouter {
   }
 
   // ── Thread Management ──────────────────────────────────────────
+
+  threadPresence(threadId: string): Promise<ThreadPresence> {
+    return this.store.threadPresence(threadId);
+  }
 
   async getThread(threadId: string): Promise<{ thread: MessageThread; messages: MessageEnvelope[] } | null> {
     const thread = await this.store.getThread(threadId);

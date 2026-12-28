@@ -112,7 +112,7 @@ describe('relay-send to "name:fingerprint-prefix"', () => {
       a2aRelayForward: { secret, relaySuppressedByStandby: false, forward: null },
       threadMessageRecorder: { record, resolveOutboundThread: threads },
       topicLinkageHandler: { captureOriginOnSend: captured },
-      threadResumeMap: { get: () => null, claimOwner, markOwnerless: () => {} },
+      threadResumeMap: { get: () => null, place: () => null, claimOwner, markOwnerless: () => {} },
       threadlineRelayClient: { connectionState: 'connected', resolveAgent, sendAutoWithThread: relaySend, sendAuto: notice, awaitRelayAck: async () => null, banSuspected: false, noteUnconfirmedSettled() {} },
     };
     app.use(createRoutes(ctx as never));
