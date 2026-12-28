@@ -56,6 +56,29 @@ describe('ConversationPeerPages', () => {
     expect(m.asked).toBe(2);
   });
 
+  it('waits shortly for a machine without a last page when the reader asks again, and does not call a slow one silent', async () => {
+    const pages = new ConversationPeerPages<string>();
+    const m = machine({ after: 1100, answer: page('late') });
+    for (const chat of ['/chat/1', '/chat/2', '/chat/3']) {
+      const first = await timed(pages.read('m2', chat, m.ask, true));
+      expect(first).toMatchObject({ ms: PAGE_WAIT_MS, part: { state: 'answering', page: null } });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect((await timed(pages.read('m2', chat, m.ask, true))).part).toMatchObject({ page: { value: 'late' } });
+      await vi.advanceTimersByTimeAsync(2000);
+    }
+    // Never counted as silent: a reader that does not ask again still waits until its answer is there.
+    expect((await timed(pages.read('m2', '/chat/4', m.ask))).part).toMatchObject({ fresh: { value: 'late' } });
+  });
+
+  it('a reader that asks again only once still gets a machine that answers after three seconds', async () => {
+    const pages = new ConversationPeerPages<string>();
+    const m = machine({ after: 3000, answer: page('after three') });
+    expect((await timed(pages.read('m2', '/chat', m.ask, true))).ms).toBe(PAGE_WAIT_MS);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await timed(pages.read('m2', '/chat', m.ask, true))).part).toMatchObject({ fresh: { value: 'after three' } });
+    expect(m.asked).toBe(1);
+  });
+
   it('counts silence by the normal wait of its own kind of read, and keeps nothing when told so', async () => {
     const waits = new ConversationPeerPages<string>({ maxPages: 0, maxBytes: 0, waitMs: 5000 });
     const m = machine({ after: 4500, answer: page('slow') });

@@ -202,6 +202,29 @@ describe('the newest page of a chat while a machine is silent', () => {
     expect(other.pool.asleepOrUnreachable).toEqual([]);
   });
 
+  it('opens a chat for the first time without two seconds of standing still, names the late machine, and the next read has its messages', async () => {
+    const late = await machine('m_late', { messages: { 1234: [message(1, 'only there', 1)] } });
+    const at = await here([late], { messages: [message(2, 'mine', 2)] });
+    late.hold = true;
+    const { body, ms } = await at.chat(1234, '&waiting=1');
+    expect(ms).toBeLessThan(1500);
+    expect(texts(body)).toEqual(['mine']);
+    expect(body.pool.waiting).toEqual([{ machineId: 'm_late', state: 'answering', rowsAt: null }]);
+    expect(body.pool.readAgainMs).toBeGreaterThan(0);
+    late.hold = false;
+    late.release();
+    await until(async () => texts((await at.chat(1234, '&waiting=1')).body).join() === 'only there,mine');
+  });
+
+  it('keeps the normal wait for an app that does not say that it asks again', async () => {
+    const slow = await machine('m_slow', { messages: { 1234: [message(1, 'only there', 1)] } });
+    const at = await here([slow]);
+    slow.delayMs = 1100;
+    const { body } = await at.chat(1234);
+    expect(texts(body)).toEqual(['only there']);
+    expect(body.pool.failed).toEqual([]);
+  });
+
   it('waits for a machine that is only busy, so its newest message is there and nobody is named', async () => {
     const busy = await machine('m_busy', { messages: { 1234: [message(1, 'first', 1)] } });
     const at = await here([busy]);
