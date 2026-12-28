@@ -57,6 +57,7 @@ function headlessIo(printed: string[] = []): InstallIo {
   };
 }
 
+const SAME_DISK = 'By default, your agent and its backups share a disk, so if that disk fails, you lose both.';
 const FULL_PRESET = { 'agent-name': 'scout', 'agent-purpose': 'keep my week organized', consent: 'yes' };
 
 describe('install flow', () => {
@@ -201,6 +202,7 @@ describe('install flow', () => {
     });
     expect(printed.join('\n')).toContain('This will:');
     expect(printed.join('\n')).toContain('Create your agent');
+    expect(printed.join('\n').split(SAME_DISK)).toHaveLength(2); // once
   });
 
   it('records a step that throws as failed, so a poller never waits forever', async () => {
@@ -247,6 +249,11 @@ describe('install flow', () => {
     expect(prompts[3]).toContain('Is that okay?');
     expect(printed.join('\n')).toContain('This will:');
     expect(printed.join('\n')).toContain('This creates a new agent');
+    // Said once, after what will be done; the one question that follows is the agreement.
+    const [before, after, ...more] = printed.join('\n').split(SAME_DISK);
+    expect(more).toEqual([]);
+    expect(before).toContain('This will:');
+    expect(after).toContain('This creates a new agent');
   });
 });
 
