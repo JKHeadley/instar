@@ -10913,7 +10913,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     /** Do not return control to the bridge until the initial bootstrap has
      * actually been injected. Used for framework handoffs so a newly mapped
      * session cannot receive a user turn before its continuation context. */
-    awaitInitialInjection?: boolean;
+    awaitInitialInjection?: boolean; answerTap?: boolean;
     /** Memory privacy: a place with no topic or channel argument (WhatsApp, iMessage, app). */
     memoryPlaceKey?: string;
     /** Memory privacy: set by callers that are not a conversation (dashboard, agent-to-agent). */
@@ -11038,6 +11038,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Every refusal after acquiring admission, including account selection or
     // resume placement before tmux exists, must give the recovery slot back.
     let interactiveTmuxCreated = false;
+    let tapBootstrapId: string | undefined;
     try {
     // Generate session ID before tmux spawn so we can pass it as env var
     const interactiveSessionId = this.generateId();
@@ -11805,6 +11806,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // unconsumed, the operator waited on nothing). Record the pending inject
       // BEFORE the wait; handleReadyAndInject clears it only after the inject
       // actually runs; recoverPendingInjects sweeps survivors at boot.
+      if (options?.answerTap) tapBootstrapId = session.id;
       this.pendingInjects.record({
         tmuxSession,
         // SEC-137: record the text exactly as rawInject will type it, so the
@@ -11851,6 +11853,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return tmuxSession;
     } catch (err) {
       this.recordShadowOutcome(shadowOutcome, 'unresolved');
+      // A refused tap can be tried again. Boot recovery must not also send it.
+      // The fresh retry or another launch may already own this session name.
+      if (tapBootstrapId && this.pendingInjects.list().records.some(record =>
+        record.tmuxSession === tmuxSession && record.telegramSessionId === tapBootstrapId
+        && !record.tombstone && !record.doNotReplay)) {
+        this.pendingInjects.clear(tmuxSession);
+      }
       if (!interactiveTmuxCreated) this.releaseAdmissionFor(tmuxSession);
       throw err;
     }
@@ -11905,7 +11914,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     initialMessage: string,
     readyTimeout: number,
     options?: {
-      telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; bootstrapConversationIds?: number[]; awaitInitialInjection?: boolean;
+      telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; bootstrapConversationIds?: number[]; awaitInitialInjection?: boolean; answerTap?: boolean;
       // Carried into the single fresh-spawn retry so it relaunches the same session shape (spec §3.2).
       framework?: IntelligenceFramework; cwd?: string; defaultModel?: string; thinkingMode?: import('./topicProfileValidation.js').ThinkingMode; effort?: import('./topicProfileValidation.js').EffortLevel; configHome?: string; subscriptionAccountId?: string;
       /** The account the conversation just ended on; the retry avoids it too. */
@@ -12011,6 +12020,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           slackThreadTs: options.slackThreadTs,
           bootstrapConversationIds: options.bootstrapConversationIds,
           awaitInitialInjection: true,
+          ...(options.answerTap ? { answerTap: true } : {}),
           // Relaunch the same session shape; a caller-pinned login is kept, a
           // pool-resolved one is chosen again by the resolver (spec §3.2).
           ...(options.framework ? { framework: options.framework } : {}),
@@ -12103,6 +12113,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       reason: 'fresh-spawn crashed during startup; readiness probe could not verify prompt',
       impact: 'Initial message dropped; bridge will respawn on next inbound message',
     });
+    if (options?.answerTap) throw new Error('Session exited before the tapped answer was delivered');
   }
 
   private assertTelegramBootstrapAudience(
@@ -12865,6 +12876,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       signedByAgent?: string;
       onSubmitted?: () => void;
       momentumGate?: () => boolean;
+      answerTap?: boolean;
       /** Preserve the exact platform id on forwarding paths with their own dedupe. */
       receiptMessageId?: number | null;
     },
@@ -12899,7 +12911,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
     // Track this injection for response verification.
     // If the session dies before the agent replies, the monitor loop will detect it.
-    this.pendingInjections.set(tmuxSession, { topicId, injectedAt: Date.now(), text: text.slice(0, 200) });
+    // A refused tap leaves the buttons open. Preserve any older unanswered
+    // message until the synchronous paste accepts this tap.
+    const pending = { topicId, injectedAt: Date.now(), text: text.slice(0, 200) };
+    if (!opts?.answerTap) this.pendingInjections.set(tmuxSession, pending);
 
     const FILE_THRESHOLD = 500;
 
@@ -12949,7 +12964,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const inboundTag = typeof messageId === 'number' && messageId > 0 ? { source: 'unreserved' as const, kind: 'inbound', messageId: String(messageId), ...(typeof telegramUserId === 'number' ? { fromUserId: telegramUserId } : {}) } : null;
     const send = (t: string): boolean => {
       const inject = () => this.injectMessage(tmuxSession, t, { onSubmitted, ...(telegramInbound ? { telegramInbound } : {}), ...(opts?.momentumGate ? { momentumGate: opts.momentumGate } : {}) });
-      return (inboundTag && !currentLiteralSendSource() ? withLiteralSendSource(inboundTag, inject) : inject()) !== false;
+      const accepted = (inboundTag && !currentLiteralSendSource() ? withLiteralSendSource(inboundTag, inject) : inject()) !== false;
+      if (opts?.answerTap && accepted) this.pendingInjections.set(tmuxSession, pending);
+      return accepted;
     };
     if (taggedText.length <= FILE_THRESHOLD) {
       return send(taggedText);
