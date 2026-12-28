@@ -24,7 +24,7 @@ import { UsageWallRescue } from '../../src/core/UsageWallRescue.js';
 import { accountRoom, type SubscriptionAccount } from '../../src/core/SubscriptionPool.js';
 import { DESIGN_LANE_MODELS, isDesignLaneModel, resolveDesignModel } from '../../src/core/designLane.js';
 
-const LANE = 'claude-fable-5-2';
+const LANE = 'claude-opus-5-6';
 const FUTURE = new Date(Date.now() + 3_600_000).toISOString();
 const PAST = new Date(Date.now() - 3_600_000).toISOString();
 
@@ -58,13 +58,13 @@ function run(over: Partial<DesignReviewRun> & { attempts?: DesignReviewRun['pass
 
 describe('design lane', () => {
   it('names one model per door with a lane and null elsewhere', () => {
-    expect(resolveDesignModel('claude-code')).toBe('claude-fable-5-2');
+    expect(resolveDesignModel('claude-code')).toBe('claude-opus-5-6');
     expect(resolveDesignModel('codex-cli')).toBe('gpt-6.3-astra');
     expect(resolveDesignModel('gemini-cli')).toBe('gemini-4-argon');
     expect(resolveDesignModel('pi-cli')).toBeNull();
     expect(resolveDesignModel('nonsense')).toBeNull();
     expect(resolveDesignModel(undefined)).toBeNull();
-    expect(isDesignLaneModel('claude-fable-5-2')).toBe(true);
+    expect(isDesignLaneModel('claude-opus-5-6')).toBe(true);
     expect(isDesignLaneModel('claude-opus-5-5')).toBe(false);
   });
 
@@ -219,10 +219,10 @@ describe('accountRoom with a model', () => {
   it('reads the Fable window only for a Fable model, and refuses a non-active account', () => {
     const a = account({ lastQuota: { fiveHour: { utilizationPct: 10, resetsAt: FUTURE }, fable: { utilizationPct: 100, resetsAt: FUTURE } } as never });
     expect(accountRoom(a).walled).toBe(false);
-    expect(accountRoom(a, Date.now(), { model: 'claude-opus-5-5' }).walled).toBe(false);
-    expect(accountRoom(a, Date.now(), { model: LANE }).walled).toBe(true);
+    expect(accountRoom(a, Date.now(), { model: LANE }).walled).toBe(false);
+    expect(accountRoom(a, Date.now(), { model: 'claude-fable-5-2' }).walled).toBe(true);
     const reset = account({ lastQuota: { fable: { utilizationPct: 100, resetsAt: PAST } } as never });
-    expect(accountRoom(reset, Date.now(), { model: LANE }).walled).toBe(false);
+    expect(accountRoom(reset, Date.now(), { model: 'claude-fable-5-2' }).walled).toBe(false);
     expect(accountRoom(account({ status: 'rate-limited' as never }), Date.now(), { model: LANE }).walled).toBe(true);
     expect(accountRoom(account({ status: 'rate-limited' as never })).walled).toBe(false);
   });
@@ -313,7 +313,7 @@ describe('chooseLaneAccount — plan and room', () => {
 
   it('confirmed but walled → no-room', () => {
     const a = account({ id: 'a', lastQuota: { ...fresh, fable: { utilizationPct: 100, resetsAt: FUTURE } } as never });
-    expect(chooseLaneAccount({ placement, framework: 'claude-code', model: LANE, evidence: new Map([['a', 'confirmed' as const]]), accounts: [a] }))
+    expect(chooseLaneAccount({ placement, framework: 'claude-code', model: 'claude-fable-5-2', evidence: new Map([['a', 'confirmed' as const]]), accounts: [a] }))
       .toEqual({ ok: false, reason: 'no-room' });
   });
 

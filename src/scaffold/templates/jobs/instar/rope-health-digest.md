@@ -10,11 +10,15 @@ enabled: true
 tags:
   - cat:monitoring
   - role:worker
-  - exec:prompt
+  - exec:script
 gate: curl -sf http://localhost:${INSTAR_PORT:-4042}/health >/dev/null 2>&1
 toolAllowlist: "*"
 unrestrictedTools: true
 mcpAccess: none
+runner: script
+script: rope-health-digest.mjs
+scriptTimeoutMinutes: 1
+scriptSupervision: deterministic
 ---
 Emit the daily mesh rope-health digest. This is a mechanical, near-silent reporter — when everything is healthy you say NOTHING anywhere.
 

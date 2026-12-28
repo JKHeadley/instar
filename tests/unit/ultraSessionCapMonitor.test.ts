@@ -52,6 +52,7 @@ describe('UltraSessionCapMonitor', () => {
   beforeEach(() => {
     cfg = normalizeTierEscalationConfig({
       ...DEFAULT_TIER_ESCALATION_CONFIG,
+      frameworks: { ...DEFAULT_TIER_ESCALATION_CONFIG.frameworks, 'claude-code': { default: 'claude-opus-5-6', escalated: 'claude-fable-5' } },
       enabled: true,
     });
     cfg.costGuards.dailyUltraTokenCap = 1_000_000;

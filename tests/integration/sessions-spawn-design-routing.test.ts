@@ -24,7 +24,7 @@ import { designReviewLedgerPath, type DesignReviewRun } from '../../src/core/des
 import { createMockSessionManager, type MockSessionManager } from '../helpers/setup.js';
 import { drainAndDispose, makeOrchestratorDeps, newRecorder, trackStoreOperations, type OrchestratorRecorder } from '../helpers/topicProfileOrchestratorDeps.js';
 
-const LANE = 'claude-fable-5-2';
+const LANE = 'claude-opus-5-6';
 const PINNED_TOPIC = 5151;
 const SUPPRESSED_TOPIC = 5152;
 const FUTURE = new Date(Date.now() + 3_600_000).toISOString();
@@ -218,12 +218,12 @@ describe('POST /sessions/spawn — design routing', () => {
     expect(args().designRouting.designRouting).toEqual({ decision: 'lane-refused', reason: 'not-confirmed', model: null });
   });
 
-  it('a pool whose only confirmed account has no room: lane refused with no-room', async () => {
-    accounts = [{ id: 'acct-a', framework: 'claude-code', configHome: '/h/a', status: 'active', lastQuota: { measuredAt: new Date().toISOString(), fable: { utilizationPct: 100, resetsAt: FUTURE } } }];
+  it('a pool whose only confirmed account is full: lane refused, the session starts on its ordinary model', async () => {
+    accounts = [{ id: 'acct-a', framework: 'claude-code', configHome: '/h/a', status: 'active', lastQuota: { measuredAt: new Date().toISOString(), fiveHour: { utilizationPct: 100, resetsAt: FUTURE } } }];
     seedLedger(confirmingRun('acct-a'));
     await spawn(appWith({ developmentAgent: true }), { workKind: 'design' });
     expect(args().model).toBeUndefined();
-    expect(args().designRouting.designRouting.reason).toBe('no-room');
+    expect(args().designRouting.designRouting.reason).toBe('not-confirmed');
   });
 
   it('design routing outranks a topic pin, and the profile orchestrator does not respawn the session', async () => {

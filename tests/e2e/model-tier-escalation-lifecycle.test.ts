@@ -106,7 +106,7 @@ describe('Model-Tier Escalation E2E lifecycle (production init path)', () => {
       // cached snapshot can never exist and the fail-closed quota gate would
       // (correctly) refuse every escalation before the dryRun phase ran.
       models: {
-        tierEscalation: { enabled: false, dryRun: true, costGuards: { requireQuotaHeadroom: false } },
+        tierEscalation: { enabled: false, dryRun: true, frameworks: { 'claude-code': { default: 'claude-opus-5-6', escalated: 'claude-fable-5' } }, costGuards: { requireQuotaHeadroom: false } },
       },
     } as InstarConfig;
 

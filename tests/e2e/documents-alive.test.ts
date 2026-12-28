@@ -188,3 +188,12 @@ describe('Instar Documents — feature is alive', () => {
     expect((await request(app).get('/docs/_assets/doc-page.js')).status).toBe(503);
   });
 });
+
+it('shows a saved document address as a reference in the running document graph', async () => {
+  const { app } = await boot({ developmentAgent: true, tunnel: { enabled: false, type: 'named', hostname: 'docs-e2e.example.dev' } });
+  const create = async (title: string, markdown: string) => (await request(app).post('/docs').set(auth()).send({ title, markdown, primary: 'telegram:7' }).expect(201)).body;
+  const target = await create('Plan', 'A plan.');
+  const source = await create('Summary', 'See ' + target.url);
+  const graph = await request(app).get('/docs/graph?from=doc:' + source.id).set(auth()).expect(200);
+  expect(graph.body.edges).toContainEqual({ from: 'doc:' + source.id, to: 'doc:' + target.id, kind: 'references' });
+});

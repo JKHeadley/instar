@@ -1,0 +1,209 @@
+{
+  "ts": "2026-12-28T06:20:39.721Z",
+  "slug": "group-opus-links-quiet-days-and-searches",
+  "headCommit": "ce044864139b16a6b737d1d092454f168e17584c",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 16,
+  "loc": 287,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/model-registry-freshness.manifest.json",
+      "skills/spec-converge/SKILL.md",
+      "src/core/ModelTierEscalation.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SigninProfileGuard.ts",
+      "src/core/crossModelReviewer.ts",
+      "src/core/designLane.ts",
+      "src/documents/service.ts",
+      "src/scaffold/templates.ts",
+      "src/scaffold/templates/jobs/instar/evolution-overdue-check.md",
+      "src/scaffold/templates/jobs/instar/relationship-maintenance.md",
+      "src/scaffold/templates/jobs/instar/rope-health-digest.md",
+      "src/scaffold/templates/jobs/instar/scripts/evolution-overdue-check.mjs",
+      "src/scaffold/templates/jobs/instar/scripts/relationship-maintenance.mjs",
+      "src/scaffold/templates/jobs/instar/scripts/rope-health-digest.mjs",
+      "src/server/documentRoutes.ts"
+    ],
+    "addedLines": 267,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dc5b5b141e775555ed9b8355c46839b521fabc919330a2a427d0ed80942f1f1c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of four gaps: one pinned name, one step after a document is saved, three job files with their scripts, and one condition in a guard; no route, setting or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T06-20-13-635Z-group-opus-links-quiet-days-and-searches-5e296082.json",
+      "hash": "dc652738ca6c05df2ce0df769f13516ba1eae403",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-opus-links-quiet-days-and-searches.md",
+      "hash": "4e6ec2b95ef5b63c7f06bdfed8ca47b1c7f1ab1d",
+      "stagedHash": "4e6ec2b95ef5b63c7f06bdfed8ca47b1c7f1ab1d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 123
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/model-registry-freshness.manifest.json",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "6dc579c5d58320e4927e085a707d345dc6c0454b",
+        "stagedBlob": "58aa6b3048166596ba3f1a89e0898d15ee37d3c1"
+      },
+      {
+        "path": "skills/spec-converge/SKILL.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "51cc714a918553d2e89fc7a5f5c4916a6b230e8b",
+        "stagedBlob": "60d8c043a5838a4a0a60def408bf41c4b9e45861"
+      },
+      {
+        "path": "src/core/ModelTierEscalation.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "3f8fd98b8dac38ed6e8fdcb9599f5570542c39af",
+        "stagedBlob": "f93616a17a42770f1519c29f0d2cb12b6090cfff"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9e42543fc79856f692143848c76120de0acac49f",
+        "stagedBlob": "8f5e9594829d13a8fe659afd9efdb563ea357915"
+      },
+      {
+        "path": "src/core/SigninProfileGuard.ts",
+        "added": 84,
+        "deleted": 2,
+        "baseBlob": "4d39f9aa055a55bad9cc0fa36f02f04f0b972be2",
+        "stagedBlob": "74dafcf94038e9be751c6af96aa6790612f88975"
+      },
+      {
+        "path": "src/core/crossModelReviewer.ts",
+        "added": 8,
+        "deleted": 6,
+        "baseBlob": "ed27fe686afbce1b288d4ce40ec84389e90884bd",
+        "stagedBlob": "bd6939018c7aef1e6b015d5a1432b3c672992daf"
+      },
+      {
+        "path": "src/core/designLane.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "db0f99ee3e0b6fac82172836779b6e90d63d05fb",
+        "stagedBlob": "f10cc75f5f525f69a46f6e31d764ad8266be723b"
+      },
+      {
+        "path": "src/documents/service.ts",
+        "added": 23,
+        "deleted": 0,
+        "baseBlob": "fc1c2d223a4fb64992c53cb425969ef6cf2784ce",
+        "stagedBlob": "4924e852203746728e7570c8d415a86db7074dde"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "fa466f19fdc50156362c53778d15ca304d2320e1",
+        "stagedBlob": "c20150ce3b78adbd8cea4f2fe6c9b134a3ab8934"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/evolution-overdue-check.md",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "2f2122f3ef920caa5a3264a592c0fc68d948631c",
+        "stagedBlob": "2c365e218a3e60f9d8cfa5eabc6376987aa4a551"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/relationship-maintenance.md",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "2c5fb55e9dde0cc7a4f8097923321ab438e8286c",
+        "stagedBlob": "f009302dd468785a3fe71353abe37e4089659f18"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/rope-health-digest.md",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "fa4e1733f1487aa129ab471642aa4c869403ad3c",
+        "stagedBlob": "c9ccffae18e9c84ff54a688f7843ef928ee42ece"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/scripts/evolution-overdue-check.mjs",
+        "added": 43,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d80da6b1f8c5402b6589884c4a25e9a946fa17fe"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/scripts/relationship-maintenance.mjs",
+        "added": 30,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "143907cca66c601a0b55705ee9d7d10763913591"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/scripts/rope-health-digest.mjs",
+        "added": 45,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f324af2bdb7e511739463c269bf309e0cb5f8b20"
+      },
+      {
+        "path": "src/server/documentRoutes.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "3b8001ac8b943ad74981ab9818bf638a5639a8b2",
+        "stagedBlob": "5ffda2ccde01a2658a14450b45629d0e183df517"
+      }
+    ]
+  }
+}

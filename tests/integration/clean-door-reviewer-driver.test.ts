@@ -58,7 +58,7 @@ describe('driver --family claude-code path (enabled)', () => {
     expect(r.crossFamily).toBe(false);
     // The default pin is the Claude design lane (frontier-design-review-standard §1);
     // read it from the constant so this test follows the lane, not a stale literal.
-    expect(CLAUDE_REVIEWER_DEFAULT_MODEL).toBe('claude-fable-5-2');
+    expect(CLAUDE_REVIEWER_DEFAULT_MODEL).toBe('claude-opus-5-6');
     expect(r.flag).toBe(`clean-door-anthropic-review: claude-code:${CLAUDE_REVIEWER_DEFAULT_MODEL}`);
     expect(r.flag).not.toContain('cross-model-review:');
   });

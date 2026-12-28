@@ -164,6 +164,16 @@ export function createDocumentRoutes(deps: DocumentRouteDeps): Router {
 
   // ── Agent API (§3.9) ──────────────────────────────────────────────────────────────
 
+  // The source is already durable. A failed link write must not invite another copy of the document.
+  function addReferences(svc: DocumentService, caller: Caller, id: string, markdown: string): void {
+    if (!markdown.includes('/docs/')) return;
+    try {
+      svc.linkSavedReferences(id, forDoc(svc, caller, id), markdown, to => linkTargetVisible(svc, caller, to, deps));
+    } catch { // @silent-fallback-ok — the version is saved, and a missing reference is logged without naming its target
+      console.warn('[documents] A saved version could not finish updating its references.');
+    }
+  }
+
   router.post('/docs', (req, res) => {
     const r = ready(req, res); if (!r) return;
     const body = (req.body ?? {}) as { title?: unknown; markdown?: unknown; primary?: unknown; derivedFrom?: unknown; fromView?: unknown };
@@ -215,6 +225,7 @@ export function createDocumentRoutes(deps: DocumentRouteDeps): Router {
       if (ask.error) { res.status(400).json({ error: ask.error }); return; }
       if (ask.question !== undefined && ask.question !== null) { const blocked = deps.decisionWritesBlockedBy?.() ?? null; if (blocked) { res.status(409).json(peersUpdating(blocked)); return; } }
       const out = r.svc.create(r.caller, { title: body.title as string, markdown: body.markdown as string, primary: primary!, createdFrom: derived ? (`doc:${derived}` as NodeRef) : primary! });
+      addReferences(r.svc, r.caller, out.id, body.markdown as string);
       let askId: string | null = null;
       if (ask.question) { askId = r.svc.setAsk(out.id, forDoc(r.svc, r.caller, out.id), ask.question).askId; deps.notifyDecisionAsk?.(out.id, askId); }
       // The document exists once create returns: a failed link write still answers 201 with its id,
@@ -299,6 +310,7 @@ export function createDocumentRoutes(deps: DocumentRouteDeps): Router {
       if (ask.question !== undefined) { const blocked = deps.decisionWritesBlockedBy?.() ?? null; if (blocked) { res.status(409).json(peersUpdating(blocked)); return; } }
       const c = forDoc(r.svc, r.caller, id);
       const out = r.svc.revise(id, c, { markdown: body.markdown, note: typeof body.note === 'string' ? body.note : undefined, addresses });
+      addReferences(r.svc, c, id, body.markdown);
       let askId: string | null | undefined;
       if (ask.question === null) { r.svc.closeAsk(id, c); askId = null; }
       else if (ask.question) { askId = r.svc.setAsk(id, c, ask.question).askId; deps.notifyDecisionAsk?.(id, askId, out.versionId); }

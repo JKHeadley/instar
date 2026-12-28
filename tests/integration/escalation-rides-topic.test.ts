@@ -55,7 +55,7 @@ const TOPIC = '13481';
 const SESSION = 'echo-topic-13481';
 
 function cfg(): TierEscalationConfig {
-  const c = normalizeTierEscalationConfig({ ...DEFAULT_TIER_ESCALATION_CONFIG, enabled: true, dryRun: false, ridesTopic: true });
+  const c = normalizeTierEscalationConfig({ ...DEFAULT_TIER_ESCALATION_CONFIG, frameworks: { ...DEFAULT_TIER_ESCALATION_CONFIG.frameworks, 'claude-code': { default: 'claude-opus-5-6', escalated: 'claude-fable-5' } }, enabled: true, dryRun: false, ridesTopic: true });
   c.costGuards = { ...c.costGuards, requireQuotaHeadroom: false };
   return c;
 }

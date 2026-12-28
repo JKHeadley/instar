@@ -9,11 +9,15 @@ enabled: true
 tags:
   - cat:learning
   - role:worker
-  - exec:prompt
-gate: "curl -sf -H \"Authorization: Bearer $INSTAR_AUTH_TOKEN\" -H \"X-Instar-AgentId: $INSTAR_AGENT_ID\" http://localhost:${INSTAR_PORT:-4042}/evolution/actions/overdue 2>/dev/null | python3 -c \"import sys,json; d=json.load(sys.stdin); exit(0 if len(d.get('overdue',[])) > 0 else 1)\""
+  - exec:script
 toolAllowlist: "*"
 unrestrictedTools: true
 mcpAccess: none
+supervision: tier1
+runner: script
+script: evolution-overdue-check.mjs
+scriptTimeoutMinutes: 1
+scriptSupervision: deterministic
 ---
 AUTH="${INSTAR_AUTH_TOKEN:-$(python3 -c "import json; v=json.load(open('.instar/config.json')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)}"
 AGENT_ID="${INSTAR_AGENT_ID:-$(python3 -c "import json; print(json.load(open('.instar/config.json')).get('projectName',''))" 2>/dev/null)}"

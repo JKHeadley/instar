@@ -38,7 +38,7 @@ function app(config: unknown, session?: { placeKey: string; kind: string }, owne
   a.use(express.json({ limit: '2mb' }));
   if (session) a.use((_req, res, next) => { res.locals.memorySession = { sessionId: 's', placeKey: session.placeKey, audience: { kind: session.kind } }; next(); });
   a.use(createDocumentRoutes(deps));
-  return { a, service };
+  return { a, service, store };
 }
 
 describe('documents routes', () => {
@@ -133,4 +133,19 @@ describe('documents routes', () => {
     expect(ctx.text).toContain('and 4 more documents');
     expect(ctx.text.length).toBeLessThanOrEqual(1700);
   });
+});
+
+it('links visible mentions on revision without storing hints for hidden or unknown documents', async () => {
+  const { a, service, store } = app({ developmentAgent: true }, { placeKey: 'telegram:topic:500', kind: 'place' });
+  const hidden = service.create({ principal: { kind: 'bearer' }, actor: { type: 'agent', placeKey: 'owner-reach' },
+    access: {}, reader: { kind: 'owner' } }, { primary: OWN, title: 'Private', markdown: 'Private' }).id;
+  const create = async (title: string) => (await request(a).post('/docs').send({ title, markdown: 'Text', primary: SHARED }).expect(201)).body.id;
+  const target = await create('Target');
+  const id = await create('Source');
+  const markdown = `[See this](/docs/${target}#here) /docs/${hidden} /docs/11111111-1111-4111-8111-111111111111`;
+  const revision = await request(a).post('/docs/' + id + '/versions').send({ markdown }).expect(201);
+  expect(JSON.stringify(revision.body)).not.toContain(hidden);
+  const links = await request(a).get('/docs/' + id + '/links').expect(200);
+  expect(links.body.links).toEqual([{ to: 'doc:' + target, kind: 'references' }]);
+  expect(store.rowsOf(id).filter(row => row.eventKind === 'link')).toHaveLength(1);
 });

@@ -272,7 +272,7 @@ describe('pretool-look: which checks a call starts, and what comes back', () => 
     ['pr-hand-lease-guard', 'push\\b/.test(command)) process.exit(0);', '05e61386ad1a'],
     ['doorway-scan-guard', "if (process.env.INSTAR_JOB_SLUG !== 'doorway-scan') return process.exit(0);", '11ef99c84eaa'],
     ['slopcheck-guard', 'if (!matched) process.exit(0);', '5eed8adda647'],
-    ['signin-profile-guard', 'if (!automated) return;', 'e82c09257590'],
+    ['signin-profile-guard', 'if (!automated) return;', '3b8e2cdc5aae'],
     ['standdown-guard', 'if (!listed) return process.exit(0);', '195cb72bf618'],
     ['fold-marker-guard', 'try { fsMod.lstatSync(markerFile); } catch (e0) { return process.exit(0); }', '0ed7b34a9ce1'],
   ])('%s is unchanged up to its first gate, for which the look was written', (name, gate, pinned) => {
