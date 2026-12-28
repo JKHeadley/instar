@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-correction-source-label",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T14:46:38.065Z",
+  "artifactPath": "upgrades/side-effects/group-correction-source-label.md",
+  "artifactSha256": "bdb5ab525ac5b8b9568dcf278faaec81572b1e0de6722b185a5c8250b1acbbfe",
+  "coveredFiles": [
+    "src/monitoring/CorrectionCaptureLoop.ts",
+    "src/monitoring/CorrectionLedger.ts",
+    "tests/e2e/correction-capture-backlog-lifecycle.test.ts",
+    "tests/integration/corrections-routes.test.ts",
+    "tests/unit/CorrectionCaptureLoop.test.ts",
+    "tests/unit/CorrectionLedger.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Unit cases exercise malformed answers and migration. The route verifies the safe response. The lifecycle case drains a delayed correction through the production reader.",
+  "eli16Path": "upgrades/side-effects/correction-source-label.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-correction-source-label.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b45283e45fa1c8f9ae7170290a2db476d8612f0f61df77f6f29d845ebeb791d7",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T14:46:38.471Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

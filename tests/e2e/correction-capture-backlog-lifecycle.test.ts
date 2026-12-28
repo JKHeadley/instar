@@ -85,6 +85,7 @@ describe('Correction capture-backlog with retry — E2E lifecycle', () => {
         return JSON.stringify({
           learning: 'stop apologizing repeatedly; just make the correction',
           kind: 'user-preference',
+          provenance: 'none',
           llm_confidence: 0.92,
           scrubbed_summary: 'Prefers a single brief correction over repeated apologies.',
         });
@@ -119,6 +120,7 @@ describe('Correction capture-backlog with retry — E2E lifecycle', () => {
       expect(res.status).toBe(200);
       expect(res.body.records.length).toBe(1);
       expect(res.body.records[0].kind).toBe('user-preference');
+      expect(res.body.records[0].provenance).toBe('none');
       // Privacy: only the scrubbed summary is served — the raw learning never crosses HTTP.
       expect(JSON.stringify(res.body)).not.toContain('stop apologizing repeatedly');
       expect(res.body.records[0].scrubbedSummary).toContain('single brief correction');

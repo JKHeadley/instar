@@ -29,7 +29,7 @@
  * if the backlog enqueue itself fails the capture falls back to the old drop —
  * the fire-and-forget seam never throws regardless.
  */
-import type { CorrectionLedger, CorrectionKind, CorrectionRecord } from './CorrectionLedger.js';
+import { correctionProvenance, type CorrectionProvenance, type CorrectionLedger, type CorrectionKind, type CorrectionRecord } from './CorrectionLedger.js';
 import type { CorrectionCaptureBacklog } from './CorrectionCaptureBacklog.js';
 import { scrubSecrets } from './scrubSecrets.js';
 
@@ -151,6 +151,7 @@ export function windowEndingAt(ring: CaptureRing, topicId: number, text: string,
 export interface DistillEnvelope {
   learning: string;
   kind: CorrectionKind;
+  provenance?: CorrectionProvenance;
   llm_confidence: number;
   scrubbed_summary: string;
   severity?: 'correction' | 'failure-callout';
@@ -190,8 +191,9 @@ export function buildDistillPrompt(turns: CaptureTurn[]): string {
     '- "noise": no durable lesson.',
     '',
     'Also classify severity by MEANING: failure-callout = the user reports an agent failure, breached duty, or wrongly handed-back task; correction = a routine preference. Do not require an alert phrase or capitals.',
+    'Classify provenance independently by the meaning of the correcting user turn alone. Never infer it from an agent turn. Use denied-credit when the user denies saying, deciding or doing something attributed to them, known-already when they point out something already known, done or stated, false-history for another incorrect account of the past, and none otherwise. A turn whose provenance is not none states a real correction: its kind is never noise. Denied-credit and known-already report an agent failure: their severity is failure-callout.',
     'Return STRICT JSON ONLY (no prose, no markdown fences):',
-    '{"learning":"<the durable lesson, imperative, from the USER turn>","kind":"infra-gap|user-preference|noise","severity":"correction|failure-callout","llm_confidence":<0..1>,"scrubbed_summary":"<one neutral sentence, no quoted user text, no secrets>"}',
+    '{"learning":"<the durable lesson, imperative, from the USER turn>","kind":"infra-gap|user-preference|noise","severity":"correction|failure-callout","provenance":"denied-credit|known-already|false-history|none","llm_confidence":<0..1>,"scrubbed_summary":"<one neutral sentence, no quoted user text, no secrets>"}',
     '',
     '<user-input>',
     block,
@@ -227,7 +229,10 @@ export function parseDistillEnvelope(raw: string): DistillEnvelope | null {
   const learningRaw = typeof o.learning === 'string' ? o.learning.trim() : '';
   const summaryRaw = typeof o.scrubbed_summary === 'string' ? o.scrubbed_summary.trim() : '';
   if (!learningRaw) return null;
-  const kind: CorrectionKind = VALID_KINDS.has(String(o.kind)) ? (o.kind as CorrectionKind) : 'noise';
+  const provenance = correctionProvenance(o.provenance);
+  // Resolve only an explicit contradiction. An invalid kind still fails closed.
+  let kind: CorrectionKind = typeof o.kind === 'string' && VALID_KINDS.has(o.kind) ? (o.kind as CorrectionKind) : 'noise';
+  if (o.kind === 'noise' && provenance !== 'none' && provenance !== 'unknown') kind = 'infra-gap';
   let conf = typeof o.llm_confidence === 'number' ? o.llm_confidence : 0;
   if (Number.isNaN(conf)) conf = 0;
   conf = Math.max(0, Math.min(1, conf));
@@ -236,6 +241,7 @@ export function parseDistillEnvelope(raw: string): DistillEnvelope | null {
     // POST-SCRUB — deterministic regex over the LLM's best-effort output.
     learning: scrubSecrets(learningRaw).slice(0, 2000),
     kind,
+    provenance,
     severity: o.severity === 'failure-callout' ? 'failure-callout' : 'correction',
     llm_confidence: conf,
     scrubbed_summary: scrubSecrets(summaryRaw || learningRaw).slice(0, 500),
@@ -467,6 +473,7 @@ export async function captureAndDistill(
     // CODE-determined provenance (Layer-0 weight of the signal message).
     const rec = deps.ledger.record({
       kind: envelope.kind,
+      provenance: envelope.provenance,
       severity: deps.captureFailureContext === false ? 'correction' : envelope.severity,
       failureContext: deps.captureFailureContext === false ? undefined : { turns: window, sourceRefs: [...window.filter(turn => turn.messageId != null).map(turn => `telegram:${input.topicId}:${turn.messageId}`), `telegram-topic:${input.topicId}`, ...(input.sessionId ? [`session:${input.sessionId}`] : [])], missing: ['instructions', 'decision chain', 'exact message references'] },
       learning: envelope.learning,
@@ -593,6 +600,7 @@ export async function drainBacklog(
         }
         const rec = deps.ledger.record({
           kind: envelope.kind,
+          provenance: envelope.provenance,
           severity: deps.captureFailureContext === false ? 'correction' : envelope.severity,
           failureContext: deps.captureFailureContext === false ? undefined : { turns: entry.turns, sourceRefs: [`telegram-topic:${entry.topicId}`, ...(entry.sessionId ? [`session:${entry.sessionId}`] : [])], missing: ['instructions', 'decision chain', 'exact message references', 'recover complete logged messages: capacity backlog stores excerpts'] },
           learning: envelope.learning,

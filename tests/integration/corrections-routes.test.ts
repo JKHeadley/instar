@@ -134,6 +134,7 @@ describe('/corrections routes (integration)', () => {
       learning: 'RAW-SECRET-LEARNING-TEXT-DO-NOT-LEAK',
       scrubbedSummary: 'prefers plain language',
       deterministicWeight: 3,
+      provenance: 'false-history',
       sessionId: 'SECRET-SESSION-ID',
       topicId: 9,
     });
@@ -144,6 +145,7 @@ describe('/corrections routes (integration)', () => {
     expect(serialized).not.toContain('SECRET-SESSION-ID');
     expect(serialized).toContain('prefers plain language');
     expect(res.body.records[0].learning).toBeUndefined();
+    expect(res.body.records[0].provenance).toBe('false-history');
   });
 
   it('GET /corrections/:id returns the scrubbed view (404 when missing)', async () => {

@@ -45,6 +45,21 @@ import { NativeModuleHealer } from '../memory/NativeModuleHealer.js';
 /** The distilled kind. Validated against this allow-list — the LLM cannot widen it. */
 export type CorrectionKind = 'infra-gap' | 'user-preference' | 'noise';
 
+// Advisory only. This never changes the deterministic weight or recurrence gate.
+export type CorrectionProvenance = 'denied-credit' | 'known-already' | 'false-history' | 'none' | 'unknown';
+
+export function correctionProvenance(value: unknown): CorrectionProvenance {
+  switch (value) {
+    case 'denied-credit':
+    case 'known-already':
+    case 'false-history':
+    case 'none':
+      return value;
+    default:
+      return 'unknown';
+  }
+}
+
 export type CorrectionStatus =
   | 'open'         // recorded, not yet crossed the recurrence gate
   | 'acted-on'     // routed (feedback proposal / recordPreference / attention) + verify window open
@@ -59,6 +74,7 @@ export interface CorrectionRecord {
   id: string;
   dedupeKey: string;
   kind: CorrectionKind;
+  provenance?: CorrectionProvenance;
   occurrenceCount: number;
   detectedAt: string;
   /** Post-scrubbed distilled lesson. INTERNAL-ONLY — never crosses HTTP. */
@@ -95,6 +111,7 @@ export interface CorrectionRecordApiView {
   id: string;
   dedupeKey: string;
   kind: CorrectionKind;
+  provenance?: CorrectionProvenance;
   occurrenceCount: number;
   detectedAt: string;
   scrubbedSummary: string;
@@ -116,6 +133,7 @@ export interface RecordCorrectionInput {
   severity?: CorrectionSeverity;
   failureContext?: unknown;
   kind: CorrectionKind;
+  provenance?: CorrectionProvenance;
   learning: string;
   scrubbedSummary: string;
   deterministicWeight: number;
@@ -308,6 +326,9 @@ export class CorrectionLedger {
     const occurrenceColumns = this.db
       .prepare(`PRAGMA table_info(correction_occurrences)`)
       .all() as Array<{ name: string }>;
+    if (!occurrenceColumns.some(column => column.name === 'provenance')) {
+      this.db.exec(`ALTER TABLE correction_occurrences ADD COLUMN provenance TEXT`);
+    }
     if (!occurrenceColumns.some((column) => column.name === 'session_id')) {
       this.db.exec(`ALTER TABLE correction_occurrences ADD COLUMN session_id TEXT`);
     }
@@ -317,6 +338,9 @@ export class CorrectionLedger {
     const recordColumns = this.db
       .prepare(`PRAGMA table_info(correction_records)`)
       .all() as Array<{ name: string }>;
+    if (!recordColumns.some(column => column.name === 'provenance')) {
+      this.db.exec(`ALTER TABLE correction_records ADD COLUMN provenance TEXT`);
+    }
     if (!recordColumns.some((column) => column.name === 'route_cluster_id')) {
       this.db.exec(`ALTER TABLE correction_records ADD COLUMN route_cluster_id TEXT`);
     }
@@ -397,6 +421,7 @@ export class CorrectionLedger {
    */
   record(input: RecordCorrectionInput): CorrectionRecord | null {
     try {
+      const provenance = correctionProvenance(input.provenance);
       const dedupeKey = CorrectionLedger.dedupeKey(input.kind, input.learning);
       const now = new Date().toISOString();
       const detectedAt = input.detectedAt ?? now;
@@ -408,8 +433,8 @@ export class CorrectionLedger {
         this.db
           .prepare(
             `INSERT INTO correction_occurrences
-               (dedupe_key, day_bucket, topic_id, message_id, session_id, deterministic_weight, detected_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+               (dedupe_key, day_bucket, topic_id, message_id, session_id, deterministic_weight, detected_at, provenance)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             dedupeKey,
@@ -419,6 +444,7 @@ export class CorrectionLedger {
             input.sessionId ?? null,
             input.deterministicWeight,
             detectedAt,
+            provenance,
           );
 
         // Bounded forensic log — prune occurrence rows for this key beyond the
@@ -440,16 +466,17 @@ export class CorrectionLedger {
         const row = this.db
           .prepare(
             `INSERT INTO correction_records
-               (id, dedupe_key, kind, occurrence_count, detected_at, learning, scrubbed_summary,
+               (id, dedupe_key, kind, occurrence_count, detected_at, learning, scrubbed_summary, provenance,
                 day_bucket, deterministic_weight, llm_confidence, topic_id, session_id,
                 status, reopen_count, created_at, updated_at, version)
              VALUES
-               (@id, @dedupeKey, @kind, 1, @detectedAt, @learning, @scrubbedSummary,
+               (@id, @dedupeKey, @kind, 1, @detectedAt, @learning, @scrubbedSummary, @provenance,
                 @dayBucket, @deterministicWeight, @llmConfidence, @topicId, @sessionId,
                 'open', 0, @createdAt, @updatedAt, 1)
              ON CONFLICT(dedupe_key) DO UPDATE SET
                occurrence_count = occurrence_count + 1,
                detected_at = excluded.detected_at,
+               provenance = excluded.provenance,
                day_bucket = excluded.day_bucket,
                -- keep the strongest deterministic weight seen for this key
                deterministic_weight = MAX(deterministic_weight, excluded.deterministic_weight),
@@ -463,6 +490,7 @@ export class CorrectionLedger {
             id,
             dedupeKey,
             kind: input.kind,
+            provenance,
             detectedAt,
             learning: input.learning,
             scrubbedSummary: input.scrubbedSummary,
@@ -832,6 +860,7 @@ export class CorrectionLedger {
       id: r.id as string,
       dedupeKey: r.dedupe_key as string,
       kind: r.kind as CorrectionKind,
+      provenance: correctionProvenance(r.provenance),
       occurrenceCount: r.occurrence_count as number,
       detectedAt: r.detected_at as string,
       learning: (r.learning as string) ?? '',
