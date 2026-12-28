@@ -35,6 +35,8 @@ export interface ProjectMetric {
   countedBy?: string;
   /** What one case is called, singular and plural: ['gate opening', 'gate openings']. */
   caseName?: [string, string];
+  /** One sentence in the project's own words about what the number does not show. */
+  note?: string;
   /** Stands beside the leading number at the top of the page. */
   first?: boolean;
   /** Momentum milestone id -> the value that reaches it. */
@@ -171,6 +173,7 @@ export function checkDefinitions(defs: ReadonlyArray<ProjectMetric>): string[] {
     if (!d.name.trim() || d.name.trim().split(/\s+/).length > 7) out.push(`${d.id}: the name has one to seven words.`);
     if (d.goalFrom !== undefined && !(typeof d.goalFrom === 'string' && /^\d{4}-\d\d-\d\d$/.test(d.goalFrom) && Number.isFinite(Date.parse(d.goalFrom)))) out.push(`${d.id}: goalFrom is the day the goal is set, like 2026-01-31.`);
     if (d.caseName !== undefined && !(Array.isArray(d.caseName) && d.caseName.length === 2 && d.caseName.every((x) => typeof x === 'string' && x.trim()))) out.push(`${d.id}: caseName is one case and several, like ["walk", "walks"].`);
+    if (d.note !== undefined && (typeof d.note !== 'string' || !d.note.trim() || d.note.length > 200)) out.push(`${d.id}: the note is one sentence, at most 200 characters.`);
     if (d.countedBy !== undefined && (typeof d.countedBy !== 'string' || !d.countedBy.trim())) out.push(`${d.id}: countedBy names who counted.`);
     if (!Number.isFinite(d.target)) out.push(`${d.id}: the target is not a number.`);
     if (!(d.freshForMinutes >= 15) || !Number.isFinite(d.freshForMinutes)) out.push(`${d.id}: a reading must count for at least 15 minutes.`);

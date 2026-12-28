@@ -39,7 +39,7 @@ describe('project metrics are alive', () => {
     fs.writeFileSync(path.join(stateDir, 'project-metrics/telegram-1234.json'), JSON.stringify({ conversationKey: CK, picture: 'stopwatch', metrics: [
       { ...metric, id: 'response', role: 'result', reader: { program, args: ['2400'] } },
       { ...metric, id: 'missing', name: 'Missed plants', role: 'counter', kind: 'hold', unit: '%', target: 0, reader: { program, args: ['0'] } }] }));
-    service = startProjectMetrics({ stateDir, projectDir: dir, port: 0, authToken: 'e2e-token', acting: () => true, projects: () => [{ key: CK, title: 'Garden' }], milestones: () => [], onReading: (k) => { heard.push(k); } });
+    service = startProjectMetrics({ stateDir, projectDir: dir, port: 0, authToken: 'e2e-token', ...{ acting: () => true }, projects: () => [{ key: CK, title: 'Garden' }], milestones: () => [], onReading: (k) => { heard.push(k); } });
     expect(await service.tick()).toBe(2);
     expect(heard).toEqual([CK, CK]);
     const r = await request(server.getApp()).get(one).set(AUTH);
@@ -49,12 +49,43 @@ describe('project metrics are alive', () => {
     expect((await request(server.getApp()).get('/work/projects/metrics').set(AUTH)).body.projects).toHaveLength(1);
     // After a restart the pin hears once of the numbers that already stand, and can read them at that moment.
     const seen: unknown[] = [];
-    service = startProjectMetrics({ stateDir, projectDir: dir, port: 0, authToken: 'e2e-token', acting: () => true, projects: () => [{ key: CK, title: 'Garden' }], milestones: () => [], onReading: (k) => { seen.push(getProjectMetrics()?.summary(k).state); } });
+    service = startProjectMetrics({ stateDir, projectDir: dir, port: 0, authToken: 'e2e-token', ...{ acting: () => true }, projects: () => [{ key: CK, title: 'Garden' }], milestones: () => [], onReading: (k) => { seen.push(getProjectMetrics()?.summary(k).state); } });
     expect(seen).toEqual(['ok']);
     const restored = await request(server.getApp()).get(one).set(AUTH).expect(200);
     expect(restored.body.metrics[0]).toMatchObject({ cases: 10, leftOut: 2 });
     expect([401, 403]).toContain((await request(server.getApp()).get(one)).status);
     expect((await request(server.getApp()).post(one).set(AUTH).send({ value: 1 })).status).toBe(404);
+  });
+  it('shows verified words only on the authenticated project page and omits them from peer measurements', async () => {
+    const words = 'Shorter garden waits.';
+    const timestamp = '2026-12-01T02:00:00Z';
+    fs.writeFileSync(path.join(stateDir, 'project-metrics/purposes.json'), JSON.stringify({ [CK]: { words, message: '42' } }));
+    const store = { isReady: () => true, getMessageByNumber: (topicId: number, messageId: number) => ({
+      topicId, messageId, fromUser: true, telegramUserId: 7, text: words, timestamp, sessionName: null }) };
+    service = startProjectMetrics({ stateDir, projectDir: dir, port: 0, authToken: 'e2e-token',
+      projects: () => [{ key: CK, title: 'Garden' }], milestones: () => [], ownerId: () => 7, purposeStore: () => store });
+    expect([401, 403]).toContain((await request(server.getApp()).get(one)).status);
+    expect((await request(server.getApp()).get(one).set(AUTH)).body.purpose).toEqual({ words, date: timestamp });
+    for (const query of ['', '?scope=local']) {
+      expect(JSON.stringify((await request(server.getApp()).get('/work/projects/metrics' + query).set(AUTH)).body)).not.toContain(words);
+    }
+  });
+  it('serves a paired definition error without forwarding it again or running its reader here', async () => {
+    const project = { key: 'telegram:5678', title: 'Orchard' };
+    let asked = 0;
+    service = startProjectMetrics({ stateDir, projectDir: dir, port: 0, authToken: 'e2e-token', ...{ acting: () => true },
+      projects: () => [project], milestones: () => [],
+      elsewhere: async () => { asked++; return { away: [], views: [{ machineId: 'm0', view: { ...project, measuredOn: 'Shelf', colour: 'grey', decidedBy: null, state: 'definition-refused', picture: null, metrics: [], problems: ['Missing target'] } }] }; },
+    });
+    const local = '/work/projects/metrics?scope=local';
+    expect((await request(server.getApp()).get(local).set(AUTH)).body.projects).toEqual([]);
+    expect(asked).toBe(0);
+    const r = await request(server.getApp()).get('/work/projects/metrics').set(AUTH);
+    expect(r.status).toBe(200);
+    expect(r.body.projects).toMatchObject([{ ...project, measuredOn: 'Shelf', state: 'definition-refused' }]);
+    expect(asked).toBe(1);
+    expect((await request(server.getApp()).get(local).set(AUTH)).body.projects).toEqual([]);
+    expect([401, 403]).toContain((await request(server.getApp()).get(local)).status);
   });
   it('a reader gets this server\'s key and nothing else of the environment, and a hung one is ended', async () => {
     process.env.PM_E2E_OTHER = 'x';

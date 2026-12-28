@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error — a dashboard module without types
-import { alerts, amountText, beside, colourOf, confirmedText, facts, goalText, headline, inOrder, measuredValue, projectIn, sentence, trend, underText, verdictWords } from '../../dashboard/console/project-metrics-model.js';
+import { alerts, amountText, beside, casesText, colourOf, confirmedText, facts, goalText, headline, inOrder, measuredValue, projectIn, purposeOf, sentence, trend, underText, verdictWords } from '../../dashboard/console/project-metrics-model.js';
 
 const NOW = Date.UTC(2026, 11, 28, 20); const DAY = 86_400_000;
 const m = (o: any = {}) => ({ id: 'a', name: 'Gate opening', role: 'result', kind: 'climb', unit: 'ms', better: 'down', target: 300, due: NOW + DAY, days: [], steps: [], ...o, verdict: { colour: 'amber', why: 'too-early', value: 2400, measuredAt: NOW, progress: 0, estimate: null, ...o.verdict } });
@@ -27,6 +27,34 @@ describe('what the metrics page says', () => {
     expect(underText(m({ cases: 1, countedBy: 'Ada', confirmed: 'no', caseName: ['walk', 'walks'] }))).toBe('Ada counted this by hand on Dec 28 · 1 walk');
     expect(underText(m({ cases: 1200, leftOut: 2, confirmed: 'no' }))).toMatch(/^Measured .* · 1,200 cases, 2 left out · measurement method awaits independent review$/);
     expect(underText(m({ confirmed: 'yes' }))).toMatch(/^Measured [^·]*$/);
+  });
+  it('quotes the owner with the day, and never puts what we wrote into quotation marks', () => {
+    expect(purposeOf).toBeTypeOf('function');
+    expect(purposeOf({ purpose: { words: 'The gate should open at once', date: new Date(2026, 11, 2, 12).toISOString(), goal: 'Under 300 ms.', goalYours: 'Under one second.' } })).toEqual({ line: '“The gate should open at once”', by: 'You, Dec 2', goals: [['Goal you set', 'Under one second.'], ['Goal, proposed by us', 'Under 300 ms.']] });
+    expect(purposeOf({ purpose: { serves: 'It serves the harvest', date: new Date(2026, 11, 2, 12).toISOString() } })).toEqual({ line: 'It serves the harvest', by: null, goals: [] });
+    expect(purposeOf({})).toEqual({ line: null, by: null, goals: [] });
+  });
+  it('says when a dated step passed unreached, and that nobody knows when the number is not fresh', () => {
+    const at = (steps: any[], verdict: any = {}, now = NOW) => alerts({ state: 'ok', metrics: [m({ steps, verdict })] }, now);
+    const missed = { nodeId: 'n1', value: 1000, due: NOW - 2 * DAY, reachedAt: null };
+    expect(at([missed])).toEqual([{ colour: 'red', text: 'Gate opening: 1.0 s due Dec 26, now 2.4 s' }]);
+    // Old or missing readings: unknown, never "missed".
+    for (const verdict of [{ colour: 'grey', why: 'stale' }, { colour: 'grey', why: 'never-measured', value: null }]) expect(at([missed], verdict)).toEqual([{ colour: 'grey', text: 'Gate opening: 1.0 s due Dec 26, not known if reached' }]);
+    // Not yet due, without a day, reached, or already past it and only waiting for its confirmation.
+    for (const o of [{ due: NOW + DAY }, { due: null }, { reachedAt: '2026-12-25T10:00:00Z' }, { value: 2400 }]) expect(at([{ ...missed, ...o }])).toEqual([]);
+    // A step the value is already past must not hide a later one that was missed.
+    const two = (a: number, b: number) => [{ ...missed, value: a, due: NOW - 8 * DAY }, { ...missed, nodeId: 'n2', value: b }];
+    expect(at(two(420, 350), { value: 400 })).toEqual([{ colour: 'red', text: 'Gate opening: 350 ms due Dec 26, now 400 ms' }]);
+    expect(alerts({ state: 'ok', metrics: [m({ unit: 'trees', better: 'up', target: 80, steps: two(40, 60), verdict: { value: 52 } })] }, NOW)).toEqual([{ colour: 'red', text: 'Gate opening: 60 trees due Dec 26, now 52 trees' }]);
+    // Just beside the step, rounding never shows the step's own value.
+    expect(at([missed], { value: 1040 })[0].text).toBe('Gate opening: 1.0 s due Dec 26, now 1040 ms');
+    // Of several, the one that was due first.
+    expect(at([{ ...missed, value: 500, due: NOW - DAY }, missed])).toHaveLength(1);
+    expect(at([{ ...missed, value: 500, due: NOW - DAY }, missed])[0].text).toContain('1.0 s due');
+  });
+  it('names the cases of a number, one and several, and says nothing when there are none', () => {
+    const c = (cases: any, o = {}) => casesText(m({ cases, caseName: ['walk', 'walks'], ...o }));
+    expect([c(1), c(33, { leftOut: 2 }), c(null)]).toEqual(['1 walk', '33 walks, 2 left out', null]);
   });
   it('puts the numbers marked for the top beside the leading one, never the leading one twice', () => {
     expect(beside).toBeTypeOf('function');

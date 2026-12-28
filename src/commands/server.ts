@@ -34207,7 +34207,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               });
               const topicOf = (ck: string): number | null => { const m = /^telegram:(\d+)$/.exec(ck); return m ? Number(m[1]) : null; };
               const paTelegram = telegram;
-              const { getProjectMetrics, startProjectMetrics } = await import('../server/projectMetricsWiring.js');
+              const { getProjectMetrics, otherMachines, startProjectMetrics } = await import('../server/projectMetricsWiring.js');
               const { foldProjectMomentum } = await import('../core/ProjectMomentumFold.js');
               _projectAppsRuntime = new ProjectAppsRuntime({
                 emit: (recordKey, build) => paEmitter.emit(paStore.PROJECT_APP_STORE_KEY, recordKey, build),
@@ -34268,8 +34268,10 @@ export async function startServer(options: StartOptions): Promise<void> {
                 },
               });
               startProjectMetrics({
+                purposeStore: () => topicMemory, ownerId: () => _memoryTelegramOwner?.(),
                 stateDir: config.stateDir, projectDir: config.projectDir, port: config.port, authToken: config.authToken ?? '',
-                acting: () => { try { return paLease.holdsLease(); } catch { return false; } }, // @silent-fallback-ok — when unsure this machine measures nothing
+                machineName: () => _listPoolMachines?.().find((m) => m.machineId === meshSelfId)?.nickname || os.hostname(),
+                elsewhere: otherMachines({ config, resolvePeerUrls: () => _resolvePeerUrls?.() ?? [], recordRopeResult: (...args) => _recordRopeResult?.(...args) }),
                 projects: () => _cosLoop?.projectsOverview()?.map((p) => ({ key: p.conversationKey, title: p.title })) ?? [],
                 milestones: (ck) => (_metricsMomentum ? foldProjectMomentum(ck, _metricsMomentum().entries).nodes : []),
                 onReading: (ck) => { _projectAppsRuntime?.invalidateWork(); void _projectAppsRuntime?.ensureMetricsPin(ck); },

@@ -2,7 +2,8 @@
 import { execFile } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { ProjectMetricsService, type ProjectMetricsDeps } from './ProjectMetricsService.js';
+import { ProjectMetricsService, type ProjectMetricsDeps, type ProjectMetricsView, type PeerMeasurement } from './ProjectMetricsService.js';
+import { poolFanOut, type FanOutCtx } from './poolFanOut.js';
 
 /** One reader may ask its source several times; a hung one ends here and reads as unreadable. */
 export const READER_LIMIT_MS = 100_000;
@@ -19,6 +20,24 @@ export function readerRunner(o: { cwd: string; port: number; authToken: string; 
     // The apps come first: a reader only takes what they leave.
     try { if (child.pid) os.setPriority(child.pid, 10); } catch { /* @silent-fallback-ok — already ended, or not allowed: it runs at ordinary priority */ }
   });
+}
+
+/** Only a successful local listing can confirm a file is gone. A restarting peer can answer 503. */
+export function otherMachines(ctx: FanOutCtx): NonNullable<ProjectMetricsDeps['elsewhere']> {
+  return async () => {
+    const views: PeerMeasurement[] = []; const away: string[] = [];
+    await poolFanOut(ctx, {
+      path: '/work/projects/metrics?scope=local', peerTimeoutMs: 4_000, fanOutDeadlineMs: 6_000, maxBytes: 4 * 1024 * 1024,
+      accept: (body, peer) => {
+        if (!Array.isArray(body.projects) || body.projects.some((v) => !v || typeof v.key !== 'string' || (v.state !== 'ok' && v.state !== 'definition-refused') ||
+          !Array.isArray(v.metrics) || v.metrics.some((m: ProjectMetricsView['metrics'][number]) => !m?.verdict || !Number.isFinite(m.freshForMinutes)))) return 'invalid-body';
+        for (const v of body.projects as ProjectMetricsView[]) views.push({ machineId: peer.machineId, view: v });
+        return null;
+      },
+      onResult: (peer, ok) => { if (!ok) away.push(peer.machineId); },
+    });
+    return { views, away };
+  };
 }
 
 export function startProjectMetrics(d: Omit<ProjectMetricsDeps, 'run'> & { port: number; authToken: string }): ProjectMetricsService {

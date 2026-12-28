@@ -2,11 +2,14 @@
  * Project metrics, the live half: runs each project's reader programs, keeps the readings and answers the page.
  *
  * A project's numbers stand in `<state>/project-metrics/<conversation key>.json`. The server runs the named program and
- * writes the reading itself; no route takes a number. One program at a time, on the machine that holds the lease.
+ * writes the reading itself; no route takes a number. One program at a time, on the machine whose disk
+ * holds the project's metrics file (its programs and their sources stand there too), whoever holds the lease. Every other
+ * machine asks for the finished view and keeps it for a few minutes.
  * Colours: src/core/ProjectMetrics.ts. Dates: Project Momentum's milestones.
  */
 import { definitionHash, milestoneRule, parseMetricSpec, readMilestone } from '../core/ProjectMetricMilestone.js';
 import type { SourceReading } from '../core/MomentumWaitCheck.js';
+import { ProjectPurposes, type ProjectPurpose, type PurposeStore } from './projectPurposes.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,13 +25,21 @@ export interface ProjectMetricsDefinition { conversationKey: string; picture: Me
 export interface StoredReading extends MetricReading { key: string; id: string; recordedAt: number; worst?: number; leftOut?: number; why?: string; reader: string }
 export interface Milestone { nodeId: string; target: string; status: string; completedAt?: string | null }
 
+export interface PeerMeasurement { machineId: string; view: ProjectMetricsView }
+interface PeerRound { views: PeerMeasurement[]; away: string[] }
+const newestMeasurement = ({ view }: PeerMeasurement): number =>
+  view.metrics.reduce((at, m) => Math.max(at, m.verdict.measuredAt ?? -Infinity), -Infinity);
+
 export interface ProjectMetricsDeps {
   stateDir: string;
   /** Programs must lie inside it. */
   projectDir: string;
   now?: () => number;
-  /** This machine runs the programs and writes. */
-  acting: () => boolean;
+  machineName?: () => string;
+  ownerId?: () => number | undefined;
+  purposeStore?: () => PurposeStore | undefined;
+  /** What the agent's other machines measure, and which machines did not answer. Absent: there is no other machine. */
+  elsewhere?: () => Promise<PeerRound>;
   projects: () => Array<{ key: string; title: string }>;
   milestones: (conversationKey: string) => Milestone[];
   /** Runs one program without a shell; resolves with what it printed, also after a non-zero exit. */
@@ -56,11 +67,14 @@ export interface MetricView extends Omit<MetricDefinition, 'reader' | 'steps'> {
   /** Has a second reader confirmed the program behind the newest reading? `changed`: another version of it was confirmed. */
   confirmed: 'yes' | 'changed' | 'no';
 }
+/** What the project is for: the owner's own words with their day, a goal the owner set, and the goal the agent derived. */
 export interface ProjectMetricsView {
+  purpose?: ProjectPurpose;
+  measuredOn?: string;
   key: string; title: string; colour: MetricColour;
   /** The result the colour comes from. */
   decidedBy: string | null;
-  state: 'ok' | 'not-measured-yet' | 'definition-refused';
+  state: 'ok' | 'not-measured-yet' | 'definition-refused' | 'not-answering';
   picture: MetricPicture | null;
   metrics: MetricView[];
   /** Why the definition was refused, in plain words (the project's session repairs it). */
@@ -69,6 +83,9 @@ export interface ProjectMetricsView {
 
 const DAY = 86_400_000;
 const KEEP_DAYS = 120;
+const ELSEWHERE_EVERY = 5 * 60_000;
+/** A view from another machine is shown this long; then the page says that the machine doesn't answer. */
+const ELSEWHERE_KEPT = 15 * 60_000;
 /** The source's clock may run ahead by this much. */
 const FUTURE_SLACK = 5 * 60_000;
 const fileOf = (key: string) => `${key.replace(/[^A-Za-z0-9]+/g, '-')}.json`;
@@ -96,17 +113,33 @@ const put = (all: Map<string, StoredReading[]>, r: StoredReading): void => { con
 export class ProjectMetricsService {
   /** Readings by project and number, so one number's answer never walks through all the others. */
   private readings: Map<string, StoredReading[]> | null = null;
+  private readonly elsewhere = new Map<string, PeerMeasurement & { seenAt: number; expired: boolean }>();
+  private lookedAt = -Infinity;
+  private looking: Promise<void> | null = null;
   private busy = false;
   /** Last try per number, also a failed one: a full disk must not start the program every minute. */
   private readonly tried = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
+  private readonly purposes = new ProjectPurposes();
+
+  async purpose(key: string): Promise<ProjectPurpose | undefined> {
+    return this.purposes.get(this.d.stateDir, key, this.d.ownerId?.(), this.d.purposeStore?.());
+  }
+
   constructor(private readonly d: ProjectMetricsDeps) {}
 
   private now(): number { return this.d.now ? this.d.now() : Date.now(); }
   private get dir(): string { return path.join(this.d.stateDir, 'project-metrics'); }
   private get log(): string { return path.join(this.dir, 'readings.jsonl'); }
 
-  start(everyMs = 60_000): void { if (!this.timer) { this.timer = setInterval(() => { void this.tick(); }, everyMs); this.timer.unref?.(); } }
+  start(everyMs = 60_000): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => {
+      this.purposes.invalidate(); // Recheck removals even when the purpose file has not changed.
+      void this.tick();
+    }, everyMs);
+    this.timer.unref?.();
+  }
   stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }
 
   /** A project's definition: accepted, refused with reasons, or null when it has none. */
@@ -176,7 +209,7 @@ export class ProjectMetricsService {
     this.busy = true;
     let ran = 0;
     try {
-      if (!this.d.acting()) return 0;
+      await this.lookElsewhere(ELSEWHERE_EVERY);
       for (const { key } of this.d.projects()) {
         for (const m of this.definition(key)?.def?.metrics ?? []) {
           try { if (await this.measure(key, m)) ran++; } catch (e) { this.trouble(`${key} ${m.id}`, e); } // @silent-fallback-ok — trouble() reports it, and the number goes grey by its age
@@ -190,7 +223,7 @@ export class ProjectMetricsService {
 
   private async measure(key: string, m: MetricDefinition): Promise<boolean> {
     const file = m.reader ? this.program(m) : null;
-    if (!file || !this.d.acting()) return false;
+    if (!file) return false;
     const mine = this.of(key, m.id); const id = `${key} ${m.id}`;
     const kept = mine[mine.length - 1]; const last = Math.max(kept?.recordedAt ?? 0, this.tried.get(id) ?? 0);
     const wait = (m.freshForMinutes * 60_000) / (kept && kept.value !== null && kept.recordedAt >= last ? 2 : 8);
@@ -227,7 +260,7 @@ export class ProjectMetricsService {
     });
     const j = judgeProject(inputs, this.now()); const sure = this.confirmations(key);
     return {
-      key, title, colour: j.colour, decidedBy: j.decidedBy, state: 'ok', picture: d.def.picture, problems: [],
+      key, title, measuredOn: this.d.machineName?.(), colour: j.colour, decidedBy: j.decidedBy, state: 'ok', picture: d.def.picture, problems: [],
       metrics: inputs.map(({ metric, readings, due }) => {
         const { reader, steps, ...m } = metric; const newest = readings[readings.length - 1] as StoredReading | undefined; const by = Object.hasOwn(sure, m.id) ? sure[m.id] : undefined;
         return {
@@ -241,13 +274,13 @@ export class ProjectMetricsService {
   }
 
   milestoneRule(key: string, nodeId: string, spec: string): string | null {
-    const d = this.d.acting() && this.definition(key)?.def;
+    const d = this.definition(key)?.def;
     return d ? milestoneRule(d.metrics, nodeId, spec) : null;
   }
 
   /** Has this milestone's number been reached? Only the machine that runs the programs can tell. */
   milestone(key: string, nodeId: string, spec: string): SourceReading {
-    if (!this.d.acting()) return { ok: false, reason: 'metrics-on-another-machine' };
+    if (this.far(key)) return { ok: false, reason: 'metrics-on-another-machine' };
     const d = this.definition(key)?.def;
     return d ? readMilestone(d.metrics.map((metric) => ({ metric, readings: this.of(key, metric.id), program: this.fingerprint(metric) })), nodeId, spec, this.now()) : { ok: false, reason: 'metrics-definition-missing' };
   }
@@ -259,21 +292,96 @@ export class ProjectMetricsService {
     return at.length ? Math.max(...at) || null : null;
   }
 
-  /** The readings stand on the machine that runs the programs; any other one must not answer "never measured". */
-  here(): boolean { return this.d.acting(); }
+  /** Is this project measured here? */
+  here(key: string): boolean { return this.definition(key) !== null; }
+
+  /** Another machine's view of a project this one has no file for, while it is young enough to be true. */
+  private far(key: string): ProjectMetricsView | null {
+    const f = this.elsewhere.get(key);
+    if (!f || f.expired || this.here(key) || this.now() - f.seenAt > ELSEWHERE_KEPT) return null;
+    const expired = (m: MetricView) => m.verdict.measuredAt !== null && this.now() - m.verdict.measuredAt > m.freshForMinutes * 60_000;
+    if (f.view.metrics.some(expired)) {
+      return { ...f.view, colour: 'grey', metrics: f.view.metrics.map((m) => expired(m)
+        ? { ...m, verdict: { ...m.verdict, colour: 'grey', why: 'stale', value: null } } : m) };
+    }
+    return f.view;
+  }
+
+  /** Asks the other machines for the projects without a file here, at most once in `every` ms. A miss never renews a cached measurement. */
+  lookElsewhere(every: number): Promise<void> {
+    // Whoever comes while a round is under way waits for that round.
+    return (this.looking ??= this.look(every).finally(() => { this.looking = null; }));
+  }
+
+  private async look(every: number): Promise<void> {
+    if (!this.d.elsewhere) return;
+    // Even a throttled read can cross the age limit. Invalidate the Work row once.
+    for (const [key, cached] of this.elsewhere) {
+      if (!cached.expired && this.now() - cached.seenAt > ELSEWHERE_KEPT) {
+        cached.expired = true;
+        this.d.onReading?.(key);
+      }
+    }
+    if (this.now() - this.lookedAt < every) return;
+    const mine = new Set(this.d.projects().filter((p) => !this.here(p.key)).map((p) => p.key));
+    for (const key of this.elsewhere.keys()) if (!mine.has(key)) this.elsewhere.delete(key);
+    if (!mine.size) return;
+    this.lookedAt = this.now();
+    let got: PeerRound;
+    try { got = await this.d.elsewhere(); }
+    catch (e) {
+      // @silent-fallback-ok — trouble() reports it. No peer confirmed a removal, and every cached view still expires.
+      this.trouble('asking the other machines', e);
+      return;
+    }
+    const latest = new Map<string, PeerMeasurement>();
+    for (const candidate of got.views) {
+      const key = candidate.view.key;
+      if (!mine.has(key) || this.here(key)) continue;
+      const prior = latest.get(key);
+      if (!prior || newestMeasurement(candidate) > newestMeasurement(prior) ||
+          (newestMeasurement(candidate) === newestMeasurement(prior) && candidate.machineId < prior.machineId)) latest.set(key, candidate);
+    }
+    for (const [key, cached] of this.elsewhere) {
+      if (got.away.includes(cached.machineId)) {
+        const other = latest.get(key);
+        if (other && !cached.expired && newestMeasurement(other) <= newestMeasurement(cached)) latest.delete(key);
+      } else if (!latest.has(key)) {
+        this.elsewhere.delete(key);
+        this.d.onReading?.(key);
+      }
+    }
+    for (const [key, chosen] of latest) {
+      const was = this.far(key);
+      this.elsewhere.set(key, { ...chosen, seenAt: this.now(), expired: false });
+      if (JSON.stringify(was) !== JSON.stringify(chosen.view)) this.d.onReading?.(key);
+    }
+  }
+
+  /** What this machine can say: its own numbers, or another machine's young view under this machine's title. */
+  private seen(key: string, title: string): ProjectMetricsView {
+    const f = this.far(key);
+    if (f) return { ...f, title, purpose: undefined }; // Never trust attribution from a peer.
+    const v = this.view(key, title);
+    // Known from another machine that has gone quiet: "not measured yet" would be untrue.
+    return !this.here(key) && this.elsewhere.has(key) ? { ...v, state: 'not-answering', measuredOn: this.elsewhere.get(key)?.view.measuredOn } : v;
+  }
 
   /** One of the agent's own projects, or null. */
-  project(key: string): ProjectMetricsView | null { const p = this.d.projects().find((x) => x.key === key); return p ? this.view(p.key, p.title) : null; }
+  project(key: string): ProjectMetricsView | null { const p = this.d.projects().find((x) => x.key === key); return p ? this.seen(p.key, p.title) : null; }
 
-  overview(): ProjectMetricsView[] { return this.d.projects().map((p) => this.view(p.key, p.title)); }
+  overview(): ProjectMetricsView[] { return this.d.projects().map((p) => this.seen(p.key, p.title)); }
+
+  /** For another machine: only what is measured here. */
+  own(): ProjectMetricsView[] { return this.d.projects().filter((p) => this.here(p.key)).map((p) => this.view(p.key, p.title)); }
 
   /** The project row's line. `pending` until a number was measured, so nothing empty is pinned. */
   summary(key: string): { state: 'pending'; why?: string } | { state: 'ok'; headline: string; counts: []; asOf: string } {
-    const v = this.view(key, '');
+    const v = this.seen(key, '');
     const has = (x: MetricView | undefined) => (x && x.verdict.value !== null ? x : undefined);
     const result = v.metrics.find((x) => x.id === v.decidedBy);
     const m = has(result) ?? v.metrics.find((x) => x.role !== 'counter' && has(x));
-    if (!m && !this.d.acting()) return { state: 'pending' }; // the readings stand on another machine: not known here
+    if (!m && v.state === 'not-answering') return { state: 'pending' }; // measured on another machine: not known here
     if (!m) return { state: 'pending', why: 'Waiting for the first measurement.' };
     const say = (n: number) => `${n}${m.unit === '%' ? '%' : ` ${m.unit}`}`.trim();
     // One decimal is enough in a line, but rounding never puts a value onto its goal.
