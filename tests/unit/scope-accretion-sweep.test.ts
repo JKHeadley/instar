@@ -12,7 +12,10 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
 import * as path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import {
   classifyArtifactPath,
   companionParentPath,
@@ -179,6 +182,26 @@ describe('runAccretionSweep (R31/R41/R48)', () => {
     expect(byPath.get('docs/specs/created-then-deleted.md')).toMatchObject({ cls: 'deliverable', deleted: true, committed: true });
     expect(byPath.get('docs/specs/still-here.md')).toMatchObject({ cls: 'deliverable', committed: false });
     expect(byPath.has('src/core/Ignored.ts')).toBe(false);
+  });
+
+  it('leaves out what was changed or missing before the run began, and keeps what the run changed', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'accretion-age-'));
+    try {
+      fs.mkdirSync(path.join(root, 'docs', 'specs'), { recursive: true });
+      const file = path.join(root, 'docs', 'specs', 'made-up.md');
+      fs.writeFileSync(file, 'text\n');
+      const changedAt = fs.statSync(file).ctimeMs;
+      fs.utimesSync(file, new Date(0), new Date(0)); // a set-back date does not hide it
+      const look = async (startedMs: number, startSha: string | null = 'aaaa111') => {
+        const at = new Date(startedMs).toISOString();
+        const res = await runAccretionSweep(record({ workDir: root, baseRoots: [{ root, startSha, shared: false }], startedAt: at, registeredAt: at }), sweepDeps({ status: '?? docs/specs/made-up.md\n D docs/specs/long-gone.md\n' }));
+        return res.artifacts.map((a) => a.path);
+      };
+      expect(await look(changedAt + 60_000)).toEqual([]);
+      expect(await look(changedAt - 60_000)).toEqual(['docs/specs/made-up.md']);
+      // Without a start commit nothing else would see a file that the run committed and removed.
+      expect(await look(changedAt + 60_000, null)).toEqual(['docs/specs/long-gone.md']);
+    } finally { SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'tests/unit/scope-accretion-sweep.test.ts' }); }
   });
 
   it('out-of-allowlist docs set the advisory suspected flag without entering the set', async () => {
