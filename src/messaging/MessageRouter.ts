@@ -174,6 +174,8 @@ export interface HolderRefusalAuditRow {
 interface WaitingReport { envelope: MessageEnvelope; claim: DeliveryAttemptClaim }
 /** A held report is typed this long before its own time limit ends: the retry pass looks every two minutes. */
 const HELD_REPORT_MARGIN_MS = 5 * 60_000;
+/** How long before a start of the server a letter may have been saved and still be handed over by it. */
+const CAUGHT_BY_START_MS = 60 * 60_000;
 /** Waiting reports beyond this many characters go into a text of their own, typed directly before. */
 const WAITING_TEXT_MAX_CHARS = 32_000;
 type TypedResult = Awaited<ReturnType<MessageDelivery['deliverToSession']>>;
@@ -216,6 +218,7 @@ export class MessageRouter implements IMessageRouter {
   private refusalAuditTail: Promise<void> = Promise.resolve();
   private refusalAuditReady: Promise<void> | null = null;
   private refusalAuditWarned = false;
+  private readonly startedAt = Date.now();
   private readonly generationLanes = new Map<string, Promise<void>>();
   /** Ids of held reports, read from the store once; each is read again before it is typed. */
   private readonly heldReports = new Set<string>();
@@ -414,10 +417,32 @@ export class MessageRouter implements IMessageRouter {
     await this.deliverSameAgentLocal(envelope, undefined, true);
   }
 
+  /**
+   * A letter to one of our own sessions here that the last run of the server saved shortly before this start and
+   * did not hand over. Older ones stay as they are: by then the sender has asked again or another way was found.
+   * It was never typed: the mark that it is being typed is saved first. A younger one belongs to its own send().
+   */
+  private caughtByTheStart(env: MessageEnvelope): boolean {
+    const { from, to, createdAt } = env.message;
+    const before = this.startedAt - Date.parse(createdAt);
+    return env.delivery.phase === 'sent' && before > 0 && before <= CAUGHT_BY_START_MS && Date.now() < this.expiryOf(env)
+      && from.agent === this.config.localAgent && to.agent === this.config.localAgent
+      && (to.machine === 'local' || to.machine === this.config.localMachine) && to.session !== '*' && to.session !== 'best';
+  }
+
   /** Recover persisted unfinished attempts; the exclusive wrapper rereads state. */
   async recoverPendingRelayed(): Promise<void> {
     let all: MessageEnvelope[] = [];
     try { all = await this.unfinishedInbox(); } catch { return; } // @silent-fallback-ok: unreadable persisted state grants no delivery authority
+    const caught = all.filter((env) => this.caughtByTheStart(env)).sort((a, b) => Date.parse(a.message.createdAt) - Date.parse(b.message.createdAt));
+    const words = new Set<string>();
+    for (const env of caught) {
+      const { from, to, subject, body } = env.message;
+      const same = JSON.stringify([from.session, to.session, subject, body]);
+      // A sender who saw an error and wrote again is heard once. No notice: the same words are handed over.
+      if (words.has(same)) await this.setPhase(env, 'failed', 'an equal letter from the same sender is handed over instead');
+      else { words.add(same); await this.deliverRelayed(env); }
+    }
     for (const env of all) {
       if (!env.delivery.deliveryPending) continue;
       if (['delivered', 'read', 'failed', 'expired', 'dead-lettered'].includes(env.delivery.phase)) continue;
