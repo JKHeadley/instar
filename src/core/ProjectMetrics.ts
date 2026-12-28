@@ -31,6 +31,8 @@ export interface ProjectMetric {
   minCases: number;
   /** The day (YYYY-MM-DD) on which the goal is set. While it stands here `target` is no goal yet, and the number is grey. */
   goalFrom?: string;
+  /** The day (YYYY-MM-DD) the first number is expected; shown only while there is none. One that is no day is not shown. */
+  firstOn?: string;
   /** Who counted by hand, for a number whose program reads a hand count. */
   countedBy?: string;
   /** What one case is called, singular and plural: ['gate opening', 'gate openings']. */
@@ -41,6 +43,8 @@ export interface ProjectMetric {
   first?: boolean;
   /** Momentum milestone id -> the value that reaches it. */
   steps?: Record<string, number>;
+  /** The day (YYYY-MM-DD) a step is due, for a step without a milestone of its own. A milestone's date always wins. */
+  stepDays?: Record<string, string>;
 }
 
 export interface MetricReading {
@@ -178,6 +182,7 @@ export function checkDefinitions(defs: ReadonlyArray<ProjectMetric>): string[] {
     if (!Number.isFinite(d.target)) out.push(`${d.id}: the target is not a number.`);
     if (!(d.freshForMinutes >= 15) || !Number.isFinite(d.freshForMinutes)) out.push(`${d.id}: a reading must count for at least 15 minutes.`);
     if (!(d.minCases >= 1) || !Number.isFinite(d.minCases)) out.push(`${d.id}: say how many cases a reading needs, at least one.`);
+    for (const [node, on] of Object.entries(d.stepDays ?? {})) if (!Object.hasOwn(d.steps ?? {}, node) || typeof on !== 'string' || new Date(Date.parse(on) || 0).toISOString().slice(0, 10) !== on) out.push(`${d.id}: stepDays names a day like 2026-01-31 for one of its steps (${node}).`);
     for (const [node, v] of Object.entries(d.steps ?? {})) if (!Number.isFinite(v)) out.push(`${d.id}: the step ${node} has no value.`);
   }
   return out.length ? out : provesColours(defs);
