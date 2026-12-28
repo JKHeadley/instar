@@ -33,7 +33,8 @@ import { AutoExpiryLedger } from '../core/AutoExpiryLedger.js';
 // ── Types ─────────────────────────────────────────────────────────
 
 export type CommitmentType = 'config-change' | 'behavioral' | 'one-time-action';
-export type CommitmentStatus = 'pending' | 'verified' | 'violated' | 'expired' | 'withdrawn' | 'delivered';
+export const COMMITMENT_STATUSES = ['pending', 'verified', 'violated', 'expired', 'withdrawn', 'delivered'] as const;
+export type CommitmentStatus = (typeof COMMITMENT_STATUSES)[number];
 export type CommitmentPriority = 'high' | 'normal' | 'low';
 export const COMMITMENT_PRIORITIES: readonly CommitmentPriority[] = ['high', 'normal', 'low'];
 export type PromiseEvidenceKind = 'commitment' | 'file' | 'commit' | 'pr' | 'message' | 'other';

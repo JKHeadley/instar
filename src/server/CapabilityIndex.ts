@@ -1305,7 +1305,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     build: () => ({
       enabled: true,
       endpoints: [
-        'GET /commitments — list commitments (filterable: ?status=active, ?scope=mesh, ?priority=high|normal|low|unset)',
+        'GET /commitments — list commitments (filterable: ?status=active or one status of the records, ?scope=mesh, ?priority=high|normal|low|unset)',
         'GET /commitments/:id — fetch a single commitment',
         'POST /commitments — open a new commitment',
         'PATCH /commitments/:id — update status/details',

@@ -155,6 +155,11 @@ describe('Commitments API lifecycle', () => {
       .set(auth())
       .expect(200);
     expect(activeAfter.body.commitments.map((c: any) => c.id)).not.toContain(id);
+
+    const pendingAfter = await request(app).get('/commitments?status=pending').set(auth()).expect(200);
+    expect(pendingAfter.body.commitments.map((c: any) => c.id)).not.toContain(id);
+    const unknown = await request(app).get('/commitments?status=open').set(auth()).expect(400);
+    expect(unknown.body.error).toContain('active, pending');
   });
 
   // ── C1+C2 "The Agent Carries the Loop" — feature is ALIVE (Testing Integrity

@@ -35,6 +35,8 @@ export interface OrderRouteDeps {
   waitingPromises?: (conversationKey: string) => Array<{ id: string; text: string }>;
 }
 
+/** What `GET /orders?state=` can ask for. Any other word is refused: ignoring it would send every order. */
+const STATES: readonly unknown[] = ['open', 'overdue', 'closed', 'unconfirmed'];
 /** A start text stays short: so many promises stand in it, the rest is a number. */
 const WAITING_SHOWN = 5;
 const oneLine = (text: string, max: number) => { const t = text.replace(/[\s<>]+/g, ' ').trim(); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
@@ -83,8 +85,9 @@ export function registerOrderRoutes(router: Router, deps: OrderRouteDeps): void 
         res.json({ schemaVersion: 1, machineId: deps.selfMachineId(), orders: svc.localForPeers(ref) });
         return;
       }
+      const state = req.query.state;
+      if (state !== undefined && !STATES.includes(state)) { res.status(400).json({ error: `state must be one of ${STATES.join(', ')}` }); return; }
       const { orders, unreadable } = await svc.list();
-      const state = typeof req.query.state === 'string' ? req.query.state : undefined;
       const issuer = typeof req.query.issuer === 'string' ? req.query.issuer : undefined;
       const assignee = typeof req.query.assignee === 'string' ? req.query.assignee : undefined;
       const now = Date.now();

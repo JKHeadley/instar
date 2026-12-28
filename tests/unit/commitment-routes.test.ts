@@ -127,6 +127,34 @@ describe('Commitment API routes (enabled)', () => {
     });
   });
 
+  describe('GET /commitments?status=', () => {
+    const rows = async (query: string): Promise<Array<{ id: string; status: string }>> => (await request(app).get(`/commitments${query}`).expect(200)).body.commitments;
+    const action = (userRequest: string) => tracker.record({ type: 'one-time-action', userRequest, agentResponse: 'ok', verificationMethod: 'manual' });
+
+    it('a status of the records gives only the rows that have it, also over every machine', async () => {
+      const open = action('water the pears');
+      const closed = action('water the plums');
+      tracker.withdraw(closed.id, 'done');
+      for (const scope of ['', '&scope=mesh']) {
+        for (const [status, mine, other] of [['pending', open.id, closed.id], ['withdrawn', closed.id, open.id]]) {
+          const found = await rows(`?status=${status}${scope}`);
+          expect([...new Set(found.map((c) => c.status))]).toEqual([status]);
+          expect(found.map((c) => c.id)).toContain(mine);
+          expect(found.map((c) => c.id)).not.toContain(other);
+        }
+      }
+      expect((await rows('')).map((c) => c.id)).toEqual(expect.arrayContaining([open.id, closed.id]));
+    });
+
+    it.each(['open', 'Active', '', 'active,pending'])('refuses the word "%s" and names the words that exist', async (word) => {
+      for (const scope of ['', '&scope=mesh']) {
+        const res = await request(app).get(`/commitments?status=${word}${scope}`);
+        expect(res.status).toBe(400);
+        expect(res.body).toEqual({ error: 'status must be one of active, pending, verified, violated, expired, withdrawn, delivered' });
+      }
+    });
+  });
+
   // ── GET /commitments/:id ───────────────────────────────
 
   describe('GET /commitments/:id', () => {
