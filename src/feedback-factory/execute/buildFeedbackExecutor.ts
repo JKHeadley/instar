@@ -23,7 +23,7 @@ import { DegradationReporter } from '../../monitoring/DegradationReporter.js';
 import type { FeedbackTriageRouteContext } from '../triage/buildFeedbackTriage.js';
 import type { AttentionInput } from '../triage/FeedbackTriageService.js';
 import { FeedbackExecuteStore } from './FeedbackExecuteStore.js';
-import { OwnFaultStore } from './ownFaults.js';
+import { OWN_FAULT_PREFIX, OwnFaultStore } from './ownFaults.js';
 import { FeedbackInitiativeConsumer } from '../drain/FeedbackInitiativeConsumer.js';
 import { FeedbackExecutorService, type ConfinedSessionPort, type ExecutorAdmission, type FeedbackExecutorServiceOptions, type IndependentReviewPort } from './FeedbackExecutorService.js';
 import { runCrossModelReview, resolveReviewerTimeoutMs, CONTEXT_BUDGET_BYTES, type ReviewerConfig } from '../../core/crossModelReviewer.js';
@@ -207,7 +207,7 @@ export function buildFeedbackExecutor(input: {
   tunnelConfigured?: () => boolean;
   /** Queue pace tick-row sink (writes only while queuePace resolves enabled). */
   paceTicks?: FeedbackExecutorServiceOptions['paceTicks'];
-  overrides?: Partial<Pick<FeedbackExecutorServiceOptions, 'git' | 'github' | 'runner' | 'deps' | 'sessions' | 'admission' | 'identityFacts' | 'commitIdentity' | 'clock' | 'sleep' | 'sessionWaitMs'>> & { homeDir?: string };
+  overrides?: Partial<Pick<FeedbackExecutorServiceOptions, 'reportsChecked' | 'git' | 'github' | 'runner' | 'deps' | 'sessions' | 'admission' | 'identityFacts' | 'commitIdentity' | 'clock' | 'sleep' | 'sessionWaitMs'>> & { homeDir?: string };
 }): FeedbackExecuteRouteContext {
   const { config } = input;
   const agentHome = path.resolve(config.projectDir);
@@ -297,6 +297,7 @@ export function buildFeedbackExecutor(input: {
   DegradationReporter.getInstance().setOwnFaultSink((fault) => { ownFaults.record(fault); });
 
   const service = new FeedbackExecutorService({
+    ...(input.overrides?.reportsChecked ? { reportsChecked: true } : {}),
     triageStore: input.triage.store,
     store,
     audit: input.triage.audit,
@@ -360,7 +361,9 @@ export async function disarmExecutorPrsWithoutExecutor(input: {
   const table = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='execution'").get();
   if (!table) return { checked: 0, disarmed: 0, failed: 0 };
   const states = [...OPEN_PR_STATES];
-  const rows = db.prepare(`SELECT attempt_id AS attemptId, pr_number AS prNumber FROM execution WHERE pr_number IS NOT NULL AND state IN (${states.map(() => '?').join(',')})`).all(...states) as Array<{ attemptId: string; prNumber: number }>;
+  // The draft of an own fault has no merge ordered, so there is nothing to turn off (a row from before that may be armed).
+  const rows = db.prepare(`SELECT attempt_id AS attemptId, pr_number AS prNumber FROM execution WHERE pr_number IS NOT NULL AND state IN (${states.map(() => '?').join(',')})
+    AND (state = 'merge-armed' OR cluster_id NOT LIKE '${OWN_FAULT_PREFIX}%')`).all(...states) as Array<{ attemptId: string; prNumber: number }>;
   if (rows.length === 0) return { checked: 0, disarmed: 0, failed: 0 };
   const git = input.git ?? new SafeAttemptGit();
   const github = input.github ?? new GhGateway({ cwd: input.stateDir, safeMergeScript: installedSafeMergeScript() });

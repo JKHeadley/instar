@@ -9757,7 +9757,7 @@ export function createRoutes(ctx: RouteContext): Router {
           console.warn(report.warning);
         }
       }
-      res.json({ restored: id, ...report });
+      res.json({ restored: id, restartNeeded: true, next: 'Restart the agent now. What it writes before the restart replaces the restored files.', ...report });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Restore failed' });
     }
@@ -9796,7 +9796,9 @@ export function createRoutes(ctx: RouteContext): Router {
           }
         }
       }
-      res.json(status);
+      const { filesLeftOut } = await import('../core/keysLeftOutOfSave.js');
+      const leftOut = filesLeftOut(ctx.config.stateDir);
+      res.json(leftOut.length ? { ...status, leftOutBecauseOfAKey: leftOut } : status);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Failed to get git status' });
     }

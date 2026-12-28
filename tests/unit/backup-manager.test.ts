@@ -29,6 +29,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { BackupManager } from '../../src/core/BackupManager.js';
 import { restoreMarkerFile } from '../../src/core/restoreMarker.js';
+import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 function createTempDir(): string {
@@ -468,6 +469,41 @@ describe('BackupManager', () => {
       // Relationships should be back
       expect(fs.existsSync(path.join(stateDir, 'relationships', 'alice.json'))).toBe(true);
       expect(JSON.parse(fs.readFileSync(path.join(stateDir, 'relationships', 'alice.json'), 'utf-8'))).toEqual({ name: 'alice' });
+    });
+  });
+
+  describe('the work of an agent on one machine', () => {
+    it('brings projects, promises, tasks and open notices back into an empty home', () => {
+      const files = ['initiatives.json', 'state/commitments.json', 'state/evolution/action-queue.json', 'state/attention-items.json'];
+      for (const file of files) {
+        fs.mkdirSync(path.dirname(path.join(stateDir, file)), { recursive: true });
+        fs.writeFileSync(path.join(stateDir, file), JSON.stringify({ from: file }));
+      }
+      const { id } = new BackupManager(stateDir).createSnapshot('manual');
+      const empty = createTempDir();
+      try {
+        fs.cpSync(path.join(stateDir, 'backups', id), path.join(empty, 'backups', id), { recursive: true });
+        new BackupManager(empty).restoreSnapshot(id);
+        for (const file of files) expect(JSON.parse(fs.readFileSync(path.join(empty, file), 'utf8'))).toEqual({ from: file });
+      } finally { cleanup(empty); }
+    });
+
+    it('gives restored promises a new identity, so another machine that had read further asks for all of them', () => {
+      const tracker = (dir: string) => new CommitmentTracker({ stateDir: dir, autoStartLoop: false }).getReplicationAdvert();
+      fs.mkdirSync(path.join(stateDir, 'state'), { recursive: true });
+      fs.writeFileSync(path.join(stateDir, 'state', 'commitments.json'), JSON.stringify({
+        version: 2, commitments: [], lastModified: '2030-01-01T00:00:00.000Z', replicationSeq: 480, storeIncarnation: 'before', tiedPagingRepair: 1,
+      }));
+      expect(tracker(stateDir)).toEqual({ incarnation: 'before', replicationSeq: 480 });
+      const { id } = new BackupManager(stateDir).createSnapshot('manual');
+      const empty = createTempDir();
+      try {
+        fs.cpSync(path.join(stateDir, 'backups', id), path.join(empty, 'backups', id), { recursive: true });
+        new BackupManager(empty).restoreSnapshot(id);
+        const back = tracker(empty);
+        expect(back?.replicationSeq).toBe(480);
+        expect(back?.incarnation).not.toBe('before');
+      } finally { cleanup(empty); }
     });
   });
 

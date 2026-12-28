@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GhGateway, runGitWithoutBlocking, SafeAttemptGit } from '../../../src/feedback-factory/execute/executorPorts.js';
+import { draftFiles, GhGateway, runGitWithoutBlocking, SafeAttemptGit } from '../../../src/feedback-factory/execute/executorPorts.js';
 import { SecretStore } from '../../../src/core/SecretStore.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { SafeGitExecutor } from '../../../src/core/SafeGitExecutor.js';
@@ -204,6 +204,30 @@ describe('feedback GitHub explicit runtime', () => {
       expect(await git.commitInBase(dir, 'f'.repeat(12), base)).toBeNull();
       expect(await git.commitInBase(dir, 'HEAD', base)).toBeNull();
     } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('commitThatBrought names the commit that gave main exactly these files, also when they changed later, using a real repository', async () => {
+    const f = fixture();
+    const dir = path.join(f.root, 'landed');
+    fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
+    const g = (...args: string[]) => String(SafeGitExecutor.execSync(['-c', 'user.email=t@example.test', '-c', 'user.name=T', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, operation: 'landed draft fixture' })).trim();
+    const head = () => SafeGitExecutor.readSync(['rev-parse', 'HEAD'], { cwd: dir, operation: 'landed draft fixture' }).trim();
+    const commit = (files: Record<string, string>) => {
+      for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);
+      g('add', '.'); g('commit', '--quiet', '--allow-empty', '-m', 'made');
+      return head();
+    };
+    g('init', '--quiet', '-b', 'main');
+    const start = commit({ 'tests/old.ts': 'old' });
+    commit({ 'tests/one.ts': 'first try' });
+    const landed = commit({ 'tests/one.ts': 'one', 'tests/two words.ts': 'two', 'src.ts': 'x' });
+    const main = commit({ 'tests/one.ts': 'changed later' });
+    const git = new SafeAttemptGit(() => null as never);
+    const made = (files: Record<string, string>) => draftFiles(Object.entries(files).map(([name, text]) => ({ path: name, bytes: Buffer.from(text) })));
+    expect(await git.commitThatBrought(dir, start, main, made({ 'tests/one.ts': 'one', 'tests/two words.ts': 'two', 'src.ts': 'not compared beside tests' }))).toBe(landed);
+    expect(await git.commitThatBrought(dir, start, main, made({ 'tests/one.ts': 'one', 'tests/two words.ts': 'other' }))).toBeNull();
+    expect(await git.commitThatBrought(dir, start, main, made({ 'tests/old.ts': 'old' }))).toBeNull(); // there before the draft
+    await expect(git.commitThatBrought(dir, 'f'.repeat(40), main, made({ 'tests/one.ts': 'one' }))).rejects.toThrow();
   });
 
   it('authenticates trusted fetch and publication without putting credentials in argv, and reads the release tags without any', async () => {

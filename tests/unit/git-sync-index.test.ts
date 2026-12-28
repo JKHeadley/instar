@@ -171,6 +171,76 @@ describe('saving an agent folder with an existing index', () => {
     expect(git('rev-list', '--count', 'HEAD')).toBe('1');
   });
 
+  describe('a file that holds a key', () => {
+    // Invented, and put together here so that no line of this file looks like a key itself.
+    const KEY = '1234567' + ':' + 'EXAMPLE'.repeat(5);
+    const said = () => vi.mocked(console.warn).mock.calls.flat().join('\n');
+    beforeEach(() => { vi.spyOn(console, 'warn').mockImplementation(() => {}); });
+
+    it('stays out of the save and on the disk, the others go, and one line names it without the key', () => {
+      seed('gone.md');
+      git('rm', '.instar/gone.md');
+      write('notes/keys.md', `bot ${KEY}`);
+      write('ordinary.md', 'token: an-ordinary-word-of-code, src.core.some-long-module-name.another-long-name');
+      write('large.txt', 'x'.repeat(1_000_001) + KEY);
+      expect(manager.commitAndPush('save')).toBe(true);
+      expect(names()).toEqual(['.instar/large.txt', '.instar/ordinary.md']);
+      expect(fs.readFileSync(file('notes/keys.md'), 'utf8')).toBe(`bot ${KEY}`);
+      expect(git('diff', '--cached', '--name-only')).toBe('');
+      expect(manager.commitAndPush('again')).toBe(false);
+      expect(said().match(/notes\/keys\.md/g)).toHaveLength(1);
+      expect(said()).toContain('telegram-bot-token');
+      expect(said()).not.toContain('EXAMPLE');
+    });
+
+    it('is judged by the staged content, and goes once the key is out of it', () => {
+      write('a.md', KEY);
+      git('add', '.instar');
+      write('a.md', 'clean');
+      write('b.md', 'clean');
+      git('add', '.instar/b.md');
+      expect(manager.commitAndPush('save', [file('b.md')])).toBe(true);
+      expect(names()).toEqual(['.instar/b.md']);
+      expect(manager.commitAndPush('save')).toBe(true);
+      expect(git('show', 'HEAD:.instar/a.md')).toBe('clean');
+    });
+
+    it('stays out of a save that takes the working copies, too', () => {
+      seed('first.md');
+      write('private.key', 'staged');
+      git('add', '.instar');
+      write('private.key', 'later');
+      write('a.md', KEY);
+      write('b.md', 'clean');
+      expect(manager.commitAndPush('save', [file('a.md'), file('b.md')])).toBe(true);
+      expect(git('diff', '--name-only', 'HEAD^', 'HEAD')).toBe('.instar/b.md');
+      expect(manager.commitAndPush('save', [file('a.md')])).toBe(false);
+    });
+
+    it('stops the save when Git has no size for a staged file, and the next save goes', () => {
+      write('a.md', KEY);
+      write('b.md', 'clean');
+      const real = SafeGitExecutor.run.bind(SafeGitExecutor);
+      const run = vi.spyOn(SafeGitExecutor, 'run').mockImplementation((args, opts) => {
+        const out = real(args, opts);
+        return String(args[1]).startsWith('--batch-check') ? out.replace(/ \d+$/m, ' missing') : out;
+      });
+      expect(manager.commitAndPush('save')).toBe(false);
+      expect(git('rev-list', '--all', '--count')).toBe('0');
+      expect(said()).toContain('Could not look for keys');
+      run.mockRestore();
+      expect(manager.commitAndPush('save')).toBe(true);
+      expect(names()).toEqual(['.instar/b.md']);
+    });
+
+    it('goes as before when the owner switched this off', () => {
+      write('config.json', JSON.stringify({ gitBackup: { leaveOutKeys: false } }));
+      write('a.md', KEY);
+      expect(manager.commitAndPush('save')).toBe(true);
+      expect(names()).toContain('.instar/a.md');
+    });
+  });
+
   it('commits only a named new literal file beside a blocked private file', () => {
     seed('original.md');
     write('private.key');

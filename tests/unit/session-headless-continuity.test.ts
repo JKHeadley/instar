@@ -98,6 +98,7 @@ describe('SessionManager.spawnSession — Threadline A2A continuity flags (headl
       tmuxPath: '/usr/bin/tmux',
       claudePath: '/usr/local/bin/claude',
       projectDir: tmpDir,
+      projectName: 'fixture',
       maxSessions: 3,
       protectedSessions: [],
       completionPatterns: ['Session complete'],
@@ -112,6 +113,46 @@ describe('SessionManager.spawnSession — Threadline A2A continuity flags (headl
   afterEach(() => {
     manager.stopMonitoring();
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/session-headless-continuity.test.ts:cleanup' });
+  });
+
+  it('places the thread transcript in the launching account before one headless start', async () => {
+    const id = '75daebce-b405-43bf-b17c-53f58cd56633';
+    const src = path.join(tmpDir, '.claude-first', 'projects', '-workspace');
+    const target = path.join(tmpDir, '.claude-next');
+    const dst = path.join(target, 'projects', '-workspace', id + '.jsonl');
+    const record = JSON.stringify({ cwd: tmpDir, entrypoint: 'sdk-cli' }) + '\n';
+    fs.mkdirSync(src, { recursive: true });
+    fs.mkdirSync(target);
+    fs.writeFileSync(path.join(src, id + '.jsonl'), record);
+    vi.stubEnv('HOME', tmpDir);
+    vi.stubEnv('CLAUDE_CONFIG_DIR', target);
+    const freshThread = vi.fn();
+    try {
+      await manager.spawnSession({ name: 'mapped', prompt: 'fixture', resumeSessionId: id, freshThread });
+      expect(fs.existsSync(dst)).toBe(true);
+      expect(fs.readFileSync(dst, 'utf8')).toBe(record);
+      expect(fs.statSync(dst).mode & 0o777).toBe(0o600);
+      expect(freshThread).not.toHaveBeenCalled();
+      expect(findLastNewSessionCall()).toContain('--resume');
+      expect(capturedExecFileSyncCalls.filter(c => c.args[0] === 'new-session')).toHaveLength(1);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it('starts once with history when the mapped transcript is missing', async () => {
+    const resumeSessionId = '55daebce-b405-43bf-b17c-53f58cd56633';
+    const sessionId = '45daebce-b405-43bf-b17c-53f58cd56633';
+    const freshThread = vi.fn(async () => ({ sessionId, prompt: 'fixture-history' }));
+    vi.stubEnv('HOME', tmpDir);
+    vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(tmpDir, '.claude'));
+    try {
+      await manager.spawnSession({ name: 'missing', prompt: 'fixture', resumeSessionId, freshThread });
+      const args = findLastNewSessionCall()!;
+      expect(args).not.toContain('--resume');
+      expect(args[args.indexOf('--session-id') + 1]).toBe(sessionId);
+      expect(fs.readFileSync(args[args.indexOf(HEADLESS_STDIN_WRAPPER_SCRIPT) + 1], 'utf8')).toBe('fixture-history');
+      expect(freshThread).toHaveBeenCalledTimes(1);
+      expect(capturedExecFileSyncCalls.filter(c => c.args[0] === 'new-session')).toHaveLength(1);
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('puts --session-id <uuid> before -p when sessionId is provided', async () => {

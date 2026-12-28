@@ -34,8 +34,8 @@ function envelopeFrom(agent: string, threadId: string): MessageEnvelope {
   return {
     message: {
       id: 'msg-' + Math.random().toString(36).slice(2, 8),
-      from: { agent, machine: 'local' }, to: { agent: 'echo', machine: 'local' },
-      threadId, subject: 'reply', body: 'hi back', createdAt: new Date().toISOString(), priority: 'normal',
+      from: { agent, machine: 'local', session: 'fixture' }, to: { agent: 'echo', machine: 'local', session: 'best' },
+      threadId, subject: 'reply', body: 'hi back', createdAt: new Date().toISOString(), priority: 'medium', type: 'query', ttlMinutes: 30,
     } as AgentMessage,
   } as MessageEnvelope;
 }
@@ -97,6 +97,20 @@ describe('local-attribution ingress chain — resolver(real file) → guard resu
 
     expect(result.threadId).toBe(threadId); // resumed
     expect((spawnManager.evaluate.mock.calls[0][0] as { reason: string }).reason).toMatch(/^Resume thread/);
+  });
+
+  it('never offers a different local sender the pinned thread or its history fallback', async () => {
+    const id = 'pinned';
+    entries.set(id, { ...ownedEntry('a'.repeat(32)), pinned: true });
+    const result = await router.handleInboundMessage(envelopeFrom('other', id), undefined, {
+      inboundSenderFingerprint: 'b'.repeat(32),
+    });
+    expect(result.threadId).not.toBe(id);
+    expect(spawnManager.evaluate).toHaveBeenCalledTimes(1);
+    const request = spawnManager.evaluate.mock.calls[0][0];
+    expect(request.resumeSessionId).toBeUndefined();
+    expect(request.freshThread).toBeUndefined();
+    expect(entries.get(id)).toMatchObject({ uuid: 'owner-uuid' });
   });
 
   it('isolates an UNKNOWN sender name (not in known-agents.json) — fail-safe preserved', async () => {

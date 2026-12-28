@@ -48,7 +48,7 @@ export interface ExecHarness extends Harness {
   spawnError: { value: Error | null };
   pushes: PushRecord[];
   /** `createHead` is the `--head` createPr was given (`owner:branch` for a fork PR); `headRefName` is the branch, as GitHub reports it. */
-  prs: Map<number, { state: string; mergedAt: string | null; headRefOid: string; mergeCommit: string | null; author: string | null; headRefName: string; createHead: string; labels: string[]; title: string; body: string }>;
+  prs: Map<number, { state: string; mergedAt: string | null; headRefOid: string; mergeCommit: string | null; author: string | null; headRefName: string; createHead: string; labels: string[]; draft?: boolean; title: string; body: string }>;
   reviews: Map<number, PrReview[]>;
   /** The diff `prDiff` answers (null = gh error) and every comment left on a PR. */
   prDiff: { value: string | null };
@@ -71,6 +71,9 @@ export interface ExecHarness extends Harness {
   /** The record of faults in our own code (only with `own: true`), and what the git port says about a named file. */
   ownFaults: OwnFaultStore;
   fileOnMain: { fn: (file: string, version: string, base: string) => { text: string; unchanged: boolean } | null };
+  /** Which commit on main brought these files (default: none), and whether GitHub turns a merge order off. */
+  broughtBy: { fn: (files: ReadonlyArray<{ path: string; blob: string }>) => string | null };
+  disarmWorks: { value: boolean };
   /** The newest revision of main at each question. */
   baseSha: { fn: () => string };
   runs: ConfinedCommand[];
@@ -104,7 +107,7 @@ export function defaultRun(cmd: ConfinedCommand): Partial<ConfinedResult> {
   return { exitCode: 0, stdout: 'ok' };
 }
 
-export async function createExecHarness(opts: { own?: boolean; config?: Partial<ExecuteLiveConfig>; paceTicks?: { append(row: { source: 'executor'; kind: 'admission'; admission: string | null }): void } } = {}): Promise<ExecHarness> {
+export async function createExecHarness(opts: { own?: boolean; reportsChecked?: boolean; config?: Partial<ExecuteLiveConfig>; paceTicks?: { append(row: { source: 'executor'; kind: 'admission'; admission: string | null }): void } } = {}): Promise<ExecHarness> {
   const base = await createHarness();
   const h = base as ExecHarness;
   h.agentHome = path.join(base.dir, 'agent');
@@ -144,6 +147,8 @@ export async function createExecHarness(opts: { own?: boolean; config?: Partial<
   h.release = { value: 'none' };
   h.commitInBase = { fn: () => null };
   h.fileOnMain = { fn: () => null };
+  h.broughtBy = { fn: () => null };
+  h.disarmWorks = { value: true };
   h.baseSha = { fn: () => BASE_SHA };
   h.runs = [];
   h.runScript = { fn: () => null };
@@ -179,6 +184,7 @@ export async function createExecHarness(opts: { own?: boolean; config?: Partial<
     firstReleaseContaining: async () => h.release.value,
     commitInBase: async (_src, commit, baseSha) => h.commitInBase.fn(commit, baseSha),
     fileAgainstRelease: async (_src, base, file, version) => h.fileOnMain.fn(file, version, base),
+    commitThatBrought: async (_src, _since, _base, files) => h.broughtBy.fn(files),
   };
   let nextPr = 100;
   const github: GitHubGateway = {
@@ -188,13 +194,13 @@ export async function createExecHarness(opts: { own?: boolean; config?: Partial<
     createPr: async (input) => {
       h.repo.createdBodies.push(input.body);
       const number = nextPr++;
-      h.prs.set(number, { state: 'OPEN', mergedAt: null, headRefOid: HEAD_SHA, mergeCommit: null, author: 'agent-bot', headRefName: input.head.replace(/^[^:]+:/, ''), createHead: input.head, labels: [input.label], title: input.title, body: input.body });
+      h.prs.set(number, { state: 'OPEN', mergedAt: null, headRefOid: HEAD_SHA, mergeCommit: null, author: 'agent-bot', headRefName: input.head.replace(/^[^:]+:/, ''), createHead: input.head, labels: input.label ? [input.label] : [], draft: input.draft === true, title: input.title, body: input.body });
       return { number };
     },
     prState: async (_slug, pr) => { const p = h.prs.get(pr); if (!p) return null; const { createHead: _head, ...view } = p; return view; },
     reviews: async (_slug, pr) => h.reviews.get(pr) ?? [],
     removeLabel: async (_slug, pr, label) => { const p = h.prs.get(pr); if (p) p.labels = p.labels.filter((l) => l !== label); return true; },
-    disableAuto: async (_slug, pr) => { h.disarmed.push(pr); return true; },
+    disableAuto: async (_slug, pr) => { h.disarmed.push(pr); return h.disarmWorks.value; },
     safeMerge: async (_slug, pr, sha) => { h.merges.push({ pr, sha }); return { exitCode: h.safeMergeExit.code, stdout: h.safeMergeExit.stdout }; },
     prDiff: async () => h.prDiff.value,
     prFiles: async () => h.prFiles.value,
@@ -277,6 +283,7 @@ export async function createExecHarness(opts: { own?: boolean; config?: Partial<
     h.ownFaults = new OwnFaultStore(h.drain, (label, text) => h.store.seal(label, text), { clock: () => h.now.value });
   }
   h.exec = new FeedbackExecutorService({
+    reportsChecked: opts.reportsChecked ?? true,
     ...(opts.own ? { ownFaults: h.ownFaults, ownFaultItems: new FeedbackInitiativeConsumer(h.tracker) } : {}),
     triageStore: h.store, store: h.execStore, audit: h.audit,
     review: { run: async ({ prompt, lead }) => {

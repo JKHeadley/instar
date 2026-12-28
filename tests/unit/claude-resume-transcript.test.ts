@@ -55,6 +55,21 @@ describe('placeResumeTranscript', () => {
   }
   const target = (login: string, slug = SLUG) => path.join(home, login, 'projects', slug, `${UUID}.jsonl`);
 
+  it('resumes the thread worker in its own home while a topic refuses that one-shot transcript', async () => {
+    write('.claude', JSON.stringify({ cwd: home, entrypoint: 'sdk-cli' }) + '\n', '-workspace');
+    expect(await placeResumeTranscript(UUID, path.join(home, '.claude'), home)).toBe('one-shot');
+    expect(await placeResumeTranscript(UUID, path.join(home, '.claude'), home, 'thread')).toBe('present');
+  });
+
+  it('keeps a newer thread transcript already in the destination', async () => {
+    const old = record('user', '2026-01-01T00:00:00Z');
+    const latest = old + '\n' + record('assistant', '2026-01-02T00:00:00Z') + '\n';
+    write('.claude', old, '-workspace');
+    const file = write('.claude-next', latest, '-workspace');
+    expect(await placeResumeTranscript(UUID, path.join(home, '.claude-next'), home, 'thread')).toBe('present');
+    expect(fs.readFileSync(file, 'utf8')).toBe(latest);
+  });
+
   it('copies the conversation into a login that lacks it (the incident shape)', async () => {
     const content = interactiveTranscript([record('user', '2026-09-15T23:34:31.416Z')]);
     write('.claude-followme-sagemind-adriana', content);

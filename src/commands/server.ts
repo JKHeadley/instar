@@ -23744,6 +23744,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           // spawn, so existing behavior is unaffected.
           sessionId: opts?.sessionId,
           resumeSessionId: opts?.resumeSessionId,
+          ...(opts?.freshThread ? { freshThread: opts.freshThread } : {}),
         });
         // Return BOTH ids: spawnNewThread persists `tmuxSession` as the resume
         // entry's sessionName (the REAL `echo-msg-spawn-<ts>`), so live-inject /

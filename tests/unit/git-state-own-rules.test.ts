@@ -61,6 +61,31 @@ function earlierCopy(): void {
   git(dir, 'commit', '-m', 'earlier');
 }
 
+describe('a file that holds a key', () => {
+  it('stays out of the first save and of every later one, and on the disk, until the key is out of it', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // Invented, and put together here so that the line itself does not look like a key.
+    const key = '1234567' + ':' + 'EXAMPLE'.repeat(5);
+    put('notes.md', key);
+    const manager = new GitStateManager(dir);
+    manager.init();
+    expect(saved()).toEqual(['.gitignore', 'AGENT.md']);
+    manager.commit('only the left out file has changed');
+    put('later.md', key);
+    put('ordinary.md');
+    manager.commit('later');
+    expect(saved()).toEqual(['.gitignore', 'AGENT.md', 'ordinary.md']);
+    expect(fs.readFileSync(path.join(dir, 'notes.md'), 'utf8')).toBe(key);
+    const said = warn.mock.calls.flat().join('\n');
+    warn.mockRestore();
+    expect(said).toContain('notes.md');
+    expect(said).not.toContain('EXAMPLE');
+    put('notes.md', 'clean');
+    manager.commit('clean');
+    expect(saved()).toContain('notes.md');
+  });
+});
+
 describe('copies of the settings file', () => {
   it('stay out of the state copy, and one added by force is refused', () => {
     COPIES.concat(NO_COPIES).forEach((file) => put(file));

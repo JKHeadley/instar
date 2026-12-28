@@ -4333,7 +4333,7 @@ export interface InstarConfig {
     execute?: {
       enabled?: boolean;
       dryRun?: boolean;
-      /** Which work may be started: the sorted `reports` (default), or only `own-faults`: faults this server's own code reported. */
+      /** Which work may be started: the sorted `reports` (default), or only `own-faults`: faults this server's own code reported. A live start from `reports` is refused until the executor asks for their senders' permission. */
       source?: 'reports' | 'own-faults';
       actionTopicId?: number;
       /** The source checkout the feedback is about (default: the agent home when it is an instar source checkout). */

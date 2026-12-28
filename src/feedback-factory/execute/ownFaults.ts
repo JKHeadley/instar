@@ -34,7 +34,7 @@ interface OwnFaultGroup { id: string; file: string; fn: string; code: string; na
 export interface ReadyOwnFault { id: string; facts: OwnFaultFacts; sightings: OwnFaultSighting[] }
 /** How the file stands on main: its text, and whether it is still the file of that release. Null = could not be compared. */
 export type FileAgainstRelease = (file: string, version: string) => Promise<{ text: string; unchanged: boolean } | null>;
-export interface OwnFaultCounts { seen: number; ready: number; onlyOneHour: number; notInPastDay: number; fileChanged: number; notComparable: number; forPerson: number; inWork: number }
+export interface OwnFaultCounts { seen: number; ready: number; onlyOneHour: number; notInPastDay: number; fileChanged: number; notComparable: number; forPerson: number; inWork: number; draftClosed: number }
 
 export function isOwnFaultKey(feedbackWorkKey: string): boolean { return feedbackWorkKey.startsWith(`feedback-work:${OWN_FAULT_PREFIX}`); }
 export function ownFaultKey(id: string): string { return `feedback-work:${id}`; }
@@ -134,9 +134,9 @@ export class OwnFaultStore {
    * Which faults may be taken: seen in two different hours, last within a day, and the file they name is still the one
    * of the release they were last seen on (otherwise it may be repaired already). What cannot be compared waits.
    */
-  async survey(against: FileAgainstRelease, waits: (id: string) => 'forPerson' | 'inWork' | null = () => null): Promise<{ ready: ReadyOwnFault[]; counts: OwnFaultCounts }> {
+  async survey(against: FileAgainstRelease, waits: (id: string) => 'forPerson' | 'inWork' | 'draftClosed' | null = () => null): Promise<{ ready: ReadyOwnFault[]; counts: OwnFaultCounts }> {
     const ready: ReadyOwnFault[] = [];
-    const counts: OwnFaultCounts = { seen: 0, ready: 0, onlyOneHour: 0, notInPastDay: 0, fileChanged: 0, notComparable: 0, forPerson: 0, inWork: 0 };
+    const counts: OwnFaultCounts = { seen: 0, ready: 0, onlyOneHour: 0, notInPastDay: 0, fileChanged: 0, notComparable: 0, forPerson: 0, inWork: 0, draftClosed: 0 };
     for (const g of this.groups().sort((a, b) => b.sightings.length - a.sightings.length || a.id.localeCompare(b.id))) {
       counts.seen++;
       const why = waits(g.id);
@@ -194,6 +194,7 @@ export function ownFaultSentence(c: OwnFaultCounts): string {
     [c.ready, 'may be taken'], [c.onlyOneHour, 'seen in one hour only'], [c.notInPastDay, 'not seen in the past day'],
     [c.fileChanged, 'the named file has changed since'], [c.notComparable, 'could not be compared with main'],
     [c.forPerson, 'left to a person (held, paused or closed)'], [c.inWork, 'behind the one in work or waiting for its release'],
+    [c.draftClosed, 'waiting a week, as the draft was closed without landing'],
   ];
   return `${c.seen} on record: ${parts.filter(([n]) => n > 0).map(([n, text]) => `${n} ${text}`).join('; ')}.`;
 }

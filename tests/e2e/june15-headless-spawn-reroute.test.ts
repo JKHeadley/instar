@@ -69,6 +69,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import request from 'supertest';
+import { randomUUID } from 'node:crypto';
+import { ThreadlineRouter } from '../../src/threadline/ThreadlineRouter.js';
+import { ThreadResumeMap } from '../../src/threadline/ThreadResumeMap.js';
+import { SpawnRequestManager } from '../../src/messaging/SpawnRequestManager.js';
+import { HEADLESS_STDIN_WRAPPER_SCRIPT } from '../../src/core/frameworkSessionLaunch.js';
+import type { MessageEnvelope } from '../../src/messaging/types.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import { ReapGuard } from '../../src/core/ReapGuard.js';
@@ -150,6 +156,80 @@ describe('Headless-spawn reroute E2E (V6)', () => {
       ...(mode ? { intelligence: { subscriptionPath: { mode } } } : {}),
     } as unknown as InstarConfig;
   }
+
+  it('keeps the admitted letter when adding thread history exceeds the byte limit', async () => {
+    let chosen = '';
+    const spawns = new SpawnRequestManager({
+      maxSessions: 3, getActiveSessions: () => [], maxEnvelopeBytes: 100,
+      spawnSession: async (prompt, opts) => {
+        chosen = (await opts?.freshThread?.())?.prompt ?? prompt;
+        return 'worker';
+      },
+    });
+    try {
+      const result = await spawns.evaluate({
+        requester: { agent: 'peer', machine: 'local', session: 'fixture' },
+        target: { agent: 'self', machine: 'local' }, priority: 'medium', reason: 'Continue thread',
+        context: 'new-letter', resumeSessionId: randomUUID(),
+        freshThread: async () => ({ sessionId: randomUUID(), context: 'é'.repeat(51) + 'new-letter' }),
+      });
+      expect(result.approved).toBe(true);
+      expect(chosen.split('new-letter')).toHaveLength(2);
+      expect(chosen).not.toContain('é'.repeat(51));
+    } finally {
+      spawns.dispose();
+    }
+  });
+
+  it('a missing pinned transcript starts one fresh worker with prior history and one copy of the new letter', async () => {
+    const manager = productionSessionManager(baseConfig('off'), new StateManager(stateDir));
+    const map = new ThreadResumeMap(stateDir, tmpDir);
+    const threadId = randomUUID();
+    const old = randomUUID();
+    const now = new Date().toISOString();
+    map.save(threadId, { uuid: old, sessionName: 'prior', remoteAgent: 'peer', pinned: true,
+      messageCount: 1, subject: 'fixture', createdAt: now, lastAccessedAt: now, savedAt: now, state: 'idle' });
+    const envelope = (): MessageEnvelope => ({ schemaVersion: 1, message: { id: randomUUID(), threadId, from: { agent: 'peer', machine: 'local', session: 'fixture' },
+      to: { agent: 'self', machine: 'local', session: 'best' }, body: randomUUID(), createdAt: now, priority: 'medium',
+        subject: 'fixture', type: 'query', ttlMinutes: 30 },
+      transport: { relayChain: [], originServer: 'http://localhost', nonce: randomUUID(), timestamp: now },
+      delivery: { phase: 'received', transitions: [{ from: 'sent', to: 'received', at: now }], attempts: 1 },
+    });
+    const first = envelope();
+    const current = envelope();
+    const getThread = vi.fn(async () => ({ messages: [first, current] }));
+    const spawns = new SpawnRequestManager({ getActiveSessions: () => [], maxSessions: 3,
+      spawnSession: async (prompt, opts) => {
+        const session = await manager.spawnSession({ name: 'thread-worker', framework: 'claude-code', prompt,
+          sessionId: opts?.sessionId, resumeSessionId: opts?.resumeSessionId, freshThread: opts?.freshThread });
+        return { sessionId: session.id, tmuxSession: session.tmuxSession };
+      },
+    });
+    const router = new ThreadlineRouter({ getThread } as never, spawns, map, {} as never,
+      { localAgent: 'self', localMachine: 'local', maxHistoryMessages: 5 });
+    newSessionArgvs.length = 0;
+    vi.stubEnv('HOME', tmpDir);
+    vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(tmpDir, '.claude'));
+    try {
+      const result = await router.handleInboundMessage(current);
+      expect(result).toMatchObject({ delivered: true, spawned: true, resumed: false, threadId });
+      expect(newSessionArgvs).toHaveLength(1);
+      const argv = newSessionArgvs[0];
+      expect(argv).not.toContain('--resume');
+      const next = map.get(threadId)!;
+      expect(next.pinned).toBe(true);
+      expect(next.uuid).not.toBe(old);
+      expect(argv[argv.indexOf('--session-id') + 1]).toBe(next.uuid);
+      const prompt = fs.readFileSync(argv[argv.indexOf(HEADLESS_STDIN_WRAPPER_SCRIPT) + 1], 'utf8');
+      expect(prompt).toContain(first.message.body);
+      expect(prompt.split(current.message.body)).toHaveLength(2);
+      expect(getThread).toHaveBeenCalledWith(threadId);
+    } finally {
+      vi.unstubAllEnvs();
+      spawns.dispose();
+      manager.stopMonitoring();
+    }
+  });
 
   it('force mode: a REAL job spawn through the production construction launches interactive (no -p), stamped rerouted-interactive', async () => {
     const state = new StateManager(stateDir);

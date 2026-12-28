@@ -29,6 +29,7 @@ import type { MachineRegistry } from './types.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { SafeGitExecutor, SafeGitExecutorError } from './SafeGitExecutor.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
+import { keyKindsInFile, leavesOutKeys, noteLeftOut, takeStagedKeysOut } from './keysLeftOutOfSave.js';
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -686,6 +687,16 @@ export class GitSyncManager {
           }
           if (failed) throw new Error('Incomplete staging');
         }
+      }
+
+      step = 'look for keys in the files of this save';
+      if (!only) takeStagedKeysOut(this.projectDir, this.stateDir);
+      else if (leavesOutKeys(this.stateDir)) {
+        // --only takes the working copies.
+        const held = only.map(file => ({ file, kinds: keyKindsInFile(path.join(this.projectDir, file)) })).filter(({ kinds }) => kinds.length);
+        noteLeftOut(this.projectDir, this.stateDir, held);
+        only = only.filter(file => !held.some(h => h.file === file));
+        if (!only.length) return false;
       }
 
       step = 'verify the staged files';

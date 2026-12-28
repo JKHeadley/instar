@@ -142,6 +142,19 @@ describe('buildFeedbackExecutor wiring', () => {
     expect(readIdentityFacts(dir).unreadableSources).toEqual(['playwright-profiles']);
   });
 
+  it('with the executor not built, the draft of an own fault is left alone and nobody is told, unless its merge was ordered', async () => {
+    const { ctx, drain, dir } = build();
+    for (const [i, state] of (['pr-open', 'merge-armed'] as const).entries()) {
+      const row = ctx.store.claim(3, { initiativeId: `i${i}`, clusterId: `own-fault-${i}`, needsSpec: false, userFacing: false, leaseMs: 1000, maxStartsPerDay: 6 })!;
+      ctx.store.patch(3, row.attemptId, { state, prNumber: 200 + i });
+    }
+    const asked: number[] = [];
+    const told: string[] = [];
+    const git = { githubRemote: async () => ({ slug: 'owner/repo', url: 'https://github.com/owner/repo.git' }) };
+    await disarmExecutorPrsWithoutExecutor({ drainStore: drain, sourceRepoPath: dir, git, github: { disableAuto: async (_s, pr) => { asked.push(pr); return false; } }, stateDir: dir, raiseAttention: async (a) => { told.push(a.title); } });
+    expect([asked, told]).toEqual([[201], ['Could not disarm auto-merge on PR #201']]);
+  });
+
   it('with the executor not built (triage dark), every open executor PR still gets auto-merge turned off; an unresolvable one raises Attention', async () => {
     const { ctx, drain, dir } = build();
     const store = ctx.store;
