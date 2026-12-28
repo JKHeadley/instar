@@ -16805,8 +16805,11 @@ export async function startServer(options: StartOptions): Promise<void> {
         autoDispatcher.setSignatureGate(new DispatchVerifier({ trustedKeys: pinnedDispatchKeys, required: true }));
       }
 
-      autoDispatcher.start();
-      console.log(pc.green('  Dispatch system enabled (auto-polling active)'));
+      if (autoDispatcher.start()) {
+        console.log(pc.green('  Dispatch system enabled (auto-polling active)'));
+      } else {
+        console.log(pc.dim('  Dispatch polling is off. Local dispatch history is still available.'));
+      }
     }
 
     const updateChecker = new UpdateChecker({

@@ -183,8 +183,9 @@ export class AutoDispatcher {
    * Start periodic dispatch polling.
    * Idempotent — calling start() when already running is a no-op.
    */
-  start(): void {
-    if (this.interval) return;
+  start(): boolean {
+    if (this.interval) return true;
+    if (!this.dispatches.canPoll()) return false;
 
     const intervalMs = this.config.pollIntervalMinutes * 60 * 1000;
     console.log(
@@ -198,6 +199,7 @@ export class AutoDispatcher {
     // Then poll periodically
     this.interval = setInterval(() => this.tick(), intervalMs);
     this.interval.unref();
+    return true;
   }
 
   /**

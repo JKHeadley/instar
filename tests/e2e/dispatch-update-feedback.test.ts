@@ -15,6 +15,8 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
+import { AutoDispatcher } from '../../src/core/AutoDispatcher.js';
+import { DispatchExecutor } from '../../src/core/DispatchExecutor.js';
 import { DispatchManager } from '../../src/core/DispatchManager.js';
 import { FeedbackManager } from '../../src/core/FeedbackManager.js';
 import { UpdateChecker } from '../../src/core/UpdateChecker.js';
@@ -88,7 +90,15 @@ describe('E2E: Dispatch + Update + Feedback lifecycle', () => {
       },
     };
 
+    const autoDispatcher = new AutoDispatcher(dispatches, new DispatchExecutor(project.dir, null), project.state, project.stateDir);
+    vi.useFakeTimers();
+    try {
+      autoDispatcher.start();
+    } finally {
+      vi.useRealTimers();
+    }
     server = new AgentServer({
+      autoDispatcher,
       config,
       sessionManager: {
         listRunningSessions: () => [],
@@ -116,6 +126,12 @@ describe('E2E: Dispatch + Update + Feedback lifecycle', () => {
   });
 
   // ── Phase 1: Empty State ──────────────────────────────────────
+
+  it('reports inactive polling while the local dispatch routes remain available', async () => {
+    const status = await request(app).get('/dispatches/auto').set('Authorization', `Bearer ${AUTH_TOKEN}`);
+    expect(status.status).toBe(200);
+    expect(status.body.running).toBe(false);
+  });
 
   it('starts with no dispatches, no feedback', async () => {
     const [pendingRes, feedbackRes] = await Promise.all([

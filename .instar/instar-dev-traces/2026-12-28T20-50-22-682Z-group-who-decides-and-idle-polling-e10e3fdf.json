@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-who-decides-and-idle-polling",
+  "sessionId": "1d70348d-301c-4813-ab3e-4c238d4c0cd3",
+  "timestamp": "2026-12-28T20:50:22.682Z",
+  "artifactPath": "upgrades/side-effects/group-who-decides-and-idle-polling.md",
+  "artifactSha256": "f8f8e107a077f493ab00d607ddef1f28eb69a94d6e7cda882a094f8a9e7f382f",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/AutoDispatcher.ts",
+    "src/core/DispatchManager.ts",
+    "src/data/feature-ladders.json",
+    "tests/e2e/dispatch-update-feedback.test.ts",
+    "tests/integration/dispatch-routes.test.ts",
+    "tests/unit/feature-ladders-coverage.test.ts",
+    "tests/unit/sec153-dispatch-origin.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Words in one record, and one question before two timers start.",
+  "eli16Path": "upgrades/side-effects/who-decides-and-idle-polling.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-who-decides-and-idle-polling.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0378ba64d0afa47a35f6cad1518129f0e2a1d9d3c49f2d928db35ba84b005933",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T20:50:23.257Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

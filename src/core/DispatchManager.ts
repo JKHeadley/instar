@@ -193,11 +193,15 @@ export class DispatchManager {
     };
   }
 
+  canPoll(): boolean {
+    return !!this.config.enabled && !!this.config.dispatchUrl;
+  }
+
   /**
    * Poll for new dispatches since last check.
    */
   async check(): Promise<DispatchCheckResult> {
-    if (!this.config.enabled || !this.config.dispatchUrl) {
+    if (!this.canPoll()) {
       return { newCount: 0, dispatches: [], checkedAt: new Date().toISOString() };
     }
 

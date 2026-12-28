@@ -96,7 +96,7 @@ describe('Dispatch Routes (integration)', () => {
     expect(res.body.context).toBe('');
   });
 
-  it('GET /dispatches/pending returns dispatches after seeding', async () => {
+  it('GET /dispatches/pending keeps saved history readable with polling disabled', async () => {
     // Seed dispatch data
     const testDispatches: Dispatch[] = [
       {
@@ -128,6 +128,7 @@ describe('Dispatch Routes (integration)', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.dispatches).toHaveLength(2);
+    expect(res.body.dispatches.map((d: Dispatch) => d.dispatchId).sort()).toEqual(['dsp-route-test1', 'dsp-route-test2']);
   });
 
   it('GET /dispatches/context returns formatted context', async () => {
