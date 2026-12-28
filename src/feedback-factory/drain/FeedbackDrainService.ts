@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Cluster } from '../processor/types.js';
+import { agreedView, type AgreedTexts } from '../agreedReports.js';
 import type { FeedbackProcessingService } from '../processing/FeedbackProcessingService.js';
 import { FeedbackDrainStore, isAgedClaimSlot, type AuthorityRecord, type ReadinessProjection } from './FeedbackDrainStore.js';
 import type { FeedbackInitiativeConsumer } from './FeedbackInitiativeConsumer.js';
@@ -58,6 +59,8 @@ export const READINESS_CHUNK_SIZE = 10;
 export interface FeedbackDrainServiceOptions {
   store: FeedbackDrainStore;
   processing: FeedbackProcessingService;
+  /** The report texts a model may read, read anew at every run. */
+  agreedTexts: () => AgreedTexts;
   consumer: FeedbackInitiativeConsumer;
   arbiter?: FeedbackReadinessArbiter | null;
   authorityId: string;
@@ -358,12 +361,15 @@ export class FeedbackDrainService {
       if (due.length > 0 && authority && !authority.revoked && this.opts.arbiter &&
         this.opts.store.authorityOwnerCurrent(authority, this.opts.ownerHost, ownerEpoch) &&
         this.opts.store.authorityPosture(authority.authorityId, authority.generation).mode === 'active') {
-        const liveDue = due.filter((row) => byId.has(row.clusterId)).slice(0, authority.maxBatch);
+        const agreed = new Map(agreedView(clusters, this.opts.processing.feedbackByCluster(), this.opts.agreedTexts()).clusters.map((c) => [c.clusterId, c]));
+        const liveDue = due.filter((row) => agreed.has(row.clusterId)).slice(0, authority.maxBatch);
+        // Put a day back, so they do not take the places of groups a model may read.
+        for (const row of due.filter((r) => byId.has(r.clusterId) && !agreed.has(r.clusterId))) this.opts.store.recordCollectingEvaluation(row.clusterId, { reason: 'no-agreed-report', nextReviewAt: now + 24 * 60 * 60 * 1000 });
         for (const stale of due.filter((row) => !byId.has(row.clusterId))) this.opts.store.holdReadiness(stale.clusterId, 'source-cluster-missing');
         if (liveDue.length === 0) {
-          out.reason = 'readiness-source-missing';
+          out.reason = due.some((row) => byId.has(row.clusterId)) ? 'no-agreed-report' : 'readiness-source-missing';
         } else {
-          await this.reviewReadinessInChunks(authority, liveDue, byId, now, runStartedAt, stopIfCancelled, out);
+          await this.reviewReadinessInChunks(authority, liveDue, agreed, now, runStartedAt, stopIfCancelled, out);
         }
       } else if (due.length > 0) {
         for (const row of due) this.opts.store.recordCollectingEvaluation(row.clusterId, { reason: 'readiness-authority-unavailable', nextReviewAt: now + 15 * 60 * 1000 });

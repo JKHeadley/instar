@@ -28,6 +28,7 @@ import { FeedbackTriageService, resolveTriageConfig, type AttentionInput, type F
 import { FeedbackTriageAccountSelector, revalidateTriageAccount, verifyTriageExecutionIdentity } from './FeedbackTriageAccountSelector.js';
 import { createPlacementExclusionGate } from '../../core/accountPlacementExclusions.js';
 import type { MergedPr } from './triagePacket.js';
+import { readAgreedTexts } from '../agreedReports.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -90,7 +91,7 @@ export function buildFeedbackTriage(input: {
   const { config } = input;
   const clock = input.overrides?.clock ?? Date.now;
   const store = new FeedbackTriageStore(input.drainStore, { hmacKey: input.tokenKey, clock });
-  const audit = new FeedbackTriageAuditLog(path.join(config.stateDir, 'logs'), path.join(input.dataDir, 'triage-packets'), clock);
+  const audit = new FeedbackTriageAuditLog(path.join(config.stateDir, 'logs'), clock);
 
   // Second opinion: one dedicated provider per framework (own breaker), built lazily.
   const secondOpinionCache = new Map<IntelligenceFramework, IntelligenceProvider | null>();
@@ -168,6 +169,7 @@ export function buildFeedbackTriage(input: {
     store,
     audit,
     processing: input.processing,
+    agreedTexts: () => readAgreedTexts(config.stateDir),
     initiatives: input.initiativeTracker,
     arbiter: input.intelligence ? new FeedbackTriageArbiter(input.intelligence) : null,
     secondOpinion,

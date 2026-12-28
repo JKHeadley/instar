@@ -11,7 +11,6 @@ import { SafeFsExecutor } from '../../core/SafeFsExecutor.js';
 
 export const TRIAGE_LOG_MAX_BYTES = 20 * 1024 * 1024;
 export const TRIAGE_LOG_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
-export const TRIAGE_PACKET_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 
 const SAFE_VALUE = /^[\w.:/@#+=-]*$/;
 
@@ -31,7 +30,7 @@ function sanitize(value: unknown, depth = 0): unknown {
 
 export class FeedbackTriageAuditLog {
   private readonly logPath: string;
-  constructor(logsDir: string, private readonly packetsDir: string, private readonly now: () => number = Date.now) {
+  constructor(logsDir: string, private readonly now: () => number = Date.now) {
     this.logPath = path.join(logsDir, 'feedback-triage.jsonl');
   }
 
@@ -74,39 +73,6 @@ export class FeedbackTriageAuditLog {
           removed++;
         }
       } catch { /* @silent-fallback-ok: a segment that vanished or cannot be stat'ed is retried next prune */ }
-    }
-    return removed;
-  }
-
-  writePacket(packetRef: string, packet: unknown): void {
-    if (!/^pkt-[a-f0-9]{24}$/.test(packetRef)) throw new Error('invalid packet ref');
-    fs.mkdirSync(this.packetsDir, { recursive: true, mode: 0o700 });
-    const target = path.join(this.packetsDir, `${packetRef}.json`);
-    const tmp = `${target}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(packet), { mode: 0o600 });
-    fs.renameSync(tmp, target);
-  }
-
-  readPacket(packetRef: string): unknown | null {
-    if (!/^pkt-[a-f0-9]{24}$/.test(packetRef)) return null;
-    try { return JSON.parse(fs.readFileSync(path.join(this.packetsDir, `${packetRef}.json`), 'utf8')); } catch { return null; }
-  }
-
-  /** 14-day packet retention. Bounded per call. */
-  prunePackets(limit = 500): number {
-    let names: string[] = [];
-    try { names = fs.readdirSync(this.packetsDir); } catch { return 0; }
-    let removed = 0;
-    for (const name of names) {
-      if (removed >= limit) break;
-      if (!/^pkt-[a-f0-9]{24}\.json$/.test(name)) continue;
-      const full = path.join(this.packetsDir, name);
-      try {
-        if (this.now() - fs.statSync(full).mtimeMs > TRIAGE_PACKET_RETENTION_MS) {
-          SafeFsExecutor.safeUnlinkSync(full, { operation: 'feedback-triage packet retention' });
-          removed++;
-        }
-      } catch { /* @silent-fallback-ok: retried next prune */ }
     }
     return removed;
   }

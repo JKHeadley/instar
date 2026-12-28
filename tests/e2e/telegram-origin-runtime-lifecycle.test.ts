@@ -227,44 +227,54 @@ describe('Telegram origin initialization and outage lifecycle', () => {
     } finally { stale.mockRestore(); forget.mockRestore(); prepared.mockRestore(); }
   });
 
-  it('the origin gate delivers a late failure for the tap itself even with earlier messages in the topic', async () => {
+  it.each([71, 72])('the origin sends both late failures when the next tap is on question %i', async second => {
     const h = await boot();
     const dir = h.runtime.options.storage.stateDir;
     const gate = new NotificationSelectivityGate(dir, 'studio', () => ({ enabled: true, dryRun: false }));
     gate.observeInbound(42, 123, true);
     h.runtime.service.notificationGate = gate;
     const telegram = new TelegramAdapter({ token: h.runtime.options.bot.token, chatId: '-100123',
-      ownerUserId: 555001, authorizedUserIds: [555001] } as never, dir);
+      answerTimeZone: 'UTC', ownerUserId: 555001, authorizedUserIds: [555001] } as never, dir);
     telegram.selectivity = gate;
     telegram.selectivityDelegated = true;
     const pop = vi.spyOn(telegram, 'answerCallback').mockResolvedValue(undefined);
     const route = vi.spyOn(gate, 'route');
-    let fail!: () => void;
-    let tapId!: number;
+    const label = second === 71 ? 'No' : 'No < & * _ 🌱';
+    const first = Date.now() - 22_000;
+    const times = [first, first + 22_000];
     try {
-      const delivery = new Promise<'failed'>(resolve => { fail = () => resolve('failed'); });
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      const started = telegram.handleAnswerTap({ callbackQueryId: 'tap-lost', data: 'qa:1', fromUserId: 555001,
-        fromIsBot: false, chatId: -100123, topicId: 42, messageId: 71, verified: true,
-        message: { text: 'Water the fern?', reply_markup: answerMarkup(['Yes', 'No']) } },
-        answer => { tapId = answer.messageId; return delivery; });
-      await vi.advanceTimersByTimeAsync(5100);
-      const tap = await started;
-      vi.useRealTimers();
-      expect(tap.now).toBe('pending');
-      expect(pop).toHaveBeenCalledOnce();
-      gate.observeInbound(42, 124, true);
-      fail();
-      expect(await tap.end).toBe('failed');
-      expect(h.network).toHaveBeenCalledOnce();
-      expect(route.mock.calls[0][2]).toMatchObject({ category: 'message-loss-notice', sourceContext: 'answer-tap',
-        inboundMessageId: String(tapId) });
-      const [url, init] = h.network.mock.calls[0];
-      expect(url).toContain('/sendMessage');
-      const payload = JSON.parse(String(init.body));
-      expect(Number(payload.message_thread_id)).toBe(42);
-      expect(payload.text).toBe("Your tap didn't arrive. Please write your answer.\n\nEcho · Mac Studio · automation");
-      expect(payload.disable_notification).not.toBe(true);
+      for (const [i, at] of times.entries()) {
+        let fail!: () => void;
+        let tapId!: number;
+        const delivery = new Promise<'failed'>(resolve => { fail = () => resolve('failed'); });
+        vi.useFakeTimers({ now: at, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+        const question = i === 0 ? 71 : second;
+        const started = telegram.handleAnswerTap({ callbackQueryId: 'tap-lost-' + i, data: 'qa:1', fromUserId: 555001,
+          fromIsBot: false, chatId: -100123, topicId: 42, messageId: question, verified: true,
+          message: { text: question === 71 ? 'Water the fern?' : 'Water the palm?', reply_markup: answerMarkup(['Yes', label]) } },
+          answer => { tapId = answer.messageId; return delivery; });
+        await vi.advanceTimersByTimeAsync(5100);
+        const tap = await started;
+        vi.useRealTimers();
+        expect(tap.now).toBe('pending');
+        expect(pop).toHaveBeenCalledTimes(i + 1);
+        gate.observeInbound(42, 124 + i, true);
+        fail();
+        expect(await tap.end).toBe('failed');
+        expect(route.mock.calls.some(call => call[2]?.category === 'message-loss-notice' &&
+          call[2]?.sourceContext === 'answer-tap' && call[2]?.inboundMessageId === String(tapId))).toBe(true);
+      }
+      expect(h.network).toHaveBeenCalledTimes(2);
+      for (const [i, [url, init]] of h.network.mock.calls.entries()) {
+        expect(url).toContain('/sendMessage');
+        const payload = JSON.parse(String(init.body));
+        expect(Number(payload.message_thread_id)).toBe(42);
+        const time = new Date(times[i]).toLocaleTimeString('en-US', { timeZone: 'UTC' });
+        const rendered = second === 71 ? 'No' : 'No &lt; &amp; * _ 🌱';
+        expect(payload.parse_mode).toBe('HTML');
+        expect(payload.text).toBe(`Your tap on "${rendered}" at ${time} didn't arrive. Please write your answer.\n\nEcho · Mac Studio · automation`);
+        expect(payload.disable_notification).not.toBe(true);
+      }
       expect(gate.store.list()).toHaveLength(0);
     } finally {
       vi.useRealTimers();

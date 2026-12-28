@@ -7,6 +7,7 @@
  * per-candidate pace; the run must end succeeded with the informational note in
  * /feedback-factory/drain/status, and the rows not reached must stay due.
  */
+import { agreeToStore, candidatesShown } from '../fixtures/agreedReports.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { READINESS_TIME_EXHAUSTED } from '../../src/feedback-factory/drain/FeedbackDrainService.js';
 import fs from 'node:fs';
@@ -44,9 +45,10 @@ describe('feedback drain — out of tick time is a succeeded run with a note (HT
       clusterId: `cluster-chunk-${String(i).padStart(2, '0')}`, title: `Scheduler regression ${i}`, type: 'bug', reportCount: 2,
       createdAt: '2026-09-01T00:00:00Z', updatedAt: '2026-09-02T00:00:00Z',
     })}\n`).join(''));
+    agreeToStore(stateDir);
     const intelligence: IntelligenceProvider = {
       evaluate: async (prompt, options) => {
-        const packet = JSON.parse(prompt.slice(prompt.indexOf('Candidates: ') + 12)) as Array<{ clusterId: string }>;
+        const packet = candidatesShown(prompt, canonical);
         calls.push(packet.length);
         offset += 9_000 + 4_500 * packet.length;
         options?.onModel?.({ model: 'gpt-6-astra', framework: 'codex-cli' });

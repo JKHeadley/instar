@@ -1,3 +1,4 @@
+import { everyGroupAgreed } from '../fixtures/agreedReports.js';
 import { once } from 'node:events';
 import { generateKeyPairSync, sign, verify, type KeyObject } from 'node:crypto';
 import http, { type Server } from 'node:http';
@@ -74,6 +75,7 @@ function machineFixture(machineId: 'machine-a' | 'machine-b', registry: Registry
   const service = new FeedbackDrainService({
     store,
     processing,
+    agreedTexts: everyGroupAgreed(processing),
     consumer: new FeedbackInitiativeConsumer(tracker),
     arbiter,
     authorityId: 'authority',

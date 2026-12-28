@@ -1,6 +1,6 @@
 import { deliverMaybeStop, maybeStop, type MaybeStop } from '../core/maybeStop.js';
 import { settleCard, tappedCard, type CardButton, type TapAnswer } from './settledCard.js';
-import { acceptedTap, ANSWER_HINT, ANSWER_HISTORY_ROWS, ANSWER_TAP_PREFIX, ANSWER_TAP_TEXT, ANSWER_TAP_WAIT_MS, answerMarkup, answeredQuestions, tappedAnswer, type AnswerTapOutcome } from './answerButtons.js';
+import { acceptedTap, ANSWER_HINT, ANSWER_HISTORY_ROWS, ANSWER_TAP_PREFIX, ANSWER_TAP_TEXT, ANSWER_TAP_WAIT_MS, answerMarkup, answeredQuestions, delayedTapNotice, tappedAnswer, type AnswerTapOutcome } from './answerButtons.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 import { UNREADABLE_KIND_NOTICES, isTelegramInboundStatusNotice, oversizedDocumentNotice, unreadableKind } from './userNotices.js';
 import { categoryForAttention } from './notificationCategories.js';
@@ -104,6 +104,8 @@ export interface PollingPairingHandler {
 export const TELEGRAM_STALL_CONFIRM_PROMPT_ID = 'telegram-stall-confirm-v1';
 
 export interface TelegramConfig {
+  /** Agent timezone for the time shown on delayed answer notices. */
+  answerTimeZone?: string;
   /** Presentation only. These settings never disable mandatory origin recording. */
   messageOrigin?: import('./telegram-origin/types.js').OriginConfig;
   /** Bot token from @BotFather */
@@ -1272,6 +1274,7 @@ export class TelegramAdapter implements MessagingAdapter {
       return refused;
     }
     this.answeringNow.add(key);
+    const tappedAt = Date.now();
     const flat = (query.message?.text ?? t.message.text).replace(/\s+/g, ' ').trim();
     // The question stands at the end of a message, so the quote the session sees keeps the end.
     const quote = flat.length > REPLY_QUOTE_MAX_CHARS ? `…${flat.slice(1 - REPLY_QUOTE_MAX_CHARS)}` : flat;
@@ -1315,12 +1318,15 @@ export class TelegramAdapter implements MessagingAdapter {
           await this.settleTappedCard(query, { line });
         } else {
           if (!late) await say(ANSWER_TAP_TEXT.failed);
-          else if (!answeredQuestions(this.getTopicHistory(topicId, ANSWER_HISTORY_ROWS), owner).has(questionId)) {
-            const notice = expired ? ANSWER_TAP_TEXT.uncertain : ANSWER_TAP_TEXT.failed;
+          else {
+            const rows = this.getTopicHistory(topicId, ANSWER_HISTORY_ROWS);
+            if (answeredQuestions(rows, owner).has(questionId)) return outcome;
+            const buttons = rows.some(row => !row.fromUser && row.messageId === questionId && row.answers?.includes(text));
+            const notice = delayedTapNotice(text, tappedAt, this.config.answerTimeZone, expired, buttons);
             try {
               const sent = await withNotificationEnvelope({
                 origin: 'automated', category: 'message-loss-notice', sourceContext: 'answer-tap', inboundMessageId: String(messageId),
-              }, () => this.sendToTopic(topicId, notice));
+              }, () => this.sendToTopic(topicId, this.escapeHtml(notice), { formatMode: 'html', parseFailureRetryOnly: true }));
               if (sent.messageId === undefined) console.error('[telegram] The answer tap notice was recorded without delivery.');
             } catch {
               console.error('[telegram] The answer tap notice could not be sent.');

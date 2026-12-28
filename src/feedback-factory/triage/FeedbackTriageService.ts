@@ -25,6 +25,7 @@ import {
 import { isOwnFaultKey } from '../execute/ownFaults.js';
 import { FeedbackTriageStore, type TriageRow } from './FeedbackTriageStore.js';
 import type { FeedbackTriageAuditLog } from './FeedbackTriageAuditLog.js';
+import { agreedView, type AgreedTexts, type AgreedView } from '../agreedReports.js';
 import { buildTriagePacket, nearestNeighbours, type BuiltPacket, type MergedPr, type TriagePacket } from './triagePacket.js';
 import {
   DAY_MS, REQUEUE_THROTTLE_MS, RETRIAGE_SUBCAP, SECOND_OPINION_SUBCAP, WORK_QUEUE_CEILING_MS,
@@ -56,6 +57,8 @@ export function noteClosing(to: { store: FeedbackTriageStore; audit: FeedbackTri
 export { QUOTA_PAUSE_PERCENT };
 /** A quota pause this old, with items waiting, raises one attention item per pause episode (signal only). */
 export const QUOTA_PAUSE_NOTICE_MS = 6 * 60 * 60 * 1000;
+/** Reports a model reads in one UTC day. */
+export const REPORTS_PER_DAY = 50;
 export const TICK_MIN_INTERVAL_MS = 30_000;
 export const QUIET_GRADE_DAYS = 30;
 
@@ -101,6 +104,8 @@ export interface FeedbackTriageServiceOptions {
   store: FeedbackTriageStore;
   audit: FeedbackTriageAuditLog;
   processing: { activeClusters(): Cluster[]; feedbackByCluster(): Map<string, FeedbackItem[]> };
+  /** The report texts a model may read, read anew at every run. Nothing else of a report reaches one. */
+  agreedTexts: () => AgreedTexts;
   initiatives: Pick<InitiativeTracker, 'list' | 'get' | 'update' | 'setPhaseStatus'>;
   arbiter: FeedbackTriageArbiter | null;
   /** A provider of a model family different from `excludeFramework`, or null when none is available. */
@@ -310,7 +315,6 @@ export class FeedbackTriageService {
     const maxWallClockMs = Math.min(110_000, this.opts.maxWallClockMs ?? 110_000);
     const deadline = startedAt + maxWallClockMs;
     this.tickDeadline = deadline;
-    this.opts.audit.prunePackets();
     this.opts.audit.pruneRotated();
 
     const authority = this.authority();
@@ -356,7 +360,9 @@ export class FeedbackTriageService {
     // Ignore-rate brake (floor 8) and its episode transitions.
     const brake = this.updateBrake(epoch);
 
-    out.requeued = this.comeBack(epoch, initiativeById, clusterById, brake.engaged);
+    const view = agreedView(clusters, this.opts.processing.feedbackByCluster(), this.opts.agreedTexts());
+    const agreedById = new Map(view.clusters.map((c) => [c.clusterId, c]));
+    out.requeued = this.comeBack(epoch, initiativeById, clusterById, agreedById, brake.engaged);
 
     // One mode per tick. The production admission path verifies the exact
     // subscription before every primary attempt; the first read is reusable.
@@ -384,7 +390,7 @@ export class FeedbackTriageService {
       return;
     }
     if (used === null || used >= QUOTA_PAUSE_PERCENT) {
-      const waiting = this.selectCandidates(initiativeById, clusterById).length;
+      const waiting = this.selectCandidates(initiativeById, agreedById).length;
       this.tickCandidates = waiting;
       await this.pauseForQuota(epoch, used, waiting > 0, out);
       return;
@@ -400,15 +406,15 @@ export class FeedbackTriageService {
       if (!resumed) { out.reason ??= 'authority-self-healing'; return; }
     }
 
-    const candidates = this.selectCandidates(initiativeById, clusterById);
+    const candidates = this.selectCandidates(initiativeById, agreedById);
     this.tickCandidates = candidates.length;
-    if (candidates.length === 0) { this.gradeQuietDecisions(epoch, clusterById); await this.weeklySample(authority, epoch, out); return; }
+    if (candidates.length === 0) { this.gradeQuietDecisions(epoch, clusterById); await this.weeklySample(authority, epoch, view, out); return; }
 
     const mergedPrs = await this.opts.listMergedPrs().catch(() => null);
-    const byCluster = this.opts.processing.feedbackByCluster();
     const tickId = runId;
     const cfg = this.opts.config();
-    const batches = this.formBatches(candidates, byCluster, clusters, mergedPrs, cfg, authority);
+    const batches = this.formBatches(candidates, view, mergedPrs, cfg, authority);
+    if (batches.length === 0) { out.reason = 'report-cap-reached'; return; }
     let observedMs = 0;
     let observedChars = 0;
     let unusableThisTick = false;
@@ -425,6 +431,7 @@ export class FeedbackTriageService {
       const batchChars = batch.reduce((sum, b) => sum + b.built.chars, 0);
       const fits = unitsThatFit(remaining, observedMs, observedChars, batchChars);
       if (remaining <= 0 || fits < batchChars || (out.calls > 0 && remaining < MIN_LATER_READINESS_CALL_MS)) { out.reason ??= 'triage-time-exhausted-rest-due'; break; }
+      if (!this.opts.store.reserveSubcap(epoch, 'reports', batch.reduce((n, b) => n + b.built.packet.reports.length, 0), REPORTS_PER_DAY)) { out.reason = 'report-cap-reached'; break; }
       /* @self-action-controller: feedback-triage-tick */
       if (!this.opts.primaryAccountAdmission) {
         if (!this.reserveCall(authority, epoch, retriage ? 'retriage' : null)) { out.reason = 'call-cap-reached'; break; }
@@ -508,7 +515,7 @@ export class FeedbackTriageService {
     if (out.decided > 0 && !unusableThisTick) out.result = 'succeeded';
     else if (out.decided > 0) out.result = 'degraded';
     this.gradeQuietDecisions(epoch, clusterById);
-    await this.weeklySample(authority, epoch, out);
+    await this.weeklySample(authority, epoch, view, out);
   }
 
   private reserveCall(authority: AuthorityRecord, epoch: number, subcap: 'retriage' | 'second-opinion' | 'grading' | null, subcapLimit?: number): boolean {
@@ -622,26 +629,18 @@ export class FeedbackTriageService {
     return out.sort((a, b) => Number(b.alone) - Number(a.alone) || a.row.firstSeenAt - b.row.firstSeenAt || a.row.initiativeId.localeCompare(b.row.initiativeId));
   }
 
-  private formBatches(candidates: Candidate[], byCluster: Map<string, FeedbackItem[]>, clusters: Cluster[], mergedPrs: MergedPr[] | null,
+  private formBatches(candidates: Candidate[], view: AgreedView, mergedPrs: MergedPr[] | null,
     cfg: TriageLiveConfig, authority: AuthorityRecord): Array<Array<{ candidate: Candidate; built: BuiltPacket }>> {
     const budget = Math.max(1_000, cfg.maxBatchChars - TRIAGE_PROMPT_OVERHEAD_CHARS);
-    const dispositionOf = (clusterId: string) => this.opts.store.byCluster(clusterId)?.state ?? null;
     const batches: Array<Array<{ candidate: Candidate; built: BuiltPacket }>> = [];
     let current: Array<{ candidate: Candidate; built: BuiltPacket }> = [];
     let used = 0;
+    let reportsLeft = REPORTS_PER_DAY - this.opts.store.subcapUsed('reports');
     const maxItems = Math.min(50, Math.max(1, authority.maxBatch));
     for (const candidate of candidates) {
-      const built = buildTriagePacket({
-        cluster: candidate.cluster,
-        reports: byCluster.get(candidate.cluster.clusterId) ?? [],
-        neighbours: nearestNeighbours(candidate.cluster, clusters, dispositionOf),
-        mergedPrs,
-        options: { reportsPerItem: cfg.reportsPerItem, charsPerReport: cfg.charsPerReport },
-        ...(candidate.alone ? { alone: { maxChars: budget } } : {}),
-        ...(candidate.row.holdCount >= 3 ? { holdHistory: { holds: candidate.row.holdCount, lastReason: candidate.row.reason || null } } : {}),
-        operatorOverride: candidate.row.operatorOverride,
-        now: this.now(),
-      });
+      const built = this.packetFor(candidate.row, candidate.cluster, view, mergedPrs, cfg, candidate.alone ? budget : undefined);
+      reportsLeft -= built.packet.reports.length;
+      if (reportsLeft < 0) break;
       if (candidate.alone) { batches.push([{ candidate, built }]); continue; }
       if (current.length > 0 && (used + built.chars > budget || current.length >= maxItems)) { batches.push(current); current = []; used = 0; }
       current.push({ candidate, built });
@@ -653,6 +652,20 @@ export class FeedbackTriageService {
       const re = batch.filter((b) => b.candidate.retriage);
       const fresh = batch.filter((b) => !b.candidate.retriage);
       return [fresh, re].filter((part) => part.length > 0);
+    });
+  }
+
+  private packetFor(row: TriageRow, cluster: Cluster, view: AgreedView, mergedPrs: MergedPr[] | null, cfg: TriageLiveConfig, aloneChars?: number): BuiltPacket {
+    return buildTriagePacket({
+      cluster,
+      reports: view.reports.get(cluster.clusterId) ?? [],
+      neighbours: nearestNeighbours(cluster, view.clusters, (clusterId) => this.opts.store.byCluster(clusterId)?.state ?? null),
+      mergedPrs,
+      options: { reportsPerItem: cfg.reportsPerItem, charsPerReport: cfg.charsPerReport },
+      ...(aloneChars ? { alone: { maxChars: aloneChars } } : {}),
+      ...(row.holdCount >= 3 ? { holdHistory: { holds: row.holdCount, lastReason: row.reason || null } } : {}),
+      operatorOverride: row.operatorOverride,
+      now: this.now(),
     });
   }
 
@@ -698,9 +711,6 @@ export class FeedbackTriageService {
     const holdCount = candidate.row.holdCount + (state === 'hold' ? 1 : 0);
     const nextReviewAt = state === 'hold' && outcome.holdBaseDays !== null ? now + holdIntervalDays(holdCount, outcome.holdBaseDays) * DAY_MS : null;
     const packetRef = FeedbackTriageStore.packetRef(tickId, candidate.row.initiativeId);
-    try { this.opts.audit.writePacket(packetRef, built.packet); } catch (error) {
-      this.opts.audit.append('packet-write-failed', { initiativeId: candidate.row.initiativeId, error: error instanceof Error ? error.name : 'unknown' });
-    }
     const priorDecision = this.opts.store.latestDecisionFor(candidate.row.initiativeId);
     const expectedStatus = state === 'work' ? 'active' : 'paused';
     const sequence = this.opts.store.writeDecision(epoch, {
@@ -759,7 +769,7 @@ export class FeedbackTriageService {
 
   // ── coming back, overrides, ceiling ──────────────────────────────────────────
 
-  private comeBack(epoch: number, initiativeById: Map<string, Initiative>, clusterById: Map<string, Cluster>, brakeEngaged: boolean): number {
+  private comeBack(epoch: number, initiativeById: Map<string, Initiative>, clusterById: Map<string, Cluster>, agreedById: Map<string, Cluster>, brakeEngaged: boolean): number {
     const now = this.now();
     let requeued = 0;
     const throttled = (row: TriageRow) => row.lastRequeuedAt !== null && now - row.lastRequeuedAt < REQUEUE_THROTTLE_MS;
@@ -770,7 +780,7 @@ export class FeedbackTriageService {
       if (!initiative || !cluster) continue;
       // Operator changes win: a status the operator changed is recorded and re-triaged with the override.
       if (row.expectedInitiativeStatus && initiative.status !== row.expectedInitiativeStatus) {
-        if (noteClosing(this.opts, epoch, row, initiative, now) || throttled(row)) continue;
+        if (noteClosing(this.opts, epoch, row, initiative, now) || throttled(row) || !agreedById.has(row.clusterId)) continue;
         const override = `operator changed status ${row.expectedInitiativeStatus} -> ${initiative.status}`;
         this.opts.store.recordOverride(epoch, row.initiativeId, override);
         this.opts.store.requeue(epoch, row.initiativeId, 'operator-override');
@@ -778,6 +788,7 @@ export class FeedbackTriageService {
         requeued++;
         continue;
       }
+      if (!agreedById.has(row.clusterId)) continue; // no model may read it: it stays where it is
       let reason: string | null = null;
       const newReports = reportCountOf(cluster) > row.boundReportCount;
       if ((row.state === 'hold' || row.state === 'ignored') && newReports) reason = 'new-reports';
@@ -941,7 +952,7 @@ export class FeedbackTriageService {
   }
 
   /** Weekly cross-family re-judgment of up to 10 (25 in shadow) ignore/would-ignore decisions. */
-  private async weeklySample(authority: AuthorityRecord, epoch: number, out: TriageTickResult): Promise<void> {
+  private async weeklySample(authority: AuthorityRecord, epoch: number, view: AgreedView, out: TriageTickResult): Promise<void> {
     // One sample per 7-day window. A window that runs out of tick time resumes on the next tick
     // instead of being marked done.
     let progress = this.opts.store.metaJson<{ windowStart: number; done: number; complete: boolean }>('grade_sample_progress');
@@ -954,9 +965,11 @@ export class FeedbackTriageService {
     for (const decision of this.opts.store.ungradedIgnoreDecisions(progress.windowStart, Math.max(0, size - progress.done))) {
       const remaining = this.tickDeadline - this.now();
       if (remaining < MIN_LATER_READINESS_CALL_MS) { save(); return; }
-      const packet = decision.packetRef ? this.opts.audit.readPacket(decision.packetRef) as TriagePacket | null : null;
       progress.done++;
-      if (!packet) continue;
+      const row = this.opts.store.get(decision.initiativeId);
+      const cluster = row && view.clusters.find((c) => c.clusterId === row.clusterId);
+      if (!row || !cluster) continue; // no text of it may be read, or not any more
+      const { packet } = this.packetFor(row, cluster, view, null, this.opts.config());
       if (!this.reserveCall(authority, epoch, 'grading', size)) { progress.done--; save(); return; }
       out.calls++;
       const verdict = await this.boundedSecondOpinion(provider, packet, authority.provider, remaining);

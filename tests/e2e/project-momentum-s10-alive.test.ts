@@ -13,7 +13,7 @@
  * Flag off: startProjectMomentumForServer builds nothing, getProjectMomentumS10() is null, and the stopgap-wake route
  * falls back to the legacy executor (no reservation, no receipt). No network call runs.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -200,6 +200,17 @@ describe('Project Momentum S10 — production wiring', () => {
     // The enrolled list shows the binding's mode.
     expect((await request(b.app).get('/work/projects/momentum/enrolled').set(auth)).body).toEqual({ enabled: true, keys: [KEY], bindings: [{ key: KEY, mode: 's10' }] });
     expect(b.routed).toHaveLength(0); // the S10 wake never took the legacy agent-message path
+  });
+
+  it('keeps the project readable and marks a failed wait check as unknown', async () => {
+    const b = boot(true);
+    const stalls = vi.spyOn(b.s10!, 'stallsFor').mockImplementationOnce(() => { throw new Error('unreadable'); });
+    try {
+      const view = await request(b.app).get(`/work/projects/${KEY}/momentum`).set(auth);
+      expect(stalls).toHaveBeenCalledWith(KEY);
+      expect(view.status).toBe(200);
+      expect(view.body.continuation).toEqual({ mode: 'unknown', held: null, stalls: null });
+    } finally { stalls.mockRestore(); }
   });
 
   it('flag off: nothing is built, getProjectMomentumS10() is null, and stopgap-wake falls back to the legacy executor', async () => {

@@ -7,7 +7,7 @@
 // SAFETY: every server value goes through textContent via el(); links are console hash routes only.
 
 import { el, askPin, operatorSession, operatorSessionRemainingMs, forgetOperatorSession } from './ui.js';
-import { projectsView, milestonesView, milestoneCheck, appPath, appNavigation, checkAnswerWords } from './projects-model.js';
+import { projectsView, projectDelay, milestonesView, milestoneCheck, appPath, appNavigation, checkAnswerWords } from './projects-model.js';
 import { sendPageAct, PAGE_SIGN_IN } from './owner-send.js';
 import { requestId } from './conversation-write-continuity.js';
 
@@ -77,6 +77,7 @@ function watchUnlock() {
 /** Target and forecast of a project's open milestones, read when its row is opened. Nothing is drawn when there is nothing to show. */
 function milestonesBox(p) {
   const box = el('div', { class: 'project-milestones' });
+  let delay = null;
   let turn = 0, byPin = false; // An answer counts only for the turn that asked; a lock or a closed row starts another.
   const condition = (milestone) => {
     const item = milestoneCheck(p, milestone);
@@ -118,19 +119,34 @@ function milestonesBox(p) {
   /** True once the owner's view is drawn. */
   const load = async () => {
     const mine = ++turn, session = operatorSession();
+    const current = () => mine === turn && box.isConnected && (!session || session === operatorSession());
+    const showDelay = (data, unreadable) => {
+      const line = projectDelay(p, data, unreadable);
+      if (line) {
+        delay = el('p', { class: 'need-sub project-delay', text: line });
+        box.before(delay);
+      }
+    };
+    delay?.remove();
     if (session) { byPin = true; watchUnlock(); }
     try {
       const r = await fetch(`/work/projects/${encodeURIComponent(p.key)}/momentum`, { headers: { Authorization: `Bearer ${bearer()}`, ...(session ? { 'X-Instar-Operator-Session': session } : {}) }, cache: 'no-store' });
-      const v = r.ok ? milestonesView(await r.json()) : null;
-      if (mine !== turn || !box.isConnected || (session && session !== operatorSession())) return false;
+      const data = r.ok || r.status === 503 ? await r.json() : null;
+      const v = r.ok && data ? milestonesView(data) : null;
+      if (!current()) return false;
       if (v && !v.locked) milestones.set(p.key, v); else milestones.delete(p.key);
       // A failed read leaves what stands there; off, or nothing to show, is today's page.
       if (r.ok || r.status === 503) draw(v);
+      const off = r.status === 503 && data?.error === 'project-momentum-off';
+      if (r.ok || (r.status >= 500 && !off)) showDelay(data, !r.ok || !data);
       return !!v && !v.locked;
-    } catch { return false; }
+    } catch {
+      if (current()) showDelay(null, true);
+      return false;
+    }
   };
   /** Nothing of the owner's view stays, in the page or in memory. */
-  const forget = () => { turn += 1; byPin = false; milestones.delete(p.key); box.replaceChildren(); };
+  const forget = () => { turn += 1; byPin = false; milestones.delete(p.key); delay?.remove(); box.replaceChildren(); };
   // The view of the short-lived dashboard sign-in does not hang on the PIN, so it stays.
   dateBoxes.set(p.key, () => { if (!byPin) return; forget(); if (box.isConnected) void load(); });
   if (operatorSession() && milestones.has(p.key)) { byPin = true; watchUnlock(); draw(milestones.get(p.key)); } else milestones.delete(p.key);

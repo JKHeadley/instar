@@ -2,6 +2,7 @@ import { KNOWN_CODEX_MODEL_IDS } from '../../core/ModelTierEscalation.js';
 import { CODEX_CLI_FRAMEWORK } from '../../core/frameworkFacts.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { IntelligenceOptions, IntelligenceProvider } from '../../core/types.js';
+import { neutralName, realNumber } from '../agreedReports.js';
 import type { AuthorityRecord } from './FeedbackDrainStore.js';
 import { buildTranscriptSliceIdentityContext } from '../../core/JudgmentProvenanceLog.js';
 import { DP_FEEDBACK_READINESS } from '../../data/provenanceCoverage.js';
@@ -153,13 +154,13 @@ export class FeedbackReadinessArbiter {
     if (clean.length === 0) return escalated;
 
     const packet = clean.map((candidate) => ({
-      clusterId: bounded(candidate.clusterId, 200),
+      clusterId: neutralName(candidate.clusterId),
       title: bounded(candidate.title, 240),
       type: bounded(candidate.type, 40),
       reportCount: Math.max(0, Math.trunc(candidate.reportCount)),
       firstSeenAt: candidate.firstSeenAt,
       lastSeenAt: candidate.lastSeenAt,
-      evidenceIds: candidate.evidenceIds.slice(0, 20).map((id) => bounded(id, 120)),
+      evidenceIds: candidate.evidenceIds.slice(0, 20).map((id) => (id === `cluster:${candidate.clusterId}` ? `cluster:${neutralName(candidate.clusterId)}` : bounded(id, 120))),
     }));
     const callId = `readiness-call:${randomUUID()}`;
     const packetHash = createHash('sha256').update(JSON.stringify(packet)).digest('hex');
@@ -243,11 +244,12 @@ export class FeedbackReadinessArbiter {
       reject('incomplete-decision-set', `readiness authority returned ${Array.isArray(rows) ? rows.length : 'no'} decisions for ${candidates.length} candidates`);
     }
     const byId = new Map(candidates.map((candidate) => [candidate.clusterId, candidate]));
+    const real = realNumber(byId.keys());
     const decided = new Set<string>();
     return (rows as unknown[]).map((value) => {
       const row = (value ?? {}) as Record<string, unknown>;
       const rowExcerpt = (): string => { try { return outputExcerpt(JSON.stringify(value)); } catch { return outputExcerpt(String(value)); } };
-      const clusterId = String(row.clusterId ?? '');
+      const clusterId = real(String(row.clusterId ?? ''));
       const candidate = byId.get(clusterId);
       if (!candidate || decided.has(clusterId)) reject('changed-or-duplicated-id', 'readiness authority changed or duplicated candidate ids', rowExcerpt());
       decided.add(clusterId);
@@ -260,7 +262,7 @@ export class FeedbackReadinessArbiter {
         reject('invalid-reason-codes', 'readiness authority returned invalid reason codes', rowExcerpt());
       }
       const own = candidate!.evidenceIds;
-      const evidenceIds = Array.isArray(row.evidenceIds) ? row.evidenceIds.map(String) : [];
+      const evidenceIds = Array.isArray(row.evidenceIds) ? row.evidenceIds.map(String).map((id) => (id.startsWith('cluster:') ? `cluster:${real(id.slice(8))}` : id)) : [];
       // Evidence is the floor for approval, not for the whole answer: a row that cites nothing
       // or anything but its own evidence is never ready (live 2026-10-02: two near-duplicate
       // clusters cited each other's ids and the whole authority was demoted). A request for a

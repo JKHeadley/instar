@@ -5,6 +5,7 @@
  * called it a contract violation, and the operator's approval was voided with no record of
  * which check failed. Replayed here: the 10 real candidates and the real recorded replies.
  */
+import { everyGroupAgreed } from '../../fixtures/agreedReports.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -53,8 +54,9 @@ function setup(reply: (call: number) => { raw: string; model?: string }) {
       return next.raw;
     },
   });
+  const processing = new FeedbackProcessingService({ dataDir: dir });
   const service = new FeedbackDrainService({
-    store, processing: new FeedbackProcessingService({ dataDir: dir }),
+    store, processing, agreedTexts: everyGroupAgreed(processing),
     consumer: { consume: async () => { throw new Error('consumer not used'); } } as unknown as FeedbackInitiativeConsumer,
     arbiter, authorityId: AUTHORITY, ownerHost: 'machine-a', ownerEpoch: () => 1,
     isCanonicalOwner: () => true, isConsumerLive: () => false, clock: () => now, maxWallClockMs: 115_000,

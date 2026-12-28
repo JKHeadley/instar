@@ -35,7 +35,7 @@ let tmp: string; let stateDir: string; let app: express.Express; let n: number;
 let calls: Array<{ m: string; p: Record<string, any> }>; let heard: Message[]; let broken: boolean; let refused: string[]; let tg: TelegramAdapter;
 
 function boot(): void {
-  tg = new TelegramAdapter({ token: '99:test', chatId: String(GROUP), ownerUserId: OWNER, authorizedUserIds: [OWNER] } as never, stateDir);
+  tg = new TelegramAdapter({ token: '99:test', chatId: String(GROUP), answerTimeZone: 'UTC', ownerUserId: OWNER, authorizedUserIds: [OWNER] } as never, stateDir);
   (tg as unknown as { apiCall: unknown }).apiCall = async (m: string, p: Record<string, unknown>) => { calls.push({ m, p }); if (refused.includes(m)) throw new Error('(400) refused'); return { message_id: m === 'sendMessage' ? 700 + n++ : 1 }; };
   tg.onTopicMessage = async (m) => { if (broken) return 'failed' as const; heard.push(m); return 'delivered' as const; };
   app = express(); app.use(express.json());
@@ -190,7 +190,7 @@ describe('answers as buttons', () => {
   });
 
   function enforcingGate() {
-    const gate = new NotificationSelectivityGate(stateDir, 'test', () => ({ enabled: true, dryRun: false }));
+    const gate = new NotificationSelectivityGate(stateDir, 'test', () => ({ enabled: true, dryRun: false }), () => Date.now());
     gate.observeInbound(TOPIC, 111, true);
     tg.selectivity = gate;
     return gate;
@@ -210,7 +210,7 @@ describe('answers as buttons', () => {
     const q = await ask(LAMP);
     const gate = enforcingGate();
     calls.length = 0;
-    vi.useFakeTimers();
+    vi.useFakeTimers({ now: Date.parse('2026-12-28T05:44:12Z') });
     try {
       const { start, fail } = delayed(q);
       await vi.advanceTimersByTimeAsync(60_000);
@@ -222,7 +222,7 @@ describe('answers as buttons', () => {
       await end;
       const sent = calls.filter(c => c.m === 'sendMessage');
       expect(sent).toHaveLength(1);
-      expect(sent[0].p.text).toBe("Your tap didn't arrive. Please write your answer.");
+      expect(sent[0].p.text).toBe(`Your tap on "no" at 5:44:12 AM didn't arrive. Please tap again or write your answer.`);
       expect(sent[0].p.disable_notification).not.toBe(true);
       expect(gate.store.list()).toHaveLength(0);
       expect(calls.some(c => c.m.startsWith('editMessage'))).toBe(false);
@@ -315,7 +315,7 @@ describe('answers as buttons', () => {
       await wait;
       return 'delivered' as const;
     });
-    vi.useFakeTimers();
+    vi.useFakeTimers({ now: Date.parse('2026-12-28T05:44:12Z') });
     try {
       const start = tg.handleAnswerTap({ callbackQueryId: 'minute', data: 'qa:1', fromUserId: OWNER,
         fromIsBot: false, chatId: GROUP, topicId: TOPIC, messageId: q.id, verified: true,
@@ -330,7 +330,7 @@ describe('answers as buttons', () => {
       expect(notice).toHaveBeenCalledOnce();
       expect(gate.store.list()).toHaveLength(0);
       expect(calls.filter(c => c.m === 'sendMessage' && c.p.text === notice.mock.calls[0][1] && !c.p.disable_notification)).toHaveLength(1);
-      expect(notice.mock.calls[0][1]).toBe("I'm not sure yet that your tap arrived. If I don't reply in a few minutes, please write your answer.");
+      expect(notice.mock.calls[0][1]).toBe(`I'm not sure yet that your tap on "no" at 5:44:12 AM arrived. If I don't reply in a few minutes, please write your answer.`);
       release();
       await vi.advanceTimersByTimeAsync(0);
       expect(deliver).toHaveBeenCalledOnce();

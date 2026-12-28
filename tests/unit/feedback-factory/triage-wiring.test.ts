@@ -79,12 +79,12 @@ describe('buildFeedbackTriage wiring', () => {
 });
 
 describe('audit log retention', () => {
-  it('rotates at 20 MB, prunes rotated segments after 90 days and packets after 14 days', async () => {
+  it('rotates at 20 MB, prunes rotated segments after 90 days', async () => {
     const { FeedbackTriageAuditLog, TRIAGE_LOG_MAX_BYTES } = await import('../../../src/feedback-factory/triage/FeedbackTriageAuditLog.js');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'triage-audit-'));
     dirs.push(dir);
     let now = Date.UTC(2026, 9, 7);
-    const log = new FeedbackTriageAuditLog(path.join(dir, 'logs'), path.join(dir, 'packets'), () => now);
+    const log = new FeedbackTriageAuditLog(path.join(dir, 'logs'), () => now);
     log.append('decision', { initiativeId: 'feedback-a', note: 'free text that is not an id, it is replaced by its length' });
     expect(fs.readFileSync(log.path(), 'utf8')).toContain('"note":"[text:');
     fs.truncateSync(log.path(), TRIAGE_LOG_MAX_BYTES);
@@ -92,10 +92,7 @@ describe('audit log retention', () => {
     const rotated = fs.readdirSync(path.join(dir, 'logs')).filter((n) => n.startsWith('feedback-triage.jsonl.'));
     expect(rotated).toHaveLength(1);
     expect(fs.statSync(log.path()).size).toBeLessThan(1_000);
-    log.writePacket('pkt-' + 'a'.repeat(24), { x: 1 });
-    expect(log.readPacket('pkt-' + 'a'.repeat(24))).toEqual({ x: 1 });
-    now = Date.now() + 120 * 24 * 60 * 60_000; // file mtimes are real; age them past both windows
-    expect(log.prunePackets()).toBe(1);
+    now = Date.now() + 120 * 24 * 60 * 60_000; // file mtimes are real; age them past the window
     expect(log.pruneRotated()).toBe(1);
   });
 });

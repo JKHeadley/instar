@@ -19,7 +19,7 @@ function serviceWith(storeOverrides: Record<string, unknown> = {}) {
   const processing = {
     sourceFeedbackGenerationPlan: vi.fn(() => []), processProjected: vi.fn(() => ({ result: { results: [] } })), activeClusters: vi.fn(() => []),
   };
-  const service = new FeedbackDrainService({ store: store as never, processing: processing as never, consumer: {} as never,
+  const service = new FeedbackDrainService({ store: store as never, processing: processing as never, agreedTexts: () => new Map(), consumer: {} as never,
     authorityId: 'authority', ownerHost: 'host', ownerEpoch: () => 7, isCanonicalOwner: () => true,
     isConsumerLive: () => false });
   return { service, store, processing, transitions };

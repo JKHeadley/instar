@@ -6,6 +6,7 @@
  * 60.1 s each). The fake clock below reproduces that latency shape; the replies are the
  * recorded gpt-6-astra decisions where the cluster ids match.
  */
+import { everyGroupAgreed, candidatesShown } from '../../fixtures/agreedReports.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -44,6 +45,8 @@ function setup(input: {
   fault?: (call: number, size: number) => CallFault; beforeReadinessMs?: number;
   owner?: () => boolean; rawConfig?: { readinessChunkSize?: unknown; maxWallClockMs?: unknown };
   /** Per-call start-up cost and per-candidate pace (default: purely linear, 3.1 s per candidate). */
+  /** Groups whose reports nobody agreed to. */
+  notAgreed?: (clusterId: string) => boolean;
   fixedMs?: number; perCandidateMs?: number; readinessStageBudgetMs?: number;
 } = {}) {
   let now = Date.parse('2026-10-02T02:00:00Z');
@@ -63,10 +66,12 @@ function setup(input: {
     maxBatch: input.maxBatch ?? 50, maxTokens: 1200, maxDailySpendUsd: input.maxDailySpendUsd ?? 5,
   });
   const calls: number[] = [];
+  const prompts: string[] = [];
   const arbiter = new FeedbackReadinessArbiter({
     evaluate: async (prompt, options) => {
-      const packet = JSON.parse(prompt.slice(prompt.indexOf('Candidates: ') + 12)) as Array<{ clusterId: string }>;
+      const packet = candidatesShown(prompt, dir);
       calls.push(packet.length);
+      prompts.push(prompt);
       const fault = input.fault?.(calls.length, packet.length);
       const latency = typeof fault === 'object' ? fault.latencyMs : (input.fixedMs ?? 0) + packet.length * (input.perCandidateMs ?? PER_CANDIDATE_MS);
       if (fault === 'timeout' || latency > CALL_TIMEOUT_MS) {
@@ -80,12 +85,14 @@ function setup(input: {
     },
   });
   const processing = new FeedbackProcessingService({ dataDir: dir });
+  const everyText = everyGroupAgreed(processing);
+  const agreedTexts = () => new Map([...everyText()].filter(([id]) => !input.notAgreed?.(id.slice(3))));
   if (input.beforeReadinessMs) {
     const activeClusters = processing.activeClusters.bind(processing);
     processing.activeClusters = () => { now += input.beforeReadinessMs!; return activeClusters(); };
   }
   const service = new FeedbackDrainService({
-    store, processing, consumer: { consume: async () => { throw new Error('consumer not used'); } } as unknown as FeedbackInitiativeConsumer,
+    store, processing, agreedTexts, consumer: { consume: async () => { throw new Error('consumer not used'); } } as unknown as FeedbackInitiativeConsumer,
     arbiter, authorityId: 'feedback-readiness-default', ownerHost: 'machine-a', ownerEpoch: () => 1,
     isCanonicalOwner: input.owner ?? (() => true), isConsumerLive: () => false, clock: () => now,
     maxWallClockMs: (input.rawConfig ? input.rawConfig.maxWallClockMs : input.maxWallClockMs ?? 90_000) as number,
@@ -99,10 +106,21 @@ function setup(input: {
     .prepare(`SELECT committed_usd usd, decisions FROM authority_daily_usage`).get() as { usd: number; decisions: number } | undefined;
   const runRow = (runId: string) => (store as unknown as { db: import('better-sqlite3').Database }).db
     .prepare(`SELECT state, reason FROM drain_runs WHERE run_id=?`).get(runId) as { state: string; reason: string };
-  return { service, store, calls, readiness, usage, runRow, now: () => now, advance: (ms: number) => { now += ms; } };
+  return { service, store, calls, prompts, readiness, usage, runRow, now: () => now, advance: (ms: number) => { now += ms; } };
 }
 
 describe('readiness review in chunks (live latency shape)', () => {
+  it('reads only the headings of groups with an agreed report and puts the others back by a day', async () => {
+    const h = setup({ clusters: 12, notAgreed: (id) => id.startsWith('cluster-zz') });
+    await h.service.tick();
+    expect(h.prompts.length).toBeGreaterThan(0);
+    expect(h.prompts.join('\n')).not.toContain('cluster-zz');
+    const back = h.readiness('collecting').filter((row) => row.cluster_id.startsWith('cluster-zz'));
+    expect(back.length).toBeGreaterThan(0);
+    for (const row of back) expect(row).toMatchObject({ reason_code: 'no-agreed-report', next_review_at: expect.any(Number) });
+    expect(Math.min(...back.map((row) => row.next_review_at))).toBeGreaterThan(h.now() + 23 * 3_600_000);
+  });
+
   it('the old single 50-candidate call times out; chunks of 10 decide inside the 90 s tick', async () => {
     const single = setup({ chunkSize: 50 });
     expect(await single.service.tick()).toMatchObject({ result: 'degraded', reason: 'readiness-authority-failed', reviewed: 0 });

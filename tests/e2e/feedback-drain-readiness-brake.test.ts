@@ -10,6 +10,7 @@
  * model answering still pauses it at once; and the next job run fails once (no retry) naming
  * why the authority is paused.
  */
+import { agreeToStore } from '../fixtures/agreedReports.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -50,6 +51,7 @@ describe('feedback drain — one imperfect answer keeps the approval; a real bra
     fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'e2e', authToken: AUTH, dashboardPin: PIN, developmentAgent: true }));
     fs.writeFileSync(path.join(canonical, 'feedback.jsonl'), '');
     fs.writeFileSync(path.join(canonical, 'clusters.jsonl'), fixture.candidates.map((c) => `${JSON.stringify(c)}\n`).join(''));
+    agreeToStore(stateDir);
     const intelligence: IntelligenceProvider = {
       evaluate: async (_prompt, options) => {
         options?.onModel?.({ model: reply.model, framework: 'codex-cli' });

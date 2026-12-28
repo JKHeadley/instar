@@ -1,0 +1,207 @@
+{
+  "ts": "2026-12-28T18:09:54.019Z",
+  "slug": "group-a-name-an-age-and-a-yes",
+  "headCommit": "b1de7ccfac3d028d9c8a17c7e902cfc65213a1be",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 16,
+  "loc": 303,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/projects-model.js",
+      "dashboard/console/projects.js",
+      "src/commands/server.ts",
+      "src/feedback-factory/agreedReports.ts",
+      "src/feedback-factory/drain/FeedbackDrainService.ts",
+      "src/feedback-factory/drain/FeedbackReadinessArbiter.ts",
+      "src/feedback-factory/triage/FeedbackTriageArbiter.ts",
+      "src/feedback-factory/triage/FeedbackTriageAuditLog.ts",
+      "src/feedback-factory/triage/FeedbackTriageService.ts",
+      "src/feedback-factory/triage/buildFeedbackTriage.ts",
+      "src/feedback-factory/triage/triageFloors.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/answerButtons.ts",
+      "src/server/AgentServer.ts",
+      "src/server/projectMomentumRoutes.ts",
+      "src/threadline/ReportTextInbox.ts"
+    ],
+    "addedLines": 211,
+    "deletedLines": 92
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "723f91d35396e9061b9d6486e5d5580f4718cf5f6cadd645d22d9a3151d3a620",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Words in a notice, one line on a page and a narrower view for the sorting. No setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T18-09-25-980Z-group-a-name-an-age-and-a-yes-ad4b0112.json",
+      "hash": "7a0916307b5b0027d27d6af45945fc1ea8762e7c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-name-an-age-and-a-yes.md",
+      "hash": "ccc246bebd766a49e1d0d6d3213988114b20863a",
+      "stagedHash": "ccc246bebd766a49e1d0d6d3213988114b20863a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 185
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 541
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 513
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/projects-model.js",
+        "added": 30,
+        "deleted": 0,
+        "baseBlob": "871d0a781244d47c5f7ec74aaf7df73bfcdf84ba",
+        "stagedBlob": "7112e6dcee5a504034239f561de0b6fd535183c4"
+      },
+      {
+        "path": "dashboard/console/projects.js",
+        "added": 21,
+        "deleted": 5,
+        "baseBlob": "f2b4390ae0be86a1a2acc0d07193eb2416c1b843",
+        "stagedBlob": "5b215ff0012c3513dc4b315c514259507435ead7"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "cb0c70b12fc3681ba44f005745060b5109582cf5",
+        "stagedBlob": "b75a4e979d696f86ecb59e78bca6b405db32b52d"
+      },
+      {
+        "path": "src/feedback-factory/agreedReports.ts",
+        "added": 54,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "67ba8f538b97426097e03aec9608a6bf3c6b096f"
+      },
+      {
+        "path": "src/feedback-factory/drain/FeedbackDrainService.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "c6b61bf335abab2ba4db17b08eb186e709fac15b",
+        "stagedBlob": "c6a89f298e8b11278a0bc6b626231ee403e11742"
+      },
+      {
+        "path": "src/feedback-factory/drain/FeedbackReadinessArbiter.ts",
+        "added": 6,
+        "deleted": 4,
+        "baseBlob": "2dc30cea956c2a1107d488a7fb98314e051f38b1",
+        "stagedBlob": "13bd50b860ce0606c10db1c359670b5bd934d158"
+      },
+      {
+        "path": "src/feedback-factory/triage/FeedbackTriageArbiter.ts",
+        "added": 10,
+        "deleted": 3,
+        "baseBlob": "9f2b97e9379998a96d3d25bcbb8f69736051382a",
+        "stagedBlob": "71dd48aee777dfe17d105fead820285488dcecd8"
+      },
+      {
+        "path": "src/feedback-factory/triage/FeedbackTriageAuditLog.ts",
+        "added": 1,
+        "deleted": 35,
+        "baseBlob": "c27994636f39c785c3d496d0bb6576249ab13fb6",
+        "stagedBlob": "5f6c01b85459e4a198829f0dbbd36be49ae0e50b"
+      },
+      {
+        "path": "src/feedback-factory/triage/FeedbackTriageService.ts",
+        "added": 42,
+        "deleted": 29,
+        "baseBlob": "a032fcd2b5185be275d1c6582310c96d8a49495b",
+        "stagedBlob": "fc7c08c4c497cde2ebfedbd40bd2305a4d90c151"
+      },
+      {
+        "path": "src/feedback-factory/triage/buildFeedbackTriage.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "c4c00ff5ed0b305a44463bef69ab7333b26726d5",
+        "stagedBlob": "1dcd9082d7ae706b14924ac5dad9777b9951b110"
+      },
+      {
+        "path": "src/feedback-factory/triage/triageFloors.ts",
+        "added": 5,
+        "deleted": 4,
+        "baseBlob": "d01cdd0dfbbf51c057779ab7d89b108cd4b581ee",
+        "stagedBlob": "9102ae966e12eb73f7326d1f4454f97b982095b6"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "0555a4d2a4cd0c6c7c3b973304d6e624239059c3",
+        "stagedBlob": "21716c3a924e9d44c64637da2ef14f0a84e52fa1"
+      },
+      {
+        "path": "src/messaging/answerButtons.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "726eed683bfd36cdb12df68f36ce6417a709c221",
+        "stagedBlob": "34f497a42bb75a8f3135f39b281f884ab9be1afc"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "940681bc223fe6c7cb03d0d08998f1ab0b0125d2",
+        "stagedBlob": "e6ca4973fa9f4bf725dca0c2e928f3effcb7084f"
+      },
+      {
+        "path": "src/server/projectMomentumRoutes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "43801e60c5cec1142e7cd36f7995b0ec06b32816",
+        "stagedBlob": "fed38d56e431ffa42a015b7b7649d99cc29f5c6a"
+      },
+      {
+        "path": "src/threadline/ReportTextInbox.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "974929bfb10cfe0d13ea4329ae86c62ef7c08af1",
+        "stagedBlob": "843ddc97f2fb6b034b3b278eb89b0553ac5dc9f3"
+      }
+    ]
+  }
+}

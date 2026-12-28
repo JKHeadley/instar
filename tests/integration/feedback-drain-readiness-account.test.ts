@@ -5,6 +5,7 @@
  * call, no spend); pinning a verified account then runs readiness on exactly that account,
  * and GET /feedback-factory/drain/status names it with verified=true. The pin is read live.
  */
+import { agreeToStore } from '../fixtures/agreedReports.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -45,6 +46,7 @@ describe('feedback readiness serving account (HTTP + production wiring)', () => 
       clusterId: `cluster-acct-${i}`, title: `Scheduler regression ${i}`, type: 'bug', reportCount: 2,
       createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-02T00:00:00Z',
     })}\n`).join(''));
+    agreeToStore(stateDir);
 
     const home = path.join(root, 'codex-gmail');
     fs.mkdirSync(home);

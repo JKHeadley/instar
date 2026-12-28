@@ -181,7 +181,7 @@ export function mountProjectMomentumRoutes(router: Router, deps: ProjectMomentum
     try {
       const s10 = deps.s10?.() ?? null;
       if (s10) { const bv = s10.bindingView(key); if (s10.active() || bv.mode !== 's7') continuation = { mode: bv.mode, held: bv.held, stalls: s10.stallsFor(key) }; }
-    } catch { continuation = null; } // @silent-fallback-ok: an unreadable S10 view is omitted; the momentum read stands on its own
+    } catch { continuation = { mode: 'unknown', held: null, stalls: null }; } // @silent-fallback-ok: the screen reports an unknown wait while the rest of the project stays readable.
     let writtenChoice = null;
     if (dashboardOwner && !couldNotCheck.length && momentum.nodes.length && deps.writtenChoice) {
       try { writtenChoice = await deps.writtenChoice(key); }

@@ -13,6 +13,7 @@
  * full pass: every report processed, every cluster evaluated, ready -> queued ->
  * completed Initiative tasks, with no operator action.
  */
+import { agreeToStore, candidatesShown } from '../fixtures/agreedReports.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -80,13 +81,14 @@ describe('feedback drain — full pass on the operated store\'s real shapes', ()
     fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
     fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'e2e', authToken: AUTH, dashboardPin: PIN }));
     fs.writeFileSync(path.join(canonical, 'feedback.jsonl'), shapes.firstLines.map((row) => `${JSON.stringify(row)}\n`).join(''));
+    agreeToStore(stateDir);
     tracker = new InitiativeTracker(stateDir);
     // Replays the recorded gpt-6-astra replies; a cluster the recordings never saw
     // gets the recorded "collecting" decision shape.
     const intelligence: IntelligenceProvider = {
       evaluate: async (prompt, options) => {
         options?.onModel?.(shapes.arbiterResolvedModel);
-        const packet = JSON.parse(prompt.slice(prompt.indexOf('Candidates: ') + 12)) as Array<{ clusterId: string }>;
+        const packet = candidatesShown(prompt, canonical);
         return JSON.stringify({ decisions: packet.map(({ clusterId }) => {
           const hit = recorded.find((decision) => decision.clusterId === clusterId);
           if (hit) replayedIds.add(clusterId);
@@ -143,6 +145,10 @@ describe('feedback drain — full pass on the operated store\'s real shapes', ()
     db().prepare(`INSERT INTO drain_meta(key,value) VALUES ('source_integrity_hold','source-record-checksum-conflict') ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run();
     // The live file also holds the earlier writer's updates under the ORIGINAL ids (real bytes).
     fs.appendFileSync(path.join(canonical, 'feedback.jsonl'), [...shapes.versionLines, ...shapes.laterReports].map((row) => `${JSON.stringify(row)}\n`).join(''));
+    const rowsInStore = () => fs.readFileSync(path.join(canonical, 'feedback.jsonl'), 'utf8').trim().split('\n').length;
+    const before = rowsInStore();
+    agreeToStore(path.join(root, '.instar'));
+    const added = rowsInStore() - before; // a group whose reports went to another name gets one of its own
 
     // Later runs: no failed run, the stale conflict clears itself, everything flows.
     const states: string[] = [];
@@ -155,7 +161,7 @@ describe('feedback drain — full pass on the operated store\'s real shapes', ()
     expect(db().prepare(`SELECT reason FROM drain_audit WHERE kind='source-record'`).all()).toEqual([{ reason: 'cleared-misclassified-conflict' }]);
 
     // Every report processed; every cluster evaluated.
-    expect(status.processing.byStatus).toEqual({ processing: shapes.firstLines.length + shapes.laterReports.length });
+    expect(status.processing.byStatus).toEqual({ processing: shapes.firstLines.length + shapes.laterReports.length + added });
     expect(status.drain.sourceProjectionLagBytes).toBe(0);
     const unevaluated = db().prepare(`SELECT COUNT(*) n FROM readiness WHERE state='collecting' AND last_evaluated_at IS NULL`).get() as { n: number };
     expect(unevaluated.n).toBe(0);

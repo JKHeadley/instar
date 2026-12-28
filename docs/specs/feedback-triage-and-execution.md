@@ -21,7 +21,7 @@ single-run-completable: true
 frontloaded-decisions: 9
 cheap-to-change-tags: 1
 contested-then-cleared: 1
-related-work-review-sha256: a98689afbaae1e1a62fcdff0c1fac018844c673632b1b2a066bafc8b220053a9
+related-work-review-sha256: d50d54c8c196d7953a51938266a51aa7bdd0288e5fb4b9ba41988b2a636c7193
 ---
 
 # Feedback Triage and Execution
@@ -55,32 +55,40 @@ The pipeline therefore only grows. Close the Loop is violated at the last edge: 
 
 ```related-work-json
 {
-  "observedAt": "2026-12-26T22:22:00Z",
+  "observedAt": "2026-12-28T03:29:00Z",
   "paths": [
     "src/feedback-factory/execute/ownFaults.ts",
     "src/feedback-factory/execute/FeedbackExecutorService.ts",
     "src/feedback-factory/execute/buildFeedbackExecutor.ts",
-    "src/monitoring/DegradationReporter.ts"
+    "src/monitoring/DegradationReporter.ts",
+    "src/feedback-factory/agreedReports.ts",
+    "src/feedback-factory/triage/FeedbackTriageService.ts",
+    "src/feedback-factory/triage/FeedbackTriageArbiter.ts",
+    "src/feedback-factory/drain/FeedbackDrainService.ts",
+    "src/feedback-factory/drain/FeedbackReadinessArbiter.ts",
+    "src/threadline/ReportTextInbox.ts"
   ],
   "keywords": [
     "own faults",
     "degradation",
     "self-repair",
-    "executor"
+    "executor",
+    "agreed report texts",
+    "permission of the sender"
   ],
-  "semanticScope": "The executor takes faults the server saw in its own code as work, without any report.",
+  "semanticScope": "The executor takes faults the server saw in its own code as work, without any report. The sorting and the readiness review give a model only texts whose senders agreed to it.",
   "mergedLookbackHours": 336,
   "sources": {
     "open-projects": {
       "coverage": "checked",
-      "evidence": "GET /projects on this agent: no project names faults of our own code or the executor in its title or id.",
+      "evidence": "GET /projects on this agent: no project names faults of our own code or the executor in its title or id. Read again for the agreed texts: one project name speaks of reports, on how reliable they are; it is not about whose words a model may read.",
       "locator": "evidence:projects-read-20261226",
       "matches": [],
       "matchCount": 0
     },
     "open-specs": {
       "coverage": "partial",
-      "evidence": "git grep for DegradationReporter and for this design across docs/specs on main 9e1852d0; the designs that turn a fault into work were read.",
+      "evidence": "git grep for DegradationReporter and for this design across docs/specs on main 9e1852d0; the designs that turn a fault into work were read. For the agreed texts, git grep on main 46724e5a for the store of approved texts and for report text.",
       "locator": "repo:docs/specs",
       "matches": [
         {
@@ -102,21 +110,26 @@ The pipeline therefore only grows. Close the Loop is violated at the last edge: 
           "ref": "repo:docs/specs/degradation-is-an-event.md",
           "decision": "reuse",
           "reason": "A fault is reported where it happens. The record listens to those calls and changes none of them."
+        },
+        {
+          "ref": "repo:docs/specs/feedback-triage-pool-quota.md",
+          "decision": "set-aside",
+          "reason": "It chooses the account that pays for a sorting call. This change decides which words the call may hold."
         }
       ],
-      "matchCount": 4,
+      "matchCount": 5,
       "limit": "Designs that only name the reporter in passing were not read."
     },
     "open-prs": {
       "coverage": "checked",
-      "evidence": "All open pull requests were listed with their changed files; none touches a listed file.",
+      "evidence": "All open pull requests were listed with their changed files; none touches a listed file. Read again on 27 December: two were open, none with a file of the feedback work.",
       "locator": "https://github.com/JKHeadley/instar/pulls",
       "matches": [],
       "matchCount": 0
     },
     "recently-merged-prs": {
       "coverage": "partial",
-      "evidence": "Commits on main of the last 14 days that touch src/feedback-factory/execute or the DegradationReporter, read by title.",
+      "evidence": "Commits on main of the last 14 days that touch src/feedback-factory/execute or the DegradationReporter, read by title. The commits on the sorting, the readiness review and the store of approved texts were read in the same way.",
       "locator": "https://github.com/JKHeadley/instar/commits/main",
       "matches": [
         {
@@ -153,14 +166,19 @@ The pipeline therefore only grows. Close the Loop is violated at the last edge: 
           "ref": "https://github.com/JKHeadley/instar/pull/4687",
           "decision": "set-aside",
           "reason": "A calmer notice about an update that waits."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5391",
+          "decision": "reuse",
+          "reason": "It brought the store of approved texts. The sorting reads its words from there and nowhere else."
         }
       ],
-      "matchCount": 7,
+      "matchCount": 8,
       "limit": "Titles, not every changed line."
     },
     "project-registry": {
       "coverage": "partial",
-      "evidence": "GET /initiatives was searched by title and id; entries that came from a report were counted, not read.",
+      "evidence": "GET /initiatives was searched by title and id; entries that came from a report were counted, not read. Searched again for feedback and reports; no entry decides what a model may read.",
       "locator": "evidence:initiatives-read-20261226",
       "matches": [
         {
@@ -256,7 +274,8 @@ Triage state lives in new tables in the existing `feedback-drain.db` (owner-epoc
 
 - `triage` — one row per Initiative: cluster id, disposition, reason, severity (stored and raw), priority, confidence, brief, rank key, floors fired, rule-default disposition, bound report count, hold count, `nextReviewAt`, `notifiedAt`, decided-at, authority epoch, packet reference.
 - `execution` — one row per executor attempt (§4).
-- Packets are stored under `state/feedback-factory/store/triage-packets/` (inside the backup set), 14-day retention, never served raw over HTTP, keyed by the log row's packet reference.
+- No copy of what the model read is kept: the packet reference in a row names no file any more. Copies that older versions left under `state/feedback-factory/store/triage-packets/` are neither read nor removed.
+- **Only agreed words reach a model.** A group is read only if at least one of its reports has a text whose owner approved its reading by an AI (`src/feedback-factory/agreedReports.ts`), and only in the words of those reports; neighbours likewise. Every other group keeps its state. The permission is read anew at every run, so a text taken back is not read again. At most 50 reports are read in one UTC day. The readiness review follows the same rule. A group's own number is made of its first report's heading, so a model sees a neutral name in its place, for the item, its neighbours and its evidence; the answer is turned back only for groups that were shown. The limit of 50 counts the first reading of a report; the second opinion and the weekly check may read the same report again and are not in it.
 
 | Disposition | Triage row | Initiative |
 |---|---|---|

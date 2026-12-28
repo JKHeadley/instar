@@ -45,6 +45,7 @@ describe('the milestones of an opened project', () => {
       if (u === '/dashboard/unlock-check') return { ok: true, status: 200, json: async () => ({ accepted: true }) };
       if (u === '/dashboard/unlock') return { ok: true, status: 200, json: async () => ({ operatorSessionToken: kept, operatorSessionExpiresAt: new Date(Date.now() + 600_000).toISOString() }) };
       asked.push([u, o.headers]);
+      if (answers.offline) throw new Error('offline');
       return { ok: answers.status === 200, status: answers.status, json: async () => (o.headers['X-Instar-Operator-Session'] === kept ? answers.owner : answers.plain) };
     });
   });
@@ -55,7 +56,7 @@ describe('the milestones of an opened project', () => {
     ui = await import(path.join(CONSOLE, 'ui.js'));
     const { projectsSection } = await import(path.join(CONSOLE, 'projects.js'));
     if (unlocked) ui.rememberOperatorSession({ operatorSessionToken: kept, operatorSessionExpiresAt: new Date(Date.now() + lastsMs).toISOString() });
-    const s = projectsSection({ couldNotCheck: [], projects: [{ key: KEY, title: 'Boats', state: 'moving', stateWords: 'Moving', done: answers.done }] });
+    const s = projectsSection({ couldNotCheck: [], projects: [{ key: KEY, title: 'Boats', state: 'moving', stateWords: 'Moving', done: answers.done, ...answers.project }] });
     document.body.replaceChildren(s);
     expect(asked).toEqual([]); // A closed row asks for nothing.
     fold(s, true);
@@ -64,6 +65,83 @@ describe('the milestones of an opened project', () => {
     return s;
   }
   const lines = (s) => [...s.querySelectorAll('.project-milestones li')].map((li) => [li.querySelector('span').textContent, li.querySelector('.project-dates > span').textContent, li.querySelector('summary')?.textContent ?? li.querySelector('.project-dates > span:last-child').textContent]);
+
+  const delay = (ageMs, holdReason) => ({ conversationKey: KEY, continuation: { stalls: { open: [{ ageMs, holdReason }] } } });
+
+  it('shows the recorded wait and a known reason only inside the opened project', async () => {
+    answers.owner = full([], delay(90 * 60_000, 'background-hold'));
+    const s = await opened();
+    expect(s.querySelector('.project-body .project-delay')?.textContent).toBe('This project has been waiting for 1 hour and 30 minutes. Background work needs to finish.');
+    expect(s.querySelector('summary').textContent).not.toContain('Waiting for');
+    fold(s, false);
+    expect(s.querySelector('.project-delay')).toBeNull();
+  });
+
+  it('shows only elapsed time for an unrecognized reason and never prints the raw value', async () => {
+    answers.owner = full([node()], delay(61_000, '<private>'));
+    const s = await opened();
+    expect(s.querySelector('.project-delay')?.textContent).toBe('This project has been waiting for 1 minute.');
+    expect(s.textContent).not.toContain('<private>');
+  });
+
+  it('counts whole days and remaining hours from the first day without minutes', async () => {
+    answers.owner = full([node()], delay((74 * 60 + 59) * 60_000, 'none'));
+    const s = await opened();
+    expect(s.querySelector('.project-delay')?.textContent).toBe('This project has been waiting for 3 days and 2 hours.');
+  });
+
+  it('preserves a pause without adding a second explanation', async () => {
+    answers.project = { state: 'paused', paused: { at: noon('2027-01-01'), quote: 'Hold until spring' } };
+    answers.owner = full([node()], delay(61_000, 'background-hold'));
+    const s = await opened();
+    expect(s.textContent).toContain('Hold until spring');
+    expect(s.querySelector('.project-delay')).toBeNull();
+  });
+
+  it.each([
+    ['missing measurement', { conversationKey: KEY, continuation: { stalls: null } }],
+    ['incomplete reading', { complete: false, ...delay(99_000, 'held') }],
+    ['invalid age', delay(-1, 'held')],
+  ])('marks the current wait as unknown for %s', async (_, extra) => {
+    answers.owner = full([node()], extra);
+    const s = await opened();
+    expect(s.querySelector('.project-delay')?.textContent).toBe('The current wait could not be checked.');
+  });
+
+  it('does not attach the delay of another project or display an empty wait list', async () => {
+    for (const extra of [{ ...delay(99_000, 'held'), conversationKey: 'telegram:88' },
+      { conversationKey: KEY, continuation: { stalls: { open: [] } } }]) {
+      asked = [];
+      answers.owner = full([node()], extra);
+      const s = await opened();
+      expect(s.querySelector('.project-delay')).toBeNull();
+      vi.resetModules();
+    }
+  });
+
+  it.each(['server error', 'network failure'])('reports an unreadable wait after a %s', async failure => {
+    answers.status = 500;
+    answers.offline = failure === 'network failure';
+    const s = await opened();
+    expect(s.querySelector('.project-delay')?.textContent).toBe('The current wait could not be checked.');
+  });
+
+  it('adds no hint for a denied project or when delay tracking is off', async () => {
+    for (const status of [401, 403, 503, 200]) {
+      asked = [];
+      answers.status = status;
+      answers.owner = status === 503 ? { error: 'project-momentum-off' } : full([node()], { conversationKey: KEY });
+      const s = await opened();
+      expect(s.querySelector('.project-delay')).toBeNull();
+      vi.resetModules();
+    }
+  });
+
+  it('shows no delay details in the locked view', async () => {
+    answers.plain = { ...neutral(), ...delay(90_000, 'held') };
+    const s = await opened(false);
+    expect(s.querySelector('.project-delay')).toBeNull();
+  });
 
   it('target and forecast stand side by side, the soonest first, and one tap shows the whole forecast as text', async () => {
     answers.owner = full([node({ title: 'Launch <b>it</b>', target: noon('2027-01-05'), forecast: '<img src=x> next week' }), node(), node({ title: 'Buy wood', status: 'done' }), node({ title: 'Sell it', status: 'dropped' }), node({ title: 'Name it', target: 'soon', forecast: '' }), node({ title: 'Test it', target: noon('2027-01-09'), forecast: 'not before Jan 9' })]);

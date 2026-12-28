@@ -5,6 +5,7 @@
  * override to the provider; the drain status names the serving account and whether its
  * credential identity still verified after the call.
  */
+import { everyGroupAgreed } from '../../fixtures/agreedReports.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -65,8 +66,9 @@ function setup(admit: (call: number) => ReadinessAdmission, opts: { verified?: b
     revalidate: () => opts.revalidate ?? true,
     verifyExecutionIdentity: () => opts.verified ?? true,
   };
+  const processing = new FeedbackProcessingService({ dataDir: dir });
   const service = new FeedbackDrainService({
-    store, processing: new FeedbackProcessingService({ dataDir: dir }),
+    store, processing, agreedTexts: everyGroupAgreed(processing),
     consumer: { consume: async () => { throw new Error('consumer not used'); } } as unknown as FeedbackInitiativeConsumer,
     arbiter, authorityId: 'feedback-readiness-default', ownerHost: 'machine-a', ownerEpoch: () => 1,
     isCanonicalOwner: () => true, isConsumerLive: () => false, clock: () => now, readinessAccount: admission,
@@ -134,7 +136,7 @@ describe('readiness runs on the admitted account', () => {
   it('without an admission the status still reports off with no pin and no last call', () => {
     const h = setup(() => ({ kind: 'shared', reason: 'selection-off', observedAccountId: null }));
     const bare = new FeedbackDrainService({
-      store: h.store, processing: new FeedbackProcessingService({ dataDir: dirs[0] }),
+      store: h.store, processing: new FeedbackProcessingService({ dataDir: dirs[0] }), agreedTexts: () => new Map(),
       consumer: {} as FeedbackInitiativeConsumer, arbiter: null, authorityId: 'feedback-readiness-default',
       ownerHost: 'machine-a', ownerEpoch: () => 1, isCanonicalOwner: () => true, isConsumerLive: () => false,
     });
