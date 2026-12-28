@@ -1,6 +1,6 @@
 /**
  * Giving up a promise over the real routes: the named message is found in the memory of the conversation (it is older
- * than what the adapter holds), and the waiting sentence stands in the list a session of that conversation gets.
+ * than what the adapter holds).
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
@@ -16,7 +16,6 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const OWNER = 555;
 const TOPIC = 42;
-const NOTE = 'The comparison of the two lists does not come: the second list was deleted.';
 let dir: string;
 let tracker: CommitmentTracker;
 let memory: TopicMemory;
@@ -25,7 +24,7 @@ let app: express.Express;
 
 beforeEach(async () => {
   dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'giving-up-routes-')));
-  const config = { projectName: 'test', projectDir: dir, stateDir: dir, port: 0, developmentAgent: true, commitments: { promiseReview: { closureDryRun: false, noteDryRun: false } } };
+  const config = { projectName: 'test', projectDir: dir, stateDir: dir, port: 0, developmentAgent: true, commitments: { promiseReview: { closureDryRun: false } } };
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(config));
   const liveConfig = new LiveConfig(dir);
   tracker = new CommitmentTracker({ stateDir: dir, liveConfig, originMachineId: 'm_self' });
@@ -61,21 +60,13 @@ function promise(): string {
 let runs = 0;
 const giveUp = async (id: string, over: Record<string, unknown>) => (await request(app).post('/commitments/review/apply')
   .send({ runId: `r${++runs}`, decisions: [{ id, action: 'archive', kind: 'obsolete', reason: 'nobody needs this list any more', ...over }] })).body.results[0];
-const list = async () => (await request(app).get(`/follow-through/digest?conversation=telegram:${TOPIC}`)).body as { present: boolean; block: string | null };
 
 describe('giving up a promise over the routes', () => {
-  it('shows the one sentence in the list of its conversation until a message carried it', async () => {
+  it('keeps a promise open that a person was told of', async () => {
     said(7, 'agent', 'I will compare the two lists', 5);
     const id = promise();
-    expect((await list()).present).toBe(false);
-    expect(await giveUp(id, { origin: 'told', originMessage: '7', note: NOTE })).toMatchObject({ outcome: 'refused', refusal: 'waits-for-the-note' });
-    expect((await list()).block).toContain(`<say-in-your-next-note promise="${id}">`);
-    expect((await list()).block).toContain(NOTE);
-    expect((await request(app).get('/follow-through/digest?conversation=telegram:43')).body.present).toBe(false);
-    said(8, 'agent', `Today the shop page went live. ${NOTE}`, -0.001);
-    expect(await giveUp(id, { evidence: 'the note carried the sentence', evidenceRef: { kind: 'message', ref: '8' } })).toMatchObject({ outcome: 'applied' });
-    expect(tracker.get(id)!.status).toBe('withdrawn');
-    expect((await list()).present).toBe(false);
+    expect(await giveUp(id, { origin: 'told', originMessage: '7' })).toMatchObject({ outcome: 'refused', refusal: 'told-is-not-given-up' });
+    expect(tracker.get(id)).toMatchObject({ status: 'pending', personWasTold: true });
   });
 
   it("takes only the owner's own word for a promise they asked for", async () => {
