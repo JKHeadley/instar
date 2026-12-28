@@ -204,23 +204,43 @@ const SESSION_NAME_PATTERN = /^[A-Za-z0-9_.:@-]{1,200}$/;
 
 /** The stand-down settings as they are now. Practice mode unless `dryRun` is exactly `false`: refusing is the operator's own switch. */
 export function readStandDownConfig(live: { get<T>(key: string, fallback: T): T } | null | undefined,
-  agent: Parameters<typeof resolveDevAgentGate>[1]): { enabled: boolean; dryRun: boolean } {
+  agent: Parameters<typeof resolveDevAgentGate>[1]): { enabled: boolean; dryRun: boolean; leftover: LeftoverMode } {
   try {
-    const sd = live?.get<{ enabled?: boolean; dryRun?: boolean }>('monitoring.standDown', {}) ?? {};
-    return { enabled: resolveDevAgentGate(sd.enabled, agent), dryRun: sd.dryRun !== false };
-  } catch { return { enabled: false, dryRun: true }; /* @silent-fallback-ok — unreadable settings: off, and practice mode */ }
+    const sd = live?.get<{ enabled?: boolean; dryRun?: boolean; holdLeftoverReplies?: boolean }>('monitoring.standDown', {}) ?? {};
+    const enabled = resolveDevAgentGate(sd.enabled, agent), dryRun = sd.dryRun !== false, own = sd.holdLeftoverReplies;
+    // The check for replies of a left-behind session has its own switch, on every agent. Not written: it follows the stand-down, as before.
+    const hold = typeof own === 'boolean' ? own : enabled && !dryRun;
+    // Practice only writes down, so it needs no development mark. An owner's written `enabled: false` ends it too.
+    return { enabled, dryRun, leftover: hold ? 'hold' : sd.enabled === false ? 'off' : 'practice' };
+  } catch { return { enabled: false, dryRun: true, leftover: 'off' }; /* @silent-fallback-ok — unreadable settings: off, and practice mode */ }
 }
 
+/** 'hold': such a reply is held back; 'practice': it goes out and a row says what would have been. */
+export type LeftoverMode = 'hold' | 'practice' | 'off';
+
+/** Read-only evidence for a verified reply of a session that was left behind. */
+export interface LeftoverReads {
+  config(): { leftover: LeftoverMode };
+  self(): string | null;
+  ownership(topic: number): { status: string; ownerMachineId: string } | null;
+  pinnedHere(topic: number): boolean;
+  runningTopic(sessionId: string): number | null;
+  remoteLive(topic: number, owner: string): { state: boolean | 'unknown' } | undefined;
+}
+
+/** The machine that owns the conversation this local session still runs for; null when it was not left behind. */
+export function leftBehindOwner(d: LeftoverReads, topic: number, machine: string, sessionId: string): string | null {
+  if (!machine || machine !== d.self()) return null;
+  const record = d.ownership(topic);
+  if (record?.status !== 'active' || record.ownerMachineId === machine ||
+      !MACHINE_ID_PATTERN.test(record.ownerMachineId) || d.pinnedHere(topic)) return null;
+  return d.runningTopic(sessionId) === topic ? record.ownerMachineId : null;
+}
+
+/** 'yes': the reply would have been held back. */
+export type LeftoverAnswer = 'yes' | 'no' | 'not-known';
+
 export interface StandDownRegistryDeps {
-  /** Read-only evidence for a verified reply before the reaper registers a duplicate. */
-  leftover?: {
-    config(): { enabled: boolean; dryRun: boolean };
-    self(): string | null;
-    ownership(topic: number): { status: string; ownerMachineId: string } | null;
-    pinnedHere(topic: number): boolean;
-    runningTopic(sessionId: string): number | null;
-    remoteLive(topic: number, owner: string): { state: boolean | 'unknown' } | undefined;
-  };
   /** The agent's `.instar` directory (i.e. `config.stateDir`) — `state/` and
    *  `logs/` hang off it. NOT the agent home: the resolved marker path is
    *  `<agentHome>/.instar/state/standdown-active.json`, and any consumer that
@@ -302,19 +322,6 @@ export class StandDownRegistry {
       if (e.topicId === topicId && (e.state === 'standing-down' || e.state === 'drained' || e.state === 'expired')) return e;
     }
     return null;
-  }
-
-  /** Never infer a duplicate from ownership alone or create a lasting entry here. */
-  leftoverOwnerOf(topic: number, machine: string, sessionId: string): string | null {
-    const d = this.#deps.leftover;
-    if (!d || !machine || machine !== d.self()) return null;
-    const cfg = d.config();
-    if (!cfg.enabled || cfg.dryRun !== false) return null;
-    const record = d.ownership(topic);
-    if (record?.status !== 'active' || record.ownerMachineId === machine ||
-        !MACHINE_ID_PATTERN.test(record.ownerMachineId) || d.pinnedHere(topic)) return null;
-    const owner = record.ownerMachineId;
-    return d.runningTopic(sessionId) === topic && d.remoteLive(topic, owner)?.state === true ? owner : null;
   }
 
   /** Is this session muzzled RIGHT NOW (enforcing, not dry-run)? */
