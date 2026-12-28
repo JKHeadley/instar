@@ -65,6 +65,9 @@ export interface PairingPolicyHoldIncident {
   message: string;
 }
 
+/** macOS's own program for starting another one under a given processor policy. */
+const TASKPOLICY = '/usr/sbin/taskpolicy';
+
 /** Size cap for the appended server stderr crash log (see start()). */
 const SERVER_STDERR_MAX_BYTES = 4 * 1024 * 1024;
 /** Bytes retained from the end of the crash log when the cap trims it. */
@@ -1491,7 +1494,8 @@ export class ServerSupervisor extends EventEmitter {
       const nodeExe = (nodeSymlink && fs.existsSync(nodeSymlink)) ? nodeSymlink : 'node';
       const quotedNode = nodeExe.replace(/'/g, "'\\''");
       const quotedCli = cliPath.replace(/'/g, "'\\''");
-      const nodeCmd = `'${quotedNode}' '${quotedCli}' 'server' 'start' '--foreground' '--no-telegram' 2> >(tee -a '${crashLogPath}' >&2)`;
+      const applicationClass = this.canStartInApplicationClass();
+      const nodeCmd = `${applicationClass ? `${TASKPOLICY} -a ` : ''}'${quotedNode}' '${quotedCli}' 'server' 'start' '--foreground' '--no-telegram' 2> >(tee -a '${crashLogPath}' >&2)`;
 
       // GIT_TERMINAL_PROMPT=0 prevents git operations performed during startup
       // (auto-pull / git-sync) from falling through to an interactive terminal
@@ -1520,6 +1524,7 @@ export class ServerSupervisor extends EventEmitter {
         '-s', this.serverSessionName,
         '-c', this.projectDir,
         '-e', 'GIT_TERMINAL_PROMPT=0',
+        '-e', `INSTAR_SERVER_PROCESSOR_CLASS=${applicationClass ? 'application' : 'ordinary'}`, // shown by GET /health
         ...meteredKeyTmuxArgs(),
         `bash`, '-c', nodeCmd,
       ], { stdio: 'ignore' });
@@ -1532,6 +1537,24 @@ export class ServerSupervisor extends EventEmitter {
       return true;
     } catch (err) {
       console.error(`[Supervisor] Failed to start server: ${err}`);
+      return false;
+    }
+  }
+
+  /**
+   * macOS: may the server start with the processor policy of an application? The launchd
+   * job's ProcessType does not reach it, because it starts inside tmux; at the ordinary
+   * priority its main thread queues behind every build on a busy machine and all
+   * conversations stand still. Programs the server starts keep the ordinary priority.
+   * Tried on a harmless program before each start: if that fails, the server starts without it.
+   */
+  private canStartInApplicationClass(): boolean {
+    if (process.platform !== 'darwin') return false;
+    try {
+      execFileSync(TASKPOLICY, ['-a', '/usr/bin/true'], { stdio: 'ignore', timeout: 5000 });
+      return true;
+    } catch (err) {
+      console.warn(`[Supervisor] Server starts at the ordinary processor priority: ${err instanceof Error ? err.message : String(err)}`);
       return false;
     }
   }

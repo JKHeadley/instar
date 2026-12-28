@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-on-a-busy-mac-the-server-starts-as-an-application",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T20:21:35.901Z",
+  "artifactPath": "upgrades/side-effects/group-on-a-busy-mac-the-server-starts-as-an-application.md",
+  "artifactSha256": "3e806047aec8bf3c2c5d282cb3cc4fd65239b415ad8277632361d600b3ced602",
+  "coveredFiles": [
+    "src/lifeline/ServerSupervisor.ts",
+    "src/server/routes.ts",
+    "tests/e2e/listen-early-boot-lifecycle.test.ts",
+    "tests/unit/supervisor-crashlog-append.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One word group in front of a start line, tried before each start, with the old line as the way out; stores nothing and is undone by a revert.",
+  "eli16Path": "upgrades/side-effects/on-a-busy-mac-the-server-starts-as-an-application.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-on-a-busy-mac-the-server-starts-as-an-application.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cc26fb7c09b55a50ce8afd3b7b66f7e391116c19554a0716754c61a6ee60f287",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T20:21:36.279Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none new. It runs when the lifeline starts the server, as before"
+  }
+}
