@@ -262,6 +262,7 @@ describe('wave-1 route entries (§3.5)', () => {
       '/autonomous/preparation/36966/recover',
       '/autonomous/preparation/36966/promote',
       '/autonomous/preparation/36966/terminalize',
+      '/autonomous/:topic/condition',
     ]) {
       const entry = reg.entryForRoute('POST', path);
       expect(entry?.domain, path).toBe('machine-local');
