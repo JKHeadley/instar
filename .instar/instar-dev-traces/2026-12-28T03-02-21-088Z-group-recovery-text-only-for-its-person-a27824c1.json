@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-recovery-text-only-for-its-person",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T03:02:21.088Z",
+  "artifactPath": "upgrades/side-effects/group-recovery-text-only-for-its-person.md",
+  "artifactSha256": "5e732d63051ed20b8000c1c5808f66262dccb6869d1fbc074a506e3827cd4de0",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "tests/e2e/session-hooks-full-run-injections.test.ts",
+    "tests/unit/pre-compact-steer.test.ts",
+    "tests/unit/standing-packet-hook.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One rule in the scripts that show stored text; nothing stored changes and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/recovery-text-only-for-its-person.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-recovery-text-only-for-its-person.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cec71ef93461bd08939f25f532fd2fdfebb8f9288bf750d4b3d519cc92451a0a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T03:02:21.373Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -95,6 +95,16 @@ describe('pre-compact-steer.sh (installed hook)', () => {
     expect(b).toEqual({ out: TEXT, code: 0 });
   });
 
+  it.each([
+    ['owner', true, true], ['system', true, true], ['', false, true],
+    ['', true, false], ['open', true, false], ['person-fern', true, false], ['place-garden', true, false], ['none', true, false], ['gardener', false, false],
+  ])('label "%s", two people reach the agent: %s, so the operator\'s words go into the summary: %s', async (scope, multiPerson, shown) => {
+    writeKeepInstructions(stateDir, { instarSessionId: IID, text: TEXT, source: 'standing-packet' });
+    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ port: 0, memoryPrivacy: { enabled: true } }));
+    fs.writeFileSync(path.join(stateDir, 'state', 'memory-privacy.json'), JSON.stringify({ multiPerson, baselineDone: true, baselineSingle: !multiPerson }));
+    expect(await run(payload(), scope ? { INSTAR_MEMORY_SCOPE: scope } : {})).toEqual({ out: shown ? TEXT : '', code: 0 });
+  });
+
   it('prints nothing and exits 0 when there is nothing staged', async () => {
     expect(await run(payload())).toEqual({ out: '', code: 0 });
   });

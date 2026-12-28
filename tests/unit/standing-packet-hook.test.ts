@@ -68,10 +68,40 @@ function agent(o: { turnChars?: number; recoveryOff?: boolean } = {}) {
   return { projectDir, stateDir, hooksDir, rows, store, stager };
 }
 
-function compact(a: ReturnType<typeof agent>, sid = 'sess-pkt') {
+/** Whose session it is, and what the agent knows about the people who reach it. */
+interface Reader { scope?: string; config?: object; people?: object | string }
+const ON = { memoryPrivacy: { enabled: true } };
+const SEVERAL = { multiPerson: true, baselineDone: true, baselineSingle: false };
+const ONE = { multiPerson: false, baselineDone: true, baselineSingle: true };
+const readers: Array<[string, boolean, Reader]> = [
+  ['the owner, on an agent two people reach', true, { scope: 'owner', config: ON, people: SEVERAL }],
+  ['a session of the agent itself', true, { scope: 'system', config: ON, people: SEVERAL }],
+  ['no label, one proven person', true, { config: ON, people: ONE }],
+  ['no label, privacy off', true, {}],
+  ['another person', false, { scope: 'person-fern', config: ON, people: SEVERAL }],
+  ['another person, privacy off since', false, { scope: 'person-fern' }],
+  ['a shared place', false, { scope: 'place-garden', config: ON, people: SEVERAL }],
+  ['nobody known', false, { scope: 'none', config: ON, people: SEVERAL }],
+  ['a label of a later version', false, { scope: 'gardener', config: ON, people: ONE }],
+  ['no label, two people', false, { config: ON, people: SEVERAL }],
+  ['the label open, two people', false, { scope: 'open', config: ON, people: SEVERAL }],
+  ['no label, people not counted yet', false, { config: ON, people: { ...ONE, baselineDone: false } }],
+  ['no label, the count found several, not carried over yet', false, { config: ON, people: { ...ONE, baselineSingle: false } }],
+  ['no label, a setting that is neither on nor off', false, { config: { memoryPrivacy: { enabled: 'yes' } }, people: ONE }],
+  ['no label, privacy settings that are no settings', false, { config: { memoryPrivacy: 'on' }, people: ONE }],
+  ['no label, no count on disk', false, { config: ON }],
+  ['no label, an unreadable count', false, { config: ON, people: '{' }],
+];
+function read(a: ReturnType<typeof agent>, by: Reader): Record<string, string> {
+  if (by.config) fs.writeFileSync(path.join(a.stateDir, 'config.json'), JSON.stringify({ port: 1, ...by.config }));
+  if (by.people) fs.writeFileSync(path.join(a.stateDir, 'state', 'memory-privacy.json'), typeof by.people === 'string' ? by.people : JSON.stringify(by.people));
+  return by.scope ? { INSTAR_MEMORY_SCOPE: by.scope } : {};
+}
+
+function compact(a: ReturnType<typeof agent>, sid = 'sess-pkt', more: Record<string, string> = {}) {
   return spawnSync('bash', [path.join(a.hooksDir, 'session-start.sh')], {
     input: JSON.stringify({ source: 'compact', session_id: sid, hook_event_name: 'SessionStart' }),
-    env: { PATH: process.env.PATH ?? '', HOME: a.projectDir, CLAUDE_PROJECT_DIR: a.projectDir, INSTAR_TELEGRAM_TOPIC: T },
+    env: { PATH: process.env.PATH ?? '', HOME: a.projectDir, CLAUDE_PROJECT_DIR: a.projectDir, INSTAR_TELEGRAM_TOPIC: T, ...more },
     timeout: 60_000, encoding: 'utf-8',
   });
 }
@@ -117,6 +147,16 @@ describe('the standing packet through the real session-start compact hook', () =
     expect(rec).toMatchObject({ recoveryBlock: true });
     expect(rec.recoveryTruncated).not.toBe(true);
     expect(canary.report(true).groups[0]).toMatchObject({ truncated: 0 });
+  });
+
+  it.each(readers)('%s: his words are shown: %s', (_who, shown, by) => {
+    const a = agent();
+    expect(a.stager.stageNow(T).ok).toBe(true);
+    const out = compact(a, 'sess-reader', read(a, by));
+    expect(out.status).toBe(0);
+    expect(out.stdout).toContain(MARKER);
+    expect(out.stdout.includes('--- STANDING PACKET')).toBe(shown);
+    expect(out.stdout.includes('FRAMING-WORDS')).toBe(shown);
   });
 
   it('a reduced packet: still ≤ 10,000, every delivered operator row whole, its Read line for the full packet present', () => {
@@ -214,10 +254,10 @@ describe('the fitter refuses a spoofed packet section', () => {
 
 describe('the second text after a compaction: what the operator said to last', () => {
   const env = (a: ReturnType<typeof agent>) => ({ PATH: process.env.PATH ?? '', HOME: a.projectDir, CLAUDE_PROJECT_DIR: a.projectDir, INSTAR_TELEGRAM_TOPIC: T });
-  const second = (a: ReturnType<typeof agent>, source = 'compact', page = 1) => {
+  const second = (a: ReturnType<typeof agent>, source = 'compact', page = 1, more: Record<string, string> = {}) => {
     const f = path.join(a.hooksDir, 'lasting-words.mjs');
     fs.writeFileSync(f, PostUpdateMigrator.getLastingWordsHook(), { mode: 0o755 });
-    const r = spawnSync('node', [f, ...(page > 1 ? [String(page)] : [])], { input: JSON.stringify({ source }), env: env(a), timeout: 60_000, encoding: 'utf-8' });
+    const r = spawnSync('node', [f, ...(page > 1 ? [String(page)] : [])], { input: JSON.stringify({ source }), env: { ...env(a), ...more }, timeout: 60_000, encoding: 'utf-8' });
     expect(r.status).toBe(0);
     return r.stdout;
   };
@@ -243,6 +283,13 @@ describe('the second text after a compaction: what the operator said to last', (
   /** The second text for these messages when the short text shows none of them. */
   const unshown = (a: ReturnType<typeof agent>, ids: number[], getRow = (_t: number, id: number) => a.rows.get(id) ?? null) =>
     renderLastingPages(a.store, { getRow }, { topicKey: T, deliveredSpans: [], fullPacketPath: '/x' } as unknown as StandingPacket, ids).join('\n');
+
+  it.each(readers)('%s: what he said to last is shown: %s', (_who, shown, by) => {
+    const a = withLasting(12);
+    const out = second(a, 'compact', 1, read(a, by));
+    expect(out.includes('water plant')).toBe(shown);
+    if (!shown) expect(out).toBe('');
+  });
 
   it('shows his chosen words, or the whole short message; the long one without chosen words is counted, a single order is not named', () => {
     const a = withLasting(12);
