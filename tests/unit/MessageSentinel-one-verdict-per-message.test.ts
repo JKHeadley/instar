@@ -56,7 +56,7 @@ describe('MessageSentinel — one verdict per inbound message', () => {
     expect(s.dispositionStats.decisionReused).toBe(6);
   });
 
-  it('discriminator: without a message key the same script re-asks and the second delivery kills (the old behaviour)', async () => {
+  it('discriminator: without a message key the same script re-asks and the second delivery reads as a stop', async () => {
     const { provider, calls } = scriptedIntel(INCIDENT_ANSWERS);
     const s = new MessageSentinel({ intelligence: provider });
 
@@ -65,7 +65,7 @@ describe('MessageSentinel — one verdict per inbound message', () => {
 
     expect(calls).toHaveLength(2);
     expect(first.disposition).toBe('route-through');
-    expect(second.disposition).toBe('kill');
+    expect(second.disposition).toBe('interrupt');
   });
 
   it('a delivery that arrives while the first classification is still running waits for that same verdict', async () => {
@@ -83,7 +83,7 @@ describe('MessageSentinel — one verdict per inbound message', () => {
     expect([a.disposition, b.disposition, c.disposition]).toEqual(['route-through', 'route-through', 'route-through']);
   });
 
-  it('a genuine model-inferred stop is reused too: every delivery of that message is a stop', async () => {
+  it('a genuine model-inferred stop is reused too: every delivery of that message interrupts', async () => {
     const { provider, calls } = scriptedIntel(['emergency-stop', 'normal']);
     const s = new MessageSentinel({ intelligence: provider });
     const key = 'telegram:7:1';
@@ -93,8 +93,8 @@ describe('MessageSentinel — one verdict per inbound message', () => {
     const again = await s.decideInboundDisposition(msg, 7, key);
 
     expect(calls).toHaveLength(1);
-    expect(first.disposition).toBe('kill');
-    expect(again.disposition).toBe('kill');
+    expect(first.disposition).toBe('interrupt');
+    expect(again.disposition).toBe('interrupt');
   });
 
   it('different messages are decided separately: another message id, or the same id with different text', async () => {
@@ -107,7 +107,7 @@ describe('MessageSentinel — one verdict per inbound message', () => {
 
     expect(calls).toHaveLength(3);
     expect(a.disposition).toBe('route-through');
-    expect(b.disposition).toBe('kill');
+    expect(b.disposition).toBe('interrupt');
     expect(c.disposition).toBe('route-through');
   });
 

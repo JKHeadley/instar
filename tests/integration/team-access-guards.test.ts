@@ -56,7 +56,7 @@ async function setup(opts: { machine?: string; pool?: AppPoolHandle; peerUrl?: s
     sessions: {}, scheduler: {}, threadline: { ownerName: 'Ann' }, tunnel: { enabled: true, type: 'named', token: 'x', hostname: HOST },
     mobilePairing: { multiRoute: { enabled: false } },
   };
-  const spies = { routed: [] as Array<{ content: string; metadata: Record<string, unknown> }>, pushed: [] as string[], stops: [] as string[], disposition: 'route-through' };
+  const spies = { routed: [] as Array<{ content: string; metadata: Record<string, unknown> }>, pushed: [] as string[], stops: [] as string[], paused: [] as string[], disposition: 'route-through' };
   const registry = new ConversationRegistry({ stateDir: dir, machineId: () => machine, isRecordingEnabled: () => true });
   const deps = {
     config: config as never, stateDir: dir, holdsLease: () => true, selfMachineId: 'm1', teamGate: () => 'ok',
@@ -72,7 +72,7 @@ async function setup(opts: { machine?: string; pool?: AppPoolHandle; peerUrl?: s
   const svc = new AppConversationService({
     ...(opts.pool ? { pool: () => opts.pool! } : {}),
     stateDir: dir, machineId: () => machine, registry, requests: pairing.chatRequests()!, holdsLease: () => true, ownerName: () => 'Ann',
-    killSession: () => true, onEmergencyStop: (_alias: unknown, scope?: string) => { spies.stops.push(scope ?? 'all'); },
+    killSession: () => true, pauseSession: (name) => { spies.paused.push(name); }, onEmergencyStop: (_alias: unknown, scope?: string) => { spies.stops.push(scope ?? 'all'); },
     dispatch: () => async (input) => { dispatched.push(input); svc.channels.register(String(input.alias), 'sess-app'); return 'delivered'; },
   });
   pairing.useAppConversationStore(svc.store);
@@ -331,6 +331,19 @@ describe('a stop word from a phone', () => {
   });
 });
 
+describe('a stop that a model only suspects in an app message', () => {
+  const text = 'please stop painting, write a list first';
+  it('interrupts the session, which lives and gets the message', async () => {
+    const { e, owner } = await withMember();
+    const key = (await send(e, owner, 'POST', '/mobile/conversations', { title: 'Own', requestId: rid() })).body.conversationKey as string;
+    await send(e, owner, 'POST', `/mobile/chat/app/${key}`, { text: 'begin', requestId: rid() });
+    e.spies.disposition = 'interrupt';
+    const r = await send(e, owner, 'POST', `/mobile/chat/app/${key}`, { text, requestId: rid() });
+    expect(r.body.deliveryState).toBe('delivered');
+    expect([e.spies.stops, e.spies.paused, e.dispatched.map((d) => d.text)]).toEqual([[], ['sess-app'], ['begin', text]]);
+  });
+});
+
 describe('the same rules through a conversation on another machine (app-conversations-in-the-pool §2.4)', () => {
   /** The machine that serves the phone, with every conversation owned by `m_owner`, and the owner beside it. */
   async function moved() {
@@ -343,7 +356,7 @@ describe('the same rules through a conversation on another machine (app-conversa
     };
     const holder = await withMember('use', { pool });
     const owner = await setup({ machine: 'm_owner' });
-    const verdict = { now: 'deliver' as 'kill' | 'pause' | 'deliver' };
+    const verdict = { now: 'deliver' as 'kill' | 'interrupt' | 'pause' | 'deliver' };
     const receiver = createAppOwnerReceiver({
       service: () => owner.svc, storedEpoch: () => 5, markInjected: () => undefined,
       classify: async () => verdict.now,
@@ -400,6 +413,15 @@ describe('the same rules through a conversation on another machine (app-conversa
     expect(m.onOwner(b.key).stopScope).toBeUndefined();
     await vi.waitFor(() => expect(m.owner.dispatched).toHaveLength(1));
     expect(m.owner.spies.stops).toEqual(['conversation']);
+  });
+
+  it('a stop that the owner machine only suspects interrupts there and is delivered', async () => {
+    const m = await moved();
+    m.verdict.now = 'interrupt';
+    const a = await talk(m, 'owner', 'please stop painting, write a list first');
+    m.onOwner(a.key);
+    await vi.waitFor(() => expect(m.owner.dispatched).toHaveLength(1));
+    expect([m.owner.spies.stops, m.owner.spies.paused]).toEqual([[], ['sess-owner']]);
   });
 
   it('a held stop acted on by a drain keeps the rule', async () => {

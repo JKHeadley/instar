@@ -23,7 +23,7 @@ import { SessionMonitor } from '../../src/monitoring/SessionMonitor.js';
 import * as setups from '../../src/recommended/setupState.js';
 import { buildMobileSlackBridge, type MobileSlackBridge } from '../../src/server/mobileSlackRoutes.js';
 
-const STOP = 'stop everything', PAUSE = 'pause', TELEGRAM_TOPIC = 71;
+const STOP = 'stop everything', PAUSE = 'pause', GUESS = 'please stop painting, write a list first', TELEGRAM_TOPIC = 71;
 const CHANNEL = 'C0DEMO1', OTHER = 'C0DEMO2', ROOT = '100.000001', THREAD = `${CHANNEL}:${ROOT}`;
 
 const stopFile = path.join(process.cwd(), 'src/core/slackConversationStop.ts');
@@ -108,7 +108,7 @@ describe('a stop in Slack ends its own conversation', () => {
     const shared = { stopSlackConversation, holdAllSetups: (setups as Record<string, unknown>).holdAllSetups, activeSlackRefusedHold };
     run(handlerLines, {
       ...shared, slackAdapter: slack, sessionManager, config: { stateDir: dir }, emergencyStopUserMessage, _slackRefusedHold: hold,
-      sentinel: { decideInboundDisposition: async (text: string) => ({ disposition: text === STOP ? 'kill' : text === PAUSE ? 'pause' : 'deliver' }) },
+      sentinel: { decideInboundDisposition: async (text: string) => ({ disposition: text === STOP ? 'kill' : text === PAUSE ? 'pause' : text === GUESS ? 'interrupt' : 'deliver' }) },
       recordOperatorStop: (id: number | null) => stops.record(id), slackDispatchOrHold: null, _inboundQueue: { onOperatorStop: dropWaiting },
       slackRouteAndDispatch: async (message: { content: string }) => { passedOn.push(message.content); },
     });
@@ -246,6 +246,12 @@ describe('a stop in Slack ends its own conversation', () => {
     expect(alive.has('demo-channel')).toBe(false);
     expect(phoneStops(OTHER)).toEqual({ stopped: true });
     expect(running()).toEqual(['demo-telegram', 'demo-thread']);
+  });
+
+  it('a stop that a model only suspects interrupts that session, which lives and gets the message', async () => {
+    await slackSays(GUESS);
+    expect([escaped, passedOn, said]).toEqual([['demo-channel Escape'], [GUESS], []]);
+    expect(running()).toHaveLength(4);
   });
 
   it('a pause and an ordinary message do what they did', async () => {

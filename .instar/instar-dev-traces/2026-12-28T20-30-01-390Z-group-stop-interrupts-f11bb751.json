@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-stop-interrupts",
+  "sessionId": "1d70348d-301c-4813-ab3e-4c238d4c0cd3",
+  "timestamp": "2026-12-28T20:30:01.390Z",
+  "artifactPath": "upgrades/side-effects/group-stop-interrupts.md",
+  "artifactSha256": "4b139ce48add5aa3eb844a9a6dbad59911bedc6d3ae61398bfc4aa2a0177a5b5",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/MessageSentinel.ts",
+    "src/core/appConversationPool.ts",
+    "src/core/ownerOrderBeforeStop.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/mobileSlackRoutes.ts",
+    "tests/e2e/slack-stop-one-conversation.test.ts",
+    "tests/e2e/telegram-maybe-stop.test.ts",
+    "tests/integration/mobile-slack-from-app.test.ts",
+    "tests/integration/team-access-guards.test.ts",
+    "tests/integration/telegram-forward-sentinel-intercept.test.ts",
+    "tests/unit/MessageSentinel-one-verdict-per-message.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Six runtime files, about 24 new lines. Nothing is stored; a revert fully undoes it.",
+  "eli16Path": "upgrades/side-effects/stop-interrupts.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-stop-interrupts.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "72893e95f6191d67c58b364b0360570a0ffe68560938ce660ecc97474c44a89e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T20:30:02.710Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change starts and repeats nothing new. No registered class names this fault."
+  }
+}

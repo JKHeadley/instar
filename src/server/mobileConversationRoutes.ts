@@ -1366,6 +1366,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     if (deps.sentinel && classifiedText) {
       try {
         const d = await deps.sentinel.decideInboundDisposition(classifiedText, alias, `app:${key}:${messageId}`);
+        if (d.disposition === 'interrupt') s.pause(key); // the running step only; the message is delivered below
         if (d.disposition === 'kill' || d.disposition === 'pause') {
           if (!(await urgentRoute(d.disposition === 'kill' ? 'stop' : 'pause', d.disposition === 'kill' ? 'sentinel-kill' : 'sentinel-pause'))) return;
           s.noteEmergency(key);

@@ -500,7 +500,8 @@ export function hasStopToken(message: string): boolean {
 }
 
 /** The disposition the inbound consume sites act on (the ONE place the standard lives). */
-export type InboundDisposition = 'kill' | 'pause' | 'route-through';
+/** `interrupt`: a model suspects a stop. The running step is interrupted, the session lives and gets the message. */
+export type InboundDisposition = 'kill' | 'interrupt' | 'pause' | 'route-through';
 export interface InboundDecision {
   disposition: InboundDisposition;
   category: SentinelCategory;
@@ -568,7 +569,10 @@ export class MessageSentinel {
    * call this and act on the disposition, so the policy can never diverge between
    * paths. `topicId` (optional) drives the bounded-blast-radius circuit-breaker.
    *
-   *  - emergency-stop  → 'kill'  (prefer-stop; its false-positive is RECOVERABLE).
+   *  - emergency-stop + fast-path (the whole message is a stop command) → 'kill'.
+   *  - emergency-stop judged by a model → 'interrupt': the model reads one message
+   *      without its conversation, so "please stop painting, write a list first" looks like
+   *      a stop to it. The session reads the message itself and decides.
    *  - pause + fast-path (deterministic match) → 'pause' (consume).
    *  - pause + non-deterministic (LLM verdict OR capacity-shed) → NEVER consume:
    *      if the message contains a stop token (long-form stop that bypassed the
@@ -636,7 +640,7 @@ export class MessageSentinel {
     const method = c.method;
 
     if (c.category === 'emergency-stop') {
-      return { disposition: 'kill', category: 'emergency-stop', method, reason: c.reason };
+      return { disposition: method === 'fast-path' ? 'kill' : 'interrupt', category: 'emergency-stop', method, reason: c.reason };
     }
 
     if (c.category === 'pause') {
