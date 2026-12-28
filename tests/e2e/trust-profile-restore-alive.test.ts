@@ -7,6 +7,7 @@ import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { BackupManager } from '../../src/core/BackupManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { TopicMemory } from '../../src/memory/TopicMemory.js';
 import { AgentTrustManager } from '../../src/threadline/AgentTrustManager.js';
 
 const file = 'threadline/trust-profiles.json';
@@ -88,4 +89,17 @@ it('reports that the file was written when the running server cannot reload it',
   expect(response.body.warning).toContain('Restart the server');
   expect(response.body.notRestored).toBeUndefined();
   expect(fs.existsSync(path.join(stateDir, file))).toBe(true);
+});
+
+it('brings the conversations back beside a running server and says what is missing until the restart', async () => {
+  const lost = path.join(root, 'lost'); fs.mkdirSync(lost); fs.writeFileSync(path.join(lost, 'config.json'), '{}');
+  const before = new TopicMemory(lost); await before.open();
+  before.insertMessage({ messageId: 1, topicId: 7, text: 'the green pear', fromUser: true, timestamp: '2026-01-02T10:00:00.000Z', sessionName: null });
+  const manager = new BackupManager(lost); const { id } = manager.createSnapshot('manual'); before.close();
+  fs.mkdirSync(path.join(stateDir, 'backups'), { recursive: true });
+  fs.cpSync(manager.getSnapshotPath(id), new BackupManager(stateDir).getSnapshotPath(id), { recursive: true });
+  const response = await request(server.getApp()).post('/backups/' + id + '/restore').set('Authorization', 'Bearer local-test').expect(200);
+  expect(response.body).toMatchObject({ restartNeeded: true, next: expect.stringContaining('messages until then are missing') });
+  const after = new TopicMemory(stateDir); await after.open();
+  try { expect(after.getRecentMessages(7, 5).map((m) => m.text)).toEqual(['the green pear']); } finally { after.close(); }
 });

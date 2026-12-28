@@ -79,7 +79,7 @@ export async function restoreBackup(id: string | undefined, opts: BackupOptions)
     if (trustCreated) console.log('The trust list was restored. Restart the server before contacting other agents.');
     console.log(pc.green(`Restored from backup: ${id}`));
     console.log(pc.dim('A pre-restore backup was automatically created.'));
-    console.log('If the agent is running, restart it now: what it writes before the restart replaces the restored files.');
+    console.log('If the agent is running, restart it now: what it writes before the restart replaces the restored files, and messages until then are missing from its history.');
   } catch (err) {
     console.log(pc.red(`Restore failed: ${err instanceof Error ? err.message : err}`));
     process.exit(1);
