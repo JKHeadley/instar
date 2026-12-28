@@ -8792,7 +8792,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         }
       };
     }
-    const { postOriginAutomationReply } = await import('../messaging/telegram-origin/OriginAutomationReply.js');
+    const { postOriginAutomationReply, automationReplyOutcome } = await import('../messaging/telegram-origin/OriginAutomationReply.js');
     const { originDeliveryConfirmed } = await import('../messaging/telegram-origin/OriginDeliveryResolution.js');
     let originReceiptPeer: import('../messaging/telegram-origin/OriginDeliveryResolution.js').OriginReceiptPeer | undefined;
     const resolveOriginDelivery = (operationId: string) => originDeliveryConfirmed(telegramOriginBoot?.runtime.store, operationId, originReceiptPeer);
@@ -12143,6 +12143,8 @@ export async function startServer(options: StartOptions): Promise<void> {
               reason: typeof body.reason === 'string' ? body.reason : 'origin-held' },
           };
         }
+        const result = await automationReplyOutcome(response, opts?.source === 'promise-beacon' ? 'promise-beacon' : 'conversation-funnel');
+        if (result.outcome === 'recorded') return { delivered: false, outcome: 'recorded' };
         return response.ok;
       },
       // id<0 → the local Slack adapter (channel + thread_ts). Late-bound over
@@ -17919,7 +17921,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       getLifelineTopicId: () => telegram?.getLifelineTopicId?.(),
       deliverNotice: async (topicId, text) => {
         const resp = await sendAutomationReply('rate-limit-sentinel', topicId, { text, metadata: { provenance: 'automation' } }, deterministicAutomationAuthor());
-        return resp.ok;
+        return (await automationReplyOutcome(resp, 'rate-limit-sentinel')).outcome === 'recorded' ? 'recorded' as const : resp.ok;
       },
       recordRecovery,
     });
@@ -18211,7 +18213,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             deliverToTopic: async (topicId, text) => {
               try {
                 const resp = await sendAutomationReply('silence-sentinel', topicId, { text, metadata: { provenance: 'automation' } }, deterministicAutomationAuthor());
-                return resp.ok;
+                return (await automationReplyOutcome(resp, 'silence-sentinel')).outcome === 'recorded' ? 'recorded' as const : resp.ok;
               } catch {
                 // @silent-fallback-ok: a failed per-topic delivery returns false so
                 // notifyFn falls back to the consolidated `escalate` path (which is
@@ -20520,9 +20522,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             sendMessage: async (topicId, text, metadata) => {
               const response = await sendAutomationReply('autonomous-heartbeat', topicId, { text, metadata }, deterministicAutomationAuthor());
               if (!response.ok) throw new Error(`Autonomous-heartbeat reply failed: ${response.status}`);
-              // The message is out. An answer cut off by a restart must not make the same stop heard twice.
-              const answer = await response.json().catch(() => undefined) as { recorded?: boolean } | undefined; // @silent-fallback-ok -- sent already
-              return { recorded: answer?.recorded, byOwner: selectivityGate.holdsCategory('interrupted-work') };
+              const answer = await automationReplyOutcome(response, 'autonomous-heartbeat', () => selectivityGate.holdsCategory('interrupted-work'));
+              return { recorded: answer.outcome === 'recorded', byOwner: answer.outcome === 'recorded' && answer.reason === 'owner' };
             },
           },
           config.monitoring?.autonomousHeartbeat,
@@ -20725,6 +20726,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             if (!response.ok) {
               throw new Error(`Reply failed: ${response.status}`);
             }
+            if ((await automationReplyOutcome(response, 'presence-proxy')).outcome === 'recorded') return 'recorded' as const;
 
             // Slack standby is now handled directly via its own PresenceProxy wiring
             // (Slack onMessageLogged → synthetic ID → PresenceProxy → sendMessage → Slack channel).
@@ -21598,6 +21600,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             sendMessage: async (topicId, text, metadata) => {
               const response = await sendAutomationReply('promise-beacon', topicId, { text, metadata }, metadata?.originAuthor);
               if (!response.ok) throw new Error(`Beacon reply failed: ${response.status}`);
+              if ((await automationReplyOutcome(response, 'promise-beacon')).outcome === 'recorded') return 'recorded' as const;
             },
             // ── durable-conversation-identity §6.1 step 2: the funnel swap ──
             // EVERY beacon send routes through deliverToConversation: the id>0
@@ -27402,10 +27405,9 @@ export async function startServer(options: StartOptions): Promise<void> {
           const raw = telegram?.getTopicForSession(sessionName);
           const topicId = typeof raw === 'number' ? raw : Number(raw);
           if (raw == null || !Number.isFinite(topicId)) return false;
-          // Resolves true only on a confirmed send; anything else leaves the
-          // standby to report the wall.
+          // A quiet receipt also silences the standby. Only a failure leaves it to report the wall.
           return sendAutomationReply('usage-wall-rescue', topicId, { text, metadata: { provenance: 'automation' } }, deterministicAutomationAuthor())
-            .then((resp) => resp.ok === true)
+            .then(async (resp) => (await automationReplyOutcome(resp, 'usage-wall-rescue')).outcome === 'recorded' ? 'recorded' as const : resp.ok === true)
             .catch(() => false);
         },
         logger: { log: (m) => console.log(m), warn: (m) => console.warn(m) },
@@ -34064,7 +34066,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                 if (!cosTopic) throw new Error('no-chief-of-staff-topic');
                 // §3: Needs-you items carry their one-tap buttons (Unpark / Confirm done); a plain note goes through the automation reply path.
                 if (buttons.length && telegram) { const id = await telegram.sendOfferList(cosTopic, text, buttons); if (id === null) throw new Error('note-with-buttons-failed'); return; }
-                await sendAutomationReply('chief-of-staff', cosTopic, { text, metadata: { provenance: 'automation' } }, cosAuthor());
+                const reply = await sendAutomationReply('chief-of-staff', cosTopic, { text, metadata: { provenance: 'automation' } }, cosAuthor());
+                if ((await automationReplyOutcome(reply, 'chief-of-staff')).outcome === 'recorded') return 'recorded' as const;
               };
               let rosterJournal: import('../core/projectRosterJournal.js').ProjectRosterJournal | null = null;
               // Renewal checks read the peer key on every status call; cache it briefly (2026-11-29 freeze fix).

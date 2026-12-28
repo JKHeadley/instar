@@ -33,7 +33,7 @@ import { readPriorities, type PriorityRecord } from './MomentumPriorityRegister.
 import {
   foldBindingState, foldProjectCheckState, projectCheckFolds, deriveLeaseExpiry, foldIntentState, latestPerKey,
   buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildGraduation, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildMeasureEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, isHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
-  type BindingState, COS_RECORD_TYPES, buildOwnerWordEvent, lastOwnerDecisionTime, ownerGoOnTime, ownerWordRecorded, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, lateDeliveries, deliveredNoteCount, noteTriedSince, lastOwnerActionAt, verdictSince, trailingUnknownChecks, noteRecordKey, buildBindingPut,
+  type BindingState, COS_RECORD_TYPES, buildOwnerWordEvent, lastOwnerDecisionTime, ownerGoOnTime, ownerWordRecorded, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, lateDeliveries, noteTriedSince, lastOwnerActionAt, verdictSince, trailingUnknownChecks, noteRecordKey, buildBindingPut,
   UNREAD_EVIDENCE_HASH, isUnreadCheck, type CheckStateConfig, type CosWaitFacet, boundProgressEvidenceIds, buildLinkedProgressEvent, linkedProgressRecordKey, linkedProgressScope, type LinkedProgressScope, type LinkedProgressRecord, foldLinkedProgress, buildChainLinkEvent, chainLinkRecordKey, foldChainLinks, buildBackgroundLiveEvent, backgroundLiveRecordKey } from './ChiefOfStaffStore.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import { composePauseAsk, type OwnerPauseSource } from './cosOwnerPauseSource.js';
@@ -412,6 +412,25 @@ export function shortProjectTitle(goal: string, max = 60): string {
   return cutAtWord(m && m[1].length <= max ? m[1] : g, max);
 }
 
+// A quiet receipt consumes the same repeat allowance as a delivery. Tag the first
+// hash (25 characters of 160) so even a full list keeps all 64 keys. A question's
+// cadence marker is the second key and remains readable by noteTriedSince.
+const RECORDED_PREFIX = 'recorded:';
+function noteLimitKeys(d: Record<string, unknown>): string[] {
+  if (d.recordType !== 'note' || d.kind !== 'note' || !Array.isArray(d.itemKeys)) return [];
+  const [first, ...rest] = d.itemKeys;
+  if (typeof first === 'string' && first.startsWith(RECORDED_PREFIX)) return [first.slice(RECORDED_PREFIX.length), ...rest];
+  return d.delivered === false ? [] : d.itemKeys;
+}
+
+function noteLimitCount(union: UnionEntry[], key: string, since: string): number {
+  let count = 0;
+  for (const { data } of latestPerKey(union).values()) {
+    if (typeof data.at === 'string' && data.at >= since && noteLimitKeys(data).includes(key)) count++;
+  }
+  return count;
+}
+
 /** Stands on the record of every such message, so that one day has one. */
 const QUESTION_MARK = 'telegram-project-question';
 
@@ -529,8 +548,8 @@ export interface ChiefOfStaffLoopDeps {
    */
   rosterDaily?: { due(): boolean; record(): unknown };
   /** The note; `actions` are the one-tap buttons for the Needs-you items (`cos:<action>:<key>` ids), in order. */
-  sendNote: (text: string, actions: Array<{ label: string; id: string }>) => Promise<void>;
-  sendImmediate: (text: string) => Promise<void>;
+  sendNote: (text: string, actions: Array<{ label: string; id: string }>) => Promise<void | 'recorded'>;
+  sendImmediate: (text: string) => Promise<void | 'recorded'>;
   /** Internal session delivery only. Never use the owner note or immediate channels. */
   chiefSessionAvailable?: () => boolean;
   sendStallToChief?: (text: string, key: string) => Promise<boolean>;
@@ -2423,7 +2442,13 @@ export class ChiefOfStaffLoop {
     const send = async (words: string, lines: string[], actions: Array<{ label: string; id: string }>): Promise<boolean> => {
       const nonce = crypto.randomUUID().slice(0, 8), textHash = sha256(words);
       this.recordNote('note', lines, now, { nonce, delivered: false, textHash });
-      try { await this.d.sendNote(words, actions); } catch (e) { /* @silent-fallback-ok: logged; the derived lines are computed again for the next cadence */ this.d.log?.(`[chief-of-staff] note not confirmed as sent: ${(e as Error)?.message}; next try on the next cadence`); return false; }
+      try {
+        // The reservation consumes this cadence, even when the line stays in the dashboard.
+        if (await this.d.sendNote(words, actions) === 'recorded') {
+          this.recordNote('note', lines, now, { nonce, delivered: false, textHash }, true);
+          return true;
+        }
+      } catch (e) { /* @silent-fallback-ok: logged; the derived lines are computed again for the next cadence */ this.d.log?.(`[chief-of-staff] note not confirmed as sent: ${(e as Error)?.message}; next try on the next cadence`); return false; }
       this.recordNote('note', lines, now, { nonce, delivered: true, textHash });
       return true;
     };
@@ -2445,7 +2470,7 @@ export class ChiefOfStaffLoop {
     const open = items.flatMap((item) => {
       const c = item.confirm!; const ck = item.ask!.project;
       const q = this.d.waitCards?.telegramQuestion ? this.safe(() => this.d.waitCards!.telegramQuestion!(ck, c.judgment[0] ?? ''), 'off' as const) : 'off' as const;
-      return q === null || !item.action ? [] : [{ item, q, asked: deliveredNoteCount(union, noteItemKey(item.text), this.askedFrom(union, item)) }];
+      return q === null || !item.action ? [] : [{ item, q, asked: noteLimitCount(union, noteItemKey(item.text), this.askedFrom(union, item)) }];
     }).sort((a, b) => a.asked - b.asked || b.item.confirm!.checksPassed - a.item.confirm!.checksPassed);
     const first = open[0]; if (!first) return null;
     const { item, q } = first; const ck = item.ask!.project;
@@ -2463,10 +2488,10 @@ export class ChiefOfStaffLoop {
     return this.unionMemo();
   }
 
-  /** True when this ask already stood in enough delivered notes since it became a question. It stays on the project page. */
+  /** True when this ask already stood in enough delivered or quietly recorded notes since it became a question. It stays on the project page. */
   private askedEnough(union: UnionEntry[], i: NoteItem): boolean {
     if (i.kind !== 'needs-you' || !i.ask) return false;
-    return deliveredNoteCount(union, noteItemKey(i.text), this.askedFrom(union, i)) >= ASK_REPORTS_MAX;
+    return noteLimitCount(union, noteItemKey(i.text), this.askedFrom(union, i)) >= ASK_REPORTS_MAX;
   }
 
   /** The moment from which this ask is a new question: the owner's last act on the project (a "Not yet" is one), or what `until` names. */
@@ -2485,17 +2510,18 @@ export class ChiefOfStaffLoop {
       for (const x of this.measuredFor(p, true, now).pastExpected) out.push({ kind: 'result', text: `Agents are still measuring "${cutAtWord(x.text, 140)}" on ${this.label(p)}, since ${x.since.slice(0, 10)}.` });
     }
     if (!out.length) return out;
-    const sent = new Set(union.filter((e) => e.data.recordType === 'note' && e.data.delivered !== false && Array.isArray(e.data.itemKeys)).flatMap((e) => e.data.itemKeys as string[]));
+    const sent = new Set(union.flatMap((e) => noteLimitKeys(e.data)));
     return out.filter((i) => !sent.has(noteItemKey(i.text)));
   }
 
   /** Process-local backstop for the one case a sent note's record was refused (rate cap, dark gate): no re-send every tick. */
   private lastNoteFallbackAt: number | null = null;
-  private recordNote(kind: 'note' | 'immediate', items: string[], now: number, attempt?: { nonce: string; delivered: boolean; textHash: string }): void {
+  private recordNote(kind: 'note' | 'immediate', items: string[], now: number, attempt?: { nonce: string; delivered: boolean; textHash: string }, recorded = false): void {
     this.memo = null;
     // A random nonce in the key: two sends in the same millisecond (or from two loop instances) are two records, never one.
     // itemKeys are HASHES of the lines (metadata only — the store never carries note text or an immediate's free text).
     const itemKeys = items.map(noteItemKey);
+    if (recorded && itemKeys.length) itemKeys[0] = RECORDED_PREFIX + itemKeys[0];
     const n = { machine: this.d.machineId, at: new Date(now).toISOString(), kind, nonce: crypto.randomUUID().slice(0, 8), ...attempt };
     let outcome = 'error';
     try { outcome = this.d.journal.emit(noteRecordKey(n), buildNoteSent({ ...n, itemKeys })).outcome; } catch (e) { /* @silent-fallback-ok: a refused note record falls back to the process-local backstop below and is logged */ this.d.log?.(`[chief-of-staff] note record failed: ${(e as Error)?.message}`); }
@@ -2509,7 +2535,14 @@ export class ChiefOfStaffLoop {
     try { sentToday = foldNoteState(this.unionMemo(), new Date(now)).immediatesLast24h; } catch { /* @silent-fallback-ok: an unreadable union counts as the cap reached (the message waits for the note), the safe side */ sentToday = Number.POSITIVE_INFINITY; }
     this.health.immediateSentToday = Number.isFinite(sentToday) ? sentToday : this.health.immediateSentToday;
     if (sentToday >= this.d.config().immediateMessagesPerDay) { this.pendingNote.push({ kind: 'needs-you', text }); return false; }
-    try { await this.d.sendImmediate(text); this.recordNote('immediate', [text], now); this.health.immediateSentToday = sentToday + 1; return true; } catch { /* @silent-fallback-ok: a failed immediate send falls back to the note, never dropped */ this.pendingNote.push({ kind: 'needs-you', text }); return false; }
+    try {
+      const quiet = await this.d.sendImmediate(text) === 'recorded';
+      this.recordNote('immediate', [text], now, quiet
+        ? { nonce: crypto.randomUUID().slice(0, 8), delivered: false, textHash: sha256(text) }
+        : undefined);
+      this.health.immediateSentToday = sentToday + 1;
+      return !quiet;
+    } catch { /* @silent-fallback-ok: a failed immediate send falls back to the note, never dropped */ this.pendingNote.push({ kind: 'needs-you', text }); return false; }
   }
 
   /** Owner taps (verified by the caller): unpark / confirm-done. */

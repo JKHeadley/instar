@@ -64,6 +64,12 @@ export function classifyGatedMint(
 
 const LOOPBACK_PEERS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
+/** Signs that only a browser page sends: a person at the console, not an agent's session. */
+export function isBrowserRequest(headers: Record<string, unknown>): boolean {
+  const site = headers['sec-fetch-site'];
+  return headers.origin !== undefined || (site !== undefined && site !== 'none');
+}
+
 /**
  * Admission to the keyless mint route: only this machine's own loopback, at the port the
  * request actually arrived on, and never anything a browser or a proxy would send.
@@ -82,9 +88,7 @@ export function keylessMintAdmission(req: {
   const allowed = new Set([`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`]);
   if (port === 80) { allowed.add('localhost'); allowed.add('127.0.0.1'); allowed.add('[::1]'); }
   if (!allowed.has(host)) return { ok: false, error: 'Self-mint needs this machine\'s own address' };
-  if (req.headers.origin !== undefined) return { ok: false, error: 'Self-mint refuses browser requests' };
-  const site = req.headers['sec-fetch-site'];
-  if (site !== undefined && site !== 'none') return { ok: false, error: 'Self-mint refuses browser requests' };
+  if (isBrowserRequest(req.headers)) return { ok: false, error: 'Self-mint refuses browser requests' };
   const ct = req.headers['content-type'];
   if (typeof ct !== 'string' || !/^application\/json(\s*;.*)?$/i.test(ct.trim())) {
     return { ok: false, error: 'Self-mint accepts application/json only' };

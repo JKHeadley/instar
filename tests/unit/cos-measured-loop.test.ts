@@ -603,6 +603,22 @@ describe('after the move: remeasure requests, the late line, and closing (§§2.
     expect((await row(l)).measured).toMatchObject([{ id: 'b', moved: true, noticeDelivered: true, restore: action, report: null }]);
   });
 
+  it('uses a quiet measuring line once across days without claiming delivery', async () => {
+    const notes: string[] = [];
+    const quiet = { sendNote: async (words: string) => { notes.push(words); return 'recorded' as const; } };
+    const { w, l, assignmentId } = await moved(quiet);
+    w.now += 20 * DAY;
+    await report(l, assignmentId, 'not-met', new Date(w.now + 5 * DAY).toISOString());
+    const start = w.j.entries.length;
+    await l.tick();
+    w.now += 2 * DAY;
+    await loop(w, quiet).tick();
+    expect(notes.filter((n) => n.includes('Agents are still measuring'))).toHaveLength(1);
+    const records = w.j.entries.slice(start).filter((e) => e.data.recordType === 'note' && e.data.textHash);
+    expect(records.length).toBeGreaterThan(0);
+    expect(records.every((e) => e.data.delivered === false)).toBe(true);
+  });
+
   it('an item measured past its expected date is said once, across a restart, and is never an ask', async () => {
     const notes: string[] = [];
     const { w, l, assignmentId } = await moved({ sendNote: async (t) => { notes.push(t); } });

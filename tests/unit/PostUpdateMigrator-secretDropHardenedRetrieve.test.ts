@@ -525,6 +525,8 @@ describe('PostUpdateMigrator — CLAUDE.md Secret Drop store-first Security bull
     expect(after).not.toContain('in-memory only (never written to disk)');
     expect(after).toContain('persisted store-first to the durable AES-256-GCM encrypted SecretStore');
     expect(after).toContain('secrets.persistDrops: false');
+    expect(after).toContain("It stays open one hour when you ask with your own auth token and name the conversation (`topicId`)");
+    expect(after).not.toContain('expires after 15 minutes');
     expect(result.upgraded.some(u => u.includes('store-first durable persistence'))).toBe(true);
   });
 
@@ -563,5 +565,7 @@ describe('PostUpdateMigrator — CLAUDE.md Secret Drop store-first Security bull
     expect(after).toContain('**Secret Drop**');
     expect(after).not.toContain('in-memory only (never written to disk)');
     expect(after).toContain('persisted store-first to the durable AES-256-GCM encrypted SecretStore');
+    expect(after).toContain("It stays open one hour when you ask with your own auth token and name the conversation (`topicId`)");
+    expect(after).not.toContain('expires after 15 minutes');
   });
 });

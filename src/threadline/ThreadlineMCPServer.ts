@@ -917,7 +917,8 @@ export class ThreadlineMCPServer {
           'Why it is needed — shown to whoever opens the link.'
         ),
         ttlMinutes: z.number().int().min(1).max(60).optional().describe(
-          'Minutes until the one-time link expires (default 15, max 60).'
+          'Minutes until the one-time link expires (max 60); a time given here wins. Default: 60 for an ' +
+          'authenticated request with a topicId and no senderPubKeyHex, otherwise 15. Use the returned expiresIn.'
         ),
         topicId: z.number().int().positive().optional().describe(
           'Telegram topic to notify when the secret is received.'

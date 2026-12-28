@@ -9,7 +9,7 @@
  * a keyless mint naming a conversation carries the plain notice; and retrieve marks
  * the keyless drop unverified.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,6 +27,8 @@ describe('Secret Drop self-mint hardening — alive on the production path', () 
   let server: AgentServer;
   let port: number;
   const AUTH = 'test-e2e-self-mint';
+  const told: Array<{ session: string; line: string }> = [];
+  let stopped = false;
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'self-mint-e2e-'));
@@ -41,8 +43,13 @@ describe('Secret Drop self-mint hardening — alive on the production path', () 
       scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 },
       messaging: [], monitoring: {}, updates: {},
       secrets: { forceFileKey: true },
-    } as InstarConfig;
-    server = new AgentServer({ config, sessionManager: { listRunningSessions: () => [], getSession: () => null } as never, state: new StateManager(stateDir) });
+    } as unknown as InstarConfig;
+    fs.writeFileSync(path.join(stateDir, 'topic-session-registry.json'), JSON.stringify({ topicToSession: { 77: 'sess-e2e' }, topicToName: {} }));
+    const sessionManager = {
+      listRunningSessions: () => [], getSession: () => null, isSessionAlive: (s: string) => s === 'sess-e2e',
+      injectPasteNotification: (session: string, line: string) => { told.push({ session, line }); return line; },
+    };
+    server = new AgentServer({ config, sessionManager: sessionManager as never, state: new StateManager(stateDir), promiseStopHolds: () => stopped });
     await server.start();
     const httpServer = (server as unknown as { server?: { address(): AddressInfo | string | null } }).server;
     const addr = httpServer?.address();
@@ -84,11 +91,35 @@ describe('Secret Drop self-mint hardening — alive on the production path', () 
   it('the key-gated route mints as the agent: the request keeps its conversation', async () => {
     const res = await post('/secrets/request', { label: 'mine', topicId: 77 }, { Authorization: `Bearer ${AUTH}` });
     expect(res.status).toBe(201);
-    const body = await res.json() as { token: string; receiptNotice?: string };
+    const body = await res.json() as { token: string; receiptNotice?: string; expiresIn: number };
     expect(body.receiptNotice).toBeUndefined();
+    expect(body.expiresIn).toBe(60 * 60_000); // asked in a conversation: one hour
     const got = await request(server.getApp()).get('/secrets/pending').set('Authorization', `Bearer ${AUTH}`);
     const row = (got.body.pending as Array<{ token: string; origin: string; topicId?: number }>).find((p) => p.token === body.token)!;
     expect(row.origin).toBe('verified');
     expect(row.topicId).toBe(77);
+  });
+
+  it('a form that ran out unused gives the session that asked one line, and none after a stop', async () => {
+    const askAndOpenTooLate = async () => {
+      const res = await post('/secrets/request', { label: 'Door code', topicId: 77, ttlMs: 60_000 }, { Authorization: `Bearer ${AUTH}` });
+      const { token } = await res.json() as { token: string };
+      vi.setSystemTime(Date.now() + 61_000);
+      for (let i = 0; i < 2; i++) expect((await fetch(`http://127.0.0.1:${port}/secrets/drop/${token}`)).status).toBe(410);
+      return token;
+    };
+    told.length = 0;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const token = await askAndOpenTooLate();
+      const about = told.filter((t) => t.line.includes('[secret-drop-expired]') && t.line.includes('Door code'));
+      expect(about).toHaveLength(1);
+      expect(about[0].session).toBe('sess-e2e');
+      expect(about[0].line).not.toContain(token);
+      told.length = 0;
+      stopped = true;
+      await askAndOpenTooLate();
+      expect(told).toEqual([]);
+    } finally { vi.useRealTimers(); stopped = false; }
   });
 });

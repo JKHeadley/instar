@@ -62,7 +62,7 @@ export interface PresenceProxyConfig {
   /** Exact serving-session transcript confirms its latest turn is a provider
    * usage error. Missing/unknown evidence never authorizes a limit claim. */
   confirmSessionUsageLimit?: (sessionName: string) => boolean | string;
-  sendMessage: (topicId: number, text: string, metadata?: ProxyMetadata) => Promise<void>;
+  sendMessage: (topicId: number, text: string, metadata?: ProxyMetadata) => Promise<void | 'recorded'>;
   getAuthorizedUserIds: () => number[];
   /**
    * True when the inbound gate refused this user message (it never reached the session — e.g. the
@@ -298,6 +298,8 @@ interface PresenceState {
   cancelled: boolean;
   llmCallCount: number;
   lastLlmCallAt: number;
+  /** Suppression only. A quiet first line must never appear as spoken history. */
+  quietFirstLine?: string;
   conversationHistory: Array<{
     role: 'user' | 'proxy' | 'ack';
     text: string;
@@ -895,6 +897,7 @@ export class PresenceProxy {
       if (isBriefAck(event.text)) {
         const state = this.states.get(topicId);
         if (state) {
+          delete state.quietFirstLine;
           // Record on the conversation history so subsequent prompts know
           // an ack was sent, but leave timers running.
           state.conversationHistory.push({
@@ -1024,6 +1027,7 @@ export class PresenceProxy {
       cancelled: false,
       llmCallCount: 0,
       lastLlmCallAt: 0,
+      quietFirstLine: wasActive ? existingState?.quietFirstLine : undefined,
       conversationHistory: existingState?.conversationHistory ?? [],
       lastAckText: null,
       lastAckAt: null,
@@ -1374,9 +1378,9 @@ export class PresenceProxy {
         // Skip LLM, cancel further tiers — quota is a definitive state, not ambiguous
         if (state.cancelled) return;
         state.tier1FiredAt = Date.now();
-        await this.sendProxyMessage(topicId, message, 1, originAuthor, state.sessionName);
+        const sent = await this.sendProxyMessage(topicId, message, 1, originAuthor, state.sessionName);
         this.persistState(topicId, state);
-        state.conversationHistory.push({ role: 'proxy', text: message, timestamp: Date.now() });
+        if (sent !== 'recorded') state.conversationHistory.push({ role: 'proxy', text: message, timestamp: Date.now() });
         return; // Don't schedule tier 2/3 — nothing more to assess
       }
     }
@@ -1390,9 +1394,9 @@ export class PresenceProxy {
       if (limited) {
         if (state.cancelled) return;
         state.tier1FiredAt = Date.now();
-        await this.sendProxyMessage(topicId, `${this.prefix} ${limited}`, 1, originAuthor);
+        const sent = await this.sendProxyMessage(topicId, `${this.prefix} ${limited}`, 1, originAuthor);
         this.persistState(topicId, state);
-        state.conversationHistory.push({ role: 'proxy', text: limited, timestamp: Date.now() });
+        if (sent !== 'recorded') state.conversationHistory.push({ role: 'proxy', text: limited, timestamp: Date.now() });
         return; // nothing more to assess
       }
     }
@@ -1447,14 +1451,15 @@ export class PresenceProxy {
     // A fixed sentence: nothing is waited for between the look for our own first words above and this line.
     message = typeof honest1 === 'string' ? honest1 : `${this.prefix} ${FIRST_LINES[this.intakeOf(topicId, state)]}`;
     // They wrote again while waiting, and nothing is different: the line they have still holds.
-    const repeated = typeof honest1 !== 'string' && this.lastFirstLine(state) === message;
+    const repeated = typeof honest1 !== 'string' && (state.quietFirstLine ?? this.lastFirstLine(state)) === message;
 
     if (state.cancelled) return;
 
     state.tier1FiredAt = Date.now();
     if (!repeated) {
       const sent = await this.sendProxyMessage(topicId, message, 1, originAuthor, typeof honest1 === 'string' && snapshot && currentUsageLimitBanner(snapshot) ? state.sessionName : undefined);
-      if (sent) state.conversationHistory.push({ role: 'proxy', text: message, timestamp: Date.now() });
+      if (typeof honest1 !== 'string' && sent) state.quietFirstLine = sent === 'recorded' ? message : undefined;
+      if (sent === true) state.conversationHistory.push({ role: 'proxy', text: message, timestamp: Date.now() });
     }
     this.persistState(topicId, state);
 
@@ -1606,10 +1611,10 @@ export class PresenceProxy {
       this.scheduleTier(topicId, 3, Math.max(0, this.tier3DelayMs - (Date.now() - state.userMessageAt)));
       return;
     }
-    await this.sendProxyMessage(topicId, message, 2, originAuthor, typeof honest2 === 'string' && snapshot && currentUsageLimitBanner(snapshot) ? state.sessionName : undefined);
+    const sent = await this.sendProxyMessage(topicId, message, 2, originAuthor, typeof honest2 === 'string' && snapshot && currentUsageLimitBanner(snapshot) ? state.sessionName : undefined);
     this.persistState(topicId, state);
 
-    state.conversationHistory.push({ role: 'proxy', text: message, timestamp: Date.now() });
+    if (sent !== 'recorded') state.conversationHistory.push({ role: 'proxy', text: message, timestamp: Date.now() });
 
     // Schedule Tier 3 — re-check cancelled after async sendProxyMessage
     if (state.cancelled) return;
@@ -1971,9 +1976,9 @@ export class PresenceProxy {
       this.scheduleTier(topicId, 3, this.tier3RecheckDelayMs);
     }
 
-    await this.sendProxyMessage(topicId, message, 3, originAuthor);
+    const sent = await this.sendProxyMessage(topicId, message, 3, originAuthor);
     this.persistState(topicId, state);
-    state.conversationHistory.push({ role: 'proxy', text: message, timestamp: Date.now() });
+    if (sent !== 'recorded') state.conversationHistory.push({ role: 'proxy', text: message, timestamp: Date.now() });
 
     // Release mutex after 60s if user doesn't act
     if (assessment === 'stalled') {
@@ -2225,7 +2230,7 @@ IMPORTANT BIAS: Default to "working" or "waiting" unless there is STRONG evidenc
   }
 
   /** False = nothing left here. An uncertain outcome counts as sent, so that no line comes twice. */
-  private async sendProxyMessage(topicId: number, text: string, tier: number, originAuthor = deterministicAutomationAuthor(), usageLimitSession?: string): Promise<boolean> {
+  private async sendProxyMessage(topicId: number, text: string, tier: number, originAuthor = deterministicAutomationAuthor(), usageLimitSession?: string): Promise<boolean | 'recorded'> {
     // WS3 one-voice election: only this topic's owner machine speaks the 🔭
     // voice. Single chokepoint for every tier emission. Silent/defer verdicts
     // simply skip this send — the proxy's own cadence re-evaluates later, and
@@ -2318,13 +2323,14 @@ IMPORTANT BIAS: Default to "working" or "waiting" unless there is STRONG evidenc
       }
     }
     try {
-      await this.config.sendMessage(topicId, text, {
+      const delivery = await this.config.sendMessage(topicId, text, {
         source: 'presence-proxy',
         inboundMessageId: this.states.get(topicId)?.inboundMessageId,
         tier,
         isProxy: true,
         originAuthor,
       });
+      if (delivery === 'recorded') return 'recorded';
     } catch (err) {
       // A rejected transport promise may mean acceptance followed by a lost
       // acknowledgement. Keep the claim: this courtesy notice is at-most-once.

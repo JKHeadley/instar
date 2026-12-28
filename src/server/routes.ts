@@ -85,7 +85,7 @@ import { browserCapability, provisionLinuxBrowser } from '../core/linuxBrowserPr
 import { holdSetupForSession } from '../recommended/setupState.js';
 import { GLOBAL_PIN_KEY, GLOBAL_PIN_MAX_ATTEMPTS } from '../core/PinAttemptStore.js';
 import { replyWaiterAccepts } from '../threadline/replyWaiterMatch.js';
-import { type MintAuth, classifyGatedMint, keylessMintAdmission, mintReachesSession, mintIsUnverified, validateFieldNames, cleanFreeText, untrustedForAgent, fieldRef, KEYLESS_RECEIPT_NOTICE, KEYLESS_BROWSER_REFUSAL } from './secretDropMintPolicy.js';
+import { type MintAuth, classifyGatedMint, isBrowserRequest, keylessMintAdmission, mintReachesSession, mintIsUnverified, validateFieldNames, cleanFreeText, untrustedForAgent, fieldRef, KEYLESS_RECEIPT_NOTICE, KEYLESS_BROWSER_REFUSAL } from './secretDropMintPolicy.js';
 import { isRetiredLegacyOffer } from '../recommended/legacyDeclines.js';
 import { appListReceipt, appOfferDestination } from './appServiceOffers.js';
 import { isMigrationComplete, recordDeliveredFirstResult, rememberAppReply } from '../recommended/offerPrerequisites.js';
@@ -34683,6 +34683,27 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
   }
 
+  /** One internal line to the live session bound to a form's conversation. Starts nothing. */
+  function tellDropSession(topicId: number, line: string, what: string): void {
+    try {
+      const sdRegistryPath = path.join(ctx.config.stateDir, 'topic-session-registry.json');
+      let targetSession: string | null = null;
+      if (fs.existsSync(sdRegistryPath)) {
+        const registry = JSON.parse(fs.readFileSync(sdRegistryPath, 'utf-8'));
+        targetSession = registry.topicToSession?.[String(topicId)] ?? null;
+      }
+      if (targetSession && ctx.sessionManager?.isSessionAlive(targetSession)) {
+        ctx.sessionManager.injectPasteNotification(
+          targetSession,
+          `<system-reminder>${line}</system-reminder>`,
+        );
+      }
+    } catch (err) {
+      // @silent-fallback-ok — logged; these lines are best-effort
+      console.error(`[secret-drop] ${what} notify failed:`, err instanceof Error ? err.message : String(err));
+    }
+  }
+
   // Stuck-consumer hardening: when an agent's consumer chain fails to
   // claim a submitted secret within the grace window, route a visible
   // cue to the bound topic so the operator hears about the failure
@@ -34700,23 +34721,20 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         : `To retry, use the hardened helper (non-destructive): node .instar/scripts/secret-drop-retrieve.mjs ${event.token} <field-name>. ` +
           `Discover field names with --names. `) +
       `DO NOT use raw curl against /secrets/retrieve.`;
-    try {
-      const sdRegistryPath = path.join(ctx.config.stateDir, 'topic-session-registry.json');
-      let targetSession: string | null = null;
-      if (fs.existsSync(sdRegistryPath)) {
-        const registry = JSON.parse(fs.readFileSync(sdRegistryPath, 'utf-8'));
-        targetSession = registry.topicToSession?.[String(topicId)] ?? null;
-      }
-      if (targetSession && ctx.sessionManager.isSessionAlive(targetSession)) {
-        ctx.sessionManager.injectPasteNotification(
-          targetSession,
-          `<system-reminder>${systemMsg}</system-reminder>`,
-        );
-      }
-    } catch (err) {
-      // @silent-fallback-ok — the stuck-consumer signal is best-effort
-      console.error('[secret-drop] stuck-consumer notify failed:', err instanceof Error ? err.message : String(err));
-    }
+    tellDropSession(topicId, systemMsg, 'stuck-consumer');
+  });
+
+  // A form that ran out unused: the session that asked for it stops waiting. One internal line, never to
+  // the person, and none into a conversation the person has stopped since the form was made. In an app or
+  // Slack conversation (a negative number) that stop cannot be asked here, so nothing is said there.
+  secretDrop.onExpiredUnused((event) => {
+    if (event.topicId < 0) return;
+    const madeAt = new Date(event.createdAt).toISOString();
+    if (ctx.promiseStopHolds?.(event.topicId, madeAt)) return;
+    // A title that holds a link is not repeated; the time names the form instead.
+    const which = event.label.includes('://') ? `made at ${madeAt}` : untrustedForAgent(event.label, '', false);
+    tellDropSession(event.topicId, `[secret-drop-expired] The private form ${which} ran out unused. Nothing was received, ` +
+      `and its link no longer works. Do not wait for it. If you still need the value, make a new form.`, 'expired-form');
   });
 
   /** Build a browser-clickable tunnel URL for a secret drop */
@@ -34981,12 +34999,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     try {
-      const { token } = secretDrop.create(validated.opts);
+      // Only the agent's own key is a session asking; the owner's phone or dashboard waits for nothing.
+      // The dashboard may hold that key too, so a request from a browser page is the owner's.
+      const askedBySession = mintAuth === 'master' && !isBrowserRequest(req.headers);
+      const { token, expiresIn } = secretDrop.create({ ...validated.opts, askedBySession });
       const urls = secretDropUrl(token);
       res.status(201).json({
         token,
         ...urls,
-        expiresIn: validated.opts.ttlMs || 15 * 60 * 1000,
+        expiresIn,
         ...mintAnswerExtras(mintAuth, validated.opts.topicId !== undefined),
       });
     } catch (err) {
@@ -35025,12 +35046,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     try {
-      const { token } = secretDrop.create(validated.opts);
+      const { token, expiresIn } = secretDrop.create(validated.opts);
       const urls = secretDropUrl(token);
       res.status(201).json({
         token,
         ...urls,
-        expiresIn: validated.opts.ttlMs || 15 * 60 * 1000,
+        expiresIn,
         ...mintAnswerExtras('none', validated.opts.topicId !== undefined),
       });
       if (validated.opts.topicId !== undefined) noticeKeylessTopic(validated.opts.topicId);

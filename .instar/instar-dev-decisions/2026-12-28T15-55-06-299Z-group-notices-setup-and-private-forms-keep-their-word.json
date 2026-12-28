@@ -1,0 +1,203 @@
+{
+  "ts": "2026-12-28T15:55:06.299Z",
+  "slug": "group-notices-setup-and-private-forms-keep-their-word",
+  "headCommit": "ae88222c4c40f5d6c2567a6b5615ab15023fbc4f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/server/SecretDrop.ts matches SecretDrop / never-on-disk invariant",
+    "safety-invariant proximity: src/server/secretDropMintPolicy.ts matches SecretDrop / never-on-disk invariant",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 15,
+  "loc": 358,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ContextHierarchy.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/UsageWallRescue.ts",
+      "src/core/deliverToConversation.ts",
+      "src/messaging/telegram-origin/OriginAutomationReply.ts",
+      "src/monitoring/PresenceProxy.ts",
+      "src/monitoring/PromiseBeacon.ts",
+      "src/monitoring/sentinelWiring.ts",
+      "src/scaffold/templates.ts",
+      "src/server/SecretDrop.ts",
+      "src/server/routes.ts",
+      "src/server/secretDropMintPolicy.ts",
+      "src/threadline/ThreadlineMCPServer.ts"
+    ],
+    "addedLines": 252,
+    "deletedLines": 106
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a059b3d3967b2cdc4cc1f8d1e088ce15f4ac82d5e008f7e253df72970d64d5e7",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reading of an answer the server already gets, a few corrected sentences, one update step, and one function that removes a form.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T15-54-34-546Z-group-notices-setup-and-private-forms-keep-their-word-50cf3cff.json",
+      "hash": "097d5981e2d8fc8ae4d7e22ebe315f8b152f4c9f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-notices-setup-and-private-forms-keep-their-word.md",
+      "hash": "0e4d7dc5f0d2c0b5d1f13a22d3474348038475e2",
+      "stagedHash": "0e4d7dc5f0d2c0b5d1f13a22d3474348038475e2"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 154
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 13,
+        "deleted": 10,
+        "baseBlob": "5d6067e552ce64a9eedd4199c8d6f934a9e9c7b4",
+        "stagedBlob": "d8998615f269ec6dd7b0db25f762d1339e46b7ab"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 43,
+        "deleted": 10,
+        "baseBlob": "1bdf7838cfe13d6081db54a37d7247f94b7b3437",
+        "stagedBlob": "07a027bde62dfda46f68ef87d79f13bbaf3e9447"
+      },
+      {
+        "path": "src/core/ContextHierarchy.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3b4992054675e3794e99c05656cb40f7b7d70c0c",
+        "stagedBlob": "7051a3a2730a31d36eebf7fb007318bf838e270f"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 22,
+        "deleted": 2,
+        "baseBlob": "6e103dbc78f1d638b09068ebeda4f99a439d77d8",
+        "stagedBlob": "84f9724eb7554fe0cc0422c0a03a45cd0b046689"
+      },
+      {
+        "path": "src/core/UsageWallRescue.ts",
+        "added": 13,
+        "deleted": 13,
+        "baseBlob": "fd69252a6fa6f32f8da40b031e33f0b634bf20a5",
+        "stagedBlob": "9e8fde8e8ee38d426eb0578f17dbb8c830bfc05c"
+      },
+      {
+        "path": "src/core/deliverToConversation.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "ae2a41959e0a1452baca539c11d45e014e642899",
+        "stagedBlob": "31cf3e13665362320b4fe3d92cda52dee0ef0990"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginAutomationReply.ts",
+        "added": 21,
+        "deleted": 0,
+        "baseBlob": "e85c9d64ee82b46959db034d20a9a982b85d1caa",
+        "stagedBlob": "855b38d1faa1069e13bb91d767d7bda118731bb0"
+      },
+      {
+        "path": "src/monitoring/PresenceProxy.ts",
+        "added": 19,
+        "deleted": 13,
+        "baseBlob": "a52cae254aec7a306f0068b8bf00a04d1d675954",
+        "stagedBlob": "bbdfcc23aca1a2d208216da056d40c23e99ba37e"
+      },
+      {
+        "path": "src/monitoring/PromiseBeacon.ts",
+        "added": 15,
+        "deleted": 9,
+        "baseBlob": "e720bde68b7b62197be38851695028a49a1adf62",
+        "stagedBlob": "4a19f895633d7e508395ccd9915f7f8b02990b45"
+      },
+      {
+        "path": "src/monitoring/sentinelWiring.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "c27b6a321bd2d15e940e57a4c482f36a1541bbbb",
+        "stagedBlob": "cec83db997fcf6e84989464c0a041011ae85a430"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "fd12c3b04d749ab46c19d6b65bfa4d2c62ac1918",
+        "stagedBlob": "3b7d003749b38873ed346869934da2ab8227d08e"
+      },
+      {
+        "path": "src/server/SecretDrop.ts",
+        "added": 47,
+        "deleted": 19,
+        "baseBlob": "5c28d4d5fb6d1ab82cb93b6ef115d2889b997e60",
+        "stagedBlob": "f483f0a444e7cbae74dbec5f28af4263e27bf539"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 43,
+        "deleted": 22,
+        "baseBlob": "e725eeff7566f1779d1dc449d00f5715818cb45a",
+        "stagedBlob": "9b50e91f8fe31157caf7305e59f1aa9e671088c1"
+      },
+      {
+        "path": "src/server/secretDropMintPolicy.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "c723747fd1659a20cfeac59421fb05680a1d4a73",
+        "stagedBlob": "ce127cb93dd0b261a6e1573a385a1f5bdb64f7e1"
+      },
+      {
+        "path": "src/threadline/ThreadlineMCPServer.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "db2926816ce6b009d3e5928582c39cafdffdd7c0",
+        "stagedBlob": "13a928672e83fabd8e0c18069f0085d3bed6d17c"
+      }
+    ]
+  }
+}

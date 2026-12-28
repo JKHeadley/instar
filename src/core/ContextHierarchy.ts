@@ -722,7 +722,7 @@ Never answer architecture questions from memory. The system describes itself.
 ### User Registration
 Check \`/capabilities\` for the \`users\` section. Registration policies:
 - \`open\` — anyone can register
-- \`invite-only\` — requires invite code
+- \`invite-only\` — only people the owner adds; whoever asks is told so, and the owner is not notified
 - \`admin-only\` — only the admin can add users (default)
 
 ### Telegram Architecture
