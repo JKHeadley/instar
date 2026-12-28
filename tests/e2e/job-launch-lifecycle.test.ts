@@ -122,7 +122,7 @@ fi
 case "\${INSTAR_JOB_SLUG:-}" in ''|${JSON.stringify(SLUG)}|${JSON.stringify(GUARD_SLUG)}) ;; *) exit 0 ;; esac
 # What the job's own tmux pane resolves (a one-shot call started by the server is not in a pane).
 if [ -n "\${TMUX:-}" ] && [ "\${INSTAR_JOB_SLUG:-}" = ${JSON.stringify(SLUG)} ]; then { command -v claude; command -v security; } > ${JSON.stringify(paneClaude)}; fi
-printf '%s\\n' "--launch--" "$@" >> ${JSON.stringify(argvLog)}
+for a in "--launch--" "$@"; do printf '%s\\n' "$a" >> ${JSON.stringify(argvLog)}; if [ "$a" = "--effort" ]; then sleep 1; fi; done
 echo "Mock Claude session started"
 sleep 120
 `);
