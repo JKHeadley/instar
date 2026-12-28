@@ -79,13 +79,18 @@ export const BUILTIN_SCHEDULE_EDIT_AWARENESS =
  * the phrase "a job can set `thinkingMode`" (the bare word already appears in the topic-profile line).
  */
 export const JOB_THINKING_MODE_SNIFF = 'a job can set `thinkingMode`';
-export const JOB_THINKING_MODE_AWARENESS =
+export const PREVIOUS_JOB_THINKING_MODE_AWARENESS =
   '- **Per-job thinking mode:** a job can set `thinkingMode` in its manifest to choose how hard the engine thinks ' +
   '(`off`/`low`/`medium`/`high`/`max`; for a built-in or agentmd job that is `.instar/jobs/schedule/<slug>.json`). ' +
   'Absent means the engine default. Each run row in `GET /jobs/SLUG/history` carries a `launch` record: what was ' +
   'requested, what the launch actually sent (`applied`), what was dropped and why (`not-supported` on an engine with ' +
   'no reasoning setting, `overridden-by-effort-pin`, `invalid`), and the CLI version (`unknown` until it is read). ' +
   '`applied` means sent, not that it helped.\n';
+
+export const JOB_THINKING_MODE_AWARENESS = PREVIOUS_JOB_THINKING_MODE_AWARENESS.replace(
+  'Absent means the engine default.',
+  'Topics and jobs can also choose `thinkingMode` `persistent` only on Codex with GPT-6.3 Astra. Absent means the engine default.',
+);
 
 const PORT_SENTINEL = '4042';
 

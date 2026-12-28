@@ -26,7 +26,7 @@ import type {
   ModelTier,
 } from '../core/types.js';
 import { validJobDependencyPath } from '../core/JobDependency.js';
-import { THINKING_MODES, type ThinkingMode } from '../core/topicProfileValidation.js';
+import { checkPersistentJob, THINKING_MODES, type ThinkingMode } from '../core/topicProfileValidation.js';
 import { ADVISOR_MODELS } from '../core/advisorModel.js';
 import { CODE_MODE_SETTINGS } from '../core/jobCodeMode.js';
 import type { LaunchAdvisorModel, LaunchCodeMode } from '../core/types.js';
@@ -836,6 +836,7 @@ export function validateManifest(raw: unknown, sourceLabel?: string): PerSlugMan
   if ((j.framework === undefined) !== (j.frameworkModel === undefined)) {
     throw new Error(`${prefix}: "framework" and "frameworkModel" must be set together`);
   }
+  checkPersistentJob(j, prefix);
   if (j.thinkingMode !== undefined && !(THINKING_MODES as readonly unknown[]).includes(j.thinkingMode)) {
     throw new Error(`${prefix}: "thinkingMode" must be one of ${THINKING_MODES.join(', ')}`);
   }

@@ -81,9 +81,8 @@ export function persistDiskTopicSessionBinding(opts: {
  * route can record it and the profile orchestrator never mistakes a freshly
  * spawned session for one whose pin "wasn't applied".
  *
- * thinkingMode/effort are recorded as null: the direct spawn path has no
- * launch control for them, and recording a value it did not apply would hide
- * a real divergence.
+ * Only persistent thinking is carried here. Leave the existing treatment
+ * of other settings unchanged and never record a value we did not send.
  */
 export function resolveTopicSpawnProfile(input: {
   resolver?: { resolve(topicId: number): import('../core/TopicProfileResolver.js').ResolvedTopicProfile } | null;
@@ -135,7 +134,7 @@ export function resolveTopicSpawnProfile(input: {
           ? (resolved.modelTier ? null : (resolved.model ?? null))
           : null,
       modelTier: useProfileModel ? (resolved.modelTier ?? null) : null,
-      thinkingMode: null,
+      thinkingMode: resolved.thinkingMode === 'persistent' ? 'persistent' : null,
       effort: null,
     },
   };

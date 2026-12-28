@@ -51,6 +51,21 @@ async function load(): Promise<Fn> {
   return mod.evaluateLaunchMechanismGraduation as Fn;
 }
 
+it('requires the model for persistent evidence and keeps older low rows valid', async () => {
+  const evaluate = await load();
+  const row = applied();
+  const opts = { ...OPTS, minRuns: 1, evidence: ev([row]) };
+  expect(evaluate([{ ...row, model: undefined }], opts).verdict).toBe('pass');
+  const mode = 'persistent';
+  const launch = { ...row.launch, requested: { thinkingMode: mode },
+    applied: [{ ...row.launch.applied[0], requestedValue: mode, value: mode }] };
+  const count = (model?: string) => evaluate([{ ...row, framework: 'codex-cli', launch, model }],
+    { ...opts, expectedValue: mode }).verdict;
+  expect(count('gpt-6.3-astra')).toBe('pass');
+  expect(count()).toBe('unknown');
+  expect(count('gpt-6-luna')).toBe('unknown');
+});
+
 const JOB = 'bugs-overseer';
 const OPTS = { jobSlug: JOB, expectedValue: 'low', minRuns: 40 };
 let n = 0;

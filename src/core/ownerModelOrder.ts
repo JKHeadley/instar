@@ -91,6 +91,7 @@ export async function handleOwnerModelOrder(input: OwnerModelOrderInput): Promis
 
   const unchanged: string[] = [];
   const saved: string[] = [];
+  const inactive: string[] = [];
   const skipped: string[] = [];
   for (const target of targets) {
     const eligible = () => {
@@ -105,6 +106,7 @@ export async function handleOwnerModelOrder(input: OwnerModelOrderInput): Promis
         origin: 'conversational', patch: { model: order.to },
         ownerOrder: { ...ref, eligible },
       });
+      if (result.ok && result.persistentInactive) inactive.push(target.topic);
       if (result.ok && result.noop) {
         unchanged.push(target.topic);
         continue;
@@ -120,6 +122,7 @@ export async function handleOwnerModelOrder(input: OwnerModelOrderInput): Promis
   }
   return [
     saved.length ? 'I saved ' + order.to + ' for the next launch of these topics — ' + saved.join(', ') + '.' : '',
+    inactive.length ? 'Persistent thinking stays saved for topics ' + inactive.join(', ') + '. It applies only when Codex runs GPT-6.3 Astra.' : '',
     skipped.length ? 'I could not confirm the change for ' + skipped.join(', ') + '.' : '',
     excluded ? 'I could not verify eligibility for ' + excluded + ' other matching sessions.' : '',
     unchanged.length ? 'The model was already set for ' + unchanged.join(', ') + '. An earlier scheduled switch can still restart those sessions.' : '',

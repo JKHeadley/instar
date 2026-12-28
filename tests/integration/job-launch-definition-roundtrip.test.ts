@@ -60,6 +60,20 @@ describe('T7 thinkingMode definition round-trip', () => {
   });
   afterEach(() => SafeFsExecutor.safeRmSync(workspace, { recursive: true, force: true, operation: 'tests/integration/job-launch-definition-roundtrip.test.ts:cleanup' }));
 
+  it('loads a persistent Codex job and refuses an incompatible job before scheduling', () => {
+    const settings = { thinkingMode: 'persistent', framework: 'codex-cli', frameworkModel: 'gpt-6.3-astra' };
+    expect(validateManifest(baseManifest(settings), SLUG)).toMatchObject(settings);
+    fs.writeFileSync(path.join(stateDir, 'jobs.json'), JSON.stringify([legacyEntry(settings)]));
+    expect(find(load(stateDir).jobs as Job[])).toMatchObject(settings);
+    // The normal heavy tier on a Codex agent is also checked at launch against the actual model.
+    expect(() => validateJob(legacyEntry({ thinkingMode: 'persistent', model: 'opus' }))).not.toThrow();
+    for (const bad of [{ frameworkModel: 'gpt-6-luna' }, { framework: 'claude-code' }]) {
+      expect(() => validateManifest(baseManifest({ ...settings, ...bad }), SLUG)).toThrow(/Codex with GPT-6\.3 Astra/);
+      expect(() => validateJob(legacyEntry({ ...settings, ...bad }))).toThrow(/Codex with GPT-6\.3 Astra/);
+    }
+    expect(() => validateJob(legacyEntry({ ...settings, execute: { type: 'script', value: 'true' } }))).toThrow(/script job/i);
+  });
+
   it('one fixture, continuously: legacy load → jobMigrate → agentmd load → buildPerSlugManifest → install → portable export → import → load', () => {
     // Each step's INPUT is the previous step's OUTPUT, so the value is only ever carried, never re-typed.
     // 1. legacy jobs.json → legacy load

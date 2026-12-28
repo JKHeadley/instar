@@ -84,6 +84,7 @@ vi.mock('../../src/core/frameworkSessionLaunch.js', async (importOriginal) => {
   };
 });
 
+import * as capabilities from '../../src/core/codexCapabilities.js';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { SessionManagerConfig } from '../../src/core/types.js';
@@ -199,6 +200,33 @@ describe('T3 launch record comes from the spawned argv/env', () => {
   });
 
   describe('headless lane', () => {
+    it('sends persistent effort to the Astra job in the final tmux command', async () => {
+      const { manager, codex } = makeManager({ extra: { framework: 'codex-cli', enabledFrameworks: ['codex-cli'] } as never });
+      const cli = vi.spyOn(capabilities, 'codexModelForCliAsync').mockResolvedValue('gpt-6.3-astra');
+      try {
+        const job = await spawn(manager, { name: 'job-astra', model: 'opus', thinkingMode: 'persistent' });
+        const args = lastNewSession();
+        const applied: Applied = { feature: 'thinkingMode', requestedValue: 'persistent', value: 'persistent', channel: 'argv' };
+        expect(job.launch?.applied).toEqual([applied]);
+        expect(launchArgv(args, codex)).toContain('gpt-6.3-astra');
+        assertAppliedSpawned(applied, 'codex-cli', args, codex);
+      } finally { cli.mockRestore(); manager.stopMonitoring(); }
+    });
+
+    it('runs the job on an older CLI and records that persistent effort was dropped', async () => {
+      const { manager, codex } = makeManager({ extra: { framework: 'codex-cli', enabledFrameworks: ['codex-cli'] } as never });
+      const cli = vi.spyOn(capabilities, 'codexModelForCliAsync').mockResolvedValue('gpt-6.2-astra');
+      try {
+        const job = await spawn(manager, { name: 'job-older-cli', model: 'gpt-6.3-astra', thinkingMode: 'persistent' });
+        expect(job.model).toBe('gpt-6.2-astra');
+        expect(job.launch?.applied).toEqual([]);
+        expect(job.launch?.dropped).toEqual([{ feature: 'thinkingMode', requestedValue: 'persistent', reason: 'not-supported' }]);
+        const argv = launchArgv(lastNewSession(), codex);
+        expect(argv).toContain('gpt-6.2-astra');
+        expect(argv.some(x => x.includes('model_reasoning_effort'))).toBe(false);
+      } finally { cli.mockRestore(); manager.stopMonitoring(); }
+    });
+
     for (const mode of MODES) {
       it(`claude-code ${mode}: non-empty expected record, each entry in the spawned command`, async () => {
         const { manager, claude } = makeManager();

@@ -57,6 +57,37 @@ function codexEffortIndex(argv: string[]): number {
   return at[0];
 }
 
+describe('Persistent thinking at launch', () => {
+  for (const [lane, build] of LANES) {
+    it(`${lane} sends persistent effort exactly once to Astra and leaves the default alone`, () => {
+      const target = lane === 'headless' ? { model: 'gpt-6.3-astra' } : { defaultModel: 'gpt-6.3-astra' };
+      const spec = build('codex-cli', { ...target, thinkingMode: 'persistent' });
+      expect(spec.argv).toContain('gpt-6.3-astra');
+      expect(spec.argv.filter(a => a.startsWith('model_reasoning_effort='))).toEqual(['model_reasoning_effort="persistent"']);
+      expect(spec.argv[spec.argv.indexOf('model_reasoning_effort="persistent"') - 1]).toBe('-c');
+      if (lane === 'headless') expect(spec.argv.at(-1)).toBe('run the job');
+      expect(spec.applied).toEqual([{ feature: 'thinkingMode', requestedValue: 'persistent', value: 'persistent', channel: 'argv' }]);
+      expect(spec.dropped).toEqual([]);
+      expect(build('codex-cli', target).argv.some(a => a.includes('model_reasoning_effort'))).toBe(false);
+    });
+
+    it(`${lane} runs the fallback without persistent effort and records why`, () => {
+      const check = (engine: string, target: Record<string, unknown>) => {
+        const spec = build(engine, { ...target, thinkingMode: 'persistent' });
+        expect(spec.applied).toEqual([]);
+        expect(spec.dropped).toEqual([{ feature: 'thinkingMode', requestedValue: 'persistent', reason: 'not-supported' }]);
+        expect(spec.argv.some(value => value.includes('model_reasoning_effort'))).toBe(false);
+        expect(spec.envOverrides.MAX_THINKING_TOKENS).toBeUndefined();
+      };
+      for (const model of ['gpt-6-luna', 'gpt-6.2-astra', undefined]) {
+        check('codex-cli', { model, defaultModel: model });
+      }
+      check('codex-cli', { model: 'gpt-6.3-astra', defaultModel: 'gpt-6.3-astra', codexLocalProvider: 'ollama' });
+      for (const engine of ['claude-code', ...UNSUPPORTED, 'antigravity-cli']) check(engine, {});
+    });
+  }
+});
+
 describe('T2 5 modes x 5 engines x 2 builders', () => {
   for (const [lane, build] of LANES) {
     for (const engine of ENGINES) {
