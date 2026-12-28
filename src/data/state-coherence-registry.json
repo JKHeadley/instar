@@ -587,7 +587,8 @@
       "conflictShape": "single-writer",
       "transport": "peer-http",
       "paths": [
-        "state/commitments.json"
+        "state/commitments.json",
+        "state/commitments.json.changes.jsonl"
       ],
       "grandfathered": false
     },

@@ -1,0 +1,128 @@
+{
+  "ts": "2026-12-28T09:01:09.545Z",
+  "slug": "group-a-changed-promise-is-added-as-one-line",
+  "headCommit": "eca0ca7b380eeb69324bda237527a4ab4c254daa",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 190,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/BackupManager.ts",
+      "src/data/state-coherence-registry.json",
+      "src/monitoring/CommitmentTracker.ts"
+    ],
+    "addedLines": 159,
+    "deletedLines": 31
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4ec42955e787cb00a93153cdf2c17d4c5fefc0ae36eb14ac4f97780b21fc0290",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the rest is loaded, the file is set aside, and the next save is a whole one. It happens once for each broken file and is said in the log"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Declared 1 by the author, below the signal of 2, which comes from size alone (190 changed lines); the signal names no risk reason. No migration, and small stores are untouched. A normal stop leaves one whole file, so reverting the commit is enough. After a crash, start and stop this version once before reverting; otherwise the older version misses the changes since the last whole file.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T09-00-47-286Z-group-a-changed-promise-is-added-as-one-line-55e4da79.json",
+      "hash": "d216f505f7fabe9b37fd94a0c03cd95fa5690878",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-changed-promise-is-added-as-one-line.md",
+      "hash": "eef120b5c1a36a4ab11614cdf6bbb6afdb399c3f",
+      "stagedHash": "eef120b5c1a36a4ab11614cdf6bbb6afdb399c3f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 94
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 97
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 69
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 25
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 162
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 271
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 216
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 342
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 33
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 84
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 396
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/BackupManager.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "ff831404aa7347a67f8f435bf41c7f7040293cbe",
+        "stagedBlob": "3fd753043c7082e88978ab661a70e0b6ae6edf7b"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "7dec35ae4168273e47403615d25f0bf2fbf65ec8",
+        "stagedBlob": "f4f7a4374314ec8b721219e5e9bda2ed01b40b33"
+      },
+      {
+        "path": "src/monitoring/CommitmentTracker.ts",
+        "added": 145,
+        "deleted": 30,
+        "baseBlob": "cfa00cf8859c3ea49e1fa759cf84c57eaf292fe9",
+        "stagedBlob": "1d6e0fa0a8b01b6ec320f26eccd695ec0e5968c0"
+      }
+    ]
+  }
+}
