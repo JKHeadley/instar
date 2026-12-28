@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-one-message-one-keychain-one-click",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T18:34:10.672Z",
+  "artifactPath": "upgrades/side-effects/group-one-message-one-keychain-one-click.md",
+  "artifactSha256": "bc765563d2b63ad34685dbf98b47f02cda14a6c796c21cdda4f0421c2417c9fa",
+  "coveredFiles": [
+    "src/core/ChromeCdpReloginBrowser.ts",
+    "src/core/CredentialSwapExecutor.ts",
+    "src/core/OAuthRefresher.ts",
+    "src/install/accounts.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/monitoring/CredentialProvider.ts",
+    "src/server/routes.ts",
+    "src/threadline/PairingInviteTelegram.ts",
+    "tests/e2e/threadline/pairing-handshake-production-path.test.ts",
+    "tests/unit/chrome-cdp-click-closes-popup.test.ts",
+    "tests/unit/claude-keychain-account-read.test.ts",
+    "tests/unit/credential-provider-async-read.test.ts",
+    "tests/unit/telegram-pins.test.ts",
+    "tests/unit/threadline/PairingInviteTelegram-notices.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "An edit in place of new messages, a named keychain for three reads, and one look after a click. No setting is added.",
+  "eli16Path": "upgrades/side-effects/one-message-one-keychain-one-click.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-message-one-keychain-one-click.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9c094a9083eeada8c7dcacde6d9529b140ce4929bdc75ea984a4b917850b2a8c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T18:34:11.628Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  PairingInviteTelegram, OWN_AGENT_BUTTON, OWN_AGENT_PROMPT, OWN_AGENT_DONE,
+  PairingInviteTelegram, type InviteTelegramDeps, OWN_AGENT_BUTTON, OWN_AGENT_PROMPT, OWN_AGENT_DONE,
 } from '../../../src/threadline/PairingInviteTelegram.js';
 import { PairingTopicStore } from '../../../src/threadline/PairingTopicStore.js';
 import { createInvite, inviteMessage } from '../../../src/threadline/PairingInvite.js';
@@ -22,11 +22,12 @@ const own = createInvite({ identityPubHex: crypto.randomBytes(32).toString('hex'
 const OWN_MSG = inviteMessage(own);
 const OTHER_IID = 'cd'.repeat(16);
 
-function setup(opts: { failApproval?: boolean; operatorTopic?: number | undefined; failSend?: boolean; failButtons?: () => boolean | Promise<boolean>; now?: () => number; ownOpen?: () => boolean; finishes?: () => string[]; enforcing?: boolean; noTopics?: boolean } = {}) {
+function setup(opts: { edit?: InviteTelegramDeps['edit']; chatOf?: (topicId: number) => string; failApproval?: boolean; operatorTopic?: number | undefined; failSend?: boolean; failButtons?: () => boolean | Promise<boolean>; now?: () => number; ownOpen?: () => boolean; finishes?: () => string[]; enforcing?: boolean; noTopics?: boolean } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pit-notices-'));
   const topics = new PairingTopicStore(dir);
   const sent: Array<{ topicId: number; text: string; inboundMessageId?: string; buttons?: Array<{ text: string; data: string }> }> = [];
   const answers: string[] = [];
+  const chatOf = opts.chatOf ?? (() => '-100');
   const reports: Array<{ what: string; reason: string }> = [];
   const calls: string[] = [];
   const timers: Array<() => void> = [];
@@ -52,8 +53,11 @@ function setup(opts: { failApproval?: boolean; operatorTopic?: number | undefine
     events,
     send: async (topicId, text, buttons, inboundMessageId) => {
       if (opts.failSend || (buttons && await opts.failButtons?.())) throw new Error('telegram down');
-      sent.push({ topicId, text, buttons, inboundMessageId });
+      const messageId = sent.push({ topicId, text, buttons, inboundMessageId });
+      return chatOf(topicId) ? { chatId: chatOf(topicId), messageId } : undefined;
     },
+    edit: opts.edit,
+    chatOf,
     answer: async (_id, text) => { answers.push(text); },
     ownerUserId: () => OWNER,
     chatId: () => '-100',
@@ -120,6 +124,136 @@ describe('PairingInviteTelegram — handshake notices', () => {
     await tick();
     expect(answers[0]).toMatch(/^Approved\. Finishing the connection/);
     expect(sent.some((m) => m.topicId === 61 && m.text === 'Approved — finishing the connection with "PP" and checking we can talk…')).toBe(true);
+  });
+
+  describe('the steps of one pairing are one message', () => {
+    const steps = [notice('approved', OTHER_IID), notice('accept-sent', OTHER_IID, { delivery: 'queued' }),
+      notice('accept-received', OTHER_IID, { state: 'finishing' }), notice('finish-received', OTHER_IID)];
+    const paired = notice('paired', OTHER_IID, { role: 'recipient', checked: true });
+    /** A chat whose messages can be edited: edits.at(-1) is what the message shows last. */
+    const chat = (edit?: (messageId: number) => Promise<boolean>, chatOf?: (topicId: number) => string) => {
+      const edits: Array<{ messageId: number; text: string }> = [];
+      return { edits, ...setup({ chatOf, edit: async ({ messageId }, text) => {
+        await tick(); // slower than the next notice
+        if (edit && !await edit(messageId)) return false;
+        edits.push({ messageId, text });
+        return true;
+      } }) };
+    };
+    const settled = async () => { for (let i = 0; i < 12; i++) await tick(); };
+
+    it('from the tap to the end: one step message, edited in order, then the result as a new one', async () => {
+      const { sent, edits, events } = chat();
+      for (const n of [...steps, paired]) events.emit('notice', n);
+      await settled();
+      expect(sent.map((m) => m.text)).toEqual([pairingNoticeText(steps[0]), pairingNoticeText(paired)]);
+      expect(edits).toEqual(steps.slice(1).map((n) => ({ messageId: 1, text: pairingNoticeText(n) })));
+      events.emit('notice', steps[0]); // a new try after the end is not written into the old message
+      await settled();
+      expect(sent).toHaveLength(3);
+    });
+
+    it('a message that is gone or cannot be edited is followed by a new one, which the next step edits', async () => {
+      for (const broken of [async () => false, async () => { throw new Error('too old'); }]) {
+        const { sent, edits, events } = chat((messageId) => (messageId === 1 ? broken() : Promise.resolve(true)));
+        for (const n of steps.slice(0, 3)) events.emit('notice', n);
+        await settled();
+        expect(sent.map((m) => m.text)).toEqual([pairingNoticeText(steps[0]), pairingNoticeText(steps[1])]);
+        expect(edits).toEqual([{ messageId: 2, text: pairingNoticeText(steps[2]) }]);
+      }
+    });
+
+    it('"finishing by myself" keeps its way to unpair: a message of its own that no later step replaces', async () => {
+      const { sent, edits, events } = chat();
+      const auto = notice('finishing', OTHER_IID, { auto: true });
+      for (const n of [steps[0], auto, steps[3]]) events.emit('notice', n);
+      await settled();
+      expect(sent).toHaveLength(2);
+      expect(sent[1].text).toContain('finishing by myself');
+      expect(sent[1].buttons).toMatchObject([{ text: 'Unpair' }]);
+      expect(edits).toEqual([{ messageId: 1, text: pairingNoticeText(steps[3]) }]);
+    });
+
+    it('a question is never edited or put again by a step: forwarded elsewhere, a late failed edit, an old button', async () => {
+      const asked: number[] = [];
+      const s = chat(async (messageId) => { asked.push(messageId); return false; });
+      const forward = { text: `fwd ${OWN_MSG}`, topicId: 61, fromUserId: OWNER, verified: true, messageId: 5 };
+      const tap = (data: string) => s.tg.onCallback({ callbackQueryId: 'q', data, fromUserId: OWNER, chatId: '-100', verified: true });
+      await s.tg.onForwardedInvite(forward);
+      const oldButton = s.sent[0].buttons![0].data;
+      await s.tg.onForwardedInvite({ ...forward, messageId: 6 });
+      s.events.emit('notice', steps[1]);
+      s.events.emit('notice', steps[2]); // its edit is on the way, and fails after the owner has decided
+      await tap(s.sent[1].buttons![0].data);
+      await settled();
+      expect(asked).toEqual([3, 4]); // only step messages, never the questions (1, 2) or the forwards (5, 6)
+      expect(s.sent.map((m) => !!m.buttons)).toEqual([true, true, false, false, false]);
+      expect(s.sent.at(-1)!.text).toBe(pairingNoticeText(steps[0]));
+      await tap(oldButton);
+      expect(s.answers.at(-1)).toContain('expired or was already used');
+      expect(s.calls.filter((c) => c.startsWith('approve'))).toHaveLength(1);
+      s.topics.set(OTHER_IID, 62, 'recipient', new Date(Date.now() + 3600_000).toISOString());
+      s.events.emit('notice', steps[3]);
+      await settled();
+      expect(asked).toEqual([3, 4]); // the message in the other conversation is left alone
+      expect(s.sent.at(-1)).toMatchObject({ topicId: 62, text: pairingNoticeText(steps[3]), buttons: undefined });
+    });
+
+    it('a conversation that moved to another chat, or an invite that moved while an edit was failing, never gets a step in the wrong place', async () => {
+      let home = '-100';
+      const moved = chat(undefined, () => home);
+      moved.events.emit('notice', steps[0]);
+      await settled();
+      home = '-200'; // message 1 there is somebody else's
+      moved.events.emit('notice', steps[1]);
+      await settled();
+      expect([moved.edits, moved.sent.length]).toEqual([[], 2]);
+      moved.events.emit('notice', steps[2]);
+      await settled();
+      expect(moved.edits).toEqual([{ messageId: 2, text: pairingNoticeText(steps[2]) }]);
+
+      const relayed = chat(undefined, () => home);
+      home = ''; // another machine sent it: which chat it is in is not known here
+      relayed.events.emit('notice', steps[0]);
+      await settled();
+      home = '-100';
+      relayed.events.emit('notice', steps[1]);
+      await settled();
+      expect([relayed.edits, relayed.sent.length]).toEqual([[], 2]);
+
+      const late = chat(async () => { late.topics.set(OTHER_IID, 62, 'recipient', new Date(Date.now() + 3600_000).toISOString()); return false; });
+      late.topics.set(OTHER_IID, 61, 'recipient', new Date(Date.now() + 3600_000).toISOString());
+      for (const n of steps.slice(0, 2)) late.events.emit('notice', n);
+      await settled();
+      expect(late.sent.map((m) => m.topicId)).toEqual([61, 61]);
+
+      const asked = chat(async () => { await asked.tg.onForwardedInvite({ text: `fwd ${OWN_MSG}`, topicId: 61, fromUserId: OWNER, verified: true, messageId: 7 }); return false; });
+      asked.topics.set(OTHER_IID, 61, 'recipient', new Date(Date.now() + 3600_000).toISOString());
+      for (const n of steps.slice(0, 2)) asked.events.emit('notice', n);
+      await settled();
+      expect(asked.sent.map((m) => m.buttons?.[0].text)).toEqual([undefined, 'Approve']); // the new question stands last
+    });
+
+    it('a step or a failed tap that waits behind a slow edit is dropped when the invite is forwarded anew meanwhile', async () => {
+      const forward = { text: `fwd ${OWN_MSG}`, fromUserId: OWNER, verified: true };
+      for (const tapped of [false, true]) {
+        const release: Array<(done: boolean) => void> = [];
+        const s = setup({ failApproval: tapped, edit: () => new Promise((r) => { release.push(r); }) });
+        await s.tg.onForwardedInvite({ ...forward, topicId: 61, messageId: 5 });
+        const approve = s.sent[0].buttons![0].data;
+        s.events.emit('notice', steps[1]);
+        s.events.emit('notice', steps[2]); // its edit hangs
+        await settled();
+        const waiting = tapped ? s.tg.onCallback({ callbackQueryId: 'q', data: approve, fromUserId: OWNER, chatId: '-100', verified: true })
+          : s.events.emit('notice', steps[3]);
+        await settled();
+        await s.tg.onForwardedInvite({ ...forward, topicId: 62, messageId: 6 });
+        release[0]?.(false);
+        await waiting;
+        await settled();
+        expect(s.sent.map((m) => [m.topicId, m.buttons?.[0].text])).toEqual([[61, 'Approve'], [61, undefined], [62, 'Approve']]);
+      }
+    });
   });
 
   it('an invite with no topic of its own falls back to the Lifeline topic', async () => {

@@ -5391,7 +5391,10 @@ export function createRoutes(ctx: RouteContext): Router {
           : stampNotification();
         const receipt = await withNotificationEnvelope(envelope, () => ctx.telegram!.sendToTopic(topicId, text));
         if (inboundMessageId) requireTelegramDelivery(receipt);
+        return isQuietReceipt(receipt) || !receipt.chatId ? undefined : { chatId: receipt.chatId, messageId: receipt.messageId };
       },
+      edit: async (message, text) => await ctx.telegram!.editTopicLinkMessage(message.messageId, text, message.chatId) !== 'missing',
+      chatOf: (topicId) => ctx.telegram!.chatOfTopic(topicId),
       answer: (id, text) => ctx.telegram!.answerCallback(id, text),
       connectionTaken: () => resolveRelayHealth(relayStatusNow).report.state === 'displaced',
       tellSession: (topicId, text) => {
