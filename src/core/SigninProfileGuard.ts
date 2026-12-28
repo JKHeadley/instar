@@ -86,6 +86,87 @@ export function signinProfileGuardHook(): string {
     if (!commands.length) return;
     text = commands.join('\n');
   }
+  // A command that demonstrably only reads: every simple command in it is on this list, with options from
+  // the list. It is judged by its parsed words, never by its raw text. Whatever the parser does not know (a variable, a
+  // substitution, a redirection into a file, a program off the list, one unknown option) is not a read,
+  // and every check below runs as for any other command. A program with an option that starts another
+  // program or writes a file is listed without that option.
+  const LETTERS = { cat: /^-[AbeEnstTuv]+$/, head: /^-[cnq]?[0-9]*$/, tail: /^-[cnqr]?[0-9]*$/, wc: /^-[clmwL]+$/, ls: /^-[A-Za-z0-9]+$/,
+    grep: /^(?:-[A-Za-z0-9]+|--(?:include|exclude|exclude-dir|color|colour)=.*)$/, rg: /^(?:-[ABCcFHhIiLlNnoPqSsUuvwx0-9]+|--(?:files|hidden|no-ignore|no-heading|line-number|count))$/,
+    sort: /^-[bdfghiMnRrsuVcCz]*(?:k[0-9.,bdfghiMnRr]*|t.?)?$/, uniq: /^-[cdiu]+$/, cut: /^-[bcdfns].*$/, tr: /^-[cCds]+$/, sed: /^-[nE]+$/,
+    diff: /^-[abBcdeiNqrstuwy0-9]+$/, cmp: /^-[bls]+$/, shasum: /^-a?[0-9]*$/, md5: /^-[qr]$/, echo: /^-[neE]+$/, cd: null, pwd: null, true: null,
+    'git grep': /^(?:-[ABCEFGHILPWacehilnoqvwz0-9]+|--(?:cached|untracked|count|name-only|and|or|not))$/,
+    'git log': /^(?:-[0-9]+|-[in][0-9]*|--(?:oneline|all|reverse|merges|no-merges|first-parent|name-only|name-status|follow)|--(?:since|until|after|before|author|grep|date|max-count)=.*|--(?:format|pretty)=(?!.*%G).*)$/,
+    'git show': null };
+  const own = path.resolve(process.env.INSTAR_AGENT_HOME || process.env.INSTAR_PROJECT_DIR || process.env.CLAUDE_PROJECT_DIR || event.cwd || process.cwd());
+  // A repository's settings can name programs, so git counts only inside the agent's own home. A cd that
+  // fails leaves the command where it was: every folder it may run in has to lie there.
+  const inHome = folder => { try { const at = path.relative(fs.realpathSync(own), fs.realpathSync(folder)); return at !== '..' && !at.startsWith('..' + path.sep) && !path.isAbsolute(at); } catch { /* @silent-fallback-ok: a folder that cannot be resolved is not a known one, so the usual checks run */ return false; } };
+  const readsOnly = (command, start) => {
+    let folders = [start]; let known = true;
+    if (/[\x00-\x08\x0b-\x1f\x7f]/.test(command)) return false;
+    const list = []; let words = []; let word = ''; let has = false; let glob = false;
+    const endWord = () => { if (has) words.push(word); word = ''; has = false; };
+    const endCommand = () => { endWord(); if (words.length) list.push({ words, glob }); words = []; glob = false; };
+    for (let i = 0; i < command.length; i++) {
+      const ch = command[i];
+      const rest = command.slice(i);
+      if (ch === "'") {
+        const end = command.indexOf("'", i + 1);
+        if (end < 0) return false;
+        word += command.slice(i + 1, end); has = true; i = end; continue;
+      }
+      if (ch === '"') {
+        has = true;
+        for (i++; i < command.length && command[i] !== '"'; i++) {
+          if (command[i] === '\x60') return false;
+          // A dollar sign stays a plain character only where no name can follow it.
+          if (command[i] === '$' && !/["|) /]/.test(command[i + 1] || '')) return false;
+          if (command[i] === '\\' && /["\\$\x60\n]/.test(command[i + 1] || '')) { i++; if (command[i] !== '\n') word += command[i]; continue; }
+          word += command[i];
+        }
+        if (i >= command.length) return false;
+        continue;
+      }
+      if (ch === ' ' || ch === '\t') { endWord(); continue; }
+      if (ch === '\n' || ch === ';') { endCommand(); continue; }
+      const joint = rest.match(/^(?:&&|\|\||\|(?!&))/);
+      if (joint) { endCommand(); i += joint[0].length - 1; continue; }
+      const nowhere = has ? null : rest.match(/^(?:[12]?>{1,2} ?\/dev\/null|2>&1)(?=[\s;|]|$)/);
+      if (nowhere) { i += nowhere[0].length - 1; continue; }
+      if (/[$\x60(){}<>&]/.test(ch) || (ch === '#' && !has)) return false;
+      if (ch === '\\') { if (++i >= command.length) return false; if (command[i] !== '\n') { word += command[i]; has = true; } continue; }
+      // A name pattern may stand for a file whose name looks like an option, so it never begins a word.
+      if (/[*?[]/.test(ch)) { if (!has) return false; glob = true; }
+      word += ch; has = true;
+    }
+    endCommand();
+    return list.length > 0 && list.every(({ words, glob }) => {
+      let at = 0;
+      if (words[0] === 'nice' && words[1] === '-n' && /^[0-9]+$/.test(words[2] || '')) at = 3;
+      let program = words[at++] || '';
+      if (program === 'git') {
+        while (words[at] === '-c' && /^grep\.threads=[0-9]+$/.test(words[at + 1] || '')) at += 2;
+        program = 'git ' + (words[at++] || '');
+      }
+      if (!Object.prototype.hasOwnProperty.call(LETTERS, program)) return false;
+      const options = words.slice(at).filter(w => w.startsWith('-') && w !== '-' && w !== '--');
+      const names = words.slice(at).filter(w => w === '-' || !w.startsWith('-'));
+      if (options.some(w => !LETTERS[program] || !LETTERS[program].test(w))) return false;
+      if (program === 'cd') {
+        const to = names[0] || '';
+        if (names.length !== 1 || glob || !to || to.startsWith('~') || folders.length > 16 || (process.env.CDPATH && !path.isAbsolute(to))) known = false;
+        else folders = [...new Set([...folders, ...folders.map(folder => path.resolve(folder, to))])];
+      }
+      if (program.startsWith('git ') && !(known && folders.every(inHome))) return false;
+      if (program === 'rg' && process.env.RIPGREP_CONFIG_PATH) return false; // its settings can name a program
+      if (program === 'uniq') return names.length <= 1 && !glob; // a second name is written to
+      if (program === 'sed') return options.length > 0 && /^(?:[0-9]+|\$)(?:,(?:[0-9]+|\$))?p$/.test(names[0] || '');
+      if (program === 'git show') return names.length > 0 && names.every(w => /^[^:]+:./.test(w)); // a file's text, no difference program
+      return true;
+    });
+  };
+  const reading = shell && typeof (input.command || input.cmd) === 'string' && (!input.shell || /^(?:\/(?:usr\/)?bin\/)?(?:ba|z)?sh$/.test(input.shell)) && readsOnly(text, path.resolve(input.workdir || event.cwd || process.cwd()));
   // A script launched by an interpreter must not hide the profile or launch, so
   // the one script file an interpreter runs (node, python, bun, deno) is
   // inspected, read only and bounded, never executed. Files a command merely
@@ -197,7 +278,8 @@ export function signinProfileGuardHook(): string {
     }
   };
   // Kept refusal: a site's own check that a person is present. A text scan: a backstop, not a guarantee.
-  if (/captcha|cf-turnstile|challenges\.cloudflare\.com|capsolver/i.test(text)) {
+  // Reading words about such a check answers none, so a pure read passes it; the spending check below stays for reads too.
+  if (!reading && /captcha|cf-turnstile|challenges\.cloudflare\.com|capsolver/i.test(text)) {
     record('refused:presence-check');
     deny('site-human-presence-check-refused', 'A site check that a person is present (a CAPTCHA, or a passkey or code on their device) is the owner\'s to answer; automating it would tell the site a person was there when none was (owner decision, 11 Dec 2026). Ask the owner to do that one step.'); return;
   }
@@ -207,7 +289,7 @@ export function signinProfileGuardHook(): string {
     record('refused:spending');
     deny('spending-needs-owner-yes', 'This looks like it spends money, which stays the owner\'s decision (owner decision, 11 Dec 2026). Ask the owner one yes or no that names the amount, then run it on their yes. This check reads only the command text, so it is a backstop: anything that may charge money goes to the owner first even when this check is silent.'); return;
   }
-  record('allowed');
+  record(reading ? 'read' : 'allowed');
 })().catch(error => { process.stderr.write('Sign-in profile guard could not run (' + String((error && (error.code || error.name)) || 'error') + '); this call was passed without it.\n'); process.exitCode = 0; });
 `;
 }
