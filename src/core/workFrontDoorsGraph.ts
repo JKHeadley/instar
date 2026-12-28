@@ -82,21 +82,64 @@ export function treeProjects(sources: Array<{ ref: ConversationRef; title: strin
 }
 
 /** The slice of a projects-registry row this needs (an InitiativeTracker project satisfies it). */
-export interface RegistryProjectRow { title?: unknown; description?: unknown; status?: unknown; kind?: unknown; telegramTopicId?: unknown; createdAt?: unknown; pausedAt?: unknown }
+export interface RegistryProjectRow { title?: unknown; description?: unknown; status?: unknown; kind?: unknown; telegramTopicId?: unknown; createdAt?: unknown; pausedAt?: unknown; updatedAt?: unknown; id?: unknown; parentProjectId?: unknown; links?: unknown }
+
+/**
+ * Whether a registry record is still open after the closings in the Chief of Staff's record. A closing ends ONE goal.
+ * With one goal in the conversation it is that one; with several nobody can say which, so none is hidden (a goal the
+ * closing names is marked completed in the registry itself, so after it). A goal that was finished before the closing
+ * was no open goal then and does not count. A record made after the closing is a new start.
+ */
+export function openAfterClosing(projects: readonly RegistryProjectRow[], closed: ReadonlyMap<string, number>): (row: RegistryProjectRow) => boolean {
+  const before = (row: RegistryProjectRow) => {
+    const at = closed.get(`telegram:${registryTopicId(row.telegramTopicId)}`);
+    return at !== undefined && Date.parse(String(row.createdAt)) <= at; // no readable date: a new start
+  };
+  const finishedBefore = (row: RegistryProjectRow) => row.status === 'completed' && Date.parse(String(row.updatedAt)) < closed.get(`telegram:${registryTopicId(row.telegramTopicId)}`)!;
+  const goals = new Map<number | null, number>();
+  for (const row of projects) if (row.status !== 'archived' && before(row) && !finishedBefore(row)) goals.set(registryTopicId(row.telegramTopicId), (goals.get(registryTopicId(row.telegramTopicId)) ?? 0) + 1);
+  return (row) => !before(row) || (goals.get(registryTopicId(row.telegramTopicId)) ?? 0) > 1;
+}
 
 /**
  * The registry's active projects by Telegram topic: topic id → their titles. One rule for the tree and the Work
  * list. Leaves out other statuses, a project without a topic, and the excluded topic (the Chief of Staff's own).
+ * A goal linked under another active project of the same topic is that project's work, not a second project.
  */
 export function activeRegistryTopics(rows: readonly RegistryProjectRow[], excludeTopicId: number | null = null): Map<number, string[]> {
   const byTopic = new Map<number, string[]>();
+  const active = new Map(rows.flatMap((r) => (r?.status === 'active' && typeof r.id === 'string' ? [[r.id, registryTopicId(r.telegramTopicId)] as const] : [])));
   for (const row of rows) {
     if (!row || (row.kind ?? 'project') !== 'project' || row.status !== 'active' || typeof row.title !== 'string' || !row.title.trim()) continue;
     const topicId = registryTopicId(row.telegramTopicId);
     if (topicId === null || topicId <= 1 || topicId === excludeTopicId) continue;
+    if (row.parentProjectId !== row.id && active.get(String(row.parentProjectId)) === topicId) continue;
     byTopic.set(topicId, [...(byTopic.get(topicId) ?? []), row.title]);
   }
   return byTopic;
+}
+
+/** The `ref` of a registry link that says the record's conversation goes on under another project: "now-part-of:<project id>". */
+export const NOW_PART_OF = 'now-part-of:';
+/**
+ * Conversations whose project goes on under another one: topic id → that project's topic id. Only where every open
+ * record of the topic says so, and the project it names is open, has its own topic and does not itself go on elsewhere.
+ */
+export function continuedTopics(rows: readonly RegistryProjectRow[]): Map<number, number> {
+  const open = rows.filter((r) => r.status === 'active' || r.status === 'paused');
+  const target = (r: RegistryProjectRow): string | null => {
+    const refs = (Array.isArray(r.links) ? r.links : []).flatMap((l: { ref?: unknown } | null) => (typeof l?.ref === 'string' && l.ref.startsWith(NOW_PART_OF) ? [l.ref.slice(NOW_PART_OF.length)] : []));
+    return refs.length === 1 ? refs[0] : null;
+  };
+  const homes = new Map(open.flatMap((r) => (typeof r.id === 'string' && target(r) === null ? [[r.id, registryTopicId(r.telegramTopicId)] as const] : [])));
+  const found = new Map<number, number | null>();
+  for (const r of open) {
+    const from = registryTopicId(r.telegramTopicId);
+    if (from === null) continue;
+    const to = homes.get(target(r) ?? '') ?? null;
+    found.set(from, found.has(from) && found.get(from) !== to ? null : to);
+  }
+  return new Map([...found].flatMap(([from, to]) => (to !== null && to !== from ? [[from, to] as const] : [])));
 }
 
 /** A stored topic id as a number: the registry keeps it as text, an older record as a number. Null for anything else. */

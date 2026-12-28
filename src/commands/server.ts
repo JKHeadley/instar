@@ -20467,6 +20467,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             sendMessage: async (topicId, text, metadata) => {
               const response = await sendAutomationReply('autonomous-heartbeat', topicId, { text, metadata }, deterministicAutomationAuthor());
               if (!response.ok) throw new Error(`Autonomous-heartbeat reply failed: ${response.status}`);
+              // The message is out. An answer cut off by a restart must not make the same stop heard twice.
+              const answer = await response.json().catch(() => undefined) as { recorded?: boolean } | undefined; // @silent-fallback-ok -- sent already
+              return { recorded: answer?.recorded, byOwner: selectivityGate.holdsCategory('interrupted-work') };
             },
           },
           config.monitoring?.autonomousHeartbeat,

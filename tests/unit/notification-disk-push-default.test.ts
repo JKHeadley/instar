@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { NotificationSelectivityGate, categoryPushes, ownerQuietedCategory, DEFAULT_PUSH_CATEGORIES, type SelectivityConfig } from '../../src/messaging/NotificationSelectivityGate.js';
+import { categoryForProducer } from '../../src/messaging/notificationCategories.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const cleanup: Array<() => Promise<void>> = [];
@@ -34,6 +35,11 @@ describe('interrupted work reaches its own conversation', () => {
   it.each(['interrupted-work', 'reap-notice'] as const)('an owner who switched off %s keeps it off', (category) => {
     const { gate } = setup({ enabled: true, dryRun: false, push: { categories: { [category]: false } } });
     expect(gate.decide(42, cut)).toMatchObject({ decision: 'record', reason: 'quiet-default' });
+  });
+  it('the message that an autonomous run stopped is heard, and an owner who switched it off keeps it off', () => {
+    const stopped = { origin: 'automated' as const, category: categoryForProducer('autonomous-heartbeat'), sourceContext: 'autonomous-heartbeat' };
+    expect(setup({ enabled: true, dryRun: false }).gate.decide(42, stopped).decision).toBe('deliver-push');
+    expect(setup({ enabled: true, dryRun: false, push: { categories: { 'interrupted-work': false } } }).gate.decide(42, stopped).decision).toBe('record');
   });
   it('the other notices about sessions stay quiet', () => {
     const { gate } = setup({ enabled: true, dryRun: false });

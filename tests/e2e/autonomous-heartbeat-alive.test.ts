@@ -20,10 +20,10 @@ describe('an open run in the files of the agent', () => {
   let stateDir: string, now: number, running: Array<{ tmuxSession: string; telegramTopicId?: number }>;
   let recorded: string, sent: Array<{ topicId: number; text: string }>, hb: AutonomousProgressHeartbeat;
 
-  const runFile = (extra: string[] = []) => {
+  const runFile = (extra: string[] = [], startedMinutesAgo = 120) => {
     fs.mkdirSync(path.join(stateDir, 'autonomous'), { recursive: true });
     fs.writeFileSync(path.join(stateDir, 'autonomous', `${TOPIC}.local.md`), ['---', 'active: true', 'paused: false',
-      `report_topic: ${TOPIC}`, 'goal: "a made-up goal"', `started_at: "${new Date(now - 120 * MIN).toISOString()}"`,
+      `report_topic: ${TOPIC}`, 'goal: "a made-up goal"', `started_at: "${new Date(now - startedMinutesAgo * MIN).toISOString()}"`,
       'duration_seconds: 86400', ...extra, '---', ''].join('\n'));
   };
   /** What a start of the server builds. */
@@ -66,6 +66,16 @@ describe('an open run in the files of the agent', () => {
     await minutes(60);
     expect(sent).toEqual([]);
     expect(recorded).toBe('demo-at-work');
+  });
+
+  it('that is over by its own time is not told, also when a move of its conversation was left unfinished', async () => {
+    const left = [`move_suspended_at: "${new Date(now).toISOString()}"`];
+    runFile(left, 25 * 60); // the run had 24 hours
+    await minutes(60);
+    expect(sent).toEqual([]);
+    runFile(left);
+    await minutes(60);
+    expect(sent).toHaveLength(1); // within its time the unfinished move is told
   });
 
   it('that somebody stopped is not told', async () => {

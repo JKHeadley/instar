@@ -74,6 +74,27 @@ describe('an autonomous run whose session is gone', () => {
     expect(s.sent).toHaveLength(1);
   });
 
+  it('and whose message the owner keeps quiet is not logged as said, and not tried again at every look', async () => {
+    let tried = 0;
+    const s = setup({}, { sendMessage: async () => { tried++; return { recorded: true, byOwner: true }; } });
+    s.seen.alive = false;
+    await s.minutes(60);
+    expect(tried).toBe(1);
+    expect(s.status().lastEmits).toEqual([]);
+  });
+
+  it('and whose message found no room among others is told ten minutes later, once', async () => {
+    let tried = 0;
+    const s = setup({}, { sendMessage: async () => ({ recorded: ++tried === 1 }) });
+    s.seen.alive = false;
+    await s.minutes(20);
+    expect(tried).toBe(1);
+    expect(s.status().lastEmits).toEqual([]);
+    await s.minutes(60);
+    expect(tried).toBe(2);
+    expect(s.status().lastEmits).toHaveLength(1);
+  });
+
   it('is told a second time only after it was alive in between', async () => {
     const s = setup();
     s.seen.alive = false;

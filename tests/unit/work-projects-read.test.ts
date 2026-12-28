@@ -280,6 +280,30 @@ describe('topics with an active registry project that nobody tracks', () => {
     const a = compose([record('101', 'lights web'), record(101, 'lights app'), record(102, 'balloons')]);
     expect(a.projects.map((p) => p.key).sort()).toEqual(['telegram:101', 'telegram:102', proj().conversationKey]);
   });
+  it('a project that goes on under another one is named there with its cards; it keeps its row while it waits on the person or its home is not listed', async () => {
+    const own = (over: Partial<CosProjectRow> = {}) => proj({ conversationKey: 'telegram:102', title: 'Balloon Post', ...over });
+    const home = { ...record('101', 'harbour-lights'), id: 'harbour' };
+    const moved = (ref = 'now-part-of:harbour', over: Record<string, unknown> = {}) => ({ ...record('102', 'balloons', 'paused'), id: 'balloons', links: [{ type: 'topic', label: 'The new home', ref }], ...over });
+    const cards = board([{ id: 'wc_1', title: 'Turn the phone', lane: 'with-agent', projectKey: 'telegram:102' }], 'with-agent');
+    const keys = (rows: unknown[], cos = [own()]) => compose(rows, cos, {}, cards).projects.map((p) => p.key).sort();
+    const a = compose([home, moved()], [own()], {}, cards);
+    expect(a.projects).toMatchObject([{ key: 'telegram:101', earlier: [{ key: 'telegram:102', title: 'Balloon Post' }], cards: [{ id: 'wc_1' }] }]);
+    expect(a.notInProject).toEqual([]);
+    const both = ['telegram:101', 'telegram:102'];
+    expect(keys([home, moved()], [own({ lastVerdict: 'waiting-on-user' })])).toEqual(both);
+    const asked = board([{ id: 'wc_2', title: 'Pick a colour', lane: 'waiting-on-you', projectKey: 'telegram:102' }]);
+    expect(compose([home, moved()], [own()], {}, asked).projects.map((p) => p.key).sort()).toEqual(both);
+    const { inboxSections } = await import('../../dashboard/console/chats-model.js');
+    expect(inboxSections([{ key: 'telegram:102', title: 'Balloon Post', unread: 1 }], a, null).other).toMatchObject([{ key: 'telegram:102', unread: 1 }]);
+    expect(keys([home, moved('now-part-of:unknown')])).toEqual(both);
+    const pausedHome = { ...home, status: 'paused' };
+    expect(keys([pausedHome, moved()])).toEqual(both); // the earlier project still moves
+    const pause = { who: 'owner', at: '2026-11-13T16:52:00Z', quote: 'pause it', messageRef: 'telegram:102:1' };
+    expect(keys([pausedHome, moved()], [own({ pausedBy: pause })])).toEqual(['telegram:101']);
+    expect(keys([home, moved(), { ...record('102', 'a new goal'), id: 'new' }])).toEqual(both);
+    expect(keys([{ ...home, links: [{ type: 'topic', label: 'x', ref: 'now-part-of:balloons' }] }, moved()])).toEqual(both);
+    expect(keys([{ ...home, status: 'completed' }, moved()])).toEqual(['telegram:102']);
+  });
   it('a tracked topic stays exactly as it was and is not doubled', () => {
     expect(compose([record('142909', 'android')]).projects).toEqual(composeProjects([proj()], board([])).projects);
   });
@@ -339,13 +363,27 @@ describe('topics with an active registry project that nobody tracks', () => {
   });
   it('a closed project does not come back; a record made after the closing does, and others stay', () => {
     const closedAt = Date.parse('2026-11-04T10:00:00.000Z');
-    const rows = [record('101', 'lights', 'active', '2026-10-01T10:00:00.000Z'), record(101, 'lights again', 'active', '2026-11-04T10:00:00.000Z'), record('102', 'balloons', 'active', '2026-10-01T10:00:00.000Z')];
+    const rows = [record(101, 'lights', 'active', '2026-11-04T10:00:00.000Z'), record('102', 'balloons', 'active', '2026-10-01T10:00:00.000Z')];
     const closed = { closedProjects: () => new Map([['telegram:101', closedAt]]) };
     expect(compose(rows, [], closed)).toMatchObject({ complete: true, projects: [{ key: 'telegram:102' }] });
     // Without a readable date nobody can say that it is the closed one: shown.
     expect(compose([record('101', 'no date')], [], closed).projects.map((p) => p.key)).toEqual(['telegram:101']);
     const anew = compose([...rows, record('101', 'lights 2', 'active', '2026-11-05T10:00:00.000Z')], [], closed);
     expect(anew.projects.map((p) => p.key).sort()).toEqual(['telegram:101', 'telegram:102']);
+  });
+  it('closing one goal of a conversation with several leaves it listed; with the last goal it goes', () => {
+    const closed = { closedProjects: () => new Map([['telegram:101', Date.parse('2026-11-04T10:00:00.000Z')]]) };
+    const lights = (status: string) => record('101', 'lights', status, '2026-10-01T10:00:00.000Z');
+    const pier = (status: string) => record('101', 'pier', status, '2026-10-02T10:00:00.000Z');
+    const keys = (...rows: unknown[]) => compose(rows, [], closed).projects.map((p) => p.key);
+    expect(keys(lights('active'), pier('active'))).toEqual(['telegram:101']);
+    expect(keys(lights('completed'), pier('active'))).toEqual(['telegram:101']);
+    expect(keys(lights('completed'), pier('paused'))).toEqual(['telegram:101']);
+    expect(keys(lights('completed'), pier('completed'))).toEqual([]);
+    expect(keys(lights('archived'), pier('active'))).toEqual([]);
+    // A goal finished before the closing was not open then: the closing ended the other one. One the closing itself finished counts.
+    expect(keys({ ...lights('completed'), updatedAt: '2026-11-01T10:00:00.000Z' }, pier('active'))).toEqual([]);
+    expect(keys({ ...lights('completed'), updatedAt: '2026-11-04T10:00:00.000Z' }, pier('active'))).toEqual(['telegram:101']);
   });
   it('when the closings cannot be read, every topic is shown and the gap is named', () => {
     const a = compose([record('101', 'lights')], [], { closedProjects: () => { throw new Error('locked'); } });
@@ -411,8 +449,10 @@ describe('topics with an active registry project that nobody tracks', () => {
     };
     const good = await request(make(() => readRegistryTopics(sources([record('101', 'harbour-lights')])))).get('/work/projects').set('Authorization', 'Bearer t');
     expect(good.body.projects.map((p: { title: string }) => p.title)).toEqual(['Android app', '🌊 Harbour Lights']);
-    const member = await request(make(() => readRegistryTopics(sources([record('101', 'harbour-lights')])))).get('/mobile/work/projects').set('x-member', '1');
+    const moved = { ...record('102', 'balloons'), id: 'balloons', links: [{ type: 'topic', label: 'x', ref: 'now-part-of:harbour' }] };
+    const member = await request(make(() => readRegistryTopics(sources([{ ...record('101', 'harbour-lights'), id: 'harbour' }, moved])))).get('/mobile/work/projects').set('x-member', '1');
     expect(member.body).toMatchObject({ viewer: { role: 'member' }, projects: [], notInProject: [], couldNotCheck: [] });
+    expect(member.text).not.toContain('Balloon');
     const bad = await request(make(() => { throw new Error('locked'); })).get('/work/projects').set('Authorization', 'Bearer t');
     expect(bad.status).toBe(200);
     expect(bad.body).toMatchObject({ complete: false, couldNotCheck: ['the project records'] });

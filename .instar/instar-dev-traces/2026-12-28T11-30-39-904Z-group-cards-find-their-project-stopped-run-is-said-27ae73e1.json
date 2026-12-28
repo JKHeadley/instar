@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-cards-find-their-project-stopped-run-is-said",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T11:30:39.904Z",
+  "artifactPath": "upgrades/side-effects/group-cards-find-their-project-stopped-run-is-said.md",
+  "artifactSha256": "b36b3137a047b423aac926ed6b09217f3ee25896b55d869adf79b022672c8bd7",
+  "coveredFiles": [
+    "dashboard/console/projects-model.js",
+    "dashboard/console/projects.js",
+    "src/commands/server.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/workFrontDoorsGraph.ts",
+    "src/data/awareness/work-projects.md",
+    "src/messaging/notificationCategories.ts",
+    "src/monitoring/AutonomousProgressHeartbeat.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/agent-work-cards-alive.test.ts",
+    "tests/e2e/autonomous-heartbeat-alive.test.ts",
+    "tests/e2e/telegram-origin-production-boot.test.ts",
+    "tests/e2e/work-projects-alive.test.ts",
+    "tests/unit/AutonomousProgressHeartbeat.test.ts",
+    "tests/unit/cos-owner-word.test.ts",
+    "tests/unit/notification-disk-push-default.test.ts",
+    "tests/unit/work-front-doors-graph.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One list read by two places instead of two lists, one recorded link that the page follows, and one kind of message that exists.",
+  "eli16Path": "upgrades/side-effects/cards-find-their-project-stopped-run-is-said.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-cards-find-their-project-stopped-run-is-said.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ebded94574c247a0fe8b982faeb5467ee8b5ff685cf666a824ef47a86836f0cd",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-28T11:30:41.276Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
