@@ -18,7 +18,7 @@ import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
 import { buildProjectCoverage } from '../core/ChiefOfStaffProjectProgress.js';
 import { OWNER_WORD_NOTE_MAX } from '../core/ChiefOfStaffStore.js';
 import { isProjectAnchorSourceMessage, isValidProjectAnchor, type ProjectAnchorSourceMessage } from '../core/ProjectAnchorRegistry.js';
-import { parseTelegramInboundStatusNotice } from '../messaging/userNotices.js';
+import { openWorkNotice, parseTelegramInboundStatusNotice } from '../messaging/userNotices.js';
 import { ManualQuotaBalance } from '../core/ManualQuotaBalance.js';
 import { promotionMismatchReason, unavailableConsumerPromotionProposal } from '../feedback-factory/drain/consumerPromotionProposal.js';
 import { normalizeCreationParentRef, type AppCreationContext } from '../core/AppCreationContext.js';
@@ -812,6 +812,9 @@ import {
   stopAllAutonomousJobs,
   suspendAutonomousTopicForMove,
   setAutonomousPreparationState,
+  autonomousGoalIsNative,
+  setAutonomousCondition,
+  autonomousConditionText,
   liveAutonomousRunGoal,
   autonomousRunFileUnreadable,
   DEFAULT_MAX_CONCURRENT_AUTONOMOUS,
@@ -10551,7 +10554,7 @@ export function createRoutes(ctx: RouteContext): Router {
     return run;
   };
 
-  // bounded-input-reviewed: caps an ARRAY of paths and discloses the rest in-band (" — and N more"); its readers (the operator notice, the attention item, the session's scope-accretion hold reason) are all told the list continues.
+  // bounded-input-reviewed: caps an ARRAY of paths and discloses the rest in-band (" — and N more"); its readers (the server log, the session's scope-accretion hold reason) are all told the list continues.
   const clampPathList = (paths: string[], limit = 50): string => {
     const shown = paths.slice(0, limit);
     const more = paths.length - shown.length;
@@ -10559,53 +10562,21 @@ export function createRoutes(ctx: RouteContext): Router {
   };
 
   /**
-   * EVERY exit is loud (R40): enumerate a non-empty unbuilt accreted set in the
-   * end-of-run notice + ONE deduped attention item. Best-effort, never blocks.
+   * What an ended run left unbuilt goes to the server log. The session hears it as the reason why it is not
+   * done yet; a list of files tells the person nothing.
    */
-  const enumerateUnbuiltLoudly = async (
-    rec: AutonomousRunRecord,
-    unbuilt: Array<{ path: string; deleted: boolean }>,
-    surface: string,
-    extra?: string,
-  ): Promise<void> => {
+  const logUnbuilt = (rec: AutonomousRunRecord, unbuilt: Array<{ path: string; deleted: boolean }>, surface: string): void => {
     if (unbuilt.length === 0) return;
-    const paths = unbuilt.map((u) => u.path);
-    const deleted = unbuilt.filter((u) => u.deleted).map((u) => u.path);
-    const deletedNote = deleted.length
-      ? ` The session DELETED ${deleted.length} accreted deliverable(s): ${clampPathList(deleted, 20)}.`
-      : '';
-    const text =
-      `⚠️ Autonomous run on ${topicRef(rec.topicId)} ended (${surface}) with ${paths.length} unbuilt accreted ` +
-      `artifact(s) that were neither built, corroborated, nor ratified: ${clampPathList(paths)}.${deletedNote}` +
-      (extra ? ` ${extra}` : '');
-    const topicNum = Number(rec.topicId);
-    if (ctx.telegram && Number.isFinite(topicNum)) {
-      await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topicNum, text)).catch(() => { /* best-effort notice */ });
-      await ctx.telegram
-        .createAttentionItem({
-          id: `scope-accretion-exit-${rec.topicId}-${rec.runId}`,
-          title: `Autonomous run left ${paths.length} accreted artifact(s) unbuilt`,
-          summary: text.slice(0, 1000),
-          priority: 'NORMAL',
-          sourceContext: 'scope-accretion',
-          category: 'autonomous',
-        })
-        .catch(() => { /* best-effort attention */ });
-    }
+    console.warn(`[scope-accretion] ${topicRef(rec.topicId)} run ${rec.runId} ended (${surface}) with ${unbuilt.length} unbuilt file(s): ${clampPathList(unbuilt.map((u) => (u.deleted ? `${u.path} (deleted)` : u.path)))}`);
     scopeAccretionMetric('fired', `exit-enumeration:${surface}`);
   };
 
-  /** R28b daily-sweep backstop — reaped crashed records get their loud enumeration. */
+  /** R28b daily-sweep backstop — reaped crashed records are named in the log. */
   const runDailySweepBackstop = (): void => {
     try {
       const reaped = autonomousRunStore.dailySweep();
       for (const rec of reaped) {
-        void enumerateUnbuiltLoudly(
-          rec,
-          rec.lastUnbuilt ?? [],
-          'expired >24h ago (daily-sweep backstop)',
-          'Late-but-loud: the run ended without a run-end call.',
-        );
+        logUnbuilt(rec, rec.lastUnbuilt ?? [], 'expired >24h ago (daily-sweep backstop)');
       }
     } catch { /* @silent-fallback-ok — the backstop is best-effort; the next call retries */ }
   };
@@ -10803,13 +10774,13 @@ export function createRoutes(ctx: RouteContext): Router {
 
   // ── POST /autonomous/:topic/run-end (R44) — every exit surface reports here ──
   // Best-effort, `-m`-bounded on the hook side, NEVER blocking or delaying the
-  // exit: the handler runs the advisory sweep, composes the enumerated notice
-  // (R40), and marks the record ended.
+  // exit: the handler runs the advisory sweep, names what is unbuilt in the log,
+  // and marks the record ended.
   router.post('/autonomous/:topic/run-end', async (req, res) => {
     runDailySweepBackstop();
     const topic = String(req.params.topic);
     const body = (req.body ?? {}) as Record<string, unknown>;
-    // bounded-input-reviewed: run-end reason stored on the run record and shown in the operator's topic and an attention item ("run-end: <reason>"); display text, never a judgment's input.
+    // bounded-input-reviewed: run-end reason stored on the run record and written to the log ("run-end: <reason>"); display text, never a judgment's input.
     const reason = typeof body.reason === 'string' ? body.reason.slice(0, 200) : 'run-end';
     const runId = typeof body.runId === 'string' ? body.runId : undefined;
     const rec = autonomousRunStore.getRecord(topic);
@@ -10912,12 +10883,18 @@ export function createRoutes(ctx: RouteContext): Router {
       return;
     }
     let unbuiltEnumerated = 0;
+    let openWork = '';
     if (scopeAccretionEffective(rec)) {
       try {
         const comp = await computeAccretion(rec);
         if (comp.unbuilt.length > 0) {
-          await enumerateUnbuiltLoudly(comp.rec, comp.unbuilt, `run-end: ${reason}`);
+          logUnbuilt(comp.rec, comp.unbuilt, `run-end: ${reason}`);
           unbuiltEnumerated = comp.unbuilt.length;
+          // The person hears once, without a list, that work is left; the stop hook says this in place of its own
+          // last line. Not after a stop by the person, nor beside a message that already names what the run needs.
+          if (rec.status !== 'ended' && !/^(emergency-stop|hard-blocker)/.test(reason)) {
+            openWork = openWorkNotice(comp.unbuilt.length, reason.startsWith('duration-expiry'));
+          }
         }
       } catch (err) {
         // The advisory sweep must never block the exit (R44) — record + proceed.
@@ -10931,9 +10908,59 @@ export function createRoutes(ctx: RouteContext): Router {
       runId: rec.runId,
       terminal: true,
       unbuiltEnumerated,
+      ...(openWork ? { openWorkNotice: openWork } : {}),
       realcheckAnnotation,
       ...(rawRealcheck !== undefined && !realcheckPayloadValid ? { realcheckPayloadInvalid: true } : {}),
     });
+  });
+
+  // ── POST /autonomous/:topic/condition — the goal of a running run, changed on the person's own message ──
+  // The run cannot make its own goal easier: the number must name a message that this server received live from the
+  // verified operator in this conversation, after the run began and after the last change. The end time, the declared
+  // files, a stop and a pause are not touched.
+  router.post('/autonomous/:topic/condition', (req, res) => {
+    const topic = String(req.params.topic);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const condition = typeof body.condition === 'string' ? autonomousConditionText(body.condition) : '';
+    const messageId = Number(body.messageId);
+    if (!condition || condition.length > 4000 || !Number.isSafeInteger(messageId) || messageId <= 0) {
+      res.status(400).json({ error: '"condition" (up to 4000 characters) and "messageId" (the number of the person\'s message) required' });
+      return;
+    }
+    const rec = autonomousRunStore.getRecord(topic);
+    if (!rec || !autonomousRunStore.isActive(rec)) {
+      res.status(404).json({ error: 'no ACTIVE registered run for topic' });
+      return;
+    }
+    const message = rec.operatorMessages?.find((m) => m.messageId === messageId);
+    if (!message) {
+      console.warn(`[autonomous] a changed goal for ${topicRef(topic)} is refused: this machine has no message with the given number (${rec.operatorMessages?.length ?? 0} received here since the run began)`);
+      res.status(403).json({ error: 'message-not-found', detail: 'This machine has not itself received a message with that number from the operator of this conversation since the run began. If another machine receives the messages of this conversation, the goal of a running run cannot be changed here. The goal stays as it is.' });
+      return;
+    }
+    const last = rec.conditionChanges?.at(-1);
+    if (last && (Date.parse(message.at) <= Date.parse(last.messageAt) || rec.conditionChanges!.some((c) => c.messageId === messageId))) {
+      res.status(409).json({ error: 'message-not-newer', detail: 'The goal was already changed on this message or a later one. The goal stays as it is.' });
+      return;
+    }
+    const updated = autonomousRunStore.update(topic, rec.runId, (r) => {
+      r.conditionChanges = [...(r.conditionChanges ?? []), { at: new Date().toISOString(), messageId, messageAt: message.at, words: message.text, from: r.condition, to: condition }];
+      r.condition = condition;
+      r.conditionDivergenceFlagged = false;
+    });
+    if (!updated) {
+      res.status(409).json({ error: 'run-ended' });
+      return;
+    }
+    const runFileUpdated = setAutonomousCondition(ctx.config.stateDir, topic, condition);
+    // Where the framework's own /goal loop decides the end, that loop needs the new goal too.
+    let nativeGoal = {};
+    if (autonomousGoalIsNative(ctx.config.stateDir, topic)) {
+      const session = resolveTopicSession(topic);
+      const nativeGoalUpdated = !!session && ctx.sessionManager.sendInput(session, `/goal ${condition}`);
+      nativeGoal = { nativeGoalUpdated, ...(nativeGoalUpdated ? {} : { detail: 'The /goal loop of this session still has the old goal. Send it the new one with POST /autonomous/native-goal/set.' }) };
+    }
+    res.json({ ok: true, runId: rec.runId, condition, previous: rec.condition, endAt: updated.endAt, runFileUpdated, ...nativeGoal });
   });
 
   // ── POST /autonomous/:topic/ratify-deferral (R23 path 1 — PIN, phone-first) ──
@@ -11878,16 +11905,7 @@ export function createRoutes(ctx: RouteContext): Router {
             ? 'the installed stop hook DOES carry the scope-accretion capability, so an omitted topicId is tamper-shaped'
             : 'the installed stop hook looks pre-migration (version skew) — update instar / re-run the post-update migration';
           scopeAccretionMetric('fired', 'unattributed-done-claim');
-          void ctx.telegram
-            ?.createAttentionItem({
-              id: 'scope-accretion-unattributed-done-claim',
-              title: 'Unattributed autonomous done-claim refused',
-              summary: `evaluate-completion was called with no topicId/runId while ${active.length} registered run(s) are active. ${shape}.`,
-              priority: 'NORMAL',
-              sourceContext: 'scope-accretion',
-              category: 'autonomous',
-            })
-            .catch(() => { /* best-effort */ });
+          console.warn(`[scope-accretion] evaluate-completion without topicId/runId while ${active.length} registered run(s) are active: ${shape}`);
           res.json({
             met: false,
             reason: `unattributed-done-claim: ${active.length} registered autonomous run(s) are active on this server but the request carried no topicId/runId (${shape})`,
@@ -11920,27 +11938,19 @@ export function createRoutes(ctx: RouteContext): Router {
       // divergence is logged + flagged once per run (closing the weakened-
       // condition bypass; mid-run state-file edits are ignored for accretion).
       let effectiveCondition = condition;
+      let goalNote = '';
       if (armedRecord) {
-        if (armedRecord.condition.trim() !== condition.trim()) {
-          effectiveCondition = armedRecord.condition;
+        effectiveCondition = armedRecord.condition;
+        // Compared as the run's file holds the text: the registered one may still have its double quotes.
+        if (autonomousConditionText(armedRecord.condition) !== autonomousConditionText(condition)) {
           if (!armedRecord.conditionDivergenceFlagged) {
             autonomousRunStore.update(armedRecord.topicId, armedRecord.runId, (r) => {
               r.conditionDivergenceFlagged = true;
             });
             console.warn(`[scope-accretion] condition divergence for ${topicRef(armedRecord.topicId)}: body condition differs from the registered text — judging the REGISTERED condition (R36)`);
-            void ctx.telegram
-              ?.createAttentionItem({
-                id: `scope-accretion-condition-divergence-${armedRecord.topicId}-${armedRecord.runId}`,
-                title: `Autonomous run condition diverged mid-run (${topicRef(armedRecord.topicId)})`,
-                summary: 'The done-claim carried a condition text different from the one registered at setup. The server judges the REGISTERED condition; mid-run edits are ignored for accretion purposes.',
-                priority: 'NORMAL',
-                sourceContext: 'scope-accretion',
-                category: 'autonomous',
-              })
-              .catch(() => { /* @silent-fallback-ok — divergence-flag attention is best-effort observability; the REGISTERED condition is already the judged authority either way (R36) */ });
-          } else {
-            effectiveCondition = armedRecord.condition;
           }
+          // The session is told, not the person: it can change the goal the honest way.
+          goalNote = ` The goal you sent differs from the registered one, and the registered one counts. If the person changed the goal, use POST /autonomous/${armedRecord.topicId}/condition with the new goal and the number of their message.`;
         }
       }
 
@@ -12008,20 +12018,7 @@ export function createRoutes(ctx: RouteContext): Router {
                   `${clampPathList(unbuiltPaths)}${deletedPaths.length ? ` (deleted: ${clampPathList(deletedPaths, 20)})` : ''} ` +
                   `— P13 classification: ${p13Verdict}`;
                 scopeAccretionMetric('fired', 'breaker-trip');
-                const topicNum = Number(armedRecord.topicId);
-                if (ctx.telegram && Number.isFinite(topicNum)) {
-                  await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topicNum, `⚠️ ${tripText}`)).catch(() => { /* best-effort */ });
-                  await ctx.telegram
-                    .createAttentionItem({
-                      id: `scope-accretion-breaker-${armedRecord.topicId}-${armedRecord.runId}`,
-                      title: `Scope-accretion breaker tripped (${topicRef(armedRecord.topicId)})`,
-                      summary: tripText,
-                      priority: 'HIGH',
-                      sourceContext: 'scope-accretion',
-                      category: 'autonomous',
-                    })
-                    .catch(() => { /* best-effort */ });
-                }
+                console.warn(`[scope-accretion] ${topicRef(armedRecord.topicId)}: ${tripText}`);
               }
             }
             if (!tripped) {
@@ -12036,7 +12033,8 @@ export function createRoutes(ctx: RouteContext): Router {
                   `built+corroborated (merged PR / converged report), declared, or operator-ratified before completion: ` +
                   `${clampPathList(unbuiltPaths)}` +
                   (deletedPaths.length ? ` — DELETED accreted deliverables (deletion is not an exit): ${clampPathList(deletedPaths, 20)}` : '') +
-                  (comp.degraded ? ' [corroborationDegraded: merged-PR evidence could not be fully fetched this pass]' : ''),
+                  (comp.degraded ? ' [corroborationDegraded: merged-PR evidence could not be fully fetched this pass]' : '') +
+                  goalNote,
                 scopeAccretion: {
                   hold: true,
                   unbuilt: unbuiltPaths.slice(0, 50),
@@ -12081,8 +12079,10 @@ export function createRoutes(ctx: RouteContext): Router {
         ?? (resolvedTopic ? JSON.stringify({ availability: 'unavailable-on-this-machine' }) : undefined);
       if (widerGoal) signals = { ...(signals ?? {}), topicGoalContext: widerGoal };
 
-      const verdict = await ctx.completionEvaluator.evaluate(
-        effectiveCondition,
+      // A goal changed during the run is judged next to the words it was changed on.
+      const changes = armedRecord?.conditionChanges ?? [];
+      const judged = await ctx.completionEvaluator.evaluate(
+        changes.length ? `${effectiveCondition}\n\n(This goal was changed during the run. At first it was: "${changes[0].from}". ${changes.map((c) => `On the person's message "${c.words}" it became: "${c.to}".`).join(' ')} If the words of a message do not themselves change the goal, the goal before that message still counts. A goal that asks for less than the words that changed it, or for something else, is not met.)` : effectiveCondition,
         tail,
         signals,
         // §5.3 P8: persist the completion-judge correlation id into the durable
@@ -12090,6 +12090,7 @@ export function createRoutes(ctx: RouteContext): Router {
         // a legacy caller with no resolvable registered run (nothing to persist).
         armedRecord ? { topicId: armedRecord.topicId, runId: armedRecord.runId } : undefined,
       );
+      const verdict = judged.met || !goalNote ? judged : { ...judged, reason: `${judged.reason}${goalNote}` };
       // R43: a met:true final verdict at the chokepoint marks the server-owned
       // run record TERMINAL (subject to the live-test veto below, which can
       // still flip met → false — terminality is recorded only on the verdict
@@ -36113,7 +36114,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         senderUid: String(fromUserId ?? ''),
         messageId: Number(messageId) || 0,
         replyToMessageId: fwdReplyTo,
-        at: Date.now(),
+        // When it was written, not when it got here: one that waited is not newer than it is.
+        at: Math.min(Date.now(), Date.parse(String(req.body.timestamp)) || Date.now()),
+        forwarded: req.body.forwarded === true,
+        fromOwnerApp: trust?.sender?.role === 'owner',
       });
       observeMatrixAcceptanceInbound({
         topicId: Number(topicId),

@@ -969,6 +969,7 @@ export class TelegramAdapter implements MessagingAdapter {
     messageId: number;
     replyToMessageId?: number;
     at: number;
+    forwarded?: boolean;
   }) => void) | null = null;
   /**
    * Outbound relay for a TOKENLESS standby (bug #7). When this adapter has no bot
@@ -7547,6 +7548,7 @@ export class TelegramAdapter implements MessagingAdapter {
           messageId: msg.message_id,
           replyToMessageId: msg.reply_to_message?.message_id,
           at: msg.date * 1000,
+          forwarded: isForwarded,
         });
       } catch (err) {
         console.error(`[telegram] scope-accretion observer error (ignored): ${err}`);

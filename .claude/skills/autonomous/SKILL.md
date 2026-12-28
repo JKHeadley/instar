@@ -210,7 +210,7 @@ When that field is absent/false (authority dark, observe-only/dry-run, or non-Ec
 If the mission is
 GENUINELY draft-only (the operator asked for drafts, not builds), list those exact repo-relative
 paths in `declaredDeliverables` — that list is operator-visible at setup and immutable mid-run.
-If the server is unreachable, leave `run_id` empty and continue — the gate degrades honestly.
+If the server is unreachable, leave `run_id` empty and continue — the gate degrades honestly. When the person changes the goal while the run is going, send their new goal to `POST /autonomous/TOPIC_ID/condition` with `condition` and `messageId` (the number of their message): "done" is judged by the registered goal, so editing this file alone changes nothing.
 
 **WHY NOT bash script?** Running `bash setup-autonomous.sh` creates a subprocess that does NOT inherit `CLAUDE_CODE_SESSION_ID`. The state file ends up with an empty session_id, which causes the hook to leak into all sessions. Always write the state file from within Claude Code's context.
 

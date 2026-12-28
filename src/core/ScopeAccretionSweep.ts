@@ -326,6 +326,26 @@ export async function runAccretionSweep(record: AutonomousRunRecord, deps: Sweep
     return out;
   };
 
+  /**
+   * The uncommitted arm. A file last changed before the run began is not this run's, and neither is a
+   * tracked file that is missing: it stood in a commit, so if this run made it the committed arm has it
+   * (without a start commit that arm does not look, and the missing file stays counted).
+   * The change time (ctime) is read, because no program can set it back.
+   */
+  const startedMs = Math.min(Date.parse(record.startedAt), Date.parse(record.registeredAt));
+  const recordUncommitted = (status: string, root: string, hasStartCommit: boolean): void => {
+    for (const e of parsePorcelainStatus(status)) {
+      if (e.deleted) {
+        if (!hasStartCommit) record1(e.path, root, false, true);
+        continue;
+      }
+      try {
+        if (fs.lstatSync(path.join(root, e.path)).ctimeMs < startedMs) continue;
+      } catch { /* @silent-fallback-ok: gone or unreadable = no proof of its age, so it stays counted */ }
+      record1(e.path, root, false, false);
+    }
+  };
+
   // ── Per-root arms ──
   let rootsSwept = 0;
   for (const r of roots) {
@@ -344,7 +364,7 @@ export async function runAccretionSweep(record: AutonomousRunRecord, deps: Sweep
         // FILES (`?? docs/specs/foo.md`), not collapse to `?? docs/` (which no
         // class glob matches — the exact heredoc-evasion blind spot).
         const st = await deps.readGit(['status', '--porcelain', '--untracked-files=all'], r.root, Math.min(perRoot, Math.max(budgetLeft(), 1)));
-        for (const e of parsePorcelainStatus(st)) record1(e.path, r.root, false, e.deleted);
+        recordUncommitted(st, r.root, false);
         rootsSwept++;
       } catch {
         degraded = true;
@@ -377,7 +397,7 @@ export async function runAccretionSweep(record: AutonomousRunRecord, deps: Sweep
     // dirs list their files; see the note above).
     try {
       const st = await deps.readGit(['status', '--porcelain', '--untracked-files=all'], r.root, Math.min(perRoot, Math.max(budgetLeft(), 1)));
-      for (const e of parsePorcelainStatus(st)) record1(e.path, r.root, false, e.deleted);
+      recordUncommitted(st, r.root, true);
     } catch {
       degraded = true;
     }
