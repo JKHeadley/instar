@@ -45,7 +45,7 @@
  *  - new-axis live writes apply at the next natural spawn, told out loud.
  */
 
-import { STANDING_RULE_PRINCIPAL, type StandingRuleVerdict } from './standingEngineRule.js';
+import { ORDERED_MODEL_MARK, STANDING_RULE_PRINCIPAL, type StandingRuleVerdict } from './standingEngineRule.js';
 import type { TopicProfileStore, TopicProfile } from './TopicProfileStore.js';
 import { ProfileValidationRefusal, ProfileLockTimeoutError, ProfileDisplayConflictError, FlushRefusedError } from './TopicProfileStore.js';
 import type { TopicProfileResolver } from './TopicProfileResolver.js';
@@ -532,7 +532,7 @@ export class TopicProfileWriteSurface {
     const topicKey = String(req.topicKey);
     // A move the standing rule made is taken back with this one call, by whoever could ask for it.
     const mark = () => { const c = this.deps.store.resolve(topicKey); return c ? `${c.updatedBy} ${c.updatedAt}` : ''; };
-    const byRule = req.principal.kind === 'token' && mark().startsWith(`${STANDING_RULE_PRINCIPAL}:`) ? mark() : null;
+    const byRule = req.principal.kind === 'token' && [STANDING_RULE_PRINCIPAL, ORDERED_MODEL_MARK].some((m) => mark().startsWith(`${m}:`)) ? mark() : null;
     const authRefusal = byRule ? null : await this.authorize(topicKey, req.principal, req.origin);
     if (authRefusal) return authRefusal;
     const updatedBy = this.principalStamp(req.principal);

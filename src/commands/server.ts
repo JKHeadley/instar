@@ -9097,6 +9097,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           }, topicKey),
           standingRule: bindStandingEngineRule({
             rule: () => liveConfig.get<unknown>('topicProfiles.standingEngineRule', undefined),
+            orderedModels: () => liveConfig.get<unknown>('topicProfiles.orderedModels', undefined),
             telegram: () => telegram ?? null,
             operators: () => _agentServerRef?.getTopicOperatorStore() ?? null,
             confinement: () => new TeamConfinement(config.stateDir),

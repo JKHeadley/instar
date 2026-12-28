@@ -33,7 +33,7 @@ import type { SourceChannel } from './marker.js';
 import { ownerWordsHere, ownerWordsPage, parseOwnerWordsPage, type OwnerWordRow, type OwnerWordsPage } from './ownerWords.js';
 import { findLocal, findSources, type FindCandidate, type FindOptions, type FindResult } from './findSources.js';
 import { AttributionIdentity } from './identity.js';
-import { parseMarkers, quoteIsInRecord, type SourceRef } from './marker.js';
+import { findLabels, parseMarkers, quoteIsInRecord, type SourceRef } from './marker.js';
 import { PeerFanout, type PeerJson } from './peerFanout.js';
 import { PinStore } from './PinStore.js';
 import { mightCreditSomeone } from './prefilter.js';
@@ -340,6 +340,7 @@ export class AttributionRuntime {
       const changed = changedLines(before, after);
       if (changed.length === 0) continue;
       const blocks = changedBlocks(after, changed);
+      if (!enforced && !this.shouldRecord(blocks.text, 'note-write')) continue;
       const check = await this.checkAndCount(blocks.text, {
         surface: 'note-write',
         path: realpathLoose(plan.path),
@@ -381,18 +382,25 @@ export class AttributionRuntime {
     return this.checkAndCount(text, context);
   }
 
-  /**
-   * Send record, memory routes: background, behind the cheap filter, on the send budget. Writes
-   * ledger rows and nothing else. What the filter skips is counted: a miss loses a history row.
-   */
+  /** Filter only automatic records. Explicit checks and daily audits still look for missing sources. */
+  private shouldRecord(text: string, surface: AttributionSurface, recentConversation?: string): boolean {
+    // Use the full note block or send context seen by the judge. Keep even incomplete marker
+    // prefixes for the normal parser, including marks without a known name or credit verb.
+    const hasSource = (value: string) => /\[\s*source\b/i.test(value) || findLabels(value).length > 0;
+    const record = this.mode === 'record';
+    const check = record
+      ? hasSource(text) || (surface === 'send' && !!recentConversation && hasSource(recentConversation))
+      : mightCreditSomeone(text, this.identity.knownPeople());
+    if (!check && (record || surface !== 'threadline')) this.budget.count('prefilterSkipped');
+    return check;
+  }
+
+  /** Background checks share the send budget and never hold a send or a memory write. */
   recordInBackground(text: string, context: Pick<CheckContext, 'surface' | 'path' | 'recentConversation'>): void {
     // Called beside a send or a store write, so nothing here may throw into the caller.
     try {
       if (!this.enabled || !text?.trim()) return;
-      if (!mightCreditSomeone(text, this.identity.knownPeople())) {
-        this.budget.count('prefilterSkipped');
-        return;
-      }
+      if (!this.shouldRecord(text, context.surface, context.recentConversation)) return;
       void this.checkAndCount(text, { ...context, enforced: false }).catch((err) => this.reportJudgeFailure(String(err)));
     } catch (err) {
       this.reportJudgeFailure(String(err));
@@ -406,7 +414,7 @@ export class AttributionRuntime {
   checkAlongside(text: string): { settled: () => string | null } {
     let advisory: string | null = null;
     try {
-      if (this.enabled && text?.trim() && mightCreditSomeone(text, this.identity.knownPeople())) {
+      if (this.enabled && text?.trim() && this.shouldRecord(text, 'threadline')) {
         void this.checkAndCount(text, { surface: 'threadline', enforced: false })
           .then((result) => { if (this.mode === 'enforce') advisory = peerAdvisory(result.findings); })
           .catch((err) => this.reportJudgeFailure(String(err)));

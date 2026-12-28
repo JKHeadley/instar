@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "slug": "group-checked-work-leaves-the-open-requests",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T10:18:26.781Z",
+  "artifactPath": "upgrades/side-effects/group-checked-work-leaves-the-open-requests.md",
+  "artifactSha256": "58b5f59e86a131feb92c3fdb68f256cd999a5d75abaa4d3eee06df98c615857c",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/attribution/attributionRuntime.ts",
+    "src/core/standingEngineRule.ts",
+    "src/core/topicProfileWriteSurface.ts",
+    "src/core/types.ts",
+    "src/data/awareness/user-intent-alignment.md",
+    "src/intentAlignment/IntentReads.ts",
+    "src/intentAlignment/IntentReview.ts",
+    "src/intentAlignment/runtime.ts",
+    "tests/e2e/attribution-feature-alive.test.ts",
+    "tests/e2e/intent-alignment-alive.test.ts",
+    "tests/integration/attribution-routes.test.ts",
+    "tests/integration/standing-engine-rule-real-parts.test.ts",
+    "tests/unit/attribution/attributionRuntime.test.ts",
+    "tests/unit/intent-alignment-review.test.ts",
+    "tests/unit/standing-engine-rule.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more read in a review that exists, one narrow table of two ordered changes, and one filter in front of a check that exists.",
+  "eli16Path": "upgrades/side-effects/checked-work-leaves-the-open-requests.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-checked-work-leaves-the-open-requests.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f90156f9305485ec79ac366232488f2f6b63a8928eec0895ed990d0c8de51ba4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T10:18:27.662Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

@@ -43,10 +43,56 @@ describe('AttributionRuntime', () => {
     expect(answer.reason).toContain('[source:');
   });
 
+  it('record skips unmarked notes and agent messages without spending budget or queuing an audit retry', async () => {
+    mode = 'record';
+    const evaluate = vi.fn(async () => claims([credit()]));
+    const runtime = make(evaluate);
+    const answer = await runtime.checkWrite(edit('- Justin corrected me'));
+    expect(answer).toEqual({ status: 'recording', blocked: false });
+    expect(runtime.checkAlongside('Justin authorized this').settled()).toBeNull();
+    expect(runtime.budget.snapshot().counters).toMatchObject({ checks: 0, judgeCalls: 0, prefilterSkipped: 2, unchecked: 0 });
+    expect(evaluate).not.toHaveBeenCalled();
+    expect(runtime.ledger.rows()).toEqual([]);
+  });
+
+  it('record keeps both labels, recent conversation context and a source without a credit verb', async () => {
+    mode = 'record';
+    const evaluate = vi.fn(async () => claims([]));
+    const runtime = make(evaluate);
+    runtime.recordInBackground('Tentative [source unknown]', { surface: 'memory-route' });
+    runtime.checkAlongside('Tentative [my inference]');
+    runtime.recordInBackground('Agreed.', { surface: 'send', recentConversation: SOURCED });
+    runtime.recordInBackground('“Once” [source: telegram 10/12 2026-10-08]', { surface: 'send' });
+    expect(runtime.budget.snapshot().counters.checks).toBe(4);
+    await vi.waitFor(() => expect(evaluate).toHaveBeenCalledTimes(4), { timeout: 10_000 });
+    expect(runtime.budget.snapshot().counters).toMatchObject({ checks: 4, judgeCalls: 4 });
+  });
+
+  it('record still checks ambiguous source marks with capitals or extra spaces', async () => {
+    mode = 'record';
+    const evaluate = vi.fn(async () => claims([]));
+    const runtime = make(evaluate);
+    runtime.recordInBackground('Note [Source: telegram 10/12 2026-10-08]', { surface: 'send' });
+    runtime.recordInBackground('Note [  source unknown, see note]', { surface: 'memory-route' });
+    expect(runtime.budget.snapshot().counters.checks).toBe(2);
+    await vi.waitFor(() => expect(evaluate).toHaveBeenCalledTimes(2), { timeout: 10_000 });
+  });
+
+  it('record logs a malformed marker even without a known name or credit verb', async () => {
+    mode = 'record';
+    const evaluate = vi.fn(async () => claims([]));
+    const runtime = make(evaluate);
+    runtime.recordInBackground('“Once” [source: broken]', { surface: 'send' });
+    expect(runtime.ledger.rows()[0]).toMatchObject({ verdict: 'malformed-marker', enforced: false });
+    expect(evaluate).not.toHaveBeenCalled();
+  });
+
   it('record never refuses and does not wait; the would-refuse is in the ledger', async () => {
     mode = 'record';
     const evaluate = vi.fn(async () => claims([credit()]));
     const runtime = make(evaluate);
+    // Only the unchanged heading carries a label. The judge reads it with the edited line.
+    fs.writeFileSync(memory, '# Notes [my inference]\n- old line\n');
     const answer = await runtime.checkWrite(edit('- Justin corrected me: never spawn'));
     expect(answer).toEqual({ status: 'recording', blocked: false });
     await settle();
@@ -134,7 +180,7 @@ describe('AttributionRuntime', () => {
     const replies = [claims([credit({ span: 'Justin corrected me' })])];
     mode = 'record';
     const runtime = make(async () => replies.shift() ?? '{"match":null}');
-    await runtime.checkWrite(edit('- Justin corrected me'));
+    await runtime.checkText('- Justin corrected me', { surface: 'note-write', path: memory, enforced: false });
     await settle();
     fs.writeFileSync(memory, '# Notes\n- Justin corrected me\n');
     mode = 'enforce';
@@ -150,10 +196,10 @@ describe('AttributionRuntime', () => {
     mode = 'record';
     const replies = [claims([credit({ span: 'Justin corrected me' })])];
     const runtime = make(async () => replies.shift() ?? '{"match":null}');
-    await runtime.checkWrite(edit('- Justin corrected me'));
+    await runtime.checkText('- Justin corrected me', { surface: 'note-write', path: memory, enforced: false });
     await settle();
     replies.push(claims([credit({ span: "Justin's standing rule" })]), '{"match":0}');
-    await runtime.checkWrite({ toolName: 'Write', toolInput: { file_path: path.join(stateDir, 'agent-memory', 'copy.md'), content: "- Justin's standing rule" } });
+    await runtime.checkWrite({ toolName: 'Write', toolInput: { file_path: path.join(stateDir, 'agent-memory', 'copy.md'), content: "# Notes [source unknown]\n- Justin's standing rule" } });
     await settle();
     const linked = runtime.ledger.rows().find((r) => r.linkedBy === 'judge');
     expect(linked?.claim).toBe("Justin's standing rule");

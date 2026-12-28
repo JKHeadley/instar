@@ -10,11 +10,15 @@
  * The same list carries a second, smaller thing: model, thinking mode and effort of a worker conversation, on the engine it
  * has. Nobody is there who could be asked, and an agent chose these settings, so this needs no instruction and no quota.
  *
+ * The third thing is two exact changes of model that the owner ordered for every conversation (ORDERED_MODELS). It needs no
+ * list, but the proof of that order, and a choice that is older than it. It opens nothing further: see ORDERED_MODEL_MARK.
+ *
  * Its limit: the log is this machine's. A person's message that only another, unavailable machine saw can be missed; what
  * stands against that is the list of commissioned workers, not a question to the other machines.
  */
 import { createHash } from 'node:crypto';
 import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
+import { KNOWN_CODEX_MODEL_IDS } from './ModelTierEscalation.js';
 import type { QuotaAwareScheduler } from './QuotaAwareScheduler.js';
 import type { SessionManager } from './SessionManager.js';
 import { isLocallyExecutable, type SubscriptionAccount } from './SubscriptionPool.js';
@@ -37,6 +41,23 @@ export const STANDING_RULE_PRINCIPAL = 'standing-rule';
 const WORKER_SETTING = `${STANDING_RULE_PRINCIPAL}:worker`;
 const SETTINGS = ['model', 'thinkingMode', 'effort'];
 
+/** The mark of an ordered change of model. It is not a mark of the standing rule on purpose: who chose the engine and the other
+ *  settings stays unknown, so this change must not open them. */
+export const ORDERED_MODEL_MARK = 'ordered-model';
+/** The newest stable GPT 6 Sol after 6.1 that this version knows to run. Another major version is another decision. */
+const newestSol = (): string | undefined => KNOWN_CODEX_MODEL_IDS
+  .flatMap((id) => { const v = /^gpt-6\.(\d+)-sol$/.exec(id); return v && Number(v[1]) > 1 ? [{ id, n: Number(v[1]) }] : []; })
+  .sort((a, b) => b.n - a.n)[0]?.id;
+/**
+ * From which model, on its engine, to which one; and the fingerprint of the whole text that ordered it. `from` = whose choice
+ * the order replaces. The general token proves nobody. The first order names every session on that model, so it need not; the
+ * second does not say that, so a token there may stand for the owner's own pick and stays.
+ */
+const ORDERED_MODELS: Record<string, { framework: string; to: () => string | undefined; from: string[]; sha256: string }> = {
+  'gpt-6.1-sol': { framework: CODEX_CLI_FRAMEWORK, to: newestSol, from: ['api-token', SET_AT_CREATION], sha256: '2e3bfa4d2203dceadb5c3fc950cfd3c9e1b19a8d40417c7ef89dfa4d02d4c105' },
+  'claude-fable-5-2': { framework: CLAUDE_CODE_FRAMEWORK, to: () => 'claude-opus-5-6', from: [SET_AT_CREATION], sha256: '5928ee0dcd732322c4a507d32f6d3f4ab5e7b6b8c2ed0c3e858a0079a658c5e0' },
+};
+
 /** `topicProfiles.standingEngineRule`. Absent = the rule does not exist. */
 export interface StandingEngineRule { topicId: number; messageId: number; workerTopics: number[] }
 
@@ -52,6 +73,8 @@ export interface StandingRuleLog {
 
 export interface StandingEngineRuleDeps {
   rule: () => unknown;
+  /** `topicProfiles.orderedModels`: where each order stands, by the model it moves away from. */
+  orderedModels: () => unknown;
   ownerUid: () => string | null;
   verifiedOperatorUid: (topicId: number) => string | null;
   /** The raw binding of a conversation, verified or not. */
@@ -62,7 +85,7 @@ export interface StandingEngineRuleDeps {
   runsStandingSession: (topicId: number) => boolean;
   engine: (topicId: number) => { framework: string; setBy: string | null };
   /** Changes with every write to the profile; waiting = a pin is parked, or a change is recorded and not applied. */
-  profile: (topicId: number) => { revision: string; waiting: boolean };
+  profile: (topicId: number) => { revision: string; waiting: boolean; model: string | null; chosenAt: string | null };
   /** There are usable Codex accounts, and a current reading shows every one of them at its limit. */
   codexFull: () => boolean;
   /** The Claude account the server would choose has room by a current reading, also for this model. */
@@ -82,7 +105,10 @@ function parseRule(raw: unknown): StandingEngineRule | null {
 
 /** Is this one of our own working conversations, by everything except its log? */
 function foreign(topicId: number, rule: StandingEngineRule, deps: StandingEngineRuleDeps): string | null {
-  if (!rule.workerTopics.includes(topicId)) return 'not-a-worker-conversation';
+  return rule.workerTopics.includes(topicId) ? notOurs(topicId, deps) : 'not-a-worker-conversation';
+}
+
+function notOurs(topicId: number, deps: StandingEngineRuleDeps): string | null {
   if (deps.hasBinding(topicId) || deps.confined(topicId) !== false) return 'someone-elses-or-unknown';
   return deps.runsStandingSession(topicId) ? null : 'no-standing-session';
 }
@@ -107,9 +133,18 @@ function objection(topicId: number, rule: StandingEngineRule, model: string | nu
   if (!deps.claudeHasRoom(model)) return 'no-measured-room-at-the-destination';
   const other = foreign(topicId, rule, deps);
   if (other) return other;
+  return outsideTheOwners(rule.topicId, deps);
+}
+
+function outsideTheOwners(topicId: number, deps: StandingEngineRuleDeps): string | null {
   const owner = deps.ownerUid();
-  if (!owner || deps.verifiedOperatorUid(rule.topicId) !== owner || deps.confined(rule.topicId) !== false) return 'instruction-not-in-the-owners-conversation';
-  return null;
+  return owner && deps.verifiedOperatorUid(topicId) === owner && deps.confined(topicId) === false ? null : 'instruction-not-in-the-owners-conversation';
+}
+
+/** Is the row that was found the owner's own, and word for word the accepted instruction? */
+function unproven(row: LogRowLike | null, sha256: string, deps: StandingEngineRuleDeps): string | null {
+  if (!row || !isOperatorsOwnRow(row, deps.ownerUid() ?? '')) return 'instruction-not-found';
+  return createHash('sha256').update(String(row.text ?? '').trim()).digest('hex') === sha256 ? null : 'not-that-instruction';
 }
 
 export async function standingEngineRuleAllows(topicKey: string, patch: Record<string, unknown>, deps: StandingEngineRuleDeps): Promise<StandingRuleVerdict> {
@@ -133,8 +168,8 @@ export async function standingEngineRuleAllows(topicKey: string, patch: Record<s
     const before = versions();
     const log = await deps.readLog(topicId, rule);
     if (!setting) {
-      if (!log.instruction || !isOperatorsOwnRow(log.instruction, deps.ownerUid() ?? '')) return no('instruction-not-found');
-      if (createHash('sha256').update(String(log.instruction.text ?? '').trim()).digest('hex') !== INSTRUCTION_SHA256) return no('not-that-instruction');
+      const missing = unproven(log.instruction, INSTRUCTION_SHA256, deps);
+      if (missing) return no(missing);
     }
     // A worker may never have posted a line, so a setting does not ask for one.
     if (!log.reachesBack || (log.rows === 0 && !setting)) return no('log-incomplete');
@@ -155,9 +190,49 @@ export async function standingEngineRuleAllows(topicKey: string, patch: Record<s
   }
 }
 
+/** May an agent make the one change of model the owner ordered for every conversation? Everything else about it stays as it is. */
+export async function orderedModelAllows(topicKey: string, patch: Record<string, unknown>, deps: StandingEngineRuleDeps): Promise<StandingRuleVerdict> {
+  const no = (reason: string): StandingRuleVerdict => ({ ok: false, reason });
+  try {
+    const topicId = Number(topicKey);
+    const from = deps.profile(topicId).model ?? '';
+    const order = Object.hasOwn(ORDERED_MODELS, from) ? ORDERED_MODELS[from]! : null;
+    if (!order || typeof patch.model !== 'string' || patch.model !== order.to() || Object.keys(patch).length !== 1) return no('not-an-ordered-model');
+    const place = () => (deps.orderedModels() as Record<string, unknown> | undefined)?.[from];
+    if (place() === undefined) return no('not-an-ordered-model');
+    const at = parseRule({ ...(place() as object), workerTopics: [] });
+    if (!at) return no('order-unreadable');
+    const objects = (): string | null => {
+      const { framework, setBy } = deps.engine(topicId);
+      if (framework !== order.framework) return 'not-on-that-engine';
+      if (!setBy || !order.from.includes(setBy)) return 'settings-were-chosen-or-unknown';
+      if (deps.profile(topicId).waiting) return 'another-setting-is-waiting';
+      return notOurs(topicId, deps) ?? outsideTheOwners(at.topicId, deps);
+    };
+    const against = objects();
+    if (against) return no(against);
+
+    const read = JSON.stringify(place());
+    const versions = () => `${deps.logVersion(topicId)}:${deps.logVersion(at.topicId)}:${deps.profile(topicId).revision}`;
+    const before = versions();
+    const chosenAt = Date.parse(deps.profile(topicId).chosenAt ?? '');
+    const log = await deps.readLog(topicId, at);
+    const missing = unproven(log.instruction, order.sha256, deps);
+    if (missing) return no(missing);
+    if (!(chosenAt < Date.parse(log.instruction!.timestamp))) return no('chosen-after-the-order');
+    if (!log.reachesBack) return no('log-incomplete');
+    if (log.others > 0) return no('a-person-wrote-there');
+    return { ok: true, authorizedBy: `${ORDERED_MODEL_MARK}:${at.topicId}:${at.messageId}`, stillHolds: () => JSON.stringify(place()) === read && versions() === before && objects() === null };
+  } catch (err) {
+    // @silent-fallback-ok — not silent: the refusal carries the reason, and the write stays refused as without an order.
+    return no(`unreadable: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /** The parts of the running server the rule reads. */
 export interface StandingEngineRuleParts {
   rule: () => unknown;
+  orderedModels: () => unknown;
   telegram: () => {
     getOwnerUserId(): number | null | undefined;
     getSessionForTopic(topicId: number): string | null;
@@ -179,6 +254,7 @@ export function bindStandingEngineRule(p: StandingEngineRuleParts): (topicKey: s
   const assess = (a: SubscriptionAccount, model: string | null) => assessAccount(a, { nowMs: Date.now(), softThresholdPct: p.fullAtPct(), fableBinding: classifyLaunchModel(model) === 'fable' });
   const deps: StandingEngineRuleDeps = {
     rule: p.rule,
+    orderedModels: p.orderedModels,
     ownerUid: () => { const o = p.telegram()?.getOwnerUserId(); return typeof o === 'number' && o > 0 ? String(o) : null; },
     verifiedOperatorUid: (t) => p.operators()?.getOperator(t)?.uid ?? null,
     hasBinding: (t) => { const store = p.operators(); return !store || !!store.getBinding(t); },
@@ -188,7 +264,7 @@ export function bindStandingEngineRule(p: StandingEngineRuleParts): (topicKey: s
       return !!session && p.sessions.getStandingSessions().includes(`topic:${t}`) && p.sessions.isSessionAlive(session);
     },
     engine: (t) => ({ framework: p.resolver.resolve(String(t)).framework, setBy: p.profiles.resolve(t)?.updatedBy ?? null }),
-    profile: (t) => { const e = p.profiles.get(t); return { revision: JSON.stringify(e), waiting: !!e?.parked || !!e?.intendedProfile }; },
+    profile: (t) => { const e = p.profiles.get(t); return { revision: JSON.stringify(e), waiting: !!e?.parked || !!e?.intendedProfile, model: e?.current?.model ?? null, chosenAt: e?.current?.updatedAt ?? null }; },
     codexFull: () => {
       // That the choice finds none proves nothing alone: accounts that are switched off or excluded also end in none.
       // One marked rate-limited counts, but by its reading like the others.
@@ -204,5 +280,10 @@ export function bindStandingEngineRule(p: StandingEngineRuleParts): (topicKey: s
     readLog: (t, wanted) => { const tg = p.telegram(); return tg ? tg.readForStandingRule(t, wanted) : Promise.reject(new Error('no message log')); },
     logVersion: (t) => { const tg = p.telegram(); if (!tg) throw new Error('no message log'); return tg.getTopicContentVersion(t); },
   };
-  return (topicKey, patch) => standingEngineRuleAllows(topicKey, patch, deps);
+  return async (topicKey, patch) => {
+    const standing = await standingEngineRuleAllows(topicKey, patch, deps);
+    if (standing.ok) return standing;
+    const ordered = await orderedModelAllows(topicKey, patch, deps);
+    return ordered.ok || ordered.reason !== 'not-an-ordered-model' ? ordered : standing;
+  };
 }

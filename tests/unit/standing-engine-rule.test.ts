@@ -6,20 +6,26 @@ import { describe, expect, it, vi } from 'vitest';
 import type { StandingEngineRuleDeps, StandingRuleLog } from '../../src/core/standingEngineRule.js';
 
 const ACCEPTED = 'invented instruction for this test';
+const FINGERPRINTS: Record<string, string> = {
+  [ACCEPTED]: '6f83451917e64d38563dfce849ae3987ec3592745405ab171b2845c329fdbe52',
+  'invented order, first model': '2e3bfa4d2203dceadb5c3fc950cfd3c9e1b19a8d40417c7ef89dfa4d02d4c105',
+  'invented order, second model': '5928ee0dcd732322c4a507d32f6d3f4ab5e7b6b8c2ed0c3e858a0079a658c5e0',
+};
 vi.mock('node:crypto', async (load) => {
   const real = await load<typeof import('node:crypto')>();
-  return { ...real, createHash: () => { let t = ''; const h = { update: (s: string) => { t += s; return h; }, digest: () => (t === ACCEPTED ? '6f83451917e64d38563dfce849ae3987ec3592745405ab171b2845c329fdbe52' : `other:${t}`) }; return h; } };
+  return { ...real, createHash: () => { let t = ''; const h = { update: (s: string) => { t += s; return h; }, digest: () => FINGERPRINTS[t] ?? `other:${t}` }; return h; } };
 });
-const { standingEngineRuleAllows } = await import('../../src/core/standingEngineRule.js');
+const { orderedModelAllows, standingEngineRuleAllows } = await import('../../src/core/standingEngineRule.js');
 
 const WORKER = 42;
 const row = (over: Record<string, unknown> = {}) => ({ messageId: 7, topicId: 5, text: `${ACCEPTED}\n`, timestamp: '2026-01-02T00:00:00Z', fromUser: true, telegramUserId: 9, forwarded: false, authorship: 'human', ...over });
 const log = (over: Partial<StandingRuleLog> = {}): StandingRuleLog => ({ instruction: row(), rows: 3, others: 0, reachesBack: true, ...over });
+const profile = (over: Partial<ReturnType<StandingEngineRuleDeps['profile']>> = {}) => ({ revision: 'r1', waiting: false, model: null, chosenAt: null, ...over });
 function deps(over: Partial<StandingEngineRuleDeps> = {}): StandingEngineRuleDeps {
   return {
     rule: () => ({ topicId: 5, messageId: 7, workerTopics: [WORKER] }),
     ownerUid: () => '9', verifiedOperatorUid: (t) => (t === 5 ? '9' : null), hasBinding: () => false, confined: () => false,
-    runsStandingSession: () => true, profile: () => ({ revision: 'r1', waiting: false }), engine: () => ({ framework: 'codex-cli', setBy: 'system:dashboard-create' }),
+    runsStandingSession: () => true, profile: () => profile(), orderedModels: () => undefined, engine: () => ({ framework: 'codex-cli', setBy: 'system:dashboard-create' }),
     codexFull: () => true, claudeHasRoom: () => true, readLog: async () => log(), logVersion: () => 1, ...over,
   };
 }
@@ -116,7 +122,7 @@ describe('model, thinking mode and effort of a worker conversation', () => {
     ['settings-were-chosen-or-unknown', { engine: () => ({ framework: 'codex-cli', setBy: 'telegram:9' }) }],
     ['settings-were-chosen-or-unknown', { engine: () => ({ framework: 'codex-cli', setBy: 'api-token' }) }],
     ['settings-were-chosen-or-unknown', { engine: () => ({ framework: 'codex-cli', setBy: null }) }],
-    ['another-setting-is-waiting', { profile: () => ({ revision: 'r1', waiting: true }) }],
+    ['another-setting-is-waiting', { profile: () => profile({ waiting: true }) }],
     ['someone-elses-or-unknown', { hasBinding: () => true }],
     ['someone-elses-or-unknown', { confined: () => true }],
     ['someone-elses-or-unknown', { confined: () => null }],
@@ -130,6 +136,78 @@ describe('model, thinking mode and effort of a worker conversation', () => {
   it('carries no other field, no reset, and no engine beside it', async () => {
     for (const patch of [{}, { thinkingMode: null }, { modelTier: 'high' }, { thinkingMode: 'high', messageOriginDisplay: 'x' }, { framework: 'codex-cli', model: 'gpt-6.2-sol' }]) {
       expect(await ask(quiet, patch)).toEqual({ ok: false, reason: 'not-a-move-off-codex' });
+    }
+  });
+});
+
+describe('a model the owner ordered away in every conversation', () => {
+  const OLDER = '2026-01-01T00:00:00Z'; // one day before the order
+  const places = { 'gpt-6.1-sol': { topicId: 5, messageId: 7 }, 'claude-fable-5-2': { topicId: 5, messageId: 7 } };
+  const sol: Partial<StandingEngineRuleDeps> = {
+    rule: () => undefined, orderedModels: () => places, codexFull: () => false, claudeHasRoom: () => false,
+    engine: () => ({ framework: 'codex-cli', setBy: 'api-token' }), profile: () => profile({ model: 'gpt-6.1-sol', chosenAt: OLDER }),
+    readLog: async () => log({ instruction: row({ text: 'invented order, first model' }) }),
+  };
+  const change = (over: Partial<StandingEngineRuleDeps> = {}, patch: Record<string, unknown> = { model: 'gpt-6.2-sol' }) => {
+    expect(typeof orderedModelAllows).toBe('function');
+    return orderedModelAllows(String(WORKER), patch, deps({ ...sol, ...over }));
+  };
+
+  it('the older choice moves to the ordered model, on its engine, under a mark that is not the standing rule\'s', async () => {
+    expect(await change()).toMatchObject({ ok: true, authorizedBy: 'ordered-model:5:7' });
+    expect(await change({
+      engine: () => ({ framework: 'claude-code', setBy: 'system:dashboard-create' }), profile: () => profile({ model: 'claude-fable-5-2', chosenAt: OLDER }),
+      readLog: async () => log({ instruction: row({ text: 'invented order, second model' }) }),
+    }, { model: 'claude-opus-5-6' })).toMatchObject({ ok: true });
+  });
+
+  it.each<[string, Partial<StandingEngineRuleDeps>]>([
+    ['not-an-ordered-model', { profile: () => profile({ model: 'gpt-6-sol', chosenAt: OLDER }) }],
+    ['not-an-ordered-model', { profile: () => profile({ model: 'claude-fable-5-1', chosenAt: OLDER }) }],
+    ['not-an-ordered-model', { orderedModels: () => undefined }],
+    ['order-unreadable', { orderedModels: () => ({ 'gpt-6.1-sol': { topicId: 5 } }) }],
+    ['not-on-that-engine', { engine: () => ({ framework: 'claude-code', setBy: 'api-token' }) }],
+    ['settings-were-chosen-or-unknown', { engine: () => ({ framework: 'codex-cli', setBy: 'telegram:9' }) }],
+    ['settings-were-chosen-or-unknown', { engine: () => ({ framework: 'codex-cli', setBy: null }) }],
+    ['settings-were-chosen-or-unknown', { engine: () => ({ framework: 'claude-code', setBy: 'api-token' }), profile: () => profile({ model: 'claude-fable-5-2', chosenAt: OLDER }) }],
+    ['another-setting-is-waiting', { profile: () => profile({ model: 'gpt-6.1-sol', chosenAt: OLDER, waiting: true }) }],
+    ['someone-elses-or-unknown', { hasBinding: () => true }],
+    ['someone-elses-or-unknown', { confined: (t) => (t === WORKER ? null : false) }],
+    ['no-standing-session', { runsStandingSession: () => false }],
+    ['instruction-not-in-the-owners-conversation', { verifiedOperatorUid: () => '8' }],
+    ['instruction-not-found', { readLog: async () => log({ instruction: row({ forwarded: true, text: 'invented order, first model' }) }) }],
+    ['not-that-instruction', { readLog: async () => log({ instruction: row({ text: 'invented order, second model' }) }) }],
+    ['chosen-after-the-order', { profile: () => profile({ model: 'gpt-6.1-sol', chosenAt: '2026-01-03T00:00:00Z' }) }],
+    ['chosen-after-the-order', { profile: () => profile({ model: 'gpt-6.1-sol', chosenAt: null }) }],
+    ['log-incomplete', { readLog: async () => log({ instruction: row({ text: 'invented order, first model' }), reachesBack: false }) }],
+    ['a-person-wrote-there', { readLog: async () => log({ instruction: row({ text: 'invented order, first model' }), others: 1 }) }],
+  ])('an ordered model stays refused: %s', async (reason, over) => {
+    const fable = over.profile?.(WORKER).model === 'claude-fable-5-2';
+    expect(await change(over, { model: fable ? 'claude-opus-5-6' : 'gpt-6.2-sol' })).toEqual({ ok: false, reason });
+  });
+
+  it('carries that one model alone: no other one, no second field, no reset', async () => {
+    for (const patch of [{ model: 'gpt-6-sol' }, { model: 'gpt-6.3-astra' }, { model: null }, { model: 'gpt-6.2-sol', effort: 'high' }, { model: 'gpt-6.2-sol', framework: 'codex-cli' }]) {
+      expect(await change({}, patch)).toEqual({ ok: false, reason: 'not-an-ordered-model' });
+    }
+  });
+
+  it('what arrives after the read ends this permission too: a message on either side, another choice, another owner, a removed setting', async () => {
+    const later: Array<(d: StandingEngineRuleDeps) => void> = [
+      (d) => { d.logVersion = (t) => (t === WORKER ? 2 : 1); },
+      (d) => { d.logVersion = (t) => (t === 5 ? 2 : 1); },
+      (d) => { d.profile = () => profile({ revision: 'r2', model: 'gpt-6.1-sol', chosenAt: OLDER }); },
+      (d) => { d.verifiedOperatorUid = () => null; },
+      (d) => { d.orderedModels = () => undefined; },
+    ];
+    expect(typeof orderedModelAllows).toBe('function');
+    for (const arrive of later) {
+      const d = deps(sol);
+      const v = await orderedModelAllows(String(WORKER), { model: 'gpt-6.2-sol' }, d);
+      if (!v.ok) throw new Error(v.reason);
+      expect(v.stillHolds()).toBe(true);
+      arrive(d);
+      expect(v.stillHolds()).toBe(false);
     }
   });
 });

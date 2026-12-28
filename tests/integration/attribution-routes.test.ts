@@ -327,9 +327,20 @@ describe('B23 through checkOutboundMessage', () => {
     expect(h.sent).toEqual(['That is my own rule, so no.']);
   });
 
+  it('record delivers an unmarked credit without spending a send call or writing an unchecked row', async () => {
+    const evaluate = vi.fn(async () => claims([credit()]));
+    const h = await start(() => PASS, 'record', {}, evaluate);
+    const r = await h.reply('Justin told me to stop.');
+    expect(r.status).toBe(200);
+    expect(h.sent).toEqual(['Justin told me to stop.']);
+    expect(h.runtime.budget.snapshot().counters).toMatchObject({ checks: 0, judgeCalls: 0, prefilterSkipped: 1 });
+    expect(evaluate).not.toHaveBeenCalled();
+    expect(h.runtime.ledger.rows()).toEqual([]);
+  });
+
   it('record: B23 is off, and the verdict after delivery is the would-hold measurement', async () => {
     const h = await start(() => PASS, 'record', {}, async () => claims([credit()]));
-    const r = await h.reply('Justin told me to stop.');
+    const r = await h.reply('Justin told me to stop. Another claim [my inference]');
     expect(r.status).toBe(200);
     expect(h.prompts[0]).not.toContain('B23_UNSOURCED_ATTRIBUTION');
     await vi.waitFor(() => expect(h.runtime.ledger.rows().some((stored) => stored.surface === 'send' && stored.verdict === 'unsourced')).toBe(true));
@@ -379,6 +390,18 @@ describe('Threadline and memory routes', () => {
     // The commitment nudge on the same message is joined, not hidden.
     expect(result.body.advisory).toContain('reads like a commitment');
     expect(runtime.ledger.rows()[0]).toMatchObject({ surface: 'threadline', verdict: 'unsourced' });
+  });
+
+  it('record stores unmarked memory text without requesting a judgment even when the model is offline', async () => {
+    const agent = makeAgent();
+    const runtime = runtimeFor(agent, async () => claims([]), { intelligence: null }, 'record');
+    const remember = vi.fn(() => 'id-1');
+    const { url } = await serve(agent, { attribution: runtime, semanticMemory: { remember } });
+    const content = 'Justin told me to stop.';
+    const result = await postJson(`${url}/semantic/remember`, { type: 'fact', name: 'n', content, confidence: 1, source: 's' });
+    expect(result.status).toBe(200);
+    expect(remember).toHaveBeenCalledWith(expect.objectContaining({ content }));
+    expect(runtime.status()).toMatchObject({ counters: { checks: 0, prefilterSkipped: 1 }, uncheckedRows: 0, ledgerRows: 0 });
   });
 
   it('memory routes check in the background and leave the stored text alone', async () => {
