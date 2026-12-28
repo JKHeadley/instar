@@ -391,7 +391,7 @@ export interface CodexCallAccount {
 
 /** True when this attempt must use the subscription account's file credentials only. */
 function isSubscriptionOnly(options: IntelligenceOptions | undefined, account: CodexCallAccount | null): boolean {
-  return options?.requiredRoute !== undefined || account?.subscriptionOnly === true;
+  return options?.singleSubscription === true || options?.requiredRoute !== undefined || account?.subscriptionOnly === true;
 }
 
 /** The neutral account-scoped wall: the breaker records it without opening (CMT-2876). */
@@ -400,6 +400,7 @@ function poolAccountWalled(cause: unknown): AccountUsageLimitedError {
 }
 
 export class CodexCliIntelligenceProvider implements IntelligenceProvider {
+  readonly singleSubscription = true;
   readonly frameworkId = 'codex-cli';
   private readonly codexPath: string;
   /** @see CodexCliIntelligenceProviderOptions.resolveAccount */
@@ -533,7 +534,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
 
     let execJson: boolean;
     try {
-      execJson = this.resolveExecJson();
+      execJson = options?.singleSubscription || this.resolveExecJson();
     } catch {
       execJson = execJsonEnvDefault(); // a throwing resolver must not take the call down
     }
@@ -549,7 +550,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
       // (and opens the shared breaker) while another Codex account has room.
       // Never for a caller-named account (accountOverride / requiredRoute): that choice
       // belongs to the caller. Never on ambient or the same account: same wall.
-      if (!account || options?.accountOverride || options?.signal?.aborted) throw error;
+      if (options?.singleSubscription || !account || options?.accountOverride || options?.signal?.aborted) throw error;
       if (!isCodexUsageLimitMessage(error instanceof Error ? error.message : String(error))) throw error;
       // From here the pooled account is walled. Every way out that is not a successful
       // retry throws the neutral account-scoped error, so one account's limit never opens
@@ -640,7 +641,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
       return await this.evaluateWithModel(prompt, options, model, execJson, account);
     } catch (error) {
       if (
-        !options?.strictModelPin &&
+        !options?.singleSubscription && !options?.strictModelPin &&
         model !== CODEX_CHATGPT_FALLBACK_MODEL &&
         classifyCodexErrorMessage((error as Error).message) === 'unsupported' &&
         KNOWN_CODEX_MODEL_IDS.includes(CODEX_CHATGPT_FALLBACK_MODEL)
@@ -719,7 +720,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
       // redundant but the hygiene intent is preserved by the allowlist.
       const childEnv = buildCodexChildEnv(
         account ? { codexHome: account.configHome, subscriptionOnly: isSubscriptionOnly(options, account) }
-          : { subscriptionOnly: options?.requiredRoute !== undefined },
+          : { subscriptionOnly: isSubscriptionOnly(options, null) },
       );
 
       if (options?.signal?.aborted) {
@@ -818,7 +819,8 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
     try {
       const args = [
         'exec',
-        ...(account && isSubscriptionOnly(options, account) ? ['-c', 'cli_auth_credentials_store="file"'] : []),
+        ...(options?.singleSubscription ? ['-c', 'forced_login_method="chatgpt"', '-c', 'model_provider="openai"'] : []),
+        ...((account || options?.singleSubscription) && isSubscriptionOnly(options, account) ? ['-c', 'cli_auth_credentials_store="file"'] : []),
         '--json',
         '--output-last-message',
         outFile,
@@ -839,7 +841,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
         signal: options?.signal,
         env: buildCodexChildEnv(
           account ? { codexHome: account.configHome, subscriptionOnly: isSubscriptionOnly(options, account) }
-            : { subscriptionOnly: options?.requiredRoute !== undefined },
+            : { subscriptionOnly: isSubscriptionOnly(options, null) },
         ), // Spec 12 Rule 1a — both modes
         prompt,
         onLine: (line) => {

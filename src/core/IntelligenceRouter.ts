@@ -1001,6 +1001,7 @@ export interface NatureRoutePlan {
 }
 
 export class IntelligenceRouter implements IntelligenceProvider {
+  readonly singleSubscription = true;
   private readonly cache = new Map<IntelligenceFramework, CachedFramework>();
 
   /** Unknown byFramework keys already warned about (warn ONCE per key, never per call). */
@@ -1358,6 +1359,19 @@ export class IntelligenceRouter implements IntelligenceProvider {
     options: IntelligenceOptions | undefined,
     decision: DecisionCallContext,
   ): Promise<string> {
+    // Select an eligible subscription before dispatch. No attempt on a key-backed
+    // provider and no second dispatch after a timeout or refusal.
+    if (options?.singleSubscription) {
+      const cfg = this.opts.resolveConfig();
+      const component = options.attribution?.component;
+      const first = this.resolveFramework(component, categoryForComponent(component), cfg);
+      if (options.requiredRoute || options.pinnedFramework) throw new Error('Conflicting subscription constraints');
+      for (const fw of new Set([first, ...(cfg?.failureSwap ?? [])])) {
+        const provider = this.resolveProvider(fw);
+        if (provider?.singleSubscription) return this.runAttempt(provider, prompt, decision);
+      }
+      throw new Error('No eligible subscription');
+    }
     // A spend-fenced caller must never enter category/nature routing or a failure tail.
     // Resolve the named door before the first attempt; absence fails without model spend.
     if (options?.requiredRoute) {

@@ -28315,6 +28315,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     });
     // identity-security piece 2b: the owner record on this machine (src/core/ownerRecordWiring.ts).
     ownerRecordWiring.wireOwnerRecordStore(config as never, coordinator.managers.identityManager);
+    ownerRecordWiring.startDeviceLossDelivery(config.stateDir, () => telegram, os.hostname());
 
     // ── ExternalHogSentinel (external-hog zombie auto-kill sentinel, CMT-1901) ──
     // Surfaces sustained EXTERNAL CPU hogs (broad observability) and auto-kills exactly
@@ -34064,7 +34065,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                 momentumFacet: (k) => (_projectMomentumFacet ? _projectMomentumFacet(k) : null),
                 momentumOwnedLocally: (key) => {
                   const topic = topicOf(key);
-                  return topic !== null && sessionOwnershipRegistry?.ownerOf(String(topic)) === meshSelfId;
+                  const owner = topic === null ? null : sessionOwnershipRegistry?.ownerOf(String(topic)) ?? null;
+                  return owner === null ? null : owner === meshSelfId; // null: nobody is known to own it
                 },
                 dashboardMomentumPacing: () => dashboardMomentumEnabled() ? {
                   repeatWakeFloorHours: liveConfig.get<unknown>('projectMomentum.repeatWakeFloorHours', undefined),

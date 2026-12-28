@@ -89,6 +89,7 @@ export interface AnthropicSubscriptionRouterOptions {
 const DEFAULT_SAFETY_MARGIN_FRACTION = 0.1;
 
 export class AnthropicSubscriptionRouter implements IntelligenceProvider {
+  readonly singleSubscription = true;
   readonly frameworkId = CLAUDE_CODE_FRAMEWORK;
   private readonly opts: AnthropicSubscriptionRouterOptions;
   private readonly safetyMarginFraction: number;
@@ -119,7 +120,7 @@ export class AnthropicSubscriptionRouter implements IntelligenceProvider {
   async evaluate(prompt: string, options?: IntelligenceOptions): Promise<string> {
     const component = options?.attribution?.component;
 
-    if (this.opts.mode === 'force') {
+    if (options?.singleSubscription || this.opts.mode === 'force') {
       this.opts.onRoute?.({ path: 'subscription-pool', reason: 'forced-subscription-mode', component });
       this.consultSliceForSubscription(options, component);
       // No fallback by design — force mode guarantees zero `claude -p`

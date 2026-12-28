@@ -11200,6 +11200,24 @@ export function createRoutes(ctx: RouteContext): Router {
     res.status(403).json({ error: 'not-available-to-this-session' });
     return false;
   };
+  // The browser supplies only messages it could already read. This route never opens a conversation.
+  // @write-domain:none — returns a summary text, stores nothing.
+  router.post('/inbox/summary', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!res.locals.fullAgentKey && !res.locals.dashboardScopedSession) {
+      res.status(403).json({ error: 'dashboard-session-required' }); return;
+    }
+    try {
+      if (!ctx.chunkBuilder) { res.status(503).json({ error: 'summary-unavailable' }); return; }
+      const summary = await ctx.chunkBuilder.inboxSummary(req.body);
+      if (!summary) { res.status(422).json({ error: 'incomplete-range' }); return; }
+      res.json({ summary });
+    } catch {
+      // @silent-fallback-ok: explicit 503 keeps the count and jump visible without leaking prompt details.
+      res.status(503).json({ error: 'summary-unavailable' });
+    }
+  });
+
   router.get('/topic/:id/chunks', (req, res) => {
     if (!ctx.contextLayers) {
       res.status(503).json({ error: 'context-budget layers not enabled on this agent', enableWith: 'contextBudget.enabled' });

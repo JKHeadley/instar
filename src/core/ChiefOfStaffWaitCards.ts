@@ -21,7 +21,7 @@
 import { createHash } from 'node:crypto';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import { compareHlc, COS_NOT_YET, COS_YES_CLOSE, isCosCloseQuestion, isCosNotYetQuestion, sameValue, SCHEMA_MAX, sha256Hex, type QuestionWriter } from './WorkCardStore.js';
-import { foldBindingState, hlcKey, ownerDecisionView, type BindingState, type ProjectCheckState, type UnionEntry, type CosVerdict } from './ChiefOfStaffStore.js';
+import { foldBindingState, hlcKey, isUnreadCheck, ownerDecisionView, type BindingState, type ProjectCheckState, type UnionEntry, type CosVerdict } from './ChiefOfStaffStore.js';
 import { deriveOwnerNeedsAskIdentity } from './OwnerNeedsWithdrawal.js';
 import type { WorkBoardService, WorkPrincipal } from './WorkBoardService.js';
 import type { BriefCheckStatus, By, CardBrief, CardFold, QuestionState } from './WorkCardStore.js';
@@ -87,7 +87,7 @@ function sourcesByProject(union: UnionEntry[]): Map<string, SourceRec[]> {
   const byRef = new Map<string, SourceRec & { ck: string }>();
   for (const e of union) {
     const d = ownerDecisionView(e.data);
-    if (typeof d.conversationKey !== 'string' || typeof d.recordKey !== 'string' || !isHlc(d.hlc)) continue;
+    if (typeof d.conversationKey !== 'string' || typeof d.recordKey !== 'string' || !isHlc(d.hlc) || isUnreadCheck(d)) continue;
     let rec: (SourceRec & { ck: string }) | null = null;
     if (d.recordType === 'check-event') rec = { ck: d.conversationKey, ref: d.recordKey, hlc: d.hlc, kind: 'check', at: String(d.at ?? ''), verdict: d.verdict as CosVerdict, note: typeof d.note === 'string' ? d.note : undefined, ...(typeof d.waitFacet === 'string' ? { waitFacet: d.waitFacet } : {}) };
     else if (d.recordType === 'binding-lifecycle') rec = { ck: d.conversationKey, ref: d.recordKey, hlc: d.hlc, kind: 'lifecycle', at: String(d.at ?? ''), event: String(d.event ?? ''), by: String(d.by ?? ''), ...(isHlc(d.bindingHlc) ? { bindingHlc: d.bindingHlc } : {}),

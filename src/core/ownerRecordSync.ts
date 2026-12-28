@@ -31,9 +31,9 @@ const BOOTSTRAP_FIRST_RETRY_MS = 15 * 60 * 1000;
 const BOOTSTRAP_MAX_RETRY_MS = 6 * 60 * 60 * 1000;
 const BOOTSTRAP_BREAKER_MS = 24 * 60 * 60 * 1000;
 
-export type OwnerRecordPushCmd = { type: 'owner-record-push'; entries: unknown[] };
+export type OwnerRecordPushCmd = { type: 'owner-record-push'; entries: unknown[]; deviceNotices?: unknown };
 /** `build` and `guards` are the puller's own signed statement (piece 2c §2); an older build sends neither. */
-export type OwnerRecordPullCmd = { type: 'owner-record-pull'; have: string[]; after: string | null; build?: string; guards?: string[] };
+export type OwnerRecordPullCmd = { type: 'owner-record-pull'; have: string[]; after: string | null; build?: string; guards?: string[]; deviceReceipt?: string };
 export interface OwnerRecordPullReply {
   entries: OwnerRecordEntry[];
   next: string | null;
@@ -60,6 +60,7 @@ export interface OwnerRecordPullReply {
 export interface ClaimPeerCheck { silent: string[]; enrolled: string[]; olderBuild: string[]; unvouched: string[] }
 
 export interface OwnerRecordSyncDeps {
+  deviceLoss?: import('./deviceLoss.js').DeviceLoss;
   store: OwnerRecordStore;
   agentId: string;
   selfMachineId: () => string | null;
@@ -173,6 +174,12 @@ export class OwnerRecordSync {
     const st = this.d.store.state();
     const m = this.d.store.enrolledMarker();
     const refuse = !this.peerMayHaveRecord(from);
+    if (!refuse && this.d.deviceLoss && this.d.peers().includes(from)) {
+      try {
+        const rows = this.d.deviceLoss.catchUp(from, cmd.deviceReceipt);
+        if (rows.length) void this.sendNotices(from, rows);
+      } catch { console.warn('[device-loss] Could not check pending receipts.'); }
+    }
     return {
       ...(refuse ? { entries: [], next: null, refused: 'build-not-confirmed' as const } : page),
       hasRecord: this.d.store.hasRecord(), head: st?.head ?? [], status: st?.status ?? 'none', genesis: st?.genesis ?? null, everEnrolled: !!st?.everEnrolled,
@@ -206,6 +213,19 @@ export class OwnerRecordSync {
     return out;
   }
 
+  private async sendNotices(peer: string, rows: unknown[]): Promise<void> {
+    try { await this.d.send(peer, { type: 'owner-record-push', entries: [], deviceNotices: rows }); }
+    catch { /* @silent-fallback-ok: receipt stays pending and the next signed pull retries */ }
+  }
+
+  async pushDeviceNotices(): Promise<void> {
+    const loss = this.d.deviceLoss;
+    if (!loss) return;
+    const rows = loss.history();
+    if (rows.length) await Promise.all(loss.pending(this.d.peers()).filter(p => this.peerMayHaveRecord(p))
+      .map(p => this.sendNotices(p, rows)));
+  }
+
   /** Accept a push: bounded, deduped, rate-limited per peer except for the checked revocation lane. */
   handlePush(from: string, cmd: OwnerRecordPushCmd): { ok: boolean; reason?: string; queued?: number } {
     this.heardVerified(from);
@@ -215,6 +235,14 @@ export class OwnerRecordSync {
       return { ok: false, reason: 'too-large' };
     }
     if (!this.peerMayGiveRecord(from)) return { ok: false, reason: 'build-not-confirmed' };
+    if (cmd.deviceNotices !== undefined) {
+      if (entries.length || !this.d.deviceLoss || !this.d.peers().includes(from) || !this.peerMayHaveRecord(from)) {
+        return { ok: false, reason: 'unconfirmed-device-notice' };
+      }
+      try { this.d.deviceLoss.accept(from, cmd.deviceNotices); }
+      catch { return { ok: false, reason: 'invalid-device-notice' }; }
+      return { ok: true, queued: 0 };
+    }
     const held = new Set(this.d.store.ids());
     const fresh = entries.filter((e) => { const id = safeId(e); return id !== null && !held.has(id); });
     if (fresh.length === 0) return { ok: true, queued: 0 };
@@ -342,6 +370,12 @@ export class OwnerRecordSync {
       let after: string | null = null;
       for (let i = 0; i < OWNER_RECORD_PAGES_PER_CYCLE; i++) {
         const pull: OwnerRecordPullCmd = { type: 'owner-record-pull', have: this.d.store.ids(), after, ...(this.d.selfBuild ? { build: this.d.selfBuild(), guards: this.d.selfGuards?.() ?? [] } : {}) };
+        if (this.d.deviceLoss && i === 0 && this.peerMayHaveRecord(peer)) {
+          try {
+            const ack = this.d.deviceLoss.received(peer);
+            if (ack) pull.deviceReceipt = ack;
+          } catch { console.warn('[device-loss] Cannot confirm the local copy.'); }
+        }
         const res: { ok: boolean; result?: unknown } = await this.d.send(peer, pull).catch(() => ({ ok: false }));
         const reply: OwnerRecordPullReply | null = res.ok ? parseReply(res.result) : null;
         if (!reply) { // unreachable, refused, or an older build: not an answer

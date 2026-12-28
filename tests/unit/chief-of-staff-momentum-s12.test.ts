@@ -246,6 +246,13 @@ describe('ChiefOfStaffLoop: a project confirmed on another machine', () => {
     await loop(w, twoMachines(w)).tick();
     expect(checkEvents(w).map((c) => c.verdict)).toEqual(['stalled']);
   });
+  it('a check that could not be made keeps its reason; a project that another machine owns leaves no record here', async () => {
+    const notes = async (extra: Partial<ChiefOfStaffLoopDeps>) => { const w = world(); bind(w); await loop(w, { ...twoMachines(w, () => null), ...extra }).tick(); return checkEvents(w).map((c) => c.note); };
+    expect(await notes({})).toEqual(['Momentum evidence is unknown here']);
+    expect(await notes({ momentumOwnedLocally: undefined })).toEqual(['Momentum evidence is unknown here']); // nobody is known to own it
+    expect(await notes({ momentumPacing: () => 'unknown' })).toEqual(['Momentum enrollment could not be checked']);
+    expect(await notes({ momentumOwnedLocally: () => false })).toEqual([]);
+  });
   it('a project edited on the other machine: the newest binding counts, as on the project page', () => {
     const w = world(); bind(w);
     const l = loop(w, twoMachines(w));
