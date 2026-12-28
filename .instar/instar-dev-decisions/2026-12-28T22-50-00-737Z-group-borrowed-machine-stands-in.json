@@ -1,0 +1,95 @@
+{
+  "ts": "2026-12-28T22:50:00.737Z",
+  "slug": "group-borrowed-machine-stands-in",
+  "headCommit": "72ddcd20bc895c416e9b502bda7e8127a87c758f",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 17,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/routineMainDispatch.ts"
+    ],
+    "addedLines": 11,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fbda7bd6346331868b6868835af6ae94ca7a6fa38adc1474ae33034da772d9fc",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/peerVerifier.test.ts",
+      "howCaught": "With the reservation off and the program named, the only running change must be handed to it; a run without it turns the case red."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One decision about where the tests of a change run, with cases for red, silence, no program, a file that needs a Mac, and the other machine still working.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T22-49-37-329Z-group-borrowed-machine-stands-in-341550d7.json",
+      "hash": "127ddfab3a03ac00ad1bf0b9a4939595d6c06fd3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-borrowed-machine-stands-in.md",
+      "hash": "a9bcd4fd663aa95bccc9235a47c6c551b0480b9f",
+      "stagedHash": "a9bcd4fd663aa95bccc9235a47c6c551b0480b9f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 171
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 88
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 824
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 8,
+        "deleted": 4,
+        "baseBlob": "da7812e767ec8cde3ecca6e2d24d318220e2ee06",
+        "stagedBlob": "3e61a67e8c9c5c77ebf0979d8672fe77ea14d23f"
+      },
+      {
+        "path": "src/localVerify/routineMainDispatch.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "df87ad2b9b0945fd3f7e04efb3a70a03db6dbcd3",
+        "stagedBlob": "331cbd22ad35e3c7939c99185d2ea7978ff0cded"
+      }
+    ]
+  }
+}
