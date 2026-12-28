@@ -7412,7 +7412,7 @@ export function createRoutes(ctx: RouteContext): Router {
 
   /**
    * Log a tone-gate decision. Structured output for the over-block audit tail.
-   * Writes to stderr so it's captured in the server log.
+   * One line in the server log: a length and a checksum, not the message's text.
    */
   function logToneGateDecision(entry: {
     text: string;
@@ -7431,7 +7431,8 @@ export function createRoutes(ctx: RouteContext): Router {
         channel: entry.channel,
         topicId: entry.topicId,
         textLen: entry.text.length,
-        textHead: entry.text.slice(0, 80),
+        // Two lines about the same text can be recognised without its words.
+        textSha: createHash('sha256').update(entry.text).digest('hex').slice(0, 12),
         pass: entry.result.pass,
         rule: entry.result.rule || null,
         failedOpen: entry.result.failedOpen || false,
@@ -7447,7 +7448,7 @@ export function createRoutes(ctx: RouteContext): Router {
         // the verdict it overrode. The structured evidence row is the rich
         // record, but it lives behind a separate feature gate that defaults to
         // recording nothing — so the audit that must never be absent belongs
-        // HERE, on the unconditional stderr line, not there.
+        // HERE, on the unconditional console line, not there.
         advisory: entry.result.advisory || false,
         advisoryOverridden: entry.result.advisoryOverridden || false,
         // Present only when the advisory disposition was withdrawn because its
@@ -7464,7 +7465,8 @@ export function createRoutes(ctx: RouteContext): Router {
           dupSim: entry.signals.duplicate?.similarity ?? null,
         },
       };
-      process.stderr.write(`[tone-gate] ${JSON.stringify(line)}\n`);
+      // console.warn, because logs/server.log keeps console lines only. The message itself never stands here.
+      console.warn(`[tone-gate] ${JSON.stringify(line)}`);
     } catch {
       // Logging must never throw
     }
