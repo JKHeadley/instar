@@ -6,7 +6,7 @@
  * notice — with an expired Claude login it moves the conversation to Codex and re-drives
  * the message with the "why it is late" line; a pinned conversation gets the one-tap ask.
  */
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -88,6 +88,22 @@ function wiring(stateDir: string, over: Partial<NeverSilentWiringInput> = {}) {
 }
 
 describe('never-silent conversations — production wiring', () => {
+  it('a waiting person hears one line after five minutes while a sign-in check hangs', async () => {
+    const { stateDir } = await boot();
+    vi.useFakeTimers();
+    const w = wiring(stateDir, { observeLoginExpired: () => new Promise(() => {}),
+      sessionFacts: () => ({ framework: 'claude-code', accountId: 'claude-monroe', configHome: '/h/monroe', alive: true, startedAt: 1 }) });
+    try {
+      w.ns.observeLogged('telegram', '7170', { messageId: '9', text: 'are you there?', fromUser: true });
+      w.ns.start();
+      const pass = async (ms: number) => { for (let i = 0; i < ms / 15_000; i++) { w.advance(15_000); await vi.advanceTimersByTimeAsync(15_000); } };
+      await pass(4.75 * 60_000);
+      expect(w.sent).toEqual([]);
+      await pass(10 * 60_000);
+      expect(w.sent.map((s) => s.text)).toEqual(["I haven't answered your last message yet."]);
+    } finally { w.ns.stop(); vi.useRealTimers(); }
+  });
+
   it('the route is mounted and answers 503 while the feature is off', async () => {
     const { server } = await boot();
     setNeverSilentInstance(null);
