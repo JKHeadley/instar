@@ -45,6 +45,7 @@ export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: 
   'ssh-bootstrap-advert': { cls: 'authority', why: 'asks to have its SSH key trusted' },
   'ssh-proof-publish': { cls: 'authority', why: 'publishes SSH trust proof' },
   'recovery-enrollment-advert': { cls: 'authority', why: 'enrols recovery material' },
+  'task-step': { cls: 'authority', why: 'uses an approval of the owner for one step' },
   'email-send-forward': { cls: 'authority', why: 'sends email as the agent' },
   'org-forward': { cls: 'authority', why: 'acts on the organisation for a machine' },
   'org-apply': { cls: 'authority', why: 'applies organisation membership' },

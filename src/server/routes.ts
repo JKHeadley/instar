@@ -1,5 +1,6 @@
 import { poolList, ListFailure } from './poolListRead.js';
 import { hostname } from 'node:os';
+import { digestOf, parseTaskStepRequest, publishSignedOnce, signerOf } from '../core/trustJourney/taskStep.js';
 import { tappedCard } from '../messaging/settledCard.js';
 import { unixSocketPath } from '../core/unixSocketPath.js';
 import { observeRejectedConversationReply } from './neverSilentRoutes.js';
@@ -42856,6 +42857,39 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.status(status).json(r.status === 'not-a-raise'
       ? { ...body, message: 'This change does not widen anything, so it needs no approval: apply it directly.' }
       : body);
+  });
+
+  // One approved task step (src/core/trustJourney/taskStep.ts): is this step approved, and is it mine to do? On another
+  // machine of the agent the same approval is found; nothing here approves, and who asks is never read from the body.
+  router.post('/trust/task-step', async (req, res) => {
+    if (!ctx.trustAccountPath) return res.status(503).json({ error: 'trust-account-path-unavailable' });
+    const conversation = (await callerSession(req, res))?.placeKey;
+    const request = parseTaskStepRequest({ op: 'claim', step: req.body?.step, recover: req.body?.recover });
+    if (!conversation || !request) return res.status(400).json({ error: conversation ? 'invalid-step' : 'no-conversation', message: 'Send { step: { operation: "sign-artifact", target, inputDigest, signer, account, destination, taskId, stepId, notAfter } } from a session with its own conversation.' });
+    const r = await ctx.trustAccountPath.taskStep(request, conversation);
+    if (r.answer !== 'ask') return res.json(r);
+    const { code: _code, ...ask } = r.ask as typeof r.ask & { code?: string };
+    res.status(202).json({ answer: 'ask', ask });
+  });
+  // The signed file is published once per assignment, after the holder has checked worker, input and signer.
+  router.post('/trust/task-step/done', async (req, res) => {
+    if (!ctx.trustAccountPath) return res.status(503).json({ error: 'trust-account-path-unavailable' });
+    const conversation = (await callerSession(req, res))?.placeKey;
+    const { approvalId, inputFile, signedFile } = (req.body ?? {}) as Record<string, unknown>;
+    if (!conversation || typeof inputFile !== 'string' || typeof signedFile !== 'string') return res.status(400).json({ error: 'invalid-result', message: 'Send { approvalId, inputFile, signedFile, signer } from the session the step was assigned to.' });
+    try {
+      const [inputDigest, signedDigest, signer] = await Promise.all([digestOf(inputFile), digestOf(signedFile), signerOf(signedFile)]);
+      // The first published file stays for good, so an untouched or unsigned copy must never become it.
+      if (signedDigest === inputDigest) return res.json({ answer: 'refused', reason: 'the signed file is the same as the input; keep a copy from before signing' });
+      if (signer === '') return res.json({ answer: 'refused', reason: 'the file is not signed' });
+      const request = parseTaskStepRequest({ op: 'done', approvalId, inputDigest, signer: signer ?? req.body.signer });
+      if (request?.op !== 'done') return res.status(400).json({ error: 'invalid-result' });
+      const may = await ctx.trustAccountPath.taskStep(request, conversation);
+      if (may.answer !== 'yours') return res.json(may);
+      const { file, outputDigest } = await publishSignedOnce(path.join(ctx.config.stateDir, 'signed-steps'), request.approvalId, signedFile);
+      const r = await ctx.trustAccountPath.taskStep({ ...request, outputDigest }, conversation);
+      res.json(r.answer === 'done' ? { ...r, file } : r);
+    } catch (err) { res.status(400).json({ error: 'unreadable-file', message: err instanceof Error ? err.message : String(err) }); }
   });
 
   // agent-work-cards-default §5 (b): withdraw an unanswered request the agent raised. Never approves anything; a
