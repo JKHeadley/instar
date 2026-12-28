@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-one-more-try-inside-the-run",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T15:43:58.359Z",
+  "artifactPath": "upgrades/side-effects/group-one-more-try-inside-the-run.md",
+  "artifactSha256": "d803a40512d337da693b36e83d6a09757733257adedd6010ff4266f7c8ce0e56",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/oneRetry.ts",
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/localVerify/orchestrator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One new file with the rules, five small places in the run, one setting, and six cases.",
+  "eli16Path": "upgrades/side-effects/one-more-try-inside-the-run.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-more-try-inside-the-run.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bf870c3137b6323f524cc3adff411f529b791ebb61c0e86c7d0af243cb4eb679",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T15:43:58.901Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/orchestrator.test.ts",
+      "howCaught": "A third failed case, a test file the change edits, a case saved before and an unreadable list of earlier tries must get no try, and a try over 60 seconds must count as failed; without these limits three cases turn red."
+    }
+  }
+}
