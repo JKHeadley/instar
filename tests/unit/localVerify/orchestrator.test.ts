@@ -1,7 +1,7 @@
 import { CAUSES_FILE_MAX_BYTES, FailureEvidence, FALLBACK_CAUSE_WITHHELD } from '../../../src/localVerify/failureEvidence.js';
 // safe-git-allow: test fixture setup — builds a throwaway repo for the directory-rename regression.
 // safe-fs-allow: test file — SafeFsExecutor used for tmpdir cleanup.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 /**
@@ -491,6 +491,22 @@ describe('runVerify — happy path', () => {
     const lanes = f.execCalls.filter((c) => c.args.includes('--config'));
     expect(lanes.length).toBe(LANE_PROCS); // unit, the integration shards, the e2e shards
     for (const l of lanes) expect(l.env.HUSKY).toBeUndefined();
+  });
+
+  it('leaves the download of the tunnel program out of every install, where the tested tree has the shell for it', async () => {
+    const shells = async (has: boolean) => {
+      const f = fake();
+      const { exists } = f.seams.fs;
+      f.seams.fs.exists = (p) => (p.endsWith('/scripts/install-without-tunnel.sh') ? has : exists(p));
+      await runVerify(input(), f.seams);
+      expect(f.execCalls.filter((c) => c.args[0] !== 'ci' && c.env.npm_config_script_shell)).toEqual([]);
+      return f.execCalls.filter((c) => c.args[0] === 'ci').map((c) => /\/scripts\/install-without-tunnel\.sh$/.test(c.env.npm_config_script_shell ?? ''));
+    };
+    expect(new Set(await shells(true))).toEqual(new Set([true]));
+    expect(new Set(await shells(false))).toEqual(new Set([false]));
+    const run = (name: string) => spawnSync(path.resolve(__dirname, '../../../scripts/install-without-tunnel.sh'), ['-c', 'echo ran; exit 3'], { env: { ...process.env, npm_package_name: name }, encoding: 'utf-8' });
+    expect([run('cloudflared').stdout, run('cloudflared').status]).toEqual(['', 0]);
+    expect([run('better-sqlite3').stdout, run('better-sqlite3').status]).toEqual(['ran\n', 3]);
   });
 
   it("keeps the operator's own locale when one is set", async () => {
