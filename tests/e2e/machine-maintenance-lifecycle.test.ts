@@ -94,12 +94,14 @@ describe('machine maintenance lifecycle', () => {
     const plans = {
       fleet: machineCarePlan({ enabledRaw: undefined, developmentAgent: undefined, throwaway: false }),
       development: machineCarePlan({ enabledRaw: undefined, developmentAgent: true, throwaway: false }),
+      practising: machineCarePlan({ enabledRaw: undefined, developmentAgent: undefined, byItselfRaw: 'dry-run', throwaway: false }),
       off: machineCarePlan({ enabledRaw: false, developmentAgent: true, throwaway: false }),
       throwaway: machineCarePlan({ enabledRaw: undefined, developmentAgent: true, throwaway: true }),
     };
     expect(plans).toEqual({
       fleet: { watch: true, wedge: false, ownerParts: false },
       development: { watch: true, wedge: true, ownerParts: true },
+      practising: { watch: true, wedge: true, ownerParts: true },
       off: { watch: false, wedge: false, ownerParts: false },
       throwaway: { watch: false, wedge: false, ownerParts: false },
     });

@@ -47,6 +47,16 @@ describe('machine maintenance on the fleet: the build plan server.ts follows', (
   it('development agent (control): everything it ran before', () => {
     expect(machineCarePlan({ enabledRaw: undefined, developmentAgent: true, throwaway: false })).toEqual({ watch: true, wedge: true, ownerParts: true });
   });
+  it('a machine whose owner set restarts by itself gets the judging parts, whatever the agent kind; no setting, off or another word adds nothing', () => {
+    const at = (byItselfRaw: unknown, more: { enabledRaw?: unknown; developmentAgent?: unknown; throwaway?: boolean } = {}) => machineCarePlan({ enabledRaw: undefined, developmentAgent: undefined, throwaway: false, ...more, byItselfRaw });
+    for (const word of ['on', 'dry-run']) {
+      expect(at(word), word).toEqual({ watch: true, wedge: true, ownerParts: true });
+      expect(at(word, { enabledRaw: false }), word).toEqual({ watch: false, wedge: false, ownerParts: false });
+      expect(at(word, { throwaway: true }), word).toEqual({ watch: false, wedge: false, ownerParts: false });
+    }
+    for (const other of [undefined, 'off', true, 'yes']) expect(at(other), String(other)).toEqual({ watch: true, wedge: false, ownerParts: false });
+    expect(at('off', { developmentAgent: true })).toEqual({ watch: true, wedge: true, ownerParts: true });
+  });
   it('explicit false: nothing, on either kind of agent', () => {
     expect(machineCarePlan({ enabledRaw: false, developmentAgent: undefined, throwaway: false })).toEqual({ watch: false, wedge: false, ownerParts: false });
     expect(machineCarePlan({ enabledRaw: false, developmentAgent: true, throwaway: false })).toEqual({ watch: false, wedge: false, ownerParts: false });
@@ -122,7 +132,7 @@ describe('machine maintenance on the fleet: production wiring uses these functio
   it('the switch and plan, not the development-agent gate', () => {
     expect(start).toBeGreaterThan(-1);
     expect(block).toContain("const mmEnabled = () => mmScope.isMachineMaintenanceEnabled(liveConfig.get<boolean | undefined>('machineMaintenance.enabled', undefined));");
-    expect(block).toContain("const mmPlan = mmScope.machineCarePlan({ enabledRaw: liveConfig.get<boolean | undefined>('machineMaintenance.enabled', undefined), developmentAgent: config.developmentAgent, throwaway });");
+    expect(block).toContain("const mmPlan = mmScope.machineCarePlan({ enabledRaw: liveConfig.get<boolean | undefined>('machineMaintenance.enabled', undefined), developmentAgent: config.developmentAgent, byItselfRaw: liveConfig.get<unknown>('machineMaintenance.byItself', undefined), throwaway });");
     expect(block).toContain('if (mmPlan.watch) {');
     expect(src).not.toMatch(/resolveDevAgentGate\([^)]*machineMaintenance/);
   });
