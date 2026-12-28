@@ -705,7 +705,7 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
     });
   }
 
-  // POST /topic-profile/new-topic-default — the "default for dashboard-created
+  // POST /topic-profile/new-topic-default — the "default for new
   // topics" record (docs/specs/dashboard-door-model-controls.md §3.2/§7).
   // Machine-local in v1 by declared posture: migrating-to-unified, tracked in
   // issue #2085 (expires 2027-03-25); the surface reports replication:"local-only".
@@ -718,7 +718,7 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
       logical: 'per-machine-path',
       onSharedGitSyncedPath: false,
       fileLevel: 'git-sync-excluded',
-      note: 'state/new-topic-default-profile.json is read only by THIS machine\'s /sessions/create; each machine keeps its own default until the replicated record (#2085) lands',
+      note: 'state/new-topic-default-profile.json is read only by THIS machine, for sessions made in the dashboard or app and topics a person makes in Telegram; each machine keeps its own default until the replicated record (#2085) lands',
     },
   });
 

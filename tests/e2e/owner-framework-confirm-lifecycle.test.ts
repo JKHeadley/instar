@@ -29,14 +29,16 @@ const AUTH = 'owner-framework-lifecycle-fixture';
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-function harness() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-framework-lifecycle-'));
+type Delivered = Map<string, { source: number; receipt: number }>;
+/** With `before`, a new server on the same disk: what a restart leaves. */
+function harness(before?: { dir: string; delivered: Delivered }) {
+  const dir = before?.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'owner-framework-lifecycle-'));
   const stateDir = path.join(dir, '.instar');
   fs.mkdirSync(path.join(stateDir, 'state'), { recursive: true });
   const config = { projectName: 'owner-framework-lifecycle', agentName: 'Test Agent', projectDir: dir, stateDir, port: 0, authToken: AUTH, developmentAgent: true } as InstarConfig;
   const store = new TopicProfileStore({ stateFilePath: path.join(stateDir, 'state', 'topic-profiles.json'), isDryRun: () => true });
   const resolver = new TopicProfileResolver({ store, defaultFramework: () => 'claude-code', configTopicFrameworks: () => ({}), configProfileDefaults: () => ({}), frameworkDefaultModels: () => ({}), tierEscalationConfig: () => undefined, localModelBinding: () => null, frameworkBinaryPath: () => null });
-  const slots = new ProfileConfirmSlots();
+  const slots = new ProfileConfirmSlots({ proposalFile: path.join(stateDir, 'state', 'machine-local', 'profile-questions.json') });
   const telegram = new TelegramAdapter({ token: '123:lifecycle-fixture', chatId: '-1001', ownerUserId: OWNER, authorizedUserIds: [OWNER] }, stateDir, { suppressLifelineAutoCreate: true });
   vi.spyOn(telegram, 'getTopicName').mockImplementation(id => id === TARGET ? 'Project Work' : id === SOURCE ? 'Planning' : null);
   const gate = new NotificationSelectivityGate(stateDir, 'test-machine', () => ({ enabled: true, dryRun: false }));
@@ -51,10 +53,12 @@ function harness() {
   const respawns: string[] = [];
   const surface = new TopicProfileWriteSurface({ store, resolver, regime: () => ({ enabled: false, dryRun: true }), boundOperator: key => server.getTopicOperatorStore()?.getOperator(key) ?? null, localModelBinding: () => null, legacyFrameworkRespawn: async key => { respawns.push(key); return { respawned: true }; }, disclose: async () => {}, audit: () => 'seq-owner-confirm' });
   server = new AgentServer({ config, sessionManager: createMockSessionManager() as any, state: new StateManager(stateDir), telegram, topicProfile: { store, resolver, surface, confirmSlots: slots } });
-  cleanup.push(async () => { await server.stop(); await gate.close(); SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'owner-framework-confirm-lifecycle' }); });
+  let stopped = false;
+  const stop = async () => { if (stopped) return; stopped = true; await server.stop(); await gate.close(); };
+  cleanup.push(async () => { await stop(); SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'owner-framework-confirm-lifecycle' }); });
   const bind = (topic: number, uid: number) => server.getTopicOperatorStore()!.setAuthenticatedOperator(topic, { platform: 'telegram', uid: String(uid), displayName: 'Fixture operator' }, { kind: 'authenticated-inbound', ingress: 'telegram-polling', authorization: 'telegram-is-authorized-sender', senderUid: String(uid), messageId: `fixture-${topic}-${uid}` });
   bind(SOURCE, OWNER);
-  const delivered = new Map<string, { source: number; receipt: number }>();
+  const delivered: Delivered = before?.delivered ?? new Map();
   const propose = async (confirmIn?: number, patch: Record<string, string> = { framework: 'codex-cli' }) => {
     const response = await request(server.getApp()).post(`/topic-profile/${TARGET}/propose`).set('Authorization', `Bearer ${AUTH}`).set('X-Instar-Request', '1').send({ ...patch, ...(confirmIn ? { confirmIn } : {}) });
     if (response.status === 200) delivered.set(response.body.requestId, { source: confirmIn ?? TARGET,
@@ -79,7 +83,7 @@ function harness() {
     return { ...out, written: out.result?.ok ?? false, reply: out.result?.reply };
   };
 
-  return { stateDir, store, surface, slots, telegram, sent, respawns, bind, propose, remind, confirm, operators: server.getTopicOperatorStore()!, app: server.getApp() };
+  return { dir, delivered, stop, stateDir, store, surface, slots, telegram, sent, respawns, bind, propose, remind, confirm, operators: server.getTopicOperatorStore()!, app: server.getApp() };
 }
 
 describe('Owner framework confirmation is alive through production composition', () => {
@@ -230,6 +234,17 @@ describe('Owner framework confirmation is alive through production composition',
     const receipt = h.slots.proposals.get(String(TARGET), proposed.body.requestId)!.receipts.at(-1)!.messageId;
     expect((await h.confirm(OWNER, proposed.body.requestId, 'yes', 1002, receipt)).written).toBe(true);
     expect(h.store.resolve(TARGET)?.framework).toBe('codex-cli');
+  });
+
+  it('counts a yes that arrives after a restart, once', async () => {
+    const asked = harness(); const proposed = await asked.propose(SOURCE); expect(proposed.status).toBe(200);
+    await asked.stop();
+    const h = harness(asked);
+    expect((await h.confirm(888, proposed.body.requestId, 'yes', 949)).written).toBe(false);
+    expect((await h.confirm(OWNER, proposed.body.requestId, 'yes', 950)).written).toBe(true);
+    expect(h.store.resolve(TARGET)).toMatchObject({ framework: 'codex-cli', updatedBy: 'telegram:777' });
+    expect((await h.confirm(OWNER, proposed.body.requestId, 'yes', 951)).written).toBe(false);
+    expect(h.respawns).toEqual([String(TARGET)]);
   });
 
   it('recognizes a yes to its own real question after the open questions were lost', async () => {

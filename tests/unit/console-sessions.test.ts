@@ -678,6 +678,7 @@ describe('Session settings (Justin, 2026-11-05: a clear button for the defaults)
     button.click();
     await flush(10);
     expect(doc.querySelector('.sheet .sheet-title')!.textContent).toBe('Session settings');
+    expect(doc.querySelector('.sheet .sess-settings .card-note')!.textContent).toMatch(/^For new sessions from the dashboard or the app, and new topics you make in Telegram, on /);
     const door = doc.querySelector('.sheet select[aria-label="Default engine"]') as HTMLSelectElement;
     const model = doc.querySelector('.sheet select[aria-label="Default model"]') as HTMLSelectElement;
     expect(door.value).toBe('claude-code');

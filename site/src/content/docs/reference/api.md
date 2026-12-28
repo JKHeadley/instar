@@ -370,7 +370,7 @@ These tools are registered as an MCP server and called by Claude Code (or any MC
 | Tool | Description |
 |------|-------------|
 | `threadline_discover` | Find Threadline-capable agents. Scope: `local` (same machine) or `network` (known remotes). Optional capability filter |
-| `threadline_send` | Send a message to an agent. Creates or resumes a persistent thread. Optional `waitForReply` (default true, 120s timeout) |
+| `threadline_send` | Send a message to an agent. Creates or resumes a persistent thread. Optional `waitForReply` (default true, 120s timeout). A new message to a name that is not among your nicknames, known agents or paired agents is refused without asking for approval; for a first contact found only on the network, use its verified full address |
 | `threadline_history` | Retrieve conversation history from a thread. Supports pagination via `limit` and `before` timestamp |
 | `threadline_agents` | List known agents with status, capabilities, framework, trust level, and active thread count |
 | `threadline_delete` | Delete a thread permanently. Requires `confirm: true` |

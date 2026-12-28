@@ -372,6 +372,16 @@ function pairedSendVerdict(toolName: string, input: Record<string, unknown>, dep
   return owner && owner.toLowerCase() !== fp ? 'mismatch' : 'ordinary';
 }
 
+/**
+ * The name of a plain NEW message, or null when the call names a thread, answers a message or gives an address:
+ * a fingerprint, the start of one, or a name with one behind it.
+ */
+export function newSendName(toolName: string, input: Record<string, unknown>): string | null {
+  if (!isPlainSend(toolName, input) || input.threadId !== undefined || input.inReplyTo !== undefined) return null;
+  const address = (input.agentId as string).trim();
+  return /(^|:)[a-f0-9]{4,64}$/i.test(address) ? null : address;
+}
+
 /** What a server supplies to build the standing-send dependencies (production wiring comes with the grant). */
 export interface StandingPeerSendSources {
   admissions?: StandingSendAdmissions;

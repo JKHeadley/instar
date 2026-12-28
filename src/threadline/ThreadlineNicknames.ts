@@ -40,6 +40,7 @@ const FILE_VERSION = 1;
 export class ThreadlineNicknames {
   private readonly stateDir: string;
   private cache: Map<string, NicknameEntry> | null = null;
+  private rowsLost = false;
   private cacheReadAt = 0;
   private static readonly CACHE_TTL_MS = 30_000;
 
@@ -161,16 +162,25 @@ export class ThreadlineNicknames {
 
   // ── internal ───────────────────────────────────────────────────
 
+  /** The file could not be read or a row was left out, so a name that is not found proves nothing. */
+  incomplete(): boolean {
+    this.load();
+    return this.rowsLost;
+  }
+
   private load(): Map<string, NicknameEntry> {
     const fresh = Date.now() - this.cacheReadAt < ThreadlineNicknames.CACHE_TTL_MS;
     if (this.cache && fresh) return this.cache;
     const map = new Map<string, NicknameEntry>();
+    this.rowsLost = false;
     const file = this.filePath();
     if (fs.existsSync(file)) {
       try {
         const raw = fs.readFileSync(file, 'utf-8');
         const parsed = JSON.parse(raw) as NicknamesFile;
         const items = parsed?.nicknames ?? {};
+        this.rowsLost = !parsed?.nicknames || typeof parsed.nicknames !== 'object' || Array.isArray(parsed.nicknames)
+          || Object.values(items).some(v => typeof v?.nickname !== 'string' || !v.nickname.trim());
         for (const [k, v] of Object.entries(items)) {
           if (v && typeof v.nickname === 'string') {
             map.set(k, {
@@ -185,6 +195,7 @@ export class ThreadlineNicknames {
         // relay-discovery fallback) but make the silent authority loss
         // visible. One log per cache cycle (every 30s at most), so a
         // persistently-corrupt file doesn't spam logs but is observable.
+        this.rowsLost = true;
         const msg = err instanceof Error ? err.message : String(err);
         console.warn(
           `[ThreadlineNicknames] nicknames.json parse failed at ${file}: ${msg}. ` +
