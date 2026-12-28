@@ -126,6 +126,13 @@ describe('createThreadlineTopicRespawn', () => {
     expect(deps.spawning.has(9210)).toBe(false);
   });
 
+  it.each([['resumed', 'echo-topic-9210'], ['new', null]] as const)('a %s session that ends while starting → delivered:false, one start, guard released', async (_kind, registered) => {
+    const { deps } = makeDeps({ registeredSession: () => registered, respawn: vi.fn(async () => {}), coldSpawn: vi.fn(async () => 'echo-topic-new') });
+    expect(await createThreadlineTopicRespawn(deps)({ topicId: 9210, text: 'hi' })).toEqual({ delivered: false, reason: 'session-ended-while-starting' });
+    expect(vi.mocked(deps.respawn).mock.calls.length + vi.mocked(deps.coldSpawn).mock.calls.length).toBe(1);
+    expect(deps.spawning.has(9210)).toBe(false);
+  });
+
   it('an unconfirmed live paste is not a delivery', async () => {
     const { deps, setAlive } = makeDeps({ injectConfirmed: vi.fn().mockResolvedValue(false) }); setAlive(true);
     expect(await createThreadlineTopicRespawn(deps)({ topicId: 9210, text: 'hi' })).toEqual({ delivered: false, reason: 'inject-unconfirmed' });

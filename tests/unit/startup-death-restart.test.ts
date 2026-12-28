@@ -112,6 +112,20 @@ describe('wireStartupDeathRestart', () => {
     expect(deps.raiseExhausted).toHaveBeenCalledTimes(1);
   });
 
+  it('says that a restart is under way while it waits and while it runs, and not afterwards', async () => {
+    let done = (): void => {};
+    deps.respawn.mockImplementation(() => new Promise<void>((r) => { done = r; }));
+    expect(handle.isUnderWay(155)).toBe(false);
+    die();
+    expect([handle.isUnderWay(155), handle.isUnderWay(156)]).toEqual([true, false]);
+    await vi.advanceTimersByTimeAsync(STARTUP_DEATH_RETRY_DELAYS_MS[0]);
+    expect(deps.respawn).toHaveBeenCalledTimes(1);
+    expect(handle.isUnderWay(155)).toBe(true);
+    done();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(handle.isUnderWay(155)).toBe(false);
+  });
+
   it('a start that outlives the startup window resets the count', async () => {
     die();
     await vi.advanceTimersByTimeAsync(30_000);

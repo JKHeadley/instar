@@ -52,7 +52,7 @@ function harness(over: Partial<NeverSilentDeps> = {}, cfgOver: Partial<NeverSile
     ...over,
   };
   const w = new NeverSilentWatcher(deps);
-  return { w, store, sent, moves, judgeCalls: () => judgeCalls, setPinned: (v: boolean) => { pinned = v; }, session };
+  return { w, store, dir, deps, sent, moves, judgeCalls: () => judgeCalls, setPinned: (v: boolean) => { pinned = v; }, session };
 }
 
 beforeEach(() => { t = 1_000_000; });
@@ -530,5 +530,99 @@ describe('NeverSilentWatcher — a message held for the other machine', () => {
     t += 61_000;
     await h.w.tick();
     expect(h.judgeCalls()).toBe(1);
+  });
+});
+
+describe('NeverSilentWatcher: a waiting message that nothing runs for', () => {
+  const setup = (may: () => boolean = () => true, works = true, over: Partial<NeverSilentDeps> = {}) => {
+    const starts: string[] = [];
+    const h = harness({
+      resolveSession: () => null,
+      startAgain: { may, run: async (_p, _k, text) => { starts.push(text); return works; } },
+      ...over,
+    }, { actions: false });
+    const look = async (n: number, on: NeverSilentWatcher = h.w) => { for (let i = 0; i < n; i++) { t += 15_000; await on.tick(); } };
+    return { ...h, starts, look };
+  };
+
+  it('starts the conversation once, with the message in it, and says so', async () => {
+    const h = setup();
+    h.w.onInbound('telegram', '7', '101', 'is the lamp on?');
+    await h.look(5);
+    expect(h.starts).toHaveLength(1);
+    expect(h.starts[0]!.split('is the lamp on?')).toHaveLength(2);
+    expect(h.starts[0]).toMatch(/look before you repeat a step/);
+    expect(h.sent.map((s) => s.text)).toEqual(["Your message wasn't answered: the session stopped running. I've started it again with your message, and the answer comes here."]);
+  });
+
+  it('tries once when the start does not work, also over a restart of the server, and tells it once', async () => {
+    const h = setup(() => true, false);
+    h.w.onInbound('telegram', '7', '101', 'is the lamp on?');
+    await h.look(40);
+    await h.look(40, new NeverSilentWatcher({ ...h.deps, store: new NeverSilentStore(h.dir, now) }));
+    expect(h.starts).toHaveLength(1);
+    expect(h.sent.map((s) => s.text)).toEqual(["Your message wasn't answered: the session stopped running. I tried to start it again, but that didn't work. Please write again in a few minutes."]);
+  });
+
+  it('has the one start on disk before it begins', async () => {
+    let saved: unknown = null;
+    const h = setup();
+    h.deps.startAgain!.run = async () => { saved = new NeverSilentStore(h.dir, now).openIncident('telegram', '7')?.startedAgainAt; return true; };
+    h.w.onInbound('telegram', '7', '101', 'is the lamp on?');
+    await h.look(5);
+    expect(saved).toBeTypeOf('number');
+  });
+
+  it('starts it as soon as nothing speaks against it any more, for example after another restart gave up', async () => {
+    let other = true;
+    const h = setup(() => !other);
+    h.w.onInbound('telegram', '7', '101', 'is the lamp on?');
+    await h.look(10);
+    expect(h.starts).toHaveLength(0);
+    other = false;
+    await h.look(10);
+    expect(h.starts).toHaveLength(1);
+    expect(h.sent.at(-1)!.text).toMatch(/started it again with your message/);
+  });
+
+  it('lets nobody wait for the start of another conversation', async () => {
+    let release = (_ok: boolean): void => {};
+    const told: string[] = [];
+    const h = setup(() => true, true, { sendNotice: async (_p, key) => { told.push(key); return key; } });
+    h.deps.startAgain!.run = (_p, key, text) => { h.starts.push(text); return key === '7' ? new Promise((r) => { release = r; }) : Promise.resolve(true); };
+    h.w.onInbound('telegram', '7', '101', 'is the lamp on?');
+    h.w.onInbound('telegram', '8', '102', 'and the door?');
+    t += 200_000;
+    const sweep = h.w.tick();
+    await new Promise((r) => setImmediate(r));
+    expect(h.starts).toHaveLength(2);
+    expect(told).toEqual(['8']);
+    release(true);
+    await sweep;
+    expect(told).toEqual(['8', '7']);
+  });
+
+  const ended: SessionFacts = { tmuxSession: 'agent-topic-7', framework: 'claude-code', accountId: null, configHome: null, alive: false, startedAt: 1 };
+  it.each<[string, () => boolean, Partial<NeverSilentDeps>]>([
+    ['the person stopped it, another machine has it or a start is under way', () => false, {}],
+    ['whether it may be started cannot be read', () => { throw new Error('unreadable'); }, {}],
+    ['the session that ended is protected', () => true, { resolveSession: () => ended, isProtected: () => true }],
+  ])('starts nothing when %s', async (_name, may, over) => {
+    const h = setup(may, true, over);
+    h.w.onInbound('telegram', '7', '101', 'is the lamp on?');
+    await h.look(8);
+    expect(h.starts).toEqual([]);
+    expect(h.sent).not.toHaveLength(0);
+    expect(h.sent.map((s) => s.text).join()).not.toMatch(/start it again|started it again/);
+  });
+
+  it('starts nothing for a letter of another agent, nor for a message that was answered in the meantime', async () => {
+    const h = setup();
+    h.w.onInbound('telegram', '7', '101', 'a report');
+    h.w.onSignedInbound('telegram', '7', '101', 'another-agent');
+    h.w.onInbound('telegram', '8', '102', 'is the lamp on?');
+    h.w.onReply('telegram', '8');
+    await h.look(8);
+    expect(h.starts).toEqual([]);
   });
 });
