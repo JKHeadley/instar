@@ -5468,7 +5468,7 @@ export class TelegramAdapter implements MessagingAdapter {
    * topic is not cached (promise-review-and-priority: a message-evidence lookup
    * must not block the event loop; an uncached topic is "unverifiable").
    */
-  getCachedTopicTail(topicId: number): ReadonlyArray<{ messageId: number; timestamp: string; fromUser: boolean; sessionName: string | null }> | null {
+  getCachedTopicTail(topicId: number): ReadonlyArray<{ messageId: number; timestamp: string; fromUser: boolean; sessionName: string | null; text: string }> | null {
     return this.topicTailCache.get(topicId) ?? null;
   }
 

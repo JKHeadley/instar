@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-stop-context",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-28T23:01:52.804Z",
+  "artifactPath": "upgrades/side-effects/group-stop-context.md",
+  "artifactSha256": "9b14cdb06194c9c3e11fb3b9511e9560a320f614b9e30d9a3dc22e06f3578e14",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/JevFirstDecision.ts",
+    "src/core/MessageSentinel.ts",
+    "src/core/emergencyStopJudge.ts",
+    "src/core/types.ts",
+    "src/data/awareness/stop-reads-conversation.md",
+    "src/messaging/TelegramAdapter.ts",
+    "tests/e2e/telegram-maybe-stop.test.ts",
+    "tests/unit/emergency-stop-judge-routing.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Six runtime files. One setting, off when it is missing; nothing is stored. A revert or the setting undoes it.",
+  "eli16Path": "upgrades/side-effects/stop-context.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-stop-context.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4a92ab206ae38403f6a059547d2700b3ee90303469329600ead8639aacb4f2c8",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T23:01:53.307Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change starts and repeats nothing new. No registered class names this fault."
+  }
+}

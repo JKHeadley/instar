@@ -32,6 +32,8 @@ export interface JevPoint {
    * the summed probability of `yesChoices`; the full distribution is recorded.
    */
   choice?: JevChoiceQuestion;
+  /** A second yes/no question in the same call: yes only when both reach their bar, every other answer is a no. */
+  and?: { ids: [string, string]; question: string; yesMin: number };
 }
 export interface JevChoiceQuestion {
   /** Label → plain criterion, sent to Jev verbatim. */
@@ -87,7 +89,7 @@ function orderRecords(asked: PromiseSettledResult<JevAnswer>[]): JevOrderRecord[
   });
 }
 export interface JevChoiceAnswer { label: string | null; probabilities: Record<string, number> }
-export interface JevAnswer { model: string; probability: number; ms: number; tokensIn?: number; choice?: JevChoiceAnswer }
+export interface JevAnswer { model: string; probability: number; ms: number; tokensIn?: number; choice?: JevChoiceAnswer; second?: number }
 /** `detail` is a small structured label kept in the row for later grading (never free text). */
 export interface FallbackAnswer { answer: boolean; model: string; ms?: number; tokensIn?: number; tokensOut?: number; detail?: Record<string, string | number | boolean | null> }
 export interface JevDecisionResult {
@@ -115,7 +117,7 @@ export function classifyJevFailure(err: unknown): { kind: JevFailureKind; httpSt
 
 export interface JevFirstDeps {
   readKey: () => string | null;
-  askJev: (input: { key: string; state: string; question: string; model: string; timeoutMs: number; choice?: JevChoiceQuestion }) => Promise<JevAnswer>;
+  askJev: (input: { key: string; state: string; question: string; model: string; timeoutMs: number; choice?: JevChoiceQuestion; and?: JevPoint['and'] }) => Promise<JevAnswer>;
   recordDecision: (row: DecisionRowInput) => string | null | Promise<string | null>;
   random?: () => number;
   now?: () => number;
@@ -140,6 +142,8 @@ function validPoint(p: JevPoint): boolean {
     && p.maxStateBytes > 0 && p.maxStateBytes <= 32_000
     && (p.settleOnly === undefined || p.settleOnly === 'yes' || p.settleOnly === 'no')
     && p.auditRate >= 0 && p.auditRate <= 1
+    && (p.and === undefined || (p.choice === undefined && p.and.question.trim().length > 0 && p.and.question.length <= 2_000
+      && p.and.yesMin > 0 && p.and.yesMin <= 1))
     && (p.choice === undefined || validChoice(p.choice));
 }
 
@@ -207,7 +211,7 @@ export class JevFirstDecision {
             ? [point.choice, reversedChoice(point.choice)] : [point.choice];
           const askStart = now();
           const asked = await Promise.allSettled(variants.map((c) => this.deps.askJev({
-            key: key as string, state: scrub.text, question: point.question, model: point.model, timeoutMs: point.timeoutMs, ...(c ? { choice: c } : {}),
+            key: key as string, state: scrub.text, question: point.question, model: point.model, timeoutMs: point.timeoutMs, ...(c ? { choice: c } : {}), ...(point.and ? { and: point.and } : {}),
           })));
           jevElapsedMs = Math.max(0, now() - askStart);
           for (const a of asked) {
@@ -227,7 +231,10 @@ export class JevFirstDecision {
               jev = combineOrders(answers);
               if (answers.some((a) => a.model !== point.model)) reason = 'wrong-model';
               else {
-                const settles = answers.map((a) => settleJevProbability(a.probability, point.band));
+                const settles = answers.map((a) => {
+                  const first = settleJevProbability(a.probability, point.band);
+                  return point.and && Number.isFinite(a.probability) ? first === true && (a.second ?? 0) >= point.and.yesMin : first;
+                });
                 // Settle only when every order settles, and on the same side.
                 selected = settles.every((s) => s !== null && s === settles[0]) ? settles[0] : null;
                 reason = selected !== null ? 'confident'
@@ -286,17 +293,18 @@ export class JevFirstDecision {
         fallbackSelection: point.fallbackSelection, benchmarkTaskId: point.benchmarkTaskId ?? null,
         ...(point.choice ? { jevChoice: jev?.choice ?? null, jevYesChoices: point.choice.yesChoices } : {}),
         ...(point.choice?.bothOrders ? { jevOrders } : {}),
+        ...(point.and ? { jevSecond: jev?.second ?? null } : {}),
         ...(incumbent?.detail ? { fallbackDetail: incumbent.detail } : {}),
         handoffReason: reason, jevFailureKind: failure?.kind ?? null,
         jevHttpStatus: failure?.httpStatus ?? null, jevElapsedMs, auditDisagree,
         ...(linkFields ? { sessionName: linkFields.sessionName } : {}),
         _contentFull: {
-          question: point.question,
+          question: point.and ? `${point.question}\n${point.and.question}` : point.question,
           state: scrub && !scrub.error && !scrub.truncated ? scrub.text : '[withheld: context unavailable]',
         },
       },
       optionsPresented: ['yes', 'no'], decision: answer ? 'yes' : 'no', reason,
-      floor: `no<=${point.band.noMax};yes>=${point.band.yesMin}`,
+      floor: point.and ? `yes>=${point.band.yesMin}&second>=${point.and.yesMin}` : `no<=${point.band.noMax};yes>=${point.band.yesMin}`,
       fallbackRung: source, arbiter: true, model: incumbent?.model ?? jev?.model,
       tokensIn: incumbent?.tokensIn ?? jev?.tokensIn,
       tokensOut: incumbent?.tokensOut, latencyMs: incumbent?.ms ?? jev?.ms,
@@ -335,14 +343,14 @@ export class JevFirstDecision {
 
 /** Strict TypeSafe System One transport; inject `fetchImpl` in tests. */
 export function createJevAsk(fetchImpl: typeof fetch = fetch): JevFirstDeps['askJev'] {
-  return async ({ key, state, question, model, timeoutMs, choice }) => {
+  return async ({ key, state, question, model, timeoutMs, choice, and }) => {
     const t0 = Date.now();
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const response = await fetchImpl('https://api.typesafe.ai/v1/systemone', {
         method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state, model, questions: { decision: choice
+        body: JSON.stringify({ state, model, questions: and ? { [and.ids[0]]: { type: 'noul', instructions: question }, [and.ids[1]]: { type: 'noul', instructions: and.question } } : { decision: choice
           ? { type: 'choice', instructions: question, criteria: choice.criteria }
           : { type: 'noul', instructions: question } } }),
         signal: ctrl.signal,
@@ -350,16 +358,21 @@ export function createJevAsk(fetchImpl: typeof fetch = fetch): JevFirstDeps['ask
         ...(choice ? { redirect: 'error' as const } : {}),
       });
       if (!response.ok) throw new Error(`Jev HTTP ${response.status}`);
-      const body = await response.json() as { model?: unknown; answers?: { decision?: { noul?: unknown; choice?: unknown; probabilities?: unknown } }; usage?: { input_tokens?: unknown } };
+      const body = await response.json() as { model?: unknown; answers?: Record<string, { noul?: unknown; choice?: unknown; probabilities?: unknown } | undefined>; usage?: { input_tokens?: unknown } };
+      const first = body.answers?.[and?.ids[0] ?? 'decision']?.noul;
+      const second = and && body.answers?.[and.ids[1]]?.noul;
+      const bothValid = [first, second].every((n) => typeof n === 'number' && n >= 0 && n <= 1);
       const parsedChoice = choice ? readChoiceAnswer(body.answers?.decision, choice) : null;
       return {
         model: typeof body.model === 'string' ? body.model : '',
         probability: choice
           ? parsedChoice?.probability ?? NaN
-          : typeof body.answers?.decision?.noul === 'number' ? body.answers.decision.noul : NaN,
+          // Half an answer to two questions is no answer: the caller's backup decides.
+          : typeof first === 'number' && (!and || bothValid) ? first : NaN,
         ms: Date.now() - t0,
         ...(typeof body.usage?.input_tokens === 'number' ? { tokensIn: body.usage.input_tokens } : {}),
         ...(parsedChoice ? { choice: parsedChoice.answer } : {}),
+        ...(and && bothValid ? { second: second as number } : {}),
       };
     } finally { clearTimeout(timer); }
   };
