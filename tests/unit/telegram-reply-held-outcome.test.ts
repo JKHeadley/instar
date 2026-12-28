@@ -120,3 +120,68 @@ describe('telegram-reply.sh — held reply outcome', () => {
     expect(res.stderr).not.toContain('safe to send it again');
   });
 });
+
+describe('telegram-reply.sh --outcome: what became of a reply whose connection ended', () => {
+  const ID = '11111111-1111-4111-8111-111111111111';
+  async function ask(args: string[], answer: string | null) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-ask-outcome-'));
+    tmpDirs.push(dir);
+    const binDir = path.join(dir, 'bin'), log = path.join(dir, 'log');
+    fs.mkdirSync(binDir); fs.mkdirSync(path.join(dir, '.instar')); fs.writeFileSync(log, '');
+    fs.writeFileSync(path.join(dir, '.instar', 'config.json'), JSON.stringify({ port: 49999, projectName: 'test-agent' }));
+    if (answer !== null) fs.writeFileSync(path.join(dir, 'answer.json'), answer);
+    // The headers arrive on stdin; the arguments must stay free of the credential.
+    fs.writeFileSync(path.join(binDir, 'curl'), `#!/bin/bash\n{ echo "ARGS $*"; cat; } >> '${log}'\ncase "$*" in *"/telegram/reply/"*) exit 52 ;; esac\nurl="\${!#}"; url="\${url##*deliveries/}"\n[ -f '${dir}/answer.json' ] && sed "s/ASKED/\${url%%/*}/" '${dir}/answer.json' && exit 0\nexit 7\n`);
+    fs.chmodSync(path.join(binDir, 'curl'), 0o755);
+    const child = spawn('bash', [SCRIPT, ...args], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ''}`,
+      INSTAR_PORT: '', INSTAR_SENDER_CLASS: 'script', INSTAR_AUTH_TOKEN: 'test-token', INSTAR_SESSION_NAME: '', INSTAR_ORIGIN_TOKEN: 'ior1_invented' } });
+    let out = '';
+    child.stdout.on('data', c => { out += c.toString(); });
+    child.stderr.on('data', c => { out += c.toString(); });
+    const status = await new Promise<number | null>((resolve, reject) => { child.on('error', reject); child.on('close', resolve); });
+    return { status, out, log: fs.readFileSync(log, 'utf8') };
+  }
+
+  it('asks once under the session, sends nothing and allows a second send only on a definite no', async () => {
+    const yes = await ask(['--outcome', ID], '{"deliveryId":"ASKED","outcome":"delivered","safeToResend":false,"messageIds":["91"],"detail":"Telegram accepted it."}');
+    expect(yes.status).toBe(0);
+    expect(yes.out).toContain('DELIVERED (message id 91). Do NOT resend it.');
+    expect(yes.log.match(/^ARGS/gm)).toHaveLength(1);
+    expect(yes.log).toContain(`/telegram/origins/deliveries/${ID}/outcome`);
+    expect(yes.log).toContain('X-Instar-Origin-Session: ior1_invented');
+    expect(yes.log.split('\n')[0]).not.toContain('ior1_invented');
+    const no = await ask(['--outcome', ID], '{"deliveryId":"ASKED","outcome":"not-delivered","safeToResend":true,"messageIds":[]}');
+    expect(no.out).toContain('safe to send it again');
+    for (const answer of ['{"deliveryId":"ASKED","outcome":"not-delivered","safeToResend":false}', '{"deliveryId":"ASKED","outcome":"unknown","safeToResend":false,"detail":"No record yet."}', '<html>Cannot GET</html>',
+      '{"deliveryId":"another","outcome":"not-delivered","safeToResend":true}', null]) {
+      const open = await ask(['--outcome', ID], answer);
+      expect(open.out).toContain('Do NOT resend it');
+      expect(open.out).not.toContain('safe to send');
+    }
+  });
+
+  it('asks by itself when the connection breaks during a reply, so the session has nothing to guess', async () => {
+    const starting = '{"error":"server-starting"}';
+    const yes = await ask(['42', 'The answer.'], `${starting}{"deliveryId":"ASKED","outcome":"delivered","safeToResend":false,"messageIds":["91"]}`);
+    expect(yes.status).toBe(0);
+    expect(yes.out).toContain('DELIVERED (message id 91). Do NOT resend it.');
+    expect(yes.out).not.toContain('AMBIGUOUS');
+    const posted = /X-Instar-DeliveryId: ([0-9a-f-]{36})/.exec(yes.log)?.[1];
+    expect(posted).toBeTruthy();
+    expect(yes.log).toContain(`/telegram/origins/deliveries/${posted}/outcome`);
+    // Nothing definite: the warning stays and names the way to ask later.
+    const open = await ask(['42', 'The answer.'], '{"deliveryId":"ASKED","outcome":"unknown","safeToResend":false}');
+    expect(open.status).toBe(0);
+    expect(open.out).toContain('AMBIGUOUS');
+    expect(open.out).toMatch(/--outcome [0-9a-f-]{36}/);
+    expect(open.log.match(/\/telegram\/reply\//g)).toHaveLength(1);
+  });
+
+  it('refuses what is not a delivery id before any request', async () => {
+    for (const args of [['--outcome'], ['--outcome', '../../health']]) {
+      const refused = await ask(args, '{}');
+      expect(refused.status).toBe(1);
+      expect(refused.log).toBe('');
+    }
+  });
+});
