@@ -15,6 +15,7 @@ let main: Node;
 let calls: Call[];
 let choices: Answer;
 let notices: Answer;
+let machines: Answer;
 let marking: Promise<void> | null;
 let render: (main: Node, ctx?: unknown, view?: unknown) => Promise<void>;
 
@@ -27,12 +28,12 @@ beforeEach(async () => {
   dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: 'http://localhost:4040/dashboard/console/', pretendToBeVisual: true });
   for (const [k, v] of Object.entries({ window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, sessionStorage: dom.window.sessionStorage })) vi.stubGlobal(k, v);
   main = dom.window.document.querySelector('main') as unknown as Node;
-  calls = []; choices = { body: CHOICES }; notices = { body: FEED }; marking = null;
+  calls = []; choices = { body: CHOICES }; notices = { body: FEED }; machines = { status: 404, body: {} }; marking = null;
   vi.stubGlobal('fetch', async (url: string, options: { method?: string } = {}) => {
     const method = options.method ?? 'GET';
     calls.push({ url, method });
     if (method === 'PATCH') await marking;
-    const a: Answer = method !== 'GET' ? { body: { ok: true } } : url.includes('/selectivity') ? choices : url.includes('/quiet') ? notices : { status: 404, body: {} };
+    const a: Answer = method !== 'GET' ? { body: { ok: true } } : url.includes('/selectivity') ? choices : url.includes('/quiet') ? notices : url === '/pool' ? machines : { status: 404, body: {} };
     const status = a.status ?? 200;
     return { ok: status === 200, status, json: async () => { if (a.unreadable) throw new SyntaxError('made up'); return a.body; } };
   });
@@ -154,5 +155,32 @@ describe('the Notifications page keeps the half that arrived', () => {
     button('Newest notices')!.click();
     await vi.waitFor(() => expect(cards()).toBe(1), { timeout: 10_000 });
     expect(reads().at(-1)!.url).not.toContain('cursors=');
+  });
+
+  it('a computer that did not answer has a link that opens it, by name and never by id', async () => {
+    notices = { body: { ...FEED, unavailable: ['m&1', 'm-2', 'm-3'] } };
+    choices = { body: { ...CHOICES, jobsUnavailable: ['m&1'] } };
+    machines = { body: { machines: [{ machineId: 'm&1', nickname: 'Attic' }, { machineId: 'm-2', nickname: 'm-2' }] } };
+    await render(main);
+    const links = () => [...main.querySelectorAll('a')].map((a) => [a.textContent, (a as unknown as { getAttribute(n: string): string }).getAttribute('href')]);
+    expect(links()).toEqual([
+      ['Open Attic', '#/capacity/machines?m=m%261'], ['Open the affected computer', '#/capacity/machines?m=m-2'], // beside the notices
+      ['Open Attic', '#/capacity/machines?m=m%261'], // beside the push choices
+    ]);
+    expect(text()).not.toContain('m&1');
+    expect(main.innerHTML).not.toContain('m-3'); // not on this reader's list: neither link nor name
+  });
+
+  it('the list of computers cannot be read: the warning leads to the page Machines and names nobody', async () => {
+    notices = { body: { ...FEED, unavailable: ['m-2'] } };
+    await render(main);
+    expect(text()).toContain('Some machines did not answer. Their notices are unknown until they return.');
+    expect([...main.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['See machines', '#/capacity/machines']]);
+    expect(main.innerHTML).not.toContain('m-2');
+  });
+
+  it('every computer answered: no such link', async () => {
+    await render(main);
+    expect(main.querySelectorAll('a').length).toBe(0);
   });
 });

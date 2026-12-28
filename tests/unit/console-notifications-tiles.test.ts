@@ -60,7 +60,7 @@ describe('the tiles of the Notifications page', () => {
     notices = { body: { unread: 0, items: [], unavailable: ['machine-b'] } };
     await render(main);
     tile('notices')!.click();
-    expect(said()).toEqual(['No unread notices from the machines that answered.', 'Some machines did not answer. Their notices are unknown until they return.']);
+    expect(said()).toEqual(['No unread notices from the machines that answered.', 'Some machines did not answer. Their notices are unknown until they return.', 'See machines']);
   });
 
   it('push choices: leads to the switches, with no second copy of them and nothing read again', async () => {
@@ -88,7 +88,7 @@ describe('the tiles of the Notifications page', () => {
     choices = { body: { ...CHOICES, categories: [], jobsUnavailable: ['machine-b'] } };
     await render(main);
     tile('preferences')!.click();
-    expect(said()).toEqual(['No push choices are listed here.', 'Some machines did not answer. Their jobs are not listed until they return.']);
+    expect(said()).toEqual(['No push choices are listed here.', 'Some machines did not answer. Their jobs are not listed until they return.', 'See machines']);
   });
 
   it.each([['notices', 'preferences', '1 unread notice across the machines that answered.'], ['preferences', 'notices', SWITCHES]])('only the %s were read: that tile alone, and it speaks', async (there, missing, words) => {
