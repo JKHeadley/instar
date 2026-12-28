@@ -1,6 +1,6 @@
 import { deliverMaybeStop, maybeStop, type MaybeStop } from '../core/maybeStop.js';
 import { settleCard, tappedCard, type CardButton, type TapAnswer } from './settledCard.js';
-import { acceptedTap, ANSWER_HINT, ANSWER_HISTORY_ROWS, ANSWER_TAP_PREFIX, ANSWER_TAP_TEXT, ANSWER_TAP_WAIT_MS, answerMarkup, answeredQuestions, delayedTapNotice, tappedAnswer, type AnswerTapOutcome } from './answerButtons.js';
+import { acceptedTap, ANSWER_HINT, ANSWER_HISTORY_ROWS, ANSWER_TAP_PREFIX, ANSWER_TAP_TEXT, ANSWER_TAP_WAIT_MS, answerMarkup, answeredQuestions, answersOnButtons, delayedTapNotice, tappedAnswer, tapWithWords, typedSince, type AnswerTapOutcome } from './answerButtons.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 import { UNREADABLE_KIND_NOTICES, isTelegramInboundStatusNotice, oversizedDocumentNotice, unreadableKind } from './userNotices.js';
 import { categoryForAttention } from './notificationCategories.js';
@@ -1275,8 +1275,12 @@ export class TelegramAdapter implements MessagingAdapter {
       await this.settleTappedCard(query, { closed: ANSWER_TAP_TEXT.closedLine });
       return refused;
     }
+    const offered = answersOnButtons(t.message.reply_markup) ?? [text];
+    const typed = typedSince(history, owner, questionId, offered);
+    if (typed.answer !== undefined) return refuse(ANSWER_TAP_TEXT.wrote(typed.answer));
     this.answeringNow.add(key);
     const tappedAt = Date.now();
+    const sent = typed.other ? tapWithWords(text, tappedAt, typed.other, this.config.answerTimeZone) : text;
     const flat = (query.message?.text ?? t.message.text).replace(/\s+/g, ' ').trim();
     // The question stands at the end of a message, so the quote the session sees keeps the end.
     const quote = flat.length > REPLY_QUOTE_MAX_CHARS ? `…${flat.slice(1 - REPLY_QUOTE_MAX_CHARS)}` : flat;
@@ -1292,7 +1296,7 @@ export class TelegramAdapter implements MessagingAdapter {
       try {
         this.pendingTapHistory.set(messageId, undefined);
         let deadline: NodeJS.Timeout | undefined;
-        const delivery = Promise.resolve().then(() => deliver({ text, topicId, messageId, questionId, quote, senderName }))
+        const delivery = Promise.resolve().then(() => deliver({ text: sent, topicId, messageId, questionId, quote, senderName }))
           .catch((err: unknown) => { console.error(`[telegram] a tapped answer was not delivered: ${err instanceof Error ? err.message : String(err)}`); return 'failed' as const; });
         // Bound the wait for feedback, not the delivery itself. Keep the question
         // claimed until the one attempt settles, even after the timeout notice.
@@ -1322,7 +1326,7 @@ export class TelegramAdapter implements MessagingAdapter {
           if (!late) await say(ANSWER_TAP_TEXT.failed);
           else {
             const rows = this.getTopicHistory(topicId, ANSWER_HISTORY_ROWS);
-            if (answeredQuestions(rows, owner).has(questionId)) return outcome;
+            if (answeredQuestions(rows, owner).has(questionId) || typedSince(rows, owner, questionId, offered).answer !== undefined) return outcome;
             const buttons = rows.some(row => !row.fromUser && row.messageId === questionId && row.answers?.includes(text));
             const notice = delayedTapNotice(text, tappedAt, this.config.answerTimeZone, expired, buttons);
             try {

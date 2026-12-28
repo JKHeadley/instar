@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-one-question-one-answer",
+  "sessionId": "1d70348d-301c-4813-ab3e-4c238d4c0cd3",
+  "timestamp": "2026-12-28T21:58:54.207Z",
+  "artifactPath": "upgrades/side-effects/group-one-question-one-answer.md",
+  "artifactSha256": "9cd4319756792045cd155ebb3c8139e053f793683b41339d5aa4c4d44924df22",
+  "coveredFiles": [
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/answerButtons.ts",
+    "src/messaging/invisible-payload.ts",
+    "tests/e2e/answer-buttons-alive.test.ts",
+    "tests/unit/answer-buttons.test.ts",
+    "tests/unit/telegram-egress-boundary.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One comparison before a tap counts, and two names on an existing list; nothing new is stored.",
+  "eli16Path": "upgrades/side-effects/one-question-one-answer.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-question-one-answer.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b6f502e3a0ea80504df9d3dbff303040ecd7d548ccd455a517e8b6c6b48ca86b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T21:58:54.569Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

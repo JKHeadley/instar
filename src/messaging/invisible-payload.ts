@@ -192,7 +192,11 @@ export const BODY_CARRYING_TELEGRAM_METHODS: ReadonlySet<string> = new Set(
  *   answerCallbackQuery      a transient toast; an empty one legitimately dismisses the spinner
  *   sendChatAction           the "typing…" indicator; no text at all
  *   getUpdates/getMe/getFile/getChat/getChatMember   reads; nothing outbound
+ *   getWebhookInfo           a read without parameters; it returns the webhook status
  *   deleteWebhook/deleteMessage                      removals; no body
+ *   editMessageReplyMarkup   changes only the buttons under a message that already stands. Its labels are what
+ *                            `sendMessage` carries in the same field, which is not checked there either. An empty
+ *                            keyboard is the legitimate way to remove the buttons.
  *   closeForumTopic/reopenForumTopic/pinChatMessage/unpinChatMessage/unpinAllForumTopicMessages
  *                            topic + message state changes; they carry ids, not prose
  */
@@ -210,8 +214,10 @@ export const NO_READER_VISIBLE_FIELD_TELEGRAM_METHODS: ReadonlySet<string> = new
   // Both take only chat_id and return member data (Bot API: getChatMemberCount, getChatAdministrators) — no caller-authored text reaches a reader.
   'getChatMemberCount',
   'getChatAdministrators',
+  'getWebhookInfo',
   'deleteWebhook',
   'deleteMessage',
+  'editMessageReplyMarkup',
   'closeForumTopic',
   'reopenForumTopic',
   'pinChatMessage',

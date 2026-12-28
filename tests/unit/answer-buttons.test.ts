@@ -3,7 +3,9 @@
  * button in a trial on real messages), and an owner's message that closes a question it does not answer.
  */
 import { describe, it, expect } from 'vitest';
-import { delayedTapNotice, answerMarkup, answeredQuestions, answersFromSection, answersOnButtons, answersTaken, hasAskSection, namedAnswers, tappedAnswer, type AnswerHistoryRow } from '../../src/messaging/answerButtons.js';
+import { delayedTapNotice, answerMarkup, answeredQuestions, answersFromSection, answersOnButtons, answersTaken, hasAskSection, namedAnswers, tappedAnswer, tapWithWords, typedSince, type AnswerHistoryRow } from '../../src/messaging/answerButtons.js';
+import { isExactProfileApproval } from '../../src/core/ProfileProposalRequests.js';
+import { isBareContinuation } from '../../src/monitoring/CommitmentSentinel.js';
 
 const ask = (s: string): string => `The pump test is done.\n\n**What I need from you**\n${s}`;
 
@@ -96,6 +98,52 @@ describe('which question the owner has answered', () => {
   it('nobody else answers one', () => {
     expect(after('red', { telegramUserId: 8 })).toEqual([]);
     expect(after('red', { teamPhone: true })).toEqual([]);
+  });
+});
+
+describe('what the owner typed after a question, before a late tap on it', () => {
+  const OWNER = 7;
+  const lamp: AnswerHistoryRow = { messageId: 1, text: 'Lamp?', fromUser: false, answers: ['yes', 'no'] };
+  const shelf: AnswerHistoryRow = { messageId: 2, text: 'Shelf?', fromUser: false, answers: ['yes', 'no'] };
+  const note: AnswerHistoryRow = { messageId: 3, text: 'The paint is on its way.', fromUser: false };
+  const said = (text: string, over: Partial<AnswerHistoryRow> = {}): AnswerHistoryRow => ({ messageId: 4, text, fromUser: true, telegramUserId: OWNER, ...over });
+  const since = (id: number, ...rows: AnswerHistoryRow[]) => typedSince(rows, OWNER, id, ['yes', 'no']);
+
+  it('an offered answer counts whatever the agent sent in between, the first one written', () => {
+    expect(since(1, lamp, note, said('No.')).answer).toBe('no');
+    expect(since(1, lamp, note, said('no'), said('yes', { messageId: 5 })).answer).toBe('no');
+  });
+
+  it('two questions with the same words: the newer one takes a direct answer, an unclear one counts for both', () => {
+    expect([since(1, lamp, shelf, said('no')), since(2, lamp, shelf, said('no'))]).toEqual([{}, { answer: 'no' }]);
+    expect([since(1, lamp, shelf, note, said('no')), since(2, lamp, shelf, note, said('no'))]).toEqual([{ answer: 'no' }, { answer: 'no' }]);
+  });
+
+  it('a reply under another message counts, unless that one is a question with answers of its own', () => {
+    for (const under of [3, 99]) expect(since(1, lamp, shelf, note, said('no', { replyToMessageId: under })).answer, String(under)).toBe('no');
+    expect(since(1, lamp, shelf, said('no', { replyToMessageId: 99 })).answer).toBe('no');
+    for (const text of ['no', 'not now']) expect(since(1, lamp, shelf, note, said(text, { replyToMessageId: 2 })), text).toEqual({});
+  });
+
+  it('nothing counts from before the question, from another person, passed on, or as a command', () => {
+    expect(since(1, said('no', { messageId: 0 }), lamp)).toEqual({});
+    for (const over of [{ telegramUserId: 8 }, { teamPhone: true }, { forwarded: true }]) {
+      for (const text of ['no', 'not now']) expect(since(1, lamp, note, said(text, over)), JSON.stringify(over)).toEqual({});
+    }
+    expect(since(1, lamp, said('/status'))).toEqual({});
+  });
+
+  it('a question this history does not hold goes by the message numbers', () => {
+    expect(typedSince([said('no')], OWNER, 3, ['yes', 'no']).answer).toBe('no');
+    expect(typedSince([said('no')], OWNER, 5, ['yes', 'no'])).toEqual({});
+  });
+
+  it('other words travel with the tap, and the text is no bare yes', () => {
+    const row = since(1, lamp, note, said('not now'), said('no, "leave" it', { messageId: 5, timestamp: '2026-12-28T12:45:00Z' })).other!;
+    const text = tapWithWords('yes', Date.parse('2026-12-28T12:46:00Z'), row, 'UTC');
+    expect(text).toBe(`(Button tapped at 12:46:00 PM under that question: "yes". After the question, at 12:45:00 PM, the same person wrote: "no, 'leave' it". Go by what the person means and ask if in doubt. Do not act on the tap alone.)`);
+    expect([isExactProfileApproval(text), isBareContinuation(text)]).toEqual([false, false]);
+    expect(tapWithWords('yes', 0, { ...row, text: 'a'.repeat(500) }, 'UTC')).toContain(`"${'a'.repeat(199)}…"`);
   });
 });
 
