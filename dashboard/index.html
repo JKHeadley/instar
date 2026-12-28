@@ -3327,11 +3327,11 @@
     </div>
   </div>
 
-  <!-- Default for dashboard-created topics (dashboard-door-model-controls §3.2/§3.6) -->
+  <!-- Default for topics you create (dashboard-door-model-controls §3.2/§3.6) -->
   <div class="modal-backdrop" id="newTopicDefaultSheet" style="display:none" onclick="closeSheet(event, 'newTopicDefaultSheet')">
     <div class="modal-dialog" onclick="event.stopPropagation()">
-      <h3>Default for dashboard-created topics</h3>
-      <div class="modal-note">Applies to topics you create from this dashboard. Topics you start in Telegram and topics that already exist are not changed.</div>
+      <h3>Default for topics you create</h3>
+      <div class="modal-note">Applies to topics you create from this dashboard or in Telegram. Topics that already exist are not changed.</div>
       <div class="modal-field" style="margin-top:12px">
         <label for="ntdDoor">Door</label>
         <select id="ntdDoor" onchange="onSheetDoorChange('ntdDoor','ntdModel')"></select>
@@ -5753,7 +5753,7 @@
       document.getElementById(id).style.display = 'none';
     }
 
-    // Sessions list header row — "Default for dashboard-created topics".
+    // Sessions list header row — "Default for topics you create".
     function renderNewTopicDefaultRow() {
       const row = document.getElementById('newTopicDefaultRow');
       if (!row) return;
@@ -5761,7 +5761,7 @@
       const def = topicProfileOptions.newTopicDefault || {};
       row.textContent = '';
       const main = document.createElement('div');
-      main.textContent = 'Default for dashboard-created topics: '
+      main.textContent = 'Default for topics you create: '
         + (def.framework ? doorModelLabel(def.framework, def.model) : 'not set') + ' ▸';
       const note = document.createElement('div');
       note.className = 'ntd-note';
@@ -5781,10 +5781,9 @@
         showRegimeNote('ntdRegimeNote');
         const n = def.seedsSinceBoot || 0;
         document.getElementById('ntdCount').textContent =
-          `${n} dashboard topic${n === 1 ? '' : 's'} started on this default since the server started.`;
+          `${n} new topic${n === 1 ? '' : 's'} started on this default since the server started.`;
         document.getElementById('ntdCaveat').textContent =
-          `Applies to new topics created on ${selfMachineNickname || 'this machine'}. Your other machines keep their own default until replication lands. `
-          + 'Topics you start in Telegram are not covered yet (coming with the cross-machine work).';
+          `Applies to new topics created on ${selfMachineNickname || 'this machine'}, and to topics you make in Telegram that arrive there. Your other machines keep their own default until replication lands.`;
       });
     }
 
@@ -5820,7 +5819,7 @@
       await loadTopicProfileOptions();
       fillDoorSelect('ntdDoor', '', false);
       fillModelSelect('ntdModel', document.getElementById('ntdDoor').value, null);
-      showNote('ntdStatus', 'Cleared — dashboard-created topics start on the agent defaults.');
+      showNote('ntdStatus', 'Cleared — new topics start on the agent defaults.');
     }
 
     // The session view's "Door + model" button — local Telegram tiles only

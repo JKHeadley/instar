@@ -806,7 +806,7 @@ function defaultsForm(box, base, onSaved = () => {}) {
   };
   setKids(box,
     // The two pickers show what is in force; one plain line says where it applies.
-    el('p', { class: 'card-note', text: `For new sessions started from the dashboard or the app on ${(st.model && st.model.selfName) || 'this machine'}.` }),
+    el('p', { class: 'card-note', text: `For new sessions from the dashboard or the app, and new topics you make in Telegram, on ${(st.model && st.model.selfName) || 'this machine'}.` }),
     field(`Default ${DOOR.word}`, dDoor), field('Default model', dModel),
     regime ? el('p', { class: 'card-note', text: regime }) : null,
     el('div', { class: 'confirm-row' },

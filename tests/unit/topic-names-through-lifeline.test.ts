@@ -57,6 +57,34 @@ describe('TelegramAdapter.captureTopicName', () => {
   });
 });
 
+describe('a topic a person makes in Telegram itself', () => {
+  type Proc = { processUpdate(u: unknown): Promise<void> };
+  let dir: string; let adapter: TelegramAdapter; let order: string[];
+  const chat = { id: -100123 }; const from = { id: 4242, first_name: 'Ada' };
+  const feed = (message: Record<string, unknown>) => (adapter as unknown as Proc).processUpdate({ update_id: order.length + 1, message: { message_id: 700, from, chat, date: 1, message_thread_id: 700, ...message } });
+  beforeEach(() => {
+    order = [];
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tn-made-'));
+    adapter = new TelegramAdapter({ token: '', chatId: '-100123', authorizedUserIds: [4242] } as never, dir, { suppressLifelineAutoCreate: true });
+    adapter.onTopicCreatedByPerson = async (id) => { await Promise.resolve(); await Promise.resolve(); order.push(`settings ${id}`); return true; };
+    adapter.onMessage(async (m) => { order.push(`message ${m.content}`); });
+  });
+  afterEach(async () => { await adapter.stop(); SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'topic-names made-topic cleanup' }); });
+
+  it('gets its start settings before the next update is handled', async () => {
+    await feed({ forum_topic_created: { name: 'Garden' } });
+    expect(order).toEqual(['settings 700']);
+    await feed({ message_id: 701, text: 'hello', reply_to_message: { message_id: 700, forum_topic_created: { name: 'Garden' } } });
+    expect(order).toEqual(['settings 700', 'message hello']);
+  });
+  it('a rename, a stranger and a message quoting a creation set nothing', async () => {
+    await feed({ forum_topic_edited: { name: 'Garden 2' } });
+    await feed({ from: { id: 9, first_name: 'X' }, forum_topic_created: { name: 'Other' } });
+    await feed({ message_id: 702, text: 'hi', reply_to_message: { message_id: 700, forum_topic_created: { name: 'Garden' } } });
+    expect(order).toEqual(['message hi']);
+  });
+});
+
 describe('the lifeline passes topic names on', () => {
   let dir: string; let savedHome: string | undefined; let fetchSpy: ReturnType<typeof vi.fn>;
   beforeEach(() => {
@@ -113,6 +141,14 @@ describe('the lifeline passes topic names on', () => {
     const ll = await lifeline();
     await ll.processUpdate({ update_id: 1, message: { message_id: 135187, from: { id: 1, first_name: 'J' }, chat: { id: -100123 }, date: 1, message_thread_id: 135187, forum_topic_created: { name: 'Max credits' } } });
     expect(forwards()).toEqual([expect.objectContaining({ topicId: 135187, text: '', topicName: 'Max credits', topicRenamed: false, nameOnly: true })]);
+  });
+  it('says who made a topic, and says it for nothing else', async () => {
+    const ll = await lifeline();
+    const base = { from: { id: 4242, first_name: 'Ada' }, chat: { id: -100123 }, date: 1, message_thread_id: 700 };
+    await ll.processUpdate({ update_id: 1, message: { ...base, message_id: 700, forum_topic_created: { name: 'Garden' } } });
+    await ll.processUpdate({ update_id: 2, message: { ...base, message_id: 701, forum_topic_edited: { name: 'Garden 2' } } });
+    await ll.processUpdate({ update_id: 3, message: { ...base, message_id: 702, text: 'hi', reply_to_message: { message_id: 700, forum_topic_created: { name: 'Garden' } } } });
+    expect(forwards().map((f) => f.createdByUserId)).toEqual([4242, undefined, undefined]);
   });
   it("forwards a quote when the person replies to the agent's own message", async () => {
     const ll = await lifeline();

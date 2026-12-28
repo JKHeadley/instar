@@ -19014,7 +19014,7 @@ ${topicProfileProposeBullet(port)}
     // "- Config:" bullet when present (so framework shadow slices carry it),
     // otherwise appended. Idempotent.
     if (!content.includes('- **Dashboard door + model controls**')) {
-      const dashLine = `- **Dashboard door + model controls** (Sessions tab): the New Session modal picks the Door (framework) + Model for a new Telegram topic (it starts on that pin, with one disclosure line in the topic); a local Telegram session's "Door + model" button switches it (the ordinary token write — needs the topic's bound operator, i.e. one message in the topic first); the "Default for dashboard-created topics" row sets the starting door/model for topics created FROM THE DASHBOARD only (Telegram-created and existing topics are never changed; per-machine in v1). What the dropdowns offer here: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/topic-profile/options\`. PROACTIVE: when the user wants to start a topic on a specific model from their phone, or asks "what model do new dashboard topics start on?", point them at these controls / read the options route.`;
+      const dashLine = `- **Dashboard door + model controls** (Sessions tab): the New Session modal picks the Door (framework) + Model for a new Telegram topic (it starts on that pin, with one disclosure line in the topic); a local Telegram session's "Door + model" button switches it (the ordinary token write — needs the topic's bound operator, i.e. one message in the topic first); the "Default for topics you create" row sets the starting door/model for topics made in the dashboard and for topics a person makes in Telegram that reach this machine (existing topics are never changed; per-machine in v1). What the dropdowns offer here: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/topic-profile/options\`. PROACTIVE: when the user wants to start a topic on a specific model from their phone, or asks "what model do new dashboard topics start on?", point them at these controls / read the options route.`;
       const configBullet = content.indexOf('- Config: `.instar/config.json` → `topicProfiles`');
       if (configBullet !== -1) {
         const eol = content.indexOf('\n', configBullet);
@@ -19025,6 +19025,14 @@ ${topicProfileProposeBullet(port)}
       }
       patched = true;
       result.upgraded.push('CLAUDE.md: added dashboard door + model controls line to Topic Profile section');
+    }
+
+    // The saved default also holds for topics a person makes in Telegram: the line that said "never" is corrected.
+    const dashboardOnlyDefault = 'the "Default for dashboard-created topics" row sets the starting door/model for topics created FROM THE DASHBOARD only (Telegram-created and existing topics are never changed; per-machine in v1)';
+    if (content.includes(dashboardOnlyDefault)) {
+      content = content.split(dashboardOnlyDefault).join('the "Default for topics you create" row sets the starting door/model for topics made in the dashboard and for topics a person makes in Telegram that reach this machine (existing topics are never changed; per-machine in v1)');
+      patched = true;
+      result.upgraded.push('CLAUDE.md: the default door and model also hold for topics made in Telegram');
     }
 
     // Dashboard machine choice (docs/specs/dashboard-new-session-machine-choice.md
