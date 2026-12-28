@@ -12913,7 +12913,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // If the session dies before the agent replies, the monitor loop will detect it.
     // A refused tap leaves the buttons open. Preserve any older unanswered
     // message until the synchronous paste accepts this tap.
-    const pending = { topicId, injectedAt: Date.now(), text: text.slice(0, 200) };
+    const pending = { topicId, injectedAt: Date.now(), text };
     if (!opts?.answerTap) this.pendingInjections.set(tmuxSession, pending);
 
     const FILE_THRESHOLD = 500;
@@ -13064,7 +13064,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
     const syntheticTopicId = Math.abs(senderHash);
 
-    this.pendingInjections.set(tmuxSession, { topicId: syntheticTopicId, injectedAt: Date.now(), text: text.slice(0, 200) });
+    this.pendingInjections.set(tmuxSession, { topicId: syntheticTopicId, injectedAt: Date.now(), text });
 
     // Build tag: [imessage:+14081234567 from Justin]
     const safeName = senderName ? senderName.replace(/[\[\]]/g, '') : undefined;

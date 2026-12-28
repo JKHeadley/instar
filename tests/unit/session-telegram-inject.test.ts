@@ -181,6 +181,27 @@ describe('SessionManager.injectTelegramMessage', () => {
     expect(dropped.mock.calls[0][0]).toEqual({ ...prior, sessionName: name, text: 'typed first' });
   });
 
+  it.each([
+    ['a typed message', false],
+    ['an accepted tapped answer', true],
+  ])('a session that ends without a reply hands on %s whole, and once', async (_kind, answerTap) => {
+    const sm = mkSm();
+    const name = 'ended-room';
+    project.state.saveSession({ id: name, name, status: 'running', tmuxSession: name,
+      startedAt: new Date(Date.now() - 120000).toISOString(), framework: 'claude-code' });
+    vi.spyOn(sm as unknown as { isSessionAliveAsync(s: string): Promise<boolean> }, 'isSessionAliveAsync').mockResolvedValue(false);
+    vi.spyOn(sm, 'injectMessage').mockReturnValue(true);
+    const dropped: string[] = [];
+    sm.on('injectionDropped', (info: { text: string }) => dropped.push(info.text));
+
+    const whole = `Which colour?\n${longText}\nMy answer: blue`;
+    sm.injectTelegramMessage(name, 42, whole, 'Garden', 'Robin', 12, 504, { answerTap });
+    await maintenanceTicks.get(sm)!();
+    await maintenanceTicks.get(sm)!();
+
+    expect(dropped).toEqual([whole]);
+  });
+
   it('Gemini pending Telegram injection emits a detected reply from a completed final pane block', async () => {
     const sm = mkSm();
     const session = {
