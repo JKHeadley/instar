@@ -559,8 +559,8 @@ export interface LocalVerifyServiceSeams {
   signal?(key: string, detail: Record<string, unknown>): void;
   /** Close a deduped attention item whose condition ended (the main-red hold item, on green). */
   clearSignal?(key: string, resolution: string): void;
-  /** A `main` head's subject and parents (release collapse); null when unreadable (verify as usual). */
-  commitInfo?(sha: string, observation?: import('./mainCommitRead.js').MainCommitObservation): Promise<CommitInfo | null>;
+  /** A `main` head's subject and parents (release collapse); null when unreadable (verify as usual). `releaseUnread`: a release whose proof could not be read. */
+  commitInfo?(sha: string, observation?: import('./mainCommitRead.js').MainCommitObservation): Promise<(CommitInfo & { releaseUnread?: true }) | null>;
   releasePreviewDelta?(before: string, after: string): Promise<string | null>;
   /** Every path changed from the merge base of the two commits to `to`; a rename gives both names. Null: unreadable or malformed. Empty: too long to be whole. */
   changedPaths?(from: string, to: string): Promise<string[] | null>;
@@ -11306,7 +11306,7 @@ export class LocalVerifyService {
   }
 
   /** From the run's base to `main`: one or more landings that each leave the run alone (landingApart.ts), and certified releases: the number of landings, 0 for releases alone. False: something else moved main. Null: a commit or a file list could not be read. */
-  private async landingsLeaveRunAlone(run: { headSha: string; baseSha: string }, main: string): Promise<number | false | null> {
+  private async landingsLeaveRunAlone(run: { pr: number; headSha: string; baseSha: string }, main: string, asked: string[] = []): Promise<number | false | null> {
     if (!this.seams.changedPaths) return false;
     const paths = async (from: string, to: string) => await this.seams.changedPaths!(from, to).catch(() => null); // @silent-fallback-ok: an unreadable change is answered as unreadable
     const own = await paths(run.baseSha, run.headSha);
@@ -11314,13 +11314,15 @@ export class LocalVerifyService {
     let landings = 0;
     let at = main;
     for (let step = 0; step < RELEASE_CHAIN_LIMITS.maxSteps; step++) {
+      asked.push(at);
       const c = await this.chainCommit(at);
       if (!c) return null;
       if (c.parents.length !== 1) return false;
       const parent = c.parents[0];
       if (!c.certifiedRelease) {
         // A release that is not certified is no ordinary landing: the release proof decides it.
-        if (c.releaseSubject) return false;
+        // One whose proof could not be read is asked again while this head has a retry left, and then tested afresh.
+        if (c.releaseSubject) return c.releaseUnread && this.handoffRetriesSpent(`${run.pr}:${run.headSha}`) < HANDOFF_READ_RETRY.budgetPerHead ? null : false;
         const theirs = await paths(parent, at);
         if (!theirs) return null;
         if (!landingLeavesRunAlone(own, theirs)) return false;
@@ -11337,17 +11339,18 @@ export class LocalVerifyService {
    * saved before the hand-off, so a restart cannot let a second one through. Null: it could not be read.
    */
   private async survivesLandings(record: LocalVerifyRecord, main: string, lost: () => unknown): Promise<boolean | null> {
-    const answer = (survives: boolean, reason: string): boolean => {
-      this.audit({ event: 'merge-handoff-landing-apart', pr: record.pr, headSha: record.headSha, testedBase: record.baseSha, main, survives, reason, limit, ...(open ? { open: open.length } : {}) });
+    const answer = (survives: boolean, reason: string, stoppedAt?: string): boolean => {
+      this.audit({ event: 'merge-handoff-landing-apart', pr: record.pr, headSha: record.headSha, testedBase: record.baseSha, main, survives, reason, limit, ...(open ? { open: open.length } : {}), ...(stoppedAt ? { stoppedAt } : {}) });
       return survives;
     };
     const limit = openSurvivorsMax(this.openSurvivorsSetting?.());
     let open: number[] | null = null;
     if (!this.completePass(record, true)) return answer(false, 'not-a-complete-pass');
-    const apart = await this.landingsLeaveRunAlone(record, main);
+    const asked: string[] = [];
+    const apart = await this.landingsLeaveRunAlone(record, main, asked);
     if (!apart) {
       // Releases alone are no landing to survive: the release proof decides that hand-off.
-      answer(false, apart === null ? 'unreadable' : 'not-apart');
+      answer(false, apart === null ? 'unreadable' : 'not-apart', asked.at(-1));
       return apart === null ? null : false;
     }
     const survivors = readOpenSurvivors(this.trust());
@@ -11487,12 +11490,12 @@ export class LocalVerifyService {
   }
 
   /** releaseChain's view of one main commit: a certified release only through releaseCollapsesInto on its own sole parent. */
-  private async chainCommit(sha: string): Promise<ChainCommit | null> {
+  private async chainCommit(sha: string): Promise<(ChainCommit & { releaseUnread?: true }) | null> {
     const info = this.seams.commitInfo ? await this.seams.commitInfo(sha).catch(() => null) : null; // @silent-fallback-ok: unreadable refuses the walk
     if (!info || !Array.isArray(info.parents)) return null;
     const parent = info.parents.length === 1 ? info.parents[0] : null;
     const certified = parent && info.releaseDelta && releaseCollapsesInto(info, new Set([parent])) === parent;
-    return { parents: info.parents, releaseSubject: hasReleaseSubject(String(info.subject ?? '')), ...(certified ? { certifiedRelease: { delta: info.releaseDelta as string } } : {}) };
+    return { parents: info.parents, releaseSubject: hasReleaseSubject(String(info.subject ?? '')), ...(certified ? { certifiedRelease: { delta: info.releaseDelta as string } } : info.releaseUnread ? { releaseUnread: true as const } : {}) };
   }
 
   private async prepareStackedMergeCandidate(record: LocalVerifyRecord, hold: { pr: number; headSha: string; since: number }): Promise<StackedMergeCandidate | null> {

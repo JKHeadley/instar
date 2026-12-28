@@ -260,9 +260,12 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
           : null;
         const identity = (who: typeof o.author) => `${who?.name} <${who?.email}>`;
         const version = releaseVersion(o.subject, identity(o.author), identity(o.committer));
-        const parent = version && o.sha === sha && o.parents.length === 1 ? await readCommitTreeSha(o.parents[0]) : null;
-        const proof = parent && version && typeof o.tree === 'string' ? await releaseDelta(readObject, parent, o.tree, version) : null;
-        return { ...(proof ? { releaseDelta: proof } : {}), subject: o.subject, parents: o.parents as string[], tree: typeof o.tree === 'string' ? o.tree : undefined, files };
+        // A read that failed says nothing about the release; one that was read and is not right has no proof either.
+        let unread = false;
+        const noted = async (read: Promise<string | null>) => { const answer = await read; if (answer === null) unread = true; return answer; };
+        const parent = version && o.sha === sha && o.parents.length === 1 ? await noted(readCommitTreeSha(o.parents[0])) : null;
+        const proof = parent && version && typeof o.tree === 'string' ? await releaseDelta((resource) => noted(readObject(resource)), parent, o.tree, version) : null;
+        return { ...(proof ? { releaseDelta: proof } : unread ? { releaseUnread: true as const } : {}), subject: o.subject, parents: o.parents as string[], tree: typeof o.tree === 'string' ? o.tree : undefined, files };
       } catch { return null; } // @silent-fallback-ok: unreadable ⇒ verify as usual
     },
     async squashLanding(sha) {
