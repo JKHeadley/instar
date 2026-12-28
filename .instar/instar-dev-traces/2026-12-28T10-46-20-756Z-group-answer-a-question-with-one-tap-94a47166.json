@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "slug": "group-answer-a-question-with-one-tap",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T10:46:20.756Z",
+  "artifactPath": "upgrades/side-effects/group-answer-a-question-with-one-tap.md",
+  "artifactSha256": "774e6461b13b38ab045db0902c8fc4ca7af6f2c3b44dba5852cd6da826010202",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/TelegramRelay.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/answerButtons.ts",
+    "src/messaging/settledCard.ts",
+    "src/messaging/shared/MessageLogger.ts",
+    "src/messaging/telegram-origin/ForwardedDeliveryHistory.ts",
+    "src/messaging/telegram-origin/OriginBotPlanner.ts",
+    "src/messaging/telegram-origin/OriginMeshRelay.ts",
+    "src/server/routes.ts",
+    "src/templates/scripts/telegram-reply.sh",
+    "tests/e2e/answer-buttons-alive.test.ts",
+    "tests/integration/telegram-origin-mesh.test.ts",
+    "tests/unit/PostUpdateMigrator-askLinks.test.ts",
+    "tests/unit/answer-buttons.test.ts",
+    "tests/unit/relay-kind-forward.test.ts",
+    "tests/unit/telegram-origin/forwarded-delivery-history.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Buttons on a message that goes out anyway; a tap is worth only the typed answer and passes the existing proof; one field is added to the message history; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/answer-a-question-with-one-tap.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-answer-a-question-with-one-tap.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d097f3be89b4dd527378fe2b7edf530f63e0c95db7e39614737623c7ec5ca151",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T10:46:21.698Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -42,6 +42,13 @@ describe('relayOutbound — kind metadata survives the hop', () => {
     expect(body.text).toBe('queued reminder');
   });
 
+  it('names the answer buttons only when the holder says it put them on', async () => {
+    const relay = (over: Record<string, unknown>) => relayOutbound(7, 'Buy a new lamp?', { kindMetadata: { answers: ['yes', 'no'] } },
+      deps((async () => new Response(JSON.stringify({ ok: true, messageId: 9, destinationStoreConfirmed: true, ...over }), { status: 200 })) as unknown as typeof fetch));
+    expect(await relay({ answers: ['yes', 'no'] })).toMatchObject({ messageId: 9, answers: ['yes', 'no'] });
+    for (const older of [{}, { answers: [] }]) expect(await relay(older)).toEqual({ messageId: 9, topicId: 7, destinationStoreConfirmed: true });
+  });
+
   it('no metadata → identical legacy body (no metadata key)', async () => {
     const fetchImpl = vi.fn(async () =>
       new Response(JSON.stringify({ ok: true, messageId: 3, destinationStoreConfirmed: true }), { status: 200 }),

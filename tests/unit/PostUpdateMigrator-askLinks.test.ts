@@ -23,7 +23,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 type MigrationResult = { upgraded: string[]; skipped: string[]; errors: string[] };
 
-const CANONICAL = '**Every ask carries its links.** When a message needs the operator to review, approve or decide, end it with a short *What I need from you* section: one line per ask in plain words, a working link to each item (check it opens first; a private view for private content), and the exact reply that settles it. An authority grant links to its Approve/Decline page instead of a reply.';
+const CANONICAL = '**Every ask carries its links.** When a message needs the operator to review, approve or decide, end it with a short *What I need from you* section: one line per ask in plain words, a working link to each item (check it opens first; a private view for private content), and the exact reply that settles it. An authority grant links to its Approve/Decline page instead of a reply. **One question per message, with its answers as buttons:** in Telegram, a section that ends with *Reply "yes, order it" or "no"* gets those answers as buttons under the message by itself, and a tap reaches me as that typed answer. Or I name 1 to 4 answers with `--answer` before the topic id; for a step at a device: `--answer Done --answer "Not now"`. A question that needs the owner\'s own words, such as a time or a name, gets no buttons. A tap is a typed yes and no more: what needs Face ID or the PIN still does.';
 
 function count(haystack: string, needle: string): number {
   return haystack.split(needle).length - 1;

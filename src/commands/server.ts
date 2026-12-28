@@ -36,6 +36,7 @@ import { observeRecoveryPeer } from '../recovery/RecoveryPoolHealth.js';
 import { hasPromotedUpgradeAnnouncement, LEGACY_NOTIFICATION_GATES, scheduledJobSlug } from '../messaging/notificationCategories.js';
 import { readPeerNotifications } from '../server/notificationPoolRead.js';
 import { NotificationPreferences } from '../messaging/NotificationPreferences.js';
+import { answersTaken } from '../messaging/answerButtons.js';
 import { notificationStamper, responseNotificationStamper, withNotificationEnvelope } from '../messaging/notificationStampers.js';
 const stampNotification = notificationStamper('src/commands/server.ts');
 const stampReapNotification = notificationStamper('src/commands/server.ts', 'reap-notifier');
@@ -8674,7 +8675,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const chats = originTelegramConfig.config as { chatId?: unknown; issuesChatId?: unknown };
           const historyTopicId = forwardedDeliveryHistoryTopic(row, { mainChatId: chats.chatId, issuesChatId: chats.issuesChatId });
           if (historyTopicId === null) return;
-          telegram.recordRecoveredOutbound(historyTopicId, row.text, row.messageId, recoveredForwardProvenance(null, row.producerKind));
+          telegram.recordRecoveredOutbound(historyTopicId, row.text, row.messageId, recoveredForwardProvenance(null, row.producerKind), row.answers);
         };
       }
       const enrollment = await sessionManager.enrollExistingOriginSessions();
@@ -37384,10 +37385,8 @@ export async function startServer(options: StartOptions): Promise<void> {
               lease: forwardLease,
               prepare: async (holder, input, operationId, sealAccountId) => {
                 const service = runtime.service;
-                const { applyTelegramFormatter } = await import('../messaging/TelegramAdapter.js');
-                const params = applyTelegramFormatter('sendMessage', { chat_id: input.chatId, text: input.text, parse_mode: 'Markdown',
-                  ...(input.topicId > 1 ? { message_thread_id: input.topicId } : {}), ...(input.silent ? { disable_notification: true } : {}) },
-                  (input.formatMode as import('../messaging/TelegramMarkdownFormatter.js').FormatMode | undefined) ?? tgConfig().formatMode).outgoingParams as import('../messaging/telegram-origin/types.js').BotParameters;
+                const { relayedMessageParams } = await import('../messaging/telegram-origin/OriginMeshRelay.js');
+                const params = relayedMessageParams(input, (input.formatMode as import('../messaging/TelegramMarkdownFormatter.js').FormatMode | undefined) ?? tgConfig().formatMode);
                 // Token machines derive the account from their token; a token-less machine is handed the
                 // holder's live account (or the placeholder) by the forward path (§1).
                 const accountId = hasUsableBotToken ? String(originBotToken).split(':')[0] : (sealAccountId ?? originForwardMod.UNRESOLVED_TOKENLESS_ACCOUNT);
@@ -37534,7 +37533,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 markAdvisory: (operationId, verdict) => runtime.store.markForwardAdvisory({ operationId, verdict: verdict as unknown as Record<string, unknown> }),
                 onAdvisory: advisoryRow => runtime.handAdvisory(advisoryRow),
                 sendLocal: async detail => {
-                  const sent = await withNotificationEnvelope(stampNotification(), async () => (telegram)!.sendToTopic(detail.topicId, detail.text, { silent: detail.silent, kindMetadata: detail.kindMetadata,
+                  const sent = await withNotificationEnvelope(stampNotification(), async () => (telegram)!.sendToTopic(detail.topicId, detail.text, { silent: detail.silent, kindMetadata: detail.kindMetadata, answers: answersTaken(detail.kindMetadata),
                     provenance: originForwardMod.recoveredForwardProvenance(detail, row.producerKind) }));
                   if (sent.recorded) {
                     await runtime.store.recordOperationState({ operationId: row.operationId, state: 'suppressed', holdReason: 'quiet-notification-recorded', holdDetail: { quietId: sent.quietId } });
@@ -37551,7 +37550,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   // Telegram id may fill that gap; this never sends a second copy.
                   const recovered = await originForwardMod.confirmedRecoveredForward(row, id => runtime.store.getOperation(id)).catch(() => null);
                   if (recovered) telegram.recordRecoveredOutbound(recovered.topicId, recovered.text, recovered.messageId,
-                    originForwardMod.recoveredForwardProvenance(row.holdDetail, row.producerKind));
+                    originForwardMod.recoveredForwardProvenance(row.holdDetail, row.producerKind), answersTaken((row.holdDetail as { kindMetadata?: Record<string, unknown> } | null)?.kindMetadata));
                 }
                 if (outcome === 'sent' || outcome === 'resolved') resolveHeldDebt(row.operationId, 'delivered');
                 if (outcome === 'settled') resolveHeldDebt(row.operationId, 'outcome-unknown');
@@ -37611,7 +37610,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                     { topicId, chatId: tg.chatId, text, silent: opts?.silent, formatMode: opts?.formatMode ?? tg.formatMode, kindMetadata: opts?.kindMetadata,
                       ...(answer && !answer.settled ? { advisoryReplacementOf: answer.originalId } : {}) });
                   if (outcome.kind === 'local') throw new OriginForwardSettledLocallyError();
-                  if (outcome.kind === 'sent') return { messageId: outcome.messageId, topicId, destinationStoreConfirmed: true as const };
+                  if (outcome.kind === 'sent') return { messageId: outcome.messageId, topicId, destinationStoreConfirmed: true as const, answers: answersTaken(opts?.kindMetadata) };
                   if (!outcome.noticeDelivered && outcome.noticeSuppressed !== 'already-noticed') void raiseHeldItem({ topicId, holder: outcome.holder, operationId: outcome.operationId, lastAttempt: outcome.lastAttempt, reason: outcome.reason });
                   const heldError = new TelegramOriginHoldError(originForwardMod.HOLD_REASON_LEASE_NOT_HELD, outcome.operationId, 'held');
                   if (!hasUsableBotToken) heldError.custody = 'this-machine-only';

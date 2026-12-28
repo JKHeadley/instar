@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { forwardedDeliveryHistoryTopic, forwardedDeliveryRow, originMessageHistoryText } from '../../../src/messaging/telegram-origin/ForwardedDeliveryHistory.js';
 import type { OriginPreparedBotOperation } from '../../../src/messaging/telegram-origin/TelegramOriginService.js';
+import { planBotOrigin } from '../../../src/messaging/telegram-origin/OriginBotPlanner.js';
 import { lateRecoveredReplyNotice } from '../../../src/messaging/telegram-origin/SessionDeliveryNotice.js';
 
 describe('authored history text shared by direct and forwarded recovery', () => {
@@ -54,6 +55,17 @@ describe('forwardedDeliveryRow', () => {
   it('falls back to the wire text when no policy text was sealed', () => {
     expect(forwardedDeliveryRow(operation({ bodyText: 'plain body' }), 7)?.text).toBe('plain body');
   });
+  it('names the answers that stand as buttons under the message, for a long one under its last part', () => {
+    const part = (reply_markup?: unknown) => ({ materializations: [{ requestJson: JSON.stringify({ method: 'sendMessage', policy: { text: 'Lamp?' }, body: JSON.stringify({ text: 'Lamp?', reply_markup }) }) }] });
+    const sent = (...children: unknown[]) => forwardedDeliveryRow({ ...operation(), admission: { children } } as unknown as OriginPreparedBotOperation, 7);
+    const markup = { inline_keyboard: [[{ text: 'yes', callback_data: 'qa:0' }], [{ text: 'no', callback_data: 'qa:1' }]] };
+    expect(sent(part(markup))?.answers).toEqual(['yes', 'no']);
+    expect(sent(part(), part(markup))?.answers).toEqual(['yes', 'no']);
+    const plan = planBotOrigin({ method: 'sendMessage', accountId: '1', params: { chat_id: '-100123', text: 'lamp '.repeat(1_000), reply_markup: markup },
+      producer: {} as never, display: { enabled: false } as never });
+    expect(plan.children.map((child) => (JSON.parse(String(child.request.body)) as { reply_markup?: unknown }).reply_markup)).toEqual([undefined, markup]);
+    expect(sent(part())).not.toHaveProperty('answers');
+  });
   it('records nothing without a concrete Telegram receipt', () => {
     for (const id of [undefined, 0, -1, 1.5, '141952', Number.NaN]) expect(forwardedDeliveryRow(operation({ policyText: 'x' }), id)).toBeNull();
   });
@@ -85,6 +97,6 @@ describe('wiring', () => {
   it('server boot assigns the holder history recorder to the origin runtime', () => {
     const server = readFileSync(new URL('../../../src/commands/server.ts', import.meta.url), 'utf8');
     expect(server).toMatch(/telegramOriginBoot\.runtime\.options\.onForwardedDelivered = row =>/);
-    expect(server).toMatch(/telegram\.recordRecoveredOutbound\(historyTopicId, row\.text, row\.messageId/);
+    expect(server).toMatch(/telegram\.recordRecoveredOutbound\(historyTopicId, row\.text, row\.messageId, .*, row\.answers\);/);
   });
 });

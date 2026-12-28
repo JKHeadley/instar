@@ -174,6 +174,20 @@ describe('Telegram origin signed mesh HTTP pipeline', () => {
       .rejects.toMatchObject({ decision: { status: 422, reason: 'localhost-link-guard' } });
     expect(h.botNetwork).not.toHaveBeenCalled();
   });
+  it('sends the answer buttons with the message, and both machines name them', async () => {
+    const h = await boot();
+    const rows: Array<{ answers?: string[] }> = [];
+    h.owner.options.onForwardedDelivered = row => { rows.push(row); };
+    const markup = { inline_keyboard: [[{ text: 'yes', callback_data: 'qa:0' }], [{ text: 'no', callback_data: 'qa:1' }]] };
+    const ask = (text: string, answers?: string[]) => h.source.service.runWithSessionToken(h.credential, () => relayOriginBot({ runtime: h.source,
+      topicId: 42, chatId: '-100123', text, ...(answers ? { kindMetadata: { answers } } : {}), send: h.send }));
+    const sent = () => h.botNetwork.mock.calls.map(call => (JSON.parse(call[1].body as string) as { reply_markup?: unknown }).reply_markup);
+    expect(await ask('Buy a new lamp for the hall?', ['yes', 'no'])).toMatchObject({ messageId: 321, answers: ['yes', 'no'] });
+    expect(sent()).toEqual([markup]);
+    expect(await ask('The new lamp hangs in the hall.')).not.toHaveProperty('answers');
+    expect(sent()).toEqual([markup, undefined]);
+    expect(rows.map(row => row.answers)).toEqual([['yes', 'no'], undefined]);
+  });
   it('keeps the original pre-format text and typed advisory reaction across the relay', async () => {
     const review = vi.fn(async (_text: string) => ({ pass: false, advisory: true, rule: 'B21_USER_TASK_SUBSTITUTION',
       issue: 'Fixture advisory', suggestion: 'Review', decisionRef: 'd-fixture', latencyMs: 1 }));

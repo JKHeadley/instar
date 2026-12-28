@@ -60,5 +60,5 @@ export function settleCard(card: TappedCard, answer: { line?: string; closed?: s
 /** True when the last line of a card is one of the lines written here. */
 function hasAnswer(text: string): boolean {
   const last = text.slice(text.lastIndexOf('\n') + 1);
-  return last === NO_LONGER_OPEN || /^(The countdown for this restart is over|You said (yes|no)|You cancelled|Not needed any more:|This machine is already being cared for\.)/.test(last) || /: you said (yes|no)\.$/.test(last);
+  return last === NO_LONGER_OPEN || /^(The countdown for this restart is over|You said (yes|no)|You cancelled|Not needed any more:|This machine is already being cared for\.|You answered: |Already answered in this conversation\.)/.test(last) || /: you said (yes|no)\.$/.test(last);
 }
