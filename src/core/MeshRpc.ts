@@ -426,6 +426,8 @@ export type MeshCommand =
       // No bearer fallback exists for this kind: machine tokens are not shared.
       type: 'pool-route-get';
       path: string;
+      /** The mark (poolRouteMark) of the answer the asker holds for this path; an older machine ignores it and sends the whole answer. */
+      have?: string;
     }
   | {
       type: 'disk-steward-prune';

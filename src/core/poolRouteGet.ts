@@ -21,6 +21,7 @@
  * asker send its token (SEC-114). Once the signed transport is wired, managed reads go signed only.
  */
 
+import { createHash } from 'node:crypto';
 import { APP_CONVERSATION_KEY_PATTERN } from './appConversationText.js';
 import { canonicalConversationRef, isReaderKey } from './ConversationReadMarkers.js';
 
@@ -280,13 +281,36 @@ export async function readBounded(r: Response, maxBytes: number): Promise<string
   return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString('utf8');
 }
 
-/** What the answering machine returns for one pool-route-get. */
-export type PoolRouteGetAnswer = { ok: true; status: number; body: string } | { ok: false; reason: string };
+/**
+ * What the answering machine returns for one pool-route-get. `same` = the body the asker named by its mark is
+ * still exactly this route's answer, so it is not sent again.
+ */
+export type PoolRouteGetAnswer =
+  | { ok: true; status: number; body: string }
+  | { ok: true; status: 200; same: string }
+  | { ok: false; reason: string };
+
+/**
+ * The mark of a body: the SHA-256 of exactly the redacted text that was sent for one path. It is made over
+ * nothing else, so it says no more than the body itself, and a change the asker may not see never shows in it.
+ */
+export function poolRouteMark(body: string): string {
+  return createHash('sha256').update(body, 'utf8').digest('hex');
+}
+
+/**
+ * Whether an asker may keep this route's answer to compare it next time. Not a route that decides by the asking
+ * machine, and not a read with a one-time value, whose answer is never asked for twice.
+ */
+export function poolRouteMayKeep(target: string): boolean {
+  return !SENDER_ROUTES.has(target.split('?')[0]) && !/[?&]nonce=/.test(target);
+}
 
 /**
  * The answering side: reads one allowed route of THIS machine with its own token at `baseUrl`
  * (127.0.0.1), as a GET that never follows a redirect; the body is bounded while it streams in,
- * redacted on its parsed JSON, and bounded again as encoded.
+ * redacted on its parsed JSON, and bounded again as encoded. `have` is the mark of the body the asker
+ * holds for this path: when this answer is that body, only the mark goes back. Nothing is kept here.
  */
 export function createPoolRouteGetHandler(o: {
   baseUrl: string;
@@ -294,10 +318,10 @@ export function createPoolRouteGetHandler(o: {
   clean: (text: string) => string;
   fetchImpl?: typeof fetch;
   maxBytes?: number;
-}): (target: unknown, sender?: string) => Promise<PoolRouteGetAnswer> {
+}): (target: unknown, sender?: string, have?: unknown) => Promise<PoolRouteGetAnswer> {
   const doFetch = o.fetchImpl ?? fetch;
   const maxBytes = o.maxBytes ?? POOL_ROUTE_GET_MAX_BYTES;
-  return async (target, sender) => {
+  return async (target, sender, have) => {
     if (typeof target !== 'string' || !poolRouteGetAllowed(target)) return { ok: false, reason: 'path-not-allowed' };
     const headers: Record<string, string> = { Authorization: `Bearer ${o.token}` };
     if (SENDER_ROUTES.has(target)) {
@@ -310,6 +334,9 @@ export function createPoolRouteGetHandler(o: {
       if (text === null) return { ok: false, reason: 'too-large' };
       const body = redactPoolRouteBody(text, o.clean);
       if (Buffer.byteLength(body, 'utf8') > maxBytes) return { ok: false, reason: 'too-large' };
+      if (typeof have === 'string' && r.status === 200 && poolRouteMayKeep(target) && poolRouteMark(body) === have) {
+        return { ok: true, status: 200, same: have };
+      }
       return { ok: true, status: r.status, body };
     } catch {
       return { ok: false, reason: 'local-read-failed' }; // @silent-fallback-ok: reported to the asker as this machine's failure

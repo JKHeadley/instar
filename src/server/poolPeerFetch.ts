@@ -33,7 +33,7 @@
 import { isPeerUrlAllowedForCredentials, type PeerEndpointSelection } from './peerUrlGuard.js';
 import { isPeerBooting } from './BootReadiness.js';
 import { isAuthRefusal, peerAuthRefusals } from '../core/peerAuthRefusals.js';
-import { classifyPoolRouteGet, POOL_ROUTE_GET_MAX_BYTES } from '../core/poolRouteGet.js';
+import { classifyPoolRouteGet, POOL_ROUTE_GET_MAX_BYTES, poolRouteMark, poolRouteMayKeep } from '../core/poolRouteGet.js';
 
 export type RopeKind = 'tailscale' | 'lan' | 'cloudflare';
 
@@ -158,13 +158,49 @@ export async function poolPeerFetch(
 }
 
 /** The signed mesh read of one peer route; set once at boot when the signed mesh is wired. */
-export type PoolRouteSignedRead = (machineId: string, path: string, timeoutMs: number) => Promise<{ ok: boolean; status: number; result?: unknown; reason?: string }>;
+export type PoolRouteSignedRead = (machineId: string, path: string, timeoutMs: number, have?: string) => Promise<{ ok: boolean; status: number; result?: unknown; reason?: string }>;
 let poolRouteSignedRead: PoolRouteSignedRead | null = null;
 const POOL_ROUTE_GET_TIMEOUT_MS = 8_000;
+
+/**
+ * The last whole answers of other machines, so an unchanged list is not sent again. In memory only: at most
+ * 32 MiB of answer text, the one used longest ago goes first: room for one full round of the evolution archive
+ * and the attention list of three machines (about 21 MB), so none of them pushes the others out in turn. The keys (machine and path, a search's words
+ * included) are not in that count, and after a failed read an answer can stay until it is pushed out.
+ */
+const KEPT_MIN_BYTES = 1024;
+export const KEPT_TOTAL_BYTES = 8 * POOL_ROUTE_GET_MAX_BYTES;
+interface KeptAnswer { body: string; mark: string; bytes: number }
+const kept = new Map<string, KeptAnswer>();
+let keptBytes = 0;
+
+function dropKept(key: string): void {
+  const old = kept.get(key);
+  if (!old) return;
+  kept.delete(key);
+  keptBytes -= old.bytes;
+}
+
+/** Remember one whole answer under its machine and its exact path (a reader's key is part of the path, so no two readers share one). */
+function keepAnswer(key: string, body: string): void {
+  dropKept(key);
+  const bytes = Buffer.byteLength(body, 'utf8');
+  if (bytes < KEPT_MIN_BYTES) return;
+  kept.set(key, { body, mark: poolRouteMark(body), bytes });
+  keptBytes += bytes;
+  while (keptBytes > KEPT_TOTAL_BYTES) dropKept(kept.keys().next().value as string);
+}
+
+/** How many answers are held and their size, for tests and a look from outside. */
+export function keptPoolAnswers(): { count: number; bytes: number } {
+  return { count: kept.size, bytes: keptBytes };
+}
 
 /** Called by server.ts once the signed mesh client exists; null (tests, no mesh) keeps the bearer reads. */
 export function installPoolRouteGet(read: PoolRouteSignedRead | null): void {
   poolRouteSignedRead = read;
+  kept.clear();
+  keptBytes = 0;
 }
 
 /**
@@ -173,6 +209,9 @@ export function installPoolRouteGet(read: PoolRouteSignedRead | null): void {
  * signed (no mesh wired here, or a route this verb does not cover), so the caller keeps its old read.
  * Throws when the signed read fails or is refused, or a managed route has a query no caller sends:
  * that machine's failure, and no token is sent after.
+ *
+ * The mark of the answer held from the last read goes along; "same" stands only when the machine answers it now
+ * for exactly that mark. Every failure is thrown as before: a held answer is never used in its place.
  */
 export async function signedPoolRouteGet(machineId: string, path: string, signal?: AbortSignal | null): Promise<Response | null> {
   if (!poolRouteSignedRead) return null;
@@ -181,7 +220,12 @@ export async function signedPoolRouteGet(machineId: string, path: string, signal
   // A managed route with a query no caller sends is refused here, and never sent by bearer instead.
   if (cls === 'managed-refused') throw new Error('signed pool read refused: query shape not allowed');
   signal?.throwIfAborted();
-  const pending = poolRouteSignedRead(machineId, path, POOL_ROUTE_GET_TIMEOUT_MS);
+  const key = `${machineId}\n${path}`;
+  const mayKeep = poolRouteMayKeep(path);
+  const held = mayKeep ? kept.get(key) : undefined;
+  const pending = held
+    ? poolRouteSignedRead(machineId, path, POOL_ROUTE_GET_TIMEOUT_MS, held.mark)
+    : poolRouteSignedRead(machineId, path, POOL_ROUTE_GET_TIMEOUT_MS);
   const res = signal
     ? await Promise.race([
       pending,
@@ -190,7 +234,15 @@ export async function signedPoolRouteGet(machineId: string, path: string, signal
     : await pending;
   pending.catch(() => { /* @silent-fallback-ok: the abort above already ended this read */ });
   if (!res.ok && (res.status === 401 || res.status === 403)) peerAuthRefusals.recordSignedReadRefused(machineId);
-  const answer = signedAnswerResponse(res);
+  const said = res.ok ? res.result as { ok?: unknown; status?: unknown; same?: unknown; body?: unknown } | null | undefined : null;
+  const same = held !== undefined && said?.ok === true && said.status === 200 && said.same === held.mark;
+  if (res.ok && !same) dropKept(key);
+  // One answer is either the mark or the text; one that carries both is malformed, whatever the mark says.
+  if (said?.same !== undefined && said.body !== undefined) { dropKept(key); throw new Error('signed pool read refused: malformed answer'); }
+  const answer = signedAnswerResponse(same ? { ...res, result: { ok: true, status: 200, body: held.body } } : res);
+  if (same) {
+    if (kept.get(key) === held) { kept.delete(key); kept.set(key, held); } // used last, so it goes last
+  } else if (mayKeep && answer.status === 200) keepAnswer(key, said!.body as string);
   if (answer.status < 300) peerAuthRefusals.recordSignedRead(machineId); // status is always 200 or more here
   return answer;
 }
