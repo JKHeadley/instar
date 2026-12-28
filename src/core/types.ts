@@ -3942,6 +3942,11 @@ export interface ExternalOperationsConfig {
   sentinel?: {
     /** Whether the sentinel is enabled (default: true) */
     enabled: boolean;
+    /**
+     * A possible stop in Telegram is judged together with up to three messages before it, which then go
+     * to the same models as the message itself (default: false, the message alone).
+     */
+    readConversation?: boolean;
   };
   /** Per-service permissions (structural floor) */
   services?: Record<string, ExternalServicePermissions>;

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { MessageProcessingLedger } from '../../src/messaging/MessageProcessingLedger.js';
 import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
-import { buildEmergencyStopJudge } from '../../src/core/emergencyStopJudge.js';
+import { buildEmergencyStopJudge, messagesBefore } from '../../src/core/emergencyStopJudge.js';
 import { MessageSentinel } from '../../src/core/MessageSentinel.js';
 import { ownerOrderBeforeStop } from '../../src/core/ownerOrderBeforeStop.js';
 import type { IntelligenceOptions } from '../../src/core/types.js';
@@ -49,6 +49,9 @@ describe.each(['poll', 'forward'])('%s possible stop', road => {
   it.each([
     ['yes', 'no', 'working', 1, warned],
     ['yes', 'no', 'idle', 1, warned],
+    // The same words in two conversations: one stops the work, the other is about a film.
+    ['reads: at work', 'no', 'working', 1, warned],
+    ['reads: a film', 'yes', 'working', 1, text],
     ['missing', 'yes', 'working', 1, warned],
     ['no-key', 'yes', 'working', 1, warned],
     ['missing', '', 'working', 1, warned],
@@ -66,8 +69,18 @@ describe.each(['poll', 'forward'])('%s possible stop', road => {
   ] as const)('Jev %s, backup "%s", %s, sender %i', async (jev, backup, work, sender, expected) => {
     if (jev === 'no-store') fs.mkdirSync(path.join(stateDir, 'emergency-stop-outcomes.sqlite'));
     getKey.mockReturnValue(jev === 'no-key' ? null : 'test-key');
-    const ask = vi.fn(async () => {
+    const reads = jev.startsWith('reads');
+    if (reads) fs.writeFileSync(path.join(stateDir, 'telegram-messages.jsonl'), [
+      { messageId: 40, fromUser: true, text: 'Please go on.' },
+      { messageId: 41, fromUser: false, text: jev === 'reads: at work' ? 'Sorting the photos, 45 of 300 done.' : 'Which scene should the film end with?' },
+    ].map((row) => JSON.stringify({ ...row, topicId, timestamp: '2026-01-01T00:00:00.000Z', sessionName: null }) + '\n').join(''));
+    const ask = vi.fn(async (_url: string, init: { body: string }) => {
       if (jev === 'missing') throw new Error('synthetic transport failure');
+      if (reads) {
+        const { earlierMessages } = JSON.parse(JSON.parse(init.body).state);
+        const atWork = earlierMessages.length === 2 && earlierMessages[1].text.startsWith('Sorting');
+        return new Response(JSON.stringify({ model: 'jev-1.16.0', answers: { c1: { noul: atWork ? 0.95 : 0.1 }, d1: { noul: 0.95 } } }));
+      }
       return new Response(JSON.stringify({ model: 'jev-1.13.0', answers: { decision: { noul: jev === 'yes' ? 0.9 : 0.3 } } }));
     });
     vi.stubGlobal('fetch', ask);
@@ -78,10 +91,13 @@ describe.each(['poll', 'forward'])('%s possible stop', road => {
       return backup;
     });
     const sentinel = jev === 'off' ? undefined : new MessageSentinel({ judgeEmergencyStop: buildEmergencyStopJudge({
-      stateDir, luna: { evaluate }, pickAccount: () => jev === 'no-key' && !backup ? null : ({ accountId: 'a', configHome: '/unused' }), provenance: () => (jev === 'yes' ? { recordDecisionFlushed: async () => 'decision-id' } : null) as never,
+      stateDir, luna: { evaluate }, pickAccount: () => jev === 'no-key' && !backup ? null : ({ accountId: 'a', configHome: '/unused' }), 
+      ...(reads ? { earlierMessages: (topic: number, id: string | undefined) => messagesBefore(telegram.getCachedTopicTail(topic), id) } : {}),
+      provenance: () => (jev === 'yes' || reads ? { recordDecisionFlushed: async () => 'decision-id' } : null) as never,
     }) });
     vi.unstubAllGlobals();
     telegram = new TelegramAdapter({ token: '', chatId: '-1001', ownerUserId: 1 } as never, stateDir, { suppressLifelineAutoCreate: true });
+    if (reads) telegram.getTopicHistory(topicId); // a running server holds the conversation in memory
     vi.spyOn(telegram, 'getSessionForTopic').mockReturnValue('worker');
     vi.spyOn(telegram, 'trackMessageInjection').mockImplementation(() => {});
     vi.spyOn(telegram, 'sendToTopic').mockResolvedValue({ topicId, messageId: 123 });
@@ -131,6 +147,6 @@ describe.each(['poll', 'forward'])('%s possible stop', road => {
     expect(ask).toHaveBeenCalledTimes(enabled && jev !== 'no-key' ? 1 : 0);
     // Codex first; Claude as well when Codex gave no yes or no and Jev can be asked at all.
     const noVerdict = backup === '' || backup === 'unreachable';
-    expect(engines).toEqual(!enabled || jev === 'yes' || (jev === 'no-key' && noVerdict) ? [] : noVerdict ? ['codex-cli', 'claude-code'] : ['codex-cli']);
+    expect(engines).toEqual(!enabled || jev === 'yes' || reads || (jev === 'no-key' && noVerdict) ? [] : noVerdict ? ['codex-cli', 'claude-code'] : ['codex-cli']);
   });
 });

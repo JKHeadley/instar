@@ -111,7 +111,7 @@ export type SentinelAction =
 export interface MessageSentinelConfig {
   /** Intelligence provider for LLM classification */
   intelligence?: IntelligenceProvider;
-  judgeEmergencyStop?: (message: string) => Promise<boolean | null | 'not-attempted'>;
+  judgeEmergencyStop?: (message: string, topicId?: number, messageId?: string) => Promise<boolean | null | 'not-attempted'>;
   /** Additional fast-path stop patterns (merged with defaults) */
   customStopPatterns?: string[];
   /** Additional fast-path pause patterns (merged with defaults) */
@@ -596,6 +596,8 @@ export class MessageSentinel {
     // the same message (same key AND same text) gets that decision, including
     // while the first classification is still running.
     if (!messageKey) return this.decideInboundDispositionOnce(message, topicId, useTelegramStopJudge);
+    // A Telegram message key ends with the message's own number.
+    const messageId = messageKey.split(':').pop();
     const key = `${messageKey}\u0000${useTelegramStopJudge ? 'telegram-stop' : 'standard'}\u0000${buildStructuredSha256Identity(message)}`;
     const now = Date.now();
     this.pruneDecisions(now);
@@ -605,7 +607,7 @@ export class MessageSentinel {
       const d = await prior.decision;
       return { ...d, reused: true };
     }
-    const decision = this.decideInboundDispositionOnce(message, topicId, useTelegramStopJudge);
+    const decision = this.decideInboundDispositionOnce(message, topicId, useTelegramStopJudge, messageId);
     this.decisionsByMessage.set(key, { at: now, decision });
     // A failed decision, or one that rests on a fallback rather than a judgment
     // (model failed, shed for capacity, unparseable), is never remembered: the next
@@ -629,8 +631,8 @@ export class MessageSentinel {
   }
 
   private async decideInboundDispositionOnce(message: string, topicId: number | undefined,
-    useTelegramStopJudge: boolean): Promise<InboundDecision> {
-    const c = await this.classify(message, useTelegramStopJudge);
+    useTelegramStopJudge: boolean, messageId?: string): Promise<InboundDecision> {
+    const c = await this.classify(message, useTelegramStopJudge, topicId, messageId);
     const d = this.dispositionFor(c, topicId);
     return c.degraded ? { ...d, degraded: true } : d;
   }
@@ -687,7 +689,7 @@ export class MessageSentinel {
    * Returns the classification with recommended action.
    * The caller (TelegramAdapter/server) decides whether to execute the action.
    */
-  async classify(message: string, useTelegramStopJudge = false): Promise<SentinelClassification> {
+  async classify(message: string, useTelegramStopJudge = false, topicId?: number, messageId?: string): Promise<SentinelClassification> {
     if (this.config.enabled === false) {
       return {
         category: 'normal',
@@ -725,7 +727,7 @@ export class MessageSentinel {
       let deadline: ReturnType<typeof setTimeout> | undefined;
       try {
         answer = await Promise.race([
-          this.config.judgeEmergencyStop(message),
+          topicId === undefined ? this.config.judgeEmergencyStop(message) : this.config.judgeEmergencyStop(message, topicId, messageId),
           new Promise<null>((resolve) => {
             deadline = setTimeout(() => {
               resolve(null);

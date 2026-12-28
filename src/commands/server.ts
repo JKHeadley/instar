@@ -22759,6 +22759,10 @@ export async function startServer(options: StartOptions): Promise<void> {
           forceFileKey: config.secrets?.forceFileKey,
           luna: sharedIntelligence,
           pickAccount: () => emergencyStopModule.pickStopJudgeAccount(subscriptionPool.list(), Date.now(), windowAwareSelection()),
+          // Memory only: a conversation that is not cached is judged by its message alone, without a wait.
+          ...(extOpsConfig?.sentinel?.readConversation === true ? {
+            earlierMessages: (topicId: number, messageId: string | undefined) => emergencyStopModule.messagesBefore(telegram?.getCachedTopicTail(topicId), messageId),
+          } : {}),
           provenance: () => _judgmentProvenance,
         })
       : undefined;
