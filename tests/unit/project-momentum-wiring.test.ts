@@ -18,6 +18,9 @@ const ROOT = path.join(__dirname, '..', '..');
 const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf-8');
 
 describe('Project Momentum wiring — SOURCE', () => {
+  it('passes the current pool to the enrollment check only with a known local identity', () => {
+    expect(read('src/commands/server.ts')).toContain('enrollmentMachines: () => _meshSelfId ? _listPoolMachines?.() : undefined');
+  });
   it('CoherenceJournal carries the kind in every per-kind table with never-delete retention', () => {
     expect(JOURNAL_KINDS).toContain(PROJECT_MOMENTUM_RECORD_KIND);
     expect(DEFAULT_RETENTION[PROJECT_MOMENTUM_RECORD_KIND as keyof typeof DEFAULT_RETENTION]).toEqual({ maxFileBytes: 8 * 1024 * 1024, rotateKeep: 0 });
@@ -83,7 +86,8 @@ describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s
     // 12: setAgentWait (waiting-on-us) reads whether the owner has anything to decide, through the same helper.
     // 13: notifyStall verifies the third delivered wake before reserving the notice.
     // 14: a new stall can make a previously parked project eligible for another wake.
-    expect(folds).toBe(14);
+    // 15: the first ordinary check after an inspection restores its own progress baseline.
+    expect(folds).toBe(15);
     expect((src.match(/foldProjectCheckState\([^;]*this\.stateCfg\(cfg, /g) ?? []).length).toBe(folds);
   });
   it('the config migration carries the new pacing keys (clamped in code)', () => {

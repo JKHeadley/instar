@@ -29,6 +29,8 @@ A guided setup takes it from there. It will:
 
 Send it a message from the app or from Telegram. It answers in its own voice.
 
+See [the Instar apps](/features/apps) for help choosing a device. Open [Work](/features/work-page) to follow a project or [Promises](/features/promises) to see what your agent still owes you.
+
 Good first things to try:
 
 - **"What can you do?"** It describes what it can do on this machine.

@@ -39,6 +39,23 @@ When a machine has no account it can serve from (a "depth-zero" machine), the ag
 
 These compose the depth adapter + the tolerant peer-views fetcher (which reuses the `?scope=pool` fan-out, carrying account metadata only — never a login). The scan surface is `POST /subscription-pool/follow-me/scan`, dark behind `multiMachine.accountFollowMe`.
 
+## Remove an account or finish signing in
+
+When Account Follow-Me is enabled and you remove an account from a machine, `AccountFollowMeRevocation` logs it out there and
+removes it. A machine that no longer cooperates cannot be logged out from afar. Then it says so and tells
+you to remove the login at the provider. `AccountFollowMeRevocationStore` keeps a removal
+that is still open across a restart. `AccountFollowMeSpendSlice` defines how to divide a budget across computers. Instar does not yet use it to allocate spending.
+
+A sign-in on another machine runs through these routes:
+
+| What | Route |
+|---|---|
+| Start it | `POST /subscription-pool/follow-me/enroll/start` |
+| Send the code | `POST /subscription-pool/follow-me/enroll/:id/submit-code`, or `POST /subscription-pool/follow-me/submit-code` |
+| See whether it finished | `GET /subscription-pool/follow-me/enroll/:id/completion`, `GET /subscription-pool/follow-me/completion` |
+| Finish it | `POST /subscription-pool/follow-me/enroll/:id/complete` |
+| Cancel it | `POST /subscription-pool/follow-me/enroll/:id/cancel`, or `POST /subscription-pool/follow-me/cancel` |
+
 ## Status
 
 PR1 ships the security primitives (`AccountCredentialShare`, `CrossMachineMandate`, `PairingEpochManager`, `AccountFollowMeGrants`) and the `SubscriptionAccountMetaReplicatedStore` metadata kind, with no live-credential code path. PR2 ships the enrollment detection→consent surface (`AccountFollowMeOrchestrator`, `AccountFollowMeDetector`, `AccountFollowMeService`, `AccountFollowMeEmailGate`). Subsequent rounds wire the per-machine enrollment completion + the router selection gate + revocation, then the live proof.

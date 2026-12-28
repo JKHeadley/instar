@@ -39730,11 +39730,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         leaseEpoch: () => leaseCoordinatorRef?.currentEpoch() ?? 0,
         localVerify: () => localVerifyService, subscriptionPool, commitmentTracker, topicMemory, intelligence: sharedIntelligence,
         emitter: replicatedRecordEmitter, selfMachineId: _meshSelfId ?? 'local',
-        // A replicated view cannot prove absence while a peer can enroll the project independently.
-        enrollmentAbsenceConfirmed: () => {
-          const machines = _listPoolMachines?.();
-          return machines?.length === 1 && machines[0].machineId === _meshSelfId;
-        },
+        enrollmentMachines: () => _meshSelfId ? _listPoolMachines?.() : undefined,
         ownerOf: (k) => sessionOwnershipRegistry?.ownerOf(k.replace(/^telegram:/, '')) ?? null, runningSessions: () => sessionManager.listRunningSessions(),
         subscribeStop: (cb) => wireMomentumStop(hookEventReceiver, cb), cosClaim: (i) => (_cosProtocol ? _cosProtocol.claim(i) as never : Promise.resolve({ outcome: 'disabled', reason: 'chief-of-staff-unavailable' })),
         checkpointSource: () => _transcriptCheckpointSource,
