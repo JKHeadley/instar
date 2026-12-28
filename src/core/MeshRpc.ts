@@ -210,6 +210,8 @@ export type MeshCommand =
   // with the 2a evaluator, so the command carries no authority of its own.
   | import('./ownerRecordSync.js').OwnerRecordPushCmd
   | import('./ownerRecordSync.js').OwnerRecordPullCmd
+  | { type: 'machine-care-control'; action: 'skip' | 'unskip' }
+  | { type: 'machine-care-control'; action: 'window'; window: { start: string; end: string } | null }
   | { type: 'session-status'; session?: string }
   | { type: 'secret-share'; encrypted: string }
   // org-pack-and-join §Multi-machine: a validated organization pack change for the same agent's other machines.
@@ -849,6 +851,7 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'correction-write':
     // order-write: same posture as commitment-mutate; the order store re-validates every write.
     case 'order-write':
+    case 'machine-care-control':
     case 'telegram-origin':
     // email-send-forward (backup-email-sending, Who sends): the same posture. verifyEnvelope proves the sending
     // machine; the holder's handler re-runs the credential guard, the readers check on the carried topic, the

@@ -85,15 +85,28 @@ describe('the installed-safe-merge shim (fix-classification §2)', () => {
     run(dir);
     expect(fs.readFileSync(p, 'utf8')).toContain('class-challenged');
   });
+  it('keeps a local note under an existing legacy heading and adds the question once', () => {
+    const dir = tmpProject();
+    const skill = install(dir, ['skills', 'spec-converge', 'SKILL.md'],
+      '# /spec-converge\ndocs/specs/fix-classification.md §10\n## Simplest robust route\nLocal review note.\n');
+    expect(run(dir).errors).toEqual([]);
+    const once = fs.readFileSync(skill, 'utf8');
+    expect(once).toContain('## Simplest robust route\n\nBefore committing to a design, name the smallest useful result');
+    expect(once).toContain('Local review note.');
+    expect(run(dir).upgraded).toEqual([]);
+    expect(fs.readFileSync(skill, 'utf8')).toBe(once);
+  });
   it('copies that already carry the change-class text still receive the simplest-route question', () => {
     const dir = tmpProject();
     const tpl = install(dir, TEMPLATE, '# Side-Effects Review\n**Change class:**\n## 6. External surfaces\n');
-    const skill = install(dir, ['skills', 'spec-converge', 'SKILL.md'], '# /spec-converge\ndocs/specs/fix-classification.md §10\n');
+    const skill = install(dir, ['skills', 'spec-converge', 'SKILL.md'], '# /spec-converge\ndocs/specs/fix-classification.md §10\nLocal review note.\n');
     const dev = install(dir, SKILL, '# /instar-dev\n## Change class (every PR that ships something)\n');
     expect(run(dir).errors).toEqual([]);
     expect(fs.readFileSync(dev, 'utf8')).toContain('**1b. Simplest robust route**');
     expect(fs.readFileSync(tpl, 'utf8')).toContain('simplestRobustRoute');
     expect(fs.readFileSync(skill, 'utf8')).toContain('simplestRobustRoute');
+    expect(fs.readFileSync(skill, 'utf8')).toContain('Local review note.');
+    expect(fs.readFileSync(skill, 'utf8')).toContain('Before committing to a design, name the smallest useful result');
     expect(run(dir).upgraded).toEqual([]);
   });
   it('the instar-dev merge step runs the installed shim, not the working-tree script', () => {

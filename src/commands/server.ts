@@ -32826,6 +32826,10 @@ export async function startServer(options: StartOptions): Promise<void> {
             'capacity-report': () => machinePoolRegistry?.getCapacities() ?? [],
             // signed-helper-placement: `sender` is the verified envelope sender; the handler is the gate.
             'helper-placement': (cmd, sender) => _helperPlacement().handle(cmd, sender),
+            'machine-care-control': async (cmd, sender) => {
+              const { applyRemoteCare } = await import('../monitoring/machineMaintenance/DrainRehearsal.js');
+              return applyRemoteCare(cmd, sender);
+            },
             'session-status': () => {
               const base = machinePoolRegistry?.getCapacity(meshSelfId) ?? { machineId: meshSelfId };
               // COHERENCE-JOURNAL-SPEC §3.4 rule 5: advertise this machine's OWN

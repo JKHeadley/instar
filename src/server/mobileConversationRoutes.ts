@@ -253,9 +253,12 @@ const MAX_POOL_LIST_BYTES = 512 * 1024;
 const MAX_POOL_BROWSE_BYTES = 2 * 1024 * 1024;
 type PoolReadCtx = Pick<RouteContext, 'resolvePeerUrls' | 'recordRopeResult' | 'listPoolMachines'> & { config: InstarConfig };
 
-/** Whether a failed read means that no answer came from the machine itself: only then may its last page stand in. */
+/**
+ * Whether a failed read means that no answer came from the machine itself: only then may its last page stand in.
+ * A broken form, or a machine that could not read its own list in time, is no answer; a refusal is one.
+ */
 function silentPeerFailure(err: unknown, reason: string): boolean {
-  return reason === 'deadline' || reason === 'unreachable' || (err instanceof Error && /^signed pool read refused: HTTP 5\d\d$/.test(err.message));
+  return reason === 'deadline' || reason === 'unreachable' || (err instanceof Error && /^signed pool read refused: (?:HTTP 5\d\d|malformed answer|local-read-failed)$/.test(err.message));
 }
 
 /** One GET of a peer's own (non-pool) read. A 404 is "nothing there", not a failure. */

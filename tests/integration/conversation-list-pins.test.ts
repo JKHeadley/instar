@@ -28,6 +28,7 @@ import { ConversationListPinStore } from '../../src/core/ConversationListPins.js
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { installPoolRouteGet } from '../../src/server/poolPeerFetch.js';
 
 const HOST = 'echo.example.dev';
 const TOPIC = 4242;
@@ -396,6 +397,30 @@ describe('a silent machine does not hold up the first page', () => {
     expect(ids(failed.body)).toContain(901);
     expect(failed.body.pool).toEqual({ failed: [{ machineId: 'm2', reason: 'unreachable' }], waiting: [{ machineId: 'm2', state: 'failed', rowsAt: expect.any(String) }] });
   });
+
+  it('keeps its rows when its signed answer is broken, and drops them when it refuses', async () => {
+    const other = await otherMachine([topic(900, 5)]);
+    const e = setup({ peerUrl: other.url });
+    const owner = phone(e);
+    const page = { ownerProjectionVersion: 1, listCoverageComplete: true, conversations: [{ lastPreview: null, ...topic(900, 5) }], nextCursor: null };
+    let result: unknown = { ok: true, status: 200, body: JSON.stringify(page) };
+    installPoolRouteGet(async () => ({ ok: true, status: 200, result }));
+    try {
+      expect(ids((await signed(e, owner, 'GET', LIST)).body)).toContain(900);
+      for (const broken of [null, { ok: false, reason: 'local-read-failed' }]) {
+        result = broken;
+        const { body } = await signed(e, owner, 'GET', `${LIST}&waiting=1`);
+        expect(ids(body)).toContain(900);
+        expect(body.pool).toMatchObject({ failed: [{ machineId: 'm2', reason: 'signed-read-failed' }], waiting: [{ machineId: 'm2', state: 'failed', rowsAt: expect.any(String) }] });
+        result = { ok: true, status: 200, body: JSON.stringify(page) };
+        await vi.waitFor(async () => { expect((await signed(e, owner, 'GET', LIST)).body.pool.failed).toEqual([]); }, { timeout: 4_000, interval: 25 });
+      }
+      result = { ok: false, reason: 'claim-unauthorized' };
+      const refused = (await signed(e, owner, 'GET', `${LIST}&waiting=1`)).body;
+      expect(ids(refused)).not.toContain(900);
+      expect(refused.pool.waiting).toEqual([{ machineId: 'm2', state: 'failed', rowsAt: null }]);
+    } finally { installPoolRouteGet(null); }
+  }, 15_000);
 
   it('an answer that comes after the read was served is in the next one', async () => {
     const other = await otherMachine([topic(900, 5)]);

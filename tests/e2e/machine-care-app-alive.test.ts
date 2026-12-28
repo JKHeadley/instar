@@ -39,6 +39,60 @@ afterAll(async () => {
 });
 
 describe('machine care from the owner\'s phone — production wiring', () => {
+  it('uses the signed-in dashboard to change the selected test machine through server wiring', async () => {
+    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'machine-care-app-e2e-'));
+    dirs.push(dir);
+    const stateDir = path.join(dir, '.instar');
+    for (const d of ['state/sessions', 'state/jobs', 'logs']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
+    allowTestIdentities(stateDir);
+    await new MachineIdentityManager(stateDir).generateIdentity({ name: 'e2e machine' });
+    const config = {
+      projectName: 'machine-care-e2e', projectDir: dir, stateDir, host: '127.0.0.1', port: 0, authToken: 'e2e-token', developmentAgent: true, dashboardPin: '424242',
+      mobilePairing: { multiRoute: { enabled: false } },
+      tunnel: { enabled: true, type: 'named', token: 'x', hostname: HOST },
+      sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
+      scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
+      threadline: { ownerName: 'Justin' },
+    } as unknown as InstarConfig;
+    const sessionManager = createMockSessionManager() as any;
+    sessionManager.on = () => undefined;
+    const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
+    const url = 'http://127.0.0.1:42601';
+    const sent: unknown[] = [];
+    const server = new AgentServer({
+      listPoolMachines: () => [{ machineId: 'other', lastKnownUrl: url }],
+      resolvePeerUrls: () => [{ machineId: 'other', url }],
+      meshSignedRead: async (id: string, cmd: import('../../src/core/MeshRpc.js').MeshCommand) => {
+        sent.push({ id, cmd });
+        const { applyRemoteCare } = await import('../../src/monitoring/machineMaintenance/DrainRehearsal.js');
+        return { status: 200, ok: true, result: applyRemoteCare(cmd, SELF) };
+      },
+      config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), tunnel, meshSelfId: SELF } as never);
+    servers.push(server);
+    const app = server.getApp();
+    expect(server.mobilePairing).not.toBeNull();
+
+    const store = new HostMaintenanceStore({ dir: path.join(dir, 'host') });
+    setActiveDrainRehearsal(new DrainRehearsal({
+      agentName: 'machine-care-e2e', version: '1', stateDir, logPath: path.join(stateDir, 'logs', 'machine-drain.jsonl'),
+      store, controls: () => store.readControls(), enabled: () => true, settings: () => DEFAULT_MACHINE_MAINTENANCE,
+      readSignals: async () => { throw new Error('no read'); }, census: async () => { throw new Error('no read'); },
+      resumeQueue: () => null, coResidentAgents: () => [], holdsLease: () => null, ownUser: 'me',
+    }));
+
+    const session = await request(app).post('/dashboard/unlock').send({ pin: '424242' }).expect(200);
+    const window = { start: '01:00', end: '04:00' };
+    const answer = await request(app).post('/machine-maintenance/remote-control')
+      .set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'machine-care-e2e')
+      .set('X-Instar-Operator-Session', session.body.operatorSessionToken)
+      .send({ machineId: 'other', action: 'window', window });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect(answer.body).toEqual({ ok: true, effectiveWindow: window });
+    expect(sent).toEqual([{ id: 'other', cmd: { type: 'machine-care-control', action: 'window', window } }]);
+    expect(store.readControls()?.window).toEqual(window);
+  });
+
   it('is alive: a paired owner phone reads the status, skips and sets the window for this machine only; the bearer is refused', async () => {
     const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'machine-care-app-e2e-'));
     dirs.push(dir);

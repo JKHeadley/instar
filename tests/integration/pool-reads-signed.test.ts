@@ -6,7 +6,7 @@
  * The serving machine's HTTP routes demand its own token, so any read that sent the asking
  * machine's token by bearer is refused: a passing signed read proves no shared token was needed.
  */
-import { describe, it, expect, afterEach, beforeAll } from 'vitest';
+import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
 import express from 'express';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -349,6 +349,25 @@ describe('signed pool reads between machines with different tokens', () => {
     expect((status.body.counts as { bearerReads: number }).bearerReads).toBe(0);
     expect((status.body.counts as { failuresNotDowngraded: number }).failuresNotDowngraded).toBe(2);
   });
+
+  it('a chat keeps what a machine gave before when its answer is broken, and drops it when it refuses', async () => {
+    const server = await servingMachine({ verbs: 'new' });
+    const good = { ok: true, shape: 'pool', messages: historyRows };
+    let answer: unknown = { status: 200, ok: true, result: good };
+    const a = await askingMachine({ server, peerVersion: '1.3.1800', meshSignedRead: async () => answer });
+    const chat = async () => (await a.get(`/telegram/topics/${TOPIC}/messages?scope=pool&limit=50`)).body as { messages: Array<{ eventId?: string }>; pool: { failed: unknown[] } };
+    expect((await chat()).messages.map((m) => m.eventId)).toEqual(['ev-5']);
+    for (const [result, error] of [[null, 'refused'], [{ ok: false, reason: 'read-failed', shape: 'pool' }, 'read-failed']] as const) {
+      answer = { status: 200, ok: true, result };
+      const page = await chat();
+      expect(page.messages.map((m) => m.eventId)).toEqual(['ev-5']);
+      expect(page.pool.failed).toEqual([{ machineId: SERVER, error }]);
+      answer = { status: 200, ok: true, result: good };
+      await vi.waitFor(async () => { expect((await chat()).pool.failed).toEqual([]); }, { timeout: 4_000, interval: 25 });
+    }
+    answer = { status: 403, ok: false, reason: 'claim-unauthorized' };
+    expect((await chat()).messages).toEqual([]);
+  }, 15_000);
 
   it('the asking machine refuses the owner a transcript whose audience excludes the owner', async () => {
     const server = await servingMachine({ verbs: 'new', conversations: ['app-private'] });
