@@ -90,6 +90,47 @@ const headsOf = (main) => [...main.querySelectorAll('.work-lane .list-head')].ma
 
 describe('the page', () => {
   beforeEach(() => installDom());
+  it('loads recorded delivery coverage before timings only when internal work is expanded', async () => {
+    expect((await render(boardBody())).textContent).not.toContain('Handed-over work');
+    location.hash = '#/work/board?view=agent';
+    const { renderWork } = await import(path.join(CONSOLE, 'work.js'));
+    const main = document.createElement('main');
+    document.body.replaceChildren(main);
+    const get = vi.fn(async (url: string) => url === '/work-board?view=agent' ? ok(boardBody()) :
+      url === '/follow-through/summary' ? ok({ coverage: { complete: false }, handedOverWork: {
+        count: 1, total: 4, noRecordedDelivery: 3, excluded: 1, neverGiven: 5,
+        medianDelayMs: -7200000, medianDurationMs: 180000, p90DurationMs: 180000,
+      } }) : { ok: false });
+    await renderWork(main, { get });
+    expect(get).not.toHaveBeenCalledWith('/follow-through/summary');
+    const heading = main.querySelector('.work-handover > button.list-head');
+    expect(heading?.querySelector('h2.eyebrow')?.textContent).toBe('Handed-over work');
+    expect(heading.querySelector('.chev')).not.toBeNull();
+    const body = document.getElementById(heading.getAttribute('aria-controls'));
+    expect(heading.getAttribute('aria-expanded')).toBe('false');
+    expect(body.hidden).toBe(true);
+    heading.click();
+    await vi.waitFor(() => expect(body.querySelector('strong')?.textContent).toBe('1 of 4'));
+    expect(heading.getAttribute('aria-expanded')).toBe('true');
+    expect(body.hidden).toBe(false);
+    expect(body.firstElementChild.matches('.handover-warning')).toBe(true);
+    expect(body.querySelector('.card-note')).toBeNull();
+    const words = body.textContent;
+    expect(words).toContain('originally due in the last seven days');
+    expect(words).toContain('recorded delivery');
+    heading.click();
+    expect(body.hidden).toBe(true);
+    expect(heading.getAttribute('aria-expanded')).toBe('false');
+    expect(words).toContain('No recorded delivery for 3');
+    expect(words.indexOf('Partial results')).toBe(0);
+    expect(words).toContain('never given as orders, are left out (5)');
+    expect(words.indexOf('Who delivered')).toBeLessThan(words.indexOf('Median delivery'));
+    expect(words).toContain('2 hours early');
+    expect(words.indexOf('1 of 4')).toBeLessThan(words.indexOf('2 hours early'));
+    expect(words).toContain('3 minutes');
+    expect(words).toContain('Who delivered is not proven in these records.');
+  });
+
 
   it('My board first, each card once, then the lanes without the cards already shown', async () => {
     const a = card('wc_a'); const b = card('wc_b', { status: 'waiting-on-person', started: true, turn: 'you' });
