@@ -1,8 +1,9 @@
 import { renderGlance } from '../glance.js';
-import { el, setKids, pageHead, section, note, cardProofHeaders, arrivalScroll } from './ui.js';
+import { el, setKids, pageHead, section, note, cardProofHeaders, arrivalScroll, MACHINES_PAGE } from './ui.js';
 import { sendPageAct } from './owner-send.js';
-import { plainReferenceText } from './display-identity.js';
+import { plainReferenceText, verifiedDisplayName } from './display-identity.js';
 import { topicNameMap } from './topic-names.js';
+import { conversationHref } from './projects-model.js';
 
 async function request(url, options = {}) {
   const response = await fetch(url, { ...options, headers: { Authorization: `Bearer ${localStorage.getItem('instar_token') || ''}`,
@@ -18,6 +19,19 @@ const readList = (promise, list) => promise.then(
   (data) => (Array.isArray(data?.[list]) ? { data } : { data: null, error: new Error('The answer had no list.') }),
   (error) => ({ data: null, error }));
 const notRead = (what, error) => note(`Couldn’t read ${what}. ${error.message}${/[.!?]$/.test(error.message) ? '' : '.'}`);
+/** One link per computer that did not answer, straight to that computer. Its name, never its id; only one this reader's own list shows. None of them there: the way to the page alone. */
+function computerLinks(ids, listed, names) {
+  const silent = [...new Set(ids)].filter((id) => listed.has(id)), name = (id) => verifiedDisplayName(names[id], id), nameless = silent.filter((id) => !name(id));
+  const link = (href, text) => el('a', { href, style: 'display:inline-flex;align-items:center;min-height:44px;margin-right:16px', text });
+  return el('p', { style: 'margin:0 0 4px' }, silent.length ? silent.map((id) => link(`${MACHINES_PAGE}?m=${encodeURIComponent(id)}`,
+    name(id) ? `Open ${name(id)}` : nameless.length > 1 ? `Open unnamed computer ${nameless.indexOf(id) + 1}` : 'Open the affected computer')) : link(MACHINES_PAGE, 'See machines'));
+}
+/** The way into the conversation a notice is about, only when this reader's own list shows that conversation. */
+function noticeLink(topicId, shown, names) {
+  if (!shown.has(String(topicId))) return '';
+  return el('a', { class: 'btn-primary btn-inline', style: 'min-height:44px', href: conversationHref(`telegram:${topicId}`),
+    text: names[topicId] ? `Open “${names[topicId]}”` : 'Open the conversation' });
+}
 /** `feed` is null when the notices were not read, `choices` false when the choices were not: neither gets a tile. */
 export function notificationsGlanceSpec(feed, activate = {}, choices = true) {
   return { headline: !feed ? 'The notices could not be read.' : feed.unavailable?.length ? 'Some machines did not answer. Open notices to review what is available.'
@@ -64,6 +78,8 @@ export async function renderNotifications(main, ctx, view) {
     // What arrived is shown even when the other half did not.
     const status = choicesRead.data, feed = noticesRead.data;
     const topicNames = topicNameMap(topics);
+    const shownTopics = new Set((Array.isArray(topics?.data?.topics) ? topics.data.topics : []).map((row) => String(row?.topicId)));
+    const listed = new Set((Array.isArray(pool?.machines) ? pool.machines : []).map((m) => m?.machineId));
     const machineNames = Object.fromEntries((Array.isArray(pool?.machines) ? pool.machines : [])
       .filter((m) => m && typeof m.machineId === 'string' && typeof m.nickname === 'string').map((m) => [m.machineId, m.nickname]));
     // A completed save belongs to this rendered view. Navigation or a newer filter
@@ -80,7 +96,7 @@ export async function renderNotifications(main, ctx, view) {
     const glance = el('section', { class: 'glance-root' });
     root.append(glance, notices);
     if (!feed) notices.append(notRead('the notices', noticesRead.error));
-    if (feed?.unavailable?.length) notices.append(note('Some machines did not answer. Their notices are unknown until they return.'));
+    if (feed?.unavailable?.length) notices.append(note('Some machines did not answer. Their notices are unknown until they return.'), computerLinks(feed.unavailable, listed, machineNames));
     if (feed && !feed.items.length) notices.append(note(notificationView.unread ? 'No unread notices from the machines that answered.' : 'No notices on this page.'));
     const noticeCards = el('div', { class: 'detail-card-grid' });
     notices.append(noticeCards);
@@ -89,7 +105,7 @@ export async function renderNotifications(main, ctx, view) {
         el('strong', { text: status?.categories.find(c => c.id === item.category)?.description || 'Automated notice' }),
         // Names, not ids: humanize once, then retain the same safe text in the disclosure.
         noticeBody(plainReferenceText(item.text, { topicNames, machineNames })), el('small', { text: [item.count > 1 ? `${item.count} occurrences` : null, new Date(item.updatedAt).toLocaleString()].filter(Boolean).join(' · ') }));
-      row.append(el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Mark read', onclick: async () => {
+      row.append(noticeLink(item.topicId, shownTopics, topicNames), el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Mark read', onclick: async () => {
         try { await request(`/notifications/quiet/${encodeURIComponent(item.id)}?machineId=${encodeURIComponent(item.machineId)}`, { method: 'PATCH', body: '{}' }); await refresh(); }
         catch (error) { feedback.textContent = error.message; }
       } }));
@@ -105,12 +121,12 @@ export async function renderNotifications(main, ctx, view) {
       // A tile leads to its section. Without a line of its own the opened part would say "Nothing here".
       notices: ({ drilldown }) => {
         drilldown.append(el('p', { text: feed.unread ? `${feed.unread} unread notice${feed.unread === 1 ? '' : 's'} across the machines that answered.` : 'No unread notices from the machines that answered.' }));
-        if (feed.unavailable?.length) drilldown.append(el('p', { text: 'Some machines did not answer. Their notices are unknown until they return.' }));
+        if (feed.unavailable?.length) drilldown.append(el('p', { text: 'Some machines did not answer. Their notices are unknown until they return.' }), computerLinks(feed.unavailable, listed, machineNames));
         arrivalScroll(notices, { key: `notifications-click:${++notificationClick}` });
       },
       preferences: ({ drilldown }) => {
         drilldown.append(el('p', { text: choices.length ? 'Use the switches to choose which reports you want pushed to you.' : 'No push choices are listed here.' }));
-        if (status.jobsUnavailable?.length) drilldown.append(el('p', { text: 'Some machines did not answer. Their jobs are not listed until they return.' }));
+        if (status.jobsUnavailable?.length) drilldown.append(el('p', { text: 'Some machines did not answer. Their jobs are not listed until they return.' }), computerLinks(status.jobsUnavailable, listed, machineNames));
         arrivalScroll(preferences, { key: `notifications-click:${++notificationClick}` });
       },
     }, Boolean(status)));
@@ -140,7 +156,7 @@ export async function renderNotifications(main, ctx, view) {
       });
       preferences.append(row);
     }
-    if (status.jobsUnavailable?.length) preferences.append(note('Some machines did not answer. Their jobs are not listed until they return.'));
+    if (status.jobsUnavailable?.length) preferences.append(note('Some machines did not answer. Their jobs are not listed until they return.'), computerLinks(status.jobsUnavailable, listed, machineNames));
     root.append(note(status.enabled !== true ? 'Quiet by Default is awaiting its operator enable on this machine.' : status.dryRun ? 'Observation mode: reports are still delivered while the gate is measured.' : 'Quiet by Default is enforcing on this machine.'));
   } catch (error) { feedback.textContent = error.message; }
 }
