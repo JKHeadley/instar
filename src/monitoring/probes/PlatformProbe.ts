@@ -4,7 +4,8 @@
  * Verifies platform-specific prerequisites are met.
  * On macOS, tests whether tmux sessions can access TCC-protected directories
  * (Desktop, Documents, Downloads) without triggering permission popups.
- * Skipped entirely on non-macOS platforms.
+ * These two are skipped entirely on non-macOS platforms.
+ * On every platform it also counts the files git goes through in the agent's home (UnlistedFilesProbe).
  */
 
 import os from 'node:os';
@@ -13,10 +14,15 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import type { Probe, ProbeResult } from '../SystemReviewer.js';
 import { SafeFsExecutor } from '../../core/SafeFsExecutor.js';
+import { createUnlistedFilesProbes } from './UnlistedFilesProbe.js';
 
 export interface PlatformProbeDeps {
   /** Path to the tmux binary being used */
   tmuxPath: string;
+  /** The agent's home. Without it the files git goes through are not counted. */
+  home?: string;
+  /** Test seam: how many unlisted files are still fine */
+  unlistedFilesLimit?: number;
 }
 
 /**
@@ -109,8 +115,10 @@ function testDirectFdaAccess(): { hasAccess: boolean; error?: string } {
 export function createPlatformProbes(deps: PlatformProbeDeps): Probe[] {
   const isMacOS = os.platform() === 'darwin';
 
+  const unlisted = deps.home ? createUnlistedFilesProbes({ home: deps.home, limit: deps.unlistedFilesLimit }) : [];
+
   if (!isMacOS) {
-    return [];
+    return unlisted;
   }
 
   const tier = 3 as const;
@@ -236,5 +244,6 @@ export function createPlatformProbes(deps: PlatformProbeDeps): Probe[] {
         }
       },
     },
+    ...unlisted,
   ];
 }

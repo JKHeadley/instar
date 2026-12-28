@@ -144,6 +144,8 @@ const DEFAULT_GENERATED_PATTERNS = [
   '.instar/episodes/',
   '.instar/hook-events/',
   '.instar/ledger/',
+  // Locks and counters of this one machine (spend ledger, project rounds, worktree creation).
+  '.instar/local/',
   '.instar/logs/',
   // Git may report the whole untracked directory. path.relative drops its trailing slash.
   '.instar/tmp',

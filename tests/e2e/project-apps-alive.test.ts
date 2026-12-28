@@ -28,7 +28,7 @@ afterAll(async () => {
 const CK = 'telegram:128732';
 const REF = 'builtin:maturation-board';
 
-function boot(extra: Record<string, unknown> = {}) {
+function boot(extra: Record<string, unknown> = {}, deps: Partial<ConstructorParameters<typeof ProjectAppsRuntime>[0]> = {}) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'project-apps-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -51,7 +51,7 @@ function boot(extra: Record<string, unknown> = {}) {
     loadUnion: () => union, now: () => t, machineId: 'm_e2e',
     isActingMachine: () => false, holdsLease: () => true, projectKeys: () => [CK], publicBase: () => null, platformFor: () => null,
     builtinSummary: () => ({ state: 'pending', why: 'Reading the board…' }), builtinAvailable: () => true,
-    log: (entry) => projectAppsLog(stateDir, entry),
+    log: (entry) => projectAppsLog(stateDir, entry), ...deps,
   });
   const sessionManager = createMockSessionManager() as any;
   sessionManager.on = () => undefined;
@@ -89,6 +89,21 @@ describe('project apps — production wiring', () => {
     const stats = await auth(request(app).get('/work/projects/apps/stats'));
     expect(stats.status).toBe(200);
     expect(stats.body).toMatchObject({ attached: 1, offers: 1, opens: 1 });
+  });
+
+  it('an app approved on the phone needs no second tap, and the owner can still remove it', async () => {
+    const ref = 'custom:pa_0123456789abcdef';
+    const { app } = boot({}, {
+      customApp: () => ({ appId: 'pa_0123456789abcdef', title: 'Garden list', conversationKey: CK, specOk: true, runState: 'served' }),
+      customAppsOf: () => [ref],
+    });
+    const auth = (r: request.Test) => r.set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'project-apps-e2e');
+    const offer = async () => (await auth(request(app).post(`/work/projects/${enc(CK)}/app-offers`)).send({ appRef: ref, why: 'x' })).body.error;
+    expect(await offer()).toBe('already-attached');
+    const session = (await request(app).post('/dashboard/unlock').send({ pin: '246810' })).body.operatorSessionToken as string;
+    const removed = await auth(request(app).post(`/work/projects/${enc(CK)}/apps/${enc(ref)}/answer`)).set('x-instar-operator-session', session).send({ answer: 'detach' });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    expect(await offer()).toBe('owner-declined');
   });
 
   it('answers 503 project-apps-off when the switch is off', async () => {

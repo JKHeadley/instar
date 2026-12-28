@@ -14,6 +14,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { FileClassifier } from '../../src/core/FileClassifier.js';
+import { ensureGitignore } from '../../src/core/MachineIdentity.js';
 
 interface MigrationResult {
   upgraded: string[];
@@ -205,5 +207,35 @@ describe('PostUpdateMigrator.migrateGitignore — pr-gate entry', () => {
     expect(project.filter((l) => l.trim() === '.instar/secrets/')).toHaveLength(1);
     expect(instar.filter((l) => l.trim() === 'secrets/')).toHaveLength(1);
     expect(r2.upgraded.some((m) => m.includes('secrets/'))).toBe(false);
+  });
+});
+
+describe('run-time folders of one machine', () => {
+  const folders = ['.instar/messages/', '.instar/backups/', '.instar/episodes/', '.instar/local/'];
+  let projectDir: string;
+  const linesOf = (file: string) => fs.readFileSync(path.join(projectDir, file), 'utf-8').split('\n');
+  beforeEach(() => { projectDir = createTempDir(); });
+  afterEach(() => cleanup(projectDir));
+
+  it.each(folders)('git sync never carries %s, so ignoring it loses nothing', (folder) => {
+    expect(new FileClassifier({ projectDir }).classify(path.join(projectDir, folder, 'one.json')).strategy).toBe('exclude');
+  });
+
+  it('a new agent lists them in the project .gitignore', () => {
+    ensureGitignore(projectDir);
+    expect(linesOf('.gitignore')).toEqual(expect.arrayContaining(folders));
+  });
+
+  it('an update adds them once to the project .gitignore and leaves the state folder\'s own list alone', () => {
+    fs.mkdirSync(path.join(projectDir, '.instar'));
+    fs.writeFileSync(path.join(projectDir, '.gitignore'), 'mine/\n');
+    fs.writeFileSync(path.join(projectDir, '.instar', '.gitignore'), 'state/\n');
+    const migrator = new PostUpdateMigrator({ projectDir, stateDir: path.join(projectDir, '.instar'), port: 4042, hasTelegram: false, projectName: 'test' });
+    for (let round = 0; round < 2; round++) migrator.migrate();
+    const lines = linesOf('.gitignore');
+    expect(lines).toContain('mine/');
+    for (const folder of folders) expect(lines.filter((line) => line === folder), folder).toHaveLength(1);
+    const own = linesOf('.instar/.gitignore');
+    for (const folder of folders) expect(own).not.toContain(folder.replace('.instar/', ''));
   });
 });

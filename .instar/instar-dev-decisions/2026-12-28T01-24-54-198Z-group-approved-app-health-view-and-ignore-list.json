@@ -1,0 +1,152 @@
+{
+  "ts": "2026-12-28T01:24:54.198Z",
+  "slug": "group-approved-app-health-view-and-ignore-list",
+  "headCommit": "adf247917279c25648c2694668f6abc5c002722b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 9,
+  "loc": 210,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/FileClassifier.ts",
+      "src/core/MachineIdentity.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/ProjectAppStore.ts",
+      "src/data/awareness/project-apps.md",
+      "src/monitoring/probes/PlatformProbe.ts",
+      "src/monitoring/probes/UnlistedFilesProbe.ts",
+      "src/server/ProjectAppsRuntime.ts"
+    ],
+    "addedLines": 190,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ecaee819157b4b91b0c9d5a6d84e9c1afda277995cb633d46e9118eb7a01c3c3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One state read from an answer that was already given, one more check in the existing review, and four lines in the ignore list; no new route or setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T01-24-25-370Z-group-approved-app-health-view-and-ignore-list-5194a6c1.json",
+      "hash": "fea594b3d87fd7aec2edeea9b8855625cdb60829",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-approved-app-health-view-and-ignore-list.md",
+      "hash": "fe69c9ef880c02464312ccbfaaae60178c895ff5",
+      "stagedHash": "fe69c9ef880c02464312ccbfaaae60178c895ff5"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 208
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 171
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "0340992bddd9e7075490e9a3a36d76e00232e904",
+        "stagedBlob": "03d58feb942a92f5b73ef9baf2ca8cadb33e3b4f"
+      },
+      {
+        "path": "src/core/FileClassifier.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "b2c3d12951dad0e00617723a3714c958a5ac071a",
+        "stagedBlob": "d80eef12f4fc11c1ef1e6ee49b2d77e5890b69f5"
+      },
+      {
+        "path": "src/core/MachineIdentity.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "5d275a974977c7e3afe7320b1d4fdc45a31992b2",
+        "stagedBlob": "5bbe4f5130a0ee02e7f7705c1b91fcac43438fad"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "c81b5e959cd8810950f8599cb8fca59558c9b06e",
+        "stagedBlob": "4d02cca7b6b6a491e297e491ba990cc92107eeab"
+      },
+      {
+        "path": "src/core/ProjectAppStore.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "450498c6106cbb6bbc01b39c801d4f69b5426608",
+        "stagedBlob": "30e94d34e3ebf8b38b2f896f06c29ec4b9a7a536"
+      },
+      {
+        "path": "src/data/awareness/project-apps.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "853ba9a6930de488025b10617022f38f9f0d5902",
+        "stagedBlob": "b8f8f1686665143ab4124e64ced4365af32fd1c4"
+      },
+      {
+        "path": "src/monitoring/probes/PlatformProbe.ts",
+        "added": 11,
+        "deleted": 2,
+        "baseBlob": "17482e765f148c6f8b4c049bfe21f82a0785b7ec",
+        "stagedBlob": "3d0c7ae97ff7444b00caca1a97e8c8e2fd4afa19"
+      },
+      {
+        "path": "src/monitoring/probes/UnlistedFilesProbe.ts",
+        "added": 87,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ec4485384c770600075a724620a36699de4cd88b"
+      },
+      {
+        "path": "src/server/ProjectAppsRuntime.ts",
+        "added": 51,
+        "deleted": 14,
+        "baseBlob": "c84211f12638246472ec23a0568beac6bcc7764e",
+        "stagedBlob": "d455c263cb6e12e8a821805b2899b2a07c11d21b"
+      }
+    ]
+  }
+}
