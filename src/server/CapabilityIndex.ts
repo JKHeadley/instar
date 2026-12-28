@@ -126,6 +126,13 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     build: () => ({ enabled: true, endpoints: ['GET /work/projects', 'GET /mobile/work/projects (device; owner gets names)', 'POST /work/projects/check', 'POST /mobile/work/projects/check (owner phone)', 'POST /mobile/work/projects/pause (owner phone, Face ID)', 'POST /mobile/work/projects/done-item (owner phone, Face ID)', 'POST /mobile/work/projects/finish (owner phone, Face ID)'] }),
   },
   {
+    key: 'projectMetrics',
+    // The routes sit under '/work', which is workProjects' prefix; listed here by endpoint.
+    prefixes: [],
+    description: 'Project metrics: whether each project is really getting closer to its goal, measured by programs the server runs itself (no route takes a number). GET /work/projects/metrics gives every project, GET /work/projects/:key/metrics one: colour (red, amber, green; grey is not measured or too old), value, goal, due and expected date, the days behind it, and the counter-numbers. Read it before answering "is this project making progress?". A project writes its numbers in .instar/project-metrics/<key>.json; `definition-refused` with `problems` says what to repair. 503 project-metrics-off when dark, 503 measured-on-another-machine off the lease holder.',
+    build: () => ({ enabled: true, endpoints: ['GET /work/projects/metrics', 'GET /work/projects/:key/metrics'] }),
+  },
+  {
     key: 'projectApps',
     // '/work' is workProjects' prefix; the part-1 routes sit under it and are listed here by endpoint.
     prefixes: ['/project-apps'],

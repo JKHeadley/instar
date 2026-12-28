@@ -40,6 +40,7 @@ import { renderFiles } from './files.js';
 import { renderContext } from './context.js';
 import { renderSessions } from './sessions.js';
 import { renderMaturation, maturationTile } from './maturation-board.js';
+import { renderProjectMetrics } from './project-metrics.js';
 import { renderIdeas, ideasTile } from './ideas.js';
 import { renderWork } from './work.js';
 import { renderConversations, conversationsTile } from './conversations.js';
@@ -849,6 +850,7 @@ const NATIVE = {
   'work/schedule': renderSchedule,
   'work/development': renderDevelopment,
   'work/maturation': renderMaturation,
+  'work/metrics': renderProjectMetrics,
   'work/ideas': renderIdeas,
   'work/board': renderWork,
   'work/sessions': renderSessions,

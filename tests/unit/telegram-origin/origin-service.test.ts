@@ -1,5 +1,6 @@
+import type { SealedBotRequest } from '../../../src/messaging/telegram-origin/types.js';
 import { withNotificationEnvelope } from '../../../src/messaging/notificationStampers.js';
-import { NotificationSelectivityGate, QuietRecordedError, isVerifiedJobEnvelope, verifiedInboundMirrorEnvelope, verifiedJobEnvelope, verifiedReplyEnvelope } from '../../../src/messaging/NotificationSelectivityGate.js';
+import { projectLinkEnvelope, NotificationSelectivityGate, QuietRecordedError, isVerifiedJobEnvelope, verifiedInboundMirrorEnvelope, verifiedJobEnvelope, verifiedReplyEnvelope } from '../../../src/messaging/NotificationSelectivityGate.js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { OriginStore } from '../../../src/messaging/telegram-origin/OriginStore.js';
@@ -20,27 +21,48 @@ let worker: URL;
 const stores: OriginStore[] = [];
 beforeAll(async () => { worker = await compileOriginWorker(); });
 afterEach(async () => { await Promise.all(stores.splice(0).map(s => s.close())); });
-async function harness(hidden = false) {
+async function harness(hidden = false, machine = 'studio') {
   const stateDir = temporaryState();
   const store = await OriginStore.open({ stateDir, agentId: 'echo' }, worker); stores.push(store);
   const sessions = new OriginSessionRegistry({ stateDir, agentId: 'echo', machineId: 'studio', isSessionLive: () => true });
   await sessions.initialize();
   const onHold = vi.fn();
   const spoolEvidence = vi.fn(async () => { throw new Error('spool unavailable'); });
-  const authorize = vi.fn(async () => true);
+  const authorize = vi.fn(async (_request: Readonly<SealedBotRequest>) => true);
   const service = new TelegramOriginService({ store, sessions, observer: new RuntimeOriginObserver(),
     sendPolicy: { review: async () => ({ ok: true }), authorizeDispatch: () => ({ ok: true }), ...fixtureOriginContentDedup(stateDir) },
-    identity: { agentId: 'echo', agentName: 'Echo', originMachineId: 'studio', originMachineName: 'Mac Studio' },
+    identity: { agentId: 'echo', agentName: 'Echo', originMachineId: machine, originMachineName: 'Mac Studio' },
     signingKey: { privateKey: key, keyEpoch: 1, keyId: 'studio-1' }, ownerBootId: 'boot-1',
     display: () => ({ agent: { enabled: !hidden } }), authorize, onHold, spoolEvidence, reviewLegacyRecovery: async () => true });
   const input = { method: 'sendMessage', accountId: 'bot-1', params: { chat_id: '-100123', message_thread_id: 42, text: 'Original answer' } };
-  const network = vi.fn(async () => new Response(JSON.stringify({ ok: true, result: {
+  const network = vi.fn(async (_request: Readonly<SealedBotRequest>) => new Response(JSON.stringify({ ok: true, result: {
     message_id: 7, chat: { id: -100123 }, message_thread_id: 42,
   } }), { status: 200 }));
   const send = () => service.runAsAutomation('telegram-server', () => service.sendBot(input, network));
   return { stateDir, store, service, input, network, send, authorize, onHold, spoolEvidence };
 }
 describe('origin service durable delivery', () => {
+  it.each(['studio', 'peer'])('delivers the silent dashboard through the origin gate from %s without answering a person', async machine => {
+    const h = await harness();
+    const gate = new NotificationSelectivityGate(h.stateDir, 'studio', () => ({ enabled: true, dryRun: false }));
+    h.service.notificationGate = gate;
+    gate.observeInbound(42, 'human-input');
+    gate.pushDestination = () => ({ chatId: '-100123', topicId: 7000 });
+    const text = '📌 Metrics: https://example.invalid/dashboard/console/#/work/metrics?project=telegram%3A42';
+    try {
+      const source = machine === 'peer' ? await harness(false, machine) : h;
+      const operation = withNotificationEnvelope(projectLinkEnvelope(42, text), () => source.service.runAsAutomation('telegram-server',
+        () => source.service.prepareBot({ ...source.input, executionOwnerMachineId: 'studio', params: { ...source.input.params, text, disable_notification: true } })));
+      expect(operation.record.destination.topicId).toBe('42');
+      const request = JSON.parse(operation.admission.children[0].materializations[0].requestJson);
+      expect(JSON.parse(request.body).disable_notification).toBe(true);
+      await h.service.admit(operation);
+      await h.service.executePreparedBot(operation, h.network);
+      expect(h.network).toHaveBeenCalledOnce();
+      h.service.completeNotification(operation.record);
+      expect(gate.decide(42, { origin: 'automated', category: 'presence-standby', sourceContext: 'presence', inboundMessageId: 'human-input' }).decision).toBe('deliver');
+    } finally { await gate.close(); }
+  });
   it('preserves waiting state across a signed human media mirror and completes it for the actual answer', async () => {
     const h = await harness();
     const gate = new NotificationSelectivityGate(h.stateDir, 'studio', () => ({ enabled: true, dryRun: false }));
