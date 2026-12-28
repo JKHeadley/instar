@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-shell-commands-of-a-session-do-not-get-tmux",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T02:23:19.559Z",
+  "artifactPath": "upgrades/side-effects/group-shell-commands-of-a-session-do-not-get-tmux.md",
+  "artifactSha256": "be743d09223db89f76f2324ba15326a1446eaba17d59ffebd3b61f1791012aa0",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/frameworkSessionLaunch.ts",
+    "tests/unit/clear-seed-hook.test.ts",
+    "tests/unit/codex-launch-contract.test.ts",
+    "tests/unit/frameworkSessionLaunch.test.ts",
+    "tests/unit/job-launch-golden.test.ts",
+    "tests/unit/session-start-source-routing.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two variables less in shell commands, at two places that already prepare them; stores nothing and is undone by a revert.",
+  "eli16Path": "upgrades/side-effects/shell-commands-of-a-session-do-not-get-tmux.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-shell-commands-of-a-session-do-not-get-tmux.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2c2d3100455cc64e46431166cb33f7a7389cec997dfce77927433306cfd978f6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T02:23:19.931Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none new. The start hook runs as before"
+  }
+}

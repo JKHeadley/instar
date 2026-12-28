@@ -1,0 +1,123 @@
+{
+  "ts": "2026-12-28T02:23:41.284Z",
+  "slug": "group-shell-commands-of-a-session-do-not-get-tmux",
+  "headCommit": "adf247917279c25648c2694668f6abc5c002722b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 2,
+  "loc": 21,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/frameworkSessionLaunch.ts"
+    ],
+    "addedLines": 17,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2c2d3100455cc64e46431166cb33f7a7389cec997dfce77927433306cfd978f6",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none new. The start hook runs as before"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two variables less in shell commands, at two places that already prepare them; stores nothing and is undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T02-23-19-559Z-group-shell-commands-of-a-session-do-not-get-tmux-3584ed54.json",
+      "hash": "acf2c929a2d98ae527c5641659f6421e634cb2dd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-shell-commands-of-a-session-do-not-get-tmux.md",
+      "hash": "44e5eff0da274a258c9656fc865d5d64a4c30622",
+      "stagedHash": "44e5eff0da274a258c9656fc865d5d64a4c30622"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 227
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 104
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 167
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 45
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 40
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 193
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 242
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 60
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 46
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 360
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 7,
+        "deleted": 4,
+        "baseBlob": "c81b5e959cd8810950f8599cb8fca59558c9b06e",
+        "stagedBlob": "5c2d0037c75a3108995af0c1da50cb6006780eec"
+      },
+      {
+        "path": "src/core/frameworkSessionLaunch.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "ee2f661d98434017dd92aed4f7fd0a5f670e1df8",
+        "stagedBlob": "24f11905f92593c3dfe73f74caf8865191598797"
+      }
+    ]
+  }
+}
