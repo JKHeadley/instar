@@ -15,6 +15,7 @@ import { FRAMEWORK_DISPLAY_NAMES } from '../../core/frameworkFacts.js';
 export type NeverSilentAction =
   | 'wait'            // working-slow: no action, obligation stays open
   | 'tell'            // notice only
+  | 'start-again'     // nothing runs for the waiting message: start the conversation once, with it
   | 'swap'            // another signed-in account on the same engine
   | 'fallback'        // move the conversation to another engine (unpinned)
   | 'ask-fallback';   // pinned (or unsafe replay): ask with one tap
@@ -48,6 +49,8 @@ export interface PolicyInput {
   loginProbe?: 'ok' | 'refused' | 'pending' | 'inconclusive';
   inPlaceRefreshPossible?: boolean;
   staleHoldExpired?: boolean;
+  /** Nothing runs for this conversation, this incident has not started it yet, and nothing else speaks against a start. */
+  startPossible?: boolean;
 }
 
 /** Spec stale-process-login-expired D2: NeverSilent holds off at most this long per incident. */
@@ -67,6 +70,7 @@ export function decideNeverSilentAction(i: PolicyInput): PolicyDecision {
     && (i.loginProbe === 'pending' || (i.loginProbe === 'ok' && i.inPlaceRefreshPossible === true))) {
     return { action: 'wait', reason: STALE_LOGIN_WAIT_REASON };
   }
+  if (i.silenceClass === 'crashed' && i.startPossible && !i.protectedSession) return { action: 'start-again', reason: 'nothing runs for a waiting message' };
   if (!RECOVERABLE.has(i.silenceClass)) return { action: 'tell', reason: `class ${i.silenceClass} has no automatic action` };
   if (!i.actionsEnabled) return { action: 'tell', reason: 'actions not enabled' };
   if (i.protectedSession) return { action: 'tell', reason: 'protected session' };
@@ -141,6 +145,9 @@ export function renderNotice(n: NoticeInput): string {
   const head = `${lead(n.count)}: ${cause(n.silenceClass, n.framework)}.`;
   const repair = n.repairStarted ? ` I've started the ${engineName(n.framework)} sign-in repair.` : '';
   switch (n.action) {
+    case 'start-again':
+      if (n.outcome === 'succeeded') return `${head} I've started it again with your message${n.count > 1 ? 's' : ''}, and the answer comes here.`;
+      return `${head} I tried to start it again, but that didn't work. Please write again in a few minutes.`;
     case 'swap':
       if (n.outcome === 'succeeded') return `${head} I've switched it to another signed-in account so it can answer now.`;
       return `${head} I tried switching to another account, but that didn't work.${repair} I'll tell you here when it's fixed.`;

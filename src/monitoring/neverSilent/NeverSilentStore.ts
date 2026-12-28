@@ -166,6 +166,8 @@ export interface Incident {
   attempts: number;
   /** When this incident first held off for a stale-login restart (persisted, so a restart cannot reset the 3-minute cap). */
   staleLoginWaitStartedAt?: number;
+  /** When this incident started its conversation again (saved before the start: at most one, also across a server restart). */
+  startedAgainAt?: number;
   /** Notices that did not go out on the first try, one slot per kind (never-silent-notice-delivery §2.1). */
   pending?: { waiting?: PendingNotice; status?: PendingNotice };
   /** Sequence for this incident's notice keys. */

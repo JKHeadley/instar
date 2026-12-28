@@ -100,6 +100,8 @@ export interface StartupDeathRestartDeps {
 }
 
 export interface StartupDeathRestartHandle {
+  /** A restart of this topic is waiting for its time or running right now. */
+  isUnderWay(topicId: number): boolean;
   /** Server shutdown: cancel pending restarts and start none. */
   dispose(): void;
 }
@@ -107,6 +109,7 @@ export interface StartupDeathRestartHandle {
 export function wireStartupDeathRestart(emitter: StartupDeathEmitter, deps: StartupDeathRestartDeps): StartupDeathRestartHandle {
   const budget = new StartupDeathRetryBudget();
   const pending = new Map<number, ReturnType<typeof setTimeout>>();
+  const restarting = new Set<number>();
   const now = deps.now ?? Date.now;
   const log = deps.log ?? console;
   let disposed = false;
@@ -152,9 +155,11 @@ export function wireStartupDeathRestart(emitter: StartupDeathEmitter, deps: Star
           log.warn(`[startup-death-restart] topic ${topicId}: pre-restart check failed, not restarting: ${err instanceof Error ? err.message : String(err)}`);
           return;
         }
+        restarting.add(topicId);
         void deps.respawn(e.session.tmuxSession, topicId)
           .then(() => log.log(`[startup-death-restart] restarted topic ${topicId} (attempt ${decision.attempt})`))
-          .catch((err: unknown) => log.warn(`[startup-death-restart] restart of topic ${topicId} failed: ${err instanceof Error ? err.message : String(err)}`));
+          .catch((err: unknown) => log.warn(`[startup-death-restart] restart of topic ${topicId} failed: ${err instanceof Error ? err.message : String(err)}`))
+          .finally(() => restarting.delete(topicId));
       }, decision.delayMs);
       (timer as { unref?: () => void }).unref?.();
       pending.set(topicId, timer);
@@ -165,6 +170,7 @@ export function wireStartupDeathRestart(emitter: StartupDeathEmitter, deps: Star
   });
 
   return {
+    isUnderWay: (topicId) => pending.has(topicId) || restarting.has(topicId),
     dispose(): void {
       disposed = true;
       for (const t of pending.values()) clearTimeout(t);
