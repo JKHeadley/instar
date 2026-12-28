@@ -319,6 +319,7 @@ describe('Feature Delivery Completeness', () => {
     // Some migrator sections are legacy patches for old agents that have since been
     // absorbed into the base template differently. These don't need template parity.
     const legacyMigratorSections = [
+      '/decision-quality/judged', // S1874: one line inside the tracked quality meter section; template and updater take it from the shared DECISION_JUDGED_SAMPLE_LINE, and an installed section gets it once.
       '## Attribution paper trail', // attribution-paper-trail spec: generateClaudeMd and migrateClaudeMd both append the shared ATTRIBUTION_CLAUDEMD_SECTION, so templates.ts holds the constant reference rather than this heading
       '| Can I use a browser?', // normal-chrome-linux: a Registry First row, inserted after "What can I do?" in template and migration alike.
       'Find verified topic names across my machines:', // Telegram capability addendum; migrateClaudeMd inserts it once and the framework shadow mirrors the same line.

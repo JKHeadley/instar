@@ -1582,6 +1582,21 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
     },
   });
 
+  // POST /decision-quality/judged (S1874) inserts verdicts of a judged sample about THIS machine's decisions into
+  // the same per-machine feature-metrics SQLite (decision_judged_samples), so it converges exactly like the grade pass.
+  reg.add({
+    kind: 'route',
+    method: 'POST',
+    pathPrefix: '/decision-quality/judged',
+    domain: 'machine-local',
+    story: {
+      logical: 'pool-scope-read-merge',
+      onSharedGitSyncedPath: true,
+      fileLevel: 'git-sync-excluded',
+      note: 'inserts into decision_judged_samples of the per-machine feature-metrics SQLite, only for decisions of this machine; GET /decision-quality?scope=pool carries judgedSample per machine-tagged row; the .db never git-syncs',
+    },
+  });
+
   // ── Benchmark-Divergence analyze pass (benchmark-divergence-detector §FD8, §Multi-machine) ──
   // Machine-local by construction, inheriting the SAME ratified feature_metrics posture as
   // the decision-quality grade-pass above: POST /benchmark-divergence/analyze runs on the

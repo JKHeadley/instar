@@ -37,7 +37,7 @@
 
 import type { DecisionSettlement, DecisionQualityRecorder } from './decisionQualityTypes.js';
 import { setDecisionQualityRecorder } from './decisionQualityTypes.js';
-import type { FeatureMetricsLedger, DecisionGrade, GradingRung, EvidenceStrength } from '../monitoring/FeatureMetricsLedger.js';
+import type { FeatureMetricsLedger, DecisionGrade, GradingRung, EvidenceStrength, JudgedSampleVerdict } from '../monitoring/FeatureMetricsLedger.js';
 import type { JudgmentProvenanceLog, DecisionRowInput } from './JudgmentProvenanceLog.js';
 import {
   clampServedVerdictClass,
@@ -253,6 +253,7 @@ export class DecisionQualityRecorderImpl implements DecisionQualityRecorder {
         model: s.settledAttempt.model,
         framework: s.settledAttempt.framework,
         promptId: prompt.value,
+        conversation: conversationOf(s.provenance.context),
         ts: s.settledAtMs,
       };
 
@@ -458,6 +459,45 @@ export class DecisionQualityRecorderImpl implements DecisionQualityRecorder {
       return { applied: false };
     }
   }
+}
+
+/**
+ * The conversation a decision was about, as the key `callerSession` gives a session, where the decision point puts
+ * a topic or a conversation key into its context; otherwise undefined. Used only to refuse and mark judged samples.
+ */
+export function conversationOf(context: Record<string, unknown> | undefined): string | undefined {
+  const raw = context?.topicId ?? context?.conversationKey;
+  if (typeof raw !== 'string' && typeof raw !== 'number') return undefined;
+  const topic = /^(?:telegram:(?:topic:)?)?(\d{1,20})$/.exec(String(raw));
+  return topic ? `telegram:topic:${topic[1]}` : undefined;
+}
+
+const JUDGED_RULE = /^[a-z0-9][a-z0-9-]{0,60}-v\d{1,3}$/;
+const JUDGED_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const holdsOnly = (o: unknown, keys: readonly string[]): o is Record<string, unknown> =>
+  typeof o === 'object' && o !== null && !Array.isArray(o) && Object.keys(o).every((k) => keys.includes(k));
+
+/**
+ * Reads the body of POST /decision-quality/judged, `{rule, verdicts: [{id, verdict, certain, own}]}` (S1874): the
+ * verdicts, or one sentence that says what is wrong. Any other field is refused, so no text of a message or of a
+ * reason can reach the record.
+ */
+export function parseJudgedSample(body: unknown): JudgedSampleVerdict[] | string {
+  if (!holdsOnly(body, ['rule', 'verdicts'])) return 'the body holds exactly rule and verdicts';
+  const { rule, verdicts } = body;
+  if (typeof rule !== 'string' || !JUDGED_RULE.test(rule)) return 'rule is a short name with its version, like send-check-reading-v1';
+  if (!Array.isArray(verdicts) || verdicts.length < 1 || verdicts.length > 100) return 'verdicts holds 1 to 100 entries';
+  const out: JudgedSampleVerdict[] = [];
+  for (const v of verdicts) {
+    if (!holdsOnly(v, ['id', 'verdict', 'certain', 'own'])) return 'each entry holds exactly id, verdict, certain and own';
+    if (typeof v.id !== 'string' || !JUDGED_ID.test(v.id)) return 'id is the id of a stored decision';
+    if (v.verdict !== 'right' && v.verdict !== 'wrong' && v.verdict !== 'unknown') return 'verdict is right, wrong or unknown';
+    if (typeof v.certain !== 'boolean') return 'certain is true or false';
+    if (v.own !== false) return 'own must be false: say that the decision was not about work of your own; nobody judges their own case';
+    if (out.some((o) => o.correlationId === v.id)) return 'the same id stands twice';
+    out.push({ correlationId: v.id, rule, verdict: v.verdict, certain: v.certain });
+  }
+  return out;
 }
 
 /* ── Module singleton wiring (the setFeatureMetricsRecorder pattern) ──────── */

@@ -1050,6 +1050,14 @@ export class MachineIdentityManager {
     return added;
   }
 
+  /** What marks the present pairing with another machine: when it was paired, and its signing key. Null when either is unknown. */
+  pairingMark(machineId: string): string | null {
+    const entry = this.loadRegistry().machines[machineId];
+    const at = entry?.lastPairedAt ?? entry?.pairedAt;
+    const key = this.loadRemoteIdentity(machineId)?.signingPublicKey;
+    return entry?.status === 'active' && at && key ? `${at} ${key}` : null;
+  }
+
   /**
    * Load a remote machine's public identity.
    * Returns null if not found.

@@ -13,12 +13,18 @@
  * it younger). Besides display it has one use: it bounds how old the addresses
  * of a silent machine may be before they count as evidence (advertSetFresh). Follows the GuardPostureStore pattern.
  *
+ * It also keeps the version the peer gave in that contact and the pairing it gave it under, read only by
+ * MachinePoolRegistry.lastReportedVersion. A change of either is written at once. When that write fails, the file is
+ * removed, so a restart finds no version instead of the previous one. A disk that refuses the removal too keeps the
+ * previous row until a later report can be written.
+ *
  * Identity rule: records are keyed on the REGISTRY's machine identity at the
  * heartbeat-ingestion chokepoint; a body-claimed id never reaches this store.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { SafeFsExecutor } from './SafeFsExecutor.js';
 
 export interface StoredDirectEvidence {
   /** Receiver-side receipt epoch-ms of the direct success. */
@@ -27,6 +33,10 @@ export interface StoredDirectEvidence {
   originAt?: string;
   /** Raw load average carried by that contact, when it carried one. */
   loadAvg?: number;
+  /** The version the machine gave in that contact; absent when it gave none that can be used. */
+  version?: string;
+  /** The pairing that contact came under (MachineIdentityManager.pairingMark). */
+  pairing?: string;
 }
 
 interface StoreFileShape {
@@ -36,13 +46,15 @@ interface StoreFileShape {
 
 /** Re-persist a machine at most this often (the presence pass runs every 30 s). */
 export const EVIDENCE_PERSIST_INTERVAL_MS = 60_000;
-/** Saved evidence older than this is dropped at load (the file stays bounded). */
+/** Saved evidence older than this is dropped at load (the file stays bounded) and gives no version. */
 export const EVIDENCE_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 
 export class MachineEvidenceStore {
   private readonly filePath: string;
   private machines: Record<string, StoredDirectEvidence> = {};
   private readonly lastPersistMs = new Map<string, number>();
+  /** A version or pairing in memory that the file does not hold yet. */
+  private claimUnsaved = false;
   private readonly nowFn: () => number;
 
   constructor(stateDir: string, now: () => number = Date.now) {
@@ -72,24 +84,39 @@ export class MachineEvidenceStore {
   /** Record a direct success. Persists at most once per interval per machine. */
   record(machineId: string, ev: StoredDirectEvidence): void {
     const prev = this.machines[machineId];
-    if (prev && prev.receivedAtMs >= ev.receivedAtMs) return; // never move backwards
+    const claimChanged = prev?.version !== ev.version || prev?.pairing !== ev.pairing;
+    // Never move backwards; but a time still to come never holds a real contact off, nor does an equal one that brings another version.
+    if (prev && prev.receivedAtMs <= this.nowFn() && (prev.receivedAtMs > ev.receivedAtMs || (prev.receivedAtMs === ev.receivedAtMs && !claimChanged))) return;
     this.machines[machineId] = ev;
+    if (claimChanged) this.claimUnsaved = true;
     const last = this.lastPersistMs.get(machineId);
-    if (last !== undefined && ev.receivedAtMs - last < EVIDENCE_PERSIST_INTERVAL_MS) return;
+    if (!this.claimUnsaved && last !== undefined && ev.receivedAtMs - last < EVIDENCE_PERSIST_INTERVAL_MS) return;
     this.lastPersistMs.set(machineId, ev.receivedAtMs);
-    this.persist();
+    if (this.persist()) this.claimUnsaved = false;
+    else if (this.claimUnsaved) this.dropFile();
   }
 
-  private persist(): void {
+  /** The file still holds a version that a newer contact replaced: better no saved row than that one. */
+  private dropFile(): void {
+    try {
+      if (fs.existsSync(this.filePath)) SafeFsExecutor.safeUnlinkSync(this.filePath, { operation: 'MachineEvidenceStore.dropFile' });
+    } catch {
+      // @silent-fallback-ok — named in the header: the memory copy is right, and the next contact tries the write again.
+    }
+  }
+
+  private persist(): boolean {
     try {
       fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
       const tmp = `${this.filePath}.tmp`;
       /* state-registry: machine-direct-evidence */
       fs.writeFileSync(tmp, JSON.stringify({ version: 1, machines: this.machines } satisfies StoreFileShape, null, 2));
       fs.renameSync(tmp, this.filePath);
+      return true;
     } catch {
       // @silent-fallback-ok — a failed persist keeps the in-memory copy
       // serving; only restart durability degrades, and the next interval retries.
+      return false;
     }
   }
 

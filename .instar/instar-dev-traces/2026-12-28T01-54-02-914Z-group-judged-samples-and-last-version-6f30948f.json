@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-judged-samples-and-last-version",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T01:54:02.914Z",
+  "artifactPath": "upgrades/side-effects/group-judged-samples-and-last-version.md",
+  "artifactSha256": "7f6697d873ab3fe2a9342125ab42761f33e5514c7b3ebaa1d3e668c85abf4a38",
+  "coveredFiles": [
+    "site/src/content/docs/reference/api.md",
+    "src/commands/server.ts",
+    "src/core/DecisionQualityRecorderImpl.ts",
+    "src/core/MachineEvidenceStore.ts",
+    "src/core/MachineIdentity.ts",
+    "src/core/MachinePoolRegistry.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/WriteDomainRegistry.ts",
+    "src/data/state-coherence-registry.json",
+    "src/monitoring/FeatureMetricsLedger.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/routes.ts",
+    "tests/e2e/decision-quality-alive.test.ts",
+    "tests/e2e/phone-work-cards-alive.test.ts",
+    "tests/integration/decision-quality-routes.test.ts",
+    "tests/unit/decision-judged-samples.test.ts",
+    "tests/unit/decision-quality-claudemd-migration.test.ts",
+    "tests/unit/feature-delivery-completeness.test.ts",
+    "tests/unit/judgment-provenance-fd9-unconditional.test.ts",
+    "tests/unit/machine-pool-evidence.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One route with a small table of its own and two more fields in a file that exists; no new setting.",
+  "eli16Path": "upgrades/side-effects/judged-samples-and-last-version.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-judged-samples-and-last-version.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a91922a7e0de2e73835390559a7ba1e897670e930a58db673b3629666b3056fe",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T01:54:04.095Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
