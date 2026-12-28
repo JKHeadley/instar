@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { validateGuideContent } from './upgrade-guide-validator.mjs';
 import { assembleNextMd, gatherFragmentInputs, hasInternalOnlyMarker } from './assemble-next-md.mjs';
 import { checkReleaseFragment } from './check-release-fragment.mjs';
-import { detectReleaseCut } from './release-cut-diff.mjs';
+import { detectReleaseCut } from './release-cut-gone.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
