@@ -119,6 +119,21 @@ describe('BootReadinessTracker', () => {
     expect(t.retryAfterSeconds()).toBe(DEFAULT_RETRY_AFTER_S);
   });
 
+  it('records only the first beacon handoff, before readiness', () => {
+    const c = clock();
+    const t = new BootReadinessTracker(c.now, c.now());
+    t.markListeningEarly('127.0.0.1');
+    expect(t.snapshot().earlyListen).not.toHaveProperty('closedAt');
+    c.advance(20);
+    const handoff = new Date(c.now()).toISOString();
+    t.markBeaconClosing?.();
+    c.advance(100);
+    t.markBeaconClosing?.();
+    t.markReady();
+    expect(t.snapshot().earlyListen).toMatchObject({ closedAt: handoff });
+    expect(t.snapshot().readyAt).not.toBe(handoff);
+  });
+
   it('reports the early listen and, only when asked, the restart that ended the last process', () => {
     const c = clock();
     recordRestartRequest(stateDir, { requestedAt: '2026-11-16T19:42:12Z', plannedRestart: true, reason: 'load a setting' }, 'supervisor', new Date(c.now() - 30_000));

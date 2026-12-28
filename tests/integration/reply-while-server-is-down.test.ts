@@ -93,6 +93,70 @@ describe('a reply written while the server is down', () => {
     expect(rows()).toEqual([NEVER_SENT]);
   });
 
+  it('queues one cut on the last attempt after a stale token refusal', async () => {
+    fs.writeFileSync(path.join(home, '.instar', 'scripts', 'secret-get.mjs'), "import fs from 'node:fs'; fs.writeSync(3, 'newer-fixture');\n");
+    let opened = '', probes = 0;
+    const ids: unknown[] = [];
+    answer = (req, res) => {
+      if (req.url?.startsWith('/telegram/reply')) {
+        ids.push(req.headers['x-instar-deliveryid']);
+        if (ids.length === 1) {
+          opened = new Date().toISOString();
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end('{"error":"Invalid auth token"}');
+        } else req.socket.destroy();
+        return;
+      }
+      if (req.url !== '/health') { res.end('{}'); return; }
+      const ready = ++probes > 1;
+      const at = new Date().toISOString();
+      res.writeHead(ready ? 200 : 503);
+      res.end(JSON.stringify({ bootReadiness: { state: ready ? 'ready' : 'starting', readyAt: ready ? at : null,
+        earlyListen: { host: '127.0.0.1', at: opened, closedAt: ready ? at : undefined } } }));
+    };
+    const result = await reply('telegram-reply.sh', ['50', TEXT]);
+    expect(result.out).toContain('QUEUED, will be sent');
+    expect(probes).toBe(2);
+    expect(ids[0]).toBeTruthy();
+    expect(ids).toEqual([ids[0], ids[0]]);
+    expect(rows()).toEqual([NEVER_SENT]);
+  }, 30000);
+
+  it.each(['before listen', 'after close before ready', 'second restart', 'missing field', 'invalid time', 'connection after handoff'])(
+    'keeps a cut unknown with no proof: %s', async (reason) => {
+      let closedAt = new Date().toISOString();
+      let opened = new Date(Date.now() - 60000).toISOString();
+      answer = (req, res) => {
+        if (req.url?.startsWith('/telegram/reply')) {
+          if (reason === 'before listen') opened = new Date().toISOString();
+          if (reason === 'connection after handoff') closedAt = new Date().toISOString();
+          req.socket.destroy(); return;
+        }
+        const now = new Date().toISOString();
+        if (reason === 'second restart') opened = now;
+        if (reason === 'invalid time') opened = 'not a time';
+        res.end(JSON.stringify({ bootReadiness: { state: 'ready', readyAt: now, earlyListen: { host: '127.0.0.1',
+          at: opened, closedAt: reason === 'missing field' ? undefined : reason === 'before listen' || reason === 'invalid time' ? now : closedAt,
+        } } }));
+      };
+      const result = await reply('telegram-reply.sh', ['50', TEXT]);
+      expect(result.out).toContain('AMBIGUOUS');
+      expect(rows()).toEqual([]);
+      expect(asked.filter(url => url.startsWith('/telegram/reply'))).toHaveLength(1);
+    }, 30000);
+
+  it('leaves a cut unknown when health never answers', async () => {
+    answer = (req, res) => {
+      if (req.url?.startsWith('/telegram/reply')) req.socket.destroy();
+      else if (req.url !== '/health') res.end('{}');
+    };
+    const result = await reply('telegram-reply.sh', ['50', TEXT]);
+    expect(result.out).toContain('AMBIGUOUS');
+    expect(rows()).toEqual([]);
+    expect(asked.filter(url => url.startsWith('/telegram/reply'))).toHaveLength(1);
+    expect(asked.filter(url => url === '/health').length).toBeGreaterThan(1);
+  }, 35000);
+
   it('stays ambiguous and out of the queue when the connection breaks after the request began', async () => {
     answer = (req, res) => { if (req.url?.startsWith('/telegram/reply')) req.socket.destroy(); else res.end('{"ok":true}'); };
     const result = await reply('telegram-reply.sh', ['50', TEXT]);

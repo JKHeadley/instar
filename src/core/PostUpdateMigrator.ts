@@ -28550,6 +28550,8 @@ main().catch(function () {
     '3d5e40dc95430eb98c95c67c4addf6934c8bd0bfa8e813b95286f2380e3e06d6',
     // Shipped before a report that was only filed stopped reading as sent (S1772).
     '7c17a77dfca9154ad640d9bf15b7bf8f9ec5ab13e7917eddb7f17459aa68cd02',
+    // Shipped before the relay could prove a cut request reached only the boot beacon.
+    '86cb7afb0f31d9440d4d6bb96fe6f7a4ee2e828b8cd33a7669fcaf6390d58623',
   ]);
 
   /**

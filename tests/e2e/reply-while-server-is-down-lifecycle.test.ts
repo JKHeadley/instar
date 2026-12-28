@@ -6,6 +6,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { execFile } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import http from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
 import path from 'node:path';
 import Database from 'better-sqlite3';
@@ -32,13 +33,50 @@ async function closedPort(): Promise<number> {
 }
 
 describe('a reply written while the server is down', () => {
-  it('is sent once after the server is back', async () => {
+  it.each(['refusal', 'cut during startup'])('is sent once after the server is back following a %s', async (reason) => {
     const root = await mkdtemp('/tmp/reply-down-e2e-');
     cleanup.push(async () => { await SafeFsExecutor.safeRm(root, { recursive: true, force: true, operation: 'test:reply-while-server-is-down:cleanup' }); });
     const stateDir = path.join(root, '.instar');
     await mkdir(path.join(stateDir, 'scripts'), { recursive: true });
     await mkdir(path.join(stateDir, 'state'), { recursive: true });
-    const config = { projectDir: root, stateDir, projectName: 'example', port: await closedPort(), authToken: 'fixture-auth',
+    let port = 0, posts = 0, probes = 0;
+    if (reason === 'refusal') port = await closedPort();
+    else {
+      const at = new Date().toISOString();
+      let closedAt: string;
+      let reopen: NodeJS.Timeout | undefined;
+      let stalled: NodeJS.Timeout | undefined;
+      const beacon = http.createServer((req, res) => {
+        if (req.url?.startsWith('/telegram/reply')) {
+          posts++;
+          // Hold the open connection through the simulated last part of startup.
+          req.resume();
+          setTimeout(() => {
+            closedAt = new Date().toISOString();
+            beacon.close(() => {
+              reopen = setTimeout(() => beacon.listen(port, '127.0.0.1'), 1500);
+            });
+            req.socket.destroy();
+          }, 750);
+          return;
+        }
+        if (req.url !== '/health') { res.end('{}'); return; }
+        const readyAt = new Date().toISOString();
+        const answer = () => res.end(JSON.stringify({ bootReadiness: { state: 'ready', readyAt,
+          earlyListen: { host: '127.0.0.1', at, closedAt } } }));
+        // The first accepted probe stalls beyond its own timeout.
+        if (++probes === 1) stalled = setTimeout(answer, 3000);
+        else answer();
+      });
+      await new Promise<void>(resolve => beacon.listen(0, '127.0.0.1', resolve));
+      port = (beacon.address() as AddressInfo).port;
+      cleanup.push(async () => {
+        clearTimeout(reopen);
+        clearTimeout(stalled);
+        if (beacon.listening) await new Promise<void>(resolve => { beacon.close(() => resolve()); beacon.closeAllConnections(); });
+      });
+    }
+    const config = { projectDir: root, stateDir, projectName: 'example', port, authToken: 'fixture-auth',
       messaging: [{ type: 'telegram', enabled: true, config: { token: '123:fixture', chatId: '-100123', lifelineTopicId: 7 } }] };
     await writeFile(path.join(stateDir, 'config.json'), JSON.stringify(config));
     const script = path.join(stateDir, 'scripts', 'telegram-reply.sh');
@@ -50,6 +88,11 @@ describe('a reply written while the server is down', () => {
       execFile('/bin/bash', [script, '42', TEXT], { cwd: root, env: { ...env, INSTAR_AGENT_HOME: root } }, (_error, stdout, stderr) => resolve(stdout + stderr));
     });
 
+    expect(said).toContain('QUEUED, will be sent');
+    if (reason === 'cut during startup') {
+      expect(posts).toBe(1);
+      expect(probes).toBeGreaterThanOrEqual(2);
+    }
     const boot = await bootTelegramOrigin({ config: config as never, token: '123:fixture', noticeOwner: true,
       workerUrl: worker, holdsLease: () => true, isSessionLive: () => true, reviewLegacyRecovery: async () => true,
       attachSessionLifecycle: () => undefined, diagnoseUnknown: vi.fn(async () => undefined), onNoticeState: vi.fn() });

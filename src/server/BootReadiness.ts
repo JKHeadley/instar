@@ -63,7 +63,7 @@ export interface BootReadinessSnapshot {
   elapsedMs: number;
   readyAt: string | null;
   /** When the boot beacon opened the port, and on which host. null: the beacon did not run. */
-  earlyListen: { at: string; host: string } | null;
+  earlyListen: { at: string; host: string; closedAt?: string } | null;
   /** Seconds a caller should wait before retrying. Present only while starting. */
   retryAfterSeconds?: number;
   /** The last subsystem that became ready (while starting). */
@@ -82,7 +82,7 @@ const fileFor = (stateDir: string) => path.join(stateDir, 'state', 'boot-readine
 export class BootReadinessTracker {
   private startedAtMs: number;
   private readyAtMs: number | null = null;
-  private earlyListen: { atMs: number; host: string } | null = null;
+  private earlyListen: { atMs: number; host: string; closedAtMs?: number } | null = null;
   private lastSubsystem: BootSubsystem | null = null;
   private readonly marks = new Map<BootSubsystem, BootSubsystemState>();
   private lastBootMs: number | null = null;
@@ -113,6 +113,11 @@ export class BootReadinessTracker {
 
   markListeningEarly(host: string): void {
     if (!this.earlyListen) this.earlyListen = { atMs: this.now(), host };
+  }
+
+  /** Conservative end of exclusive beacon ownership, immediately before releasing the port. */
+  markBeaconClosing(): void {
+    if (this.earlyListen && this.readyAtMs === null) this.earlyListen.closedAtMs ??= this.now();
   }
 
   mark(subsystem: BootSubsystem): void {
@@ -158,7 +163,10 @@ export class BootReadinessTracker {
       startedAt: new Date(this.startedAtMs).toISOString(),
       elapsedMs: (ready ? this.readyAtMs! : this.now()) - this.startedAtMs,
       readyAt: ready ? new Date(this.readyAtMs!).toISOString() : null,
-      earlyListen: this.earlyListen ? { at: new Date(this.earlyListen.atMs).toISOString(), host: this.earlyListen.host } : null,
+      earlyListen: this.earlyListen ? {
+        at: new Date(this.earlyListen.atMs).toISOString(), host: this.earlyListen.host,
+        ...(this.earlyListen.closedAtMs !== undefined ? { closedAt: new Date(this.earlyListen.closedAtMs).toISOString() } : {}),
+      } : null,
       phase: ready ? 'http' : this.lastSubsystem,
       subsystems,
       lastBootMs: this.lastBootMs,
