@@ -159,3 +159,52 @@ describe('the replay predicts the live list (§9 fidelity)', () => {
     expect(on.projections).toEqual(off.projections);
   });
 });
+
+describe('automatic sign-in repairs', () => {
+  function sample(origins: string[], automatic: string[], present: string[], failed: string[] = [], off = false, error = false) {
+    const accounts = present.map(machineId => ({ id: 'a' + machineId, nickname: 'Example ' + machineId, framework: 'claude-code', status: 'active',
+      loginCheck: 'missing', machineId, machineNickname: 'Station ' + machineId, identityDrifted: true,
+      identityDrift: { actualAccountId: 'missing-local-login', repairState: 'owner-relogin-required', detectedAt: iso(-5) } }));
+    const notice = { status: 'OPEN', priority: 'HIGH', category: 'subscription-relogin', title: 'Repair', updatedAt: iso(-1) };
+    const feeds: Record<string, NeedsSelfRead> = {
+      '/attention?scope=pool&status=OPEN': { status: 200, body: { items: [
+        ...origins.map((machineId, i) => ({ ...notice, id: String(i), machineId, machineNickname: 'Same label' })),
+        { ...notice, id: 'other', category: 'decision', machineId: 'm1', title: 'Choose a colour' },
+      ] } },
+      '/subscription-pool?scope=pool': { status: error ? 500 : 200, body: { enabled: true, accounts, pool: { failed } } },
+      '/subscription-relogin?scope=pool': { status: 200, body: { enabled: true, scope: 'pool', episodes: [], blockers: [],
+        pool: { failed: [], blockersUnknown: [], episodesUnknown: [], configs: present.map(machineId => ({
+          machineId, mode: automatic.includes(machineId) ? 'unattended' : 'approval',
+        })) } } },
+    };
+    return mount({ ownerCardCandidate: off ? undefined : provider(), read: async p => feeds[p] ?? live()[p] ?? { status: 503, body: {} } });
+  }
+  async function check(app: express.Express, visible: boolean, named = false) {
+    for (const contract of [undefined, 'in-place-v1', 'in-place-v2']) {
+      const { ids } = await liveIds(app, contract);
+      expect(ids.some(i => i.source === 'attention' && i.title === 'Choose a colour')).toBe(true);
+      expect(ids.some(i => i.source === 'attention' && i.title === 'Repair')).toBe(visible);
+      if (named) expect(ids.some(i => i.source === 'accounts')).toBe(true);
+    }
+  }
+  it('hides only fully automatic notices and explains both decisions in replay', async () => {
+    const app = sample(['m1', 'm1'], ['m1'], ['m1']);
+    await check(app, false);
+    const row = (await replayOf(app)).rows.find(r => r.source === 'attention' && r.title === 'Repair');
+    expect(row).toMatchObject({ v1: 'hidden', v2: 'hidden', facts: {
+      v1Verdict: expect.stringContaining('automatically'), v2Verdict: expect.stringContaining('automatically'),
+    } });
+    await check(sample(['m1', 'm2'], ['m1', 'm2'], ['m1', 'm2']), false);
+  });
+  it('keeps a folded notice when one machine needs approval despite identical notice labels', async () => {
+    await check(sample(['m1', 'm2'], ['m1'], ['m1', 'm2']), true, true);
+  });
+  it('keeps uncertain notices and preserves the original list with the filter off', async () => {
+    await check(sample(['m1'], [], ['m1']), true, true);
+    await check(sample(['m1'], ['m1'], ['m1'], ['m1']), true);
+    await check(sample(['m1'], [], []), true);
+    await check(sample(['m1'], ['m1'], ['m1'], [], false, true), true);
+    await check(sample(['m1', 'm2'], ['m1'], ['m1']), true);
+    await check(sample(['m1'], ['m1'], ['m1'], [], true), false, true);
+  });
+});
