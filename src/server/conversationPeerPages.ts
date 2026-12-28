@@ -17,12 +17,22 @@ export type PeerAnswer<T> =
   | { kind: 'page'; value: T; bytes: number }
   | { kind: 'empty' } // it proved that it holds nothing
   | { kind: 'absent' } // it has no such read (404)
-  | { kind: 'failed'; reason: string; silent: boolean };
+  | { kind: 'failed'; reason: string; silent: boolean; unreachable?: boolean; httpStatus?: number };
 
 /** One machine's part of a read: its answer of now, or its last page (null = none) and why it is not fresh. */
 export type PeerPart<T> =
   | { machineId: string; fresh: Exclude<PeerAnswer<T>, { kind: 'failed' }> }
-  | { machineId: string; state: 'answering' | 'failed'; reason: string; page: { value: T; at: number } | null };
+  | { machineId: string; state: 'answering' | 'failed'; reason: string; failure?: Extract<PeerAnswer<T>, { kind: 'failed' }>; page: { value: T; at: number } | null };
+
+/** A machine whose rows are not fresh in an answer, for an app that asked with `waiting=1`. */
+export interface WaitingMachine { machineId: string; state: 'answering' | 'failed'; rowsAt: string | null }
+/** An app may ask the same question again after this time, while a machine is still answering. */
+export const READ_AGAIN_MS = 1000;
+/** Every machine that is not fresh, and when to ask again; no field at all when all of them are. */
+export function waitingFields(parts: ReadonlyArray<PeerPart<unknown>>): { waiting?: WaitingMachine[]; readAgainMs?: number } {
+  const waiting = parts.flatMap((p) => 'fresh' in p ? [] : [{ machineId: p.machineId, state: p.state, rowsAt: p.page ? new Date(p.page.at).toISOString() : null }]);
+  return waiting.length === 0 ? {} : { waiting, ...(waiting.some((w) => w.state === 'answering') ? { readAgainMs: READ_AGAIN_MS } : {}) };
+}
 
 /** A machine with a last page is waited for this long, if it answered last time. */
 export const PAGE_WAIT_MS = 500;
@@ -42,7 +52,7 @@ interface Machine<T> {
   /** Requests in a row that ended without an answer. */
   fails: number;
   /** Why the last request failed; null after an answer. */
-  reason: string | null;
+  failure: Extract<PeerAnswer<T>, { kind: 'failed' }> | null;
   nextAt: number;
   /** When the last request ended; an older request that ends later says nothing new. */
   settledAt: number;
@@ -53,8 +63,11 @@ export class ConversationPeerPages<T> {
   private readonly machines = new Map<string, Machine<T>>();
   private readonly pages = new Map<string, Page<T>>();
 
-  /** `limits`: how much this kind of read may keep; the page used longest ago goes first. */
-  constructor(private readonly limits = { maxPages: 64, maxBytes: 8 * 1024 * 1024 }, private readonly now: () => number = Date.now) {}
+  /** `limits`: how much this kind of read may keep, the page used longest ago goes first; `pageWaitMs`, if not PAGE_WAIT_MS;
+   *  and `waitMs`, the normal wait for a machine without a page. With `maxPages: 0` nothing is kept, only the wait gets shorter. */
+  constructor(private readonly limits: { maxPages: number; maxBytes: number; pageWaitMs?: number; waitMs?: number } = { maxPages: 64, maxBytes: 8 * 1024 * 1024 }, private readonly now: () => number = Date.now) {}
+
+  private get waitMs(): number { return this.limits.waitMs ?? CONVERSATION_PEER_DEADLINE_MS; }
 
   /** Keep only what belongs to machines that are still in the pool. */
   retain(machineIds: readonly string[]): void {
@@ -69,7 +82,7 @@ export class ConversationPeerPages<T> {
 
   async read(machineId: string, path: string, ask: (limitMs: number) => Promise<PeerAnswer<T>>): Promise<PeerPart<T>> {
     let m = this.machines.get(machineId);
-    if (!m) this.machines.set(machineId, m = { running: new Map(), missed: 0, fails: 0, reason: null, nextAt: 0, settledAt: 0 });
+    if (!m) this.machines.set(machineId, m = { running: new Map(), missed: 0, fails: 0, failure: null, nextAt: 0, settledAt: 0 });
     const now = this.now();
     let run = m.running.get(path);
     // The pause is never longer than its cap, also when the clock was set back.
@@ -78,22 +91,23 @@ export class ConversationPeerPages<T> {
     if (answer && answer.kind !== 'failed') return { machineId, fresh: answer };
     return {
       machineId,
-      state: answer || m.reason ? 'failed' : 'answering',
-      reason: answer?.reason ?? m.reason ?? 'deadline',
+      state: answer || m.failure ? 'failed' : 'answering',
+      reason: answer?.reason ?? m.failure?.reason ?? 'deadline',
+      ...(answer || m.failure ? { failure: answer ?? m.failure! } : {}),
       page: this.pageOf(machineId, path),
     };
   }
 
   private waitFor(m: Machine<T>, run: Run<T>, hasPage: boolean): number {
     const missed = this.silences(m);
-    if (hasPage) return missed > 0 ? 0 : Math.max(0, PAGE_WAIT_MS - (this.now() - run.startedAt));
-    return missed >= 2 ? SILENT_WAIT_MS : CONVERSATION_PEER_DEADLINE_MS;
+    if (hasPage) return missed > 0 ? 0 : Math.max(0, (this.limits.pageWaitMs ?? PAGE_WAIT_MS) - (this.now() - run.startedAt));
+    return missed >= 2 ? SILENT_WAIT_MS : this.waitMs;
   }
 
   private silences(m: Machine<T>): number {
     let oldest = this.now();
     for (const r of m.running.values()) if (r.startedAt < oldest) oldest = r.startedAt;
-    return m.missed + Math.floor((this.now() - oldest) / CONVERSATION_PEER_DEADLINE_MS);
+    return m.missed + Math.floor((this.now() - oldest) / this.waitMs);
   }
 
   private start(m: Machine<T>, machineId: string, path: string, ask: (limitMs: number) => Promise<PeerAnswer<T>>): Run<T> {
@@ -115,15 +129,15 @@ export class ConversationPeerPages<T> {
     const now = this.now();
     if (answer.kind === 'failed' && answer.silent) {
       if (startedAt < m.settledAt) return;
-      m.missed += Math.max(1, Math.floor((now - startedAt) / CONVERSATION_PEER_DEADLINE_MS));
+      m.missed += Math.max(1, Math.floor((now - startedAt) / this.waitMs));
       m.fails += 1;
-      m.reason = answer.reason;
+      m.failure = answer;
       // Asked again at the next read, then after 2, 4, 8, 16 and at most 30 seconds.
       m.nextAt = m.fails < 2 ? 0 : now + Math.min(MAX_PAUSE_MS, 1000 * 2 ** Math.min(m.fails - 1, 5));
       m.settledAt = now;
       return;
     }
-    Object.assign(m, { missed: 0, fails: 0, nextAt: 0, settledAt: now, reason: answer.kind === 'failed' ? answer.reason : null });
+    Object.assign(m, { missed: 0, fails: 0, nextAt: 0, settledAt: now, failure: answer.kind === 'failed' ? answer : null });
     if (answer.kind !== 'page') { this.dropPages(machineId); return; } // it answered, and not with rows: its old rows are void
     const key = keyOf(machineId, path);
     this.pages.delete(key);

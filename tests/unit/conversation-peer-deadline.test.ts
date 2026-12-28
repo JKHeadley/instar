@@ -23,4 +23,14 @@ describe('conversation peer deadline', () => {
     await assertion;
     expect(signal?.aborted).toBe(true);
   });
+
+  it('ends a longer background read at its own limit, even if the signed transport never settles', async () => {
+    vi.useFakeTimers();
+    const ended = vi.fn();
+    void withConversationPeerDeadline(() => new Promise(() => {}), 10_000).catch(ended);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(ended).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ended).toHaveBeenCalledWith(expect.objectContaining({ name: 'TimeoutError' }));
+  });
 });

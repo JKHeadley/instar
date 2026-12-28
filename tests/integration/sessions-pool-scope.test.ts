@@ -11,10 +11,10 @@
  *   - a dead peer degrades to a pool.failed entry — never a 500;
  *   - no pool wiring → scope=pool still answers (local-only, enabled:false).
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
-import type http from 'node:http';
+import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -109,6 +109,7 @@ describe('GET /sessions — pool-wide aggregation', () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     deleteAgentToken(PROJECT_NAME);
     if (peerServer) { await new Promise((r) => peerServer!.close(r)); peerServer = null; }
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'test-cleanup' });
@@ -179,6 +180,45 @@ describe('GET /sessions — pool-wide aggregation', () => {
     expect(res.body.pool.peersOk).toBe(0);
     expect(res.body.pool.failed).toHaveLength(1);
     expect(res.body.pool.failed[0].machineId).toBe('m_dead');
+  });
+
+  it('does not stand still for a machine that was silent twice, names it, shows none of its old rows, and has it back', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    let mode: 'ok' | 'fails' | 'silent' = 'ok';
+    peerServer = http.createServer((_req, res) => {
+      if (mode === 'silent') return; // takes the request and never answers
+      res.writeHead(mode === 'ok' ? 200 : 503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(mode === 'ok' ? [PEER_SESSION] : { error: 'starting' }));
+    });
+    await new Promise<void>((r) => { peerServer!.listen(0, '127.0.0.1', () => r()); });
+    const app = mount(tmpDir, {
+      sessions: [LOCAL_SESSION], meshSelfId: 'm_a', nicknames: { m_a: 'Laptop', m_b: 'Mac Mini' },
+      peers: [{ machineId: 'm_b', url: `http://127.0.0.1:${(peerServer!.address() as { port: number }).port}` }],
+    });
+    const read = async () => {
+      const from = performance.now();
+      const { body } = await request(app).get('/sessions').query({ scope: 'pool' }).set(auth());
+      return { names: body.sessions.map((s: { name: string }) => s.name).sort(), failed: body.pool.failed.map((f: { machineId: string }) => f.machineId), ms: performance.now() - from };
+    };
+    try {
+      expect((await read()).names).toEqual(['local-task', 'peer-task']);
+      mode = 'fails';
+      await read();
+      const stale = await request(app).get('/sessions?scope=pool&waiting=1').set(auth());
+      expect(stale.body.pool.waiting).toEqual([{ machineId: 'm_b', state: 'failed', rowsAt: null }]);
+      expect(stale.body.sessions.map((s: { name: string }) => s.name)).toEqual(['local-task']);
+      mode = 'silent';
+      vi.setSystemTime(Date.now() + 2_001); // the pause before a silent machine is asked again
+      const quiet = await read();
+      expect(quiet.ms).toBeLessThan(3000);
+      expect(quiet).toMatchObject({ names: ['local-task'], failed: ['m_b'] });
+
+      peerServer!.closeAllConnections();
+      mode = 'ok';
+      await new Promise((r) => setTimeout(r, 40));
+      vi.setSystemTime(Date.now() + 30_001);
+      expect(await read()).toMatchObject({ names: ['local-task', 'peer-task'], failed: [] });
+    } finally { peerServer!.closeAllConnections(); }
   });
 
   it('scope=pool on a single-machine install answers local-only with enabled:false', async () => {

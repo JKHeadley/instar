@@ -492,6 +492,11 @@ export function mountMobileSessionControlsRoutes(router: Router, deps: MobileSes
     const named = rows.filter((r) => r.tmuxSession === name);
     // The phone's machine when it knows one; otherwise this machine's session first, since a tmux name repeats across machines.
     const row = want ? named.find((r) => r.machineId === want || (!r.machineId && want === self)) : named.find((r) => r.remote !== true) ?? named[0];
+    const failed = rec(rec(list.body).pool).failed;
+    if (!row && want && Array.isArray(failed) && failed.some(peer => rec(peer).machineId === want)) {
+      res.status(503).json({ error: 'sessions-unavailable', reason: "Can't read the sessions right now." });
+      return;
+    }
     if (!row) { res.status(404).json({ error: 'session-not-running', reason: NOT_RUNNING_REASON }); return; }
     const remote = row.remote === true;
     const machine = remote ? str(row.machineId) : null;

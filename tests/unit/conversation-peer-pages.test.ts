@@ -56,6 +56,23 @@ describe('ConversationPeerPages', () => {
     expect(m.asked).toBe(2);
   });
 
+  it('counts silence by the normal wait of its own kind of read, and keeps nothing when told so', async () => {
+    const waits = new ConversationPeerPages<string>({ maxPages: 0, maxBytes: 0, waitMs: 5000 });
+    const m = machine({ after: 4500, answer: page('slow') });
+    // Two reads of a machine that needs 4.5 seconds: it is slow, not silent.
+    const [first, second] = [timed(waits.read('m2', '', m.ask)), timed(waits.read('m2', '?include=all', m.ask))];
+    expect([(await first).part, (await second).part]).toMatchObject([{ fresh: { value: 'slow' } }, { fresh: { value: 'slow' } }]);
+    Object.assign(m, { after: 60_000 });
+    const silences: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const { part, ms } = await timed(waits.read('m2', '', m.ask));
+      expect(part).toMatchObject({ page: null });
+      silences.push(ms);
+    }
+    expect(silences.slice(0, 2)).toEqual([5000, 5000]);
+    expect(silences[2]).toBeLessThanOrEqual(SILENT_WAIT_MS);
+  });
+
   it('a machine that is back is in the answer after one silence, and missing in one read only after two', async () => {
     const once = new ConversationPeerPages<string>();
     const m = machine({ after: 5, answer: silent });

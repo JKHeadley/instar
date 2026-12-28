@@ -170,3 +170,15 @@ describe('PoolPollCache (WS4.4(f))', () => {
     expect(cache.isLoadShedding()).toBe(true);
   });
 });
+
+it('a read that started before a job change cannot refill or replace the newer page', async () => {
+  const cache = new PoolPollCache({ ttlMs: 5000, now: () => 1_000 });
+  let release!: (s: string) => void;
+  const old = cache.fetchPeer('peer', '/jobs', () => new Promise<string>(resolve => { release = resolve; }));
+  cache.invalidate('peer', '/jobs');
+  const fresh = cache.fetchPeer('peer', '/jobs', async () => 'new');
+  release('old');
+  await old;
+  expect((await fresh).body).toBe('new');
+  expect((await cache.fetchPeer('peer', '/jobs', async () => 'unexpected')).body).toBe('new');
+});

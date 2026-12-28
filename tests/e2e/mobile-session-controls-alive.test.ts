@@ -80,18 +80,19 @@ async function boot() {
     return { terminated: true };
   };
   const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
-  const server = new AgentServer({ config, sessionManager, state, initiativeTracker: new InitiativeTracker(stateDir), tunnel, terminateSessionAuthority } as never);
+  const peers: Array<{ machineId: string; url: string; kind: 'lan' }> = [];
+  const server = new AgentServer({ resolvePeerUrls: () => peers, config, sessionManager, state, initiativeTracker: new InitiativeTracker(stateDir), tunnel, terminateSessionAuthority } as never);
   servers.push(server);
   const row = sessionRow('throwaway-session');
   sessionManager._sessions.push(row);
   sessionManager._aliveSet.add(row.tmuxSession);
   state.saveSession(row);
-  return { server, stateDir, config, keys, terminated };
+  return { server, stateDir, config, keys, terminated, peers };
 }
 
 describe('session controls — production wiring', () => {
   it('is alive: the menu, a key, a file, and Face ID-confirmed new, default and close', async () => {
-    const { server, stateDir, config, keys, terminated } = await boot();
+    const { server, stateDir, config, keys, terminated, peers } = await boot();
     const app = server.getApp();
     const listener = app.listen(0);
     listeners.push(listener);
@@ -140,6 +141,12 @@ describe('session controls — production wiring', () => {
     // Justin's word (topic 134088, 2026-11-06 07:58), as the phone reads it through the production route.
     expect(controls.body.door.reason.startsWith('Engine and machine')).toBe(true);
     expect(controls.body.typing).toEqual({ can: true, reason: null });
+    peers.push({ machineId: 'm_missing', url: 'http://127.0.0.1:1', kind: 'lan' });
+    const missing = await signed('GET', '/mobile/sessions/controls?name=not-there&machine=m_missing');
+    expect(missing.status).toBe(503);
+    expect(missing.body.error).toBe('sessions-unavailable');
+    expect((await signed('GET', '/mobile/sessions/controls?name=not-there&machine=m_elsewhere')).status).toBe(404);
+    peers.length = 0;
     expect((await signed('GET', '/mobile/sessions/controls?name=not-there')).status).toBe(404);
     expect((await signed('GET', '/mobile/sessions/new-options')).status).toBe(200);
 

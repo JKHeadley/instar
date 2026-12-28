@@ -1,3 +1,4 @@
+import { poolList, ListFailure } from './poolListRead.js';
 /**
  * The owned-repository registry routes (docs/specs/no-data-loss-on-machine-death.md §1.7).
  * Bearer-authenticated like every route (the router's auth middleware runs first). Owner-only
@@ -54,6 +55,7 @@ export function replicaAnswer(machineId: string, machineName: string, reps: Owne
 }
 
 export function mountOwnedRepoRoutes(router: Router, get: () => OwnedRepoRouteDeps | null): void {
+  const pages = poolList<MachineAnswer>(PEER_WAIT_MS, false);
   router.get('/repos', async (req, res) => {
     const d = get();
     if (!d) { res.status(503).json({ error: OWNED_REPOS_OFF }); return; }
@@ -64,30 +66,40 @@ export function mountOwnedRepoRoutes(router: Router, get: () => OwnedRepoRouteDe
     let replicas = new Map<string, OwnedRepoReplica[]>();
     try { replicas = d.replicas(); } catch { replicas = new Map(); } // @silent-fallback-ok — no replicas means each unreachable peer reads `unknown`, named below
     const doFetch = d.fetchImpl ?? fetch;
-    const peers = await Promise.all(d.peers().filter((p) => p.machineId !== d.machineId).map(async (p): Promise<MachineAnswer> => {
+    const roster = d.peers().filter(p => p.machineId !== d.machineId);
+    const read = pages(roster, req.query.waiting === '1');
+    const peers = await Promise.all(roster.map(async (p): Promise<MachineAnswer> => {
       const fallback = (error: string): MachineAnswer => {
         const reps = (replicas.get(p.machineId) ?? []).map((r) => validateOwnedRepoReplica(r)).filter((r): r is OwnedRepoReplica => !!r && r.machineId === p.machineId);
         return reps.length ? { ...replicaAnswer(p.machineId, p.name, reps, now), error } : { machineId: p.machineId, machineName: p.name, source: 'unknown', error, repos: [], defects: [] };
       };
-      if (!p.url) return fallback('no-known-url');
+      const url = p.url;
+      if (!url) return fallback('no-known-url');
       if (!p.allowed && !poolRouteGoesSigned('/repos')) return fallback('url-rejected');
       try {
-        // pool-route-get: signed when the mesh is wired (machine tokens are not shared).
-        const r = (await signedPoolRouteGet(p.machineId, '/repos', AbortSignal.timeout(PEER_WAIT_MS))) ?? await doFetch(`${p.url.replace(/\/$/, '')}/repos`, { headers: d.authToken ? { Authorization: `Bearer ${d.authToken}` } : {}, signal: AbortSignal.timeout(PEER_WAIT_MS) });
-        if (r.status === 503) return { machineId: p.machineId, machineName: p.name, source: 'live', error: 'switched-off', repos: [], defects: [] };
-        if (!r.ok) return fallback(`HTTP ${r.status}`);
-        const body = await r.json() as { repos?: unknown[]; defects?: RepoDefect[]; machineName?: string };
-        return { machineId: p.machineId, machineName: typeof body.machineName === 'string' ? body.machineName : p.name, source: 'live', repos: Array.isArray(body.repos) ? body.repos : [], defects: Array.isArray(body.defects) ? body.defects.filter((x) => x && typeof x.key === 'string' && x.machineId === p.machineId) : [] };
+        let reason = 'unreachable';
+        const page = await read.read(p.machineId, '/repos', async () => {
+          // pool-route-get: signed when the mesh is wired (machine tokens are not shared).
+          const r = (await signedPoolRouteGet(p.machineId, '/repos', AbortSignal.timeout(PEER_WAIT_MS))) ?? await doFetch(`${url.replace(/\/$/, '')}/repos`, { headers: d.authToken ? { Authorization: `Bearer ${d.authToken}` } : {}, signal: AbortSignal.timeout(PEER_WAIT_MS) });
+          if (r.status === 503) return { machineId: p.machineId, machineName: p.name, source: 'live', error: 'switched-off', repos: [], defects: [] };
+          if (!r.ok) throw new ListFailure(`HTTP ${r.status}`, r.status >= 500);
+          const body = await r.json() as { repos?: unknown[]; defects?: RepoDefect[]; machineName?: string };
+          return { machineId: p.machineId, machineName: typeof body.machineName === 'string' ? body.machineName : p.name, source: 'live', repos: Array.isArray(body.repos) ? body.repos : [], defects: Array.isArray(body.defects) ? body.defects.filter((x) => x && typeof x.key === 'string' && x.machineId === p.machineId) : [] };
+        }, error => { reason = error; });
+        return page ?? fallback(reason);
       } catch (e) { // @silent-fallback-ok — an unreachable peer is read from its replicated records or named unknown in couldNotRead
         return fallback(e instanceof Error ? e.message : String(e));
       }
     }));
     const machines: MachineAnswer[] = [{ machineId: own.machineId, machineName: own.machineName, source: 'self', repos: own.repos, defects: own.defects }, ...peers];
+    const missing = peers.filter(p => p.source !== 'live' || p.error);
+    const waiting = read.fields(missing);
     res.json({
+      ...(waiting.waiting ? { pool: waiting } : {}),
       scope: 'pool',
       ...own,
       machines,
-      couldNotRead: peers.filter((p) => p.source === 'unknown').map((p) => ({ machineId: p.machineId, machineName: p.machineName, error: p.error })),
+      couldNotRead: missing.map((p) => ({ machineId: p.machineId, machineName: p.machineName, error: p.error })),
       defects: machines.flatMap((m) => m.defects),
     });
   });

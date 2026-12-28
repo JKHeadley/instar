@@ -14,7 +14,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
-import type http from 'node:http';
+import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,11 +32,12 @@ interface CtxOpts {
   capacities?: Record<string, { nickname?: string; online?: boolean }>;
   peers?: Array<{ machineId: string; url: string }>;
   pool?: boolean;
+  durable?: boolean;
 }
 
 function buildCtx(tmpDir: string, opts: CtxOpts = {}): RouteContext {
   return {
-    config: { projectName: PROJECT_NAME, projectDir: tmpDir, stateDir: path.join(tmpDir, '.instar'), port: 0, authToken: AUTH } as never,
+    config: { projectName: PROJECT_NAME, projectDir: tmpDir, stateDir: path.join(tmpDir, '.instar'), port: 0, authToken: AUTH, multiMachine: { seamlessness: { ws41DurableAck: opts.durable } } } as never,
     telegram: {
       getAttentionItems: (status?: string) =>
         (opts.items ?? []).filter((i) => !status || i.status === status),
@@ -45,6 +46,7 @@ function buildCtx(tmpDir: string, opts: CtxOpts = {}): RouteContext {
     machinePoolRegistry: (opts.pool ?? true)
       ? ({ getCapacity: (id: string) => opts.capacities?.[id] ?? null, getCapacities: () => [] } as never)
       : null,
+    listPoolMachines: () => opts.peers?.map(p => ({ machineId: p.machineId, lastKnownUrl: p.url })) ?? [],
     resolvePeerUrls: opts.peers ? () => opts.peers! : null,
     state: { getJobState: () => null, getSession: () => null, listSessions: () => [] } as never,
     sessionManager: null, scheduler: null, relationships: null, feedback: null, dispatches: null,
@@ -158,6 +160,96 @@ describe('GET /attention — pool-wide aggregation (WS4.1)', () => {
     const res = await request(app).get('/attention').query({ scope: 'pool' }).set(auth());
     expect(res.body.items).toHaveLength(2);
   });
+
+  it('names a missing machine even when showing its last attention item, and drops it on refusal', async () => {
+    let code = 200;
+    peerServer = http.createServer((_req, res) => {
+      res.writeHead(code, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ items: [item({ id: 'peer-task' })] }));
+    });
+    await new Promise<void>(resolve => { peerServer!.listen(0, '127.0.0.1', () => resolve()); });
+    const url = `http://127.0.0.1:${(peerServer.address() as { port: number }).port}`;
+    const app = mount(tmpDir, { meshSelfId: 'm_a', peers: [{ machineId: 'm_b', url }] });
+    const read = (waiting = '') => request(app).get('/attention?scope=pool' + waiting).set(auth());
+    expect((await read()).body.items).toHaveLength(1);
+    code = 503;
+    const late = (await read('&waiting=1')).body;
+    expect(late.pool.failed).toMatchObject([{ machineId: 'm_b' }]);
+    expect(late.items).toMatchObject([{ id: 'peer-task' }]);
+    expect(late.pool.waiting).toEqual([{ machineId: 'm_b', state: 'failed', rowsAt: expect.any(String) }]);
+    code = 403;
+    const denied = (await read()).body;
+    expect(denied.items).toEqual([]);
+    expect(denied.pool.waiting).toBeUndefined();
+    expect(denied.pool.failed).toMatchObject([{ machineId: 'm_b' }]);
+  });
+
+  it('returns a warm attention page while a slow machine answers, with and without the waiting sign', async () => {
+    let hold = false;
+    let calls = 0;
+    peerServer = http.createServer((_req, res) => {
+      calls++;
+      if (hold) return;
+      res.end(JSON.stringify({ items: [item({ id: 'keep' })] }));
+    });
+    await new Promise<void>(resolve => { peerServer!.listen(0, '127.0.0.1', () => resolve()); });
+    const url = `http://127.0.0.1:${(peerServer.address() as { port: number }).port}`;
+    const app = mount(tmpDir, { meshSelfId: 'm_a', peers: [{ machineId: 'm_b', url }] });
+    const read = (waiting = '') => request(app).get('/attention?scope=pool' + waiting).set(auth());
+    try {
+      expect((await read('&waiting=1')).body.pool.waiting).toBeUndefined();
+      hold = true;
+      const [old, current] = await Promise.all([read(), read('&waiting=1')]);
+      expect(calls).toBe(2);
+      for (const { body } of [old, current]) {
+        expect(body.items).toMatchObject([{ id: 'keep' }]);
+        expect(body.pool.failed).toMatchObject([{ machineId: 'm_b' }]);
+      }
+      expect(old.body.pool.waiting).toBeUndefined();
+      expect(current.body.pool.waiting).toEqual([{ machineId: 'm_b', state: 'answering', rowsAt: expect.any(String) }]);
+      expect(current.body.pool.readAgainMs).toBeGreaterThan(0);
+    } finally { peerServer.closeAllConnections(); }
+  });
+
+  async function finishAndLosePeer(delivered: boolean) {
+    let silent = false;
+    peerServer = http.createServer((req, res) => {
+      if (req.method === 'PATCH') {
+        res.statusCode = delivered ? 200 : 503;
+        res.end('{}');
+      } else if (!silent) {
+        res.end(JSON.stringify({ items: [item({ id: 'finished', priority: 'HIGH' })] }));
+      }
+    });
+    await new Promise<void>(resolve => { peerServer!.listen(0, '127.0.0.1', () => resolve()); });
+    const url = `http://127.0.0.1:${(peerServer.address() as { port: number }).port}`;
+    const app = mount(tmpDir, { durable: true, meshSelfId: 'm_a', peers: [{ machineId: 'm_b', url }],
+      items: [item({ id: 'finished', priority: 'HIGH', machineId: 'm_a' })] });
+    const read = () => request(app).get('/attention?scope=pool&status=OPEN').set(auth()).expect(200);
+    try {
+      expect((await read()).body.items).toHaveLength(2);
+      const tap = await request(app).post('/attention/finished/remote-ack').set(auth()).send({ machineId: 'm_b', status: 'DONE' }).expect(200);
+      expect(tap.body[delivered ? 'delivered' : 'queued']).toBe(true);
+      silent = true;
+      const after = (await read()).body;
+      expect(after.items).toMatchObject([{ id: 'finished', machineId: 'm_a' }]);
+      expect(after.pool.failed).toMatchObject([{ machineId: 'm_b' }]);
+      if (!delivered) {
+        silent = false;
+        const back = (await request(app).get('/attention?scope=pool&status=OPEN&limit=100').set(auth()).expect(200)).body;
+        expect(back.pool.failed).toEqual([]);
+        expect(back.items).toMatchObject([{ id: 'finished', machineId: 'm_a' }]);
+      }
+    } finally { peerServer.closeAllConnections(); }
+  }
+
+  it('drops a finished item after delivery even when its owner then hangs', async () => {
+    await finishAndLosePeer(true);
+  }, 15000);
+
+  it('hides a queued completion from a silent owner and its next live page', async () => {
+    await finishAndLosePeer(false);
+  }, 15000);
 
   it('an OFFLINE peer is skipped to a pool.failed entry without waiting (never a 500)', async () => {
     const app = mount(tmpDir, {
