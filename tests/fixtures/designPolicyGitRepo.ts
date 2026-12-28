@@ -47,7 +47,9 @@ export function createDesignPolicyGitRepo() {
       const body = Buffer.concat(children.map(child => Buffer.concat([
         Buffer.from((child.children.size ? '40000' : child.mode!) + ' '), child.name, Buffer.from([0]),
         Buffer.from(child.children.size ? store(child) : child.oid!, 'hex')])));
-      return SafeGitExecutor.execSync(['hash-object', '-w', '-t', 'tree', '--stdin'], { cwd: root, operation: 'tests/design-policy-tree-object', input: body }).trim();
+      // By file: on macOS a blocking child call with more than 64 KB of input can stand still until its time limit.
+      const file = path.join(root, '.git', 'tree-object'); fs.writeFileSync(file, body);
+      return SafeGitExecutor.execSync(['hash-object', '-w', '-t', 'tree', file], { cwd: root, operation: 'tests/design-policy-tree-object' }).trim();
     };
     return SafeGitExecutor.execSync(['commit-tree', store(tree), '-p', git('rev-parse', 'HEAD'), '-m', 'Synthetic exact tree'],
       { cwd: root, operation: 'tests/design-policy-tree-commit' }).trim();
