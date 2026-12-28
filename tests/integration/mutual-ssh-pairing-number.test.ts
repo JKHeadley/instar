@@ -35,14 +35,18 @@ class Pair {
   readonly runtime = {} as Record<Id, MutualSshRuntime>;
   /** How far each machine's clock is ahead, and the machine whose code is running now. */
   readonly ahead: Record<Id, number> = { alpha: 0, beta: 0 };
+  /** How much longer than this test each machine has been running, in milliseconds. */
+  readonly runningFor: Record<Id, number> = { alpha: 0, beta: 0 };
   private here: Id = 'alpha';
 
   constructor() {
     const real = Date.now.bind(Date);
     vi.spyOn(Date, 'now').mockImplementation(() => real() + this.ahead[this.here]);
+    const sinceStart = performance.now.bind(performance);
+    vi.spyOn(performance, 'now').mockImplementation(() => sinceStart() + this.runningFor[this.here]);
   }
 
-  private at<T>(id: Id, run: () => T): T { const before = this.here; this.here = id; try { return run(); } finally { this.here = before; } }
+  at<T>(id: Id, run: () => T): T { const before = this.here; this.here = id; try { return run(); } finally { this.here = before; } }
 
   async start(id: Id, boot: string): Promise<void> {
     const peerId = other(id);
@@ -69,6 +73,8 @@ class Pair {
     const listening = runtime as unknown as { listen: { host: string; port: number } | null; ensureEndpoint(): Promise<void> };
     const ensure = listening.ensureEndpoint.bind(runtime);
     listening.ensureEndpoint = async () => { await ensure(); if (listening.listen) listening.listen = { host: '10.0.0.1', port: listening.listen.port }; };
+    // Both machines live in this one process: a login at this one is judged by its own running time, not the caller's.
+    (runtime as unknown as { admissionStore: { clock: { monotonicNow(): number } } }).admissionStore.clock.monotonicNow = () => this.at(id, () => performance.now());
     this.runtime[id] = runtime;
     running.push(runtime);
     this.here = id;
@@ -77,7 +83,7 @@ class Pair {
 
   async rounds(ids: readonly Id[] = ['alpha', 'beta', 'alpha', 'beta']): Promise<void> { for (const id of ids) { this.here = id; await this.runtime[id].tick(); } }
   keyHeldBy(id: Id): string[] { return new PeerAuthorizedKeys(this.home[id], false).machines('agent'); }
-  proven(id: Id): boolean { return this.runtime[id].status().pairs[0].mutual; }
+  proven(id: Id): boolean { return this.at(id, () => this.runtime[id].status().pairs[0].mutual); }
   number(): number { return sharedPairingEpoch({ machineId: 'alpha', pairingEpoch: this.pairedAt.alpha }, { machineId: 'beta', pairingEpoch: this.pairedAt.beta }); }
   last(from: Id, type: string): unknown { return this.sent.filter(row => row.from === from && row.type === type).at(-1)!.body; }
   async up(): Promise<this> { await this.start('alpha', 'boot-1'); await this.start('beta', 'boot-1'); await this.rounds(); return this; }
@@ -114,6 +120,33 @@ describe('two machines whose pairing times differ', () => {
     await pair.up();
     expect([pair.proven('alpha'), pair.proven('beta')]).toEqual([true, true]);
     expect([pair.keyHeldBy('alpha'), pair.keyHeldBy('beta')]).toEqual([['beta'], ['alpha']]);
+  }, 30_000);
+
+  // The time since a start is each machine's own. Sent along, it made the evidence of a machine
+  // that started later count as expired at the one that had been running longer, for ever.
+  it.each([['alpha', 'beta'], ['beta', 'alpha']] as const)('prove each other when %s has been running a quarter of an hour longer than %s', async (longer) => {
+    const pair = new Pair();
+    pair.runningFor[longer] = 1_000_000;
+    await pair.up();
+    expect([pair.proven('alpha'), pair.proven('beta')]).toEqual([true, true]);
+    const published = pair.sent.filter(row => row.type === 'ssh-proof-publish');
+    expect(published.length).toBeGreaterThan(1);
+    expect(published.filter(row => 'monotonicDeadlineMs' in (row.body as object))).toEqual([]);
+  }, 30_000);
+
+  it('evidence of an older machine that still sends its own running time is taken, and that number changes nothing', async () => {
+    const pair = await new Pair().up();
+    const proof = pair.last('beta', 'ssh-proof-publish') as object;
+    const arrives = (monotonicDeadlineMs: number) => pair.at('alpha', () => pair.runtime.alpha.handleProof({ ...proof, monotonicDeadlineMs }, 'beta'));
+    pair.runningFor.alpha = 1_000_000;
+    expect(arrives(330_000)).toEqual({ accepted: true });
+    expect(pair.at('alpha', () => pair.runtime.alpha.handleProof(proof, 'beta'))).toEqual({ accepted: true });
+    // A very large number buys no time: five minutes later without new evidence the pair is not proven.
+    expect(arrives(9e15)).toEqual({ accepted: true });
+    pair.runningFor.alpha += 301_000;
+    expect(pair.proven('alpha')).toBe(false);
+    pair.ahead.alpha = 301_000;
+    expect(() => arrives(9e15)).toThrow('ssh-proof-expired');
   }, 30_000);
 
   it.each([['the other machine pairs anew', 'beta', 2_000_000], ['this machine pairs anew, with a clock that is behind', 'alpha', 500]] as const)('%s: old evidence is refused, new evidence works', async (_name, who, time) => {

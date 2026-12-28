@@ -230,7 +230,9 @@ export class MutualSshRuntime {
         this.promoteProvenHostKey(target.targetMachineId, proof.targetHostKeyGeneration);
         this.acceptProof(proof, this.d.selfMachineId);
         this.d.emitJournalProof?.(proof);
-        await this.d.send(target.targetMachineId, { type: 'ssh-proof-publish', proof });
+        // The time since this program's start means nothing on another machine.
+        const { monotonicDeadlineMs: _, ...shared } = proof;
+        await this.d.send(target.targetMachineId, { type: 'ssh-proof-publish', proof: shared });
       });
       await Promise.all(peers.map(peer => this.probeStandingAccess(peer.machineId)));
     } finally { this.running = false; }
@@ -271,7 +273,8 @@ export class MutualSshRuntime {
 
   private handleProofInner(raw: unknown, authenticatedSender: string): { accepted: true } {
     if (!raw || typeof raw !== 'object') throw new Error('ssh-proof-invalid');
-    const proof = raw as DirectionalSshProof;
+    // An older sender still adds the time since its own start: unsigned, and not comparable with ours.
+    const { monotonicDeadlineMs: _, ...proof } = raw as DirectionalSshProof;
     if (proof.sourceMachineId !== authenticatedSender || proof.targetMachineId !== this.d.selfMachineId || typeof proof.machineSignature !== 'string') throw new Error('ssh-proof-principal-mismatch');
     for (const value of [proof.observerBootId, proof.endpointId, proof.targetHostKeyFingerprint, proof.challengeDigest, proof.machineSignature]) if (typeof value !== 'string' || value.length < 1 || value.length > 512) throw new Error('ssh-proof-invalid');
     if (!Number.isSafeInteger(proof.pairingEpoch) || !Number.isSafeInteger(proof.sourceClientKeyGeneration) || !Number.isSafeInteger(proof.targetHostKeyGeneration)) throw new Error('ssh-proof-invalid');

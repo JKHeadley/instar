@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "slug": "group-corrections-show-your-own-words",
+  "sessionId": "f874a42c-f152-4bd0-9aea-1d1a0243f811",
+  "timestamp": "2026-12-28T00:00:55.277Z",
+  "artifactPath": "upgrades/side-effects/group-corrections-show-your-own-words.md",
+  "artifactSha256": "06d9a9aad3bfe4f65bd2ecd0f85303f3aee6504f04b104195eb11c66f81a26bd",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/learned-model.js",
+    "dashboard/console/learned.js",
+    "src/core/MutualSshRuntime.ts",
+    "src/monitoring/CorrectionCaptureBacklog.ts",
+    "src/monitoring/CorrectionCaptureLoop.ts",
+    "src/monitoring/CorrectionLedger.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/everydayPages.ts",
+    "src/server/routes.ts",
+    "tests/e2e/correction-learning-lifecycle.test.ts",
+    "tests/integration/corrections-routes.test.ts",
+    "tests/integration/corrections-signed-pool.test.ts",
+    "tests/integration/mutual-ssh-pairing-number.test.ts",
+    "tests/unit/CorrectionCaptureBacklog-drain.test.ts",
+    "tests/unit/CorrectionLedger.test.ts",
+    "tests/unit/console-learned.test.ts",
+    "tests/unit/everyday-pages.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more number in a record, one section in a sheet, and one field less in the evidence between machines; no new route or setting.",
+  "eli16Path": "upgrades/side-effects/corrections-show-your-own-words.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-corrections-show-your-own-words.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "16f40773cf8340142bfb2715d5e828a77ef76ed95d903a4d000b93bdf1001f11",
+    "excludedPaths": [],
+    "withheldPathCount": 13,
+    "checkedAt": "2026-12-28T00:00:57.828Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
