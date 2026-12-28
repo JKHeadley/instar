@@ -22980,9 +22980,12 @@ fi
    * Claude Code reads CLAUDE_ENV_FILE before every shell command of the session. In zsh a file
    * pattern without a match ends the command, mostly without an error the agent sees; with
    * no_nomatch the pattern stays as written, as in bash.
+   * TMUX names the machine's shared tmux server and wins over TMUX_TMPDIR, so a script with "its own" tmux
+   * folder ended the real sessions (2026-12-26, 2026-12-27). Shell commands go without it; the program and
+   * its hooks keep it.
    */
-  private keepUnmatchedPatternsLine(): string {
-    return `[ -n "\${CLAUDE_ENV_FILE:-}" ] && echo '[ -n "\${ZSH_VERSION:-}" ] && setopt no_nomatch || :' >> "$CLAUDE_ENV_FILE"`;
+  private shellCommandSetupLine(): string {
+    return `[ -n "\${CLAUDE_ENV_FILE:-}" ] && echo '[ -n "\${ZSH_VERSION:-}" ] && setopt no_nomatch || :; unset TMUX TMUX_PANE' >> "$CLAUDE_ENV_FILE"`;
   }
 
   /**
@@ -23007,7 +23010,7 @@ fi
     return `#!/bin/bash
 # Clear-seed hook (context-budget-layered-summaries §9.2 rung 1).
 # Silent unless a staged, verified, single-use fold packet exists for this session.
-${this.keepUnmatchedPatternsLine()}
+${this.shellCommandSetupLine()}
 INSTAR_DIR="\${CLAUDE_PROJECT_DIR:-.}/.instar"
 CB_STATE_ROOT="\$INSTAR_DIR"
 if [ -n "\$INSTAR_AGENT_HOME" ] && [ -d "\$INSTAR_AGENT_HOME/.instar" ]; then
@@ -23193,7 +23196,7 @@ fi`;
 # \`bash -x\` would otherwise print it where the request headers are built.
 { set +x; } 2>/dev/null
 INSTAR_DIR="\${CLAUDE_PROJECT_DIR:-.}/.instar"
-${this.keepUnmatchedPatternsLine()}
+${this.shellCommandSetupLine()}
 
 ${this.irCurlShellFunction('session-start')}
 
