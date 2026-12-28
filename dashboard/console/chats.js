@@ -759,10 +759,11 @@ class ChatsPage {
     if (!more) { this.chiefRow = listPinned(data); this.pinnedKey = this.chiefRow?.key || null; } // the first page carries the Chief of Staff pin (§1.4); a later page keeps it
     // Conversations this person pinned (conversation-list-pins): the first page carries them; null ⇒ the feature is off here.
     if (!more) this.listPins = listPinnedRows(data);
+    if (!more) this.attention = data.attention;
     if (more) this.listDepth += LIST_PAGE_SIZE;
     // For depths beyond the server's limit, keep the older rows and their cursor.
     const firstPageOnly = !more && limit < this.listDepth;
-    this.rows = more ? mergeListPages(this.rows, rows) : firstPageOnly ? mergeListPages(rows, this.rows) : rows;
+    this.rows = more ? mergeListPages(this.rows, rows) : firstPageOnly ? mergeListPages(rows, this.rows) : mergeListPages([], rows);
     if (this.view?.live) this.captureVisit(this.view, rows.find(r => r.key === refString(this.view.ref)));
     if (more || firstPageOnly) {
       meta.partial ||= this.meta.partial;
@@ -909,7 +910,7 @@ class ChatsPage {
     else {
       const pinsOn = Array.isArray(this.listPins);
       const allRows = this.chiefRow && !this.rows.some(r => r.key === this.pinnedKey) ? [this.chiefRow, ...this.rows] : this.rows;
-      const split = splitPinned(allRows, pinsOn ? this.listPins : []);
+      const split = splitPinned(allRows, pinsOn ? this.listPins : [], this.attention);
       const pinKeys = new Set(split.pinned.map(r => r.key));
       const tree = ready ? projectChatTree([...split.pinned, ...split.rest], this.inboxProjects, this.hierarchy,
         this.pinnedKey, this.sortSelect.value, this.sourceSelect.value) : null;
@@ -928,7 +929,7 @@ class ChatsPage {
           text.prepend(el('span', { class: 'chat-request-path', text: request.path }));
       }
       const cue = g => questions.has(g.key) ? el('a', { class: 'chat-question-link', text: 'View question', href: questions.get(g.key) }) : null;
-      const rowEl = (r, isPinned, project = null) => {
+      const chatRow = (r, isPinned, project = null) => {
         const link = el('a', { class: `row chat-row${project ? ' chat-project-chat chat-depth-1' : ''}${r.key === open ? ' open' : ''}${r.key === this.pinnedKey ? ' chat-pinned' : ''} chat-depth-${isPinned ? 0 : Math.min(r.depth || 0, 3)}`, href: hashFor(r.ref), role: 'listitem', ...(this.listFeatureOff ? { 'aria-disabled': 'true', tabindex: '-1' } : {}), onclick: event => { if (this.listFeatureOff) event.preventDefault(); } },
           el('span', { class: 'chat-row-main' },
             el('span', { class: 'chat-row-top' }, el('span', { class: 'chat-row-title', text: r.title }), project ? null : el('span', { class: `chat-kind chat-kind-${r.kind}`, text: r.kindLabel }), project && project.status ? el('span', { class: `chat-project-status tone-${project.status.tone}`, text: project.status.label }) : null),
@@ -941,6 +942,27 @@ class ChatsPage {
         const btn = el('button', { class: `btn-quiet chat-list-pin${isPinned ? ' chat-list-unpin' : ''}`, type: 'button', disabled: this.listFeatureOff, text: isPinned ? 'Unpin' : 'Pin', 'aria-label': `${isPinned ? 'Unpin' : 'Pin'} ${r.title}` });
         btn.addEventListener('click', () => this.setListPin(r, !isPinned, btn));
         return el('div', { class: 'chat-row-wrap' }, link, btn);
+      };
+      const rowEl = (r, isPinned, project = null) => {
+        if (r.key !== split.current) return chatRow(r, isPinned, project);
+        const current = chatRow({ ...r, kindLabel: 'Current notices' }, isPinned, project);
+        if (!split.history.length) return current;
+        const unread = split.history.reduce((n, h) => n + (h.key === open ? 0 : h.row?.unread || 0), 0);
+        const question = chatRequestLinks(this.requestHost).find(({ chat }) => {
+          if (!chat.startsWith('#/work/chats?')) return false;
+          const key = refString(refFromQuery(chat.slice(chat.indexOf('?'))));
+          return split.history.some(h => h.key === key);
+        });
+        const details = el('details', { class: 'chat-earlier' },
+          el('summary', { class: 'btn-quiet' }, 'Earlier notices',
+            unread > 0 ? [' ', el('span', { class: 'chat-unread', text: String(unread), 'aria-label': `${unread} unread` })] : null),
+          ...split.history.map(({ row, ref, pinned: pin }, i) => chatRow({
+            title: 'Earlier notices ' + (i + 1), kind: 'telegram', kindLabel: 'Telegram',
+            ref, key: refString(ref), summaryOnly: true, ...row, depth: 1,
+          }, pin)));
+        details.open = this.listEl.querySelector('.chat-earlier')?.open ?? split.history.some(h => h.key === open);
+        return el('div', {}, current, details,
+          question ? el('a', { class: 'chat-question-link', text: 'View question', href: question.target }) : null);
       };
       const kids = [];
       if (inbox) {

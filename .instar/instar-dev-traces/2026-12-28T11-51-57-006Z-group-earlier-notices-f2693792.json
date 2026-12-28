@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-earlier-notices",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T11:51:57.006Z",
+  "artifactPath": "upgrades/side-effects/group-earlier-notices.md",
+  "artifactSha256": "68c39816c8a2e8b5df177f68fb3187d05f9a6eb288f64f362852277193127af4",
+  "coveredFiles": [
+    "dashboard/console/chats-model.js",
+    "dashboard/console/chats.js",
+    "src/server/AgentServer.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "tests/e2e/mobile-native-conversations-alive.test.ts",
+    "tests/integration/mobile-native-conversations-gaps.test.ts",
+    "tests/unit/console-chats-model.test.ts",
+    "tests/unit/console-chats-page.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This changes the presentation of existing conversations without changing their storage, routing or permissions. Reverting it restores the ordinary list.",
+  "eli16Path": "upgrades/side-effects/earlier-notices.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-earlier-notices.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2d7d8e3664cea6a803678df81dff86134fded55bc265fdcd71bfb59c16bade7c",
+    "excludedPaths": [],
+    "withheldPathCount": 11,
+    "checkedAt": "2026-12-28T11:51:57.795Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

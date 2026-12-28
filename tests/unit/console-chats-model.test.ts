@@ -830,3 +830,27 @@ describe('Projects in Chats', () => {
     expect(m.projectChatTree(rows, data, null, null, 'name', 'slack').visible.map(r => r.title)).toEqual(['Cooking', 'Recipes']);
   });
 });
+
+describe('current notices and earlier chats', () => {
+  it('groups only attested histories under the configured chat and keeps them independent until it arrives', () => {
+    const rows = m.listRows({ conversations: [77, 55, 44].map(id => ({
+      platform: 'telegram', id, title: id === 77 ? 'Renamed' : 'Attention',
+    })) });
+    const attention = { current: 'telegram:77', earlier: ['telegram:55', 'telegram:55', 'telegram:66', 'telegram:77'] };
+    const split = (m.splitPinned as any)(rows, [rows[1]], attention);
+    expect(split.rest.map((r: { key: string }) => r.key)).toEqual(['telegram:77', 'telegram:44']);
+    expect(split.pinned).toEqual([]);
+    expect(split.current).toBe('telegram:77');
+    expect(split.history.map((h: { ref: unknown }) => m.hashFor(h.ref))).toEqual([
+      '#/work/chats?c=telegram%3A55', '#/work/chats?c=telegram%3A66',
+    ]);
+    expect(split.history[0]).toMatchObject({ row: rows[1], pinned: true });
+    expect((m.splitPinned as any)(rows.slice(1), [], attention)).toEqual({ pinned: [], rest: rows.slice(1) });
+    expect(m.splitPinned(rows, [])).toEqual({ pinned: [], rest: rows });
+  });
+
+  it('keeps one copy of a conversation even when the same page repeats it', () => {
+    const rows = m.listRows({ conversations: [77, 55].map(id => ({ platform: 'telegram', id })) });
+    expect(m.mergeListPages([], [rows[0], rows[0], rows[1]])).toEqual(rows);
+  });
+});
