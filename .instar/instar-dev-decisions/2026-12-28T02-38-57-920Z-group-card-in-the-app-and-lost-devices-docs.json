@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-28T02:38:57.920Z",
+  "slug": "group-card-in-the-app-and-lost-devices-docs",
+  "headCommit": "adf247917279c25648c2694668f6abc5c002722b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 63,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/work-model.js",
+      "dashboard/console/work.js"
+    ],
+    "addedLines": 54,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4cdfcb73dd6d5acb5e63a18e686bb9a7931df82d758e26eb81c3e2866730368a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The page asks the app to open one card and the server decides as before and two pages get five lines; no new setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T02-38-35-768Z-group-card-in-the-app-and-lost-devices-docs-eaa2a12b.json",
+      "hash": "9710436445119b5c11da426d6bdd620b3fe2dff7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-card-in-the-app-and-lost-devices-docs.md",
+      "hash": "4b9eb21728043278acbf57691e16877d0cbb8212",
+      "stagedHash": "4b9eb21728043278acbf57691e16877d0cbb8212"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 116
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 755
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1178
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/work-model.js",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "47a4cc15d7e2957a183e8672de80e316a6bd16c7",
+        "stagedBlob": "aec677e1f688b97b593e7bf3d98fc6c23fbb8064"
+      },
+      {
+        "path": "dashboard/console/work.js",
+        "added": 36,
+        "deleted": 9,
+        "baseBlob": "4df978b4001f8724ce5249d903c226b8a789d964",
+        "stagedBlob": "32e0f38b4dcd034983c4e932f519137e791aa73a"
+      }
+    ]
+  }
+}

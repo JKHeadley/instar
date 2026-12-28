@@ -510,6 +510,24 @@ export const PHONE_WORDS = {
   done: 'Decided on your phone.',
   late: 'No answer yet. The card stays open for you in the app.',
 };
+// Only a locator and the revision the server offered. The owner answers on the native card.
+export function nativeCardRequest(card, current, action, tap) {
+  if (!current || current.id !== card.id || current.removed || current.unreadable ||
+      !/^wc_[a-f0-9]{16}$/.test(card.id) || current.status !== card.status ||
+      current.materialHash !== card.materialHash || current.titleHash !== card.titleHash ||
+      !cardActions(current, { inSheet: true }).some(a => a.action === action)) return null;
+  const base = { cardId: card.id, action };
+  if (action === 'answer') {
+    return tap.questionId && tap.questionId === current.question?.id ? { ...base, questionId: tap.questionId } : null;
+  }
+  if (!/^[a-f0-9]{64}$/.test(tap.materialHash) || tap.materialHash !== current.materialHash) return null;
+  if (action === 'approve') return { ...base, materialHash: tap.materialHash };
+  if (action === 'confirm-done' && tap.claimId && tap.claimId === current.claim?.id) {
+    return { ...base, materialHash: tap.materialHash, claimId: tap.claimId };
+  }
+  return null;
+}
+
 /**
  * What became of the card since the phone was asked: null while nothing did, 'done' when a new tap stands on it that covers
  * exactly what this page asked with (`asked`), 'settled' when something else ended the wait, 'stale' when the card itself

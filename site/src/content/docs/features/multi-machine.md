@@ -35,6 +35,10 @@ Distributed heartbeat coordination with split-brain detection. If the primary ma
 
 The dashboard's desktop picker shows only machines that report a ready screen and input adapter. The dashboard on the designated front machine checks the existing PIN and issues a short-lived `DesktopOperatorAssertion` for one selected machine. `DesktopAssertionReplayStore` rejects reuse, while `DesktopDelegatedSessionStore` ties the granted stream to that machine and revokes it on Stop, expiry, or disconnect. `DirectDesktopAccess` enforces the local controller lock. On Windows, `WindowsDesktopHost` reaches the signed-in Windows session through its local companion; a WSL display is never presented as the Windows desktop. See the [remote desktop guide](/guides/remote-desktop/) for setup and limits.
 
+## Reporting lost devices
+
+`instar device-loss report` records on a Mac that devices were lost, and tells the agent's other machines. It works only for the administrator who owns the agent's files, in Terminal on that Mac, and the Mac verifies each change. The report leaves access unchanged. `instar device-loss status` shows which machines have not confirmed receipt yet, and `instar device-loss withdraw` takes the report back.
+
 ## Lost-key identity recovery
 
 Pairing can establish a keychain-backed recovery root so a machine that loses its normal

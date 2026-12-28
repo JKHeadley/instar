@@ -175,6 +175,7 @@ instar pair                     # Generate a pairing code for a new machine
 instar join <url>               # Join an existing agent mesh (--code <code>, --name <name>)
 instar wakeup                   # Move the agent to this machine (transfer awake role)
 instar leave                    # Remove this machine from the mesh
+instar device-loss <action>     # Report lost devices from Terminal on the Mac: report, status or withdraw
 ```
 
 Note: `whoami`, `pair`, `join`, `wakeup`, and `leave` are top-level commands, not subcommands of `machines`.

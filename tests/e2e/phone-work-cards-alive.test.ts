@@ -159,6 +159,9 @@ describe('Work cards from the owner phone E2E (feature is alive)', () => {
       expect((await refused()).body).toMatchObject({ error: 'person-required', proof: 'pin' }); expect((await refused()).body.phone).toBeUndefined();
       pairing.devices.setPush(owner.id, { token: 'a'.repeat(64), environment: 'sandbox', notifyTokenHash: 'b'.repeat(64), revision: 1 });
       expect((await refused()).body).toMatchObject({ proof: 'pin', phone: true });
+      const { nativeCardRequest } = await import(path.resolve(__dirname, '../../dashboard/console/work-model.js'));
+      const pageCard = (await request(app).get('/work-board/cards/' + shown.id).set(auth())).body.card;
+      expect(nativeCardRequest(pageCard, shown, 'approve', approve)).toEqual({ cardId: shown.id, action: 'approve', materialHash: shown.materialHash });
       const notices: string[] = [];
       const askCard = pairing.push!.askCard.bind(pairing.push);
       pairing.push!.askCard = async (id) => { notices.push(id); return askCard(id); };

@@ -16,7 +16,7 @@ import { projectsSection } from './projects.js';
 import { conversationHref } from './projects-model.js';
 import { workDiscoveryPanel } from './work-discovery.js';
 import {
-  LANES, actionLabel, readBoard, readMyBoard, notStartedTag, headline, pickupLine, behindLine, machineWords, isOff, cardRow, cardActions, phoneOnlyLine, phoneOutcome, PHONE_WORDS, tapBody, tapCovers, pinExplain,
+  LANES, actionLabel, readBoard, readMyBoard, notStartedTag, headline, pickupLine, behindLine, machineWords, isOff, cardRow, cardActions, phoneOnlyLine, nativeCardRequest, phoneOutcome, PHONE_WORDS, tapBody, tapCovers, pinExplain,
   cardSourceLink, cardProjectLink, refusalWords, donePageFrom, cardFromQuery, cardsInQuery, donePaging, evidenceByItem, linkLines, principalWords,
   byWords, approvalWords, tapWords, capacityWords, whenWords, POLICIES, SETTING_FIELDS, settingValue, settingsPatch, policyPinExplain,
   damagedCardLink, cardBrief, CHECK_LOOK, statusChip, waitingWords, tileAsk, neutralProjectAnswer, closesProject, closeWords, closedByYes, yesOutcome, YES_CLOSE, rankActions, chatLines, messagesPathOf,
@@ -364,13 +364,14 @@ function bringToPhone(card, action, tap) {
 const PHONE_LOOK_MS = 3000;
 const PHONE_WAIT_MS = 10 * 60_000;
 /**
- * One card, decided on the owner's phone. The page asks for one notice and then only reads the card: the decision is the
+ * One card, decided on the owner's phone. The page opens the linked app card or asks for a notice, then reads the card. The decision is the
  * phone's own tap with its own proof, and nothing it proves comes back here. Resolves to the outcome, to 'pin', or to null.
  */
 function decideOnPhone(card, action, tap, pin) {
   return new Promise((resolve) => {
     let over = false, timer = null;
     const place = location.hash;
+    const offeredAt = Date.now();
     const end = (v) => { if (over) return; over = true; clearTimeout(timer); closeSheet(); resolve(v); };
     // The words stand above the buttons, in plain sight on a small screen too.
     const line = el('p', { hidden: 'hidden' });
@@ -384,23 +385,49 @@ function decideOnPhone(card, action, tap, pin) {
     const read = async () => { const r = await readFn(`/work-board/cards/${encodeURIComponent(card.id)}`); return r && r.ok !== false ? r.data?.card || null : null; };
     go.addEventListener('click', async () => {
       go.disabled = true; say(PHONE_WORDS.asking);
-      const before = await read();
-      if (over) return;
-      const r = before ? await bringToPhone(card, action, tap) : { status: 0, data: {} };
+      const before = await read().catch(() => null); // @silent-fallback-ok: show a retry without opening anything
+      if (over || location.hash !== place) { end(null); return; }
+      const handler = window.webkit?.messageHandlers?.instarWorkCard;
+      const native = typeof handler?.postMessage === 'function';
+      let closed = false;
+      let r;
+      if (native && before) {
+        const body = nativeCardRequest(card, before, action, tap);
+        if (!body || Date.now() - offeredAt >= PHONE_WAIT_MS) {
+          end({ status: 409, data: { error: 'phone-card-changed' } }); return;
+        }
+        // Start polling even if the host never replies. No reply can stand in for a server decision.
+        try {
+          Promise.resolve(handler.postMessage(body)).then(reply => { closed = reply === 'closed'; }, () => { closed = true; });
+        } catch { closed = true; }
+        r = { status: 200 };
+      } else {
+        r = before ? await bringToPhone(card, action, tap) : { status: 0, data: {} };
+      }
       if (over) return;
       if (r.status === 409 && r.data?.error === 'stale-card') { end({ status: 409, data: { error: 'phone-card-changed' } }); return; }
       if (r.status !== 200) { say(refusalWords(r.status, r.data)); go.disabled = false; return; }
-      go.hidden = true; say(PHONE_WORDS.waiting, PHONE_WORDS.hint);
+      go.hidden = true;
+      if (native) say('Check the card in the app and confirm there.');
+      else say(PHONE_WORDS.waiting, PHONE_WORDS.hint);
       const until = Date.now() + PHONE_WAIT_MS;
       const look = async () => {
         if (over) return;
         if (location.hash !== place) { end(null); return; }
+        const wasClosed = closed;
         const now = await read().catch(() => null); // @silent-fallback-ok: read again in three seconds
-        if (over) return;
-        const what = phoneOutcome(before, now, action, { ...tap, materialHash: card.materialHash });
+        if (over || location.hash !== place) { end(null); return; }
+        const readable = now && now.id === before.id && !now.unreadable;
+        const what = readable ? phoneOutcome(before, now, action, { ...tap, materialHash: card.materialHash }) : null;
         if (what === 'done') { end({ status: 200, data: { card: now }, byPhone: true }); return; }
         if (what) { end({ status: 409, data: { error: { stale: 'phone-card-changed', settled: 'phone-card-settled', unclear: 'phone-card-unclear' }[what] } }); return; }
-        if (Date.now() >= until) { say(PHONE_WORDS.late); return; }
+        if (wasClosed && !readable) {
+          say('The card closed. Checking whether your decision was recorded…');
+        } else if (wasClosed) {
+          say('The card closed. You can open it again.');
+          go.hidden = false; go.disabled = false; return;
+        }
+        if (Date.now() >= until) { say(closed ? "We couldn’t confirm the result. Check the card before trying again." : PHONE_WORDS.late); return; }
         timer = setTimeout(look, PHONE_LOOK_MS);
       };
       timer = setTimeout(look, PHONE_LOOK_MS);

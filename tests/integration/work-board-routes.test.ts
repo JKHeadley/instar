@@ -349,6 +349,20 @@ describe('a card brought to the owner\'s phone', () => {
   const phoneTap = (c: ReturnType<typeof setup>, phone: ReturnType<ReturnType<typeof setup>['pair']>, id: string, f: ReturnType<typeof shown>, challenge: string) =>
     send(c.app, phone, 'POST', `/mobile/work-board/cards/${id}/tap`, { ...f, challenge, presenceSig: phone.presence.sign(permissionPresenceMessage(phone.id, HOST, challenge, tapActionLine({ cardId: id, ...f } as Parameters<typeof tapActionLine>[0]))) });
 
+  it('offers the native handoff only with a definite amount and refuses a changed recipient', async () => {
+    const { nativeCardRequest } = await import(path.resolve(__dirname, '../../dashboard/console/work-model.js'));
+    const { c, asked } = withPhone();
+    const incomplete = agentCard(c.svc, { ...PAYS, need: PAYS.need.replace('USD 40.00', 'later') });
+    expect((await post(c, incomplete.id, 'tap', shown(incomplete))).body.phone).toBeUndefined();
+    const original = agentCard(c.svc, PAYS);
+    expect((await post(c, original.id, 'tap', shown(original))).body.phone).toBe(true);
+    const read = (await request(c.app).get('/work-board/cards/' + original.id).set(bearer())).body.card;
+    const other = agentCard(c.svc, { ...PAYS, need: PAYS.need.replace('garden hall', 'garden shop') });
+    expect(nativeCardRequest(read, read, 'approve', shown(original))).toEqual({ cardId: original.id, action: 'approve', materialHash: original.materialHash });
+    expect(nativeCardRequest(read, { ...read, materialHash: other.materialHash }, 'approve', shown(original))).toBeNull();
+    expect(asked).toEqual([]);
+  });
+
   it('a card that spends or goes outside is offered to the phone only when it names action, sum and recipient, each once', async () => {
     const { c, asked } = withPhone(); const without = (l: string) => PAYS.need.split('\n').filter((x) => !x.startsWith(l)).join('\n'); const sum = (a: string) => PAYS.need.replace('USD 40.00', a);
     const offered = async (over: Record<string, unknown>) => {
