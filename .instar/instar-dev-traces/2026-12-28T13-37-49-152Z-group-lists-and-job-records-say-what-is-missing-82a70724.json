@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "slug": "group-lists-and-job-records-say-what-is-missing",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T13:37:49.152Z",
+  "artifactPath": "upgrades/side-effects/group-lists-and-job-records-say-what-is-missing.md",
+  "artifactSha256": "a277d4640a9aa6ed798dbeea3d237888e1e5ed200de725cd307d850cff755b6e",
+  "coveredFiles": [
+    "src/core/attribution/AttributionAudit.ts",
+    "src/core/attribution/AttributionJudge.ts",
+    "src/core/attribution/AttributionService.ts",
+    "src/core/attribution/SourceResolver.ts",
+    "src/core/attribution/attributionRuntime.ts",
+    "src/core/attribution/findSources.ts",
+    "src/core/attribution/sourceLookup.ts",
+    "src/data/awareness/user-intent-alignment.md",
+    "src/memory/TopicMemory.ts",
+    "src/scheduler/JobScheduler.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/attributionRoutes.ts",
+    "src/server/intentAlignmentRoutes.ts",
+    "tests/e2e/attribution-feature-alive.test.ts",
+    "tests/integration/agent-worktree-reclaim-live.test.ts",
+    "tests/integration/attribution-routes.test.ts",
+    "tests/integration/intent-alignment-routes.test.ts",
+    "tests/unit/JobScheduler.test.ts",
+    "tests/unit/attribution/AttributionAudit.test.ts",
+    "tests/unit/attribution/attributionRuntime.test.ts",
+    "tests/unit/attribution/findSources.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two fields in one answer, one look after each start, one test, and one more place to search.",
+  "eli16Path": "upgrades/side-effects/lists-and-job-records-say-what-is-missing.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-lists-and-job-records-say-what-is-missing.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "822a8294c55de867dd9f07d20d57182d86d966015aff8258a5259fa65c451d37",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T13:37:50.093Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

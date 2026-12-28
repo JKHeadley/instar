@@ -4,7 +4,7 @@
  * their own requests; a confined conversation never reaches an agent-wide reader; nothing is writable.
  * The REAL runtime (startUserIntentAlignment) behind the REAL route module; only the model is faked.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -114,6 +114,35 @@ describe('/intent routes', () => {
     const scoped = await request(app).get('/intent/review/latest').set('x-test-place', 'telegram:topic:42');
     expect(scoped.body.full.summaryUrl).toBeNull();
     expect(scoped.body.status).toBeUndefined();
+  });
+
+  it('a list that is cut says how many are missing, and "next" gives each of them once', async () => {
+    const real = rt.store.fold(); const one = [...real.requests.values()].find((x) => x.places.includes('telegram:42'))!;
+    const many = new Map(Array.from({ length: 504 }, (_, i) => [`ir-${i}`, { ...one, id: `ir-${i}`, rank: i, state: i < 502 ? 'open' as const : 'done' as const }]));
+    const fold = vi.spyOn(rt.store, 'fold').mockReturnValue({ ...real, requests: many });
+    try {
+      const get = async (url: string) => (await request(app).get(url)).body as { count: number; requests: Array<{ id: string }>; notShown?: number; next?: string };
+      const first = await get('/intent/requests?limit=5000');
+      expect([first.count, first.requests.length, first.notShown]).toEqual([504, 500, 4]);
+      const rest = await get(first.next!);
+      expect(rest.requests.map((r) => r.id)).toEqual(['ir-500', 'ir-501', 'ir-502', 'ir-503']);
+      expect(new Set([...first.requests, ...rest.requests].map((r) => r.id)).size).toBe(504);
+      expect(Object.keys(rest).sort()).toEqual(['count', 'requests']);
+
+      const usual = await get('/intent/requests?state=open');
+      expect([usual.count, usual.requests.length, usual.notShown]).toEqual([502, 200, 302]);
+      const second = await get(usual.next!);
+      expect([second.count, second.requests[0].id, second.notShown]).toEqual([502, 'ir-200', 102]);
+
+      const part = await get('/intent/requests?limit=0.5');
+      expect([part.requests.length, part.notShown]).toEqual([1, 503]);
+      expect(part.next).toContain('offset=1');
+      // Somebody who may see none of them learns nothing of a rest.
+      const other = await request(app).get('/intent/requests?limit=1').set('x-test-person', 'member-p');
+      expect(other.body).toEqual({ count: 0, requests: [] });
+
+      for (const bad of ['-1', '1.5', 'x', '']) expect((await request(app).get(`/intent/requests?offset=${bad}`)).status, bad).toBe(400);
+    } finally { fold.mockRestore(); }
   });
 
   it('nothing is writable', async () => {

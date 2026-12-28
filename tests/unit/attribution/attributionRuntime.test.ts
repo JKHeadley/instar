@@ -144,6 +144,19 @@ describe('AttributionRuntime', () => {
     expect(runtime.budget.snapshot().counters).toMatchObject({ unchecked: 1, judgeErrors: 1 });
   });
 
+  it('counts model gaps separately from unconfirmed imports', async () => {
+    const runtime = make(async () => '');
+    const imported = { span: 'seedlings', person: 'Mira', verdict: 'unchecked', relation: 'unconfirmed', strength: 'imported' } as const;
+    const check = vi.spyOn(runtime.service, 'check');
+    check.mockResolvedValueOnce({ verdict: 'unchecked', malformed: [], findings: [imported] });
+    await runtime.checkText('seedlings', { surface: 'note-write' });
+    expect(runtime.budget.snapshot().counters.unchecked).toBe(0);
+    check.mockResolvedValueOnce({ verdict: 'unchecked', malformed: [], findings: [imported,
+      { span: 'garden', person: 'Mira', verdict: 'unchecked', relation: 'unconfirmed' }] });
+    await runtime.checkText('seedlings and garden', { surface: 'note-write' });
+    expect(runtime.budget.snapshot().counters.unchecked).toBe(1);
+  });
+
   it('over budget reads unchecked and is counted', async () => {
     const runtime = make(async () => claims([credit()]));
     for (let i = 0; i < 200; i += 1) runtime.budget.take('write');

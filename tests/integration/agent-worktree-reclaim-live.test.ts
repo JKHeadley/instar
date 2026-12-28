@@ -48,11 +48,13 @@ describe('agent worktree reclaim, live, through the compiled child', () => {
   let stateDir: string;
   let configPath: string;
   let shared: string;
+  let stranger: ReturnType<typeof spawn> | undefined;
   const savedEnv: Record<string, string | undefined> = {};
 
   const g = (cwd: string, args: string[]) => SafeGitExecutor.run(args, { cwd, operation: OP });
   const addWorktree = (slug: string): string => {
-    const wt = path.join(worktreesDir, slug);
+    // A name no other test or program has: see `stranger` below.
+    const wt = path.join(worktreesDir, `${slug}-${path.basename(root).slice(-6)}`);
     g(home, ['worktree', 'add', '-q', wt, '-b', `b-${slug}`, 'HEAD']);
     fs.symlinkSync(shared, path.join(wt, 'node_modules'));
     return wt;
@@ -95,6 +97,8 @@ describe('agent worktree reclaim, live, through the compiled child', () => {
     fs.writeFileSync(path.join(shared, 'pkg', 'index.js'), 'live');
   });
   afterEach(() => {
+    stranger?.kill();
+    stranger = undefined;
     for (const [k, v] of Object.entries(savedEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: OP });
   });
@@ -134,6 +138,9 @@ describe('agent worktree reclaim, live, through the compiled child', () => {
     g(sibling, ['add', '-A']);
     g(sibling, ['commit', '-qm', 'unmerged sibling work']);
 
+    // Somebody else's process that names a folder called `locked` elsewhere: the child keeps a
+    // checkout as in use when any command line on the machine holds `.worktrees/<its name>`.
+    stranger = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120_000)', '/somebody-else/.worktrees/locked'], { stdio: 'ignore' });
     const h = monitorEventLoopDelay({ resolution: 10 });
     h.enable();
     const r = runner();
@@ -161,13 +168,14 @@ describe('agent worktree reclaim, live, through the compiled child', () => {
     expect(h.max / 1e6).toBeLessThan(Math.max(1_000, Math.min(...took)));
     expect(fs.readdirSync(path.join(worktreesDir, '.trash'))).toEqual([]);
     // archived before removal
-    expect(fs.readFileSync(path.join(home, '.instar', 'instar-dev-decisions-archive', 'eligible-one', '.instar', 'audit', 'destructive-ops.jsonl'), 'utf8')).toBe('{"op":"x"}\n');
+    expect(fs.readFileSync(path.join(home, '.instar', 'instar-dev-decisions-archive', path.basename(e1), '.instar', 'audit', 'destructive-ops.jsonl'), 'utf8')).toBe('{"op":"x"}\n');
     // the shared install behind the symlinked node_modules survives
     expect(fs.readFileSync(path.join(shared, 'pkg', 'index.js'), 'utf8')).toBe('live');
     // dirty kept by the evaluation, locked kept at removal time, sibling untouched
     expect(fs.readFileSync(path.join(dirty, 'notes.txt'), 'utf8')).toBe('mine');
     expect(fs.existsSync(locked)).toBe(true);
-    expect(rows.find((x) => x.t === 'kept' && rows.find((a) => a.t === 'attempt' && a.path === locked && a.attemptId === x.attemptId))?.reason).toBe('locked');
+    const lockedReport = JSON.stringify(JSON.parse(fs.readFileSync(path.join(stateDir, 'report.json'), 'utf8')).worktrees.find((w: { path: string }) => w.path === locked));
+    expect(rows.find((x) => x.t === 'kept' && rows.find((a) => a.t === 'attempt' && a.path === locked && a.attemptId === x.attemptId))?.reason, lockedReport).toBe('locked');
     const l = listed();
     for (const p of [dirty, locked, sibling]) expect(l).toContain(`worktree ${p}`);
     for (const p of [e1, e2]) expect(l).not.toContain(`worktree ${p}`);

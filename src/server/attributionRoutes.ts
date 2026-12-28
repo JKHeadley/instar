@@ -4,6 +4,7 @@
  * feature is off, so an older hook or a peer reads that as "not here", never as absence.
  */
 import { Router, type Request, type RequestHandler } from 'express';
+import { validBefore } from '../core/attribution/sourceLookup.js';
 import type { AttributionRuntime } from '../core/attribution/attributionRuntime.js';
 import type { AttributionSurface } from '../core/attribution/AttributionLedger.js';
 import { isInScope, realpathLoose } from '../core/attribution/attributionScope.js';
@@ -126,9 +127,13 @@ export function createAttributionRoutes(runtime: () => AttributionRuntime | null
 
   router.get('/attribution/find', safely(async (req, res) => {
     const live = runtime()!;
-    const { person, claim, date, topicId, scope } = req.query;
+    const { person, claim, date, topicId, scope, before } = req.query;
     if (typeof person !== 'string' || typeof claim !== 'string' || !person.trim() || !claim.trim()) {
       res.status(400).json({ error: 'person and claim are required' });
+      return;
+    }
+    if (before !== undefined && !validBefore(before)) {
+      res.status(400).json({ error: 'before must be an ISO timestamp in UTC ending in Z' });
       return;
     }
     const around = {
@@ -136,10 +141,12 @@ export function createAttributionRoutes(runtime: () => AttributionRuntime | null
       ...(typeof topicId === 'string' && /^-?\d+$/.test(topicId) ? { topicId: Number(topicId) } : {}),
     };
     if (scope === 'local') {
-      res.json({ candidates: await live.findLocal({ person, claim, around }) });
+      const raw = req.query.phrase;
+      const phrases = (Array.isArray(raw) ? raw : [raw]).filter((p): p is string => typeof p === 'string').slice(0, 5).map(p => p.slice(0, 200));
+      res.json({ candidates: await live.findLocal({ person, claim, around, before, phrases, automatic: before === undefined && req.query.automatic === '1' }) });
       return;
     }
-    res.json(await live.find({ person, claim, around }));
+    res.json(await live.find({ person, claim, around, before }));
   }));
 
   router.get('/attribution/trace', safely(async (req, res) => {

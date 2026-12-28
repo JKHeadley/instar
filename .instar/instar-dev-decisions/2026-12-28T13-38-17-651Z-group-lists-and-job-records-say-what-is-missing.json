@@ -1,0 +1,181 @@
+{
+  "ts": "2026-12-28T13:38:17.651Z",
+  "slug": "group-lists-and-job-records-say-what-is-missing",
+  "headCommit": "716c29074a5c519d1ccbc78f2c75baf37aa468c3",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 13,
+  "loc": 294,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/attribution/AttributionAudit.ts",
+      "src/core/attribution/AttributionJudge.ts",
+      "src/core/attribution/AttributionService.ts",
+      "src/core/attribution/SourceResolver.ts",
+      "src/core/attribution/attributionRuntime.ts",
+      "src/core/attribution/findSources.ts",
+      "src/core/attribution/sourceLookup.ts",
+      "src/data/awareness/user-intent-alignment.md",
+      "src/memory/TopicMemory.ts",
+      "src/scheduler/JobScheduler.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/attributionRoutes.ts",
+      "src/server/intentAlignmentRoutes.ts"
+    ],
+    "addedLines": 270,
+    "deletedLines": 24
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "822a8294c55de867dd9f07d20d57182d86d966015aff8258a5259fa65c451d37",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two fields in one answer, one look after each start, one test, and one more place to search.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T13-37-49-152Z-group-lists-and-job-records-say-what-is-missing-82a70724.json",
+      "hash": "ae373b7ea531354b669c05d53b11383175c4853d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-lists-and-job-records-say-what-is-missing.md",
+      "hash": "715ca550bac6f7cb399ae8b7eb1a6c2213b4ed05",
+      "stagedHash": "715ca550bac6f7cb399ae8b7eb1a6c2213b4ed05"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 67
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/attribution/AttributionAudit.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "7c12660b81a191c1dad8e059352408061376f999",
+        "stagedBlob": "af1a37f223134e1c9060d553310537de35115341"
+      },
+      {
+        "path": "src/core/attribution/AttributionJudge.ts",
+        "added": 18,
+        "deleted": 3,
+        "baseBlob": "83d01c1fc8adb579a52f3d9cdb195eca9bdc77a6",
+        "stagedBlob": "aa0b69ffccf3dd3bef5e3993f482ec6a605d6a5e"
+      },
+      {
+        "path": "src/core/attribution/AttributionService.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "4e834a56d032f6c95ed02a9458c54346b0f4b151",
+        "stagedBlob": "ad8acbdb6798d25d0b9d12147e88ab928231bb07"
+      },
+      {
+        "path": "src/core/attribution/SourceResolver.ts",
+        "added": 19,
+        "deleted": 2,
+        "baseBlob": "55470193b6b8643b749b3149a70318a44c5fdd83",
+        "stagedBlob": "a8062dcacf24702ed55890e00cf614ba3893f328"
+      },
+      {
+        "path": "src/core/attribution/attributionRuntime.ts",
+        "added": 15,
+        "deleted": 7,
+        "baseBlob": "c6e864cce6f5bbf02107ad64161eee1dabab4bd8",
+        "stagedBlob": "74b2aab711764486f81a7c9e13190d66f5c36e38"
+      },
+      {
+        "path": "src/core/attribution/findSources.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "901e76cb3738c015a4ee3aabef214273b2185171",
+        "stagedBlob": "58ae74a7ab63ac993ef767027be7f6976be54b7a"
+      },
+      {
+        "path": "src/core/attribution/sourceLookup.ts",
+        "added": 143,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2a93b8135e3578880ddc752097b983ca37f447a5"
+      },
+      {
+        "path": "src/data/awareness/user-intent-alignment.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4b865644ae5d7e75b16a781b688223478126afef",
+        "stagedBlob": "8de4e13f424138b9b94da184ad589120ff649330"
+      },
+      {
+        "path": "src/memory/TopicMemory.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "e3e0c66e65fa470e7f0d4e2a900709a685133260",
+        "stagedBlob": "faa86fce676e2a6aab4ee2d1deb3c1adc46628f5"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 26,
+        "deleted": 1,
+        "baseBlob": "eb8285157230a9e8e9b6bbbb0bf63f4063c8e18c",
+        "stagedBlob": "9092642c3fc4c12125e816c6e56ffbd5b1d92f43"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "051f598282b4b2a88b45620789fc69b8b795cd57",
+        "stagedBlob": "f33f7e7af1c3e0ea072f48b03c3acf01c4fa1c41"
+      },
+      {
+        "path": "src/server/attributionRoutes.ts",
+        "added": 10,
+        "deleted": 3,
+        "baseBlob": "a92edcd47b06b0526540487b762a39ac4ad53915",
+        "stagedBlob": "d4b37a82d8f92d2e851cb62f5dc3f1ab0a56f348"
+      },
+      {
+        "path": "src/server/intentAlignmentRoutes.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "bb5c3a5638910f4d095d644dbc395c769a59cef8",
+        "stagedBlob": "4582a51cc108f19ead0d7d83d49f5480f97e385c"
+      }
+    ]
+  }
+}

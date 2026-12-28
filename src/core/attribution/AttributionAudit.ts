@@ -228,7 +228,8 @@ export class AttributionAudit {
     };
 
     const handled = (key: string, block: { file?: string; text: string; surface: string }, result: CheckResult) => {
-      const unsure = result.findings.filter((f) => f.outcome === 'unreachable' || f.outcome === 'unverifiable' || f.verdict === 'unchecked');
+      const unsure = result.findings.filter((f) => f.strength !== 'imported' &&
+        (f.outcome === 'unreachable' || f.outcome === 'unverifiable' || f.verdict === 'unchecked'));
       if (unsure.length) {
         scheduleRetry(key, { file: block.file, text: block.text, surface: block.surface, failedMachines: [...new Set(unsure.flatMap((f) => f.failed ?? []))] });
       } else {

@@ -6,12 +6,15 @@
  * retained range, or a declared record gap means "cannot be checked here". `not-found` means
  * "not on any live machine"; a retired machine cannot be ruled out, so it never means "false".
  */
+import { IMPORT_NOTICE } from './sourceLookup.js';
 import fs from 'node:fs';
 import readline from 'node:readline';
 import type { MessageAuthorship } from '../AspAuthorshipJoin.js';
 import type { SourceRef } from './marker.js';
 
 export interface LocalLookup {
+  strength?: 'imported';
+  notice?: string;
   /** The raw log row, or null when this machine does not hold it. */
   row: Record<string, unknown> | null;
   /** The UTC date of this machine's oldest retained row. Null when the log is empty or absent. */
@@ -36,6 +39,8 @@ export interface PeerAnswer {
 export type ResolveOutcome = 'found' | 'pinned-copy' | 'not-found' | 'unverifiable' | 'unreachable' | 'removed';
 
 export interface ResolveResult {
+  strength?: 'imported';
+  notice?: string;
   outcome: ResolveOutcome;
   row?: Record<string, unknown>;
   machine?: string;
@@ -64,6 +69,7 @@ export function weakerAuthorship(a: MessageAuthorship | undefined, b: MessageAut
 export interface SourceResolverDeps {
   readLocal: LocalReader;
   askPeers?: (ref: SourceRef) => Promise<PeerAnswer[]>;
+  readImported?: (ref: SourceRef, remote?: Record<string, unknown>) => Record<string, unknown> | null;
   readPin?: (ref: SourceRef) => Record<string, unknown> | null;
   dropPin?: (ref: SourceRef) => void;
   /** This machine's ASP verdict for a row a peer returned. Undefined when it holds none. */
@@ -97,7 +103,9 @@ export class SourceResolver {
     }
     if (local.row) return local;
     const pin = this.deps.readPin?.(ref) ?? null;
-    return pin ? { ...local, row: pin, pinned: true } : local;
+    if (pin) return { ...local, row: pin, pinned: true };
+    const row = this.deps.readImported?.(ref);
+    return row ? { ...local, row, strength: 'imported', notice: IMPORT_NOTICE } : local;
   }
 
   resolve(ref: SourceRef): Promise<ResolveResult> {
@@ -130,7 +138,8 @@ export class SourceResolver {
     const heard = answers.filter((answer) => answer.answered && answer.lookup);
 
     if (heard.some((answer) => answer.lookup!.removed)) return this.removed(ref, failed);
-    const hit = heard.find((answer) => answer.lookup!.row && !answer.lookup!.pinned) ?? heard.find((answer) => answer.lookup!.row);
+    const ordinary = heard.filter(answer => answer.lookup?.row && answer.lookup.row.origin !== 'imported');
+    const hit = ordinary.find(answer => !answer.lookup!.pinned) ?? ordinary[0];
     if (hit) {
       const row = hit.lookup!.row!;
       return {
@@ -145,6 +154,14 @@ export class SourceResolver {
     const pin = this.deps.readPin?.(ref) ?? null;
     if (pin) return { outcome: 'pinned-copy', row: pin, machine: this.deps.machineName, failed };
 
+    const imported = this.deps.readImported?.(ref);
+    if (imported) return { outcome: 'found', row: imported, strength: 'imported', notice: IMPORT_NOTICE, machine: this.deps.machineName, failed };
+    for (const answer of heard) {
+      const remote = answer.lookup!.row;
+      if (remote?.origin !== 'imported') continue;
+      const row = this.deps.readImported?.(ref, remote);
+      if (row) return { outcome: 'found', row, strength: 'imported', notice: IMPORT_NOTICE, machine: answer.machine, failed };
+    }
     if (this.inGap(ref.date)) return { outcome: 'unverifiable', failed };
     if (failed.length) return { outcome: 'unreachable', failed };
 

@@ -35,7 +35,7 @@ export interface ClaimFinding {
   reason?: RefusalReason;
   why?: string;
   outcome?: ResolveOutcome;
-  strength?: RecordStrength;
+  strength?: RecordStrength | 'imported';
   relation: ClaimRelation;
   ref?: SourceRef;
   /** The source was attached after the claim first appeared. The trace shows this. */
@@ -275,6 +275,9 @@ export class AttributionService {
       return { ...withRef, verdict: 'refuse', reason: 'cannot-be-shown', relation: 'unsourced' };
     }
 
+    if (resolved.strength === 'imported' || resolved.row?.origin === 'imported') {
+      return { ...withRef, verdict: 'unchecked', relation: 'unconfirmed', strength: 'imported', why: resolved.notice };
+    }
     const row = resolved.row!;
     if (claim.person === null) return { ...withRef, verdict: 'refuse', reason: 'unsourced', relation: 'unsourced' };
     const authorship = resolved.authorship ?? this.deps.authorship?.(ref, row);
