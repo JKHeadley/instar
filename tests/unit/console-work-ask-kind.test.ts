@@ -265,6 +265,106 @@ describe('a card that needs more than this page has, with a phone that can decid
   /** The same with the page's clock: a tenth of a second at a time until it is there, eight seconds at most. */
   const comes = async (seen: () => unknown) => { for (let i = 0; i < 80 && !seen(); i++) await later(100); };
 
+  it('opens only the native card and waits for a server tap even if the app replies done', async () => {
+    const s = await toPhoneSheet();
+    const postMessage = vi.fn(async () => 'done');
+    window.webkit = { messageHandlers: { instarWorkCard: { postMessage } } };
+    vi.useFakeTimers();
+    try {
+      button(s, 'Approve on your phone').click();
+      await later(3300);
+      expect(postMessage.mock.calls).toEqual([[{ cardId: onServer.id, action: 'approve', materialHash: H('b') }]]);
+      expect(asks).toEqual([]);
+      expect(posts).toEqual([]);
+      expect(s.isConnected).toBe(true);
+      expect(s.textContent).not.toContain('Tap the notice');
+      onServer = { ...onServer, approved: true, status: 'with-agent', taps: [{ id: 'rt_native', action: 'approve', materialHash: H('b') }] };
+      await later(3100);
+      expect(document.querySelector('.toast')?.textContent).toBe('Decided on your phone.');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('reads again if the app closes during an older read', async () => {
+    const s = await toPhoneSheet();
+    let close, release;
+    window.webkit = { messageHandlers: { instarWorkCard: { postMessage: () => new Promise(resolve => { close = resolve; }) } } };
+    vi.useFakeTimers();
+    try {
+      button(s, 'Approve on your phone').click();
+      await later(100);
+      const old = onServer;
+      get.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(ok({ card: old })); }));
+      await later(3000);
+      close('closed');
+      await later(1);
+      onServer = { ...old, approved: true, status: 'with-agent', taps: [{ id: 'rt_after', action: 'approve', materialHash: H('b') }] };
+      get.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(ok({ card: { ...old, id: 'wc_1111111111111111' } }));
+      get.mockResolvedValueOnce(ok({ card: { ...onServer, unreadable: true, status: 'unknown' } }));
+      release();
+      await later(9100);
+      expect(document.querySelector('.toast')?.textContent).not.toBe('Decided on your phone.');
+      expect(s.textContent).toContain('Checking whether your decision was recorded');
+      expect(button(s, 'Approve on your phone').hidden).toBe(true);
+      await later(3100);
+      expect(document.querySelector('.toast')?.textContent).toBe('Decided on your phone.');
+      expect(asks).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('leaves the decision uncertain after the app closes and the server stays unreadable', async () => {
+    const s = await toPhoneSheet();
+    window.webkit = { messageHandlers: { instarWorkCard: { postMessage: async () => 'closed' } } };
+    vi.useFakeTimers();
+    try {
+      button(s, 'Approve on your phone').click();
+      await later(100);
+      onServer = { id: onServer.id, unreadable: true };
+      await later(601000);
+      expect(s.textContent).toContain('We couldn’t confirm the result');
+      expect(button(s, 'Approve on your phone').hidden).toBe(true);
+      expect(asks).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('keeps the PIN and reads the server again when the native sheet closes', async () => {
+    const s = await toPhoneSheet();
+    window.webkit = { messageHandlers: { instarWorkCard: { postMessage: async () => 'closed' } } };
+    vi.useFakeTimers();
+    try {
+      button(s, 'Approve on your phone').click();
+      await later(3300);
+      expect(s.textContent).toContain('The card closed.');
+      expect(button(s, 'Use your PIN instead')).toBeTruthy();
+      expect(asks).toEqual([]);
+      expect(posts).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('does not open a changed recipient in the app', async () => {
+    const s = await toPhoneSheet();
+    const postMessage = vi.fn();
+    window.webkit = { messageHandlers: { instarWorkCard: { postMessage } } };
+    onServer = { ...onServer, need: onServer.need.replace('The example venue', 'A second venue'), materialHash: H('c') };
+    vi.useFakeTimers();
+    try {
+      button(s, 'Approve on your phone').click();
+      await later(300);
+      expect(postMessage).not.toHaveBeenCalled();
+      expect(asks).toEqual([]);
+      expect(document.querySelector('.toast')?.textContent).toContain('This card changed');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('sends only question or claim references and rejects unrelated actions', async () => {
+    const { nativeCardRequest } = await import(path.join(CONSOLE, 'work-model.js'));
+    const q = card({ status: 'waiting-on-person', question: { id: 'q' } });
+    const c = card({ status: 'claims-done', claim: { id: 'c' } });
+    expect(nativeCardRequest(q, q, 'answer', { questionId: 'q', answer: 'My choice' })).toEqual({ cardId: q.id, action: 'answer', questionId: 'q' });
+    expect(nativeCardRequest(c, c, 'confirm-done', { claimId: 'c', materialHash: H('b') })).toEqual({ cardId: c.id, action: 'confirm-done', claimId: 'c', materialHash: H('b') });
+    expect(nativeCardRequest(c, c, 'confirm-done', { claimId: 'old', materialHash: H('b') })).toBeNull();
+    expect(nativeCardRequest(q, q, 'archive', {})).toBeNull();
+  });
+
   it('offers the phone first, asks for exactly this card, sends no decision itself and says what the phone decided', async () => {
     const s = await toPhoneSheet();
     expect(s.querySelector('.story').textContent).toContain('Amount: USD 10.00\nTo: The example venue');

@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-card-in-the-app-and-lost-devices-docs",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T02:38:35.768Z",
+  "artifactPath": "upgrades/side-effects/group-card-in-the-app-and-lost-devices-docs.md",
+  "artifactSha256": "e860cc82dafd650d4c7b677a375e674cf5a66565722b29434797eb38a181703e",
+  "coveredFiles": [
+    "dashboard/console/work-model.js",
+    "dashboard/console/work.js",
+    "site/src/content/docs/features/multi-machine.md",
+    "site/src/content/docs/reference/cli.md",
+    "tests/e2e/phone-work-cards-alive.test.ts",
+    "tests/integration/work-board-routes.test.ts",
+    "tests/unit/console-work-ask-kind.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The page asks the app to open one card and the server decides as before and two pages get five lines; no new setting.",
+  "eli16Path": "upgrades/side-effects/card-in-the-app-and-lost-devices-docs.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-card-in-the-app-and-lost-devices-docs.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4cdfcb73dd6d5acb5e63a18e686bb9a7931df82d758e26eb81c3e2866730368a",
+    "excludedPaths": [],
+    "withheldPathCount": 11,
+    "checkedAt": "2026-12-28T02:38:36.448Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
