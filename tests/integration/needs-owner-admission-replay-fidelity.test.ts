@@ -159,3 +159,77 @@ describe('the replay predicts the live list (§9 fidelity)', () => {
     expect(on.projections).toEqual(off.projections);
   });
 });
+
+describe('automatic sign-in repairs', () => {
+  function sample(origins: string[], automatic: string[], present: string[], failed: string[] = [], off = false, error = false) {
+    const accounts = present.map(machineId => ({ id: 'a' + machineId, nickname: 'Example ' + machineId, framework: 'claude-code', status: 'active',
+      loginCheck: 'missing', machineId, machineNickname: 'Station ' + machineId, identityDrifted: true,
+      identityDrift: { actualAccountId: 'missing-local-login', repairState: 'owner-relogin-required', detectedAt: iso(-5) } }));
+    const notice = { status: 'OPEN', priority: 'HIGH', category: 'subscription-relogin', title: 'Repair', updatedAt: iso(-1) };
+    const feeds: Record<string, NeedsSelfRead> = {
+      '/attention?scope=pool&status=OPEN': { status: 200, body: { items: [
+        ...origins.map((machineId, i) => ({ ...notice, id: String(i), machineId, machineNickname: 'Same label' })),
+        { ...notice, id: 'other', category: 'decision', machineId: 'm1', title: 'Choose a colour' },
+      ] } },
+      '/subscription-pool?scope=pool': { status: error ? 500 : 200, body: { enabled: true, accounts, pool: { failed } } },
+      '/subscription-relogin?scope=pool': { status: 200, body: { enabled: true, scope: 'pool', episodes: [], blockers: [],
+        pool: { failed: [], blockersUnknown: [], episodesUnknown: [], configs: present.map(machineId => ({
+          machineId, mode: automatic.includes(machineId) ? 'unattended' : 'approval',
+        })) } } },
+    };
+    return mount({ ownerCardCandidate: off ? undefined : provider(), read: async p => feeds[p] ?? live()[p] ?? { status: 503, body: {} } });
+  }
+  async function check(app: express.Express, visible: boolean, named = false) {
+    for (const contract of [undefined, 'in-place-v1', 'in-place-v2']) {
+      const { ids } = await liveIds(app, contract);
+      expect(ids.some(i => i.source === 'attention' && i.title === 'Choose a colour')).toBe(true);
+      expect(ids.some(i => i.source === 'attention' && i.title === 'Repair')).toBe(visible);
+      if (named) expect(ids.some(i => i.source === 'accounts')).toBe(true);
+    }
+  }
+  it('hides only fully automatic notices and explains both decisions in replay', async () => {
+    const app = sample(['m1', 'm1'], ['m1'], ['m1']);
+    await check(app, false);
+    const row = (await replayOf(app)).rows.find(r => r.source === 'attention' && r.title === 'Repair');
+    expect(row).toMatchObject({ v1: 'hidden', v2: 'hidden', facts: {
+      v1Verdict: expect.stringContaining('automatically'), v2Verdict: expect.stringContaining('automatically'),
+    } });
+    await check(sample(['m1', 'm2'], ['m1', 'm2'], ['m1', 'm2']), false);
+  });
+  it('keeps a folded notice when one machine needs approval despite identical notice labels', async () => {
+    await check(sample(['m1', 'm2'], ['m1'], ['m1', 'm2']), true, true);
+  });
+  it('keeps uncertain notices and preserves the original list with the filter off', async () => {
+    await check(sample(['m1'], [], ['m1']), true, true);
+    await check(sample(['m1'], ['m1'], ['m1'], ['m1']), true);
+    await check(sample(['m1'], [], []), true);
+    await check(sample(['m1'], ['m1'], ['m1'], [], false, true), true);
+    await check(sample(['m1', 'm2'], ['m1'], ['m1']), true);
+    await check(sample(['m1'], ['m1'], ['m1'], [], true), false, true);
+  });
+});
+
+it('gives a repair one exact destination without changing the original message', async () => {
+  const summary = 'Open https://sample.invalid/dashboard?tab=subscriptions to continue.';
+  const notice = { id: 'q1', status: 'OPEN', category: 'subscription-relogin', priority: 'HIGH', updatedAt: iso(-1),
+    machineId: 'm1', title: 'Sign-in repair', conditionKey: 'subscription-relogin:a+b:m1', summary, description: summary };
+  const items = [notice, { ...notice, id: 'q2', category: 'decision', title: 'Question' }];
+  const app = mount({ ownerCardCandidate: provider(), read: async p => p === '/attention?scope=pool&status=OPEN'
+    ? { status: 200, body: { items } } : live()[p] ?? { status: 503, body: {} } });
+  for (const contract of [undefined, 'in-place-v1', 'in-place-v2']) {
+    const { body } = await liveIds(app, contract);
+    const rows = body.items.filter((i: { source: string }) => i.source === 'attention');
+    expect(rows).toHaveLength(2);
+    expect(rows).toContainEqual(expect.objectContaining({ title: 'Sign-in repair', detail: 'Open Accounts to continue.',
+      action: { kind: 'href', href: '#/capacity/accounts?s=needs&account=a%2Bb&machine=m1' } }));
+    expect(rows).toContainEqual(expect.objectContaining({ title: 'Question', detail: summary }));
+    expect(notice.description).toBe(summary);
+    expect(notice.summary).toBe(summary);
+  }
+  notice.description = 'Then open Subscriptions and tap Try repair again: https://sample.invalid/dashboard?tab=subscriptions';
+  expect((await liveIds(app)).body.items).toContainEqual(expect.objectContaining({ detail: 'Then choose Try repair again in Accounts.' }));
+  items.push({ ...notice, id: 'q3', conditionKey: 'subscription-relogin:other:m1' });
+  expect((await liveIds(app)).body.items).toContainEqual(expect.objectContaining({
+    title: 'Sign-in repair', action: { kind: 'href', href: '#/capacity/accounts?s=needs' },
+  }));
+});
