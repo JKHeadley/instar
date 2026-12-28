@@ -286,6 +286,12 @@ export class DocumentStore {
 
   /** Re-check every pending row (call when the team log advances or new rows arrive). */
   recheckPending(): number {
+    const steps = this.recheckSteps();
+    for (;;) { const s = steps.next(); if (s.done) return s.value; }
+  }
+
+  /** The same re-check, one row per step, so a caller can let the server do other work in between. */
+  *recheckSteps(): Generator<void, number> {
     let applied = this.recheckHidden();
     let again = true;
     while (again) {
@@ -295,6 +301,7 @@ export class DocumentStore {
         const res = this.ingest(r); // a row that still waits stays in place and writes nothing
         if (res !== 'pending') this.pending.delete(rowKeyOf(r));
         if (res === 'applied') { applied++; again = true; }
+        yield;
       }
     }
     if (this.pending.size !== this.pendingOnDisk) this.writePending();
@@ -341,6 +348,16 @@ export class DocumentStore {
     if (!checkBlob(blob).ok) return null;
     return this.blobs.put(docKeyOf(docId), blob);
   }
+
+  /** The rows of a document that name a text this machine should hold and does not. */
+  rowsWithoutText(docId: string, textsOf: (row: DocRow) => string[]): DocRow[] {
+    if (this.purged.has(docId)) return [];
+    const key = docKeyOf(docId);
+    return this.allRowsOf(docId).filter((r) => !(r.eventKind === 'version-chunk' && this.isPruned(docId, r.versionId)) && textsOf(r).some((h) => !this.blobs.has(key, h)));
+  }
+
+  /** Take back a blob whose row was not taken in. */
+  dropBlob(docId: string, hash: string): void { this.blobs.delete(docKeyOf(docId), [hash]); }
 
   getBlob(docId: string, hash: string): Blob | null {
     if (this.purged.has(docId)) return null;
@@ -410,8 +427,10 @@ export class DocumentStore {
   private hold(row: DocRow): IngestResult {
     const known = this.pending.get(rowKeyOf(row));
     if (known && (known === row || JSON.stringify(known) === JSON.stringify(row))) return 'pending'; // already in the file
+    // A row that is new here gets its own line; writing all of them again for each row stops the server on a first fetch.
+    const oneMore = !known && this.pendingOnDisk === this.pending.size;
     this.pending.set(rowKeyOf(row), row);
-    this.writePending();
+    if (oneMore) { appendLineSync(this.pendingFile, JSON.stringify(row)); this.pendingOnDisk++; } else this.writePending();
     return 'pending';
   }
 

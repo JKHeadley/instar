@@ -92,7 +92,7 @@ export interface MachineRouteContext {
   /** Instar Documents (instar-document-viewer §5.1): a page of rows and blobs beyond a peer's vector. */
   documentsPage?: (have: Record<string, number>, senderId: string) => unknown;
   /** A machine that can't be dialled sends its document rows and blobs out here. */
-  documentsPush?: (page: unknown, senderId: string) => { applied: number; pending: number; ignored: number; blobs: number };
+  documentsPush?: (page: unknown, senderId: string) => Promise<{ applied: number; pending: number; ignored: number; blobs: number }>;
   /** Machine identity manager */
   identityManager: MachineIdentityManager;
   /** Heartbeat manager for coordination */
@@ -283,10 +283,10 @@ export function createMachineRoutes(ctx: MachineRouteContext): Router {
     if (body?.have && typeof body.have === 'object') for (const [k, v] of Object.entries(body.have)) if (typeof v === 'number' && k.length <= 200) have[k] = v;
     res.json(ctx.documentsPage(have, (req as typeof req & { machineAuth: MachineAuthContext }).machineAuth.machineId));
   });
-  router.post('/api/documents/push', authMiddleware, (req, res) => {
+  router.post('/api/documents/push', authMiddleware, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!ctx.documentsPush) { res.status(503).json({ error: 'documents-unavailable' }); return; }
-    try { res.json(ctx.documentsPush(req.body, (req as typeof req & { machineAuth: MachineAuthContext }).machineAuth.machineId)); }
+    try { res.json(await ctx.documentsPush(req.body, (req as typeof req & { machineAuth: MachineAuthContext }).machineAuth.machineId)); }
     catch { res.status(500).json({ error: 'documents-push-failed' }); } // @silent-fallback-ok — the sender keeps its rows and pushes again
   });
 

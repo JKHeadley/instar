@@ -276,7 +276,7 @@ import { PIN_MARKER_COOKIE, issuePinMarker, verifyPinMarker, pinMarkerCookieOpti
 import { LinkedDashboard } from './linkedDashboard.js';
 import { setDashboardSessionFamilyLookup } from './ownerPinSource.js';
 import { setDocumentScopedSend, deviceRouteTakesBody } from './mobilePairingRoutes.js';
-import { DocumentPuller, applySyncPage, buildSyncPage } from '../documents/sync.js';
+import { DocumentPuller, applySyncPage, buildSyncPage, recheckInTurns } from '../documents/sync.js';
 import { DocumentStore } from '../documents/store.js';
 import { DocumentService } from '../documents/service.js';
 import type { OwnerCommentRow } from '../core/cosOwnerPauseSource.js';
@@ -3413,7 +3413,7 @@ export class AgentServer {
         const docs = this.openDocuments(options.config.stateDir);
         return docs ? buildSyncPage(docs.store, have) : { rows: [], blobs: [], purged: [], pruned: {}, vector: {} };
       };
-      machineRouteContext.documentsPush = (page) => {
+      machineRouteContext.documentsPush = async (page) => {
         const docs = isDocumentsEnabled(options.config) ? this.openDocuments(options.config.stateDir) : null;
         if (!docs) throw new Error('documents-unavailable');
         return applySyncPage(docs.store, page);
@@ -12110,7 +12110,7 @@ export class AgentServer {
         // Bind any newly active device (whatever path approved it), then re-check waiting rows.
         try { this.mobilePairing?.bindTeamPhones(); } catch { /* @silent-fallback-ok — bound on the next tick */ }
         try { if (this.mobilePairing) sweepLinkedBrowsers(this.mobilePairing, Date.now()); } catch { /* @silent-fallback-ok — swept on the next tick */ }
-        try { this.documents?.store.recheckPending(); } catch { /* @silent-fallback-ok — retried next tick; GET /docs/health shows what is waiting */ }
+        if (this.documents) void recheckInTurns(this.documents.store).catch(() => { /* @silent-fallback-ok — retried next tick; GET /docs/health shows what is waiting */ });
       }), 60_000);
       this.documentRecheckTimer.unref();
     }

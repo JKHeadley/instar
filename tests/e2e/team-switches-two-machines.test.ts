@@ -22,6 +22,7 @@ import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { boundAgentServerBase } from '../helpers/boundAgentServerBase.js';
 import type { InstarConfig } from '../../src/core/types.js';
+import { buildSyncPage } from '../../src/documents/sync.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { permissionPresenceMessage } from '../../src/server/mobilePermissionsRoutes.js';
 import { markApproverForTest } from '../../src/server/mobileApprover.js';
@@ -199,4 +200,35 @@ describe('team settings turn on for the whole agent', () => {
     expect(filesById.get(b.identity.machineId)).toMatchObject({ result: 'applied' });
     expect(JSON.parse(fs.readFileSync(cfgPathB, 'utf8')).mobilePairing.native.media.enabled).toBe(true);
   }, 30_000);
+});
+
+describe('documents reach the other machine', () => {
+  it('one server fetches the other one\'s documents with their text, and a sent page is answered when it is stored', async () => {
+    const a = machine('one', 'awake');
+    const b = machine('two', 'standby');
+    a.mgr.registerMachine(b.identity as never, 'standby'); a.mgr.storeRemoteIdentity(b.identity as never);
+    b.mgr.registerMachine(a.identity as never, 'awake'); b.mgr.storeRemoteIdentity(a.identity as never);
+    const A = await serve(a, () => []);
+    const toA = { machineId: a.identity.machineId, url: A.base, kind: 'lan' as const };
+    const B = await serve(b, () => [toA]);
+    const auth = (q: request.Test) => q.set('Authorization', 'Bearer two-token').set('X-Instar-AgentId', 'team-sw');
+    const make = async (app: typeof A.app, n: number) => {
+      const r = await auth(request(app).post('/docs')).send({ title: `Text ${n}`, markdown: `# Text ${n}\n`, primary: 'telegram:7' });
+      expect(r.status).toBe(201);
+      return r.body.id as string;
+    };
+    const markdown = async (app: typeof A.app, id: string) => (await auth(request(app).get(`/docs/${id}/data`))).body.markdown;
+
+    const first = await make(A.app, 1);
+    const inside = B.server as unknown as { documentPuller: { tick(): Promise<void>; health(): object }; documents: { store: Parameters<typeof buildSyncPage>[0] }; signedPoolPeerCall: (o: unknown, self: string, peer: typeof toA, route: string, body: unknown) => Promise<Response> };
+    await inside.documentPuller.tick();
+    expect(inside.documentPuller.health()).toEqual({});
+    expect(await markdown(B.app, first)).toBe('# Text 1\n');
+
+    const second = await make(B.app, 2);
+    const answer = await inside.signedPoolPeerCall({ coordinator: { managers: { identityManager: b.mgr } } }, b.identity.machineId, toA, '/api/documents/push', buildSyncPage(inside.documents.store, {}));
+    expect(answer.status).toBe(200);
+    expect((await answer.json() as { applied: number }).applied).toBeGreaterThan(0);
+    expect(await markdown(A.app, second)).toBe('# Text 2\n');
+  });
 });
