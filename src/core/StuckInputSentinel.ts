@@ -73,11 +73,13 @@
  * silently disappear after a server crash."
  */
 
+import { isPersonsMessage } from './preparedDeliveryOrder.js';
 import fs from 'node:fs';
 import { timedSync } from '../monitoring/timedSync.js';
 import path from 'node:path';
 import type { SessionManager } from './SessionManager.js';
 import { CLAUDE_WORKING_INDICATORS } from './claudeActivityIndicators.js';
+import { isPassingKeyRefusal, menuForbidsEnter } from './openMenu.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { SessionRecoveryChannel, type RecoveryTier } from './SessionRecoveryChannel.js';
 import {
@@ -382,6 +384,17 @@ export class StuckInputSentinel {
       error: reason,
     });
     console.warn(`[StuckInputSentinel] UNDELIVERED input in "${tmuxSession}" — ${reason}. Text has been at the prompt for ${Math.round((now - record.firstSeenAt) / 1000)}s.`);
+    if (marker?.text !== undefined && !isPersonsMessage(marker.text)) {
+      // A letter or a note of our own: no person waits for it, so no person is told to send it again.
+      DegradationReporter.getInstance().report({
+        feature: 'StuckInputSentinel.undelivered',
+        primary: 'A typed text is read by its session',
+        fallback: 'Nothing is typed on top of it; later messages wait',
+        reason,
+        impact: `A text that is not from a person stands unsent in ${tmuxSession}`,
+      });
+      return;
+    }
     try {
       this.onUndeliverable?.({
         tmuxSession,
@@ -541,7 +554,9 @@ export class StuckInputSentinel {
       if (composer === 'unknown') return;
       stuckText = composer === 'present' ? codexMarker : null;
     } else {
-      stuckText = this.extractPromptText(pane);
+      // An open menu paints `❯` on its focused row. Nobody typed that row, and Enter would choose it:
+      // no key, except on the two menus openMenu.ts knows.
+      stuckText = menuForbidsEnter(pane) ? null : this.extractPromptText(pane);
     }
 
     if (!stuckText) {
@@ -575,7 +590,7 @@ export class StuckInputSentinel {
 
     if (existing.exhausted) return;
     if (existing.consecutiveTicks < this.minTicksBeforeFire) return;
-    if (existing.attempts >= this.maxAttempts) {
+    if (existing.attempts >= (pending?.presses ?? this.maxAttempts)) {
       this.sessionManager.markStrandedDraftExhausted?.(tmuxSession);
       // Every rung was sent and the text is STILL at an idle prompt, so it is
       // undelivered. Announce that before escalating: tier C is dark on most
@@ -659,8 +674,9 @@ export class StuckInputSentinel {
     // writes no event; the next tick re-checks the pane. This cannot loop
     // forever: a pane is busy only while real messages submit, and its queue
     // is bounded (InjectionSequencer DEFAULT_PANE_QUEUE_DEPTH, ~15 s at most).
-    // Likewise while the server shuts down: nothing is wrong with the session.
-    if (outcome === 'refused' && (errMsg === 'injection-in-flight' || errMsg === 'shutting-down')) return;
+    // Likewise while the server shuts down, and when a menu opened or the screen could not be read in the
+    // moment before the key: nothing is wrong with the message.
+    if (outcome === 'refused' && isPassingKeyRefusal(errMsg)) return;
     if (outcome === 'refused') {
       existing.consecutiveRefusals = (existing.consecutiveRefusals ?? 0) + 1;
       const firstRefusal = !existing.refusalLogged;
