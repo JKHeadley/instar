@@ -140,6 +140,18 @@ describe('Project Momentum — production wiring', () => {
     expect(entries.some((entry) => entry.data.recordType === 'stop-record')).toBe(false);
   });
 
+  it('gives an active milestone no completion date in the agent and owner views', async () => {
+    const { app } = boot(true);
+    const unlocked = await request(app).post('/dashboard/unlock').send({ pin: PIN }).expect(200);
+    const proof = unlocked.body.operatorSessionToken as string;
+    for (const view of ['neutral', 'full']) {
+      const headers = view === 'full' ? { ...auth, 'X-Instar-Operator-Session': proof } : auth;
+      const r = await request(app).get(`/work/projects/${KEY}/momentum`).set(headers).expect(200);
+      expect(r.body.view).toBe(view);
+      expect(r.body.momentum.nodes[0].completedAt).toBeNull();
+    }
+  });
+
   it('the PIN in the browser opens the forecasts without a short-lived dashboard token, until the PIN changes', async () => {
     const { app, config } = boot(true);
     const unlocked = await request(app).post('/dashboard/unlock').send({ pin: PIN });

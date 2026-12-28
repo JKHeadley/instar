@@ -1674,6 +1674,8 @@ let _trustJourneyRuntime: import('../core/trustJourney/TrustJourneyRuntime.js').
 let _trustNoticePush: import('../core/trustJourney/ownerNotices.js').TrustNoticePush | null = null;
 /** Project apps (docs/specs/project-apps.md): the live runtime, null where the feature is off. */
 let _projectAppsRuntime: import('../server/ProjectAppsRuntime.js').ProjectAppsRuntime | null = null;
+/** Set once Project Momentum runs: the milestones behind the project metrics' dates. */
+let _metricsMomentum: (() => import('../core/ProjectMomentumUnion.js').MomentumUnionRead) | null = null;
 /** Project apps part 2 (docs/specs/project-apps-sandbox.md): the real custom-app source and the sealed frame; null where custom apps are off. */
 let _projectAppCustom: import('../server/ProjectAppCustomSource.js').ProjectAppCustomSource | null = null;
 let _projectAppSandbox: import('../server/ProjectAppSandbox.js').ProjectAppSandbox | null = null;
@@ -34285,6 +34287,8 @@ export async function startServer(options: StartOptions): Promise<void> {
               });
               const topicOf = (ck: string): number | null => { const m = /^telegram:(\d+)$/.exec(ck); return m ? Number(m[1]) : null; };
               const paTelegram = telegram;
+              const { getProjectMetrics, startProjectMetrics } = await import('../server/projectMetricsWiring.js');
+              const { foldProjectMomentum } = await import('../core/ProjectMomentumFold.js');
               _projectAppsRuntime = new ProjectAppsRuntime({
                 emit: (recordKey, build) => paEmitter.emit(paStore.PROJECT_APP_STORE_KEY, recordKey, build),
                 // The stream reader already materializes this machine's own stream too; unflushed own
@@ -34330,8 +34334,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                     edit: async (_ck, id, text) => paTelegram.editTopicLinkMessage(Number(id), text),
                   } };
                 },
-                builtinSummary: (appId) => appId === 'maturation-board' ? maturation.get() : { state: 'unreadable', why: 'Unknown app.' },
-                builtinAvailable: (appId) => appId === 'maturation-board' && isMaturationBoardEnabled(config),
+                builtinSummary: (appId, ck) => appId === 'maturation-board' ? maturation.get() : appId === 'project-metrics' && ck ? (getProjectMetrics()?.summary(ck) ?? { state: 'pending' }) : { state: 'unreadable', why: 'Unknown app.' },
+                builtinAvailable: (appId) => (appId === 'maturation-board' && isMaturationBoardEnabled(config)) || (appId === 'project-metrics' && getProjectMetrics() !== null),
                 // Part 2: a custom app by its ref (null when custom apps are off or there is no such app).
                 customApp: (appRef) => (_projectAppCustom ? customAppRow(_projectAppCustom, appRef) : null),
                 customAppsOf: (ck) => (_projectAppCustom?.apps() ?? []).filter((a) => a.conversationKey === ck).map((a) => `custom:${a.appId}`),
@@ -34342,6 +34346,13 @@ export async function startServer(options: StartOptions): Promise<void> {
                   if (ev === 'opened' || ev === 'pin-pinned' || ev === 'answer') featureEvidence.record('projectApps.builtin', { kind: 'fired', reason: ev, context: { appRef: typeof entry.appRef === 'string' ? entry.appRef : null } });
                   else if (ev === 'pin-failed') featureEvidence.record('projectApps.builtin', { kind: 'error', reason: 'pin-failed', context: { appRef: typeof entry.appRef === 'string' ? entry.appRef : null } });
                 },
+              });
+              startProjectMetrics({
+                stateDir: config.stateDir, projectDir: config.projectDir, port: config.port, authToken: config.authToken ?? '',
+                acting: () => { try { return paLease.holdsLease(); } catch { return false; } }, // @silent-fallback-ok — when unsure this machine measures nothing
+                projects: () => _cosLoop?.projectsOverview()?.map((p) => ({ key: p.conversationKey, title: p.title })) ?? [],
+                milestones: (ck) => (_metricsMomentum ? foldProjectMomentum(ck, _metricsMomentum().entries).nodes : []),
+                onReading: (ck) => { _projectAppsRuntime?.invalidateWork(); void _projectAppsRuntime?.ensureMetricsPin(ck); },
               });
               void _projectAppsRuntime.process();
               console.log(pc.dim('  [project-apps] runtime wired (dev-gated)'));
@@ -39704,6 +39715,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         purposeReview: { identity: () => coordinator.managers.identityManager, lease: () => leaseCoordinatorRef ?? null, signingKeyPem: () => localSigningKeyPem, sessionManager: sessionManager as never, isOwnerTelegramUser: (id) => id !== null && id === (_memoryTelegramOwner?.() ?? null), notify: (topicId, text) => { void sendAutomationReply('purpose-review', topicId, { text, metadata: { provenance: 'automation' } }, deterministicAutomationAuthor()).catch(() => undefined); /* @silent-fallback-ok: a feed notice that fails to post leaves the document itself in place */ } },
       },
     }));
+    _metricsMomentum = _pm.union ?? null;
     const server = new AgentServer({ config,
       currentPolling: () => currentPolling(config.stateDir, deferralTelegramTopology, telegram),
       dropWaitingMessages: (key) => _inboundQueue?.onOperatorStop(key),
