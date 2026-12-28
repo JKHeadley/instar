@@ -347,6 +347,16 @@ Closing a project ends its tracking but leaves its registry record active, so
 a topic whose tracking was closed gets no such row. Reopening brings the tracked
 row back. A registry record made after the closing is a new start and is shown,
 and so is one without a readable date.
+A closing ends ONE goal. Where the topic holds several registry projects, the
+one the closing names is marked completed and the others stay: the topic keeps
+its row while any of its goals is active or paused. A goal finished before the
+closing does not count as one of several. A goal linked under another
+active project of the same topic (`parentProjectId`) is that project's work and
+no second project, on this list and in the chat tree.
+A new request card and the project name on a card use this same list: a card
+whose conversation holds a registry project belongs to that project, tracked or
+not. Which projects may have an app, and every approval, still go by the
+projects the owner confirmed.
 If the closings cannot be read, the topics stay and the gap is named.
 A finished card whose project is not in the list is left out of the cards in no
 project; the board keeps it under Done. An open card of such a project stays there.
@@ -360,3 +370,13 @@ record keeps the time of its pause (`pausedAt`) from the moment it is paused; fo
 an older pause the row says "Pause date unknown" until the known time is entered
 with `PATCH /initiatives/:id`. The Work page shows all paused projects in one
 closed fold, "Paused (N)", after the others; on a phone the day stands under the name.
+A project that goes on under another one is one row, not two. Its registry record
+carries a link with the `ref` `now-part-of:<project id>`. The row of that other
+project then says "<name> is now part of this project", holds the earlier
+conversation's cards and has a way to open that conversation. Nothing is closed,
+paused or renamed, and taking the link out brings the row back. The earlier row
+stays while it or one of its cards waits on the person, while only the other
+project is paused, while its topic has another open project, and
+where the project it names has no row or itself goes on elsewhere. Only this
+recorded link counts, never similar names. Like the whole list, `earlier` is
+answered to the owner alone.

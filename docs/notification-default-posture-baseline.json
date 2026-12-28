@@ -30,7 +30,8 @@
     "src/commands/server.ts#reap-notifier": "interrupted-work",
     "src/messaging/telegramSendSideComposition.ts#reap-notifier": "interrupted-work",
     "producer:reap-notice-drain": "interrupted-work",
-    "producer:reap-notifier": "interrupted-work"
+    "producer:reap-notifier": "interrupted-work",
+    "producer:autonomous-heartbeat": "interrupted-work"
   },
   "_why": {
     "attention-item": "Only an attention item carrying a significant class (security incident, data loss, agent cannot operate) pushes; plain items stay quiet.",
@@ -63,12 +64,13 @@
     "src/monitoring/SessionMonitor.ts": "The parameter type of the lost-message and standby notice to a person whose session died; the send itself passes { category } through a variable (1 literal, a type annotation).",
     "src/server/routes.ts": "Route composition: update announcements, command responses, standby and pairing-outcome replies (7 literals). The additional site delivers agent pairing progress and results only when tied to the verified owner’s original invitation message in that topic.",
     "src/monitoring/OnlineBackupWatch.ts": "The one message that the online backup stopped arriving for a day, and the one that it works again; kept quiet, the owner would learn of a lost backup only when it is needed (2 literals).",
-    "interrupted-work": "Work stopped before it was finished that does not start again by itself; ReapNotifier decides, the owner can quiet it.",
+    "interrupted-work": "Work stopped before it was finished that does not start again by itself; ReapNotifier decides, or the watch over autonomous runs says once that a run stopped; the owner can quiet it.",
     "src/monitoring/ReapNoticeDrain.ts": "Delivers the durable notice about interrupted work.",
     "src/commands/server.ts#reap-notifier": "The delivery of the notice about interrupted work.",
     "src/messaging/telegramSendSideComposition.ts#reap-notifier": "The same notice when it goes through the batcher.",
     "producer:reap-notice-drain": "The drain of the notice about interrupted work.",
-    "producer:reap-notifier": "The notice about interrupted work."
+    "producer:reap-notifier": "The notice about interrupted work.",
+    "producer:autonomous-heartbeat": "The one message that an autonomous run has stopped; it sends nothing else."
   },
   "literalSites": {
     "src/server/routes.ts": 7,

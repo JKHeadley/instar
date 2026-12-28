@@ -13,7 +13,7 @@ import type { Request, Response, Router } from 'express';
 import { needsViewer, type NeedsViewerRole } from './needsRoutes.js';
 import { doneItemCheckRef, isValidConversationKey } from '../core/ChiefOfStaffStore.js';
 import type { CheckNowResult } from '../core/ChiefOfStaffLoop.js';
-import { activeRegistryTopics, registryTopicId, type RegistryProjectRow } from '../core/workFrontDoorsGraph.js';
+import { activeRegistryTopics, continuedTopics, openAfterClosing, registryTopicId, type RegistryProjectRow } from '../core/workFrontDoorsGraph.js';
 import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 
 /** Stays 1: the row fields of docs/specs/work-door-project-rows.md §3.1 are additive; a client detects them by `actions`. */
@@ -113,6 +113,8 @@ export interface ProjectRow {
   why: string | null;
   done: { items: ProjectDoneItem[]; met: number; total: number; checkedByYou: number; waitingForYou: number };
   cards: ProjectCard[]; moreCards: number; conversationKey: string;
+  /** Conversations that go on under this project now: their rows are left out, their cards stand here. Absent: none. */
+  earlier?: Array<{ key: string; title: string }>;
   // ── work-door-project-rows §3.1 ──
   /** The Chief of Staff's newest report on the project; `confirmed: false` when that check's verdict was unknown. */
   latestReport: { text: string; at: string; confirmed: boolean } | null;
@@ -138,7 +140,9 @@ const onlyMetrics = (list: unknown[]) => list.filter((a) => (a as { appRef?: unk
 export const UNTRACKED_WHY = "This status uses the last message and the last work in the conversation. It doesn't confirm that work was completed.";
 export const UNTRACKED_UNKNOWN_WORDS = "Couldn't check: the last message in its conversation is not known here";
 /** The registry's active topics with the name to show (null: none known), the recorded purpose, and what could not be read, in words. */
-export interface RegistryTopics { topics: Array<{ conversationKey: string; name?: string | null; title: string | null; goal?: string; lastMessageAt?: string | null; paused?: { at: string | null } }>; couldNotCheck: string[] }
+export interface RegistryTopics { topics: Array<{ conversationKey: string; name?: string | null; title: string | null; goal?: string; lastMessageAt?: string | null; paused?: { at: string | null } }>; couldNotCheck: string[];
+  /** Conversations that go on under another project: conversation key → that project's key (`continuedTopics`). */
+  partOf?: ReadonlyMap<string, string> }
 
 export interface ProjectsAnswer {
   schemaVersion: number; viewer: { role: NeedsViewerRole };
@@ -468,7 +472,21 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
       ...extras,
     };
   });
-  const projects = [...trackedRows, ...untrackedRows].sort((x, y) => STATE_ORDER.indexOf(x.state) - STATE_ORDER.indexOf(y.state) || x.title.localeCompare(y.title));
+  const all: Array<ProjectRow | UntrackedProjectRow> = [...trackedRows, ...untrackedRows];
+  // A project that goes on under another one is named there. Its row stays while it waits on the person, while its home has
+  // no row, and while only the home is paused: work that goes on never disappears among the paused ones.
+  const folded = new Set<string>();
+  for (const [from, to] of registry.partOf ?? []) {
+    const row = all.find((p) => p.key === from), home = all.find((p) => p.key === to);
+    if (!row || !home || (home.state === 'paused' && row.state !== 'paused') || row.state === 'waiting-on-you' || row.done.waitingForYou || byKey.get(from)?.some((c) => c.lane === 'waiting-on-you')) continue;
+    folded.add(from);
+    (home.earlier ??= []).push({ key: from, title: row.title });
+    const cards = [...home.cards, ...row.cards];
+    home.cards = cards.slice(0, PROJECTS_MAX_CARDS_PER_PROJECT);
+    if (home.chatActivity && byKey.get(from)?.some((c) => c.lane !== 'done')) home.chatActivity = null; // an open card keeps the chat in sight
+    home.moreCards += row.moreCards + Math.max(0, cards.length - PROJECTS_MAX_CARDS_PER_PROJECT);
+  }
+  const projects = all.filter((p) => !folded.has(p.key)).sort((x, y) => STATE_ORDER.indexOf(x.state) - STATE_ORDER.indexOf(y.state) || x.title.localeCompare(y.title));
   const couldNotCheck = [...sources.filter((s) => s.state === 'failed').map((s) => s.label), ...registry.couldNotCheck];
   return { schemaVersion: PROJECTS_SCHEMA_VERSION, projects, notInProject, sources, complete: couldNotCheck.length === 0, couldNotCheck };
 }
@@ -491,7 +509,8 @@ export interface RegistryTopicSources {
  * `title` heads the project's row on the Work page: that name, else the title its record holds.
  * The registry is this machine's own: an empty one next to another machine is not "no projects".
  * Closing a project ends its tracking but not its registry record, so a closed one is left out here; a record made
- * after the closing is a new start and is shown, and so is one without a readable date.
+ * after the closing is a new start and is shown, and so is one without a readable date. Where a conversation has
+ * several goals, closing one leaves the others open (`openAfterClosing`).
  * A paused record of any kind is listed as paused, unless the topic has an active project.
  */
 export function readRegistryTopics(src: RegistryTopicSources): RegistryTopics {
@@ -503,10 +522,7 @@ export function readRegistryTopics(src: RegistryTopicSources): RegistryTopics {
   let namesFailed = false;
   let closed: ReadonlyMap<string, number> = new Map();
   try { closed = src.closedProjects(); } catch { couldNotCheck.push(CLOSED_UNREAD); } // @silent-fallback-ok — named in couldNotCheck; every topic is shown
-  const notClosed = (row: RegistryProjectRow) => {
-    const closedAt = closed.get(`telegram:${registryTopicId(row.telegramTopicId)}`);
-    return closedAt === undefined || !(Date.parse(String(row.createdAt)) <= closedAt); // no readable date: shown
-  };
+  const notClosed = openAfterClosing(rows, closed);
   const open = rows.filter(notClosed);
   const purposes = new Map<number | null, string>(); // the last active record that has one
   for (const r of open) if (r.status === 'active' && typeof r.description === 'string' && r.description.trim()) purposes.set(registryTopicId(r.telegramTopicId), r.description.trim());
@@ -533,7 +549,8 @@ export function readRegistryTopics(src: RegistryTopicSources): RegistryTopics {
     const at = typeof r.pausedAt === 'string' && Number.isFinite(Date.parse(r.pausedAt)) ? r.pausedAt : null;
     topics.push({ conversationKey: `telegram:${topicId}`, ...namesOf(topicId, r.title), goal: typeof r.description === 'string' ? r.description.trim() : '', paused: { at } });
   }
-  return { topics, couldNotCheck: namesFailed ? [...couldNotCheck, 'the topic names'] : couldNotCheck };
+  const partOf = new Map([...continuedTopics(open)].map(([from, to]) => [`telegram:${from}`, `telegram:${to}`] as const));
+  return { topics, partOf, couldNotCheck: namesFailed ? [...couldNotCheck, 'the topic names'] : couldNotCheck };
 }
 
 type WorkRecord = { data: Record<string, unknown>; asOf?: { at: number } };

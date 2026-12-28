@@ -6,7 +6,9 @@ import { fixtureOriginContentDedup } from '../helpers/originContentDedup.js';
 import { bootTelegramOrigin } from '../../src/messaging/telegram-origin/TelegramOriginBoot.js';
 import { telegramFetch } from '../../src/messaging/telegram-egress.js';
 import { postOriginAutomationReply } from '../../src/messaging/telegram-origin/OriginAutomationReply.js';
-import { OriginAuthorCall } from '../../src/messaging/telegram-origin/OriginAutomationAuthor.js';
+import { NotificationSelectivityGate } from '../../src/messaging/NotificationSelectivityGate.js';
+import { RUN_STOPPED_NOTICE } from '../../src/messaging/userNotices.js';
+import { deterministicAutomationAuthor, OriginAuthorCall } from '../../src/messaging/telegram-origin/OriginAutomationAuthor.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
@@ -293,6 +295,17 @@ describe('Telegram origin production bootstrap', () => {
     const demoRow = (await boot.runtime.store.listOrigins({ accountId: '456', chatId: '-100456', messageId: '44' })).records[0];
     expect(JSON.parse(demoRow.record.envelopeJson)).toMatchObject({ producerId: 'telegram-demo', model: { status: 'unknown' } });
     expect(demoRow.operation?.state).toBe('accepted');
+    // That an autonomous run stopped is heard: past the real quiet rule, out to the chat, and back with a message number.
+    const quiet = new NotificationSelectivityGate(root, 'fixture-machine', () => ({ enabled: true, dryRun: false }));
+    boot.runtime.service.notificationGate = quiet; // the runtime closes it with itself
+    wire.mockImplementation(async (_url: string, init: RequestInit) => {
+      expect(JSON.parse(init.body as string)).toMatchObject({ message_thread_id: 77, text: RUN_STOPPED_NOTICE });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 45, chat: { id: -100123 }, message_thread_id: 77 } }));
+    });
+    const stopped = await postOriginAutomationReply({ service: boot.runtime.service, port: (server.address() as AddressInfo).port,
+      authToken: 'fixture-auth', producerId: 'autonomous-heartbeat', topicId: 77, author: deterministicAutomationAuthor(),
+      body: { text: RUN_STOPPED_NOTICE, metadata: { source: 'autonomous-heartbeat', isProxy: true, tier: 1 } } });
+    expect(await stopped.json()).toMatchObject({ ok: true, messageId: 45 });
     await lifecycle!.revoke('native-session'); expect(boot.runtime.sessions.verify(sessionToken).ok).toBe(false);
     // The real five-second enrollment tick already ran retention. Advance the
     // explicit maintenance clock beyond its minute brake for this new fixture.

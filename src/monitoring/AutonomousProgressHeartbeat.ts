@@ -58,6 +58,7 @@ export function openRunsWithSession(stateDir: string, running: readonly LocalTop
   for (const { job, remainingSeconds } of reportableAutonomousJobs(stateDir)) {
     const topicId = Number(job.topic);
     if (job.topic == null || !Number.isFinite(topicId)) continue;
+    if (job.durationSeconds != null && remainingSeconds <= 0) continue; // its time is over: no work of it was stopped
     out.push({ topicId, sessionName: sessions.get(topicId) ?? topics.getSessionForTopic(topicId) ?? null, remainingSeconds, paused: job.paused });
   }
   return out;
@@ -107,12 +108,12 @@ export interface AutonomousHeartbeatDeps {
   toldAt?: (topicId: number) => number | null;
   /** Predicate #9: the shared one-voice lease. */
   proxyCoordinator: ProxyCoordinator;
-  /** The SAME canonical funnel PromiseBeacon uses (POST /telegram/reply/:topicId). */
+  /** The SAME canonical funnel PromiseBeacon uses (POST /telegram/reply/:topicId). `recorded`: kept for the feed, not said; `byOwner`: because the owner wants it so. */
   sendMessage: (
     topicId: number,
     text: string,
     metadata: { source: 'autonomous-heartbeat'; isProxy: true; tier: number },
-  ) => Promise<void>;
+  ) => Promise<void | { recorded?: boolean; byOwner?: boolean }>;
   /** Override Date.now for tests. */
   now?: () => number;
   /** Override timer setters for tests. */
@@ -395,9 +396,19 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
     if (reserved.length === 0) return;
     try {
       // A dry run counts once per stop like a live one, so the next tick does not log it again.
+      let sent: { recorded?: boolean; byOwner?: boolean } | void = undefined;
       if (!this.cfg.dryRun) {
         if (stops.length > 1) await this.deps.tellTogether!(reserved.map((s) => s.topicId));
-        else await this.deps.sendMessage(reserved[0].topicId, reserved[0].text, { source: 'autonomous-heartbeat', isProxy: true, tier: 1 });
+        else sent = await this.deps.sendMessage(reserved[0].topicId, reserved[0].text, { source: 'autonomous-heartbeat', isProxy: true, tier: 1 });
+      }
+      if (sent?.recorded && !sent.byOwner) {
+        // Too many messages at once: nobody heard this one, so it is due again after the usual wait.
+        this.downSince.set(reserved[0].state.runId, now);
+        throw new Error('The message was only recorded');
+      }
+      if (sent?.recorded) { // the owner keeps these messages quiet: not repeated, and never logged as said
+        this.recordSuppressed(reserved[0].topicId, now, 'kept-quiet-by-the-owner');
+        return;
       }
       for (const { topicId, minutesSilent } of reserved) {
         this.recordEmit({ topicId, at: now, minutesSilent, dryRun: this.cfg.dryRun });

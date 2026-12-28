@@ -71,7 +71,7 @@ export const PRODUCER_NOTIFICATION_CATEGORIES: Readonly<Record<string, Notificat
   'presence-proxy': 'presence-standby',
   'promise-beacon': 'commitment-deadletter',
   'promise-beacon-escalation': 'commitment-deadletter',
-  'autonomous-heartbeat': 'autonomous-heartbeat',
+  'autonomous-heartbeat': 'interrupted-work', // it speaks only when a run stopped and does not start again by itself
   'auto-updater': 'update-announcement',
   'post-update': 'update-announcement',
   'advisory-escalation': 'advisory-escalation',
