@@ -198,7 +198,7 @@ export function isStaleRelease(input: Parameters<typeof firstAuthoredAt>[0], now
 }
 
 export type RetirementReason = 'stale-hold-handed-back' | 'retired-by-operator';
-export type StaleCause = 'parked-at-startup' | 'queued-unsent' | 'held-lease';
+export type StaleCause = 'parked-at-startup' | 'queued-unsent' | 'held-lease' | 'overtaken';
 
 /** §4 — the author's line for a retired reply. `uncertain`: a previous attempt may have arrived. */
 export function retirementSessionLine(input: { operationId: string; ageMs: number; reason: RetirementReason; cause?: StaleCause | null; uncertain?: boolean; actor?: string | null }): string {
@@ -209,10 +209,22 @@ export function retirementSessionLine(input: { operationId: string; ageMs: numbe
       ? `Your reply \`${input.operationId}\` was retired ${by} and will not be sent again. An earlier attempt may have arrived. Do not send it again unless asked.`
       : `Your reply \`${input.operationId}\`, written ${replyAge(input.ageMs)} ago, was retired ${by} and was not sent. ${ref} Do not send it again unless the operator asks; if you think it is still needed, say so in the conversation.`;
   }
+  if (input.cause === 'overtaken') return `Your reply \`${input.operationId}\`, written ${replyAge(input.ageMs)} ago, was not sent: it got stuck before it left, ` +
+    `and a newer reply reached this conversation first. ${ref} Send it again only if it is still right.`;
   const why = input.cause === 'parked-at-startup' ? 'the server was starting when you sent it'
     : input.cause === 'queued-unsent' ? 'the server queued it without sending when you sent it' : 'this machine was not the one sending to Telegram';
   return `Your reply \`${input.operationId}\`, written ${replyAge(input.ageMs)} ago, was not sent: it waited longer than ` +
     `${Math.round(STALE_HELD_RELEASE_MS / 60_000)} minutes (${why}) and is too old to send without your check. ${ref} Send it again only if it is still right.`;
+}
+
+/** The reason in the attention item for a reply whose session is gone. */
+export function retirementItemReason(input: { reason: RetirementReason; cause?: StaleCause | null; mixed?: boolean }): string {
+  if (input.mixed) return 'they waited too long to send without a check, were overtaken by a newer reply, or were stopped on request';
+  if (input.reason === 'retired-by-operator') return 'it was stopped on request';
+  return input.cause === 'overtaken' ? 'it got stuck before it was sent, and a newer reply reached this conversation before it'
+    : input.cause === 'parked-at-startup' ? 'it was written while the server was restarting and waited too long to send without a check'
+    : input.cause === 'queued-unsent' ? 'the server queued it without sending and it waited too long to send without a check'
+    : 'it was held while another machine was sending and waited too long to send without a check';
 }
 
 /** Codes of the runtime and the database that say why a step failed and name nobody. Any other code stays unsaid. */

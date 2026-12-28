@@ -100,7 +100,7 @@ export type RetirementReason = 'stale-hold-handed-back' | 'retired-by-operator';
 export type RetireResult = { retired: true; priorLastAttempt: string | null; uncertain: boolean; ageMs: number; topicId: string | null; producerKind: string | null }
   | { retired: false; refusal: 'unknown-operation' | 'already-retired' | 'not-held' | 'in-flight' | 'uncertain' | 'store-unavailable' };
 export interface RetirementRow { operationId: string; retiredAt: number; reason: RetirementReason; actor: string; note: string | null;
-  supersededBy: string | null; priorState: string; priorHoldReason: string | null; priorLastAttempt: string | null; cause: 'parked-at-startup' | 'queued-unsent' | 'held-lease' | null;
+  supersededBy: string | null; priorState: string; priorHoldReason: string | null; priorLastAttempt: string | null; cause: 'parked-at-startup' | 'queued-unsent' | 'held-lease' | 'overtaken' | null;
   ageMs: number; topicId: string | null; reportedAt: number | null; reportAttempts: number; reportOutcome: string | null }
 function retirementRow(row: Record<string, unknown>): RetirementRow {
   return { operationId: String(row.operation_id), retiredAt: Number(row.retired_at), reason: row.reason as RetirementReason, actor: String(row.actor),
@@ -885,13 +885,21 @@ export class OriginStoreBackend {
       const attempt = this.db.prepare('SELECT * FROM telegram_origin_attempts WHERE child_id=? AND claim_token=?').get(input.childId, input.claimToken) as DbAttempt | undefined;
       if (!attempt || attempt.phase !== 'claimed' || attempt.outcome !== null || entry.entry_kind !== 'telegram-origin' ||
         entry.state !== 'claimed' || entry.claimed_by !== input.claimToken || entry.owner_boot_id !== attempt.owner_boot_id || (entry.lease_until ?? 0) <= now) return false;
-      this.db.prepare("UPDATE telegram_origin_attempts SET outcome='known-failed',resolved_at=? WHERE attempt_id=? AND outcome IS NULL").run(now, attempt.attempt_id);
-      this.db.prepare('INSERT INTO telegram_origin_outcome_details VALUES (?,?,?)').run(attempt.attempt_id, detail, now);
-      this.db.prepare("UPDATE telegram_origin_children SET state='queued' WHERE child_id=?").run(child.child_id);
-      this.db.prepare("UPDATE entries SET state='queued',claimed_by=NULL,owner_boot_id=NULL,lease_until=NULL,attempts=MAX(0,attempts-1),next_attempt_at=NULL WHERE delivery_id=? AND claimed_by=?").run(child.delivery_id, input.claimToken);
-      this.event(attempt.attempt_id, `attempt:${detail}`);
-      this.refreshOperation(child.operation_id); return true;
+      this.returnUndispatched(child, attempt, detail, now);
+      // The holder gave the claim back itself: nothing was tried, so the attempt is not charged.
+      this.db.prepare('UPDATE entries SET attempts=MAX(0,attempts-1) WHERE delivery_id=?').run(child.delivery_id);
+      return true;
     }).immediate();
+  }
+
+  /** A claim whose attempt was never marked dispatched has not left: close the attempt with its reason and queue the part again. */
+  private returnUndispatched(child: DbChild, attempt: DbAttempt, detail: string, now: number): void {
+    this.db.prepare("UPDATE telegram_origin_attempts SET outcome='known-failed',resolved_at=? WHERE attempt_id=? AND outcome IS NULL").run(now, attempt.attempt_id);
+    this.db.prepare('INSERT INTO telegram_origin_outcome_details VALUES (?,?,?)').run(attempt.attempt_id, detail, now);
+    this.db.prepare("UPDATE telegram_origin_children SET state='queued' WHERE child_id=?").run(child.child_id);
+    this.db.prepare("UPDATE entries SET state='queued',claimed_by=NULL,owner_boot_id=NULL,lease_until=NULL,next_attempt_at=NULL WHERE delivery_id=? AND claimed_by=?").run(child.delivery_id, attempt.claim_token);
+    this.event(attempt.attempt_id, `attempt:${detail}`);
+    this.refreshOperation(child.operation_id);
   }
 
   markDispatched(input: ClaimFence & { now?: number }): boolean {
@@ -985,6 +993,15 @@ export class OriginStoreBackend {
       const rows = this.db.prepare("SELECT origin_child_id childId,claimed_by token FROM entries WHERE entry_kind='telegram-origin' AND state='claimed' AND lease_until<=? LIMIT 1000").all(now) as Array<{ childId: string; token: string }>;
       for (const row of rows) {
         const child = this.child(row.childId)!;
+        const attempt = this.db.prepare('SELECT * FROM telegram_origin_attempts WHERE child_id=? AND claim_token=?').get(row.childId, row.token) as DbAttempt | undefined;
+        if (attempt?.phase === 'claimed' && attempt.outcome === null) {
+          // The mark is written before anything goes out, so this part has not left. No mark, another phase or no
+          // attempt row stays unknown below. Never sent is never "may have arrived". The attempt stays charged: a send that hangs before
+          // every start still ends at its limit. Past the deadline it ends as not sent.
+          this.returnUndispatched(child, attempt, 'claim-expired-before-dispatch', now);
+          this.expireOperation(child.operation_id, now);
+          continue;
+        }
         this.db.prepare("UPDATE entries SET state='delivered-ambiguous',claimed_by=NULL,lease_until=NULL WHERE origin_child_id=? AND claimed_by=?").run(row.childId, row.token);
         this.db.prepare("UPDATE telegram_origin_children SET state='outcome-unknown' WHERE child_id=?").run(row.childId);
         this.db.prepare("UPDATE telegram_origin_attempts SET outcome='outcome-unknown',resolved_at=? WHERE claim_token=? AND outcome IS NULL").run(now, row.token);
@@ -993,6 +1010,28 @@ export class OriginStoreBackend {
       }
       return rows.length;
     }).immediate();
+  }
+
+  private wasReturnedUnstarted(operationId: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM telegram_origin_children c JOIN telegram_origin_attempts a ON a.child_id=c.child_id
+      JOIN telegram_origin_outcome_details od ON od.attempt_id=a.attempt_id WHERE c.operation_id=? AND od.reason='claim-expired-before-dispatch'`).get(operationId);
+  }
+  /** A session reply that got stuck before its start, while a newer reply of ours arrived in the same conversation.
+   * The same text again is not "newer": the content check ends that one as a duplicate. */
+  overtakenAfterReturn(operationId: string): boolean {
+    id(operationId);
+    const op = this.operation(operationId);
+    if (!op || op.state !== 'admitted' || !this.wasReturnedUnstarted(operationId)) return false;
+    const fact = (table: string, name: string) => `json_extract(json_extract(${table}.record_json,'$.envelopeJson'),'$.${name}')`;
+    const newer = this.db.prepare(`SELECT ${fact('t', 'contentDigest')}=${fact('t2', 'contentDigest')} same FROM telegram_origins t
+      JOIN telegram_origin_destinations d ON d.origin_id=t.origin_id
+      CROSS JOIN telegram_origin_operations o2 INDEXED BY telegram_origin_operation_prepared ON o2.kind='ordinary' AND o2.prepared_at>?
+      JOIN telegram_origin_destinations d2 ON d2.origin_id=o2.origin_id AND d2.transport=d.transport AND d2.account_id=d.account_id AND d2.chat_id IS d.chat_id AND d2.topic_id IS d.topic_id
+      JOIN telegram_origins t2 ON t2.origin_id=o2.origin_id
+      WHERE t.origin_id=? AND ${fact('t', 'producerKind')}='session' AND o2.state IN ('accepted','partial') AND COALESCE(o2.first_prepared_at,o2.prepared_at)>?
+        AND ${fact('t2', 'producerKind')}='session' AND ${fact('t2', 'operationKind')}='sendMessage'`)
+      .all(op.prepared_at, op.origin_id, op.first_prepared_at ?? op.prepared_at) as Array<{ same: number | null }>;
+    return newer.length > 0 && !newer.some(row => row.same === 1);
   }
 
   addMaterialization(input: DerivedMaterializationInput): boolean {
@@ -1222,7 +1261,7 @@ export class OriginStoreBackend {
    * no dispatch left unresolved, and not a forward whose last attempt may have arrived (for either
    * reason: the holder may still deliver its own copy). */
   retireHeldOperation(input: { operationId: string; reason: RetirementReason; actor: string;
-    note?: string | null; supersededBy?: string | null; cause?: 'parked-at-startup' | 'queued-unsent' | 'held-lease' | null; now?: number }): RetireResult {
+    note?: string | null; supersededBy?: string | null; cause?: 'parked-at-startup' | 'queued-unsent' | 'held-lease' | 'overtaken' | null; now?: number }): RetireResult {
     id(input.operationId); id(input.actor);
     if (input.reason !== 'stale-hold-handed-back' && input.reason !== 'retired-by-operator') fail('invalid-retire-reason');
     if (input.note != null && (typeof input.note !== 'string' || input.note.length > 500)) fail('invalid-retire-note');
@@ -1234,7 +1273,7 @@ export class OriginStoreBackend {
       if (this.db.prepare('SELECT 1 FROM telegram_origin_retirements WHERE operation_id=?').get(op.operation_id)) return { retired: false, refusal: 'already-retired' };
       const { producerKind, topicId } = this.recordFacts(op.origin_id);
       const leaseMarked = !!this.db.prepare('SELECT 1 FROM telegram_origin_metric_events WHERE event_id=? AND metric=?').get(`${op.operation_id}:was-lease-held`, 'was-lease-held');
-      const custody = op.state === 'held' || (op.state === 'admitted' && (producerKind === 'imported-legacy' || leaseMarked));
+      const custody = op.state === 'held' || (op.state === 'admitted' && (producerKind === 'imported-legacy' || leaseMarked || this.wasReturnedUnstarted(op.operation_id)));
       if (!custody || op.policy_verdict_json) return { retired: false, refusal: 'not-held' };
       const children = this.db.prepare('SELECT * FROM telegram_origin_children WHERE operation_id=?').all(op.operation_id) as DbChild[];
       if (!children.length || children.some(child => child.state !== 'queued')) return { retired: false, refusal: 'in-flight' };
