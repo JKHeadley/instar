@@ -369,6 +369,8 @@ export interface MobileConversationRouteDeps {
   /** `mobilePairing.native.media.enabled`, resolved at boot. */
   mediaEnabled?: boolean;
   machineId: () => string;
+  /** Whether this server can answer a "Catch me up" tap now; the page shows the button only then. */
+  catchUp?: () => boolean;
   /**
    * Chief of Staff (docs/specs/chief-of-staff-topic.md §1.4): the pinned conversation key and the tree. Absent
    * where the feature is off. Served only to owner-role callers (a team or MSP phone sees neither field).
@@ -931,7 +933,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     if (req.query.scope !== 'pool' || person?.role === 'team') {
       const m = mergeConversationPages([local], limit);
       const rows = withTree(withFields(visible(m.rows), false));
-      res.json({ ownerProjectionVersion: 1, conversations: rows, nextCursor: m.nextCursor, listCoverageComplete: !local.partial, ...pinnedOut(rows), ...listPinsOut(rows, []), ...ownerNote, ...totals(rows, beyondLocal(m.rows, m.nextCursor !== null)) });
+      res.json({ ownerProjectionVersion: 1, ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: rows, nextCursor: m.nextCursor, listCoverageComplete: !local.partial, ...pinnedOut(rows), ...listPinsOut(rows, []), ...ownerNote, ...totals(rows, beyondLocal(m.rows, m.nextCursor !== null)) });
       return;
     }
     // Pool read (§4.8): every answering machine's own page after the same cursor, merged on the
@@ -995,7 +997,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     // The URL resolver can omit registered computers that have no usable endpoint.
     const registeredComputersCovered = deps.pool?.listPoolMachines?.().every((p) => p.machineId === self || peers.answered.has(p.machineId)) ?? true;
     const listCoverageComplete = !local.partial && peers.allAnswered && registeredComputersCovered && peers.results.every((p) => p.complete);
-    res.json({ ownerProjectionVersion: 1, conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor: m.nextCursor, listCoverageComplete, ...ownerNote, pool: { failed: peers.failed, ...(req.query.waiting === '1' ? waitingOut(peers, first?.waiting) : {}) }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
+    res.json({ ownerProjectionVersion: 1, ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor: m.nextCursor, listCoverageComplete, ...ownerNote, pool: { failed: peers.failed, ...(req.query.waiting === '1' ? waitingOut(peers, first?.waiting) : {}) }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
     } catch (error) {
       if (error instanceof Error && error.message === 'work-card-visibility-unavailable') {
         res.status(503).json({ error: 'work-card-visibility-unavailable', detail: 'Work card visibility is not ready. Try this read again.' });
