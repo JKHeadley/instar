@@ -26,6 +26,7 @@ import { ownerNeedsAskKey, type OwnerNeedsAskIdentity, type OwnerNeedsWithdrawal
 import type { TapAnswer } from '../messaging/settledCard.js';
 import { COS_NOT_YET, COS_YES_CLOSE } from './WorkCardStore.js';
 import { resolveOwnerNeedsWaitIdentity, waitKindOf, NOT_YET_DAYS, decideAsk, type WaitMeasured, currentWaitRef, waitEpisodeId, type WaitKind, type ProjectQuestionInput, type ProjectQuestionResult, type CurrentWait, waitCardId, type WaitCardProject } from './ChiefOfStaffWaitCards.js';
+import { FRESH_FOR_WAKE_MS } from './MomentumCaptureService.js';
 import { opensTelegramConversation } from './messageLinks.js';
 import { findGraduation, measureGraduation, type GraduationRecord } from './ChiefOfStaffGraduation.js';
 import crypto from 'node:crypto';
@@ -1297,12 +1298,19 @@ export class ChiefOfStaffLoop {
     // 10 s limit: the projection also reads the clock, loop health, config and the progress sample, which
     // would otherwise stay frozen for as long as the journal is unchanged. abs(): a clock set back must not extend it.
     if (existing && Math.abs(at - existing.at) < 10_000) return existing.value;
-    const { complete, recent, momentumProjects } = union;
+    const { complete, recent, momentumProjects, momentumObservations } = union;
     const enrolled = new Set(momentumProjects);
     const pacing = this.d.dashboardMomentumPacing?.() ?? null;
+    // The observation is as old as the journal this list was read from. A stall counts for as long as in the detail view.
+    const pacingFor = (key: string): MomentumPacingInput | null => {
+      const seen = momentumObservations?.[key];
+      if (!pacing || !enrolled.has(key) || !seen) return enrolled.has(key) ? pacing : null;
+      const aged = seen.state === 'stalled' && at - seen.at > FRESH_FOR_WAKE_MS;
+      return { ...pacing, observation: aged ? { ...seen, state: 'other' } : seen };
+    };
     const value = {
       ...this.statusFrom(() => recent),
-      projects: this.summarizeProjects(complete ?? recent, (key) => enrolled.has(key) ? pacing : null),
+      projects: this.summarizeProjects(complete ?? recent, pacingFor),
       coverageComplete: complete !== null,
       checkInHours: this.d.config().operatorLeaseHours,
     };

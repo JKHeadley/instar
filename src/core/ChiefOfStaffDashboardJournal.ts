@@ -8,6 +8,7 @@ import {
 import { journalSourceSnapshot } from './CreationPlacementSnapshot.js';
 import { PROJECT_MOMENTUM_KIND_REGISTRATION, PROJECT_MOMENTUM_RECORD_KIND, PROJECT_MOMENTUM_STORE_KEY } from './ProjectMomentumRecords.js';
 import { createMomentumUnionReader } from './ProjectMomentumUnion.js';
+import { momentumRetryObservation } from './MomentumCaptureService.js';
 import { enrolledKeys } from './MomentumStopgapBridge.js';
 import { ReplicatedKindRegistry } from './ReplicatedRecordEnvelope.js';
 import { ReplicatedPeerStreamReader } from './ReplicatedPeerStreamReader.js';
@@ -16,6 +17,8 @@ export interface ChiefOfStaffDashboardUnion {
   complete: UnionEntry[] | null;
   recent: UnionEntry[];
   momentumProjects?: string[];
+  /** What Momentum last found for each of these projects, from the same read: the detail view uses it too. */
+  momentumObservations?: Record<string, NonNullable<ReturnType<typeof momentumRetryObservation>>>;
 }
 
 interface ReadOptions {
@@ -71,6 +74,7 @@ export function readChiefOfStaffDashboardJournal({ stateDir, machineId, knownVer
     : null;
 
   let momentumProjects: string[] | undefined;
+  const momentumObservations: ChiefOfStaffDashboardUnion['momentumObservations'] = {};
   if (momentumBefore && momentumBefore.bytes <= DASHBOARD_SOURCE_MAX_BYTES) {
     const fold = peerReader.loadAllOriginRecordsWithCoverage(PROJECT_MOMENTUM_STORE_KEY, momentumBefore.files);
     const union = createMomentumUnionReader({
@@ -83,13 +87,18 @@ export function readChiefOfStaffDashboardJournal({ stateDir, machineId, knownVer
       selfMachineId: machineId,
     })();
     if (union.complete && momentumBefore.version === momentumSource()?.version) {
-      momentumProjects = enrolledKeys(union.entries, Date.now());
+      const now = Date.now();
+      momentumProjects = enrolledKeys(union.entries, now);
+      for (const key of momentumProjects) {
+        const observation = momentumRetryObservation(union.entries, key, now);
+        if (observation) momentumObservations[key] = observation;
+      }
     }
   }
   return {
     unchanged: false,
     version: complete && !ownRecent.ioFailed && (!includeMomentum || momentumProjects !== undefined) ? before : null,
-    union: { complete, recent, momentumProjects },
+    union: { complete, recent, momentumProjects, ...(momentumProjects ? { momentumObservations } : {}) },
   };
 }
 

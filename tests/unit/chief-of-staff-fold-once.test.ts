@@ -6,10 +6,12 @@
 import { describe, it, expect } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import {
-  chiefOfStaffRecordStoreSchema, buildCheckEvent, buildIntent, buildOutcome,
+  chiefOfStaffRecordStoreSchema, buildBindingPut, buildCheckEvent, buildIntent, buildOutcome,
   foldProjectCheckState, projectCheckFolds, type UnionEntry,
 } from '../../src/core/ChiefOfStaffStore.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS } from '../../src/core/ChiefOfStaffLoop.js';
+// @ts-expect-error — plain-JS console module
+import { chiefOfStaffNeedRows } from '../../dashboard/console/needs-model.js';
 
 const hlc = (physical: number, logical = 0, node = 'm_a'): HlcTimestamp => ({ physical, logical, node });
 const ctx = () => ({ countDroppedField: () => {}, countJailReject: () => {} });
@@ -92,5 +94,54 @@ describe('ChiefOfStaffLoop.dashboardSnapshot', () => {
     expect(second).not.toBe(first);
     change();
     expect(await l.dashboardSnapshot()).not.toBe(second);
+  });
+});
+
+describe('the list and the detail view of a project that is tried again', () => {
+  const NOW = T0 + 6 * H;
+  const seen = (state: 'stalled' | 'waiting' | 'other', at = NOW - 60_000) => ({ at, state, reason: state === 'stalled' ? 'No change on a step.' : '' });
+  const unknown = (ck: string, h: number) => entry(buildCheckEvent({ conversationKey: ck, verdict: 'unknown', evidenceHash: 'a'.repeat(64), evidenceIds: [], progressSeen: false, machine: 'm_a', at: iso(T0 + h) }), hlc(h));
+  const project = (ck: string, settled: 'started' | 'lost') => [
+    entry(buildBindingPut({ conversationKey: ck, goal: `Sample ${ck}`, checkCadenceHours: 24, doneDefinition: [{ id: 'a', kind: 'judgment', text: 'Done' }], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: iso(T0) } as never), hlc(0)),
+    unknown(ck, 1 * H), ...[1, 2, 3, 4].flatMap((n) => attempt(ck, n, n * H, settled)), unknown(ck, 5 * H),
+  ];
+  /** Both views over the same records, as server.ts wires them, and the rows the owner gets. */
+  async function views(found: Record<string, ReturnType<typeof seen>> | undefined, followed: string[] | undefined, settled: 'started' | 'lost' = 'started') {
+    const union = [...project(A, settled), ...project(B, settled)];
+    const l = new ChiefOfStaffLoop({
+      now: () => NOW, machineId: 'm1', enabled: () => true, holdsLease: () => true, config: () => CHIEF_OF_STAFF_LOOP_DEFAULTS,
+      momentumPacing: (key: string) => followed?.includes(key) ? { ...(found?.[key] ? { observation: { ...found[key], state: found[key].state === 'stalled' && NOW - found[key].at > 15 * 60_000 ? 'other' : found[key].state } } : {}) } : null,
+      dashboardMomentumPacing: () => ({}),
+      journal: { loadUnion: () => union, readDashboard: async () => ({ complete: union, recent: union, momentumProjects: followed, momentumObservations: found }) },
+    } as unknown as ConstructorParameters<typeof ChiefOfStaffLoop>[0]);
+    const { projects } = await l.dashboardSnapshot();
+    const list = Object.fromEntries(projects.map((p) => [p.conversationKey, p.parked]));
+    const detail = Object.fromEntries([A, B].map((key) => [key, (l.projectDetail(key) as { state: { parked: boolean } }).state.parked]));
+    const rows = chiefOfStaffNeedRows({ ok: true, data: { lease: { live: true }, projects } }, NOW).map((r: { key: string }) => r.key);
+    return { list, detail, rows };
+  }
+
+  it('says of a followed project in both views that it is not parked, and gives the owner no row', async () => {
+    const { list, detail, rows } = await views({ [A]: seen('stalled'), [B]: seen('other') }, [A, B]);
+    expect(list).toEqual({ [A]: false, [B]: false });
+    expect(detail).toEqual(list);
+    expect(rows.filter((k: string) => k.includes('parked'))).toEqual([]);
+  });
+
+  it('keeps a project parked that Momentum does not follow, and never lends it what was found for another', async () => {
+    const { list, detail, rows } = await views({ [A]: seen('stalled'), [B]: seen('stalled') }, [A]);
+    expect(list).toEqual({ [A]: false, [B]: true });
+    expect(detail).toEqual(list);
+    expect(rows.filter((k: string) => k.includes('parked'))).toEqual([`need:cos:parked:${B}`]);
+    // Followed, but nothing was found for B.
+    expect((await views({ [A]: seen('stalled') }, [A, B])).list).toEqual({ [A]: false, [B]: true });
+  });
+
+  it('counts a stall no longer than the detail view does, and falls back to today without the whole reading', async () => {
+    const old = NOW - 16 * 60_000;
+    const { list, detail } = await views({ [A]: seen('stalled'), [B]: seen('stalled', old) }, [A, B], 'lost');
+    expect(list).toEqual({ [A]: false, [B]: true });
+    expect(detail).toEqual(list);
+    expect((await views(undefined, undefined)).list).toEqual({ [A]: true, [B]: true });
   });
 });
