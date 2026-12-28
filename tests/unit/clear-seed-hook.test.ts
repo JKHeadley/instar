@@ -103,8 +103,9 @@ describe('clear-seed hook (§9.2 rung 1)', () => {
     run({ source: 'clear', session_id: SID }, { CLAUDE_ENV_FILE: envFile });
     // Claude Code reads the file before each command. Linux machines without zsh check the bash half.
     for (const shell of ['bash', ...(fs.existsSync('/bin/zsh') ? ['/bin/zsh'] : [])]) {
-      const r = spawnSync(shell, ['-c', '. "$1"; n=$(ls logs/*A7* logs/*a7x* 2>/dev/null | wc -l); echo $n', shell, envFile], { cwd: projectDir, timeout: 20_000 });
-      expect(`${r.stdout}${r.stderr}`.trim(), shell).toBe('1');
+      const r = spawnSync(shell, ['-c', '. "$1"; n=$(ls logs/*A7* logs/*a7x* 2>/dev/null | wc -l); echo $n "tmux:${TMUX-}${TMUX_PANE-}"', shell, envFile], { cwd: projectDir, timeout: 20_000, env: { ...process.env, TMUX: '/tmp/shared,1,0', TMUX_PANE: '%1' } });
+      // With TMUX set, a script's own tmux folder would lead to the machine's real sessions.
+      expect(`${r.stdout}${r.stderr}`.trim().replace(/\s+/g, ' '), shell).toBe('1 tmux:');
     }
   });
 

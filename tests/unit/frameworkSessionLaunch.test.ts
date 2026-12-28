@@ -212,6 +212,10 @@ describe('frameworkSessionLaunch.buildInteractiveLaunch', () => {
         'check_for_update_on_startup=false',
         '-c',
         'notice.hide_rate_limit_model_nudge=true',
+        '-c',
+        'shell_environment_policy.set.TMUX=""',
+        '-c',
+        'shell_environment_policy.set.TMUX_PANE=""',
       ]);
     });
 
@@ -680,6 +684,17 @@ describe('frameworkSessionLaunch — per-agent codex threadline MCP override', (
     }
     // Headless: the override precedes the positional prompt.
     expect(headless.argv.indexOf('notice.hide_rate_limit_model_nudge=true')).toBeLessThan(headless.argv.length - 1);
+  });
+
+  it('both codex launch modes keep TMUX from the shell commands of the session', () => {
+    const headless = buildHeadlessLaunch('codex-cli', { binaryPath: '/usr/local/bin/codex', prompt: 'x' });
+    const interactive = buildInteractiveLaunch('codex-cli', { binaryPath: '/usr/local/bin/codex' });
+    for (const argv of [headless.argv, interactive.argv]) {
+      for (const option of ['shell_environment_policy.set.TMUX=""', 'shell_environment_policy.set.TMUX_PANE=""']) {
+        expect(argv[argv.indexOf(option) - 1]).toBe('-c');
+      }
+    }
+    expect(headless.argv.at(-1)).toBe('x');
   });
 
   it('headless codex omits the override when not set', () => {
