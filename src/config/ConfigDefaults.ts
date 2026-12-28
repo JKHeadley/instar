@@ -2120,8 +2120,6 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
     // (closureDryRun) until the maturation ladder graduates them.
     promiseReview: {
       closureDryRun: true,
-      // The one sentence about a given-up promise is only recorded at first; no session is asked to say it.
-      noteDryRun: true,
       batchSize: 30,
       maxClosuresPerRun: 15,
       maxClosuresPerDay: 60,

@@ -4179,7 +4179,6 @@ export interface InstarConfig {
     promiseReview?: {
       enabled?: boolean;
       closureDryRun?: boolean;
-      noteDryRun?: boolean;
       oldAfterDays?: number;
       batchSize?: number;
       maxClosuresPerRun?: number;

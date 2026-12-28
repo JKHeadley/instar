@@ -225,9 +225,8 @@ export interface Commitment {
   /** How often it got a new day, and the last reason (from the second one on: what is missing and who does it). */
   reviewDateCount?: number;
   reviewDateReason?: string;
-  /** Given up, but the person was told of it: this sentence stands in the next note of that conversation, then the row closes. */
-  noteLine?: string;
-  noteLineAt?: string;
+  /** The review found that a person was told of it. It stays, so no later run gives it up as a promise that nobody knew of. */
+  personWasTold?: true;
   /** The person's message this promise answers, found later by the review. Kept apart from `sourceMessageId`, which opens a work card. */
   askedMessageId?: string;
   /** True when the promise review wrote `supersededBy` (reopen then clears it). */
@@ -1480,8 +1479,7 @@ export class CommitmentTracker extends EventEmitter {
     /** A would-apply closure: recorded in shadowClosures so shadow mode counts the same caps, durably. */
     shadowClosure?: boolean;
     redate?: { at: string; reason: string };
-    /** `undefined` leaves the waiting sentence as it is; `null` takes it back. */
-    noteLine?: string | null;
+    told?: true;
     askedMessageId?: string;
     /** Re-validates against the row as it is NOW before a priority write. */
     guard?: (current: Commitment) => boolean;
@@ -1496,7 +1494,7 @@ export class CommitmentTracker extends EventEmitter {
       reviewCount: (c.reviewCount ?? 0) + 1,
       reviewRunId: stamp.runId,
       ...(stamp.redate ? { reviewDateAt: stamp.redate.at, reviewDateReason: stamp.redate.reason.slice(0, 500), reviewDateCount: (c.reviewDateCount ?? 0) + 1 } : {}),
-      ...(stamp.noteLine === null ? { noteLine: undefined, noteLineAt: undefined } : stamp.noteLine ? { noteLine: stamp.noteLine, noteLineAt: stamp.at } : {}),
+      ...(stamp.told ? { personWasTold: true as const } : {}),
       ...(stamp.askedMessageId ? { askedMessageId: stamp.askedMessageId } : {}),
       ...(stamp.priority ? {
         priority: stamp.priority,

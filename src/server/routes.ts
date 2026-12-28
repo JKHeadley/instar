@@ -45283,7 +45283,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       service: () => ctx.orderRuntime?.service ?? null,
       ticker: () => ctx.orderRuntime?.ticker ?? null,
       selfMachineId: selfId,
-      noteLineFor: (key) => (/^telegram:\d{1,15}$/.test(key) ? getPromiseReview()?.noteLineFor(Number(key.slice(9))) ?? null : null),
       waitingPromises: (key) => {
         if (!/^telegram:\d{1,15}$/.test(key)) return [];
         const topicId = Number(key.slice(9));

@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { summarizeCommitments, MAX_COMMITMENTS } from '../../src/server/mobileOpsRoutes.js';
 import { buildPromisesPage, actionsFor, storyOf, priorityOf } from '../../dashboard/console/promises-model.js';
-import { clampReplicatedRow } from '../../src/core/CommitmentsSync.js';
+import { buildCommitmentsSyncPage, clampReplicatedRow } from '../../src/core/CommitmentsSync.js';
 import { applyOwnerMutation } from '../../src/core/CommitmentMutation.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
@@ -104,6 +104,13 @@ describe('replication and owner routing', () => {
     expect(String(out.priorityReason).length).toBe(200);
     const fine = { id: 'CMT-2', owner: 'agent', blockedOn: 'none', priority: 'high', closedBy: 'promise-review' } as never;
     expect(clampReplicatedRow(fine)).toBe(fine);
+  });
+
+  it('a sentence that an older version left on a promise is neither taken over nor sent on', () => {
+    const old = { id: 'CMT-3', owner: 'agent', blockedOn: 'none', status: 'pending', noteLine: 'The list does not come.', noteLineAt: '2026-01-01T00:00:00.000Z' } as never;
+    expect(clampReplicatedRow(old)).toEqual({ id: 'CMT-3', owner: 'agent', blockedOn: 'none', status: 'pending' });
+    const page = buildCommitmentsSyncPage({ sinceSeq: 0 }, { ownMachineId: 'm_self', records: [old], advert: { incarnation: 'i', replicationSeq: 1 } });
+    expect(page.records).toEqual([{ id: 'CMT-3', owner: 'agent', blockedOn: 'none', status: 'pending', originMachineId: 'm_self' }]);
   });
 
   it('a forwarded PATCH carries priority to its owner, and a forwarded deliver carries evidence', async () => {
