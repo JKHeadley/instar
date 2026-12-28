@@ -248,7 +248,7 @@ describe('SessionManager async hot-path helper twins (§A)', () => {
     }
   });
 
-  it('a sync probe takes the table the shared async read just fetched, for 2 s from its start', async () => {
+  it('a sync probe takes the table the shared async read just fetched, for 2 s', async () => {
     let now = 1_000_000;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
     try {
@@ -262,6 +262,29 @@ describe('SessionManager async hot-path helper twins (§A)', () => {
       now += 1;
       expect(probes(manager).hasActiveProcesses('s')).toBe(false); // its own fresh read
       expect(psCalls()).toHaveLength(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('after a warm-up the sync probes start no ps, even when that ps took longer than the table lives', async () => {
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const asyncPs = () => asyncCalls.filter((c) => c.cmd === 'ps').length;
+    try {
+      asyncHandlers = { ps: () => { now += 4_400; return { ok: ACTIVE_TREE }; } };
+      syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: IDLE_TREE }) };
+      await manager.warmProcessTable();
+      expect(probes(manager).hasActiveProcesses('s')).toBe(true);
+      probes(manager).descendantCpuSeconds('s');
+      expect(psCalls()).toHaveLength(0);
+
+      now += 999;
+      await manager.warmProcessTable();
+      expect(asyncPs()).toBe(1); // young enough for one more session, however long that ps took
+      now += 1;
+      await manager.warmProcessTable();
+      expect(asyncPs()).toBe(2); // read anew before it runs out between two probes
     } finally {
       clock.mockRestore();
     }

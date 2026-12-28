@@ -689,7 +689,7 @@ describe('SessionReaper — Build-Session Yield Safety (ACT-839): pre-kill dirty
 });
 
 describe('SessionReaper — the pass lets other work run', () => {
-  it('lets waiting work run between two sessions instead of reading all of them in one go', async () => {
+  it('before each session lets waiting work run, then has the process table read without blocking', async () => {
     const order: string[] = [];
     const sessions = ['s1', 's2', 's3'].map((id) => mkSession({ id, tmuxSession: id }));
     const h = harness({
@@ -700,9 +700,10 @@ describe('SessionReaper — the pass lets other work run', () => {
           setImmediate(() => order.push(`work after ${tmuxSession}`));
           return IDLE_FRAME;
         },
+        warmProcessTable: async () => { order.push('table'); },
       },
     });
     await h.reaper.tick();
-    expect(order.slice(0, 5)).toEqual(['s1', 'work after s1', 's2', 'work after s2', 's3']);
+    expect(order.slice(0, 8)).toEqual(['table', 's1', 'work after s1', 'table', 's2', 'work after s2', 'table', 's3']);
   });
 });
