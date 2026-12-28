@@ -119,7 +119,7 @@ export interface NoticeInput {
   /** Why a one-tap ask was used instead of moving automatically. */
   askReason?: 'pinned' | 'replay';
   /** A waiting notice for a session being restarted on its own sign-in (spec stale-process-login-expired), or one no model could be asked about. */
-  waitingReason?: 'restarting-sign-in' | 'nobody-asked';
+  waitingReason?: 'restarting-sign-in' | 'nobody-asked' | 'not-looked-yet' | 'receipt-only';
 }
 
 export function renderNotice(n: NoticeInput): string {
@@ -128,6 +128,13 @@ export function renderNotice(n: NoticeInput): string {
   }
   if (n.kind === 'waiting' && n.waitingReason === 'restarting-sign-in') {
     return `${lead(n.count)} yet. The session got stuck on an old sign-in, so I'm restarting it on its own sign-in, which still works. I'll tell you here if that doesn't fix it.`;
+  }
+  if (n.kind === 'waiting' && n.waitingReason === 'receipt-only') {
+    return `I told you I'd got your last ${n.count > 1 ? `${n.count} messages` : 'message'}, but there's no result yet, and for ten minutes I've seen no work on it.`;
+  }
+  // Nobody has looked at the session yet: the line says what is true without a look, and nothing more.
+  if (n.kind === 'waiting' && n.waitingReason === 'not-looked-yet') {
+    return `I haven't answered your last ${n.count > 1 ? `${n.count} messages` : 'message'} yet.`;
   }
   if (n.kind === 'waiting' && n.waitingReason === 'nobody-asked') {
     return `I haven't answered your last ${n.count > 1 ? `${n.count} messages` : 'message'} yet. The session is still running.`;

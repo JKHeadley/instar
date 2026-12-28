@@ -132,6 +132,16 @@ standby line, as the first send does); if none remain, the retry is cancelled
 reply that lands between sweeps drops the retry (`notice-dropped: answered`, incidents log only),
 and a tap and a retry cannot run at once.
 
+**Changed 2026-12-28: every minute, and never the same line twice.** The quick tries are now at
+0 s, 30 s and 90 s. A parked notice is tried about every minute for its first hour, and only then at
+the growing spacing below. Each try goes out under its own number, which is stored first. Before
+the next try, what became of the last one is read from its send record. Delivered: the notice is
+done. Still under way: it is looked at again a minute later. Unknown, or open for ten minutes: it may
+have arrived, so it is not sent again and the phone is told (2.3). Only a try that did not go out is
+followed by a new one. On the machine that sends, the general recovery of held messages leaves these
+notices alone, so a notice has one carrier and cannot turn up after the answer. The five-minute check
+(never-silent-conversation, section on the first build) makes these tries too, beside the sweep.
+
 **Parked, not abandoned.** When the conversation retries are used up, the notice is `parked`.
 A parked notice gets late attempts on the conversation, spaced 10 minutes after its
 last attempt and doubling after each failed late attempt, up to a 6-hour spacing. A late attempt
