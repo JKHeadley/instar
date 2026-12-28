@@ -819,6 +819,71 @@ describe('coordinator — a second lane beside the preferred peer', () => {
       } finally { c.svc.shutdown(); }
     });
 
+    describe('the preferred peer rests, so this machine tests every change', () => {
+      const rests = async (more: Record<string, unknown> = {}, files?: Record<number, string[] | undefined>) => {
+        const c = await lane({ prs: [], second: null, ...(files ? { files } : {}) });
+        Object.assign(c.policy, { reserveOrdinaryForPreferredPeer: false, secondLaneOutside: program, ...more });
+        c.svc.setPeerWiring({ peers: () => [] });
+        for (const pr of [1, 2, 3]) await c.svc.request(pr);
+        await c.runTimers();
+        return c;
+      };
+      const input = (c: Awaited<ReturnType<typeof rests>>, i: number) => JSON.parse(fs.readFileSync(c.spawned[i].inputPath, 'utf-8')) as Record<string, unknown>;
+
+      it('each one is tested outside with no other run beside it, one after the other, and its green lands like any', async () => {
+        const c = await rests();
+        try {
+          expect(c.local()).toEqual([1]);
+          expect(input(c, 0)).toMatchObject({ pr: 1, outside: program });
+          await c.localEnds({ outside: note });
+          await c.settle();
+          expect(c.landed).toEqual([1]);
+          expect(c.events('second-lane-green-waits')).toEqual([]);
+          expect(input(c, 1)).toMatchObject({ pr: 2, baseSha: c.main[1], outside: program });
+          expect([c.spawned.length, c.peerRuns()]).toEqual([2, []]);
+        } finally { c.svc.shutdown(); }
+      });
+
+      it('while that machine still answers it gets the change, as before, and nothing goes out', async () => {
+        const c = await lane({ prs: [], second: null });
+        Object.assign(c.policy, { reserveOrdinaryForPreferredPeer: false, secondLaneOutside: program });
+        try {
+          for (const pr of [1, 2]) await c.svc.request(pr);
+          await c.runTimers();
+          expect(c.peerRuns()).toEqual([1]);
+          expect(c.local()).toEqual([]);
+        } finally { c.svc.shutdown(); }
+      });
+
+      it.each(['outside-red', 'outside-incomplete'] as const)('after %s this machine tests the change itself, once', async (reason) => {
+        const c = await rests();
+        try {
+          await c.finish(0, back(reason));
+          await c.settle();
+          expect(input(c, 1).pr).toBe(1);
+          expect(input(c, 1)).not.toHaveProperty('outside');
+          await c.localEnds({}, 1);
+          await c.settle();
+          expect(c.landed).toEqual([1]);
+          // The next one goes out again after a red; after silence nothing does for an hour.
+          expect(input(c, 2).pr).toBe(2);
+          expect(input(c, 2).outside).toBe(reason === 'outside-red' ? program : undefined);
+        } finally { c.svc.shutdown(); }
+      });
+
+      it.each<[string, Record<string, unknown>, string[]]>([
+        ['no program is named', { secondLaneOutside: undefined }, ['src/part1.ts']],
+        ['it is not said plainly that the peer rests', { reserveOrdinaryForPreferredPeer: undefined }, ['src/part1.ts']],
+        ['the change is one of the test program itself', {}, ['src/localVerify/a.ts']],
+      ])('runs here as before when %s', async (_name, more, files) => {
+        const c = await rests(more, { 1: files });
+        try {
+          expect(c.local()).toEqual([1]);
+          expect(input(c, 0)).not.toHaveProperty('outside');
+        } finally { c.svc.shutdown(); }
+      });
+    });
+
     it('after silence the first machine tests the change, once, and nothing goes out for an hour', async () => {
       const c = await outside({ prs: [1, 2, 3, 4] });
       try {
