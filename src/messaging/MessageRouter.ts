@@ -266,6 +266,21 @@ export class MessageRouter implements IMessageRouter {
   /** §D.5: the per-machine relay queue (null without cross-machine deps). */
   private relayQueue: CrossMachineRelayQueue | null = null;
 
+  /** What the last stop left open, as far as the index names it: there at once. `notNamed` has the rest. */
+  private async namedByIndex(): Promise<MessageEnvelope[]> {
+    try { return await this.store.queryUnfinishedFromIndex?.(this.config.localAgent) ?? []; } catch (err) {
+      // @silent-fallback-ok: said here, and the read of every stored letter finds them all
+      console.warn(`[message-router] the index of letters cannot be read; the start waits for the read of every stored letter: ${err instanceof Error ? err.message : err}`);
+      return [];
+    }
+  }
+
+  /** The rest, from the read of every stored letter: that takes minutes in a large store. */
+  private async notNamed(named: MessageEnvelope[]): Promise<MessageEnvelope[]> {
+    const ids = new Set(named.map((e) => e.message.id));
+    return (await this.unfinishedInbox()).filter((e) => !ids.has(e.message.id));
+  }
+
   private unfinishedInbox(): Promise<MessageEnvelope[]> {
     return this.store.queryUnfinishedInbox?.(this.config.localAgent) ?? this.store.queryInbox(this.config.localAgent);
   }
@@ -274,14 +289,20 @@ export class MessageRouter implements IMessageRouter {
   async startRelayQueue(): Promise<void> {
     if (!this.relayQueue) return;
     this.relayQueue.start();
-    try {
-      const all = await this.unfinishedInbox();
-      for (const env of all) {
-        if (env.delivery.phase === 'relaying' && env.message.from.machine === this.config.localMachine) this.relayQueue.enqueue(env);
+    const queue = this.relayQueue;
+    const relay = (letters: MessageEnvelope[]) => {
+      for (const env of letters) {
+        // One saved since the start is already in the queue: its own send put it there.
+        if (env.delivery.phase === 'relaying' && env.message.from.machine === this.config.localMachine
+          && Date.parse(env.message.createdAt) <= this.startedAt) queue.enqueue(env);
       }
-    } catch (err) {
+    };
+    const named = await this.namedByIndex();
+    relay(named);
+    // Not awaited: what comes after this step in a start does not wait for the whole store.
+    void this.notNamed(named).then(relay).catch((err) => {
       console.warn(`[message-router] relay queue boot sweep failed: ${err instanceof Error ? err.message : err}`);
-    }
+    });
   }
 
   private async setPhase(env: MessageEnvelope, to: MessageEnvelope['delivery']['phase'], reason: string, extra: Partial<MessageEnvelope['delivery']> = {}): Promise<void> {
@@ -432,10 +453,17 @@ export class MessageRouter implements IMessageRouter {
 
   /** Recover persisted unfinished attempts; the exclusive wrapper rereads state. */
   async recoverPendingRelayed(): Promise<void> {
-    let all: MessageEnvelope[] = [];
-    try { all = await this.unfinishedInbox(); } catch { return; } // @silent-fallback-ok: unreadable persisted state grants no delivery authority
-    const caught = all.filter((env) => this.caughtByTheStart(env)).sort((a, b) => Date.parse(a.message.createdAt) - Date.parse(b.message.createdAt));
     const words = new Set<string>();
+    const named = await this.namedByIndex();
+    await this.finishLeftOpen(named, words);
+    let rest: MessageEnvelope[];
+    try { rest = await this.notNamed(named); } catch { return; } // @silent-fallback-ok: unreadable persisted state grants no delivery authority
+    await this.finishLeftOpen(rest, words);
+  }
+
+  /** `words`: what has been handed over in this start, so that equal words go once. */
+  private async finishLeftOpen(all: MessageEnvelope[], words: Set<string>): Promise<void> {
+    const caught = all.filter((env) => this.caughtByTheStart(env)).sort((a, b) => Date.parse(a.message.createdAt) - Date.parse(b.message.createdAt));
     for (const env of caught) {
       const { from, to, subject, body } = env.message;
       const same = JSON.stringify([from.session, to.session, subject, body]);
@@ -443,6 +471,7 @@ export class MessageRouter implements IMessageRouter {
       if (words.has(same)) await this.setPhase(env, 'failed', 'an equal letter from the same sender is handed over instead');
       else { words.add(same); await this.deliverRelayed(env); }
     }
+    if (caught.length) console.log(`[message-router] ${caught.length} letter(s) that the last stop had caught are handed over, ${Math.round((Date.now() - this.startedAt) / 1000)} s after the start`);
     for (const env of all) {
       if (!env.delivery.deliveryPending) continue;
       if (['delivered', 'read', 'failed', 'expired', 'dead-lettered'].includes(env.delivery.phase)) continue;
@@ -1167,8 +1196,9 @@ export class MessageRouter implements IMessageRouter {
    * no letter waits for it, because it opens every stored letter. Until then such a report comes at its own time.
    */
   private heldReportIds(): Set<string> {
-    this.heldReportsRead ??= this.unfinishedInbox()
-      .then((all) => { for (const e of all) if (e.delivery.heldUntil !== undefined) this.heldReports.add(e.message.id); })
+    const note = (letters: MessageEnvelope[]) => { for (const e of letters) if (e.delivery.heldUntil !== undefined) this.heldReports.add(e.message.id); };
+    this.heldReportsRead ??= this.namedByIndex()
+      .then((named) => { note(named); return this.notNamed(named); }).then(note)
       .catch((err) => {
         // @silent-fallback-ok: the next letter reads again, and each report still comes at its own time
         this.heldReportsRead = null;
