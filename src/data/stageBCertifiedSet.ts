@@ -328,6 +328,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "LLM-provider plumbing reached through a dynamic import in a certified module; shared across every internal LLM feature and certified by its own suites — binding it would re-freeze releases on unrelated provider churn"
     },
     {
+      "file": "src/core/macKeychainTarget.ts",
+      "reason": "Resolves Mac keychain file locations for credential storage, including the excluded macKeychainWrite helper. It has no inbound delivery, composer or session lifecycle behavior."
+    },
+    {
       "file": "src/core/macKeychainWrite.ts",
       "reason": "macOS keychain write helper reached only through the excluded SecretStore and GlobalSecretStore. It passes the master key on private stdin; no inbound-delivery or lifecycle logic, outside the Stage-B canaried path."
     },

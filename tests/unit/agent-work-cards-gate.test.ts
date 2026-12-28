@@ -362,6 +362,18 @@ describe('deliver', () => {
     const bad = t.gate.onDeliver(c, { evidence: 'x', itemId: 'nope' });
     expect(bad.refusal).toBe('unknown-item');
   });
+  it('a delivery on a card that waits for approval keeps its whole text; a delivery after the approval closes the card', () => {
+    const t = rig();
+    const c = t.commitment({ sourceConversationKey: 'telegram:42', sourceMessageId: '1', outward: true, milestones: ['Email sent'] });
+    t.gate.onRecorded(c);
+    const id = requestCardId('m_a', c.id);
+    const text = 'The draft is ready. '.repeat(60).trim();
+    expect(t.gate.onDeliver(c, { evidence: text, itemId: 'm1' })).toMatchObject({ evidenced: true, claimed: false, refusal: 'not-approved' });
+    expect(t.svc.tap(OWNER, id, { action: 'approve', materialHash: t.svc.view(id)!.card.materialHash }).ok).toBe(true);
+    expect(t.svc.claimDone({ kind: 'agent' }, id)).toMatchObject({ ok: false, error: 'result-not-recorded' });
+    expect(t.svc.view(id)!.card.evidence.map((e) => e.text)).toEqual([text]);
+    expect(t.gate.onDeliver(c, { evidence: 'The email was sent', itemId: 'm1' })).toMatchObject({ evidenced: true, claimed: true });
+  });
   it('a person-written card accepts the owner tap, and a delivery with evidence but no item writes a note only', () => {
     const t = rig();
     const c = t.commitment({ sourceConversationKey: 'telegram:42', sourceMessageId: '1' });

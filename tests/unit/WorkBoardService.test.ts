@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { WorkBoardService, resolveWorkBoardSettings, validateSettingsPatch, transcriptLineFor, lineIdFor, type WorkPrincipal } from '../../src/core/WorkBoardService.js';
-import { workCardRecordStoreSchema, sha256Hex, type UnionEntry } from '../../src/core/WorkCardStore.js';
+import { workCardRecordStoreSchema, buildRecord, sha256Hex, type UnionEntry } from '../../src/core/WorkCardStore.js';
 
 const OWNER: WorkPrincipal = { kind: 'person', personKey: 'justin', proof: 'pin', isOwner: true };
 const MEMBER: WorkPrincipal = { kind: 'person', personKey: 'adriana', proof: 'presence', isOwner: false };
@@ -178,6 +178,45 @@ describe('WorkBoardService — taps', () => {
     expect(t.svc.claimDone(AGENT, ns.cardId)).toMatchObject({ ok: false, error: 'not-started' });
     const o = t.svc.createCard(OWNER, card); if (!o.ok) throw new Error('create');
     expect(t.svc.claimDone(AGENT, o.cardId)).toMatchObject({ ok: false, error: 'evidence-missing' });
+  });
+  const approveNow = (t: ReturnType<typeof makeService>, id: string) => expect(t.svc.tap(OWNER, id, { action: 'approve', materialHash: t.svc.view(id)!.card.materialHash }).ok).toBe(true);
+  it('evidence from before the approval stays on the card but cannot close it; the result recorded after it does', () => {
+    const t = makeService();
+    const r = t.svc.createCard(AGENT, { ...card, outward: true }); if (!r.ok) throw new Error('create');
+    expect(t.svc.addEvidence(AGENT, r.cardId, { itemId: 'd1', text: 'venue B is free on the day' }).ok).toBe(true);
+    approveNow(t, r.cardId);
+    expect(t.svc.claimDone(AGENT, r.cardId)).toMatchObject({ ok: false, status: 409, error: 'result-not-recorded', detail: { items: ['d1'] } });
+    expect(t.svc.view(r.cardId)!.card.done).toBe(false);
+    expect(t.svc.view(r.cardId)!.card.evidence.map((e) => e.text)).toEqual(['venue B is free on the day']);
+    expect(t.svc.addEvidence(AGENT, r.cardId, { itemId: 'd1', text: 'booked venue B, confirmation 4471' }).ok).toBe(true);
+    expect(t.svc.claimDone(AGENT, r.cardId).ok).toBe(true);
+    expect(t.svc.view(r.cardId)!.status).toBe('done');
+  });
+  it('after a withdrawn and renewed approval the result is recorded once more', () => {
+    const t = makeService();
+    const r = t.svc.createCard(AGENT, { ...card, outward: true }); if (!r.ok) throw new Error('create');
+    approveNow(t, r.cardId);
+    expect(t.svc.addEvidence(AGENT, r.cardId, { itemId: 'd1', text: 'booked venue B' }).ok).toBe(true);
+    expect(t.svc.tap(OWNER, r.cardId, { action: 'withdraw-approval' }).ok).toBe(true);
+    approveNow(t, r.cardId);
+    expect(t.svc.claimDone(AGENT, r.cardId)).toMatchObject({ ok: false, error: 'result-not-recorded' });
+    expect(t.svc.addEvidence(AGENT, r.cardId, { itemId: 'd1', text: 'venue B is still booked' }).ok).toBe(true);
+    expect(t.svc.claimDone(AGENT, r.cardId).ok).toBe(true);
+  });
+  it('a machine whose clock runs behind the tap records its result once more after the gap, and nothing is lost', () => {
+    const t = makeService();
+    const r = t.svc.createCard(AGENT, { ...card, outward: true }); if (!r.ok) throw new Error('create');
+    const at = Date.parse('2026-11-12T20:01:00Z'); // the machine of the tap is a minute ahead
+    const tap = buildRecord('tap', r.cardId, { action: 'approve', materialHash: t.svc.view(r.cardId)!.card.materialHash, by: { kind: 'person', personKey: 'justin', proof: 'pin', isOwner: true }, at: new Date(at).toISOString() })({ physical: at, logical: 0, node: 'm_b' }, 'm_b')!;
+    t.svc.apply([{ data: tap, origin: 'm_b' }]);
+    expect(t.svc.view(r.cardId)!.card.approvalValid).toBe(true);
+    expect(t.svc.addEvidence(AGENT, r.cardId, { itemId: 'd1', text: 'booked venue B' }).ok).toBe(true);
+    expect(t.svc.claimDone(AGENT, r.cardId)).toMatchObject({ ok: false, error: 'result-not-recorded', detail: { items: ['d1'], message: expect.stringContaining('record it as new evidence') } });
+    t.advance(61_000);
+    expect(t.svc.addEvidence(AGENT, r.cardId, { itemId: 'd1', text: 'booked venue B, confirmation 4471' }).ok).toBe(true);
+    expect(t.svc.claimDone(AGENT, r.cardId).ok).toBe(true);
+    expect(t.svc.view(r.cardId)!.status).toBe('done');
+    expect(t.svc.view(r.cardId)!.card.evidence.map((e) => e.text)).toEqual(['booked venue B', 'booked venue B, confirmation 4471']);
   });
   it('an edit that posts every field records only the field that changed', () => {
     const t = makeService();

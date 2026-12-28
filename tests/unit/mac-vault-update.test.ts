@@ -12,14 +12,19 @@ const fake = vi.hoisted(() => ({
 vi.mock('node:child_process', async (original) => ({
   ...await original<typeof import('node:child_process')>(),
   execFileSync(command: string, args: string[]) {
-    if (command !== 'security') throw new Error('Unexpected executable');
-    if (args[0] === 'list-keychains' || args[0] === 'default-keychain') return '';
+    if (command !== 'security' && command !== '/usr/bin/security') throw new Error('Unexpected executable');
+    if (args[0] === 'list-keychains') return '';
+    if (args[0] === 'default-keychain') return `"${process.execPath}"`;
     const id = args[args.indexOf('-a') + 1];
     const fail = (status: number | null): never => {
       throw Object.assign(new Error('Private command arguments'), { status });
     };
     switch (args[0]) {
       case 'find-generic-password':
+        if (!args.includes('-w')) {
+          if (!fake.items.has(id)) return fail(44);
+          return `keychain: "${process.execPath}"`;
+        }
         fake.events.push('read');
         if (fake.readFailure) {
           const status = fake.readFailure;
@@ -34,6 +39,7 @@ vi.mock('node:child_process', async (original) => ({
         fake.items.delete(id);
         return '';
       case 'add-generic-password':
+        if (args.at(-1) !== process.execPath) return fail(36);
         fake.events.push('write');
         if (fake.refuseSecond && fake.items.size === 1) return fail(36);
         if (fake.refuse || (fake.items.has(id) && !args.includes('-U'))) return fail(36);

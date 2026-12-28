@@ -261,6 +261,20 @@ describe('console PIN taps and the agent', () => {
     expect(ok.body.card.taps.at(-1).by.proof).toBe('console PIN');
   });
 
+  it('evidence sent before the Approve tap is kept but does not close the card; the result sent after it does', async () => {
+    const c = setup(); const card = agentCard(c.svc, { outward: true, doneWhen: [{ id: 'd1', text: 'Booked', certify: 'agent-may-certify' }] });
+    const record = (body: Record<string, unknown>) => request(c.app).post(`/work-board/cards/${card.id}/records`).set(bearer()).send(body);
+    expect((await record({ kind: 'evidence', itemId: 'd1', text: 'venue B is free on the day' })).status).toBe(200);
+    const tap = await request(c.app).post(`/work-board/cards/${card.id}/tap`).set(bearer()).send({ action: 'approve', materialHash: card.materialHash, titleHash: card.titleHash, pin: PIN });
+    expect(tap.status).toBe(200);
+    const claim = await record({ kind: 'claimed-done' });
+    expect(claim.status).toBe(409); expect(claim.body).toMatchObject({ error: 'result-not-recorded', items: ['d1'] });
+    expect(claim.body.message).toContain('older than the approval');
+    expect((await record({ kind: 'evidence', itemId: 'd1', text: 'booked venue B, confirmation 4471' })).status).toBe(200);
+    expect((await record({ kind: 'claimed-done' })).status).toBe(200);
+    expect(c.svc.view(card.id)!.status).toBe('done');
+  });
+
   it('a card written from the console with the PIN is person-written and needs no approval; without it, it is the agent\'s', async () => {
     const c = setup();
     const person = await request(c.app).post('/work-board/cards').set(bearer()).send({ ...CARD, pin: PIN });

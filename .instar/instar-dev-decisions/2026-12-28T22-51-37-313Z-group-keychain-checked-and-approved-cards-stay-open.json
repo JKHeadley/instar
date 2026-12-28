@@ -1,0 +1,165 @@
+{
+  "ts": "2026-12-28T22:51:37.313Z",
+  "slug": "group-keychain-checked-and-approved-cards-stay-open",
+  "headCommit": "80c90e9185abd25da0e553d63463032ddaf8addb",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 426,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/CredentialSwapExecutor.ts",
+      "src/core/OAuthRefresher.ts",
+      "src/core/WorkBoardService.ts",
+      "src/core/WorktreeKeyVault.ts",
+      "src/core/accountFollowMeCooperativeWipe.ts",
+      "src/core/macKeychainTarget.ts",
+      "src/core/macKeychainWrite.ts",
+      "src/data/stageBCertifiedSet.ts",
+      "src/monitoring/CredentialProvider.ts",
+      "src/remediation/RemediationKeyVault.ts",
+      "src/server/ProjectAppCustomSource.ts"
+    ],
+    "addedLines": 296,
+    "deletedLines": 130
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b6a6bf43cfcf3215e6049e6ff7b05448505bfe0e9360a3aca5d78ad192abfa44",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One check before a store or delete, and one comparison of two recorded times.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T22-51-13-031Z-group-keychain-checked-and-approved-cards-stay-open-c2925e85.json",
+      "hash": "c1ccdbd2c0c0c00b1faf5a415e75cd29b2d10efc",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-keychain-checked-and-approved-cards-stay-open.md",
+      "hash": "e30cb8e2532b76a34a96b9af75f83028484119a7",
+      "stagedHash": "e30cb8e2532b76a34a96b9af75f83028484119a7"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 41
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/CredentialSwapExecutor.ts",
+        "added": 36,
+        "deleted": 33,
+        "baseBlob": "6d7db57fb25f766d864006fe446eb884afe4161c",
+        "stagedBlob": "5730730d80a531dcc5544cdee2403523d1119127"
+      },
+      {
+        "path": "src/core/OAuthRefresher.ts",
+        "added": 56,
+        "deleted": 35,
+        "baseBlob": "2f4467011d7c9f746c69d305dd6e61bb5379342e",
+        "stagedBlob": "e49d3e3d76f3d3b825cb30757d81f33000791fa9"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 26,
+        "deleted": 3,
+        "baseBlob": "99242edc2af059538faf7d64783819b64cea64c4",
+        "stagedBlob": "8773d2dd3e96f4d62c52eebea52f8e8f5f3c294f"
+      },
+      {
+        "path": "src/core/WorktreeKeyVault.ts",
+        "added": 10,
+        "deleted": 9,
+        "baseBlob": "43916741896578ad8cfbe9d1355202fcb7e81099",
+        "stagedBlob": "5b8281ab28d5af090a092d48b15316c6af173690"
+      },
+      {
+        "path": "src/core/accountFollowMeCooperativeWipe.ts",
+        "added": 11,
+        "deleted": 5,
+        "baseBlob": "d90cfcad41839cdb39aaf42de3b204d088e2209d",
+        "stagedBlob": "68c9c9fa4a704bdd157904d320a3b3b29fa75de1"
+      },
+      {
+        "path": "src/core/macKeychainTarget.ts",
+        "added": 103,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "63ca7ffe858156e4aadd5d6e198ecee373536e35"
+      },
+      {
+        "path": "src/core/macKeychainWrite.ts",
+        "added": 7,
+        "deleted": 13,
+        "baseBlob": "1a8a923d65aaa9a438645a8ad9950c15935f25c7",
+        "stagedBlob": "647a3b63783018c5a4bc443a2a513d4ecdae2667"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "9f8fea55de1860b4b89692c610909272e75883e1",
+        "stagedBlob": "8c72d835f44ee62ce098cab2ebbd97e8e505f54e"
+      },
+      {
+        "path": "src/monitoring/CredentialProvider.ts",
+        "added": 30,
+        "deleted": 21,
+        "baseBlob": "958582f8e60070603d119523b6512458a3fd6a6f",
+        "stagedBlob": "1a5aa2230478bca4f3d8c51e3da26e2616d6c7d8"
+      },
+      {
+        "path": "src/remediation/RemediationKeyVault.ts",
+        "added": 10,
+        "deleted": 9,
+        "baseBlob": "d7a222e125d0aedcea618d2614df37981b44427a",
+        "stagedBlob": "2679fad9596eba06e1e942f0817252919d292f34"
+      },
+      {
+        "path": "src/server/ProjectAppCustomSource.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "68df82e7d70ed85e5670db66ba5fd67077df230a",
+        "stagedBlob": "ac3b4c57f94967d7873ff8e59631bf815c3222c3"
+      }
+    ]
+  }
+}

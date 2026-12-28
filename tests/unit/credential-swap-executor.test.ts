@@ -292,6 +292,23 @@ describe('CredentialSwapExecutor — the happy exchange (keychain-first, identit
     expect(journal.some((e) => e.phase === 'done')).toBe(true);
   });
 
+  it('records a completed swap even when staging cleanup is refused', async () => {
+    const km = memKeychain({ [claudeCredentialService(SLOT_A)]: blob(ACC_A), [claudeCredentialService(SLOT_B)]: blob(ACC_B) });
+    const led = makeLedger(stateDir);
+    const ex = makeExecutor({ km, ledger: led, resolveIdentity: identityFromMap(km) });
+    const res = await ex.swap(SLOT_A, SLOT_B);
+    const staging = km.services().find(s => s.startsWith('instar-credential-swap-staging-'))!;
+    const remove = km.exec.deleteService;
+    let attempts = 0;
+    km.exec.deleteService = async () => { attempts++; throw new Error('refused'); };
+    await ex.reverifyNow(SLOT_A, SLOT_B, ACC_B, ACC_A, staging, res.swapId!);
+    expect(attempts).toBe(2);
+    expect(led.getJournal().some(e => e.op === 'swap' && e.phase === 'done')).toBe(true);
+    expect(await ex.sweepOrphanStaging([staging])).toEqual([]);
+    km.exec.deleteService = remove;
+    expect(await ex.sweepOrphanStaging([staging])).toEqual([staging]);
+  });
+
   it('census #8: fires onSlotsChanged at commit with both swapped slots (in-use badge cache-bust)', async () => {
     const km = memKeychain({ [claudeCredentialService(SLOT_A)]: blob(ACC_A), [claudeCredentialService(SLOT_B)]: blob(ACC_B) });
     const led = makeLedger(stateDir);

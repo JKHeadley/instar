@@ -18,6 +18,7 @@
  */
 
 import crypto from 'node:crypto';
+import { resolveMacTarget } from './macKeychainTarget.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -55,11 +56,9 @@ const KEYCHAIN_ITEM_KEY_VERSION = 'key-version';
 // ── Backend probes ───────────────────────────────────────────────────
 
 function macOsKeychainAvailable(): boolean {
-  if (process.platform !== 'darwin') return false;
-  try {
-    execFileSync('security', ['list-keychains', '-d', 'user'], { stdio: 'pipe', timeout: 2000 });
-    return true;
-  } catch { return false; }
+  // A changed default must not hide an existing key or select a fresh
+  // file vault. Read normally and check the target only if a write is needed.
+  return process.platform === 'darwin';
 }
 
 function linuxLibsecretAvailable(): boolean {
@@ -113,10 +112,10 @@ export function decodeFromKeychain(stored: string | null): string | null {
 
 export class MacWorktreeKeyError extends Error {}
 
-function macReadItem(account: string): string | null {
+function macReadItem(account: string, file?: string): string | null {
   try {
     const raw = execFileSync('security', [
-      'find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account, '-w',
+      'find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account, '-w', ...(file ? [file] : []),
     ], { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 5000 }).trim();
     const decoded = decodeFromKeychain(raw);
     if (!decoded) throw new Error('Empty keychain entry.');
@@ -129,15 +128,17 @@ function macReadItem(account: string): string | null {
 }
 
 function macWriteItem(account: string, value: string): void {
+  let file: string;
   try {
+    file = resolveMacTarget({ service: KEYCHAIN_SERVICE, account }).file;
     execFileSync('security', [
-      'add-generic-password', '-U', '-s', KEYCHAIN_SERVICE, '-a', account, '-w', encodeForKeychain(value),
+      'add-generic-password', '-U', '-s', KEYCHAIN_SERVICE, '-a', account, '-w', encodeForKeychain(value), file,
     ], { stdio: 'pipe', timeout: 5000 });
   } catch {
     // The subprocess error can include its arguments.
     throw new MacWorktreeKeyError('Could not save the vault entry in the Mac keychain.');
   }
-  if (macReadItem(account) !== value) {
+  if (macReadItem(account, file) !== value) {
     throw new MacWorktreeKeyError('Could not confirm the saved Mac keychain entry.');
   }
 }

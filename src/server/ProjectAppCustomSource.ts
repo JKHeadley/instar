@@ -775,11 +775,12 @@ export class ProjectAppCustomSource implements CustomAppSource {
       this.settled.add(attempt);
       if (this.settled.size > 1000) this.settled.delete(this.settled.values().next().value as string);
       const agent = { kind: 'agent' } as const;
-      if (!card.evidence.some((e) => e.itemId === VERSION_DONE_ITEM && e.counts)) {
+      const isResult = svc.resultTest(card);
+      if (!card.evidence.some((e) => e.itemId === VERSION_DONE_ITEM && e.counts && isResult(e))) {
         const e = svc.addEvidence(agent, cardId, { itemId: VERSION_DONE_ITEM, text: 'Approved on your phone; this version is now running.' });
         if (!e.ok) { out.refused.push({ cardId, error: e.error }); this.d.log?.({ event: 'custom-card-close-refused', appId: a.appId, cardId, step: 'evidence', error: e.error }); continue; }
       }
-      const c = svc.claimDone(agent, cardId);
+      const c = svc.claimDone(agent, cardId, { verified: true });
       if (!c.ok) { out.refused.push({ cardId, error: c.error }); this.d.log?.({ event: 'custom-card-close-refused', appId: a.appId, cardId, step: 'claim', error: c.error }); continue; }
       out.closed.push(cardId);
       this.d.log?.({ event: 'custom-card-closed', appId: a.appId, cardId, contentSha: approval.binding.contentSha });
