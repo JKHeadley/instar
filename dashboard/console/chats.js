@@ -753,6 +753,7 @@ class ChatsPage {
       return;
     }
     this.savedList?.remove(); this.savedList = null;
+    this.catchUp = data.catchUp === true; // this server can answer "Catch me up"
     this.listHasLoaded = true; this.listError = null; this.listFeatureOff = false; this.listRevision++;
     const rows = listRows(data).map(row => row.messageActions ? { ...row, actionsReadAt: now() } : row);
     if (!more) { this.chiefRow = listPinned(data); this.pinnedKey = this.chiefRow?.key || null; } // the first page carries the Chief of Staff pin (§1.4); a later page keeps it
@@ -1992,7 +1993,7 @@ class ChatsPage {
     const actions = el('div', { class: 'chat-list-actions' }, countLabel, jump);
     v.since.append(actions, info);
     const end = Date.parse(row.lastActivity);
-    if (row.unread > 0 && row.unread <= 50 && !row.unreadMore && Number.isFinite(end)) {
+    if (this.catchUp && row.unread > 0 && row.unread <= 50 && !row.unreadMore && Number.isFinite(end)) {
       v.since.prepend(countLabel);
       const toggle = el('button', { type: 'button', class: 'btn-quiet chat-catch-up', text: 'Catch me up' });
       const summary = el('p', { class: 'card-line chat-summary', role: 'status', hidden: true });

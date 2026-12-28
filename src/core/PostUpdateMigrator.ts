@@ -136,6 +136,7 @@ import {
   READINESS_STALL_NOTICE_BULLET,
   READINESS_STALL_NOTICE_MARKER,
   REAPER_BACKGROUND_WORK_BULLET,
+  REAPER_BACKGROUND_WORK_BULLET_V1,
   REAPER_PRESSURE_BULLET,
   REAPER_BACKGROUND_WORK_MARKER,
   REROUTED_LOGIN_EXPIRED_BULLET,
@@ -17168,6 +17169,10 @@ A silent **decision audit** records every keep/kill decision *change* (logged on
         : content + '\n' + REAPER_BACKGROUND_WORK_BULLET + '\n';
       patched = true;
       result.upgraded.push('CLAUDE.md: added SessionReaper background-work bullet');
+    } else if (content.includes(REAPER_BACKGROUND_WORK_BULLET_V1)) {
+      content = content.replace(REAPER_BACKGROUND_WORK_BULLET_V1, () => REAPER_BACKGROUND_WORK_BULLET);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: the SessionReaper background-work bullet names projects and memory');
     } else {
       result.skipped.push('CLAUDE.md: SessionReaper background-work bullet already present');
     }

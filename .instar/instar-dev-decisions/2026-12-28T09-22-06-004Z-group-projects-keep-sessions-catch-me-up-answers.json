@@ -1,0 +1,218 @@
+{
+  "ts": "2026-12-28T09:22:06.004Z",
+  "slug": "group-projects-keep-sessions-catch-me-up-answers",
+  "headCommit": "eca0ca7b380eeb69324bda237527a4ab4c254daa",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/monitoring/SessionReaper.ts matches session reaper",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 17,
+  "loc": 412,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats.js",
+      "src/commands/server.ts",
+      "src/core/CodexCliIntelligenceProvider.ts",
+      "src/core/IntelligenceRouter.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/ReapGuard.ts",
+      "src/core/SessionManager.ts",
+      "src/core/VetoedKillBackoff.ts",
+      "src/core/activeProjectTopics.ts",
+      "src/monitoring/SessionReaper.ts",
+      "src/monitoring/contextLayers/chunkBuilder.ts",
+      "src/monitoring/contextLayers/inboxCatchUp.ts",
+      "src/scaffold/templates.ts",
+      "src/server/AgentServer.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 324,
+    "deletedLines": 88
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ffa6b9194412f95388bee55ed6a80d877792e20e83d3a0cace79cb05b7c55965",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more reason to keep a session, read from a list that exists, one summary that starts by itself instead of inside another part, and one test.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T09-21-23-498Z-group-projects-keep-sessions-catch-me-up-answers-394a54a6.json",
+      "hash": "b40c4bdde0c2b95fba36c65611aa20c79702f3b3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-projects-keep-sessions-catch-me-up-answers.md",
+      "hash": "30c9ae7915303aef9d0c5995e26b379fdcc6097c",
+      "stagedHash": "30c9ae7915303aef9d0c5995e26b379fdcc6097c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 169
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 503
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 911
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "98ce99d37647d6b4177d6dc6ff14f3be7d485e76",
+        "stagedBlob": "68d430f39c9c69bda781399186d904dd8e44b0bf"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 15,
+        "deleted": 2,
+        "baseBlob": "fd6e0132ec237af0900f42af4f6ce6828d15ea95",
+        "stagedBlob": "00643f78416712ee2ea3b5ce2d726fadcb3e8a4d"
+      },
+      {
+        "path": "src/core/CodexCliIntelligenceProvider.ts",
+        "added": 14,
+        "deleted": 2,
+        "baseBlob": "aef9b7375cd16180a931b8aabf07562a47250578",
+        "stagedBlob": "1e1daa3e04a26fa2dc7aa816d87770e685581077"
+      },
+      {
+        "path": "src/core/IntelligenceRouter.ts",
+        "added": 19,
+        "deleted": 8,
+        "baseBlob": "3ed31dadf839b410f053f09f6d8980e5f048e822",
+        "stagedBlob": "fd74a2c5f9ed237d81e8c991d71c3a7ba78b4921"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "9fa2c1b8de2cf69ae1fadcd753962259dc1c6c25",
+        "stagedBlob": "63e7526b266395dbb13be9cc288e467f961dd84e"
+      },
+      {
+        "path": "src/core/ReapGuard.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "23e4f3efdf45175d28917a3cd86bc425f326ca76",
+        "stagedBlob": "e6f2d661c68675b7dc8ca8dc67d8bf3e820dd3f2"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 36,
+        "deleted": 5,
+        "baseBlob": "1c3f67c24a59bc516153ac283a8630e590a2f82e",
+        "stagedBlob": "7b01e337c8926ff2a8fd9506d50a3c8295bf8136"
+      },
+      {
+        "path": "src/core/VetoedKillBackoff.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "e93483640a8a2fb9fc8313e1bdb3fcd29a6c7b50",
+        "stagedBlob": "ae5c2d481e6eb04cb553a8c2b33fe3b68b2b9b39"
+      },
+      {
+        "path": "src/core/activeProjectTopics.ts",
+        "added": 55,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7434a9351818a85c364789a2ddcb6cb84dc71b98"
+      },
+      {
+        "path": "src/monitoring/SessionReaper.ts",
+        "added": 28,
+        "deleted": 9,
+        "baseBlob": "e143e267da167fc17c9e9d410a4f4a7e9405060a",
+        "stagedBlob": "4c1adf49dae2a74fe2a118a959ae922429752a91"
+      },
+      {
+        "path": "src/monitoring/contextLayers/chunkBuilder.ts",
+        "added": 0,
+        "deleted": 53,
+        "baseBlob": "cfb8f293af14a5bf9426bcc25bf7d6ec9590cc05",
+        "stagedBlob": "d28c670d74062ea7b097c277f3638c8fad9a901d"
+      },
+      {
+        "path": "src/monitoring/contextLayers/inboxCatchUp.ts",
+        "added": 120,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4fcd19eea48bce1807faa9d6517e17dcb734c721"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "c20150ce3b78adbd8cea4f2fe6c9b134a3ab8934",
+        "stagedBlob": "c1c85b14a9091851f70cecc9291a266e8ca5b979"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "476dec512185f91c77fd8079a0a6194b1c80c4f6",
+        "stagedBlob": "5ed71d99f555a8c18c9543d38283ec5eab840be7"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "fafbb61eac4257f76452b7fbbae11795b605743c",
+        "stagedBlob": "f346d8d826025ba4867b105d2a659829c384eb66"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "3176c6466bc120ff318466fd356c1088c8068fd1",
+        "stagedBlob": "13e33c88e753d8bd3416ed3bd97a0f6adcb5e85d"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "215113731d0eebdaee53e226a59ac0cddce48a4d",
+        "stagedBlob": "2192b3871533afe32701a443c2bf4e20dd6a1697"
+      }
+    ]
+  }
+}

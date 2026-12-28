@@ -94,6 +94,7 @@ export function normalizeReasonKey(
  */
 export const KNOWN_REAP_KEEP_REASONS = [
   'protected',
+  'active-project',
   'spawn-grace',
   'recovery-in-flight',
   'pending-injection',

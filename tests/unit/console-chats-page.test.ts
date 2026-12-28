@@ -1074,7 +1074,7 @@ describe('Conversations page', () => {
   });
 
 
-  async function sinceVisit(machine: string, more = false, unreadCount = 2, fail = false) {
+  async function sinceVisit(machine: string, more = false, unreadCount = 2, fail = false, catchUp = true) {
     const { idb } = await seeded();
     const start = Date.now() - 600000;
     const iso = (i: number) => new Date(start + i * 1000).toISOString();
@@ -1083,7 +1083,7 @@ describe('Conversations page', () => {
       if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
       if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [
         { id: 4, platform: 'telegram', machine, title: 'Trail', lastActivity: iso(2), hasUnread: true, unreadCount, unreadMore: more, readUpTo: { atMs: start, id: 'out:10' } },
-      ], nextCursor: null } };
+      ], nextCursor: null, ...(catchUp ? { catchUp: true } : {}) } };
       if (c.url.startsWith('/telegram/topics/4/messages')) return { status: 200, body: { topicId: 4,
         messages: ['Before', 'New boots', 'Trail map'].map((text, i) => ({ messageId: i + 10, text, timestamp: iso(i), fromUser: false })) } };
     }, '#/work/chats?c=telegram%3A4', idb);
@@ -1128,6 +1128,12 @@ describe('Conversations page', () => {
     toggle!.click();
     expect(requests()).toHaveLength(1);
     expect(doc.querySelector('.chat-first-new')).toBeTruthy();
+  });
+
+  it('shows no button where the server cannot answer a tap', async () => {
+    const doc = await sinceVisit('m1', false, 2, false, false);
+    expect(doc.querySelector('.chat-since')?.textContent).toContain('2 new');
+    expect(doc.querySelector('.chat-catch-up')).toBeNull();
   });
 
   it('keeps the count and jump usable when a summary is unavailable', async () => {
