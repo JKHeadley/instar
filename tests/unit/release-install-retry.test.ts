@@ -32,7 +32,7 @@ describe('release dependency install retry under GitHub Bash options', () => {
   it('is wired before the build and leaves npm publishing to its own step', () => {
     expect(install.shell).toBe('bash');
     expect(steps.indexOf(install)).toBeLessThan(steps.findIndex((s: any) => s.run === 'npm run build'));
-    expect(steps.find((s: any) => s.name === 'Publish to npm').run).toBe('bash scripts/publish-npm-release.sh');
+    expect(steps.find((s: any) => s.name === 'Publish to npm').run).toBe('bash scripts/publish-npm-release.sh "${{ steps.package.outputs.file }}"');
   });
   it.each([0, 1, 2])('succeeds after %i failed installs and stops immediately', (failures) => {
     const result = exercise(failures);

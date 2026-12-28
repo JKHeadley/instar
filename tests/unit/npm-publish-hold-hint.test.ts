@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { waitDeadlineMs } from '../helpers/loadScale.js';
 import { writeStandInScript } from '../helpers/standInScript.js';
@@ -36,7 +36,9 @@ it.each([
       'exit "$FAKE_NPM_STATUS"',
     ].join('\n'));
 
-    const result = spawnSync('bash', ['scripts/publish-npm-release.sh'], {
+    const file = join(bin, 'instar-1.0.0.tgz');
+    writeFileSync(file, 'x');
+    const result = spawnSync('bash', ['scripts/publish-npm-release.sh', file], {
       encoding: 'utf8',
       timeout: waitDeadlineMs(5000),
       env: {
@@ -50,10 +52,53 @@ it.each([
     });
 
     expect(result.status).toBe(status);
-    expect(readFileSync(calls, 'utf8')).toBe('publish --provenance --access public\n');
+    expect(readFileSync(calls, 'utf8')).toBe(`publish ${file} --provenance --access public\n`);
     expect(result.stdout + result.stderr).toContain(output.join('\n'));
     expect(result.stderr.split(hint)).toHaveLength(showHint ? 2 : 1);
   } finally {
     SafeFsExecutor.safeRmSync(bin, { recursive: true, force: true, operation: 'npm publish hold test cleanup' });
   }
+});
+
+describe('when the release was not packed', () => {
+  const script = resolve('scripts/publish-npm-release.sh');
+  let dir: string;
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'npm-publish-folder-test-')); });
+  afterEach(() => { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'npm publish folder test cleanup' }); });
+  const publish = (file: string, env: NodeJS.ProcessEnv) => spawnSync('bash', [script, file], {
+    cwd: dir, encoding: 'utf8', timeout: waitDeadlineMs(20_000), env: { ...process.env, ...env },
+  });
+  const standIn = (enabled: string) => {
+    writeStandInScript(join(dir, 'npm'), '#!/bin/bash\nprintf "%s\\n" "$*" >> "$FAKE_NPM_CALLS"\nexit "${FAKE_NPM_STATUS:-0}"\n');
+    return { PATH: [dir, process.env.PATH].join(delimiter), FAKE_NPM_CALLS: join(dir, 'calls'), INSTAR_NPM_PUBLISH_HOLD_HINT: enabled };
+  };
+
+  it.each(['', 'true'])('publishes the folder with the command of before, once, and warns by name (hold hint "%s")', (enabled) => {
+    const done = publish('', standIn(enabled));
+    expect(done.status, done.stderr).toBe(0);
+    expect(readFileSync(join(dir, 'calls'), 'utf8')).toBe('publish --provenance --access public\n');
+    expect(done.stdout).toContain('::warning title=Release not packed once::');
+  });
+
+  it('never tries the folder after npm refused the packed file, and stops when a named file is missing or empty', () => {
+    const env = standIn('true');
+    writeFileSync(join(dir, 'made.tgz'), 'x');
+    expect(publish(join(dir, 'made.tgz'), { ...env, FAKE_NPM_STATUS: '1' }).status).toBe(1);
+    expect(readFileSync(join(dir, 'calls'), 'utf8')).toBe(`publish ${join(dir, 'made.tgz')} --provenance --access public\n`);
+    writeFileSync(join(dir, 'empty.tgz'), '');
+    for (const name of ['empty.tgz', 'missing.tgz']) {
+      const done = publish(join(dir, name), { ...env, FAKE_NPM_CALLS: join(dir, 'none') });
+      expect(done.status).toBe(1);
+      expect(done.stderr).toContain('::error title=Packed release is missing::');
+    }
+    expect(existsSync(join(dir, 'none'))).toBe(false);
+  });
+
+  it('the real npm publishes nothing from the folder when prepublishOnly is red', () => {
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'made-up', version: '1.0.0', scripts: { prepublishOnly: 'echo the-checks-ran; exit 7' } }));
+    const done = publish('', { INSTAR_NPM_PUBLISH_HOLD_HINT: '', npm_config_registry: 'http://127.0.0.1:9/', npm_config_cache: join(dir, 'cache'), npm_config_provenance: 'false' });
+    expect(done.stdout + done.stderr).toContain('the-checks-ran');
+    expect(done.stdout + done.stderr).not.toMatch(/ECONNREFUSED|ENEEDAUTH/);
+    expect(done.status).toBe(7);
+  });
 });

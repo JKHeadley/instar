@@ -1,18 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The one packed file of this release (scripts/released-package.mjs pack). An EMPTY name means that packing failed: then
+# the folder is published as before, and npm runs prepublishOnly itself. A named file that is not there stays an error.
+[[ $# == 1 ]] || { echo 'usage: publish-npm-release.sh /absolute/path/to/the/packed/file.tgz' >&2; exit 2; }
+if [[ -z $1 ]]; then
+  echo '::warning title=Release not packed once::npm gets the folder as before, and our own machines wait for npm with this version. See the step "Pack the release once".'
+  shift
+elif [[ ! -s $1 ]]; then
+  echo "::error title=Packed release is missing::$1 is not there or empty; nothing was published" >&2
+  exit 1
+fi
+
 if [[ ${INSTAR_NPM_PUBLISH_HOLD_HINT:-} != true ]]; then
-  exec npm publish --provenance --access public
+  exec npm publish "$@" --provenance --access public
 fi
 
 if ! log=$(mktemp); then
-  exec npm publish --provenance --access public
+  exec npm publish "$@" --provenance --access public
 fi
 trap 'rm -f -- "$log"' EXIT
 
 # Keep the original output visible and preserve npm's exit status.
 set +e
-npm publish --provenance --access public 2>&1 | tee "$log"
+npm publish "$@" --provenance --access public 2>&1 | tee "$log"
 status=${PIPESTATUS[0]}
 set -e
 

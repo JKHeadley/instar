@@ -39,11 +39,17 @@ const local =
   '\n' +
   fs.readFileSync(path.join(ROOT, 'scripts', 'lib', 'release-local-steps.mjs'), 'utf-8');
 
+/**
+ * The signed offer to our own machines rests on the code host's identity of a release run, which a local release does
+ * not have. After a local release those machines install from npm, as before.
+ */
+const CI_ONLY = ['scripts/released-package.mjs'];
+
 /** Every `scripts/<name>` the stable path invokes with node, in order of first appearance. */
 function workflowScripts(): string[] {
   const seen: string[] = [];
   for (const m of stableCommands.matchAll(/node (scripts\/[\w.-]+)/g)) {
-    if (!seen.includes(m[1])) seen.push(m[1]);
+    if (!CI_ONLY.includes(m[1]) && !seen.includes(m[1])) seen.push(m[1]);
   }
   return seen;
 }

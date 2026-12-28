@@ -81,6 +81,17 @@ describe('explicit development artifact installs', () => {
     expect(f.checker.getRollbackInfo()?.previousVersion).toBe('1.3.1710');
   });
 
+  it('installs a release from its proven file, and refuses it when the bytes changed since', async () => {
+    const f = fixture();
+    const pipeline = vi.spyOn(f.checker as unknown as { applySelectedUpdate(info: unknown, file?: string): Promise<unknown> }, 'applySelectedUpdate')
+      .mockImplementation(async (_info, file) => ({ success: true, bytes: file && fs.readFileSync(file, 'utf8'), own: file !== f.artifact }));
+    const file = { path: f.artifact, sha512: f.sha512 };
+    expect(await f.checker.installExactVersion('1.3.1720', { file })).toMatchObject({ bytes: 'trusted package bytes', own: true });
+    fs.writeFileSync(f.artifact, 'changed');
+    await expect(f.checker.installExactVersion('1.3.1720', { file })).rejects.toThrow('checksum mismatch');
+    expect(pipeline).toHaveBeenCalledTimes(1);
+  });
+
   it('returns to the stable channel when a later patch appears', async () => {
     const f = fixture();
     vi.mocked(f.checker.getInstalledVersion).mockReturnValue(f.version);

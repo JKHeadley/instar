@@ -416,6 +416,20 @@ describe('POST /updates/apply-exact', () => {
     expect(applied).toEqual([{ version: '1.3.2140', reason: 'ST-1' }]);
   });
 
+  it('passes the landing on for a release that npm does not list yet, and says when its proof does not fit', async () => {
+    const asked: Array<Record<string, unknown>> = [];
+    const rt = build({ applyExact: async (version, opts) => { asked.push({ version, ...opts }); return asked.length === 1 ? { ok: true } : { ok: false, reason: 'released-package-invalid', detail: 'sum' }; } });
+    try {
+      const post = (sourceSha: unknown) => request(app(rt)).post('/updates/apply-exact').set(auth()).send({ version: '1.3.2140', sourceSha });
+      await post('abc').expect(400);
+      await post(42).expect(400);
+      expect(asked).toEqual([]);
+      await post('a'.repeat(40)).expect(200);
+      expect(asked).toEqual([{ version: '1.3.2140', reason: 'apply-exact', sourceSha: 'a'.repeat(40) }]);
+      expect((await post('a'.repeat(40)).expect(422)).body).toMatchObject({ ok: false, reason: 'released-package-invalid', detail: 'sum' });
+    } finally { rt.stop(); }
+  });
+
   it('answers 503 when no updater is wired', async () => {
     const rt = build({ applyExact: undefined });
     try {

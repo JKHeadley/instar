@@ -40,6 +40,8 @@ import { crossesBreaking, writeLifelineRestartSignal } from './version-skew.js';
 import { RestartCascadeDampener, formatLocalTimeHHMM } from './RestartCascadeDampener.js';
 import type { UpdateRestartHandshake } from './UpdateRestartHandshake.js';
 import { effectiveAutoApply } from './effectiveAutoApply.js';
+import { olderBuild } from './poolSignedReads.js';
+import { fetchReleasedPackage, type ReleasedPackage } from './releasedPackage.js';
 export { effectiveAutoApply };
 
 const DEFAULT_RESTART_RETRY_MS = 5 * 60_000;
@@ -195,6 +197,8 @@ export interface RestartDeferralState {
 
 export class AutoUpdater {
   private updateChecker: UpdateChecker;
+  /** Test seam: where the released package with its proof comes from. */
+  fetchReleased: typeof fetchReleasedPackage = fetchReleasedPackage;
   private telegram: TelegramAdapter | null;
   private state: StateManager;
   private config: Required<AutoUpdaterConfig>;
@@ -1032,16 +1036,28 @@ export class AutoUpdater {
    * onto the old target follows. The window is bypassed (a steward/job apply is deliberate);
    * holds and the dampener are kept.
    */
-  async applyExactVersion(version: string, opts: { reason: string; episodeId?: string; stewardRestart?: boolean; artifact?: { path: string; sha512: string } }): Promise<
+  async applyExactVersion(version: string, opts: { reason: string; episodeId?: string; stewardRestart?: boolean; artifact?: { path: string; sha512: string }; sourceSha?: string }): Promise<
     | { ok: true; previousVersion: string; newVersion: string; restartRequested: boolean }
-    | { ok: false; reason: 'applier-busy' | 'install-failed' | 'bad-version' | 'custody-hold'; detail: string; previousVersion?: string }
+    | { ok: false; reason: 'applier-busy' | 'install-failed' | 'bad-version' | 'custody-hold' | 'released-package-invalid'; detail: string; previousVersion?: string }
   > {
     // A development artifact (pool roll) takes the same installer lock and the same gated restart as a release.
     if (!(opts.artifact ? /^\d+\.\d+\.\d+-dev\.\d+\.[a-f0-9]{12}$/ : /^\d+\.\d+\.\d+$/).test(version)) return { ok: false, reason: 'bad-version', detail: `not a ${opts.artifact ? 'development build' : 'release'} version: ${version.slice(0, 40)}` };
     if (this.isApplying) return { ok: false, reason: 'applier-busy', detail: 'another install is in progress' };
     this.isApplying = true;
     this.updateActivationPendingSince = new Date().toISOString();
+    let released: ReleasedPackage | null = null;
     try {
+      // With the release's source commit the package comes with its own proof, before npm lists the version. Only
+      // upwards: a downgrade or the same version again takes the registry, as before. "Not there yet" does too.
+      if (opts.sourceSha && !opts.artifact && olderBuild(this.updateChecker.getInstalledVersion(), version)) {
+        released = await this.fetchReleased(version, opts.sourceSha);
+        if (released && 'invalid' in released) {
+          console.error(`[AutoUpdater] v${version}: the released package is not valid (${released.invalid}); nothing was installed`);
+          this.isApplying = false;
+          this.updateActivationPendingSince = null;
+          return { ok: false, reason: 'released-package-invalid', detail: released.invalid };
+        }
+      }
       // Cancel a deferral for a previous target and its in-memory retry timer.
       if (this.restartDeferral?.active && this.restartDeferral.targetVersion !== version) {
         console.log(`[AutoUpdater] apply-exact (${opts.reason}): cancelling the deferred restart to v${this.restartDeferral.targetVersion} in favour of v${version}`);
@@ -1051,7 +1067,9 @@ export class AutoUpdater {
       console.log(`[AutoUpdater] Applying exact version v${version} (${opts.reason}${opts.episodeId ? `, episode ${opts.episodeId}` : ''})...`);
       const result = opts.artifact
         ? await this.updateChecker.applyDevelopmentArtifact({ path: opts.artifact.path, version, sha512: opts.artifact.sha512 })
-        : await this.updateChecker.installExactVersion(version);
+        : released && 'path' in released
+          ? await this.updateChecker.installExactVersion(version, { file: released })
+          : await this.updateChecker.installExactVersion(version);
       if (!result.success) {
         this.isApplying = false;
         this.updateActivationPendingSince = null;
@@ -1081,6 +1099,8 @@ export class AutoUpdater {
       this.noteApplyFailure(version);
       this.saveState();
       return { ok: false, reason: 'install-failed', detail: this.lastError };
+    } finally {
+      if (released && 'dispose' in released) released.dispose();
     }
   }
 

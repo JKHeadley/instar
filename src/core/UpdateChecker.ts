@@ -254,6 +254,14 @@ export class UpdateChecker {
         success: false, previousVersion: installed, newVersion: installed, message: `Install refused: v${artifact.version} is older than the installed v${installed}, and live Codex delivery evidence requires the compatibility-projector floor. Install a newer build (a forward fix) or drain the 24-hour tombstone window.`, restartNeeded: false, healthCheck: 'skipped',
       };
     }
+    return this.withCheckedCopy(artifact, (snapshot) => this.applySelectedUpdate({
+      currentVersion: this.getInstalledVersion(), latestVersion: artifact.version,
+      updateAvailable: true, checkedAt: new Date().toISOString(),
+    }, snapshot));
+  }
+
+  /** Runs `install` with a private copy of the file whose bytes were just checked against `sha512`. */
+  private async withCheckedCopy<T>(artifact: { path: string; sha512: string }, install: (snapshot: string) => Promise<T>): Promise<T> {
     const artifactPath = path.resolve(artifact.path);
     // Snapshot before verification so a changing source file cannot swap the
     // bytes npm installs after the digest check.
@@ -264,10 +272,7 @@ export class UpdateChecker {
       const hash = createHash('sha512');
       for await (const chunk of fs.createReadStream(snapshot)) hash.update(chunk);
       if (hash.digest('hex') !== artifact.sha512) throw new Error('Development artifact checksum mismatch');
-      return await this.applySelectedUpdate({
-        currentVersion: this.getInstalledVersion(), latestVersion: artifact.version,
-        updateAvailable: true, checkedAt: new Date().toISOString(),
-      }, snapshot);
+      return await install(snapshot);
     } finally {
       SafeFsExecutor.safeRmSync(snapshotDir, { recursive: true, force: true, operation: 'UpdateChecker.developmentArtifact:cleanup' });
     }
@@ -279,7 +284,9 @@ export class UpdateChecker {
 
   /**
    * Install EXACTLY one registry release, `instar@<version>` (spec
-   * docs/specs/test-machine-version-self-heal.md B3): never "latest", never a local tarball.
+   * docs/specs/test-machine-version-self-heal.md B3): never "latest". `file` is that same release
+   * as a file whose signed proof the caller has checked (core/releasedPackage.ts), for the time in
+   * which npm does not list the version yet; only the source of the bytes differs.
    * Every normal step stays: the identity build fence (`belowFence`, the real install floor),
    * `validateCandidate`, the rollback point, migrations and the restart handshake. A downgrade
    * passes only the fence check here; whether the target is the lead's advertised running
@@ -287,7 +294,7 @@ export class UpdateChecker {
    * forced true so a version equal to the one on disk still re-installs and restarts (the
    * running process may be older than the disk).
    */
-  async installExactVersion(version: string, opts: { reason?: DowngradeReason } = {}): Promise<CheckedUpdateResult> {
+  async installExactVersion(version: string, opts: { reason?: DowngradeReason; file?: { path: string; sha512: string } } = {}): Promise<CheckedUpdateResult> {
     if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('installExactVersion: expected a release version like 1.3.2133');
     const current = this.getInstalledVersion();
     const custody = this.previousCustodyHold(path.join(this.stateDir, 'shadow-install.previous'));
@@ -306,10 +313,13 @@ export class UpdateChecker {
     }
     let result: CheckedUpdateResult;
     try {
-      result = await this.applySelectedUpdate({
+      const info: UpdateInfo = {
         currentVersion: this.getInstalledVersion(), latestVersion: version,
         updateAvailable: true, checkedAt: new Date().toISOString(),
-      });
+      };
+      result = opts.file
+        ? await this.withCheckedCopy(opts.file, (snapshot) => this.applySelectedUpdate(info, snapshot))
+        : await this.applySelectedUpdate(info);
     } catch (err) {
       prepared.undo();
       throw err;

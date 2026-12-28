@@ -397,9 +397,24 @@ jobs:
         run: node scripts/check-upgrade-guide.js
         continue-on-error: false
 
+      # Everything `npm publish` used to do inside itself for a folder, then ONE file: npm gets it, the
+      # smoke test starts it, and our machines can install it before npm lists the version.
+      # A fault here never stops a release: without a file the next step publishes the folder as before and warns.
+      - name: Pack the release once
+        id: package
+        continue-on-error: true
+        if: steps.guide-check.outputs.skip != 'true' && steps.tier-gate.outputs.skip != 'true'
+        run: |
+          npm run prepublishOnly
+          file="$(node scripts/released-package.mjs pack "${{ needs.build-desktop-host.outputs.source_sha }}" "$RUNNER_TEMP/release" | tail -n 1)"
+          test -s "$file"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+          # In the background and with its own time limits: nothing below waits for it, and a failure never stops the release.
+          nohup node scripts/released-package.mjs smoke "$file" "$RUNNER_TEMP/release/smoke.json" > "$RUNNER_TEMP/release/smoke.log" 2>&1 &
+
       - name: Publish to npm
         if: steps.guide-check.outputs.skip != 'true' && steps.tier-gate.outputs.skip != 'true'
-        run: bash scripts/publish-npm-release.sh
+        run: bash scripts/publish-npm-release.sh "${{ steps.package.outputs.file }}"
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           INSTAR_NPM_PUBLISH_HOLD_HINT: ${{ vars.INSTAR_NPM_PUBLISH_HOLD_HINT }}
@@ -453,6 +468,19 @@ jobs:
           # The tag remains on the published cut; the rebased main commit can
           # include a later PR's code and release-note fragments.
           echo "version=${{ steps.bump.outputs.version }}" >> "$GITHUB_OUTPUT"
+
+      # After main has the release commit, because the next publication waits for that. The next release waits for
+      # this step, so it is short and can only warn: without it our machines wait for npm, as they always did.
+      - name: Offer the package to our own machines
+        if: steps.release-commit.outputs.version != ''
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/released-package.mjs offer "${{ steps.package.outputs.file }}" "$RUNNER_TEMP/release/smoke.json" "${{ needs.build-desktop-host.outputs.source_sha }}" \
+            "$(git rev-parse "refs/tags/v${{ steps.release-commit.outputs.version }}^{commit}")" \
+            || { tail -n 20 "$RUNNER_TEMP/release/smoke.log" || true; echo "::warning::this version was not offered to our own machines; they install it from npm"; }
 
   # The post-publish smoke test runs in its own workflow, on purpose: it waits for
   # npm to show the new version (about 10 minutes, up to 45), and a run of this
