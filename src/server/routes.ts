@@ -16370,6 +16370,7 @@ export function createRoutes(ctx: RouteContext): Router {
         })
       : null;
     const launchModel = designOutcome.launchModel ?? topicSpawnProfile.model;
+    const persistent = topicSpawnProfile.applied?.thinkingMode === 'persistent';
 
     // Owner bootstrap can publish the owned runtime after server boot. Await
     // its already-registered composition before dispatch; a stale static
@@ -16387,7 +16388,12 @@ export function createRoutes(ctx: RouteContext): Router {
       try{
         const outcome=await remoteGraphDelegation.dispatch({parentBindToken:req.headers['x-instar-bind-token'],topicId:parsedTopicId,targetMachineId,
           launch:{name,prompt,model:topicSpawnProfile.model,framework:topicSpawnProfile.framework}});
-        res.status(outcome.ok?202:409).json({status:outcome.ok?'remote-launch-accepted':'remote-launch-checking',transport:outcome,graph:{state:'checking-save'},...(designRoutingFields?{designRouting:designRoutingFields.designRouting}:{})});
+        // The verified remote protocol only carries the model and engine.
+        const omitted = persistent && outcome.ok ? {
+          dropped: [{ feature: 'thinkingMode', requestedValue: 'persistent', reason: 'not-supported' }],
+          message: 'This remote launch cannot send the saved persistent thinking level.',
+        } : {};
+        res.status(outcome.ok?202:409).json({...omitted,status:outcome.ok?'remote-launch-accepted':'remote-launch-checking',transport:outcome,graph:{state:'checking-save'},...(designRoutingFields?{designRouting:designRoutingFields.designRouting}:{})});
       }catch{res.status(409).json({error:'verified-remote-spawn-refused'});}return;
     }
 
@@ -16500,6 +16506,7 @@ export function createRoutes(ctx: RouteContext): Router {
         name,
         prompt,
         model: launchModel,
+        ...(persistent ? { thinkingMode: 'persistent' as const } : {}),
         jobSlug,
         // A pinned launch must name its framework: the session manager refuses a
         // pin whose framework it would otherwise have to infer.
@@ -16578,6 +16585,7 @@ export function createRoutes(ctx: RouteContext): Router {
           try {
             ctx.topicProfile?.orchestrator?.recordSpawnSuccess(parsedTopicId, {
               ...topicSpawnProfile.applied,
+              ...(persistent && !topicSpawnProfile.applied.modelTier ? { model: session.model ?? null } : {}),
               framework: (session.framework ?? topicSpawnProfile.applied.framework) as typeof topicSpawnProfile.applied.framework,
             }, { launchExpectation: topicSpawnProfile.launchExpectation });
           } catch (err) {

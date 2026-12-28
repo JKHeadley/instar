@@ -15,7 +15,7 @@ import path from 'node:path';
 import { Cron } from 'croner';
 import type { JobDefinition, JobPriority, ModelTier } from '../core/types.js';
 import { validJobDependencyPath } from '../core/JobDependency.js';
-import { THINKING_MODES } from '../core/topicProfileValidation.js';
+import { checkPersistentJob, THINKING_MODES } from '../core/topicProfileValidation.js';
 import { ADVISOR_MODELS } from '../core/advisorModel.js';
 import { CODE_MODE_SETTINGS } from '../core/jobCodeMode.js';
 import { loadAgentMdJobs, type AgentMdLoadResult, type LoadProblem } from './AgentMdJobLoader.js';
@@ -476,6 +476,7 @@ export function validateJob(job: unknown, index?: number): void {
   }
 
   // Per-job thinking mode (job-launch-intent-record §1): closed enum, fails at load.
+  checkPersistentJob(j, prefix);
   if (j.thinkingMode !== undefined && !(THINKING_MODES as readonly unknown[]).includes(j.thinkingMode)) {
     throw new Error(`${prefix}: "thinkingMode" must be one of ${THINKING_MODES.join(', ')}`);
   }

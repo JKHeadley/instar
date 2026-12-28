@@ -33,7 +33,7 @@ import { AGY_FORBIDDEN_ENV_VARS } from '../providers/adapters/antigravity-cli/po
 import { buildAgyInteractiveCommand } from '../providers/adapters/antigravity-cli/transport/agyInteractive.js';
 import { buildAgyHeadlessJobLaunch } from '../providers/adapters/antigravity-cli/transport/agyHeadless.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK, CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
-import { EFFORT_LEVELS, THINKING_MODES, type EffortLevel, type ThinkingMode } from './topicProfileValidation.js';
+import { EFFORT_LEVELS, THINKING_MODES, persistentThinkingError, type EffortLevel, type ThinkingMode } from './topicProfileValidation.js';
 
 /**
  * Cross-framework generic model tiers. Higher-level code (UpgradeNotify,
@@ -445,6 +445,15 @@ interface ThinkingTranslation extends LaunchIntentOutcome {
   argv: string[];
   env: Record<string, string>;
 }
+// The saved intent may outlive a model or account switch. Strip it before
+// translation (in particular, Claude must not interpret it as thinking off).
+function supportedThinkingMode(mode: ThinkingMode | undefined, framework: IntelligenceFramework,
+  model: string | undefined, localProvider: string | undefined): ThinkingMode | undefined {
+  if (mode !== 'persistent') return mode;
+  return persistentThinkingError(mode, framework, resolveModelForFramework(framework, model), localProvider !== undefined)
+    ? undefined : mode;
+}
+
 type ThinkingTranslator = (mode: ThinkingMode, directEffortPin: EffortLevel | null) => ThinkingTranslation;
 
 /**
@@ -488,7 +497,9 @@ const codexThinkingTranslator: ThinkingTranslator = (mode): ThinkingTranslation 
 function withLaunchIntent<S extends { argv: string[]; envOverrides: Record<string, string> }>(
   spec: S & Partial<LaunchIntentOutcome>,
   clamp: { mode?: ThinkingMode; invalid?: true },
+  incompatible: boolean,
 ): S & LaunchIntentOutcome {
+  if (incompatible) return { ...spec, applied: [], dropped: [{ feature: 'thinkingMode', requestedValue: clamp.mode, reason: 'not-supported' }] };
   if (clamp.invalid) return { ...spec, applied: [], dropped: [{ feature: 'thinkingMode', reason: 'invalid' }] };
   if (!clamp.mode) return { ...spec, applied: [], dropped: [] };
   if (spec.applied && spec.dropped) return spec as S & LaunchIntentOutcome;
@@ -893,7 +904,8 @@ export function buildInteractiveLaunch(
   }
   // Clamp first (spec §2): an out-of-enum value never reaches a builder or the record.
   const clamp = clampThinkingMode(options.thinkingMode);
-  const spec = withLaunchIntent(builder({ ...options, thinkingMode: clamp.mode }), clamp);
+  const thinkingMode = supportedThinkingMode(clamp.mode, framework, options.defaultModel, options.codexLocalProvider);
+  const spec = withLaunchIntent(builder({ ...options, thinkingMode }), clamp, thinkingMode !== clamp.mode);
   const withAdv = withAdvisor(spec, builder === claudeCodeBuilder ? 'interactive' : null, clampAdvisorModel(options.advisorModel));
   return withCodeMode(withAdv, builder === claudeCodeBuilder ? 'interactive' : null, clampCodeMode(options.codeMode));
 }
@@ -1669,7 +1681,8 @@ export function buildHeadlessLaunch(
   }
   // Clamp first (spec §2): an out-of-enum value never reaches a builder or the record.
   const clamp = clampThinkingMode(options.thinkingMode);
-  const spec = withLaunchIntent(builder({ ...options, thinkingMode: clamp.mode }), clamp);
+  const thinkingMode = supportedThinkingMode(clamp.mode, framework, options.model, options.codexLocalProvider);
+  const spec = withLaunchIntent(builder({ ...options, thinkingMode }), clamp, thinkingMode !== clamp.mode);
   const withAdv = withAdvisor(spec, builder === claudeCodeHeadlessBuilder ? 'headless' : null, clampAdvisorModel(options.advisorModel));
   return withCodeMode(withAdv, builder === claudeCodeHeadlessBuilder ? 'headless' : null, clampCodeMode(options.codeMode));
 }
@@ -1749,8 +1762,9 @@ const THINKING_TRANSLATORS = new Map<HeadlessBuilder, ThinkingTranslator>([
  * the translation, never a builder. Used by the dev-rung graduation counter to check that a
  * recorded native value is the launched engine's real mapping.
  */
-export function expectedThinkingModeApplied(framework: string, mode: ThinkingMode): LaunchFeature | null {
+export function expectedThinkingModeApplied(framework: string, mode: ThinkingMode, model?: unknown): LaunchFeature | null {
   const builder = (HEADLESS_BUILDERS as Record<string, HeadlessBuilder | undefined>)[framework];
+  if (persistentThinkingError(mode, framework, model)) return null;
   const translate = builder ? THINKING_TRANSLATORS.get(builder) : undefined;
   return translate ? translate(mode, null).applied[0] ?? null : null;
 }
@@ -1815,8 +1829,10 @@ export function claudeEffortForThinkingMode(
  */
 export function codexReasoningEffortForThinkingMode(
   mode: ThinkingMode | undefined,
-): 'low' | 'medium' | 'high' | 'xhigh' | null {
+): 'low' | 'medium' | 'high' | 'xhigh' | 'persistent' | null {
   switch (mode) {
+    case 'persistent':
+      return 'persistent';
     case 'off':
     case 'low':
       return 'low';

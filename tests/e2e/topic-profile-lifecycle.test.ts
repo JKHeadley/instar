@@ -58,6 +58,7 @@ describe('Topic Profile E2E lifecycle', () => {
   let confirmSlots: ProfileConfirmSlots;
   let surface: TopicProfileWriteSurface;
   let liveOrder = false;
+  let store: TopicProfileStore;
 
   beforeAll(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'topic-profile-e2e-'));
@@ -80,7 +81,7 @@ describe('Topic Profile E2E lifecycle', () => {
     } as InstarConfig;
 
     // ── Mirror of the src/commands/server.ts composition block ──
-    const store = new TopicProfileStore({
+    store = new TopicProfileStore({
       stateFilePath: path.join(stateDir, 'state', 'topic-profiles.json'),
       legacyFrameworksPath: path.join(stateDir, 'state', 'topic-frameworks.json'),
       isDryRun: () => true,
@@ -132,6 +133,24 @@ describe('Topic Profile E2E lifecycle', () => {
   afterAll(async () => {
     try { await (server as unknown as { stop?: () => Promise<void> }).stop?.(); } catch { /* ignore */ }
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'topic-profile-lifecycle' });
+  });
+
+  it('reports the saved persistent level when an owner order changes a fallback session', async () => {
+    const text = 'All sessions using opus 4.8 should swap immediately to opus 5.5';
+    const now = Date.now();
+    const entry = { topicId: 8, messageId: 52, text, fromUser: true, telegramUserId: 777,
+      timestamp: new Date(now).toISOString(), forwarded: false, authorship: 'human' };
+    await store.mutate(932, { framework: 'claude-code', model: 'claude-opus-4-8', updatedBy: 'operator' });
+    await store.replaceEntry(932, { current: { ...store.resolve(932)!, thinkingMode: 'persistent' as never } });
+    liveOrder = true;
+    try {
+      const response = await handleOwnerModelOrder({ text, source: 8, messageId: 52, sender: '777', surface, stateDir,
+        citation: { ownerUid: () => '777', verifiedOperatorUid: () => '777', now: () => now, findMessage: () => ({ entry }) },
+        sessions: () => [{ topic: '932', generation: 'first', framework: 'claude-code', model: 'claude-opus-4-8' }],
+        snapshot: () => 'local' });
+      expect(response).toContain('Persistent thinking stays saved for topics 932');
+      expect(store.resolve(932)).toMatchObject({ model: 'claude-opus-5-5', thinkingMode: 'persistent' });
+    } finally { liveOrder = false; }
   });
 
   it('applies the authenticated order once, preserving other sessions and the existing conversation', async () => {

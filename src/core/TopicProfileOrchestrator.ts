@@ -96,6 +96,7 @@ import {
   type TopicProfile,
   type TopicProfileStore,
 } from './TopicProfileStore.js';
+import { persistentThinkingError } from './topicProfileValidation.js';
 import type { ResolvedTopicProfile } from './TopicProfileResolver.js';
 import type {
   EffortLevel,
@@ -1915,12 +1916,22 @@ export class TopicProfileOrchestrator {
   }
 
   private recordApplied(key: string, applied: AppliedProfile, launchExpectation?: LaunchExpectation): void {
+    const resolved = this.deps.resolveProfile(key);
+    // A rate limit or account switch can change the target after resolution.
+    // Record the level actually sent and scope this exception to the current
+    // pin, so the next sweep does not restart a working fallback in a loop.
+    if (applied.thinkingMode === 'persistent' && persistentThinkingError(applied.thinkingMode, applied.framework,
+      applied.modelTier ? resolved.model : applied.model, resolved.sources?.model === 'local-model-binding')) {
+      applied = { ...applied, thinkingMode: null };
+      const baseline = launchExpectation?.baseline ?? resolvedToApplied(resolved);
+      if (baseline.thinkingMode === 'persistent') launchExpectation = { baseline, expected: applied };
+    }
     this.durable.lastApplied[key] = {
       profile: applied,
       at: new Date(this.now()).toISOString(),
       ...(launchExpectation ? { launchExpectation: { ...launchExpectation, pinRevision: this.pinRevision(key) } } : {}),
     };
-    if (this.matchesExpectedLive(key, applied, this.deps.resolveProfile(key))) {
+    if (this.matchesExpectedLive(key, applied, resolved)) {
       delete this.durable.reconciliationNotices?.[key];
     }
     this.saveDurable();

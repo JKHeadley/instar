@@ -93,7 +93,7 @@ export function evaluateLaunchMechanismGraduation(runs: unknown[], opts: LaunchG
       continue;
     }
     if (!mode || dropped.length > 0 || !firedRunIds.has(id)) continue;
-    const expected = typeof row.framework === 'string' ? expectedThinkingModeApplied(row.framework, mode) : null;
+    const expected = typeof row.framework === 'string' ? expectedThinkingModeApplied(row.framework, mode, row.model) : null;
     if (!expected) continue;
     const match = applied.some((a) => isRec(a) && a.feature === 'thinkingMode' && a.requestedValue === mode
       && a.value === expected.value && a.channel === expected.channel);
