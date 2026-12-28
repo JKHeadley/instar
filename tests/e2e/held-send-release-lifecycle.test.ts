@@ -13,6 +13,7 @@ import express from 'express';
 import request from 'supertest';
 import { fixtureOriginContentDedup } from '../helpers/originContentDedup.js';
 import { bootTelegramOrigin } from '../../src/messaging/telegram-origin/TelegramOriginBoot.js';
+import { originSendPolicyInput } from '../../src/messaging/telegram-origin/OriginSendPolicy.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { compileOriginWorker } from '../helpers/telegramOriginStore.js';
@@ -38,9 +39,9 @@ describe('held and startup-parked sends through the production boot', () => {
     const config = { projectDir: root, stateDir, projectName: 'echo', port: 0, authToken: 'fixture-auth',
       messaging: [{ type: 'telegram', enabled: true, config: { token: '123:fixture', chatId: '-100123', lifelineTopicId: 7848 } }] };
     await writeFile(path.join(stateDir, 'config.json'), JSON.stringify(config));
-    let lifecycle: OriginSessionLifecycle | undefined;
+    let lifecycle: OriginSessionLifecycle | undefined, live = true;
     const boot = await bootTelegramOrigin({ config: config as never, token: '123:fixture', noticeOwner: true,
-      workerUrl: worker, holdsLease: () => true, isSessionLive: () => true, reviewLegacyRecovery: async () => true,
+      workerUrl: worker, holdsLease: () => true, isSessionLive: () => live, reviewLegacyRecovery: async () => true,
       attachSessionLifecycle: value => { lifecycle = value; }, diagnoseUnknown: vi.fn(async () => undefined), onNoticeState: vi.fn() });
     cleanup.push(() => boot.close());
     const runtime = boot.runtime;
@@ -123,5 +124,23 @@ describe('held and startup-parked sends through the production boot', () => {
     expect(text.status).toBe(200);
     expect(text.body.text).toContain('A note written before a long outage');
     expect(sent).toHaveLength(1);
+
+    // A reply that got stuck before its start, and a newer one that arrived meanwhile: the old one is not sent after
+    // it. The session that wrote it is gone, so it is listed with that reason.
+    const reply = (text: string) => ({ method: 'sendMessage', accountId: '123', params: { chat_id: '-100123', message_thread_id: 42, text } });
+    const stuck = await runtime.service.runWithSessionToken(credential, async () => {
+      const prepared = runtime.service.prepareBot(reply('An answer that got stuck before it was sent.'));
+      await runtime.service.admit(prepared); return prepared;
+    });
+    const part = stuck.admission.children[0];
+    expect((await runtime.store.claim({ childId: part.childId, materializationId: part.materializations[0].materializationId, ownerBootId: 'ended-boot', leaseMs: 60_000 })).status).toBe('claimed');
+    await runtime.store.reapAbandoned(Date.now() + MIN + 1);
+    const newer = vi.fn(async () => new Response(JSON.stringify({ ok: true, result: { message_id: 900, chat: { id: -100123 }, message_thread_id: 42 } })));
+    const second = { ...reply('The newer answer.'), policyInput: originSendPolicyInput('The newer answer.') };
+    expect((await runtime.service.runWithSessionToken(credential, () => runtime.service.sendBot(second, newer))).ok).toBe(true);
+    live = false;
+    await runtime.recoverHeld(); await runtime.recoverHeld();
+    expect(newer).toHaveBeenCalledTimes(1); expect(sent).toHaveLength(1);
+    expect(items).toEqual([expect.objectContaining({ topicId: '42', count: 1, cause: 'overtaken', operationIds: [stuck.record.operationId] })]);
   }, 90_000);
 });

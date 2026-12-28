@@ -151,14 +151,71 @@ describe('Telegram origin worker/outbox', () => {
     expect((await store.getMetrics()).counts['attempt:dispatched']).toBe(1);
   });
 
-  it('expired claims become unknown and stale owners cannot renew or finalize', async () => {
+  it('started claims that expire become unknown and stale owners cannot renew or finalize', async () => {
     const { store } = await open(); const input = admission('abandoned'); await store.admit(input); const c = input.children[0]; const now = Date.now();
     const claim = await store.claim({ childId: c.childId, materializationId: c.materializations[0].materializationId, ownerBootId: 'dead-boot', leaseMs: 10, now });
     if (claim.status !== 'claimed') throw new Error('missing');
+    expect(await store.markDispatched({ ...claim.child, now })).toBe(true);
     expect(await store.reapAbandoned(now + 11)).toBe(1);
     expect(await store.renewClaim({ ...claim.child, leaseMs: 1000, now: now + 11 })).toBe(false);
     expect(await store.recordOutcome({ ...claim.child, outcome: 'known-failed', now: now + 11 })).toEqual({ recorded: false, reason: 'stale-fence' });
     expect((await store.getChild(c.childId))?.state).toBe('outcome-unknown');
+  });
+
+  it('queues an expired claim that never started again, once, also after a restart and against its late holder', async () => {
+    const first = await open(); const { input, claim } = await claimed(first.store, admission('never-started'));
+    await first.store.close(); stores.splice(stores.indexOf(first.store), 1);
+    const { store } = await open({ stateDir: first.stateDir });
+    expect(await store.reapAbandoned(Date.now())).toBe(0); // the claim is still alive
+    expect(await store.reapAbandoned(Date.now() + 60_001)).toBe(1);
+    const row = await store.getOperation(input.operationId);
+    expect(row?.operation?.state).toBe('admitted');
+    expect(row?.attempts).toEqual([expect.objectContaining({ phase: 'claimed', outcome: 'known-failed', reason: 'claim-expired-before-dispatch' })]);
+    expect(await store.markDispatched(claim)).toBe(false); // the late holder may not start it any more
+    const again = await store.claim({ childId: claim.childId, materializationId: claim.materialization.materializationId, ownerBootId: 'boot-2', leaseMs: 60_000 });
+    if (again.status !== 'claimed') throw new Error('claim missing');
+    expect(await store.markDispatched(claim)).toBe(false);
+    expect(await store.markDispatched(again.child)).toBe(true);
+    expect(await store.recordOutcome({ ...again.child, outcome: 'accepted', receiptJson: '{"messageId":"12"}' })).toEqual({ recorded: true });
+    expect(await store.recoverableAdmissions()).toEqual([]);
+  });
+
+  it('returns expired unstarted claims in their order and sends the rest of a message after its first part', async () => {
+    const { store } = await open(); const one = await claimed(store, admission('order-1', Date.now(), 2));
+    await store.markDispatched(one.claim); await store.recordOutcome({ ...one.claim, outcome: 'accepted', receiptJson: '{"messageId":"13"}' });
+    const rest = one.input.children[1];
+    expect((await store.claim({ childId: rest.childId, materializationId: rest.materializations[0].materializationId, ownerBootId: 'boot-1', leaseMs: 60_000 })).status).toBe('claimed');
+    const two = await claimed(store, admission('order-2'));
+    expect(await store.reapAbandoned(Date.now() + 60_001)).toBe(2);
+    expect((await store.getOperation(one.input.operationId))?.operation?.state).toBe('partial');
+    expect((await store.recoverableAdmissions()).map(row => row.operationId)).toEqual([one.input.operationId, two.input.operationId]);
+  });
+
+  it('keeps an expired claim unknown when its mark cannot be read', async () => {
+    const { store, stateDir } = await open(); const { claim } = await claimed(store, admission('no-mark'));
+    const db = new Database(resolvePendingRelayPath(stateDir, 'echo'));
+    try { db.prepare('UPDATE telegram_origin_attempts SET phase=? WHERE attempt_id=?').run('unreadable', claim.attemptId); } finally { db.close(); }
+    expect(await store.reapAbandoned(Date.now() + 60_001)).toBe(1);
+    expect((await store.getChild(claim.childId))?.state).toBe('outcome-unknown');
+    expect(await store.recoverableAdmissions()).toEqual([]);
+  });
+
+  it('ends an unstarted claim as not sent past its deadline, tells its author, and stops trying at the attempt limit', async () => {
+    const { store } = await open(); const reply = admission('too-late');
+    reply.record.envelopeJson = JSON.stringify({ ...JSON.parse(reply.record.envelopeJson), producerKind: 'session', operationKind: 'sendMessage' });
+    reply.record.envelopeDigest = hash(reply.record.envelopeJson);
+    const { input } = await claimed(store, reply);
+    expect(await store.reapAbandoned(input.deadlineAt)).toBe(1);
+    const late = await store.getOperation(input.operationId);
+    expect(late?.operation?.state).toBe('expired'); expect(late?.attempts[0].outcome).toBe('known-failed');
+    expect(await store.listSessionDeliveryExceptions()).toContainEqual(expect.objectContaining({ operationId: input.operationId, state: 'expired', uncertain: false, failure: 'deadline' }));
+    const hanging = admission('hangs'); hanging.maxAttempts = 2; await claimed(store, hanging);
+    expect(await store.reapAbandoned(Date.now() + 60_001)).toBe(1);
+    expect((await store.recoverableAdmissions()).map(row => row.operationId)).toEqual([hanging.operationId]);
+    const c = hanging.children[0];
+    expect((await store.claim({ childId: c.childId, materializationId: c.materializations[0].materializationId, ownerBootId: 'boot-2', leaseMs: 60_000 })).status).toBe('claimed');
+    expect(await store.reapAbandoned(Date.now() + 60_001)).toBe(1);
+    expect(await store.recoverableAdmissions()).toEqual([]);
   });
 
   it('retains child attempt ceilings across definitive retries', async () => {
