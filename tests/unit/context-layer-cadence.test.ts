@@ -12,6 +12,7 @@ import { projectAwareness, phasePresent, layerFreshness } from '../../src/monito
 import { LayerTicker } from '../../src/monitoring/contextLayers/layerTicker.js';
 import { LayerStore } from '../../src/monitoring/contextLayers/LayerStore.js';
 import { renderTopicIntentBriefing } from '../../src/core/TopicIntentBriefing.js';
+import { phaseBoundaryFrom } from '../../src/monitoring/contextLayers/h3Builder.js';
 import type { TopicAwarenessState } from '../../src/core/TopicAwareness.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -120,7 +121,8 @@ describe('projection into the layer store', () => {
   it('writes H1 always and H2 only once a phase exists (§6.3); the record carries author and as-of', () => {
     const store = new LayerStore({ stateDir: tmp(), liveSecrets: () => [] });
     expect(phasePresent(awareness(3, 2))).toBe(false);
-    expect(phasePresent(awareness(9, 1, 'initial'))).toBe(false); // the topic's initial arc is never a phase
+    expect(phasePresent(awareness(9, 1, 'initial'))).toBe(true);
+    expect(phasePresent(awareness(2, 1, 'initial'))).toBe(false);
     expect(projectAwareness(store, '141133', awareness(3, 2), ctx)).toEqual({ h1: 'written', h2: 'absent' });
     expect(store.read('141133', 'h2', 'current')?.status).toBe('absent');
     const h1 = store.read('141133', 'h1', 'current')!;
@@ -136,6 +138,17 @@ describe('projection into the layer store', () => {
     expect(store.read('141133', 'h2', 'current')!.writtenAt).toBe(h2Written);
     expect(projectAwareness(store, '141133', awareness(7, 7), ctx).h2).toBe('absent');
     expect(store.read('141133', 'h2', 'current')).toMatchObject({ status: 'absent', data: { present: false } });
+  });
+
+  it('the first arc is shown but marks no boundary, and a real change of subject after it is written even with the same words', () => {
+    const store = new LayerStore({ stateDir: tmp(), liveSecrets: () => [] });
+    const boundary = () => phaseBoundaryFrom(store, 't');
+    expect(projectAwareness(store, 't', awareness(9, 1, 'initial'), ctx).h2).toBe('written');
+    expect(store.read('t', 'h2', 'current')).toMatchObject({ status: 'initial', data: { goal: 'phase goal' } });
+    expect(boundary()).toBeNull(); // else the whole conversation would be kept whole and nothing could be shortened
+    projectAwareness(store, 't', awareness(9, 1), ctx);
+    expect(store.read('t', 'h2', 'current')!.status).toBe('live');
+    expect(boundary()).not.toBeNull();
   });
 
   it('a tick-derived H1 is tagged origin tool and discloses the sample', () => {

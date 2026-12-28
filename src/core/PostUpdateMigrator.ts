@@ -25275,15 +25275,24 @@ const pointer = [
   '',
   '--- RECOVERY BLOCK CONDENSED ---',
   'The full recovery block was ' + input.length + ' characters, over the size Claude Code passes to you, so it was condensed to what matters most.',
-  'The full block holds your whole identity (.instar/AGENT.md), your memory (.instar/MEMORY.md) and the context dispatch table.',
+  // Beside a packet only the identity is missing; the memory and the table wait until they are needed.
+  ...(pk && found.ident && saved ? ['When you need them, the full block also holds: your memory (.instar/MEMORY.md), the context dispatch table, the state of the server, which secrets and browser profiles exist, and the documents and files of this conversation: ' + dest]
+    : ['The full block holds your whole identity (.instar/AGENT.md), your memory (.instar/MEMORY.md) and the context dispatch table.']),
   // The last line before the wishes.
-  saved ? 'READ THE FULL BLOCK NOW with the Read tool before continuing: ' + dest : 'The full block could not be saved; read .instar/AGENT.md and .instar/MEMORY.md now with the Read tool.',
+  pk && found.ident && saved ? 'READ YOUR IDENTITY NOW with the Read tool before continuing: ' + path.resolve(process.env.CLAUDE_PROJECT_DIR || '.', '.instar', 'AGENT.md')
+    : saved ? 'READ THE FULL BLOCK NOW with the Read tool before continuing: ' + dest : 'The full block could not be saved; read .instar/AGENT.md and .instar/MEMORY.md now with the Read tool.',
 ].join('\n');
 const END = '--- END RECOVERY BLOCK CONDENSED ---\n=== END IDENTITY RECOVERY ===\n';
 // The marker always first, so the canary and a 2 KB preview both still carry it.
 if (pk) {
   // The packet replaces the conversation context and is never cut. The wishes get what the fixed parts leave.
-  const fixed = [found.tg ? head(found.tg, 700) : '', found.ident ? short(found.ident, 300) : ''].filter(Boolean);
+  // Who may approve something is known at once: the hook writes that part after the files, so the last such line below them is it.
+  const files = Math.max(pk.j, lines.lastIndexOf('--- End Identity ---'), lines.lastIndexOf('--- End Memory ---'));
+  const a = lines.reduce((last, l, k) => (k > files && /^<topic-operator/.test(l) ? k : last), -1);
+  const b = a < 0 ? -1 : lines.findIndex((l, k) => k >= a && l.includes('</topic-operator>'));
+  const who = b < 0 ? '' : lines.slice(a, b + 1).join('\n');
+  const operator = who.length <= 700 ? who : head(who, 640) + '\n</topic-operator>';
+  const fixed = [operator, found.tg ? head(found.tg, 700) : '', found.ident ? short(found.ident, 300) : ''].filter(Boolean);
   const build = (pref) => [MARKER, pk.text, ...fixed, pointer, pref, END].filter(Boolean).join('\n');
   while (build('').length > limit && fixed.length) fixed.pop();
   process.stdout.write(build(both(limit - build('').length - 1)));
