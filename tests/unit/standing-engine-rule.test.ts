@@ -19,7 +19,7 @@ function deps(over: Partial<StandingEngineRuleDeps> = {}): StandingEngineRuleDep
   return {
     rule: () => ({ topicId: 5, messageId: 7, workerTopics: [WORKER] }),
     ownerUid: () => '9', verifiedOperatorUid: (t) => (t === 5 ? '9' : null), hasBinding: () => false, confined: () => false,
-    runsStandingSession: () => true, engine: () => ({ framework: 'codex-cli', setBy: 'system:dashboard-create' }),
+    runsStandingSession: () => true, profile: () => ({ revision: 'r1', waiting: false }), engine: () => ({ framework: 'codex-cli', setBy: 'system:dashboard-create' }),
     codexFull: () => true, claudeHasRoom: () => true, readLog: async () => log(), logVersion: () => 1, ...over,
   };
 }
@@ -61,7 +61,7 @@ describe('the standing instruction to leave Codex', () => {
   });
 
   it('carries nothing but the move to Claude: no way back, no other engine, no other field', async () => {
-    for (const patch of [{ framework: 'codex-cli' }, { framework: 'antigravity-cli' }, { model: 'claude-opus-5-6' }, { framework: 'claude-code', effort: 'high' }, { framework: null }]) {
+    for (const patch of [{ framework: 'codex-cli' }, { framework: 'antigravity-cli' }, { framework: 'claude-code', effort: 'high' }, { framework: null }]) {
       expect(await ask({}, patch)).toEqual({ ok: false, reason: 'not-a-move-off-codex' });
     }
   });
@@ -91,6 +91,45 @@ describe('the standing instruction to leave Codex', () => {
       expect(v.stillHolds()).toBe(true);
       arrive(s);
       expect(v.stillHolds()).toBe(false);
+    }
+  });
+});
+
+describe('model, thinking mode and effort of a worker conversation', () => {
+  const quiet = { readLog: async () => log({ instruction: null, rows: 0 }), codexFull: () => false, claudeHasRoom: () => false, ownerUid: () => null };
+  const DEEPER = { thinkingMode: 'high' };
+
+  it('may be set by an agent on the engine the conversation has, also when nothing was ever posted there', async () => {
+    for (const patch of [DEEPER, { model: 'gpt-6.2-sol' }, { model: 'gpt-6.2-sol', thinkingMode: 'high', effort: 'high' }]) {
+      expect(await ask(quiet, patch)).toMatchObject({ ok: true, authorizedBy: 'standing-rule:worker' });
+    }
+    expect(await ask({ ...quiet, engine: () => ({ framework: 'claude-code', setBy: 'standing-rule:5:7' }) }, DEEPER)).toMatchObject({ ok: true });
+  });
+
+  it('a changed setting does not keep the conversation from leaving Codex later', async () => {
+    expect(await ask({ engine: () => ({ framework: 'codex-cli', setBy: 'standing-rule:worker' }) })).toMatchObject({ ok: true, authorizedBy: 'standing-rule:5:7' });
+  });
+
+  it.each<[string, Partial<StandingEngineRuleDeps>]>([
+    ['not-a-worker-conversation', { rule: () => ({ topicId: 5, messageId: 7, workerTopics: [] }) }],
+    ['not-on-a-covered-engine', { engine: () => ({ framework: 'antigravity-cli', setBy: 'system:dashboard-create' }) }],
+    ['settings-were-chosen-or-unknown', { engine: () => ({ framework: 'codex-cli', setBy: 'telegram:9' }) }],
+    ['settings-were-chosen-or-unknown', { engine: () => ({ framework: 'codex-cli', setBy: 'api-token' }) }],
+    ['settings-were-chosen-or-unknown', { engine: () => ({ framework: 'codex-cli', setBy: null }) }],
+    ['another-setting-is-waiting', { profile: () => ({ revision: 'r1', waiting: true }) }],
+    ['someone-elses-or-unknown', { hasBinding: () => true }],
+    ['someone-elses-or-unknown', { confined: () => true }],
+    ['someone-elses-or-unknown', { confined: () => null }],
+    ['no-standing-session', { runsStandingSession: () => false }],
+    ['log-incomplete', { readLog: async () => log({ rows: 0, reachesBack: false }) }],
+    ['a-person-wrote-there', { readLog: async () => log({ others: 1 }) }],
+  ])('stays refused: %s', async (reason, over) => {
+    expect(await ask({ ...quiet, ...over }, DEEPER)).toEqual({ ok: false, reason });
+  });
+
+  it('carries no other field, no reset, and no engine beside it', async () => {
+    for (const patch of [{}, { thinkingMode: null }, { modelTier: 'high' }, { thinkingMode: 'high', messageOriginDisplay: 'x' }, { framework: 'codex-cli', model: 'gpt-6.2-sol' }]) {
+      expect(await ask(quiet, patch)).toEqual({ ok: false, reason: 'not-a-move-off-codex' });
     }
   });
 });

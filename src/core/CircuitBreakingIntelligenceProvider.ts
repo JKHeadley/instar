@@ -405,7 +405,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
       return result;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      const parsed = classifyRateLimit(message);
+      const errorClass = classifyLlmError(err);
       // A fold call that never started (no eligible login) or whose pool account alone is out of
       // usage says nothing about the provider: no round-trip ran for a refusal, so it is a 'shed'
       // row, not an error of the feature, and the slot goes back without closing a half-open
@@ -414,7 +414,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         this.recordMetric(feature, err instanceof NoEligibleLoginError ? 'shed' : 'error', Date.now() - startedAt, waited, options?.rateLimitWaitMs, {
           tokensIn: usage?.inputTokens, tokensOut: usage?.outputTokens, tokensCached: usage?.cachedTokens,
           model: resolved?.model, framework: resolved?.framework, accountId: resolved?.accountId, verdictId: correlationId,
-          errorClass: classifyLlmError(err),
+          errorClass,
         }, options);
         this.breaker.release(gate.probe);
         namedLoginBreaker?.release();
@@ -439,7 +439,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         // error happens to use: Codex rejects with "Codex exec-json aborted", which the
         // message classifier read as 'parse' (the word JSON). Label only; the thrown
         // error and every decision are unchanged.
-        errorClass: options?.signal?.aborted === true ? 'timeout' : classifyLlmError(err),
+        errorClass: options?.signal?.aborted === true ? 'timeout' : errorClass,
       }, options);
       emitUsageInvocation({
         feature, framework: resolved?.framework ?? this.inner.frameworkId ?? null, model: resolved?.model ?? null,
@@ -447,7 +447,8 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         usage: usage ? (usage.detail ?? { input: Math.max(0, usage.inputTokens - (usage.cachedTokens ?? 0)), cacheRead: usage.cachedTokens ?? null, cacheWrite: null, output: usage.outputTokens }) : null,
         jobSlug: options?.attribution?.jobSlug ?? null, runId: options?.attribution?.runId ?? null,
       });
-      if (err instanceof RateLimitError || parsed.isLimit) {
+      if (errorClass === 'rate-limit') {
+        const { retryAfterMs } = classifyRateLimit(message);
         // CMT-3286: a limit from a known login opens that login's breaker only, so one bad
         // login never pauses every call on this framework; the framework slot goes back
         // unchanged. An unknown login keeps today's per-framework trip.
@@ -455,13 +456,13 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         // Pass the parsed retry-after hint through so the breaker can shorten
         // the open window when the provider told us when it resets.
         if (limitedLogin) {
-          limitedLogin.onRateLimited(message, parsed.retryAfterMs);
+          limitedLogin.onRateLimited(message, retryAfterMs);
           this.breaker.release(gate.probe);
           // A different reported login took the trip: give the named login's probe back, or
           // that login stays shed until restart.
           if (namedLoginBreaker && limitedLogin !== namedLoginBreaker) namedLoginBreaker.release();
         } else {
-          this.breaker.onRateLimited(message, parsed.retryAfterMs);
+          this.breaker.onRateLimited(message, retryAfterMs);
         }
         if (err instanceof RateLimitError) throw err;
         throw new RateLimitError(message, err);
@@ -470,7 +471,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
       // nothing about the provider. A time limit is not an answer: the breaker counts it and opens
       // when nothing is answered any more. Any other failure (parse error, network blip, …) is not
       // the breaker's concern. The original error goes to the caller's fallback every time.
-      const timedOut = classifyLlmError(err) === 'timeout';
+      const timedOut = errorClass === 'timeout';
       if (options?.signal?.aborted === true || (timedOut && Date.now() - calledAt < SHORT_CALL_MS)) {
         if (gate.probe) this.breaker.onTrialCutShort();
       } else if (timedOut) {

@@ -791,6 +791,17 @@
       "grandfathered": false
     },
     {
+      "category": "written-choice-readings",
+      "description": "This machine records decisions about written project choices, including withdrawals and references for review. The original messages remain the source of evidence.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": ["state/written-choice-readings.sqlite", "state/written-choice-readings.sqlite-journal", "state/written-choice-readings.sqlite-wal", "state/written-choice-readings.sqlite-shm"],
+      "grandfathered": false,
+      "retention": { "class": "sqlite", "access": "sqlite", "note": "Indexed by digest. Decisions and refusals persist across restarts so a recorded withdrawal cannot be forgotten. Repeated checks reuse the same rows." }
+    },
+    {
       "category": "topic-project-bindings",
       "description": "Telegram-topic-to-project bindings.",
       "scope": "must-be-coherent",

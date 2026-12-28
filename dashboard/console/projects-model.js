@@ -187,9 +187,22 @@ export function milestonesView(data) {
   const open = nodes.filter((n) => n && (n.status === 'planned' || n.status === 'active')).sort((x, y) => at(x) - at(y));
   if (!open.length) return null;
   const target = (n) => (at(n) === Infinity ? 'No target recorded' : `Target ${shortDate(n.target)}`);
-  const note = data.complete === false ? 'Not every machine could be read, so this may not be everything.' : null;
+  const note = data.couldNotCheck?.includes('written-choice-unavailable')
+    ? 'Your written choice could not be checked. It cannot be used to add milestones right now.'
+    : data.complete === false ? 'Not every machine could be read, so this may not be everything.' : null;
   if (data.view !== 'full') return { locked: true, note, line: `${open.length} open milestone${open.length === 1 ? '' : 's'}. ${at(open[0]) === Infinity ? 'No target recorded' : `Next target ${shortDate(open[0].target)}`}.` };
-  return { locked: false, note, rows: open.map((n) => {
+  const choice = data.writtenChoice;
+  const picked = choice && Number.isFinite(Date.parse(choice.chosenAt)) && Array.isArray(choice.proposedChecks)
+    ? [
+        [`Chosen by you on ${new Date(choice.chosenAt).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}${choice.correction ? ' · Has a correction' : ''}`],
+        ...(choice.correction ? [['Your correction', choice.correction]] : []),
+        ['Original request', choice.choice],
+        ...(choice.goal ? [['Your goal', choice.goal]] : []),
+        ['Our interpretation', choice.mappedTo],
+        ['Our proposed completion checks', ...choice.proposedChecks],
+      ]
+    : null;
+  return { locked: false, note, ...(picked ? { picked } : {}), rows: open.map((n) => {
     const text = String(n.forecast || '').trim();
     const checkId = data.complete === true && typeof n.doneItemId === 'string' ? n.doneItemId : null;
     return { checkId, title: String(n.title || 'Milestone without a name'), target: target(n), forecast: forecastLine(text), text: text || null };

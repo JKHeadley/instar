@@ -12,7 +12,8 @@ import { TopicProfileWriteSurface } from '../../src/core/topicProfileWriteSurfac
 import { ProfileConfirmSlots } from '../../src/core/topicProfileIngress.js';
 import { handleAndAcknowledgeProfileProposalReply, profileProposalConversationContext } from '../../src/core/handleProfileProposalReply.js';
 import { crossTopicEligible } from '../../src/core/topicCreationProvenance.js';
-import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
+import { ownMessageReplyQuote, TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
+import { ProfileProposalRequests } from '../../src/core/ProfileProposalRequests.js';
 import { NotificationSelectivityGate, verifiedReplyEnvelope, requireTelegramDelivery } from '../../src/messaging/NotificationSelectivityGate.js';
 import { withNotificationEnvelope } from '../../src/messaging/notificationStampers.js';
 import { TeamConfinement } from '../../src/users/TeamConfinement.js';
@@ -229,6 +230,14 @@ describe('Owner framework confirmation is alive through production composition',
     const receipt = h.slots.proposals.get(String(TARGET), proposed.body.requestId)!.receipts.at(-1)!.messageId;
     expect((await h.confirm(OWNER, proposed.body.requestId, 'yes', 1002, receipt)).written).toBe(true);
     expect(h.store.resolve(TARGET)?.framework).toBe('codex-cli');
+  });
+
+  it('recognizes a yes to its own real question after the open questions were lost', async () => {
+    const h = harness(); h.bind(TARGET, OWNER); expect((await h.propose()).status).toBe(200);
+    const context = profileProposalConversationContext({ requests: new ProfileProposalRequests(), source: String(TARGET), text: 'yes',
+      replyTo: 901, messageId: 990, forwarded: false, replyToText: ownMessageReplyQuote({ from: { id: 7, is_bot: true }, text: String(h.sent[0].text) }, '7:token'),
+      authenticatedOwner: () => true, eligible: () => true, placement: () => 'standalone', currentEcho: () => null });
+    expect(context).toContain('this yes changed nothing'); expect(h.store.resolve(TARGET)).toBeNull();
   });
 
   it('delivers an in-topic proposal visibly while an ordinary automated report stays quiet', async () => {

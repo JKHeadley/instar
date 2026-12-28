@@ -67,9 +67,12 @@ export async function handleAndAcknowledgeProfileProposalReply(
   }
 }
 
+/** How every settings question begins (`renderProposalEcho`). A reply quotes only the first 300 characters, so its request number is cut off. */
+const QUOTED_QUESTION = /(?:^| )Change how (?:“.+”|this conversation) runs\?/;
+
 /** Context for the conversational agent, never an execution or consent decision. */
 export function profileProposalConversationContext(input: {
-  requests: ProfileProposalRequests; source: string; text: string; replyTo: unknown; messageId: number | null;
+  requests: ProfileProposalRequests; source: string; text: string; replyTo: unknown; messageId: number | null; replyToText?: unknown;
   forwarded: boolean; authenticatedOwner: () => boolean; eligible: (target: string) => boolean;
   placement: (target: string) => string | null; currentEcho: (proposal: import('./ProfileProposalRequests.js').ProfileProposal) => string | null;
 }): string {
@@ -80,6 +83,13 @@ export function profileProposalConversationContext(input: {
     : !Number.isSafeInteger(input.replyTo) || Number(input.replyTo) <= 0 || input.messageId <= Number(input.replyTo)) return '';
   try {
     if (!input.authenticatedOwner()) return '';
+    const lost = !plain && isExactProfileApproval(input.text) && typeof input.replyToText === 'string'
+      && !input.requests.remembers(input.source, Number(input.replyTo)) && QUOTED_QUESTION.test(input.replyToText);
+    if (lost) return '[Server-provided reply context.]\nThe person answered yes to your settings question quoted above. '
+      + 'The server no longer has that question, for example after a restart, so this yes changed nothing. '
+      + 'Read the current setting first (GET /topic-profile/TOPIC). If it already is what the question proposed, tell them so. '
+      + 'Otherwise tell them in one sentence that their yes changed nothing because the question was lost on your side, and ask the same question again at once with the propose operation '
+      + '(POST /topic-profile/TOPIC/propose; use confirmIn when it concerns another conversation). Never write the setting from this yes.';
     const open = input.requests.list(input.source);
     // A plain yes names no question, so it is only explained when a single one is open and was asked before it.
     const matches = plain ? (open.length === 1 ? open.filter(p => p.receipts.some(r => r.messageId < input.messageId!)) : [])

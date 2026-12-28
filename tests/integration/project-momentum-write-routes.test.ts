@@ -17,7 +17,7 @@ const auth = createConversationBindAuth(fs.mkdtempSync(path.join(os.tmpdir(), 'p
 const TOKEN = auth.mint('echo-project-momentum', [150870]);
 const OTHER_TOKEN = auth.mint('echo-other-project', [1]);
 
-function setup(over: Partial<ProjectMomentumWriteDeps> = {}) {
+function setup(over: Partial<ProjectMomentumWriteDeps> = {}, confirmed = true) {
   const emitted: Array<{ store: string; recordKey: string; data: Record<string, unknown> | null }> = [];
   const deps: ProjectMomentumWriteDeps = {
     enabled: () => true,
@@ -25,7 +25,7 @@ function setup(over: Partial<ProjectMomentumWriteDeps> = {}) {
       verifyBindToken: (t) => auth.verify(t),
       runningSession: (tmux) => (tmux === 'echo-project-momentum' || tmux === 'echo-other-project' ? { startedAt: new Date(Date.now() - 60_000).toISOString() } : null),
       conversationKeyForId: (id) => (id > 0 ? `telegram:${id}` : null),
-      bindingFor: (k) => (k === KEY || k === 'telegram:1' ? { closed: false } : null),
+      bindingFor: (k) => (confirmed && (k === KEY || k === 'telegram:1') ? { closed: false } : null),
     },
     projectEdges: () => new Map([['n0', []]]),
     emit: (store, recordKey, build) => {
@@ -46,6 +46,44 @@ const node = { nodeId: 'n1', parentId: null, title: 'Prove the Mac path', result
 const creds = (r: request.Test) => r.set('X-Instar-Bind-Token', TOKEN);
 
 describe('POST /work/projects/:key/momentum/{nodes,waits}', () => {
+  it('stops after a timed-out selection and writes one milestone on retry', async () => {
+    let expire: (() => void) | undefined;
+    const { app, emitted } = setup({ writtenMilestone: {
+      selected: async () => { expire?.(); return true; },
+      closed: () => false,
+    } }, false);
+    const outer = express();
+    let first = true;
+    outer.use((_req, res, next) => {
+      if (first) expire = () => { first = false; expire = undefined; res.locals.requestTimedOut = true; res.sendStatus(408); };
+      next();
+    });
+    outer.use(app);
+    const post = () => creds(request(outer).post('/work/projects/' + KEY + '/momentum/nodes')).send(node);
+    await post().expect(408);
+    await post().expect(201);
+    expect(emitted).toHaveLength(1);
+  });
+
+  it('limits a written selection to the current session’s milestone nodes and checks closure again', async () => {
+    let selected = true, closed = false, reads = 0;
+    const { app, emitted } = setup({ writtenMilestone: {
+      selected: async k => { reads++; return selected && k === KEY; },
+      closed: () => closed,
+    } }, false);
+    const post = (kind: string) => request(app).post('/work/projects/' + KEY + '/momentum/' + kind);
+    await post('nodes').set('X-Instar-Bind-Token', OTHER_TOKEN).send(node).expect(403);
+    for (const type of ['waits', 'self-judgments', 'checks', 'env-allowlist']) await creds(post(type)).send(node).expect(403);
+    expect(reads).toBe(0);
+    await creds(post('nodes')).send(node).expect(201);
+    closed = true;
+    await creds(post('nodes')).send(node).expect(403);
+    closed = false;
+    selected = false;
+    await creds(post('nodes')).send(node).expect(403);
+    expect(emitted).toHaveLength(1);
+  });
+
   it('writes a node for the bound session, stamped project-session by the server', async () => {
     const { app, emitted } = setup();
     const res = await creds(request(app).post(`/work/projects/${KEY}/momentum/nodes`)).send(node);

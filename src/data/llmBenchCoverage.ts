@@ -70,6 +70,7 @@ export const LLM_BENCH_COVERAGE: Readonly<Record<string, BenchCoverage>> = {
   FeedbackTriageArbiter: { pending: 'wave-3' },
   EcosystemIdeaReview: { pending: 'wave-3' }, // advisory idea review, graded by its monthly audit and adoption predictions
   RestartGrantReader: { pending: 'wave-3' }, // about one reading a week per machine; it can only refuse a restart
+  WrittenProjectChoice: { pending: 'wave-3' },
   MachineWedgeJudge: { pending: 'wave-3' }, // dry-run wedge proposal; the spec requires a 30-fixture benchmark before restart-now graduates
   FeedbackTriageSecondOpinion: { pending: 'wave-3' },
   GoalPriorityExtractor: { pending: 'wave-3' },
@@ -244,6 +245,7 @@ export const LLM_UNTRUSTED_INPUT: Readonly<Record<string, UntrustedInputFlag>> =
   FeedbackTriageArbiter: true,
   EcosystemIdeaReview: true, // files from other projects
   RestartGrantReader: true, // the owner's messages, and what the agent had said before them
+  WrittenProjectChoice: true,
   MachineWedgeJudge: { false: 'structured probe readings only: fixed result and reason codes, numbers and booleans this agent measured itself' },
   FeedbackTriageSecondOpinion: true,
   GoalPriorityExtractor: true,
@@ -477,6 +479,7 @@ export const LLM_JUDGES_CLAIMS: Readonly<Record<string, JudgesClaimsFlag>> = {
   FeedbackReadinessArbiter: false, // judges whether cluster evidence warrants work, not a completion/health claim
   EcosystemIdeaReview: false, // judges whether another project's idea fits, not a completion/health claim
   RestartGrantReader: false, // reads a permission in the owner's words; it does not credit a claim
+  WrittenProjectChoice: false,
   MachineWedgeJudge: false, // proposes a ladder entry point from probe readings; it does not credit a claim
   FeedbackTriageArbiter: false, // judges whether a feedback work item is worth work, not a completion/health claim
   FeedbackTriageSecondOpinion: false, // re-judges an ignore decision, not a completion/health claim
@@ -620,6 +623,7 @@ export const LLM_PARSER_CONTRACT: Readonly<Record<string, ParserContractFlag>> =
   FeedbackTriageArbiter: { contractTest: 'tests/unit/feedback-factory/triage-arbiter.test.ts' },
   EcosystemIdeaReview: { contractTest: 'tests/unit/ecosystem/idea-prompts.test.ts' },
   RestartGrantReader: { contractTest: 'tests/unit/machine-restart-by-itself.test.ts' },
+  WrittenProjectChoice: { contractTest: 'tests/unit/written-project-choice.test.ts' },
   MachineWedgeJudge: { contractTest: 'tests/unit/machine-wedge-judge.test.ts' },
   FeedbackTriageSecondOpinion: { contractTest: 'tests/unit/feedback-factory/triage-arbiter.test.ts' },
   GoalPriorityExtractor: { pending: 'contract-wave-2' },
@@ -987,6 +991,7 @@ export const LLM_ROUTING_INJECTION_EXPOSURE: Readonly<Record<string, InjectionEx
   FeedbackReadinessArbiter: exposed(EXPOSED_USER_TOOL), // feedback titles + canonical cluster metadata
   EcosystemIdeaReview: exposed(EXPOSED_USER_TOOL), // scrubbed files from other projects
   RestartGrantReader: exposed(EXPOSED_USER), // the owner's proven messages + quoted context
+  WrittenProjectChoice: exposed(EXPOSED_USER),
   MachineWedgeJudge: notExposed(
     'structured probe readings only: fixed result and reason codes, numbers and booleans this agent measured; no external, user or model text reaches the prompt',
   ),

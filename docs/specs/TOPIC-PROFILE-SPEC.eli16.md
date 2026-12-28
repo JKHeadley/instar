@@ -87,6 +87,8 @@ recorded with who made it and announced in the topic, so a change you didn't mak
   that no person has written there. If anything can't be checked, the answer stays no. Every such move is
   written down with its source and can be taken back in one step. The check reads this machine's record: a
   message that only a switched-off machine has seen can be missed.
+- In those worker conversations I may also set the model, the thinking mode and the effort myself, on the
+  engine they have. Nobody writes there, so there is nobody I could ask. Anything a person chose stays.
 - Rapidly toggling settings won't thrash your sessions — changes coalesce and at most one respawn
   fires, inside the existing rate guard.
 - It ships **off for everyone else, on for me** (the dev agent), behind a flag, with a dry-run

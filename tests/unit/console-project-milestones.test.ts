@@ -92,6 +92,25 @@ describe('the milestones of an opened project', () => {
     await vi.waitFor(() => expect(lines(s)).toEqual([['Paint the boat', 'Target Dec 29', 'Forecast Dec 30-31']]));
   });
 
+  it('folds the original request below its correction and keeps the milestone visible across refresh', async () => {
+    answers.owner = full([node()], { writtenChoice: { chosenAt: noon('2026-01-02'), choice: 'Paint deck', correction: 'Hull instead',
+      goal: 'Launch', mappedTo: 'Boat', proposedChecks: ['Dry', 'Sealed'] } });
+    const s = await opened();
+    const choice = s.querySelector('.project-choice');
+    expect(choice.open).toBe(false);
+    expect(choice.querySelector('summary').textContent).toContain('Has a correction');
+    expect(choice.nextElementSibling.textContent).toContain('Paint the boat');
+    choice.open = true;
+    choice.dispatchEvent(new window.Event('toggle'));
+    expect([...choice.querySelectorAll('strong, p')].map(n => n.textContent)).toEqual([
+      'Your correction', 'Hull instead', 'Original request', 'Paint deck', 'Your goal', 'Launch',
+      'Our interpretation', 'Boat', 'Our proposed completion checks', 'Dry', 'Sealed']);
+    const { projectsSection } = await import(path.join(CONSOLE, 'projects.js'));
+    document.body.replaceChildren(projectsSection({ couldNotCheck: [], projects: [{ key: KEY, title: 'Boats', state: 'moving', stateWords: 'Moving' }] }));
+    await vi.waitFor(() => expect(asked.length).toBeGreaterThan(1));
+    expect(document.querySelector('.project-choice').open).toBe(true);
+  });
+
   it('nothing is added when there are no open milestones, when it is switched off, or when it cannot be read', async () => {
     for (const [status, owner] of [[200, full([])], [200, full([node({ status: 'done' })])], [503, {}], [403, {}], [500, {}]]) {
       asked = []; Object.assign(answers, { status, owner });
@@ -175,4 +194,13 @@ describe('the milestones of an opened project', () => {
     answers.owner = full([node()], { complete: false });
     expect((await opened()).querySelector('.project-milestones').textContent).toContain('Not every machine could be read, so this may not be everything.');
   });
+});
+
+it('keeps the written choice, our interpretation and our checks behind the milestone unlock', async () => {
+  const { milestonesView } = await model();
+  const writtenChoice = { chosenAt: noon('2026-01-02'), choice: '1, 2', goal: 'Paint it', mappedTo: 'Boat', proposedChecks: ['Dry paint'] };
+  expect(milestonesView({ ...neutral(), writtenChoice })).not.toHaveProperty('picked');
+  expect(milestonesView(full([node()], { writtenChoice })).picked).toEqual([
+    [expect.stringMatching(/^Chosen by you on /)], ['Original request', '1, 2'], ['Your goal', 'Paint it'], ['Our interpretation', 'Boat'], ['Our proposed completion checks', 'Dry paint'],
+  ]);
 });

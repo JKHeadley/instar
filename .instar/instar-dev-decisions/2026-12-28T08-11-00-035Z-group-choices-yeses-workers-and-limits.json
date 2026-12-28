@@ -1,0 +1,256 @@
+{
+  "ts": "2026-12-28T08:11:00.035Z",
+  "slug": "group-choices-yeses-workers-and-limits",
+  "headCommit": "eca0ca7b380eeb69324bda237527a4ab4c254daa",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 22,
+  "loc": 538,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/projects-model.js",
+      "dashboard/console/projects.js",
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/CircuitBreakingIntelligenceProvider.ts",
+      "src/core/LlmCircuitBreaker.ts",
+      "src/core/ProfileProposalRequests.ts",
+      "src/core/WrittenProjectChoice.ts",
+      "src/core/componentCategories.ts",
+      "src/core/handleProfileProposalReply.ts",
+      "src/core/llmErrorClass.ts",
+      "src/core/standingEngineRule.ts",
+      "src/core/types.ts",
+      "src/data/awareness/profile-question-reminder-conversation.md",
+      "src/data/llmBenchCoverage.ts",
+      "src/data/provenanceCoverage.ts",
+      "src/data/state-coherence-registry.json",
+      "src/messaging/TelegramAdapter.ts",
+      "src/server/projectMomentumRoutes.ts",
+      "src/server/projectMomentumWriteRoutes.ts",
+      "src/server/routes.ts",
+      "src/server/writtenChoiceReader.ts"
+    ],
+    "addedLines": 497,
+    "deletedLines": 41
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ea2106e7ab6541ecbf91e68d4be3f6297d1880ac0ec44970f83195bf1c6a1376",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of four gaps in questions, answers and settings that already exist; no setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T08-10-30-073Z-group-choices-yeses-workers-and-limits-a64706d5.json",
+      "hash": "a81e5dff97546e9cd6025ab85d41095f771c8b33",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-choices-yeses-workers-and-limits.md",
+      "hash": "e1068aef1f082fc4b5ee1ac23d7f237c1c3e949e",
+      "stagedHash": "e1068aef1f082fc4b5ee1ac23d7f237c1c3e949e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 220
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 810
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1041
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/projects-model.js",
+        "added": 15,
+        "deleted": 2,
+        "baseBlob": "b95a9d89be7f87b142f56779174322ace8dae912",
+        "stagedBlob": "679384145706af0afb1ffc01ebaf36e6bbfb33b5"
+      },
+      {
+        "path": "dashboard/console/projects.js",
+        "added": 14,
+        "deleted": 2,
+        "baseBlob": "02f427cacad80ac39421cae29b8d1d60e628ae4c",
+        "stagedBlob": "f113d575de9d0eca99409fa3307536c29e2a9400"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "fd6e0132ec237af0900f42af4f6ce6828d15ea95",
+        "stagedBlob": "b71727fb87e00f2328d1349fb53f58516422364d"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "172b26860798c70e7916b56cf6b90f717232300f",
+        "stagedBlob": "53a11f7e0dde1a257e6d65e708b247be540d2fd8"
+      },
+      {
+        "path": "src/core/CircuitBreakingIntelligenceProvider.ts",
+        "added": 8,
+        "deleted": 7,
+        "baseBlob": "3598d8e3a6c416ffa7b895481f200f351f0f27d1",
+        "stagedBlob": "d68ddef640f7148853fa1bbb47d77a6ed08a3578"
+      },
+      {
+        "path": "src/core/LlmCircuitBreaker.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "94fe8be4ec8bef1dfd1a276716bc88cb9f7d5cfb",
+        "stagedBlob": "3931ba28418d9356a3e57bb104973811dc6e76a0"
+      },
+      {
+        "path": "src/core/ProfileProposalRequests.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "f305047210d5ff1ae7f42224b5a192284531c46c",
+        "stagedBlob": "7201aadf9e775398dab8502656e68451f33d3be9"
+      },
+      {
+        "path": "src/core/WrittenProjectChoice.ts",
+        "added": 152,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "998be4defb893bdb317fab4337589e480b01773d"
+      },
+      {
+        "path": "src/core/componentCategories.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "420c673d27ece04a9787d53f56cb18dc175de9d8",
+        "stagedBlob": "2b2b4ae4448721575bfd300a2b46f94e42bdd9c8"
+      },
+      {
+        "path": "src/core/handleProfileProposalReply.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "4e6984ba8e0263a52e951371b59e73630e71e08f",
+        "stagedBlob": "18d7c2cdf7579c68638c127b178239a6fbf93874"
+      },
+      {
+        "path": "src/core/llmErrorClass.ts",
+        "added": 14,
+        "deleted": 6,
+        "baseBlob": "9206f1733d3052af928fa774cebb474ae7a47e89",
+        "stagedBlob": "e2a8135bbf10ce824ece55cdaf9458bfb284dc04"
+      },
+      {
+        "path": "src/core/standingEngineRule.ts",
+        "added": 45,
+        "deleted": 15,
+        "baseBlob": "98618670c311c27cd60b1a6591aaaa3279f27716",
+        "stagedBlob": "5bc543b13e5a7cb99d0f08dc61e2c17ea6504d95"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5b5af0cb3c52a5eeb4b0a22049a284f2cdc86956",
+        "stagedBlob": "3bcb65fb6f10b37fda548c14410ebaaece592dc6"
+      },
+      {
+        "path": "src/data/awareness/profile-question-reminder-conversation.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "fb865b4e0cae1b2cf8f4fd4d24d2b51fbae9eca1",
+        "stagedBlob": "00a927f516233c088497d1857a58331d28323c2d"
+      },
+      {
+        "path": "src/data/llmBenchCoverage.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "37f0be19fbec86bf4c80c17ae616e7d3a1248457",
+        "stagedBlob": "964dd37e8f8bee2d3004b27a651738f32339c169"
+      },
+      {
+        "path": "src/data/provenanceCoverage.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "81c1234c3b3dc8f92eedbd60149c415531c43f93",
+        "stagedBlob": "f06f0109ad33ed7d8326358da2ce249c9d315f4a"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "7dec35ae4168273e47403615d25f0bf2fbf65ec8",
+        "stagedBlob": "0fe052ee238c2e0d4fb867c89770dc9953f93fa6"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "87705604f41ed9cfe9f4cceab7a4df609dfa9319",
+        "stagedBlob": "f429bc83d41a032de86140b1ffab49a8687702e7"
+      },
+      {
+        "path": "src/server/projectMomentumRoutes.ts",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "e33779c73429e38f136a178d46e244911c120ca9",
+        "stagedBlob": "54fbc948662e251536e856a61b2f92ab8488b587"
+      },
+      {
+        "path": "src/server/projectMomentumWriteRoutes.ts",
+        "added": 29,
+        "deleted": 2,
+        "baseBlob": "17b8f8fa21ffe38feae8fd9edb71d0b93060566a",
+        "stagedBlob": "d8b9385b40df8f622b77ba17a3f68ee2250368b7"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "215113731d0eebdaee53e226a59ac0cddce48a4d",
+        "stagedBlob": "ada073dcc9b2c31de80e944e0465ec5031566401"
+      },
+      {
+        "path": "src/server/writtenChoiceReader.ts",
+        "added": 134,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "dd7e10584082f7dcd45b01aca388508dddaf4b97"
+      }
+    ]
+  }
+}

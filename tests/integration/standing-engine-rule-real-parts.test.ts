@@ -43,13 +43,13 @@ const account = (id: string, framework: Account['framework'], pct: number | null
   version: 1, enrolledAt: '2026-01-01T00:00:00Z', lastQuota: pct === null ? null : { sevenDay: { utilizationPct: pct, resetsAt }, fiveHour: { utilizationPct: 5, resetsAt }, measuredAt: new Date().toISOString() }, ...over,
 });
 
-async function setup(over: { excluded?: string; accounts?: Account[]; extraRows?: Array<Record<string, unknown>>; standing?: string[] } = {}) {
+async function setup(over: { silent?: boolean; live?: boolean; excluded?: string; accounts?: Account[]; extraRows?: Array<Record<string, unknown>>; standing?: string[] } = {}) {
   telegram = new TelegramAdapter({ token: 't', chatId: '-100123', pollIntervalMs: 100, ownerUserId: OWNER }, dir);
   const log = telegram.getLogPath();
   fs.mkdirSync(path.dirname(log), { recursive: true });
   const row = (topicId: number, messageId: number, more = {}) => ({ messageId, topicId, text: 'agent text', timestamp: '2026-12-08T00:00:00.000Z', fromUser: false, sessionName: null, ...more });
   const order = row(5, 7, { text: ACCEPTED, fromUser: true, telegramUserId: OWNER, forwarded: false });
-  fs.writeFileSync(log, [order, row(50, 51), ...(over.extraRows ?? [])].map((r) => JSON.stringify(r)).join('\n') + '\n');
+  fs.writeFileSync(log, [order, ...(over.silent ? [] : [row(50, 51)]), ...(over.extraRows ?? [])].map((r) => JSON.stringify(r)).join('\n') + '\n');
   fs.writeFileSync(path.join(path.dirname(log), 'asp-classifications.jsonl'), JSON.stringify({ messageId: 7, topicId: 5, classification: 'human', bodyHash: createHash('sha256').update(ACCEPTED, 'utf8').digest('hex') }) + '\n');
   telegram.registerTopicSession(50, 'worker');
 
@@ -65,7 +65,7 @@ async function setup(over: { excluded?: string; accounts?: Account[]; extraRows?
   const scheduler = new QuotaAwareScheduler({ listAccounts: () => accounts, refreshFn: async () => true, placementExcluded: (id) => id === over.excluded });
   const audits: Record<string, unknown>[] = [];
   const surface = new TopicProfileWriteSurface({
-    store, resolver, regime: () => ({ enabled: false, dryRun: true }),
+    store, resolver, regime: () => (over.live ? { enabled: true, dryRun: false } : { enabled: false, dryRun: true }),
     boundOperator: (key) => { const o = operators.getOperator(key); return o ? { platform: o.platform, uid: o.uid } : null; },
     standingRule: bindStandingEngineRule({
       rule: () => ({ topicId: 5, messageId: 7, workerTopics: [50] }), telegram: () => telegram, operators: () => operators, confinement: () => new TeamConfinement(dir),
@@ -76,7 +76,8 @@ async function setup(over: { excluded?: string; accounts?: Account[]; extraRows?
     audit: (event) => { audits.push(event); return 'seq'; },
   });
   const move = () => surface.applyWrite({ topicKey: 50, patch: { framework: 'claude-code' }, principal: { kind: 'token' }, origin: 'http' });
-  return { move, store, operators, audits };
+  const set = (patch: Parameters<typeof surface.applyWrite>[0]['patch']) => surface.applyWrite({ topicKey: 50, patch, principal: { kind: 'token' }, origin: 'http' });
+  return { move, set, store, operators, audits };
 }
 
 describe('the standing instruction with the real parts', () => {
@@ -134,5 +135,29 @@ describe('the standing instruction with the real parts', () => {
     h.operators.setOperator('50', { platform: 'telegram', uid: '88002' });
     expect((await h.move()).ok).toBe(false);
     expect(h.store.resolve(50)?.framework).toBe('codex-cli');
+  });
+});
+
+describe('the settings of a worker with the real parts', () => {
+  it('a worker that never posted a line gets deeper thinking, and can still be moved off Codex afterwards', async () => {
+    const h = await setup({ silent: true, live: true });
+    expect(await h.set({ thinkingMode: 'high' })).toMatchObject({ ok: true });
+    expect(h.store.resolve(50)).toMatchObject({ framework: 'codex-cli', thinkingMode: 'high', updatedBy: 'standing-rule:worker' });
+    const moved = await setup({ live: true });
+    expect((await moved.set({ thinkingMode: 'high' })).ok).toBe(true);
+    expect(await moved.move()).toMatchObject({ ok: true });
+  });
+
+  it.each<[string, (h: Awaited<ReturnType<typeof setup>>) => Promise<unknown>]>([
+    ['another setting of a worker', (h) => h.store.mutate('50', { effort: 'high', updatedBy: 'standing-rule:worker' }, { shiftPrevious: true })],
+    ['the owner\'s own choice', (h) => h.store.mutate('50', { thinkingMode: 'low', updatedBy: 'telegram:77001' }, { shiftPrevious: true })],
+  ])('what is written first stays: %s', async (_name, first) => {
+    const h = await setup({ silent: true, live: true });
+    await h.set({ effort: 'low' });
+    const wrote = first(h); const late = h.set({ thinkingMode: 'high' });
+    await wrote;
+    expect((await late).ok).toBe(false);
+    expect(h.audits.at(-1)).toMatchObject({ outcome: 'refused', standingRule: 'overtaken' });
+    expect(h.store.resolve(50)?.thinkingMode).not.toBe('high');
   });
 });

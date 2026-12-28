@@ -23,6 +23,7 @@ const asked = new Map();
 const ASK_KEEP_MS = 60_000;
 /** The owner's milestones per project, so a refresh does not make them jump; used only while the PIN unlock lasts. */
 const milestones = new Map();
+const expandedChoices = new Set();
 /** The box now drawn for each project: called when the unlock ends, by the lock or by its time. */
 const dateBoxes = new Map();
 let lockTimer = null, lockHeard = false;
@@ -66,7 +67,7 @@ function refusal(r) {
   return d.detail ? String(d.detail) : `That did not go through (${d.error || `answer ${r.status}`}). Nothing changed.`;
 }
 
-function unlockEnded() { milestones.clear(); for (const again of [...dateBoxes.values()]) again(); }
+function unlockEnded() { expandedChoices.clear(); milestones.clear(); for (const again of [...dateBoxes.values()]) again(); }
 function watchUnlock() {
   if (!lockHeard) { lockHeard = true; window.addEventListener('instar-owner-locked', unlockEnded); }
   clearTimeout(lockTimer);
@@ -96,7 +97,18 @@ function milestonesBox(p) {
       box.replaceChildren(el('p', { class: 'project-checks' }, el('span', { class: 'need-sub', text: v.line }), b, status), ...(note ? [note] : []));
       return;
     }
-    box.replaceChildren(el('ul', { class: 'project-done', 'aria-label': 'Open milestones' }, v.rows.map((m) => el('li', {},
+    const picked = [];
+    if (v.picked) {
+      const [[summary], ...sections] = v.picked;
+      const choice = el('details', { class: 'project-choice', open: expandedChoices.has(p.key) },
+        el('summary', { class: 'link-btn', text: summary }),
+        ...sections.flatMap(([label, ...lines]) => [el('strong', { text: label }), ...lines.map(text => el('p', { class: 'need-sub', text }))]));
+      choice.addEventListener('toggle', () => {
+        if (choice.isConnected) choice.open ? expandedChoices.add(p.key) : expandedChoices.delete(p.key);
+      });
+      picked.push(choice);
+    }
+    box.replaceChildren(...picked, el('ul', { class: 'project-done', 'aria-label': 'Open milestones' }, v.rows.map((m) => el('li', {},
       el('span', { text: m.title }),
       el('div', { class: 'project-dates' },
         el('span', { class: 'need-sub', text: m.target }),

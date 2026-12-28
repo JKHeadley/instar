@@ -35,6 +35,10 @@ export interface MomentumEmitResult { outcome: string; seq?: number }
 export interface ProjectMomentumWriteDeps {
   enabled: () => boolean;
   lookups: SessionBindingLookups;
+  writtenMilestone?: {
+    selected(key: string): Promise<boolean>;
+    closed(key: string): boolean;
+  };
   /** Current node id → dependsOn for a project, from a complete read; null when it can't be read completely. */
   projectEdges: (conversationKey: string) => Map<string, string[]> | null;
   emit: (store: string, recordKey: string, build: ReturnType<typeof buildMomentumRecordData>) => MomentumEmitResult;
@@ -75,15 +79,38 @@ export function mountProjectMomentumWriteRoutes(router: Router, deps: ProjectMom
     return true;
   };
 
-  const handle = (kind: 'node' | 'wait' | 'self' | 'check' | 'env') => (req: Request, res: Response) => {
+  const handle = (kind: 'node' | 'wait' | 'self' | 'check' | 'env') => async (req: Request, res: Response) => {
     res.set('Cache-Control', 'no-store');
     if (!deps.enabled()) { res.status(503).json({ error: 'project-momentum-off' }); return; }
     const token = String(req.header('x-instar-bind-token') ?? '').trim();
     if (!token) { res.status(401).json({ error: 'bind-token-required', detail: 'Send the session’s own INSTAR_BIND_TOKEN as X-Instar-Bind-Token.' }); return; }
     const key = String(req.params.key ?? '');
 
+    const ended = () => res.locals.requestTimedOut || res.destroyed || res.writableEnded || res.headersSent;
     let bound: ReturnType<typeof resolveSessionBinding>;
-    try { bound = resolveSessionBinding(token, key, deps.lookups); } catch {
+    try {
+      bound = resolveSessionBinding(token, key, deps.lookups);
+      const written = deps.writtenMilestone;
+      if (!bound.ok && bound.reason === 'not-a-project' && kind === 'node' && written) {
+        const selected = await written.selected(key);
+        if (ended()) return;
+        // The session may have ended or the project may have closed while reading the messages.
+        if (!deps.enabled()) { res.status(503).json({ error: 'project-momentum-off' }); return; }
+        if (selected) bound = resolveSessionBinding(token, key, {
+          ...deps.lookups,
+          bindingFor: k => ({ closed: written.closed(k) }),
+        });
+      }
+    } catch (error) {
+      if (ended()) return;
+      if (error instanceof Error) {
+        const code = error.message === 'written-choice-withdrawn' ? 'written-choice-withdrawn'
+          : error.message === 'written-choice-not-verified' ? 'written-choice-not-verified' : undefined;
+        if (code) {
+          res.status(403).json({ error: code, review: (error as Error & { review: string }).review });
+          return;
+        }
+      }
       // @silent-fallback-ok: an unreadable binding refuses the write (retryable); it never lets a session write unbound
       res.status(503).json({ error: 'project-binding-unreadable', retryable: true });
       return;

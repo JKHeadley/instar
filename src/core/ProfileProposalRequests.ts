@@ -97,6 +97,10 @@ export class ProfileProposalRequests {
     return r && !r.consumed && this.now() - r.armedAt <= this.ttl()
       ? { source: r.source, target: r.target, contextStamp: r.contextStamp } : null;
   }
+  /** False once this process no longer holds the question behind a delivered message (a restart empties it). */
+  remembers(source: string, messageId: number): boolean {
+    return [...this.requests.values()].some(r => r.source === source && r.receipts.some(x => x.messageId === messageId));
+  }
   validAtCommit(proposal: ProfileProposal): boolean {
     const r = this.requests.get(proposal.id);
     return !!r && r.source === proposal.source && this.now() - r.armedAt <= this.ttl();
