@@ -136,6 +136,25 @@ describe('cross-machine relay (PR-B)', () => {
     expect(onB!.delivery.deliveryPending).toBe(false);
   });
 
+  it('a letter the last stop left on its way goes on at once after a start, before the read of all stored letters ends', async () => {
+    const off = (routerA as any).relayQueue;
+    (routerA as any).relayQueue = { enqueue: () => {} }; // the server ends before the letter leaves
+    const res = await routerA.send({ agent: 'echo', session: 'echo-lead', machine: A }, { agent: 'echo', session: 'echo-worker', machine: B }, 'handoff', 'medium', 'S', 'Body');
+    expect(res.phase).toBe('relaying');
+    const again = new MessageRouter(storeA, (routerA as any).delivery, (routerA as any).config, { identityManager: idm([A, B]), signingKeyPem: K[A].privatePem, nonceStore: {} as any, securityLog: sec() });
+    (again as any).relayQueue = new CrossMachineRelayQueue({ ...(again as any).relayQueue.deps, fetchImpl: off.deps.fetchImpl });
+    let readAll!: () => void;
+    const goOn = new Promise<void>((done) => { readAll = done; });
+    const all = storeA.queryUnfinishedInbox.bind(storeA);
+    storeA.queryUnfinishedInbox = async (agent: string) => { await goOn; return all(agent); };
+    let up = false;
+    const started = again.startRelayQueue().then(() => { up = true; });
+    try {
+      await vi.waitFor(() => expect(up).toBe(true), { timeout: 10_000 });
+      await vi.waitFor(() => expect(typedB).toHaveLength(1), { timeout: 10_000 });
+    } finally { readAll(); await started; }
+  });
+
   it('a signed relay ack marks the sender copy relayedTo; an archived id is still a duplicate on the receiver', async () => {
     const res = await routerA.send({ agent: 'echo', session: 'echo-lead', machine: A }, { agent: 'echo', session: 'echo-worker', machine: B }, 'handoff', 'medium', 'S', 'Body');
     await until(async () => (await storeA.get(res.messageId))?.delivery.phase === 'received');
