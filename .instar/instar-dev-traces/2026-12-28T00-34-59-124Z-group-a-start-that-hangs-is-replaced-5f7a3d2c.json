@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-a-start-that-hangs-is-replaced",
+  "sessionId": "f874a42c-f152-4bd0-9aea-1d1a0243f811",
+  "timestamp": "2026-12-28T00:34:59.124Z",
+  "artifactPath": "upgrades/side-effects/group-a-start-that-hangs-is-replaced.md",
+  "artifactSha256": "5e429d92e54a598e06f7215ce2d3398be52f02ca38c34b82d0e24502a6ded778",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SingleInstanceLock.ts",
+    "src/lifeline/ServerSupervisor.ts",
+    "tests/e2e/listen-early-boot-lifecycle.test.ts",
+    "tests/unit/server-supervisor-respawn-guarantee.test.ts",
+    "tests/unit/single-instance-lock.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It decides when a server is ended and started again, so every session on that machine depends on it.",
+  "eli16Path": "upgrades/side-effects/a-start-that-hangs-is-replaced.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-start-that-hangs-is-replaced.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9b6179f8ddcaf53b3c40dd480d50106c1367d65cd37e82a819ddfca7defb8663",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T00:34:59.585Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

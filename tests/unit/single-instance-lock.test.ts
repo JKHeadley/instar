@@ -16,7 +16,7 @@
  *   - release only removes OUR OWN lock (never a successor's).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,6 +24,7 @@ import {
   SingleInstanceLock,
   readPidStartedAt,
   readSelfStartedAt,
+  installReleaseHandlers,
   PID_START_MISMATCH_MS,
 } from '../../src/core/SingleInstanceLock.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -509,5 +510,29 @@ describe('SingleInstanceLock', () => {
       expect(rec.hostKey).toBe(KEY);
       lock.release();
     });
+  });
+
+  // 27 December 2026: a server that hung in its start took the lock's listener for its shutdown,
+  // so an ordinary end signal freed the lock and left the process running.
+  it('a signal during the start ends the process; once the graceful shutdown listens it only frees the lock', () => {
+    const before = { SIGTERM: process.listeners('SIGTERM'), SIGINT: process.listeners('SIGINT'), exit: process.listeners('exit') } as Record<string, unknown[]>;
+    const added = (event: string) => process.listeners(event as 'SIGTERM').filter((l) => !before[event].includes(l)) as Array<(signal: string) => void>;
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+    const lock = makeLock(dir);
+    const release = vi.spyOn(lock, 'release').mockImplementation(() => undefined as never);
+    const shutdownTakesOver = installReleaseHandlers(lock);
+    try {
+      added('SIGTERM')[0]('SIGTERM');
+      expect(exit).toHaveBeenLastCalledWith(143);
+      added('SIGINT')[0]('SIGINT');
+      expect(exit).toHaveBeenLastCalledWith(130);
+      shutdownTakesOver();
+      added('SIGTERM')[0]('SIGTERM');
+      expect(exit).toHaveBeenCalledTimes(2);
+      expect(release).toHaveBeenCalledTimes(3);
+    } finally {
+      exit.mockRestore();
+      for (const event of Object.keys(before)) for (const l of added(event)) process.off(event, l);
+    }
   });
 });
