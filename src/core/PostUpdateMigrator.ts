@@ -3839,6 +3839,7 @@ export class PostUpdateMigrator {
     this.migrateFixtureIdentityQuarantine(result);
     this.migrateStallGateInstallProvenance(result);
     this.migrateFeatureMaturationGate(result);
+    this.migrateFirstStepReview(result);
     this.migrateSpecExperienceReview(result);
     this.migrateSpecExperienceReview(result, true);
     this.migrateSpecConformanceNotChecked(result);
@@ -3849,6 +3850,32 @@ export class PostUpdateMigrator {
     this.migrateClaudeMdReferenceLayout(result);
 
     return result;
+  }
+
+  // Upgrade the shipped #4177 pilot before comparing the related-work block.
+  private migrateFirstStepReview(result: MigrationResult): void {
+    const title = 'spec-converge simplest robust route';
+    try {
+      const bundled = fs.readFileSync(path.join(__dirname, '..', '..', 'skills', 'spec-converge', 'SKILL.md'), 'utf8');
+      const heading = '## Simplest robust route';
+      const section = bundled.match(/^## Simplest robust route\n\n([^\n]+)\n[\s\S]*?(?=^## Left behind$)/m);
+      if (!section) throw new Error('Missing bundled simplest route section');
+      this.patchSpecReviewCopies(result, title, 'firstStepReview', current => {
+        const eol = current.includes('\r\n') ? '\r\n' : '\n';
+        const pilot = current.match(/^Pilot \(Chief of Staff 9845b503[^\r\n]*/gm);
+        if (pilot && (pilot.length !== 1 || crypto.createHash('sha256').update(pilot[0]).digest('hex') !==
+            'fa1596494fdfbcfdf7210fc77c16824ffdbfba6a0485f0405f68601748498ee9')) return null;
+        const text = pilot ? current.replace(pilot[0] + eol, '') : current;
+        if (text.includes(section[1])) return text;
+        const headings = text.match(/^## Simplest robust route$/gm);
+        if (headings?.length === 1) return text.replace(/^## Simplest robust route$/m, () => heading + eol + eol + section[1]);
+        if (headings || text.match(/^## Left behind$/gm)?.length !== 1) return null;
+        return text.replace(/^## Left behind$/m, () => section[0].replace(/\n/g, eol) + '## Left behind');
+      });
+    } catch (err) {
+      // @silent-fallback-ok: update failures are reported to the caller.
+      result.errors.push(`${title}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /** Deliver the promised experience-fit lens without replacing surrounding skill prose. */
@@ -5038,7 +5065,8 @@ export class PostUpdateMigrator {
         const installed = path.join(this.config.projectDir, '.claude', ...f.rel);
         if (!fs.existsSync(installed)) continue; // fresh installs get the bundled copy
         const current = fs.readFileSync(installed, 'utf8');
-        if (current.includes(f.marker)) continue; // already updated
+        const review = f.marker === '## Simplest robust route';
+        if (!review && current.includes(f.marker)) continue; // already updated
         if (!current.includes(f.fingerprint)) {
           result.skipped.push(`${f.label}: customized — left untouched`);
           continue;
@@ -5050,7 +5078,24 @@ export class PostUpdateMigrator {
           result.errors.push(`${f.label}: bundled file lacks its marker`);
           continue;
         }
-        fs.writeFileSync(installed, next);
+        if (review) {
+          // Full copies are updated together by migrateFirstStepReview. Older
+          // copies without the reviewer block still need the question here.
+          if (current.includes('**Internal reviewers (Claude subagents):**') ||
+              current.includes('instar-learned-origin') || current.includes('9845b503')) continue;
+          const section = next.match(/^## Simplest robust route\n\n([^\n]+)\n[\s\S]*?(?=^## Left behind$)/m);
+          if (!section) throw new Error('Missing simplest route section');
+          if (current.includes(section[1])) continue;
+          const headings = current.match(/^## Simplest robust route$/gm);
+          if (headings && headings.length !== 1) continue;
+          const eol = current.includes('\r\n') ? '\r\n' : '\n';
+          const patched = headings
+            ? current.replace(/^## Simplest robust route$/m, () => f.marker + eol + eol + section[1])
+            : current + eol + section[0].replace(/\n/g, eol);
+          fs.writeFileSync(installed, patched);
+        } else {
+          fs.writeFileSync(installed, next);
+        }
         result.upgraded.push(f.label);
       } catch (err) {
         result.errors.push(`${f.label}: ${err instanceof Error ? err.message : String(err)}`);
