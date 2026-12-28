@@ -100,6 +100,43 @@ describe('MessageStore start pass', () => {
     }
   });
 
+  it('at once names the unfinished ones within their lifetime, opening only those; the pass finds the others', async () => {
+    expect(store.queryUnfinishedFromIndex).toBeTypeOf('function');
+    const put = async (id: string, delivery: Partial<DeliveryState>, minutesOld = 0, to = 'target-agent') => {
+      const envelope = makeEnvelope({ id, createdAt: new Date(Date.now() - minutesOld * 60_000).toISOString(), to: { agent: to, session: 'best', machine: 'local' } });
+      Object.assign(envelope.delivery, delivery);
+      await store.save(envelope);
+    };
+    for (let i = 0; i < 40; i++) await put(`start-old-${i}`, { phase: 'delivered' }, 31 + i);
+    await put('start-old-notice', { phase: 'failed', noticePending: true }, 31);
+    await put('start-elsewhere', { phase: 'relaying' }, 1, 'another-agent');
+    await put('start-ended', { phase: 'read' }, 1);
+    await put('start-relay', { phase: 'relaying' }, 1);
+    await put('start-caught', { phase: 'sent' }, 1);
+    await put('start-no-line', { phase: 'sent' }, 1);
+    const index = path.join(tmpDir, 'index', 'inbox.jsonl');
+    fs.writeFileSync(index, `${fs.readFileSync(index, 'utf8').split('\n').filter(line => !line.includes('start-no-line')).join('\n')}{"id":"cut`);
+
+    const readFile = vi.spyOn(fs.promises, 'readFile');
+    const names = (envelopes: MessageEnvelope[]) => envelopes.map(e => e.message.id).sort();
+    try {
+      const looks = await Promise.all([store.queryUnfinishedFromIndex('target-agent'), store.queryUnfinishedFromIndex('target-agent')]);
+      for (const look of looks) expect(names(look)).toEqual(['start-caught', 'start-relay']);
+      const opened = readFile.mock.calls.map(([file]) => path.basename(String(file)));
+      // Once for the look (ended, relay, caught) and once for each caller that takes a letter.
+      expect(opened.filter(file => file !== 'inbox.jsonl').sort()).toEqual([
+        ...Array(3).fill('start-caught.json'), 'start-ended.json', ...Array(3).fill('start-relay.json')]);
+      expect(names(await store.queryUnfinishedInbox('target-agent'))).toEqual(['start-caught', 'start-no-line', 'start-old-notice', 'start-relay']);
+    } finally {
+      readFile.mockRestore();
+    }
+    fs.renameSync(index, `${index}.away`);
+    expect(await store.queryUnfinishedFromIndex('target-agent')).toEqual([]);
+    fs.mkdirSync(index);
+    await expect(store.queryUnfinishedFromIndex('target-agent')).rejects.toThrow();
+    fs.rmdirSync(index);
+  });
+
   it('a failed pass is not kept: the next caller starts a new one', async () => {
     await store.save(makeEnvelope({ id: 'start-again' }));
     const list = vi.spyOn(fs.promises, 'readdir').mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }));
