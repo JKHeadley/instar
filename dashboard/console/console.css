@@ -1702,6 +1702,58 @@ a.needs-row:hover { background: var(--surface-raised); }
 .agent-page .tiles { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
 .agent-page .tile { padding-top: 12px; padding-bottom: 12px; align-items: center; }
 
+/* ── Project metrics (one page per project, #/work/metrics) ─────────────── */
+.pm, .pm-card, .pm-small, .pm-verdict { --c: var(--unknown); }
+.pm[data-colour="green"], .pm-card[data-colour="green"], .pm-small[data-colour="green"], .pm-verdict[data-colour="green"] { --c: var(--green-400); }
+.pm[data-colour="amber"], .pm-card[data-colour="amber"], .pm-small[data-colour="amber"], .pm-verdict[data-colour="amber"] { --c: var(--attn); }
+.pm[data-colour="red"], .pm-card[data-colour="red"], .pm-small[data-colour="red"], .pm-verdict[data-colour="red"] { --c: var(--bad); }
+.pm { display: grid; gap: var(--s-5); }
+.pm-back { display: inline-block; padding: var(--s-3) 0; color: var(--text-muted); text-decoration: none; }
+.pm-verdict { margin: var(--s-1) 0 0; font-size: clamp(28px, 7.4vw, 46px); font-weight: 800; letter-spacing: -0.03em; line-height: 1.08; color: var(--text-strong); }
+.pm-verdict[data-colour] { color: var(--c); }
+.pm-lead { display: grid; gap: var(--s-5); padding: var(--s-5); border: 1px solid var(--hairline); border-top: 5px solid var(--c); border-radius: var(--r-xl); background: var(--surface); }
+.pm-stage { display: grid; justify-items: center; gap: var(--s-1); text-align: center; }
+.pm-pic { width: min(100%, 290px); height: auto; }
+.pm-pic text { text-anchor: middle; fill: var(--text-strong); }
+.pm-pic .pm-big { font-size: 66px; font-weight: 800; letter-spacing: -3px; }
+.pm-pic .pm-unit { font-size: 17px; fill: var(--text-muted); }
+.pm-pic .pm-goalword { font-size: 16px; font-weight: 700; fill: var(--green-400); }
+.pm-face { fill: var(--surface-solid); stroke: var(--hairline-strong); stroke-width: 6; }
+.pm-metal { fill: var(--slate-500); }
+.pm-tick, .pm-pole { stroke: var(--text-faint); stroke-width: 2; }
+.pm-track, .pm-run, .pm-goal { fill: none; stroke-width: 15; }
+.pm-track { stroke: var(--hairline); } .pm-run { stroke: var(--c); } .pm-goal { stroke: var(--green-400); }
+.pm-hand { stroke: var(--text-strong); stroke-width: 6; stroke-linecap: round; }
+.pm-lit { fill: var(--c); } .pm-dim { fill: var(--hairline); } .pm-flag { fill: var(--green-400); }
+.pm-corridor { fill: var(--green-400); opacity: .13; } .pm-in { fill: var(--green-400); } .pm-out { fill: var(--bad); }
+.pm-pic .pm-over { paint-order: stroke; stroke: var(--surface-solid); stroke-width: 7px; fill: var(--text-strong); }
+.pm-goalline { stroke: var(--green-400); stroke-width: 3; stroke-dasharray: 7 6; }
+.pm-name { font-weight: 700; color: var(--text-strong); }
+.pm-tag { font-size: 13px; color: var(--text-muted); }
+.pm-side { display: grid; gap: var(--s-4); align-content: center; min-width: 0; }
+.pm-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: var(--s-2); }
+.pm-fact { display: grid; gap: 2px; padding: var(--s-3); border-radius: var(--r-md); background: var(--surface-raised); }
+.pm-fact span { font-size: 13px; color: var(--text-muted); }
+.pm-fact strong { font-size: 17px; color: var(--text-strong); line-height: 1.2; }
+.pm-fact.quiet strong { font-size: 15px; color: var(--text-muted); } .pm-fact.late strong { color: var(--attn); }
+.pm-trend svg { width: 100%; height: auto; display: block; } .pm-line { fill: none; stroke: var(--c); stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; } .pm-dot { fill: var(--c); }
+.pm-span { display: flex; justify-content: space-between; font-size: 13px; color: var(--text-muted); } .pm-goalkey { color: var(--green-400); }
+.pm-party { padding: var(--s-3); border-radius: var(--r-md); background: var(--accent-wash); color: var(--text-strong); font-weight: 700; }
+.pm-soon, .pm-note { margin: 0; color: var(--text-muted); }
+.pm-rest, .pm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: var(--s-3); }
+.pm-small, .pm-card { display: grid; gap: var(--s-1); padding: var(--s-4); border: 1px solid var(--hairline); border-left: 5px solid var(--c); border-radius: var(--r-lg); background: var(--surface); color: var(--text); text-decoration: none; }
+.pm-top { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); } .pm-alone { font-size: 66px; font-weight: 800; letter-spacing: -3px; line-height: 1.2; color: var(--text-strong); }
+.pm-num { font-size: 30px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; color: var(--c); }
+.pm-state { font-size: 14px; color: var(--text-muted); } .pm-title { font-weight: 700; color: var(--text-strong); }
+.pm-bar { height: 8px; border-radius: 4px; background: var(--hairline); overflow: hidden; } .pm-bar i { display: block; height: 100%; background: var(--c); }
+.pm-details summary { padding: var(--s-3) 0; min-height: 44px; cursor: pointer; color: var(--text-muted); } .pm-details p { margin: 0 0 var(--s-3); max-width: 70ch; }
+@media (min-width: 820px) { .pm-lead { grid-template-columns: minmax(280px, 380px) 1fr; padding: var(--s-8); } .pm-fact strong { font-size: 24px; } }
+.pm-alerts { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
+.pm-alerts li { padding: var(--s-3) var(--s-4); border-radius: var(--r-md); font-size: 18px; font-weight: 700; color: var(--text-strong); background: var(--surface-raised); border-left: 5px solid var(--unknown); }
+.pm-alerts li[data-colour="red"] { border-color: var(--bad); background: var(--bad-wash); } .pm-alerts li[data-colour="amber"] { border-color: var(--attn); background: var(--attn-wash); }
+.pm-wrong { font-weight: 700; color: var(--text-strong); } .pm-wrong[data-colour="red"] { color: var(--bad); } .pm-wrong[data-colour="amber"] { color: var(--attn); }
+.pm-says { font-size: 18px; font-weight: 700; color: var(--text-strong); } .pm-lead.minor .pm-pic { width: min(56%, 170px); } .pm-lead.minor { border-top-width: 1px; border-top-color: var(--hairline); }
+
 /* ── Paste to a session (work.md: Send content, inside Sessions) ─── */
 .sess-paste { position: static; margin: var(--s-4) 0 var(--s-2); }
 .paste-text { width: 100%; min-height: 180px; font-family: var(--font-mono); font-size: 14px; resize: vertical; box-sizing: border-box; }

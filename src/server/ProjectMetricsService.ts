@@ -1,0 +1,293 @@
+/**
+ * Project metrics, the live half: runs each project's reader programs, keeps the readings and answers the page.
+ *
+ * A project's numbers stand in `<state>/project-metrics/<conversation key>.json`. The server runs the named program and
+ * writes the reading itself; no route takes a number. One program at a time, on the machine that holds the lease.
+ * Colours: src/core/ProjectMetrics.ts. Dates: Project Momentum's milestones.
+ */
+import { definitionHash, milestoneRule, parseMetricSpec, readMilestone } from '../core/ProjectMetricMilestone.js';
+import type { SourceReading } from '../core/MomentumWaitCheck.js';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { checkDefinitions, dailyValues, judgeProject, type MetricColour, type MetricReading, type MetricVerdict, type ProjectMetric } from '../core/ProjectMetrics.js';
+import { isValidConversationKey } from '../core/ChiefOfStaffStore.js';
+
+/** The picture a page leads with; a project picks the one that fits its subject. */
+export const METRIC_PICTURES = ['stopwatch', 'stairs', 'tank', 'band'] as const;
+export type MetricPicture = typeof METRIC_PICTURES[number];
+
+export interface MetricDefinition extends ProjectMetric { reader: { program: string; args?: string[] } | null }
+export interface ProjectMetricsDefinition { conversationKey: string; picture: MetricPicture; metrics: MetricDefinition[] }
+export interface StoredReading extends MetricReading { key: string; id: string; recordedAt: number; worst?: number; leftOut?: number; why?: string; reader: string }
+export interface Milestone { nodeId: string; target: string; status: string; completedAt?: string | null }
+
+export interface ProjectMetricsDeps {
+  stateDir: string;
+  /** Programs must lie inside it. */
+  projectDir: string;
+  now?: () => number;
+  /** This machine runs the programs and writes. */
+  acting: () => boolean;
+  projects: () => Array<{ key: string; title: string }>;
+  milestones: (conversationKey: string) => Milestone[];
+  /** Runs one program without a shell; resolves with what it printed, also after a non-zero exit. */
+  run: (file: string, args: string[]) => Promise<{ stdout: string; error?: string }>;
+  /** A new reading landed (the Work row's cache may be stale). */
+  onReading?: (conversationKey: string) => void;
+  /** Something went wrong with one number; the others go on. */
+  report?: (text: string) => void;
+}
+
+export interface MetricView extends Omit<MetricDefinition, 'reader' | 'steps'> {
+  definitionHash: string | null;
+  verdict: MetricVerdict;
+  due: number | null;
+  /** One value per day, oldest first (ms at the start of the UTC day). */
+  days: Array<{ at: number; value: number }>;
+  /** Newest reading's worst case, when the program gave one. */
+  worst: number | null;
+  /** How many cases stand behind the newest reading. */
+  cases: number | null;
+  /** Cases the program could not count, when it says so. */
+  leftOut: number | null;
+  steps: Array<{ nodeId: string; value: number; due: number | null; reachedAt: string | null }>;
+  measurable: boolean;
+  /** Has a second reader confirmed the program behind the newest reading? `changed`: another version of it was confirmed. */
+  confirmed: 'yes' | 'changed' | 'no';
+}
+export interface ProjectMetricsView {
+  key: string; title: string; colour: MetricColour;
+  /** The result the colour comes from. */
+  decidedBy: string | null;
+  state: 'ok' | 'not-measured-yet' | 'definition-refused';
+  picture: MetricPicture | null;
+  metrics: MetricView[];
+  /** Why the definition was refused, in plain words (the project's session repairs it). */
+  problems: string[];
+}
+
+const DAY = 86_400_000;
+const KEEP_DAYS = 120;
+/** The source's clock may run ahead by this much. */
+const FUTURE_SLACK = 5 * 60_000;
+const fileOf = (key: string) => `${key.replace(/[^A-Za-z0-9]+/g, '-')}.json`;
+
+/** The program's last line of JSON as a reading. Anything else is an unreadable reading, never a skipped one. */
+export function parseReaderOutput(stdout: string, now: number): { at: number; value: number | null; cases: number; worst?: number; leftOut?: number; why?: string } {
+  const line = stdout.trim().split('\n').pop() ?? '';
+  let d: Record<string, unknown> | null = null;
+  try { const p = JSON.parse(line) as unknown; d = p && typeof p === 'object' && !Array.isArray(p) ? p as Record<string, unknown> : null; } catch { d = null; } // @silent-fallback-ok — recorded below as an unreadable reading, which shows grey
+  if (!d) return { at: now, value: null, cases: 0, why: 'no JSON line' };
+  const at = typeof d.at === 'string' ? Date.parse(d.at) : NaN;
+  if (Number.isFinite(at) && at > now + FUTURE_SLACK) return { at: now, value: null, cases: 0, why: 'a source time in the future' };
+  if (!Number.isFinite(at)) return { at: now, value: null, cases: 0, why: 'no time of the source' };
+  return {
+    at, value: typeof d.value === 'number' && Number.isFinite(d.value) ? d.value : null,
+    cases: typeof d.cases === 'number' && Number.isFinite(d.cases) ? d.cases : 0,
+    ...(typeof d.worst === 'number' && Number.isFinite(d.worst) ? { worst: d.worst } : {}),
+    ...(typeof d.leftOut === 'number' && d.leftOut > 0 && Number.isFinite(d.leftOut) ? { leftOut: d.leftOut } : {}),
+    ...(typeof d.why === 'string' ? { why: d.why.slice(0, 200) } : {}),
+  };
+}
+
+const put = (all: Map<string, StoredReading[]>, r: StoredReading): void => { const k = `${r.key} ${r.id}`; const mine = all.get(k); if (mine) mine.push(r); else all.set(k, [r]); };
+
+export class ProjectMetricsService {
+  /** Readings by project and number, so one number's answer never walks through all the others. */
+  private readings: Map<string, StoredReading[]> | null = null;
+  private busy = false;
+  /** Last try per number, also a failed one: a full disk must not start the program every minute. */
+  private readonly tried = new Map<string, number>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+  constructor(private readonly d: ProjectMetricsDeps) {}
+
+  private now(): number { return this.d.now ? this.d.now() : Date.now(); }
+  private get dir(): string { return path.join(this.d.stateDir, 'project-metrics'); }
+  private get log(): string { return path.join(this.dir, 'readings.jsonl'); }
+
+  start(everyMs = 60_000): void { if (!this.timer) { this.timer = setInterval(() => { void this.tick(); }, everyMs); this.timer.unref?.(); } }
+  stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }
+
+  /** A project's definition: accepted, refused with reasons, or null when it has none. */
+  definition(key: string): { def: ProjectMetricsDefinition | null; problems: string[] } | null {
+    if (!isValidConversationKey(key)) return null;
+    let raw: string;
+    try { raw = fs.readFileSync(path.join(this.dir, fileOf(key)), 'utf8'); } catch { return null; } // @silent-fallback-ok — no file is "not measured yet", shown openly
+    const bad = (p: string[]) => ({ def: null, problems: p });
+    let d: ProjectMetricsDefinition;
+    try { d = JSON.parse(raw) as ProjectMetricsDefinition; } catch { return bad(['The file is not valid JSON.']); } // @silent-fallback-ok — shown as refused
+    if (!d || typeof d !== 'object' || d.conversationKey !== key) return bad(['The file names another conversation.']);
+    if (!METRIC_PICTURES.includes(d.picture)) return bad([`The picture is one of ${METRIC_PICTURES.join(', ')}.`]);
+    if (!Array.isArray(d.metrics) || !d.metrics.length) return bad(['The file names no numbers.']);
+    for (const m of d.metrics) {
+      if (!m || typeof m !== 'object' || typeof m.id !== 'string' || typeof m.name !== 'string' || typeof m.unit !== 'string' || !['result', 'counter', 'cause'].includes(m.role) || !['climb', 'hold'].includes(m.kind) || !['up', 'down'].includes(m.better)) return bad(['A number lacks its id, name, unit, role, kind or direction.']);
+      if (m.sentence !== undefined && (typeof m.sentence !== 'string' || !m.sentence.includes('{value}'))) return bad([`${m.id}: the sentence holds {value}.`]);
+      if (m.reader !== null && !this.program(m)) return bad([`${m.id}: the reader is a .py, .js or .mjs file inside the agent's folder, or null while there is none.`]);
+    }
+    const problems = checkDefinitions(d.metrics);
+    return problems.length ? bad(problems) : { def: d, problems: [] };
+  }
+
+  private program(m: MetricDefinition): string | null {
+    const p = m.reader?.program;
+    if (typeof p !== 'string' || !/\.(py|m?js)$/.test(p) || (m.reader!.args ?? []).some((a) => typeof a !== 'string')) return null;
+    try {
+      const real = fs.realpathSync(path.resolve(this.d.projectDir, p)); const rel = path.relative(fs.realpathSync(this.d.projectDir), real);
+      return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? real : null;
+    } catch { return null; } // @silent-fallback-ok — a missing program refuses the definition
+  }
+
+  /** The reader program as it stands now: its text and its arguments. */
+  private fingerprint(m: MetricDefinition): string | null {
+    const file = m.reader ? this.program(m) : null;
+    try { return file ? crypto.createHash('sha256').update(fs.readFileSync(file)).update(JSON.stringify(m.reader!.args ?? [])).digest('hex').slice(0, 16) : null; } catch { return null; } // @silent-fallback-ok — an unreadable program matches no reading
+  }
+
+  private load(): Map<string, StoredReading[]> {
+    if (this.readings) return this.readings;
+    const out = new Map<string, StoredReading[]>();
+    let raw = '';
+    try { raw = fs.readFileSync(this.log, 'utf8'); } catch { raw = ''; } // @silent-fallback-ok — no readings yet
+    for (const l of raw.split('\n')) { if (!l) continue; try { put(out, JSON.parse(l) as StoredReading); } catch { /* @silent-fallback-ok — a torn last line is not a reading */ } }
+    this.readings = out;
+    return out;
+  }
+
+  /** A number's readings: the last 120 days, and always the first one, which is its start. */
+  private of(key: string, id: string): StoredReading[] {
+    const mine = this.load().get(`${key} ${id}`) ?? [];
+    const since = this.now() - KEEP_DAYS * DAY;
+    return mine.filter((r, i) => i === 0 || r.recordedAt >= since);
+  }
+
+  private append(r: StoredReading): void {
+    fs.mkdirSync(this.dir, { recursive: true });
+    fs.appendFileSync(this.log, `${JSON.stringify(r)}\n`);
+    put(this.load(), r);
+  }
+
+  /**
+   * Runs every program whose number is due: twice within the time a reading counts, sooner after a failed run. One number's trouble is reported and
+   * the next one goes on; the number itself goes grey when its last reading is too old.
+   */
+  async tick(): Promise<number> {
+    if (this.busy) return 0;
+    this.busy = true;
+    let ran = 0;
+    try {
+      if (!this.d.acting()) return 0;
+      for (const { key } of this.d.projects()) {
+        for (const m of this.definition(key)?.def?.metrics ?? []) {
+          try { if (await this.measure(key, m)) ran++; } catch (e) { this.trouble(`${key} ${m.id}`, e); } // @silent-fallback-ok — trouble() reports it, and the number goes grey by its age
+        }
+      }
+    } catch (e) { this.trouble('the round', e); } finally { this.busy = false; } // @silent-fallback-ok — trouble() reports it, the next round tries again
+    return ran;
+  }
+
+  private trouble(what: string, e: unknown): void { (this.d.report ?? console.warn)(`[project-metrics] ${what}: ${e instanceof Error ? e.message : String(e)}`); }
+
+  private async measure(key: string, m: MetricDefinition): Promise<boolean> {
+    const file = m.reader ? this.program(m) : null;
+    if (!file || !this.d.acting()) return false;
+    const mine = this.of(key, m.id); const id = `${key} ${m.id}`;
+    const kept = mine[mine.length - 1]; const last = Math.max(kept?.recordedAt ?? 0, this.tried.get(id) ?? 0);
+    const wait = (m.freshForMinutes * 60_000) / (kept && kept.value !== null && kept.recordedAt >= last ? 2 : 8);
+    const args = m.reader!.args ?? []; const reader = this.fingerprint(m);
+    if (reader === null) throw new Error('the reader program cannot be read');
+    // A changed program is run at once, and once: what its earlier version read is no evidence for this one.
+    const changed = !!kept && kept.reader !== reader && !this.tried.has(`${id} ${reader}`);
+    if (!changed && last && this.now() - last < wait) return false;
+    this.tried.set(id, this.now()); this.tried.set(`${id} ${reader}`, this.now());
+    let out: { stdout: string; error?: string };
+    try { out = await this.d.run(file, args); } catch (e) { out = { stdout: '', error: e instanceof Error ? e.message : String(e) }; }
+    const got = parseReaderOutput(out.stdout, this.now());
+    this.append({ key, id: m.id, recordedAt: this.now(), reader, ...got, ...(got.value === null && out.error ? { why: out.error.slice(0, 200) } : {}) });
+    this.d.onReading?.(key);
+    return true;
+  }
+
+  /** Program versions a second reader confirmed: `confirmed.json`, conversation key -> number -> the reading's `reader`. */
+  private confirmations(key: string): Record<string, unknown> {
+    try { const d = JSON.parse(fs.readFileSync(path.join(this.dir, 'confirmed.json'), 'utf8')) as Record<string, Record<string, unknown>>; return d?.[key] ?? {}; } catch { return {}; } // @silent-fallback-ok — unreadable reads as not confirmed, which the page says
+  }
+
+  view(key: string, title: string): ProjectMetricsView {
+    const d = this.definition(key);
+    const none = { key, title, colour: 'grey' as const, decidedBy: null, picture: null, metrics: [] };
+    if (!d) return { ...none, state: 'not-measured-yet', problems: [] };
+    if (!d.def) return { ...none, state: 'definition-refused', problems: d.problems };
+    let nodes: Milestone[] = [];
+    try { nodes = this.d.milestones(key); } catch { nodes = []; } // @silent-fallback-ok — without milestones a number has no date and cannot be green on its way
+    const when = (id: string): number | null => { const t = Date.parse(nodes.find((n) => n.nodeId === id)?.target ?? ''); return Number.isFinite(t) ? t : null; };
+    const inputs = d.def.metrics.map((m) => {
+      const last = Object.entries(m.steps ?? {}).find(([, v]) => v === m.target);
+      return { metric: m, readings: this.of(key, m.id), due: last ? when(last[0]) : null };
+    });
+    const j = judgeProject(inputs, this.now()); const sure = this.confirmations(key);
+    return {
+      key, title, colour: j.colour, decidedBy: j.decidedBy, state: 'ok', picture: d.def.picture, problems: [],
+      metrics: inputs.map(({ metric, readings, due }) => {
+        const { reader, steps, ...m } = metric; const newest = readings[readings.length - 1] as StoredReading | undefined; const by = Object.hasOwn(sure, m.id) ? sure[m.id] : undefined;
+        return {
+          ...m, definitionHash: definitionHash(d.def!.metrics, m.id), due, verdict: j.metrics[m.id], measurable: reader !== null, confirmed: newest && by === newest.reader ? 'yes' : by === undefined ? 'no' : 'changed',
+          worst: newest?.worst ?? null, cases: newest?.cases ?? null, leftOut: newest?.leftOut ?? null,
+          days: dailyValues(metric, readings).map((x) => ({ at: x.day * DAY, value: x.value })),
+          steps: Object.entries(steps ?? {}).map(([nodeId, value]) => ({ nodeId, value, due: when(nodeId), reachedAt: nodes.find((n) => n.nodeId === nodeId)?.completedAt ?? null })),
+        };
+      }),
+    };
+  }
+
+  milestoneRule(key: string, nodeId: string, spec: string): string | null {
+    const d = this.d.acting() && this.definition(key)?.def;
+    return d ? milestoneRule(d.metrics, nodeId, spec) : null;
+  }
+
+  /** Has this milestone's number been reached? Only the machine that runs the programs can tell. */
+  milestone(key: string, nodeId: string, spec: string): SourceReading {
+    if (!this.d.acting()) return { ok: false, reason: 'metrics-on-another-machine' };
+    const d = this.definition(key)?.def;
+    return d ? readMilestone(d.metrics.map((metric) => ({ metric, readings: this.of(key, metric.id), program: this.fingerprint(metric) })), nodeId, spec, this.now()) : { ok: false, reason: 'metrics-definition-missing' };
+  }
+
+  /** When the newest reading behind this milestone was written: its own number's or a counter-number's. */
+  newestAt(key: string, spec: string): number | null {
+    const own = parseMetricSpec(spec)?.metricId;
+    const at = (this.definition(key)?.def?.metrics ?? []).filter((m) => m.id === own || m.role === 'counter').map((m) => this.of(key, m.id).at(-1)?.recordedAt ?? 0);
+    return at.length ? Math.max(...at) || null : null;
+  }
+
+  /** The readings stand on the machine that runs the programs; any other one must not answer "never measured". */
+  here(): boolean { return this.d.acting(); }
+
+  /** One of the agent's own projects, or null. */
+  project(key: string): ProjectMetricsView | null { const p = this.d.projects().find((x) => x.key === key); return p ? this.view(p.key, p.title) : null; }
+
+  overview(): ProjectMetricsView[] { return this.d.projects().map((p) => this.view(p.key, p.title)); }
+
+  /** The project row's line. `pending` until a number was measured, so nothing empty is pinned. */
+  summary(key: string): { state: 'pending'; why?: string } | { state: 'ok'; headline: string; counts: []; asOf: string } {
+    const v = this.view(key, '');
+    const has = (x: MetricView | undefined) => (x && x.verdict.value !== null ? x : undefined);
+    const result = v.metrics.find((x) => x.id === v.decidedBy);
+    const m = has(result) ?? v.metrics.find((x) => x.role !== 'counter' && has(x));
+    if (!m && !this.d.acting()) return { state: 'pending' }; // the readings stand on another machine: not known here
+    if (!m) return { state: 'pending', why: 'Waiting for the first measurement.' };
+    const say = (n: number) => `${n}${m.unit === '%' ? '%' : ` ${m.unit}`}`.trim();
+    // One decimal is enough in a line, but rounding never puts a value onto its goal.
+    const value = m.verdict.value!; const short = Number(value.toFixed(1));
+    const now = `${m.name}: ${say(short === m.target && value !== m.target ? Number(value.toFixed(3)) : short)}`;
+    if (m.goalFrom !== undefined) {
+      const reason = m.verdict.why === 'stale' ? 'This reading is out of date.'
+        : m.verdict.why === 'unreadable' ? 'The latest measurement failed.'
+        : m.verdict.why === 'too-few-cases' ? 'There are too few cases for a new reading.'
+        : 'The goal is set later.';
+      return { state: 'ok', headline: `${now}. ${reason}`, counts: [], asOf: new Date(m.verdict.measuredAt!).toISOString() };
+    }
+    const word = { green: 'on course', amber: 'not there yet', red: 'not getting closer', grey: 'not measured since then' }[m.verdict.colour];
+    const line = `${now}, goal ${say(m.target)} (${word})`;
+    return { state: 'ok', headline: m === result ? line : `${result?.name ?? 'The result'} not measured yet. ${line}`, counts: [], asOf: new Date(m.verdict.measuredAt!).toISOString() };
+  }
+}

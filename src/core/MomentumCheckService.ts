@@ -7,6 +7,7 @@
  *   and never more often than the runner's 30-minute floor.
  * - `pr-merged` and `ci-green` are read-only; only the lease holder runs them, reading the same
  *   authenticated GitHub seams the wait checks use. The tested artifact is the PR head or the run.
+ * - `metric-reached` is read-only too: the newest reading of the project's own number (ProjectMetricMilestone).
  * - `doc-published` has no reader yet; it is couldn't-check. `owner-confirms` goes through the
  *   existing owner-confirm path and is never run here.
  * Results are written as `check-result` records (writer `origin-runner` for commands, `server` for
@@ -16,6 +17,7 @@ import type { MomentumUnionRead } from './ProjectMomentumUnion.js';
 import { foldProjectMomentum, type MomentumUnionEntry } from './ProjectMomentumFold.js';
 import type { MomentumCommandRunner } from './MomentumCommandRunner.js';
 import type { SourceReading } from './MomentumWaitCheck.js';
+import type { MetricCheckReader } from '../server/projectMomentumMetricCheck.js';
 import { compareHlc } from './TopicPinReplicatedStore.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 
@@ -27,6 +29,8 @@ export interface CheckServiceDeps {
   /** Deterministic readers (S3) for read-only checks: `pr` by number, `ci-run` by id. */
   readPr: ((ref: string) => Promise<SourceReading>) | null;
   readCiRun: ((ref: string) => Promise<SourceReading>) | null;
+  /** The project's own numbers; absent while the metrics service isn't there. */
+  readMetric?: MetricCheckReader | null;
   writeServerResult: (conversationKey: string, body: Record<string, unknown>) => { outcome: string };
   now?: () => number;
   intervalMs?: number;
@@ -67,6 +71,15 @@ export function lastResultAt(entries: ReadonlyArray<MomentumUnionEntry>, convers
   for (let i = rows.length - 1; i >= 0 && rows[i].outcome === 'couldnt-check'; i--) couldNotStreak++;
   const lastRow = rows[rows.length - 1];
   return { settledAt, anyAt: at, couldNotStreak, lastReason: lastRow?.outcome === 'couldnt-check' ? lastRow.reason : null, lastCouldNotAt: lastRow?.outcome === 'couldnt-check' ? lastRow.p : null };
+}
+
+/** Has the judge ruled done or not-done on this node revision since `since`? */
+export function ruledSince(entries: ReadonlyArray<MomentumUnionEntry>, conversationKey: string, nodeId: string, hash: string, since: number): boolean {
+  return entries.some((e) => {
+    const d = e.data as { recordType?: string; conversationKey?: string; writerRole?: string; body?: Record<string, unknown>; hlc?: { physical?: number } };
+    return d.recordType === 'done-judgment' && d.writerRole === 'judge' && d.conversationKey === conversationKey && d.body?.kind === 'done' && d.body.nodeId === nodeId && d.body.acceptanceHash === hash
+      && (d.body.verdict === 'done' || d.body.verdict === 'not-done') && (d.hlc?.physical ?? 0) >= since;
+  });
 }
 
 /** After N couldn't-check results in a row, wait 30 minutes doubling (never beyond a day) before trying again. */
@@ -115,9 +128,14 @@ export class MomentumCheckService {
           const rk = `${key}\u0000${n.nodeId}`;
           const last = lastResultAt(read.entries, key, n.nodeId, n.acceptanceHash);
           const asked = this.requested.has(rk);
-          if (last.settledAt !== null && !asked) { skipped++; continue; } // a settled result exists for this revision; rerun only on request
+          const measured = n.check.type === 'metric-reached' ? this.d.readMetric?.newestAt({ conversationKey: key, nodeId: n.nodeId, spec: n.check.spec }) ?? null : null;
+          // A measured pass the judge hasn't ruled on is written again for newer readings, so the ruling can stand on them.
+          const again = measured !== null && last.settledAt !== null && measured > last.settledAt && !ruledSince(read.entries, key, n.nodeId, n.acceptanceHash, last.settledAt);
+          if (last.settledAt !== null && !asked && !again) { skipped++; continue; } // a settled result exists for this revision; rerun only on request
           // Couldn't-check backs off: 30 minutes doubling, so an unrunnable check never loops on the store.
-          if (last.lastCouldNotAt !== null && now - last.lastCouldNotAt < couldNotBackoffMs(last.couldNotStreak) && !asked) { skipped++; continue; }
+          // A number measured again since then is new evidence: tried once more, at once.
+          const newer = measured !== null && last.lastCouldNotAt !== null && measured > last.lastCouldNotAt;
+          if (!newer && last.lastCouldNotAt !== null && now - last.lastCouldNotAt < couldNotBackoffMs(last.couldNotStreak) && !asked) { skipped++; continue; }
           if (n.check.type === 'command') {
             const out = await this.d.runner.run({ conversationKey: key, nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, origin: origins.get(n.nodeId) ?? '', check: n.check }, { lastResultAt: last.anyAt });
             // Another machine runs it, or it isn't due yet: keep the request for when it is.
@@ -132,7 +150,8 @@ export class MomentumCheckService {
           if (now - lastRo < (this.d.intervalMs ?? 180_000)) continue;
           this.lastReadOnly.set(`${rk}\u0000${n.acceptanceHash}`, now);
           this.requested.delete(rk);
-          const reader = n.check.type === 'pr-merged' ? this.d.readPr : n.check.type === 'ci-green' ? this.d.readCiRun : null;
+          const reader = n.check.type === 'pr-merged' ? this.d.readPr : n.check.type === 'ci-green' ? this.d.readCiRun
+            : n.check.type === 'metric-reached' && this.d.readMetric ? async (spec: string) => this.d.readMetric!.read({ conversationKey: key, nodeId: n.nodeId, spec }) : null;
           const base = { nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, recordedAt: new Date(now).toISOString() };
           if (!reader) {
             // Written once per node revision: retrying can't make a reader appear.
@@ -143,9 +162,9 @@ export class MomentumCheckService {
           let r: SourceReading;
           try { r = await reader(n.check.spec); } catch { r = { ok: false, reason: 'reader-error' }; }
           if (!r.ok) { this.d.writeServerResult(key, { ...base, outcome: 'couldnt-check', reason: r.reason, countsTowardStreak: true }); skipped++; continue; }
-          const passed = n.check.type === 'pr-merged' ? r.state === 'merged' : r.state === 'completed:success';
-          // Only a terminal reading is a result: an open PR or a running CI run isn't a failure yet.
-          const terminal = n.check.type === 'pr-merged' ? r.state === 'merged' || r.state === 'closed' : r.state.startsWith('completed:');
+          const passed = n.check.type === 'pr-merged' ? r.state === 'merged' : n.check.type === 'metric-reached' ? r.state === 'reached' : r.state === 'completed:success';
+          // Only a terminal reading is a result: an open PR, a running CI run or a number still on its way isn't a failure yet.
+          const terminal = n.check.type === 'pr-merged' ? r.state === 'merged' || r.state === 'closed' : n.check.type === 'metric-reached' ? passed : r.state.startsWith('completed:');
           if (!terminal) { skipped++; continue; }
           this.d.writeServerResult(key, { ...base, passed, outcome: passed ? 'passed' : 'failed', artifactHash: r.fingerprint, state: r.state });
           ran++;
