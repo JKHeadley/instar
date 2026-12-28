@@ -374,7 +374,7 @@ export class BrowserDeviceController {
   private noticeText(d: DeviceRecord): { key: string; title: string; body: string } {
     const name = d.deviceName ?? 'A browser';
     const how = APPROVED_HOW[d.approvedVia ?? ''] ?? 'by the owner';
-    const where = 'People > Phones in the dashboard';
+    const where = 'People > Devices in the dashboard';
     const body = d.status === 'revoked'
       ? `A browser was set up and has since been removed: ${name} (key ${d.fingerprint ?? 'unknown'}), approved ${how}. If that wasn't you, someone could set one up again; check ${where}.`
       : `${name} (key ${d.fingerprint ?? 'unknown'}) was approved ${how} and can now send messages in your conversations from the dashboard. If this wasn't you, remove it in ${where}.`;
@@ -615,7 +615,7 @@ export function mountBrowserDeviceRoutes(
       const pendingNamesIt = svc.devices.list().some((d) => d.status === 'pending' && d.replaces?.deviceId === oldId);
       if (!act || act.client !== 'browser' || svc.keyLedger!.keyRevoked(act.keyHash) || pendingNamesIt
         || !verifyP256(act.publicKey, replaceMessage(oldId, publicKey, host, enrollmentId), r.sig)) {
-        held(400, 'replaces-invalid', { detail: 'The browser this setup replaces could not be confirmed. Set up this browser without replacing the old one, then remove the old one in People > Phones.' });
+        held(400, 'replaces-invalid', { detail: 'The browser this setup replaces could not be confirmed. Set up this browser without replacing the old one, then remove the old one in People > Devices.' });
         return;
       }
       replaces = { deviceId: oldId, keyHash: act.keyHash };
@@ -644,7 +644,7 @@ export function mountBrowserDeviceRoutes(
     }
     if (!created.ok) {
       if (created.reason === 'too-many-browsers') {
-        held(429, 'too-many-browsers', { detail: `This machine already has ${limits.maxBrowsers} browsers set up. Remove one in People > Phones first.`,
+        held(429, 'too-many-browsers', { detail: `This machine already has ${limits.maxBrowsers} browsers set up. Remove one in People > Devices first.`,
           browsers: created.browsers.sort((a, b) => String(b.lastSeenAt ?? b.pairedAt).localeCompare(String(a.lastSeenAt ?? a.pairedAt)))
             .map((d) => ({ deviceId: d.id, deviceName: d.deviceName, status: d.status, lastSeenAt: d.lastSeenAt ?? null })) });
       } else if (created.reason === 'too-many-setups') {

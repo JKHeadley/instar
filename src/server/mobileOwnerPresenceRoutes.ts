@@ -244,7 +244,7 @@ export function mountOwnerPresenceRoutes(router: Router, deps: OwnerPresenceDeps
       const phone = g.svc.devices.get(g.deviceId)?.deviceName || 'your phone';
       let sent = false;
       try {
-        const id = await notify(`Your dashboard PIN${machine ? ` for ${machine}` : ''} was shown in the Instar app on ${phone}. If that wasn't you, change the PIN from the dashboard and remove that phone on the Phones page.`);
+        const id = await notify(`Your dashboard PIN${machine ? ` for ${machine}` : ''} was shown in the Instar app on ${phone}. If that wasn't you, change the PIN from the dashboard and remove that phone on the Devices page.`);
         sent = id !== null && id !== undefined && id !== false;
       } catch (err) {
         g.svc.deps.reportDegradation?.('MobileOwnerPresence.notice', err);

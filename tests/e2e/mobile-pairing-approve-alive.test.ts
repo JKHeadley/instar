@@ -144,6 +144,10 @@ describe('Approve instead of a code — production wiring', () => {
     const presenceSig = presence.sign(pairingApproveMessage(first.deviceId, HOST, c.body.challenge, pairingApproveLine('approve', second.deviceId, fp)));
     const a = await send(app, first.dev, first.deviceId, 'POST', `/mobile/pairing-requests/${second.deviceId}/approve`, { challenge: c.body.challenge, presenceSig });
     expect(a.status).toBe(200);
+    // A late decline should point the owner to the page where they can remove the approved device.
+    const late = await send(app, first.dev, first.deviceId, 'POST', `/mobile/pairing-requests/${second.deviceId}/decline`, {});
+    expect(late.status).toBe(409);
+    expect(late.body).toEqual({ error: 'already-approved', detail: "Already approved — remove it in People > Devices if this wasn't you." });
     expect(mp.devices.get(second.deviceId)).toMatchObject({ status: 'active', approvedVia: 'owner-phone', approvedBy: first.deviceId });
     expect(mp.keyLedger!.rows().filter((r) => r.type === 'activation').map((r) => (r as { approvedVia: string }).approvedVia)).toEqual(['telegram-dm', 'owner-phone']);
   });

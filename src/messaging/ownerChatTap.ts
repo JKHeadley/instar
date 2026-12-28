@@ -42,8 +42,8 @@ export function approveTapResult(r: OwnerApproveResult): { toast: string; remove
     // and once the phone is active any such code finishes it. Only the buttons go.
     removeButtons: true,
     confirmation: browser
-      ? 'Approved. That browser can now use your conversations with this agent. If the dashboard still shows a code box, type the code above to finish. You can remove the browser any time on the Phones page.'
-      : 'Approved. That phone is paired with this agent. If the app still shows a code box, type the code above to finish. You can remove the phone any time on the Phones page.',
+      ? 'Approved. That browser can now use your conversations with this agent. If the dashboard still shows a code box, type the code above to finish. You can remove the browser any time on the Devices page.'
+      : 'Approved. That phone is paired with this agent. If the app still shows a code box, type the code above to finish. You can remove the phone any time on the Devices page.',
     approved: true,
   };
 }
@@ -56,7 +56,7 @@ export function declineTapResult(raw: OwnerDeclineRaw): { toast: string; replace
   // way is answered "already approved", never as declined.
   const own = typeof raw !== 'string' && typeof raw.text === 'string' ? raw.text : null;
   const toast = own ?? (r === 'declined' ? (browser ? 'Declined. That browser will not be set up.' : 'Declined. That phone will not be paired.')
-    : r === 'already-approved' ? "Already approved — remove it on the Phones page if this wasn't you."
+    : r === 'already-approved' ? "Already approved — remove it on the Devices page if this wasn't you."
     : 'This pairing has already ended.');
   return { toast, replaceText: r === 'declined' ? (own ?? (browser ? 'Declined. That browser was not set up.' : 'Declined. That phone was not paired.')) : null, declined: r === 'declined' };
 }

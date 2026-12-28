@@ -37,7 +37,7 @@ describe('Telegram taps for a browser', () => {
     await a.handleMobileApprove(approveTap);
     expect(seen.toast[0]).toBe('Approved. That phone is paired.');
     const dm = seen.calls.find((c) => c.m === 'sendMessage');
-    expect(dm?.p.text).toBe('Approved. That phone is paired with this agent. If the app still shows a code box, type the code above to finish. You can remove the phone any time on the Phones page.');
+    expect(dm?.p.text).toBe('Approved. That phone is paired with this agent. If the app still shows a code box, type the code above to finish. You can remove the phone any time on the Devices page.');
   });
   it('Decline on a phone (string answer) is unchanged', async () => {
     const { a, seen } = adapter({ mobileDeclineHandler: () => 'declined' });
@@ -55,7 +55,7 @@ describe('Telegram taps for a browser', () => {
     'a Decline that lost to an approval is answered "already approved" and leaves the message alone (%j)', async (answer) => {
       const { a, seen } = adapter({ mobileDeclineHandler: () => answer });
       expect(await a.handleMobileDecline(declineTap)).toBe('unknown');
-      expect(seen.toast[0]).toBe("Already approved — remove it on the Phones page if this wasn't you.");
+      expect(seen.toast[0]).toBe("Already approved — remove it on the Devices page if this wasn't you.");
       expect(seen.calls).toEqual([]);
     });
 });
@@ -92,7 +92,7 @@ describe('owner phone decline of a record whose approval already started', () =>
     const { a, declined } = await app({ b1: { id: 'b1', status: 'pending', fingerprint: 'ff', client: 'browser', setupState: 'awaiting', activating: { approvedVia: 'telegram-dm' } } }, 'declined');
     const r = await request(a).post('/mobile/pairing-requests/b1/decline').send({});
     expect(r.status).toBe(409);
-    expect(r.body).toEqual({ error: 'already-approved', detail: "Already approved — remove it in People > Phones if this wasn't you." });
+    expect(r.body).toEqual({ error: 'already-approved', detail: "Already approved — remove it in People > Devices if this wasn't you." });
     expect(r.body.declined).toBeUndefined();
     expect(declined).toEqual([]);
   });

@@ -6032,7 +6032,7 @@ const browserActivationEffectRetry: SelfActionController = {
   ticks: 24 * 30 * 12,
   tickMs: 5 * 60_000,
   eternalSentinel: { reason: 'An identity effect is never abandoned (a dropped notice hides a new signing identity from the owner); it settles to one attempt an hour after a short ramp; no two attempts are ever closer than the first 30 s backoff.', rateFloorMs: EFFECT_FIRST_BACKOFF_MS },
-  delegatedGiveUp: 'The owner removing the browser in People > Phones ends its notice; the 24-attempt DegradationReporter report surfaces it',
+  delegatedGiveUp: 'The owner removing the browser in People > Devices ends its notice; the 24-attempt DegradationReporter report surfaces it',
   makeUnderPressure(f, sink) {
     let attempts = 0;
     let nextAt = 0;

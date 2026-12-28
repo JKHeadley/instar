@@ -338,7 +338,7 @@ describe('taps follow the adapter outcome rules', () => {
 
   it('the shared words match for both surfaces', () => {
     expect(declineTapResult({ result: 'declined', client: 'browser' })).toEqual({ toast: 'Declined. That browser will not be set up.', replaceText: 'Declined. That browser was not set up.', declined: true });
-    expect(declineTapResult('already-approved').toast).toBe("Already approved — remove it on the Phones page if this wasn't you.");
+    expect(declineTapResult('already-approved').toast).toBe("Already approved — remove it on the Devices page if this wasn't you.");
     expect(declineTapResult({ result: 'declined', text: 'Kept.' })).toMatchObject({ toast: 'Kept.', replaceText: 'Kept.' });
     expect(approveTapResult({ outcome: 'ended', text: 'This pairing has already ended.' })).toEqual({ toast: 'This pairing has already ended.', removeButtons: false, confirmation: null, approved: false });
   });
