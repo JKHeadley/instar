@@ -12,6 +12,7 @@
  *   - Signal-only: verdict never includes a "block" field; the agent decides
  */
 
+import { conversationOf } from '../../src/core/DecisionQualityRecorderImpl.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -89,6 +90,14 @@ describe('createArcCheckClassifyFn provenance', () => {
 });
 
 describe('ArcCheck — fires & priorities', () => {
+  it('the decision record names the topic that was checked', async () => {
+    seedTentative(771, 'ref-A', 'use Path A');
+    let context: Record<string, unknown> | undefined;
+    const intelligence: IntelligenceProvider = { evaluate: async (_p: string, o?: any) => { context = o.provenance.context; return '{"actsOn":[],"contradicts":[]}'; } };
+    await new ArcCheck(store, createArcCheckClassifyFn(intelligence)).check({ topicId: 771, draftText: 'a draft' });
+    expect(conversationOf(context)).toBe('telegram:topic:771');
+  });
+
   it('no refs at all → no fire', async () => {
     const ac = new ArcCheck(store, classifierReturning({ actsOn: [], contradicts: [] }));
     const v = await ac.check({ topicId: 100, draftText: 'doing the thing' });

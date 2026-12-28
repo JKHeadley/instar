@@ -361,16 +361,28 @@ export function restoreToken(secret: string, conversationKey: string, assignment
 export interface NoticeReceipt { messageRef: string; outbound: boolean; status: string; conversationKey: string; text: string }
 
 /**
- * Check B (§2.3) over one receipt: delivered (not queued / pending / retrying) to the owner's root conversation, and the
- * sent text names the item, carries the designation's `why` verbatim and the stable restore action for it.
+ * The complete link stands in the text, by itself: before it the start or a space, then at most opening marks (or the
+ * "](" of a named link); behind it at most closing marks, then a space or the end. Anything else is another link.
  */
-export function receiptMatches(receipt: NoticeReceipt | null, want: { messageRef: string; root: string; itemText: string; why: string; restoreAction: string }): boolean {
+function carriesLink(text: string, link: string): boolean {
+  for (let at = text.indexOf(link); at >= 0; at = text.indexOf(link, at + 1)) {
+    if (/(?:(?:^|\s)[(\[{<"'“„*]*|\]\()$/.test(text.slice(0, at)) && /^[)\]}>"'”“.,:;!?*]*(?:\s|$)/.test(text.slice(at + link.length))) return true;
+  }
+  return false;
+}
+
+/**
+ * Check B (§2.3) over one receipt: delivered (not queued / pending / retrying) to the owner's root conversation, with
+ * the complete restore link of this item's current designation, in a message that also says something. The link names
+ * the item, so one plain message can tell about several; neither the item's text nor the reason is repeated word for word.
+ */
+export function receiptMatches(receipt: NoticeReceipt | null, want: { messageRef: string; root: string; restoreAction: string }): boolean {
   // Identity first: the receipt is for exactly the message the notice recorded, and it is our own outbound send. A
   // reader that returns a different message, or an inbound copy with the same text and link, never satisfies it.
   if (!receipt || !want.messageRef || receipt.messageRef !== want.messageRef || receipt.outbound !== true) return false;
   if (receipt.status !== 'delivered' || !want.root || receipt.conversationKey !== want.root) return false;
   const t = receipt.text ?? '';
-  return t.includes(want.itemText) && t.includes(want.why) && t.includes(want.restoreAction);
+  return !!want.restoreAction && /\p{L}{2,}/u.test(t.replace(/https?:\/\/\S+/g, ' ')) && carriesLink(t, want.restoreAction);
 }
 
 /**

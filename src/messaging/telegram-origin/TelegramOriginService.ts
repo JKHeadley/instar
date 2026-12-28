@@ -114,6 +114,8 @@ export interface OriginServiceOptions {
 export { ORIGIN_STAGE_DEADLINES_MS, ORIGIN_STAGE_DEADLINE_MAX_MS, type OriginStageDeadlines } from './OriginStageDeadlines.js';
 interface OriginScope { producer: TelegramOriginProducer; operations: string[]; policy?: OriginSendPolicyInput; policyReviewed?: boolean;
   logicalSendKey?: string; logicalOrdinal?: number;
+  /** A session reply sent under the sender's own delivery number: its messages get operation numbers the sender can ask about. */
+  reply?: { key: string; sends: number };
   /** native-conversation-forwarded-advisory item 5 — this request answers a handed-back reply. */
   advisoryAnswer?: OriginAdvisoryAnswer; }
 /** The handed-back reply an answer replaces: the replacement keeps its draft time and deadline. */
@@ -247,9 +249,19 @@ export class TelegramOriginService {
     this.#automationCredentials.delete(key);
     return this.#scope.run({ producer: entry.producer, operations: [], logicalSendKey: entry.logicalSendKey, logicalOrdinal: 0 }, fn);
   }
-  async runWithSessionToken<T>(token: string, fn: () => Promise<T>): Promise<T> {
+  async runWithSessionToken<T>(token: string, fn: () => Promise<T>, deliveryId?: string): Promise<T> {
     const producer = await this.sessionProducer(token);
-    return this.#scope.run({ producer, operations: [] }, fn);
+    return this.#scope.run({ producer, operations: [],
+      ...(deliveryId === undefined ? {} : { reply: { key: this.replyKey(producer.producerId, deliveryId), sends: 0 } }) }, fn);
+  }
+  private replyKey(sessionId: string, deliveryId: string): string {
+    return originDigest({ reply: deliveryId, sessionId, machineId: this.options.identity.originMachineId, agentId: this.options.identity.agentId });
+  }
+  /** Read-only: the operation number of the nth message sent for one reply of the session that holds this credential. */
+  replyOperationId(token: string, deliveryId: string, nth: number): string {
+    const verified = this.options.sessions.verify(token);
+    if (!verified.ok) throw new TelegramOriginHoldError(verified.reason);
+    return originDigest({ key: this.replyKey(verified.binding.sessionId, deliveryId), nth });
   }
   /** The session producer a verified origin credential names (machine, harness, model evidence).
    * Shared by the Telegram send scope and the app/Slack recorders (message-origin-all-platforms §2).
@@ -542,7 +554,9 @@ export class TelegramOriginService {
     const scope = this.#scope.getStore();
     const logicalOperationId = scope?.logicalSendKey ? originDigest({ key: scope.logicalSendKey, ordinal: scope.logicalOrdinal ?? 0 }) : undefined;
     if (scope?.logicalSendKey) scope.logicalOrdinal = (scope.logicalOrdinal ?? 0) + 1;
-    const now = this.#now(), operationId = input.operationId ?? logicalOperationId ?? randomUUID(), originId = randomUUID();
+    // A repeated number is refused by the store, so it never sends a second copy.
+    const replyOperationId = scope?.reply && input.operationId === undefined && input.method === 'sendMessage' ? originDigest({ key: scope.reply.key, nth: scope.reply.sends++ }) : undefined;
+    const now = this.#now(), operationId = input.operationId ?? logicalOperationId ?? replyOperationId ?? randomUUID(), originId = randomUUID();
     const unsigned = { ...producer, notification, schemaVersion: 'instar-telegram-origin-v1' as const, originId, operationId,
       executionOwnerMachineId: input.executionOwnerMachineId ?? this.options.identity.originMachineId,
       childLinks: plan.children.map(child => ({ childId: child.childId, companionOf: child.request.companionOf ?? null })),

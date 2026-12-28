@@ -95,6 +95,8 @@ export interface ArcCheckClassification {
 export type ArcCheckClassifyFn = (
   draftText: string,
   refs: Array<EstablishedRef & { projection: ProjectionResult }>,
+  /** Kept with the decision record only. */
+  topicId?: number,
 ) => Promise<ArcCheckClassification>;
 
 export class ArcCheck {
@@ -122,7 +124,7 @@ export class ArcCheck {
     const refs = this.store.getRefsAtOrAbove(input.topicId, 'tentative');
     if (refs.length === 0) return { fire: false };
 
-    const classification = await this.classifyFn(input.draftText, refs);
+    const classification = await this.classifyFn(input.draftText, refs, input.topicId);
 
     // Priority 1: contradicts a settled fact/decision (task-frame kinds are
     // handled by the frame rule below, which fires at tentative-or-above).
@@ -274,7 +276,7 @@ export function createArcCheckClassifyFn(
   intelligence?: IntelligenceProvider,
   onDegrade?: (reason: ArcCheckDegradeReason) => void,
 ): ArcCheckClassifyFn {
-  return async (draftText, refs): Promise<ArcCheckClassification> => {
+  return async (draftText, refs, topicId): Promise<ArcCheckClassification> => {
     if (!intelligence) {
       try { onDegrade?.('no-intelligence'); } catch { /* metering best-effort */ }
       return { actsOn: [], contradicts: [] };
@@ -290,7 +292,7 @@ export function createArcCheckClassifyFn(
         attribution: { component: 'TopicIntentArcCheck' },
         provenance: {
           decisionPoint: DP_TOPIC_INTENT_ARC_CHECK,
-          context: buildTopicIntentArcDecisionContext({ promptText: prompt, draftText, refs }),
+          context: { ...buildTopicIntentArcDecisionContext({ promptText: prompt, draftText, refs }), ...(topicId !== undefined ? { topicId } : {}) },
           optionsPresented: ['no-engagement', 'acts-on', 'contradicts'],
           promptId: TOPIC_INTENT_ARC_CHECK_PROMPT_ID,
         },

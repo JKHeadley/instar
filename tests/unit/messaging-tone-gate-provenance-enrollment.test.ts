@@ -16,6 +16,7 @@
  *     provenance block yields the exact same verdict.
  */
 
+import { conversationOf } from '../../src/core/DecisionQualityRecorderImpl.js';
 import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
 import {
@@ -69,6 +70,19 @@ describe('review() enrollment (decision point messaging-tone-gate)', () => {
     expect(p?.promptId).toMatch(/^[a-zA-Z0-9_-]{1,64}$/);
     // The census 1:1 component key is unchanged.
     expect(captured.opts?.attribution?.component).toBe('MessagingToneGate');
+  });
+
+  it('the record names the topic of the message, the prompt and the verdict do not change by it', async () => {
+    const withTopic = capturingProvider(PASS); const without = capturingProvider(PASS);
+    const a = await new MessagingToneGate(withTopic.provider).review('hello', { channel: 'telegram', topicId: 771 });
+    const b = await new MessagingToneGate(without.provider).review('hello', { channel: 'telegram' });
+    expect(conversationOf(withTopic.captured.opts?.provenance?.context)).toBe('telegram:topic:771');
+    expect(conversationOf(without.captured.opts?.provenance?.context)).toBeUndefined();
+    // Each call marks the message with a random boundary of its own; everything else must be equal.
+    const plain = (p?: string) => p?.replace(/[A-Z]+_BOUNDARY_[0-9a-f]{16}/g, 'B');
+    expect(plain(withTopic.captured.prompt)).toContain('hello');
+    expect(plain(withTopic.captured.prompt)).toBe(plain(without.captured.prompt));
+    expect(a.pass).toBe(b.pass);
   });
 
   it('context is candidate IDENTITY (hash + bounds) — never the outbound body or any plaintext slice', async () => {

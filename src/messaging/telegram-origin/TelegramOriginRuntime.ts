@@ -132,7 +132,7 @@ export interface TelegramOriginRuntimeOptions {
   raiseHandBackItem?: (row: HeldOperationRow) => Promise<void> | void;
   /** held-and-startup-parked-send-release §4 — the hub item for retired replies whose author
    * could not be told (one per topic per pass, with a count). */
-  raiseRetirementItem?: (input: { topicId: string | null; count: number; cause: 'parked-at-startup' | 'queued-unsent' | 'held-lease' | null; reason: RetirementReason;
+  raiseRetirementItem?: (input: { topicId: string | null; count: number; cause: 'parked-at-startup' | 'queued-unsent' | 'held-lease' | 'overtaken' | null; reason: RetirementReason;
     uncertain: boolean; operationIds: string[]; mixedCauses?: boolean }) => Promise<void> | void;
   /** §4 — every retirement, on every path: clear the held-topic item, resolve token-less debt. */
   onRetired?: (input: { operationId: string; topicId: string | null }) => Promise<void> | void;
@@ -998,6 +998,7 @@ export class TelegramOriginRuntime {
         if (this.closed) break;
         const { operation } = candidate;
         if (this.service.isFirstSendRunning(operation.record.operationId)) continue;
+        if (await this.handBackOvertaken(operation)) continue;
         if (await this.withholdHistoricalDeliveryNotice(operation)) continue;
         if (operation.record.destination.transport !== 'bot-api') {
           const candidates = [...this.browsers.values()].filter(browser =>
@@ -1232,6 +1233,15 @@ export class TelegramOriginRuntime {
     const sent = await this.sessionLine({ operationId: row.operationId, binding, text });
     if (sent === 'no-session' && definite && definite !== 'refused') await this.countOnce(row.operationId, 'definite-no-session');
   }
+  /** A reply that got stuck before its start is not sent after a newer one of ours: its author decides.
+   * An unreadable answer skips this pass rather than send it unchecked. */
+  private async handBackOvertaken(operation: OriginPreparedBotOperation): Promise<boolean> {
+    if (operation.record.producerKind !== 'session') return false;
+    const id = operation.record.operationId;
+    const overtaken = await this.store.overtakenAfterReturn(id).catch(() => null);
+    if (overtaken) await this.retireStale(id, 'overtaken');
+    return overtaken !== false;
+  }
   /** held-and-startup-parked-send-release §2(b) — true when the candidate was retired here instead of sent. */
   private async staleAtSendSite(operation: OriginPreparedBotOperation, heldForLease = false): Promise<boolean> {
     const record = operation.record, id = record.operationId;
@@ -1251,7 +1261,7 @@ export class TelegramOriginRuntime {
   }
   /** §2 — the automatic retirement (import, send site, forward recovery). Runs inside a recovery
    * pass, so it never takes the pass single-flight; it goes straight to the store. */
-  async retireStale(operationId: string, cause: 'parked-at-startup' | 'held-lease'): Promise<RetireResult> {
+  async retireStale(operationId: string, cause: 'parked-at-startup' | 'held-lease' | 'overtaken'): Promise<RetireResult> {
     let result: RetireResult;
     try { result = await this.store.retireHeldOperation({ operationId, reason: 'stale-hold-handed-back', actor: 'system:stale-bound', cause }); }
     catch { return { retired: false, refusal: 'store-unavailable' }; }

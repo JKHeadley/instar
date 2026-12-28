@@ -124,7 +124,7 @@ export function chunkForJudge(text: string, max = MAX_INPUT_CHARS): string[] {
 export class AttributionJudge {
   constructor(private readonly intelligence: IntelligenceProvider) {}
 
-  async extract(text: string, surface: AttributionSurfaceKind, recentConversation?: string): Promise<ExtractedClaim[] | null> {
+  async extract(text: string, surface: AttributionSurfaceKind, recentConversation?: string, topicId?: number): Promise<ExtractedClaim[] | null> {
     const claims: ExtractedClaim[] = [];
     let markersBefore = 0;
     for (const chunk of chunkForJudge(text)) {
@@ -133,7 +133,7 @@ export class AttributionJudge {
         parts.push(SEND_EXEMPTION, envelope('recent-conversation', recentConversation));
       }
       parts.push(envelope('text', chunk));
-      const parsed = await this.ask(parts.join('\n\n'));
+      const parsed = await this.ask(parts.join('\n\n'), false, topicId);
       if (!parsed || !Array.isArray((parsed as { claims?: unknown }).claims)) return null;
       for (const raw of (parsed as { claims: unknown[] }).claims) {
         const claim = this.validClaim(raw, chunk);
@@ -145,14 +145,14 @@ export class AttributionJudge {
     return claims;
   }
 
-  async support(claimContext: string, recordText: string, signals: ExactSignals): Promise<SupportRuling | null> {
+  async support(claimContext: string, recordText: string, signals: ExactSignals, topicId?: number): Promise<SupportRuling | null> {
     const prompt = [
       SUPPORT_RULES,
       `Exact-fact signals: ${JSON.stringify(signals)}`,
       envelope('claim', claimContext),
       envelope('record', recordText),
     ].join('\n\n');
-    const parsed = (await this.ask(prompt)) as Partial<SupportRuling> | null;
+    const parsed = (await this.ask(prompt, false, topicId)) as Partial<SupportRuling> | null;
     if (!parsed) return null;
     if (parsed.ownWords !== 'own' && parsed.ownWords !== 'relayed' && parsed.ownWords !== 'unclear') return null;
     if (typeof parsed.faithful !== 'boolean') return null;
@@ -191,7 +191,8 @@ export class AttributionJudge {
     return parsed.ranked.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < candidates.length).slice(0, 3);
   }
 
-  private async ask(prompt: string, subscriptionOnly = false): Promise<unknown> {
+  /** `topicId` is kept with the decision record only; the judge is shared, so it comes with each call. */
+  private async ask(prompt: string, subscriptionOnly = false, topicId?: number): Promise<unknown> {
     if (subscriptionOnly && this.intelligence.singleSubscription !== true) return null;
     try {
       return firstJson(await this.intelligence.evaluate(prompt, {
@@ -202,11 +203,11 @@ export class AttributionJudge {
         attribution: { component: 'AttributionJudge', gating: true },
         provenance: {
           decisionPoint: DP_ATTRIBUTION_JUDGE,
-          context: buildTranscriptSliceIdentityContext({
+          context: { ...(topicId !== undefined ? { topicId } : {}), ...buildTranscriptSliceIdentityContext({
             sliceHash: crypto.createHash('sha256').update(prompt).digest('hex'),
             byteLength: Buffer.byteLength(prompt),
             source: 'attribution-check',
-          }),
+          }) },
           optionsPresented: ['credit', 'own-words', 'lineage', 'rerank'],
           promptId: ATTRIBUTION_JUDGE_PROMPT_ID,
         },

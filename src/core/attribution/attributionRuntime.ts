@@ -401,7 +401,7 @@ export class AttributionRuntime {
   }
 
   /** Background checks share the send budget and never hold a send or a memory write. */
-  recordInBackground(text: string, context: Pick<CheckContext, 'surface' | 'path' | 'recentConversation'>): void {
+  recordInBackground(text: string, context: Pick<CheckContext, 'surface' | 'path' | 'recentConversation' | 'topicId'>): void {
     // Called beside a send or a store write, so nothing here may throw into the caller.
     try {
       if (!this.enabled || !text?.trim()) return;

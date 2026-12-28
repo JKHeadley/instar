@@ -168,7 +168,8 @@ export function classifyOperationOutcome(operationId: string, audit: OriginAudit
       if (prior === 'outcome-unknown' || prior === 'local-sent') return { operationId, outcome: 'unknown', safeToResend: false, source: 'origin-store', messageIds, state, reason,
         detail: 'It may have arrived before it was retired. Do not resend.' };
       if (retiredAs === 'stale-hold-handed-back') return { operationId, outcome: 'not-delivered', safeToResend: true, source: 'origin-store', messageIds, state, reason,
-        detail: 'Not sent: it waited longer than 30 minutes and was handed back to the session that wrote it. Send it again only if it is still right.' };
+        detail: holdDetail?.retireCause === 'overtaken' ? 'Not sent: it got stuck before it left and a newer reply arrived first. It was handed back to the session that wrote it. Send it again only if it is still right.'
+          : 'Not sent: it waited longer than 30 minutes and was handed back to the session that wrote it. Send it again only if it is still right.' };
       return { operationId, outcome: 'not-delivered', safeToResend: false, source: 'origin-store', messageIds, state, reason,
         detail: 'Not sent: retired by the operator. Do not resend unless asked.' };
     }
@@ -324,4 +325,26 @@ export function resolveOutcome(local: LocalEvidence, owner: OwnerEvidence, autho
     detail: why === 'owner-read-off' ? 'Asking the machine that sends to Telegram is switched off here, so this machine cannot confirm the outcome. Do not resend.'
       : why === 'old-version' ? 'The machine that sends to Telegram runs an older version and did not give its verdict. Do not resend.'
         : 'The machine that sends to Telegram did not answer. Do not resend; ask again in a minute.', row: 11 });
+}
+
+/** The delivery number a sender puts on its own reply. */
+export function isReplyDeliveryId(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f-]{16,64}$/i.test(value);
+}
+export type ReplyMessageOutcome = Pick<OperationOutcomeVerdict, 'operationId' | 'outcome' | 'safeToResend' | 'messageIds' | 'detail'>;
+/** A refusal is final for its own message, by its record. The wait covers only the same request trying another
+ * form of the text right after it; the reply script itself waits 125 s for that request. */
+export const REPLY_STILL_RUNNING_MS = 150_000;
+/** One reply can take more than one message (a refused one is tried in another form). Any that arrived counts
+ * first, then any that is still open; only when every one of them was not sent is the reply not sent. One that
+ * must not be sent again (refused by a check, ended on purpose) holds for the whole reply, in any order. */
+export function replyOutcome(messages: ReplyMessageOutcome[], newestAt: number, now: number): Omit<ReplyMessageOutcome, 'operationId'> & { operationId: string | null } {
+  const found = messages.find(m => m.outcome === 'delivered' || m.outcome === 'partially-delivered')
+    ?? messages.find(m => m.outcome !== 'not-delivered') ?? messages.find(m => !m.safeToResend) ?? messages.at(-1);
+  if (!found) return { operationId: null, outcome: 'unknown', safeToResend: false, messageIds: [],
+    detail: 'No record under this delivery number yet. That does not prove that it was not sent. Do not resend; ask again in a minute.' };
+  const { operationId, outcome, safeToResend, messageIds, detail } = found;
+  if (safeToResend && now - newestAt < REPLY_STILL_RUNNING_MS) return { operationId, outcome: 'pending', safeToResend: false, messageIds,
+    detail: 'The reply may still be under way. Do not resend; ask again in a few minutes.' };
+  return { operationId, outcome, safeToResend, messageIds, detail };
 }

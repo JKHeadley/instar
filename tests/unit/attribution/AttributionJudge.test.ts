@@ -1,3 +1,4 @@
+import { conversationOf } from '../../../src/core/DecisionQualityRecorderImpl.js';
 import { describe, expect, it, vi } from 'vitest';
 import { AttributionJudge, chunkForJudge, MAX_INPUT_CHARS } from '../../../src/core/attribution/AttributionJudge.js';
 
@@ -63,6 +64,19 @@ describe('support', () => {
     expect(await judgeReturning('{"ownWords":"maybe","faithful":true}').judge.support('c', 'r', signals)).toBeNull();
     expect(await judgeReturning('{"ownWords":"own"}').judge.support('c', 'r', signals)).toBeNull();
     expect(await judgeReturning(new Error('x')).judge.support('c', 'r', signals)).toBeNull();
+  });
+});
+
+describe('the decision record', () => {
+  it('names the topic each call came with, and none for a call without one', async () => {
+    const { judge, evaluate } = judgeReturning('{"claims":[]}');
+    const signals = { markerParsed: true, dateMatches: null, quoteInRecord: null, outcome: 'found', strength: 'verified' } as never;
+    await judge.extract('x', 'send', undefined, 771);
+    await judge.support('claim', 'record', signals, 771);
+    await judge.extract('x', 'send');
+    const calls = evaluate.mock.calls as unknown as Array<[string, { provenance?: { context?: Record<string, unknown> } }]>;
+    expect(calls.map(([, o]) => conversationOf(o.provenance?.context))).toEqual(['telegram:topic:771', 'telegram:topic:771', undefined]);
+    expect(calls[2][0]).toBe(calls[0][0]);
   });
 });
 

@@ -1458,6 +1458,8 @@ export interface ToneReviewSignals {
 
 export interface ToneReviewContext {
   channel: string;
+  /** The Telegram topic the message goes to. Kept with the decision record only: never part of the prompt or the verdict. */
+  topicId?: number;
   /**
    * Opt-in to Jev-shaped artefact signals (docs/specs/jev-signal-live.md). Set
    * ONLY by a caller that gives an advisory verdict an override path (the
@@ -1796,13 +1798,13 @@ export class MessagingToneGate {
       // recorder's own total/fail-open contract).
       provenance: {
         decisionPoint: DP_MESSAGING_TONE_GATE,
-        context: buildToneDecisionContext(text, context, {
+        context: { ...(context.topicId !== undefined ? { topicId: context.topicId } : {}), ...buildToneDecisionContext(text, context, {
           // Read live through getConfig() like every other tone-gate knob, so the
           // operator can turn body capture on or off without a restart.
           recordCandidateBody: cfg.recordCandidateBody === true,
           gateSignals,
           ...(cfg.replayInput?.enabled === true ? { replay: { parts: promptParts, prompt } } : {}),
-        }),
+        }) },
         optionsPresented: [...TONE_OPTIONS_PRESENTED],
         promptId: (gateSignals ? TONE_GATE_PROMPT_ID_JEV : TONE_GATE_PROMPT_ID) + (context.waitingAsk ? TONE_GATE_PROMPT_ID_B26_SUFFIX : ''),
         onCorrelationId: (id: string) => {

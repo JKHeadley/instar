@@ -619,4 +619,35 @@ describe('Telegram origin through the complete reply HTTP pipeline', () => {
       expect((await request(h.app).get(path).set('Authorization', `Bearer ${h.sessionToken}`)).status).toBe(401);
     }
   });
+  it('answers what became of a reply by the delivery number the session gave it', async () => {
+    const h = await appHarness();
+    const other = await h.lifecycle.issue({ sessionId: 'other-session', harnessId: 'codex-cli', projectDir: process.cwd(), configuredModel: 'gpt-6-astra' });
+    const send = (deliveryId: string, text: string) => request(h.app).post('/telegram/reply/42').set('Authorization', 'Bearer agent-test')
+      .set('X-Instar-Origin-Session', h.sessionToken).set('X-Instar-DeliveryId', deliveryId).send({ text });
+    const ask = (deliveryId: string, session = h.sessionToken) => request(h.app).get(`/telegram/origins/deliveries/${deliveryId}/outcome`)
+      .set('Authorization', 'Bearer agent-test').set('X-Instar-Origin-Session', session);
+    const arrived = '11111111-1111-4111-8111-111111111111', lost = '22222222-2222-4222-8222-222222222222';
+    const text = 'The report on the north garden is finished and ready to read.';
+    expect((await send(arrived, text)).status).toBe(200);
+    const yes = await ask(arrived);
+    expect(yes.status).toBe(200);
+    expect(yes.body).toMatchObject({ deliveryId: arrived, outcome: 'delivered', safeToResend: false, messageIds: ['27'] });
+    expect(JSON.stringify(yes.body)).not.toContain('north garden');
+
+    // The request left and no answer came back: never "not sent".
+    h.network.mockRejectedValueOnce(new Error('socket hang up'));
+    expect((await send(lost, 'The report on the south garden needs one more day of work.')).status).toBe(409);
+    expect((await ask(lost)).body).toMatchObject({ outcome: 'unknown', safeToResend: false });
+
+    // Another session, an unknown number, no session and no number.
+    const foreign = await ask(arrived, other);
+    expect(foreign.status).toBe(404);
+    expect(foreign.body).toMatchObject({ outcome: 'unknown', safeToResend: false, messageIds: [] });
+    const never = await ask('33333333-3333-4333-8333-333333333333');
+    expect(never.status).toBe(404);
+    expect(never.body.detail).toContain('does not prove that it was not sent');
+    expect((await ask(arrived, 'none')).status).toBe(403);
+    expect((await ask('short')).status).toBe(400);
+    expect(h.network).toHaveBeenCalledTimes(2);
+  });
 });

@@ -218,7 +218,7 @@ export class CompletionEvaluator {
         // transcript-slice IDENTITY only, never transcript text).
         provenance: {
           decisionPoint: DP_COMPLETION_EVALUATE,
-          context: this.buildDecisionContext(condition, transcriptTail, signals),
+          context: { ...this.buildDecisionContext(condition, transcriptTail, signals), ...(runRef ? { topicId: runRef.topicId } : {}) },
           optionsPresented: [...COMPLETION_OPTIONS_PRESENTED],
           promptId: PROMPT_VERSION,
           onCorrelationId: (id: string) => {
@@ -418,7 +418,7 @@ export class CompletionEvaluator {
         // from completion-evaluate; same transcript-slice-identity envelope).
         provenance: {
           decisionPoint: DP_COMPLETION_STOP_RATIONALE,
-          context: this.buildDecisionContext(null, transcriptTail, signals),
+          context: { ...this.buildDecisionContext(null, transcriptTail, signals), ...(runRef ? { topicId: runRef.topicId } : {}) },
           optionsPresented: [...STOP_RATIONALE_OPTIONS_PRESENTED],
           promptId: STOP_RATIONALE_PROMPT_VERSION,
           onCorrelationId: (id: string) => {
