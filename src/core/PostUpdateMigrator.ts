@@ -14959,6 +14959,26 @@ Use threadline_send for ordinary messages and replies to an agent you have paire
 `;
     }
 
+    if (!content.includes('### Replying to several messages')) {
+      content += '\n\n' + `### Replying to several messages
+
+When one answer covers several messages, keep its usual \`inReplyTo\` authorization anchor and supply \`inReplyToIds\` with every explicitly answered ID, including that anchor. All IDs must belong to the anchor's original thread and verified peer; the list never authorizes another conversation. A standby preserves these references through its relay holder. Unmatched messages stay unanswered, and replay uses only the original recorded selections. Older peers may understand only the single anchor; never claim that they settled the whole list.
+
+`;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added explicit same-thread reply-list guidance');
+    }
+
+    if (!content.includes('### Read the thread before retrying')) {
+      content += '\n\n' + `### Read the thread before retrying
+
+Before automatically retrying an agent message or reporting silence, Instar reads the authenticated thread and recorded resend copies. A reply without message references leaves each older question unknown; it does not answer the oldest question by guess. Receipts prove receipt only. Automatic receipts from this version name only the admitted message’s own ID, never its reply references; older peers without that reference remain unknown until stronger evidence arrives. An exact receipt stops delivery retries and undelivered notices for that question; an unreferenced receipt leaves each earlier question unknown. Missing or truncated history is unknown, so automatic retry and silence notices stop until the evidence is clear. Exact references settle only the questions they name. Warnings about stuck deliveries check only the current undelivered set sent after the peer’s last sign of life; an older received or uncertain question does not hide a newer queued delivery. Exact received questions remain visible without inflating stale-delivery counts.
+
+`;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added authenticated reply-history guidance');
+    }
+
     // Honest delivery (docs/specs/a2a-honest-delivery-outcomes.md §7): what each
     // relayStatus means. OWN sniff key — the A2A delivery-health sniff above
     // never re-fires on agents that already carry that section.
@@ -19925,6 +19945,8 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       // server-side and framework-neutral; a Codex session answering "why did that go
       // quiet?" must find the same section.
       '## Never-silent conversations',
+      '### Replying to several messages',
+      '### Read the thread before retrying',
     ];
     // Some mirrored capabilities are nested bullets rather than standalone
     // sections. These sentinels bound their slice without themselves becoming

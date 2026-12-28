@@ -33,6 +33,7 @@ import { createThreadlineReapRecovery } from '../../../src/threadline/Threadline
 import { createTempProject, createMockSessionManager } from '../../helpers/setup.js';
 import type { TempProject } from '../../helpers/setup.js';
 import type { InstarConfig } from '../../../src/core/types.js';
+import { expectNoReceiptRetryOrSilence } from '../../helpers/replyRecoveryAssertions.js';
 import { createLocalSender, makeLocalEnvelope, registerKnownAgent, signEnvelope, type LocalSender } from '../../helpers/localEnvelope.js';
 
 vi.mock('../../../src/core/AgentRegistry.js', async (orig) => {
@@ -255,16 +256,20 @@ describe('a local message has one thread — the real local route', () => {
     expect(recorded(thread)).toHaveLength(1);
   });
 
-  it('an ordinary answer still confirms the delivery and ends the waiting', async () => {
+  it('an unreferenced ordinary answer reaches its waiter but leaves the earlier question uncertain', async () => {
     const thread = crypto.randomUUID();
     await arrives(alice, thread);
     const ours = crypto.randomUUID();
     tracker.recordSent({ messageId: ours, peerFp: alice.fingerprint, threadId: thread });
+    const sent = tracker.get(ours)!;
+    log.append({ threadId: thread, messageId: ours, direction: 'outbound', peerFingerprint: alice.fingerprint,
+      contentDigest: ours, textRef: { kind: 'inline', text: 'Invented outgoing question.' }, createdAt: sent.sentAt });
     const resolve = vi.fn();
     waiters.set(thread, { resolve, threadId: thread, senderAgent: alice.name, routedFp: alice.fingerprint });
     const answer = await arrives(alice, thread, { extra: { threadSync: { digestVersion: 1, count: 2, setAccum: 'ab' } } });
     expect(answer.thread).toBe(thread);
-    expect(tracker.get(ours)?.state).toBe('acked');
+    expect(tracker.get(ours)?.state).toBe('awaiting-ack');
+    await expectNoReceiptRetryOrSilence(tracker, (server as unknown as { inboundIdLedger: { current(): import('../../../src/threadline/InboundIdLedger.js').InboundIdLedger } }).inboundIdLedger.current(), [ours], 'unknown', log);
     expect(resolve).toHaveBeenCalledWith(answer.body);
     expect(flows.at(-1)).toBe(thread);
     await vi.waitFor(() => expect(conversations.get(thread)?.peerThreadSync?.count).toBe(2));

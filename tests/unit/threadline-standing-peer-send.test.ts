@@ -75,6 +75,11 @@ describe('ordinary chat with a verified agent', () => {
   it.each([send, 'threadline_send'])('allows a message and a reply through %s', (tool) => {
     expect(ordinaryPairedSend(tool, message, deps)).toBe('ordinary');
     expect(ordinaryPairedSend(tool, { ...message, threadId: 'known', inReplyTo: 'm1' }, deps)).toBe('ordinary');
+    expect(ordinaryPairedSend(tool, { ...message, threadId: 'known', inReplyTo: 'm1', inReplyToIds: ['m1', 'm2'] }, deps)).toBe('ordinary');
+  });
+
+  it.each([null, ['m2']])('keeps a malformed or anchorless reply list governed (%j)', references => {
+    expect(ordinaryPairedSend(send, { ...message, threadId: 'known', inReplyTo: 'm1', inReplyToIds: references }, deps)).toBe('governed');
   });
 
   it('allows prior verified relay conversation only for ordinary messages', () => {
@@ -134,6 +139,7 @@ describe('ordinary chat with a verified agent', () => {
 
     it('goes out, addressed by the recorded name or by a fingerprint', () => {
       expect(ordinaryPairedSend(send, reply, unpaired)).toBe('ordinary');
+      expect(ordinaryPairedSend(send, { ...reply, inReplyToIds: ['m8', 'm9'] }, unpaired)).toBe('ordinary');
       expect(ordinaryPairedSend(send, { ...reply, agentId: FP2 }, { ...unpaired, latestInboundPeer: () => FP2 })).toBe('ordinary');
       expect(ordinaryPairedSend(send, { ...reply, agentId: 'peer' }, { ...unpaired, latestInboundPeer: () => FP })).toBe('ordinary');
     });

@@ -45,9 +45,15 @@ describe('PostUpdateMigrator — A2A relay forward', () => {
     expect(after).toContain('### A2A relay forward');
     expect(after).toContain("`deliveryPath: 'forwarded'` and `forwardedTo` say so");
     expect(after).toContain('`unconfirmed` means unknown: I do not resend');
+    expect(after).toContain('### Replying to several messages');
+    expect(after).toContain('`inReplyToIds`');
+    expect(after).toContain('### Read the thread before retrying');
+    expect(after).toContain('Receipts prove receipt only.');
     const r2 = run();
     expect(r2.upgraded).not.toContain('CLAUDE.md: added A2A relay forward section');
     expect(fs.readFileSync(claudeMdPath, 'utf-8').split('### A2A relay forward').length - 1).toBe(1);
+    expect(fs.readFileSync(claudeMdPath, 'utf-8').split('### Replying to several messages').length - 1).toBe(1);
+    expect(fs.readFileSync(claudeMdPath, 'utf-8').split('### Read the thread before retrying').length - 1).toBe(1);
   });
 
   it('the template carries the same section for new agents, with the proactive trigger', () => {
@@ -56,17 +62,23 @@ describe('PostUpdateMigrator — A2A relay forward', () => {
     expect(md).toContain('my sends go out through that machine');
     expect(md).toContain('**When to use** (PROACTIVE): a user asks which machine carried a message, or where a reply went');
     expect(md).toContain('`forwardedTo`, `replyArrivesIn` and `GET /threadline/peers/health?scope=pool`');
+    expect(md).toContain('`inReplyToIds`');
+    expect(md).toContain('### Read the thread before retrying');
+    expect(md).toContain('Missing or truncated history is unknown');
+    expect(md).toContain("All IDs must belong to the anchor's original thread and verified peer");
   });
 
   it('the migrated text equals the template text (one source of wording)', () => {
     fs.writeFileSync(claudeMdPath, '# CLAUDE.md\n');
     run();
-    const section = (s: string) => {
-      const i = s.indexOf('### A2A relay forward');
+    const section = (s: string, heading = '### A2A relay forward') => {
+      const i = s.indexOf(heading);
+      expect(i).toBeGreaterThan(-1);
       const end = s.indexOf('\n### ', i + 5);
       return s.slice(i, end === -1 ? undefined : end).trim();
     };
     expect(section(fs.readFileSync(claudeMdPath, 'utf-8'))).toBe(section(generateClaudeMd('test', 'Test', 4040, false)));
+    expect(section(fs.readFileSync(claudeMdPath, 'utf-8'), '### Read the thread before retrying')).toBe(section(generateClaudeMd('test', 'Test', 4040, false), '### Read the thread before retrying'));
   });
 
   it('no config default is added; the dev gate decides (live on dev, dark on fleet)', () => {

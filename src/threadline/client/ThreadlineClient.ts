@@ -592,8 +592,8 @@ export class ThreadlineClient extends EventEmitter {
    * an ack is never acked, never routed, and never spawns a session. A receiver
    * that predates the type treats it exactly as it treated the `chat` ack.
    */
-  sendAck(recipientId: AgentFingerprint, content: string, threadId?: string): string {
-    return this.sendPlaintextTyped(AUTO_ACK_TYPE, recipientId, content, threadId);
+  sendAck(recipientId: AgentFingerprint, content: string, threadId?: string, inReplyTo?: string): string {
+    return this.sendPlaintextRaw(AUTO_ACK_TYPE, recipientId, content, threadId, undefined, undefined, undefined, inReplyTo);
   }
 
   /**
@@ -678,6 +678,7 @@ export class ThreadlineClient extends EventEmitter {
     resend?: boolean,
     ack?: KindedAckWire,
     inReplyTo?: string,
+    inReplyToIds?: string[],
   ): string {
     if (!this.relayClient || !this.identity) {
       throw new Error('Not connected');
@@ -693,6 +694,7 @@ export class ThreadlineClient extends EventEmitter {
       ...(type === 'chat' ? { ackKinds: ACK_KINDS_VERSION, refusalNotices: REFUSAL_NOTICE_VERSION } : {}),
       ...(ack ? { ack } : {}),
       ...(inReplyTo !== undefined ? { inReplyTo } : {}),
+      ...(inReplyToIds !== undefined ? { inReplyToIds } : {}),
     });
 
     // Send as a raw envelope through the relay
@@ -723,13 +725,14 @@ export class ThreadlineClient extends EventEmitter {
     messageId?: string,
     resend?: boolean,
     inReplyTo?: string,
+    inReplyToIds?: string[],
   ): string {
     // A peer paired by invite is always sent encrypted, to the PINNED key, whether or not the
     // relay has given us its keys this session (never a silent plaintext downgrade).
     // If that send cannot be built or handed to the relay, it FAILS: it never falls through to
     // the plaintext / relay-key paths below (spec D9).
     // Enforce fails CLOSED: an unresolvable or malformed pin throws too.
-    const replyContent = { content, ...(resend ? { resend: true } : {}), ...(inReplyTo !== undefined ? { inReplyTo } : {}) };
+    const replyContent = { content, ...(resend ? { resend: true } : {}), ...(inReplyTo !== undefined ? { inReplyTo } : {}), ...(inReplyToIds !== undefined ? { inReplyToIds } : {}) };
     const pinned = this.resolveEncryptTo(recipientId, 'send');
     if (pinned.kind !== 'none') {
       return this.sendPinnedOrFail(recipientId, pinned, replyContent, threadId, messageId);
@@ -742,7 +745,7 @@ export class ThreadlineClient extends EventEmitter {
     }
 
     // Otherwise, use plaintext relay send (already resolved above: not a pinned peer)
-    return this.sendPlaintextRaw('chat', recipientId, content, threadId, messageId, resend, undefined, inReplyTo);
+    return this.sendPlaintextRaw('chat', recipientId, content, threadId, messageId, resend, undefined, inReplyTo, inReplyToIds);
   }
 
   /**
@@ -761,10 +764,11 @@ export class ThreadlineClient extends EventEmitter {
     callerMessageId?: string,
     resend?: boolean,
     inReplyTo?: string,
+    inReplyToIds?: string[],
   ): { messageId: string; threadId: string; plaintext?: true } {
     this.lastWireThreadId = null;
     this.lastWirePlaintext = false;
-    const messageId = this.sendAuto(recipientId, content, threadId, callerMessageId, resend, inReplyTo);
+    const messageId = this.sendAuto(recipientId, content, threadId, callerMessageId, resend, inReplyTo, inReplyToIds);
     const wireThreadId = this.lastWireThreadId as string | null;
     return { messageId, threadId: wireThreadId ?? threadId ?? messageId, ...(this.lastWirePlaintext ? { plaintext: true as const } : {}) };
   }
@@ -784,8 +788,9 @@ export class ThreadlineClient extends EventEmitter {
     callerMessageId?: string,
     resend?: boolean,
     inReplyTo?: string,
+    inReplyToIds?: string[],
   ): { messageId: string; threadId: string } {
-    return this.sendToPinned(recipientId, pinnedIdentityPubHex, { content, ...(resend ? { resend: true } : {}), ...(inReplyTo !== undefined ? { inReplyTo } : {}) }, threadId, callerMessageId);
+    return this.sendToPinned(recipientId, pinnedIdentityPubHex, { content, ...(resend ? { resend: true } : {}), ...(inReplyTo !== undefined ? { inReplyTo } : {}), ...(inReplyToIds !== undefined ? { inReplyToIds } : {}) }, threadId, callerMessageId);
   }
 
   /**

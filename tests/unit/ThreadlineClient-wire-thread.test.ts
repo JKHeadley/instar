@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { ThreadlineClient } from '../../src/threadline/client/ThreadlineClient.js';
+import { decodePlaintextPayload } from '../../src/threadline/autoAck.js';
 
 interface Sent { threadId: string; messageId: string; payload?: string }
 
@@ -54,9 +55,10 @@ describe('ThreadlineClient.sendAutoWithThread', () => {
     expect(result.threadId).toBe('thread-explicit-1');
   });
   it('preserves an exact reference in plaintext and in a retried answer', () => {
-    client.sendAutoWithThread('peer-without-keys', 'reply', 'work', undefined, true, 'question');
+    client.sendAutoWithThread('peer-without-keys', 'reply', 'work', undefined, true, 'question', ['question', 'other-question']);
     const body = JSON.parse(Buffer.from(sent[0].payload!, 'base64').toString('utf8'));
-    expect(body).toMatchObject({ text: 'reply', resend: true, inReplyTo: 'question' });
+    expect(body).toMatchObject({ text: 'reply', resend: true, inReplyTo: 'question', inReplyToIds: ['question', 'other-question'] });
+    expect(decodePlaintextPayload(sent[0].payload)).toMatchObject({ inReplyTo: 'question', inReplyToIds: ['question', 'other-question'] });
   });
 
   it('preserves an exact reference inside encrypted content', () => {
@@ -67,8 +69,8 @@ describe('ThreadlineClient.sendAutoWithThread', () => {
         content = body; return { threadId, messageId: 'encrypted-answer' };
       },
     };
-    client.sendAutoWithThread('peer-with-keys', 'reply', 'work', undefined, true, 'question');
-    expect(content).toMatchObject({ content: 'reply', resend: true, inReplyTo: 'question' });
+    client.sendAutoWithThread('peer-with-keys', 'reply', 'work', undefined, true, 'question', ['question', 'other-question']);
+    expect(content).toMatchObject({ content: 'reply', resend: true, inReplyTo: 'question', inReplyToIds: ['question', 'other-question'] });
   });
 
 });

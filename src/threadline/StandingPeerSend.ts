@@ -22,6 +22,7 @@ import type { ExternalOperationGate } from '../core/ExternalOperationGate.js';
 import type { AgentTrustProfile } from './AgentTrustManager.js';
 import { TrustProfilesUnavailableError } from './AgentTrustManager.js';
 import type { ThreadLogEntry } from './ThreadLog.js';
+import { explicitReplyReferences } from './InboundIdLedger.js';
 
 /** A full Threadline fingerprint: exactly 32 lowercase hex characters. */
 export const STANDING_FP_RE = /^[0-9a-f]{32}$/;
@@ -288,7 +289,7 @@ function decideStanding(
 export const STANDING_SEND_TOOL_NAMES: ReadonlySet<string> = new Set(['mcp__threadline__threadline_send', 'threadline_send']);
 
 // The ordinary MCP send schema carries no owner decision, credential payload or other action.
-const CHAT_FIELDS = new Set(['agentId', 'message', 'threadId', 'inReplyTo', 'originTopicId',
+const CHAT_FIELDS = new Set(['agentId', 'message', 'threadId', 'inReplyTo', 'inReplyToIds', 'originTopicId',
   'purpose', 'newThread', 'waitForReply', 'timeoutSeconds', 'groundingAck']);
 
 export interface OrdinarySendDeps {
@@ -347,7 +348,8 @@ function isPlainSend(toolName: string, input: Record<string, unknown>): boolean 
     && typeof input.agentId === 'string' && !!input.agentId.trim()
     && typeof input.message === 'string' && !!input.message.trim()
     && (input.threadId === undefined || typeof input.threadId === 'string')
-    && (input.inReplyTo === undefined || (typeof input.inReplyTo === 'string' && !!input.threadId));
+    && (input.inReplyTo === undefined || (typeof input.inReplyTo === 'string' && !!input.threadId))
+    && (!Object.prototype.hasOwnProperty.call(input, 'inReplyToIds') || explicitReplyReferences(input.inReplyTo, input.inReplyToIds) !== null);
 }
 
 function pairedSendVerdict(toolName: string, input: Record<string, unknown>, deps: OrdinarySendDeps): 'ordinary' | 'governed' | 'mismatch' {

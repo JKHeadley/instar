@@ -13,9 +13,9 @@ afterEach(() => tracker.close());
 const message = { threadId: 'work', senderFingerprint: PEER, authenticatedPeerFingerprint: PEER };
 
 describe('default installation and unrecorded admission compatibility', () => {
-  it('ledger off: an authenticated ordinary answer settles the oldest row only', () => {
+  it('ledger off: an unreferenced authenticated arrival never guesses the oldest row', () => {
     recordInboundAck({ a2aDeliveryTracker: tracker }, message, { admission: null });
-    expect(tracker.get('older')?.state).toBe('acked');
+    expect(tracker.get('older')?.state).toBe('awaiting-ack');
     expect(tracker.get('newer')?.state).toBe('awaiting-ack');
   });
   it('a receipt without a reference from another peer on the same thread settles nothing', () => {
@@ -27,10 +27,10 @@ describe('default installation and unrecorded admission compatibility', () => {
     expect(tracker.get('newer')?.state).toBe('acked');
     expect(tracker.get('older')?.state).toBe('awaiting-ack');
   });
-  it('an unrecorded ticket retains the authenticated oldest-row rule', () => {
+  it('an unrecorded ticket leaves an unreferenced authenticated arrival unknown', () => {
     const ticket = new AdmissionTicket(null, null, null, null, 0, false);
     recordInboundAck({ a2aDeliveryTracker: tracker }, message, { admission: ticket });
-    expect(tracker.get('older')?.state).toBe('acked');
+    expect(tracker.get('older')?.state).toBe('awaiting-ack');
     expect(tracker.get('newer')?.state).toBe('awaiting-ack');
   });
   it.each([null, new AdmissionTicket(null, null, null, null, 0, false)])('a duplicate exact answer does not clear another row without a recorded ticket (%#)', admission => {

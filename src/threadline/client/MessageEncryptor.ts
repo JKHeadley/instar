@@ -26,6 +26,7 @@ import type { KindedAckWire } from '../requiredAck.js';
 
 export interface PlaintextMessage {
   inReplyTo?: unknown;
+  inReplyToIds?: unknown;
   content: string;
   type?: string;
   metadata?: Record<string, unknown>;

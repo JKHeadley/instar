@@ -19,6 +19,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import express from 'express';
 import request from 'supertest';
+import { ThreadLog } from '../../../src/threadline/ThreadLog.js';
+import { ConversationStore } from '../../../src/threadline/ConversationStore.js';
+import { ThreadMessageRecorder } from '../../../src/threadline/recordThreadMessage.js';
 import { A2ADeliveryTracker } from '../../../src/threadline/A2ADeliveryTracker.js';
 import { HandshakeManager } from '../../../src/threadline/HandshakeManager.js';
 import { createThreadlineRoutes } from '../../../src/threadline/ThreadlineEndpoints.js';
@@ -49,6 +52,8 @@ describe('A. signed HTTP receive + health', () => {
   let dirB: string;
   let ledger: InboundIdLedger;
   let tracker: A2ADeliveryTracker;
+  let threadLog: ThreadLog;
+  let recorder: ThreadMessageRecorder;
   let daemon = false;
 
   beforeEach(() => {
@@ -74,6 +79,8 @@ describe('A. signed HTTP receive + health', () => {
     b.handleConfirm(confirm.confirmPayload);
     ledger = InboundIdLedger.openMemory();
     tracker = A2ADeliveryTracker.openMemory();
+    threadLog = new ThreadLog(dirB);
+    recorder = new ThreadMessageRecorder({ threadLog, conversationStore: new ConversationStore(dirB), headCacheCoalesceMs: 0 });
     daemon = false;
   }, 20000);
 
@@ -92,7 +99,7 @@ describe('A. signed HTTP receive + health', () => {
       httpPeerTrust: { resolve: () => ({ level: 'trusted' as const, operation: 'message', allowed: true, hasProfile: true }) }, // sender is a granted peer (threadline-http-peer-trust)
       inboundIdLedger: () => (ledger.isOpen ? ledger : null),
       inboundIdLedgerDaemonDeferred: () => daemon,
-    }, { a2aDeliveryTracker: tracker }));
+    }, { a2aDeliveryTracker: tracker }, { threadLog, threadMessageRecorder: recorder }));
     return x;
   }
 
@@ -125,6 +132,66 @@ describe('A. signed HTTP receive + health', () => {
     await tick(); await tick();
     expect(router.handleInboundMessage).toHaveBeenCalledTimes(2);
     expect(tracker.get('older')?.state).toBe('awaiting-ack');
+  });
+
+  it('keeps a signed combined answer unknown for both questions and settles only a later named one', async () => {
+    const readerModule = '../../../src/threadline/' + 'ThreadReplyReconciler.js';
+    const { ThreadReplyReconciler } = await import(readerModule);
+    const sentAt = '2020-01-01T00:00:00.000Z';
+    for (const id of ['question-a', 'question-b']) {
+      tracker.recordSent({ messageId: id, peerFp: aFp, threadId: 'thread-1', sentAt });
+      threadLog.append({ threadId: 'thread-1', messageId: id, direction: 'outbound', peerFingerprint: aFp,
+        contentDigest: id, textRef: { kind: 'inline', text: 'Invented question.' }, createdAt: sentAt });
+    }
+    const reader = new ThreadReplyReconciler({ threadLog, inboundLedger: ledger, tracker });
+    const x = app({ handleInboundMessage: vi.fn(async () => ({ handled: true, path: 'live' })) });
+    expect((await post(x, body('combined-answer', { body: 'Invented combined response.' }))).status).toBe(200);
+    await tick(); await tick();
+    for (const id of ['question-a', 'question-b']) {
+      expect(tracker.get(id)?.state).toBe('awaiting-ack');
+      expect(reader.read(tracker.get(id)!)).toMatchObject({ kind: 'unknown' });
+    }
+    expect((await post(x, body('named-answer', { inReplyTo: 'question-a' }))).status).toBe(200);
+    await tick(); await tick();
+    expect(tracker.get('question-a')?.state).toBe('acked');
+    expect(reader.read(tracker.get('question-b')!).kind).toBe('unknown');
+    expect(JSON.parse(ledger.getRow(aFp, 'named-answer')!.reply_reference_evidence!)).toEqual({ references: ['question-a'] });
+  });
+
+  it('does not turn a signed receipt with an exact reference into an answer', async () => {
+    tracker.recordSent({ messageId: 'receipt-question', peerFp: aFp, threadId: 'thread-1', sentAt: '2020-01-01T00:00:00.000Z' });
+    const router = { handleInboundMessage: vi.fn(async () => ({ handled: true, path: 'live' })) };
+    const res = await post(app(router), body('receipt-only', { inReplyTo: 'receipt-question', body: { type: 'ack', content: 'Invented receipt.' } }));
+    expect(res.status).toBe(200); await tick(); await tick();
+    expect(router.handleInboundMessage).not.toHaveBeenCalled();
+    expect(tracker.get('receipt-question')?.state).toBe('awaiting-ack');
+    expect(threadLog.read('thread-1').entries).toHaveLength(0);
+  });
+
+  it('keeps unreferenced signed receipts uncertain for earlier questions and exact receipt isolated to A', async () => {
+    const readerModule = '../../../src/threadline/' + 'ThreadReplyReconciler.js';
+    const { ThreadReplyReconciler } = await import(readerModule);
+    const reader = new ThreadReplyReconciler({ threadLog, inboundLedger: ledger, tracker });
+    const question = (id: string, sentAt: string) => {
+      tracker.recordSent({ messageId: id, peerFp: aFp, threadId: 'thread-1', sentAt });
+      threadLog.append({ threadId: 'thread-1', messageId: id, direction: 'outbound', peerFingerprint: aFp,
+        contentDigest: id, textRef: { kind: 'inline', text: 'Invented question.' }, createdAt: sentAt });
+    };
+    question('question-a', '2020-01-01T00:00:00.000Z'); question('question-b', '2020-01-01T00:00:01.000Z');
+    const x = app({ handleInboundMessage: vi.fn(async () => ({ handled: true, path: 'live' })) });
+    expect((await post(x, body('unreferenced-receipt', { body: { type: 'ack', content: 'Invented receipt.' } }))).status).toBe(200);
+    await tick(); await tick();
+    const firstAt = ledger.getRow(aFp, 'unreferenced-receipt')!.reply_ack_admitted_at!;
+    question('question-c', new Date(Date.parse(firstAt) + 1).toISOString());
+    expect(reader.read(tracker.get('question-a')!).kind).toBe('unknown');
+    expect(reader.read(tracker.get('question-b')!).kind).toBe('unknown');
+    expect(reader.read(tracker.get('question-c')!).kind).toBe('pending');
+    expect((await post(x, body('exact-receipt', { inReplyTo: 'question-a', body: { type: 'ack', content: 'Invented receipt.' } }))).status).toBe(200);
+    await tick(); await tick();
+    expect(reader.read(tracker.get('question-a')!).kind).toBe('received');
+    expect(reader.read(tracker.get('question-b')!).kind).toBe('unknown');
+    expect(reader.read(tracker.get('question-c')!).kind).toBe('pending');
+    expect(tracker.get('question-a')?.state).toBe('awaiting-ack');
   });
 
   it('keys on the signature-derived fingerprint and answers 409 while the original is in flight', async () => {

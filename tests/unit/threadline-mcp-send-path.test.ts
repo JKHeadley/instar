@@ -163,7 +163,7 @@ describe('sendMessageViaHttp — honest error surfacing', () => {
     );
 
     await sendMessageViaHttp(
-      baseParams({ originTopicId: 12304, purpose: 'ask dawn for the Q3 numbers' }),
+      baseParams({ originTopicId: 12304, purpose: 'ask dawn for the Q3 numbers', inReplyTo: 'question-a', inReplyToIds: ['question-a', 'question-b'] }),
       PORT,
       TOKEN,
     );
@@ -172,6 +172,8 @@ describe('sendMessageViaHttp — honest error surfacing', () => {
     expect(body.originTopicId).toBe(12304);
     expect(body.purpose).toBe('ask dawn for the Q3 numbers');
     expect(body.targetAgent).toBe('dawn');
+    expect(body.inReplyTo).toBe('question-a');
+    expect(body.inReplyToIds).toEqual(['question-a', 'question-b']);
   });
 
   it('falls back to raw body text when relay-send returns a non-JSON error', async () => {

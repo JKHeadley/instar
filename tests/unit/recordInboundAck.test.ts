@@ -25,14 +25,14 @@ function recordInboundAck(deps: Parameters<typeof recordAcceptedInboundAck>[0], 
 const PEER = '8c7928aa9f04fbda947172a2f9b2d81a';
 
 describe('recordInboundAck', () => {
-  it('clears the matching awaiting-ack entry by threadId (the F4 fix)', () => {
+  it('leaves an unreferenced authenticated arrival pending instead of guessing by thread', () => {
     const tracker = A2ADeliveryTracker.openMemory();
     tracker.recordSent({ messageId: 'm1', peerFp: PEER, threadId: 'thread-1' });
     expect(tracker.pending(PEER).length).toBe(1);
 
     recordInboundAck({ a2aDeliveryTracker: tracker }, { threadId: 'thread-1', senderFingerprint: PEER });
 
-    expect(tracker.pending(PEER).length).toBe(0);
+    expect(tracker.pending(PEER).length).toBe(1);
     tracker.close();
   });
 
@@ -47,7 +47,7 @@ describe('recordInboundAck', () => {
       threadId: 'thread-1', senderName: 'Dawn',
     });
 
-    expect(tracker.pending(PEER).length).toBe(0);
+    expect(tracker.pending(PEER).length).toBe(1);
     expect(tracker.peerHealth(PEER).lastInboundAt).toBeTruthy();
     tracker.close();
   });
@@ -62,7 +62,7 @@ describe('recordInboundAck', () => {
     tracker.recordSent({ messageId: 'm1', peerFp: PEER, threadId: 'thread-1' });
     recordInboundAck({ a2aDeliveryTracker: tracker }, { threadId: 'thread-1', senderFingerprint: PEER });
     recordInboundAck({ a2aDeliveryTracker: tracker }, { threadId: 'thread-1', senderFingerprint: PEER });
-    expect(tracker.pending(PEER).length).toBe(0);
+    expect(tracker.pending(PEER).length).toBe(1);
     tracker.close();
   });
 });

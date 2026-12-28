@@ -41,6 +41,7 @@
 
 /* @self-action-controller: a2a-peer-dark-raise */
 import type { A2ADeliveryTracker, A2ADeliveryEntry, PeerHealth } from '../threadline/A2ADeliveryTracker.js';
+import type { ThreadReplyReading } from '../threadline/ThreadReplyReconciler.js';
 import { mergeDefaults } from '../core/mergeDefaults.js';
 import {
   DEFAULT_PEER_DARK_COOLDOWN_MS,
@@ -70,8 +71,8 @@ export type A2ARedeliverFn = (entry: A2ADeliveryEntry) => Promise<boolean> | boo
  * went on the wire, and the entry stays awaiting-ack. Any other error propagates (the sweep logs it).
  */
 export function createOutboxRedeliver(deps: {
-  readOutboxEntry: (messageId: string) => { text: string; threadId?: string; inReplyTo?: string } | null | undefined;
-  sendAuto: (peerFp: string, text: string, threadId?: string, messageId?: string, resend?: boolean, inReplyTo?: string) => unknown;
+  readOutboxEntry: (messageId: string) => { text: string; threadId?: string; inReplyTo?: string; inReplyToIds?: string[] } | null | undefined;
+  sendAuto: (peerFp: string, text: string, threadId?: string, messageId?: string, resend?: boolean, inReplyTo?: string, inReplyToIds?: string[]) => unknown;
   recordRedelivery: (entry: A2ADeliveryEntry, copyId: string) => void;
 }): A2ARedeliverFn {
   return (entry) => {
@@ -79,7 +80,9 @@ export function createOutboxRedeliver(deps: {
     if (!stored) return false;
     try {
       // The relay rejects recently used IDs. Mark the copy while letting the client mint a fresh ID.
-      const copyId = stored.inReplyTo !== undefined
+      const copyId = stored.inReplyTo !== undefined && stored.inReplyToIds !== undefined
+        ? deps.sendAuto(entry.peerFp, stored.text, entry.threadId ?? stored.threadId, undefined, true, stored.inReplyTo, stored.inReplyToIds)
+        : stored.inReplyTo !== undefined
         ? deps.sendAuto(entry.peerFp, stored.text, entry.threadId ?? stored.threadId, undefined, true, stored.inReplyTo)
         : deps.sendAuto(entry.peerFp, stored.text, entry.threadId ?? stored.threadId, undefined, true);
       if (typeof copyId === 'string') deps.recordRedelivery(entry, copyId);
@@ -168,6 +171,11 @@ export const DEFAULT_A2A_REDELIVERY_CONFIG: A2ARedeliveryConfig = {
 
 export interface A2ARedeliveryDeps {
   tracker: A2ADeliveryTracker;
+  /** Missing or inconclusive history is unknown: no automatic retry or silence claim. */
+  beginReplySweep?: () => void;
+  endReplySweep?: () => void;
+  reconcileReply?: (entry: A2ADeliveryEntry) => ThreadReplyReading;
+  peerMayBeReportedSilent?: (peer: string) => boolean;
   /** Re-send a message. Omit to run escalate-only (no redelivery). */
   redeliver?: A2ARedeliverFn;
   /** Raise the aggregated escalation. Omit and escalations are state-only. */
@@ -251,6 +259,7 @@ export class A2ARedeliverySentinel {
   private readonly log: { log: (m: string) => void; warn: (m: string) => void };
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
+  private deliveryCursor: { sentAt: string; messageId: string } | undefined;
   /** Open per-peer dark episodes (restart: rebuilt from `attentionState`). */
   private readonly episodes = new Map<string, DarkEpisode>();
   /** Last raise per peer (ms) — the in-process half of the cooldown. */
@@ -309,6 +318,7 @@ export class A2ARedeliverySentinel {
     if (this.ticking) return { ...EMPTY, disabled: false };
     this.ticking = true;
     try {
+      this.deps.beginReplySweep?.();
       const nowMs = this.now();
       const legacy = this.cfg.enabled ? await this.redeliveryPass(nowMs) : null;
       const dark = this.peerDark.enabled ? await this.darkPass(nowMs) : null;
@@ -325,19 +335,35 @@ export class A2ARedeliverySentinel {
         ...(dark?.healSkipped ? { healSkipped: dark.healSkipped } : {}),
       };
     } finally {
-      this.ticking = false;
+      try { this.deps.endReplySweep?.(); } finally { this.ticking = false; }
     }
   }
 
-  // ── Legacy per-message redelivery (unchanged behaviour under its own gate) ──
+  // ── Legacy per-message redelivery, after authenticated history reconciliation ──
 
   private async redeliveryPass(nowMs: number): Promise<Pick<A2ARedeliveryTickResult, 'overdue' | 'redelivered' | 'escalated' | 'escalatedPeers'>> {
-    const overdue = this.deps.tracker.findOverdue(this.cfg.ttlMs, nowMs);
+    const page = this.deps.tracker.findOverduePage(this.cfg.ttlMs, nowMs, this.deliveryCursor);
+    this.deliveryCursor = page.next;
+    const overdue = page.entries;
     let redelivered = 0;
     // Peer → messages escalated this tick (for one aggregated attention item each).
     const escalatedByPeer = new Map<string, A2ADeliveryEntry[]>();
 
-    for (const entry of overdue) {
+    for (const snapshot of overdue) {
+      const entry = this.deps.tracker.get(snapshot.messageId);
+      if (!entry || !['awaiting-ack', 'unconfirmed'].includes(entry.state) || entry.handedOffAt) continue; // Proven receipt is neither a retry nor an undelivered escalation.
+      let reading: ThreadReplyReading;
+      try { reading = this.deps.reconcileReply?.(entry) ?? { kind: 'unknown', reason: 'history-unavailable' }; }
+      catch { reading = { kind: 'unknown', reason: 'history-unavailable' }; } // @silent-fallback-ok: no evidence means no retry or silence claim.
+      if (reading.kind === 'unknown') {
+        this.audit({ kind: 'skipped', peerFp: entry.peerFp, reason: 'reply-history-unknown' });
+        continue;
+      }
+      if (reading.kind === 'received') continue;
+      if (reading.kind === 'answered') {
+        this.deps.tracker.recordSelectedReplyAck({ peer: entry.peerFp, messageId: entry.messageId, admittedAt: reading.at });
+        continue;
+      }
       if (entry.attempts >= this.cfg.maxAttempts) {
         // Retries exhausted → escalate (once: markEscalated removes it from findOverdue).
         this.deps.tracker.markEscalated(entry.messageId, new Date(nowMs).toISOString());
@@ -349,8 +375,8 @@ export class A2ARedeliverySentinel {
       // Under the cap → re-attempt delivery (subject to the per-tick cap).
       if (redelivered >= this.cfg.maxRedrivesPerTick) continue;
       let accepted = false;
-      // A live session on the same machine already has it: not sent again. Its attempts still
-      // count, so a peer that takes everything and answers nothing is reported as before.
+      // Exact handoff receipts were skipped above. Only a conclusively pending delivery
+      // reaches this retry path; a receipt never becomes an undelivered escalation.
       if (this.deps.redeliver && !entry.handedOffAt) {
         try {
           accepted = await Promise.resolve(this.deps.redeliver(entry));
@@ -649,6 +675,14 @@ export class A2ARedeliverySentinel {
       const h = after.get(before.peerFp);
       if (!h || !h.dark || h.queuedCount === 0) {
         this.audit({ kind: 'heal', peerFp: before.peerFp, reason: 'cleared-during-heal' });
+        continue;
+      }
+      // The health proxy is not proof that each question lacks an answer.
+      let mayReport = false;
+      try { mayReport = this.deps.peerMayBeReportedSilent?.(h.peerFp) === true; }
+      catch { /* @silent-fallback-ok: an unavailable authenticated history suppresses the silence claim. */ }
+      if (!mayReport) {
+        this.audit({ kind: 'skipped', peerFp: h.peerFp, reason: 'reply-history-unknown' });
         continue;
       }
       out.darkPeers.push(h.peerFp);

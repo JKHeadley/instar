@@ -16,7 +16,7 @@ import {
   AdmissionTicket,
   buildResentNotice,
   isVerifiedNamespace,
-  storedReplyAcknowledgement,
+  storedReplyAcknowledgements,
   fingerprintOfSenderKey,
   type InboundIdLedger,
   type InboundIdRow,
@@ -91,8 +91,9 @@ export async function admitRelayInbound(
 export function recordDuplicateAck(tracker: A2ADeliveryTracker | null | undefined, row: InboundIdRow): void {
   if (!tracker) return;
   try {
-    const choice = storedReplyAcknowledgement(row);
-    if (choice && fingerprintOfSenderKey(row.sender_key) === choice.peer) tracker.recordSelectedReplyAck(choice);
+    for (const choice of storedReplyAcknowledgements(row)) {
+      if (fingerprintOfSenderKey(row.sender_key) === choice.peer) tracker.recordSelectedReplyAck(choice);
+    }
   } catch (err) {
     // @silent-fallback-ok: recording-only; a tracker failure must not change duplicate routing.
     console.warn(`[recordDuplicateAck] non-fatal: ${err instanceof Error ? err.message : String(err)}`);

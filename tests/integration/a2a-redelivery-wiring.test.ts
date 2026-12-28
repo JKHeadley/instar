@@ -73,7 +73,7 @@ describe('A2ARedeliverySentinel redeliver wiring (real outbox + relay)', () => {
     lsm.appendCanonicalOutboxEntry({ from: 'me', senderName: 'me', to: FP, recipientName: 'dawn', threadId: 't1', text: 'please ack', messageId: 'm1' });
 
     const sends: unknown[][] = [];
-    const sentinel = new A2ARedeliverySentinel({
+    const sentinel = new A2ARedeliverySentinel({ reconcileReply: () => ({ kind: 'pending', reason: 'complete-history' }), peerMayBeReportedSilent: () => true,
       tracker,
       redeliver: createOutboxRedeliver({
         readOutboxEntry: id => lsm.readCanonicalOutboxEntry(id),
@@ -119,7 +119,7 @@ describe('A2ARedeliverySentinel redeliver wiring (real outbox + relay)', () => {
     tracker.recordSent({ messageId: 'ghost', peerFp: FP, threadId: 't9', sentAt: '2026-06-06T00:00:00Z' });
     // NOT appended to the outbox → readCanonicalOutboxEntry returns null.
     let sendCalls = 0;
-    const sentinel = new A2ARedeliverySentinel({
+    const sentinel = new A2ARedeliverySentinel({ reconcileReply: () => ({ kind: 'pending', reason: 'complete-history' }), peerMayBeReportedSilent: () => true,
       tracker,
       redeliver: (entry) => {
         const stored = lsm.readCanonicalOutboxEntry(entry.messageId);

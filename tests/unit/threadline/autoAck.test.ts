@@ -30,6 +30,7 @@ import {
 } from '../../../src/threadline/autoAck.js';
 import { InboundIdLedger } from '../../../src/threadline/InboundIdLedger.js';
 import { A2ADeliveryTracker } from '../../../src/threadline/A2ADeliveryTracker.js';
+import { expectNoReceiptRetryOrSilence } from '../../helpers/replyRecoveryAssertions.js';
 import { recordInboundAck } from '../../../src/threadline/recordInboundAck.js';
 import { ThreadlineClient } from '../../../src/threadline/client/ThreadlineClient.js';
 
@@ -117,7 +118,7 @@ describe('runRelayAckStage', () => {
     isAutoAck: false, trustLevel: 'verified', msgType: 'chat', senderFingerprint: PEER, threadId: 'thread-1', ticket: null, ...over,
   });
 
-  it('an ack on a thread WE started: nothing is sent, delivery is recorded, the ledger row is no-reply', () => {
+  it('an ack on a thread WE started: nothing is sent, delivery is recorded, the ledger row is no-reply', async () => {
     ledger = InboundIdLedger.openMemory();
     tracker = A2ADeliveryTracker.openMemory();
     // We started the thread: our message is awaiting the peer's ack.
@@ -127,7 +128,7 @@ describe('runRelayAckStage', () => {
     const adm = ledger.admit({ senderKey: `unverified:${PEER}`, messageId: 'ack-1', ingress: 'relay-unknown-sender', threadId: 'thread-ours' });
     if (adm.kind !== 'admitted') throw new Error('expected admission');
     const d = deps({
-      recordDelivery: vi.fn(() => recordInboundAck({ a2aDeliveryTracker: tracker }, { threadId: 'thread-ours', senderFingerprint: PEER, authenticatedPeerFingerprint: PEER }, { admission: adm.ticket })),
+      recordDelivery: vi.fn(() => recordInboundAck({ a2aDeliveryTracker: tracker }, { threadId: 'thread-ours', senderFingerprint: PEER, authenticatedPeerFingerprint: PEER }, { admission: adm.ticket, receiptOnly: true })),
     });
 
     const out = runRelayAckStage(d, input({ isAutoAck: true, msgType: 'ack', threadId: 'thread-ours', ticket: adm.ticket }));
@@ -136,25 +137,27 @@ describe('runRelayAckStage', () => {
     expect(out).toBe('ack-consumed');
     expect(d.sendAck).not.toHaveBeenCalled();
     expect(d.recordDelivery).toHaveBeenCalledTimes(1);
-    expect(tracker.pending(PEER)).toHaveLength(0); // the delivery ack landed
-    expect(tracker.get('ours-1')?.state).toBe('acked');
+    expect(tracker.pending(PEER)).toHaveLength(1); // legacy receipt identifies no question
+    expect(tracker.get('ours-1')?.state).toBe('awaiting-ack');
+    expect(tracker.get('ours-1')?.receiptUncertainAt).toBeTruthy();
+    await expectNoReceiptRetryOrSilence(tracker, ledger, ['ours-1']);
     expect(ledger.getRow(`unverified:${PEER}`, 'ack-1')?.disposition).toBe('no-reply');
   });
 
-  it('delivery is tracked per THREAD, oldest first: one ack clears one outstanding message, a second ack the next', () => {
+  it('two unreferenced receipts leave both earlier questions uncertain without selecting the oldest', async () => {
     tracker = A2ADeliveryTracker.openMemory();
+    ledger = InboundIdLedger.openMemory();
     tracker.recordSent({ messageId: 'first', peerFp: PEER, threadId: 'thread-two', sentAt: '2026-10-08T10:00:00.000Z' });
     tracker.recordSent({ messageId: 'second', peerFp: PEER, threadId: 'thread-two', sentAt: '2026-10-08T10:00:05.000Z' });
-    const d = deps({
-      recordDelivery: vi.fn(() => recordInboundAck({ a2aDeliveryTracker: tracker }, { threadId: 'thread-two', senderFingerprint: PEER, authenticatedPeerFingerprint: PEER })),
-    });
-    runRelayAckStage(d, input({ isAutoAck: true, threadId: 'thread-two' }));
-    expect(tracker.get('first')?.state).toBe('acked');
-    expect(tracker.get('second')?.state).toBe('awaiting-ack'); // never over-acked
-    runRelayAckStage(d, input({ isAutoAck: true, threadId: 'thread-two' }));
-    expect(tracker.get('second')?.state).toBe('acked');
-    // A further ack with nothing outstanding is harmless.
-    expect(runRelayAckStage(d, input({ isAutoAck: true, threadId: 'thread-two' }))).toBe('ack-consumed');
+    const d = deps({ recordDelivery: vi.fn(() => recordInboundAck({ a2aDeliveryTracker: tracker },
+      { threadId: 'thread-two', senderFingerprint: PEER, authenticatedPeerFingerprint: PEER }, { receiptOnly: true })) });
+    for (let count = 0; count < 3; count++) expect(runRelayAckStage(d, input({ isAutoAck: true, threadId: 'thread-two' }))).toBe('ack-consumed');
+    for (const id of ['first', 'second']) {
+      expect(tracker.get(id)?.state).toBe('awaiting-ack');
+      expect(tracker.get(id)?.receiptUncertainAt).toBeTruthy();
+    }
+    expect(d.sendAck).not.toHaveBeenCalled();
+    await expectNoReceiptRetryOrSilence(tracker, ledger, ['first', 'second']);
   });
 
   it('an ack is consumed even when our own acks are switched off, rate-limited, or the sender is untrusted', () => {
@@ -174,6 +177,15 @@ describe('runRelayAckStage', () => {
     expect(d.sendAck).toHaveBeenCalledTimes(1);
     expect(d.sendAck).toHaveBeenCalledWith(PEER, DEFAULT_AUTO_ACK_MESSAGE, 'thread-1');
     expect(d.recordDelivery).not.toHaveBeenCalled(); // the caller records it on the normal path
+  });
+
+  it('the automatic receipt names only the admitted message, never its reply references', () => {
+    const d = deps();
+    runRelayAckStage(d, input({ messageId: 'admitted-own-id', inReplyTo: 'unrelated-earlier-question', inReplyToIds: ['unrelated-earlier-question'] }));
+    expect(d.sendAck).toHaveBeenCalledWith(PEER, DEFAULT_AUTO_ACK_MESSAGE, 'thread-1', 'admitted-own-id');
+    const receipt = deps();
+    runRelayAckStage(receipt, input({ messageId: 'receipt-id', isAutoAck: true }));
+    expect(receipt.sendAck).not.toHaveBeenCalled();
   });
 
   it('uses the configured ack text', () => {
@@ -242,10 +254,10 @@ describe('the wire format', () => {
 
   it('ThreadlineClient.sendAck puts type "ack" on the wire, on the caller\'s thread', () => {
     const { client, sent } = connectedClient();
-    const id = client.sendAck(PEER, DEFAULT_AUTO_ACK_MESSAGE, 'thread-9');
+    const id = client.sendAck(PEER, DEFAULT_AUTO_ACK_MESSAGE, 'thread-9', 'admitted-second');
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ to: PEER, threadId: 'thread-9', messageId: id, from: 'f'.repeat(32) });
-    expect(decodePlaintextPayload(sent[0].payload)).toEqual({ text: DEFAULT_AUTO_ACK_MESSAGE, type: 'ack', resend: false });
+    expect(decodePlaintextPayload(sent[0].payload)).toEqual({ text: DEFAULT_AUTO_ACK_MESSAGE, type: 'ack', resend: false, inReplyTo: 'admitted-second' });
   });
 
   it('ThreadlineClient.sendPlaintext keeps type "chat", the caller id and the resend mark, and now advertises kinded acks', () => {

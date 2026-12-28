@@ -838,7 +838,7 @@ export async function bootstrapThreadline(
           messageId: typeof envelope.messageId === 'string' && envelope.messageId ? envelope.messageId : (undefined as unknown as string),
           // No `type` key when the payload carries none: a present-but-undefined
           // key reads as an operation name downstream.
-          content: { content: textContent, ...(msgType !== undefined ? { type: msgType } : {}), ...(resend ? { resend: true } : {}), ...(ack ? { ack } : {}), ...(ackKinds !== undefined ? { ackKinds } : {}), ...(Object.prototype.hasOwnProperty.call(decoded ?? {}, "inReplyTo") ? { inReplyTo: decoded!.inReplyTo } : {}) },
+          content: { content: textContent, ...(msgType !== undefined ? { type: msgType } : {}), ...(resend ? { resend: true } : {}), ...(ack ? { ack } : {}), ...(ackKinds !== undefined ? { ackKinds } : {}), ...(Object.prototype.hasOwnProperty.call(decoded ?? {}, "inReplyTo") ? { inReplyTo: decoded!.inReplyTo } : {}), ...(Object.prototype.hasOwnProperty.call(decoded ?? {}, 'inReplyToIds') ? { inReplyToIds: decoded!.inReplyToIds } : {}) },
           timestamp: String(envelope.timestamp ?? new Date().toISOString()),
           // The fill-in above is this end's receive time, not a sender stamp: mark it so
           // canonical history records it with receive-time provenance (relayIngressHistory).

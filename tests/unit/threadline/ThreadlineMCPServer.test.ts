@@ -501,7 +501,7 @@ describe('ThreadlineMCPServer', () => {
       }
     });
 
-    it('sends with existing threadId for resume', async () => {
+    it('sends with existing threadId and an explicit combined reply list', async () => {
       const { client, close } = await connectClientServer({}, deps);
       try {
         await client.callTool({
@@ -510,6 +510,8 @@ describe('ThreadlineMCPServer', () => {
             agentId: 'remote-agent',
             threadId: 'existing-thread-42',
             message: 'Continuing our conversation',
+            inReplyTo: 'question-a',
+            inReplyToIds: ['question-a', 'question-b'],
           },
         });
 
@@ -518,6 +520,8 @@ describe('ThreadlineMCPServer', () => {
             targetAgent: 'remote-agent',
             threadId: 'existing-thread-42',
             message: 'Continuing our conversation',
+            inReplyTo: 'question-a',
+            inReplyToIds: ['question-a', 'question-b'],
             waitForReply: false,
           }),
         );

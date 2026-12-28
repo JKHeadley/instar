@@ -25066,8 +25066,10 @@ export async function startServer(options: StartOptions): Promise<void> {
               authenticatedPeerFingerprint: decision.reason === "probe" ? undefined : senderFingerprint,
               ...(msg.content && typeof msg.content === "object" && Object.prototype.hasOwnProperty.call(msg.content, "inReplyTo")
                 ? { inReplyTo: (msg.content as { inReplyTo: unknown }).inReplyTo } : {}),
+              ...(msg.content && typeof msg.content === "object" && Object.prototype.hasOwnProperty.call(msg.content, "inReplyToIds")
+                ? { inReplyToIds: (msg.content as { inReplyToIds: unknown }).inReplyToIds } : {}),
             },
-            { admission: ledgerTicket },
+            { admission: ledgerTicket, receiptOnly: isAutoAck },
           );
           // ACT-091: any hand-off can reach no live consumer (a reaped topic
           // session, a refused or queued spawn, a listener gone stale), so
@@ -25084,14 +25086,15 @@ export async function startServer(options: StartOptions): Promise<void> {
             autoAckEnabled: config.threadline?.autoAck !== false,
             autoAckMessage: config.threadline?.autoAckMessage,
             isAckRateLimited,
-            sendAck: (to: string, text: string, threadId?: string) => { threadlineRelayClient!.sendAck(to, text, threadId); },
+            sendAck: (to: string, text: string, threadId?: string, inReplyTo?: string) => { threadlineRelayClient!.sendAck(to, text, threadId, inReplyTo); },
             recordDelivery: recordRelayDelivery,
             consumeKindedAck: (ack: import('../threadline/requiredAck.js').KindedAckWire) => {
               _requiredAckService?.consumeInboundAck({ from: senderFingerprint, ack, arrivedEncrypted });
             },
           };
           const relayAckInput = {
-            isAutoAck, trustLevel, msgType, senderFingerprint, threadId: msg.threadId, ticket: ledgerTicket,
+            isAutoAck, trustLevel: decision.reason === 'probe' ? 'untrusted' : trustLevel, msgType, senderFingerprint,
+            messageId: msg.messageId, threadId: msg.threadId, ticket: ledgerTicket,
             kindedAck: relayIngress.kindedAck,
             deferSend: true,
           };
@@ -26089,9 +26092,12 @@ export async function startServer(options: StartOptions): Promise<void> {
           }));
           return rows.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
         };
+        const { createThreadReplyChecks } = await import('../threadline/ThreadReplyReconciler.js');
+        const replyChecks = createThreadReplyChecks({ threadLog, inboundLedger: () => _inboundIdLedger?.current(), tracker: a2aDeliveryTracker });
         const a2aRedeliverySentinel = new A2ARedeliverySentinel(
           {
             tracker: a2aDeliveryTracker,
+            ...replyChecks,
             agentId: config.projectName,
             // Re-send: recover the body from the canonical outbox by messageId,
             // then re-emit via the relay. Body missing → return false (the

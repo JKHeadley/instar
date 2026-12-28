@@ -370,7 +370,7 @@ function harness(opts: { dryRun?: boolean; cooldownMs?: number; legacy?: boolean
     heal: { reconnect: 0, refresh: 0, selfCheck: 0, sleeps: [] },
     set: set as Harness['set'],
   };
-  h.sentinel = new A2ARedeliverySentinel({
+  h.sentinel = new A2ARedeliverySentinel({ reconcileReply: () => ({ kind: 'pending', reason: 'complete-history' }), peerMayBeReportedSilent: () => true,
     tracker,
     agentId: 'echo',
     // `noOperatorItems` mirrors the server wiring with the notice LIVE: no
@@ -418,7 +418,7 @@ describe('A2ARedeliverySentinel — §3 reworked dark path', () => {
   });
 
   it('neither gate → not armed, tick is a no-op', async () => {
-    const s = new A2ARedeliverySentinel({ tracker, now: () => NOW }, { enabled: false });
+    const s = new A2ARedeliverySentinel({ reconcileReply: () => ({ kind: 'pending', reason: 'complete-history' }), peerMayBeReportedSilent: () => true, tracker, now: () => NOW }, { enabled: false });
     expect(s.armed).toBe(false);
     expect((await s.tick()).disabled).toBe(true);
   });

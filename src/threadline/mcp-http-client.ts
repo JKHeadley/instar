@@ -146,6 +146,7 @@ export async function sendMessageViaHttp(
         threadId: params.threadId,
         message: params.message,
         inReplyTo: params.inReplyTo,
+        ...(params.inReplyToIds !== undefined ? { inReplyToIds: params.inReplyToIds } : {}),
         waitForReply: params.waitForReply,
         timeoutSeconds: params.timeoutSeconds,
         // Forward the originating Telegram topic so the reply can be routed

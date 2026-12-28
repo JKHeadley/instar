@@ -18,6 +18,28 @@ Two things are worth knowing before reading the entries:
 
 ## Inbound message ids and resends
 
+### ThreadReplyReconciler
+
+`src/threadline/ThreadReplyReconciler.ts` exports `ThreadReplyReconciler` and
+`createThreadReplyChecks`. The server passes their checks to automatic redelivery
+and peer-silence reporting. `read(entry)` returns `pending`, `received`, `answered`
+or `unknown` from the verified thread metadata, admission evidence and recorded
+resend references. `peerMayBeReportedSilent(peer)` checks only the current undelivered warning set: deliveries
+sent after the peer’s last sign of life and counted by `peerHealth`. The tracker’s
+`unansweredForPeer(peer)` uses the same SQL predicate and last-life bound as that
+health aggregate. Old received or
+uncertain questions outside that set cannot hide a newer queued delivery. Uncertain
+evidence inside the set suppresses the warning. Exact received rows remain awaiting
+an answer but do not inflate `pendingCount` or `stale` delivery health. Missing or
+incomplete history is unknown.
+
+An automatic delivery receipt names only the admitted message's own ID through
+`ThreadlineClient.sendAck(..., inReplyTo)`. It stops delivery retries for that exact
+message without marking the question answered. A legacy receipt without a reliable
+reference leaves earlier questions uncertain; it settles none and suppresses retry
+and silence claims. An ordinary substantive reply needs its own exact references.
+
+
 ### InboundIdLedger
 
 `src/threadline/InboundIdLedger.ts` is the receiver's two-week record of every

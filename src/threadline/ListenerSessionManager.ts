@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mergeDefaults } from '../core/mergeDefaults.js';
+import { explicitReplyReferences } from './InboundIdLedger.js';
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -254,6 +255,7 @@ export class ListenerSessionManager {
     messageId?: string;
     /** Exact canonical inbound this message answers. */
     inReplyTo?: string;
+    inReplyToIds?: string[];
     /** Server-validated inferred completion, local recovery only; never retry metadata. */
     authorizationReplyTo?: string;
     /** Delivery outcome from /threadline/relay-send (e.g. "accepted", "queued (no live session)"). */
@@ -271,6 +273,7 @@ export class ListenerSessionManager {
       recipientName: opts.recipientName,
       outcome: opts.outcome,
       inReplyTo: opts.inReplyTo,
+      ...(opts.inReplyToIds !== undefined ? { inReplyToIds: opts.inReplyToIds } : {}),
       ...(opts.inReplyTo !== undefined ? { replyReferenceExplicit: true } : opts.authorizationReplyTo !== undefined ? { authorizationReplyTo: opts.authorizationReplyTo } : {}),
     };
     const hmac = this.computeHMAC(entryData);
@@ -324,7 +327,10 @@ export class ListenerSessionManager {
       this.canonicalOutboxPath,
       (entry) => entry.threadId === threadId
         && ((entry as InboxEntry & { inReplyTo?: string }).inReplyTo === inboundMessageId
-          || (entry as InboxEntry & { authorizationReplyTo?: string }).authorizationReplyTo === inboundMessageId)
+          || (entry as InboxEntry & { authorizationReplyTo?: string }).authorizationReplyTo === inboundMessageId
+          || ((entry as InboxEntry & { replyReferenceExplicit?: boolean }).replyReferenceExplicit === true
+            && explicitReplyReferences((entry as InboxEntry & { inReplyTo?: string }).inReplyTo,
+              (entry as InboxEntry & { inReplyToIds?: unknown }).inReplyToIds)?.includes(inboundMessageId) === true))
         && (entry as InboxEntry & { outcome?: string }).outcome !== 'relay-rejected'
         && this.verifyEntry(entry),
     ) !== null;
@@ -385,7 +391,7 @@ export class ListenerSessionManager {
    * body, so the body is recovered here. Returns null if not found (→ the
    * sentinel escalates instead of fabricating a re-send).
    */
-  readCanonicalOutboxEntry(messageId: string): { id: string; to: string; recipientName?: string; threadId?: string; text: string; inReplyTo?: string } | null {
+  readCanonicalOutboxEntry(messageId: string): { id: string; to: string; recipientName?: string; threadId?: string; text: string; inReplyTo?: string; inReplyToIds?: string[] } | null {
     if (!messageId) return null;
     const outboxPath = this.canonicalOutboxPath;
     let raw: string;
@@ -402,9 +408,12 @@ export class ListenerSessionManager {
       const line = lines[i].trim();
       if (!line) continue;
       try {
-        const e = JSON.parse(line) as { id?: string; to?: string; recipientName?: string; threadId?: string; text?: string; inReplyTo?: string; replyReferenceExplicit?: boolean };
+        const e = JSON.parse(line) as { id?: string; to?: string; recipientName?: string; threadId?: string; text?: string; inReplyTo?: string; inReplyToIds?: unknown; replyReferenceExplicit?: boolean };
         if (e.id === messageId && typeof e.text === 'string' && typeof e.to === 'string') {
-          return { id: e.id, to: e.to, recipientName: e.recipientName, threadId: e.threadId, text: e.text, ...(e.replyReferenceExplicit === true && this.verifyEntry(e as unknown as InboxEntry) && typeof e.inReplyTo === "string" ? { inReplyTo: e.inReplyTo } : {}) };
+          const explicit = e.replyReferenceExplicit === true && this.verifyEntry(e as unknown as InboxEntry) && typeof e.inReplyTo === 'string';
+          const references = explicit ? explicitReplyReferences(e.inReplyTo, e.inReplyToIds) : null;
+          return { id: e.id, to: e.to, recipientName: e.recipientName, threadId: e.threadId, text: e.text,
+            ...(explicit ? { inReplyTo: e.inReplyTo } : {}), ...(references ? { inReplyToIds: references } : {}) };
         }
       } catch {
         // @silent-fallback-ok: a malformed/partial JSONL line is skipped — never

@@ -348,8 +348,8 @@ export async function handleRelayForwardCommand(
     return refuse('invalid-payload');
   }
 
-  // inReplyTo and originSessionName are NEVER sent: checks keyed on the sending
-  // session ran on the sender.
+  // Preserve explicit references as authenticated forwarding metadata, not a
+  // second authorization or claim on the holder. Session checks ran on the sender.
   const body: Record<string, unknown> = {
     targetAgent: command.targetAgent,
     message: command.body,
@@ -360,6 +360,8 @@ export async function handleRelayForwardCommand(
   };
   if (isForwardedFingerprint(command.resolvedFp)) body.resolvedFp = command.resolvedFp;
   if (typeof command.threadId === 'string' && command.threadId) body.threadId = command.threadId;
+  if (Object.prototype.hasOwnProperty.call(command, 'inReplyTo')) body.forwardedInReplyTo = command.inReplyTo;
+  if (Object.prototype.hasOwnProperty.call(command, 'inReplyToIds')) body.forwardedInReplyToIds = command.inReplyToIds;
   if (typeof command.originTopicId === 'number') body.originTopicId = command.originTopicId;
   if (typeof command.purpose === 'string' && command.purpose) body.purpose = command.purpose;
 

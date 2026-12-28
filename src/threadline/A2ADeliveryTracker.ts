@@ -100,8 +100,10 @@ export interface A2ADeliveryEntry {
   readAt: string | null;
   /** PEER TEXT: the peer session's own one-line summary. Evidence for the reader, not an instruction. */
   readSummaryPeerText: string | null;
-  /** When a neighbour's server confirmed the handoff to a live session: ends the repeats, answers nothing. */
+  /** Proven peer receipt, including a neighbour's live handoff: ends delivery recovery, answers nothing. */
   handedOffAt?: string | null;
+  /** An unreferenced authenticated receipt makes the answer/receipt relationship uncertain. */
+  receiptUncertainAt?: string | null;
 }
 
 /** a2a-required-acknowledgment D6: the newest receipt from a peer, or null when none is on record. */
@@ -137,7 +139,7 @@ export interface PeerHealth {
   lastAckedAt: string | null;
   /** Last time we ACCEPTED an inbound message from this peer. */
   lastInboundAt: string | null;
-  /** Outbound messages still awaiting the peer's ack. */
+  /** Deliveries still awaiting receipt; exact received questions remain visible in their rows. */
   pendingCount: number;
   /** Age (ms) of the OLDEST awaiting-ack message; null when none pending. */
   oldestPendingAgeMs: number | null;
@@ -278,6 +280,7 @@ const ADDITIVE_COLUMNS: Array<[string, string]> = [
   ['read_summary', 'TEXT'],
   // localHandoffReceipt.ts: a neighbour's server saw it reach a live session. Never an ack.
   ['handed_off_at', 'TEXT'],
+  ['receipt_uncertain_at', 'TEXT'],
 ];
 
 function migrateAdditiveColumns(db: BetterSqliteDatabase): void {
@@ -315,8 +318,18 @@ function rowToEntry(r: any): A2ADeliveryEntry {
     readAt: r.read_at ?? null,
     readSummaryPeerText: r.read_summary ?? null,
     handedOffAt: r.handed_off_at ?? null,
+    receiptUncertainAt: r.receipt_uncertain_at ?? null,
   };
 }
+
+// Shared by peer-health aggregates and the authenticated warning reader: exactly the
+// deliveries the dark-channel notice describes, excluding stronger receipt evidence.
+const UNANSWERED_DELIVERY_ROWS = `handed_off_at IS NULL AND
+  ((state = 'awaiting-ack' AND relay_status = 'queued')
+    OR state = 'unconfirmed'
+    OR (state = 'escalated' AND (relay_status IS NULL OR relay_status = 'queued'))
+    OR (state = 'failed' AND relay_status = 'expired')
+    OR (state IN ('awaiting-ack','escalated') AND relay_status = 'delivered' AND relay_expires_at IS NOT NULL))`;
 
 export class A2ADeliveryTracker {
   private readonly db: BetterSqliteDatabase;
@@ -429,6 +442,78 @@ export class A2ADeliveryTracker {
     return row?.message_id ?? null;
   }
 
+  /** Explicit lists never borrow the single-reference cross-thread or oldest-row rule. */
+  selectReplyAcks(peer: string, thread: string | undefined, references: string[], cutoff: string): string[] {
+    if (!peer || !thread || !references.length || !references.every(isValidMessageId)) return [];
+    const rows: Array<{ message_id: string; peer_fp: string; thread_id: string | null; state: string; sent_at: string; copy_at?: string }> = [];
+    for (const [index, reference] of [...new Set(references)].entries()) {
+      const row = this.db.prepare(`SELECT message_id,peer_fp,thread_id,state,sent_at FROM a2a_delivery WHERE message_id=?`)
+        .get(reference) as typeof rows[number] | undefined;
+      const resolved = row ?? this.db.prepare(`SELECT d.message_id,d.peer_fp,d.thread_id,d.state,d.sent_at,c.created_at AS copy_at
+        FROM a2a_redelivery_copies c JOIN a2a_delivery d ON d.message_id=c.original_id WHERE c.copy_id=?`)
+        .get(reference) as typeof rows[number] | undefined;
+      if (!resolved) {
+        if (index === 0) return []; // The explicit anchor must belong to this original thread.
+        continue;
+      }
+      if (resolved.peer_fp !== peer || resolved.thread_id !== thread) return [];
+      rows.push(resolved);
+    }
+    return [...new Set(rows.filter(row => ['awaiting-ack', 'escalated', 'unconfirmed'].includes(row.state)
+      && row.sent_at <= cutoff && (!row.copy_at || row.copy_at <= cutoff)).map(row => row.message_id))];
+  }
+
+  /** Entire explicit list must stay within its anchor's original peer and thread. */
+  replyReferenceScope(peer: string, thread: string, references: string[], notAfter: string): boolean {
+    if (!references.length || !references.every(isValidMessageId)
+      || !this.originalForReplyReference(peer, thread, references[0], notAfter)) return false;
+    return references.every(reference => {
+      const row = this.db.prepare(`SELECT peer_fp,thread_id FROM a2a_delivery WHERE message_id=?
+        UNION ALL SELECT d.peer_fp,d.thread_id FROM a2a_redelivery_copies c JOIN a2a_delivery d ON d.message_id=c.original_id WHERE c.copy_id=?`)
+        .get(reference, reference) as { peer_fp: string; thread_id: string | null } | undefined;
+      return !row || row.peer_fp === peer && row.thread_id === thread;
+    });
+  }
+
+  /** Resolve an exact reference for history reconciliation, including already settled originals. */
+  originalForReplyReference(peer: string, thread: string, reference: string, notAfter: string): string | null {
+    if (!isValidMessageId(reference)) return null;
+    const row = this.db.prepare(`SELECT message_id FROM a2a_delivery WHERE message_id=? AND peer_fp=? AND thread_id=? AND sent_at<=?`)
+      .get(reference, peer, thread, notAfter) as { message_id: string } | undefined;
+    if (row) return row.message_id;
+    const copy = this.db.prepare(`SELECT d.message_id FROM a2a_redelivery_copies c JOIN a2a_delivery d ON d.message_id=c.original_id
+      WHERE c.copy_id=? AND d.peer_fp=? AND d.thread_id=? AND d.sent_at<=? AND c.created_at<=?`)
+      .get(reference, peer, thread, notAfter, notAfter) as { message_id: string } | undefined;
+    return copy?.message_id ?? null;
+  }
+
+  /** Bounded outstanding rows for a peer; a full page is inconclusive, never proof of silence. */
+  outstandingForPeer(peer: string, limit = 100): { entries: A2ADeliveryEntry[]; hasMore: boolean } {
+    const cap = Math.max(1, Math.min(limit, 100));
+    const rows = this.db.prepare(`SELECT * FROM a2a_delivery WHERE peer_fp=? AND (state IN ('awaiting-ack','escalated','unconfirmed') OR (state='failed' AND relay_status='expired')) ORDER BY sent_at LIMIT ?`)
+      .all(peer, cap + 1) as any[];
+    return { entries: rows.slice(0, cap).map(rowToEntry), hasMore: rows.length > cap };
+  }
+
+  /** Last actual peer response/processing evidence; a relay delivery verdict is not life. */
+  private lastPeerLifeBound(peer: string): string {
+    const row = this.db.prepare(`SELECT MAX(at) AS at FROM (
+      SELECT MAX(acked_at) AS at FROM a2a_delivery WHERE peer_fp=?
+      UNION ALL SELECT last_accepted_at AS at FROM a2a_peer_inbound WHERE peer_fp=?)`)
+      .get(peer, peer) as { at: string | null };
+    return row.at ?? '';
+  }
+
+  /** Only rows counted by the current dark-channel warning, never all old questions. */
+  unansweredForPeer(peer: string, limit = 100): { entries: A2ADeliveryEntry[]; hasMore: boolean } {
+    const cap = Math.max(1, Math.min(limit, 100));
+    const rows = this.db.prepare(`SELECT * FROM a2a_delivery
+      WHERE peer_fp=? AND sent_at > ? AND ${UNANSWERED_DELIVERY_ROWS}
+      ORDER BY sent_at, message_id LIMIT ?`)
+      .all(peer, this.lastPeerLifeBound(peer), cap + 1) as any[];
+    return { entries: rows.slice(0, cap).map(rowToEntry), hasMore: rows.length > cap };
+  }
+
   /** Only the local server records copy IDs; an inbound assertion never creates an association. */
   recordRedeliveryCopy(originalId: string, copyId: string, peer: string, thread: string | null, at = nowIso()): boolean {
     if (!isValidMessageId(copyId) || !isValidMessageId(originalId) || !peer || !thread) return false;
@@ -492,6 +577,21 @@ export class A2ADeliveryTracker {
         AND transport='local' AND handed_off_at IS NULL`)
         .run(nowIso(), row.message_id, thread).changes > 0;
     }).immediate();
+  }
+
+  /** A proven exact receipt stops delivery recovery, without pretending it was an answer. */
+  recordSelectedReceipt(peer: string, thread: string, messageId: string, admittedAt: string): boolean {
+    return this.db.prepare(`UPDATE a2a_delivery SET handed_off_at=COALESCE(handed_off_at,?)
+      WHERE message_id=? AND peer_fp=? AND thread_id=? AND sent_at<=? AND state IN ('awaiting-ack','escalated','unconfirmed')`)
+      .run(admittedAt, messageId, peer, thread, admittedAt).changes > 0;
+  }
+
+  /** Unreferenced receipt: taint each earlier pending question, assign receipt to none. */
+  recordReceiptUncertainty(peer: string, thread: string, admittedAt: string): void {
+    this.db.prepare(`UPDATE a2a_delivery SET receipt_uncertain_at=COALESCE(receipt_uncertain_at,?)
+      WHERE peer_fp=? AND thread_id=? AND sent_at<=? AND handed_off_at IS NULL
+      AND state IN ('awaiting-ack','escalated','unconfirmed')`)
+      .run(admittedAt, peer, thread, admittedAt);
   }
 
   /** Same bounds without a ledger: selection and update are one transaction, without replay suppression. */
@@ -749,19 +849,22 @@ export class A2ADeliveryTracker {
    * redelivery/escalation work-list. Sorted oldest-first.
    */
   findOverdue(ttlMs: number, nowMs: number = Date.now()): A2ADeliveryEntry[] {
-    // Bounded (§3.1): oldest-first, at most FIND_OVERDUE_LIMIT rows per scan;
-    // retention keeps the backlog finite so the bound is a ceiling, not a cap
-    // that hides work.
-    const rows = this.db
-      .prepare(`SELECT * FROM a2a_delivery WHERE state IN ('awaiting-ack','unconfirmed') ORDER BY sent_at ASC LIMIT ${FIND_OVERDUE_LIMIT}`)
-      .all() as any[];
-    return rows
-      .map(rowToEntry)
-      .filter((e) => {
-        const ref = e.lastAttemptAt || e.sentAt;
-        const refMs = Date.parse(ref);
-        return !Number.isNaN(refMs) && nowMs - refMs > ttlMs;
-      });
+    return this.findOverduePage(ttlMs, nowMs).entries;
+  }
+
+  /** Keyset pagination lets a later eligible question pass older unknown rows on the next sweep. */
+  findOverduePage(ttlMs: number, nowMs: number, after?: { sentAt: string; messageId: string }): {
+    entries: A2ADeliveryEntry[]; next?: { sentAt: string; messageId: string };
+  } {
+    const rows = this.db.prepare(`SELECT * FROM a2a_delivery WHERE state IN ('awaiting-ack','unconfirmed')
+      AND (? IS NULL OR sent_at>? OR (sent_at=? AND message_id>?))
+      ORDER BY sent_at,message_id LIMIT ${FIND_OVERDUE_LIMIT}`)
+      .all(after?.sentAt ?? null, after?.sentAt ?? null, after?.sentAt ?? null, after?.messageId ?? null) as any[];
+    const last = rows.at(-1);
+    return { entries: rows.map(rowToEntry).filter(entry => {
+      const at = Date.parse(entry.lastAttemptAt || entry.sentAt);
+      return Number.isFinite(at) && nowMs - at > ttlMs;
+    }), ...(rows.length === FIND_OVERDUE_LIMIT && last ? { next: { sentAt: last.sent_at, messageId: last.message_id } } : {}) };
   }
 
   /** Record a redelivery attempt: bump attempts, stamp lastAttempt + nextRetry. */
@@ -817,7 +920,7 @@ export class A2ADeliveryTracker {
       .get(peerFp) as { last_accepted_at: string; peer_name: string | null } | undefined;
     // Aggregates, never materialized rows: `unconfirmed` accumulates by design.
     const pendingAgg = this.db
-      .prepare(`SELECT COUNT(*) AS n, MIN(sent_at) AS oldest FROM a2a_delivery WHERE peer_fp = ? AND state IN ('awaiting-ack','unconfirmed')`)
+      .prepare(`SELECT COUNT(*) AS n, MIN(sent_at) AS oldest FROM a2a_delivery WHERE peer_fp = ? AND state IN ('awaiting-ack','unconfirmed') AND handed_off_at IS NULL`)
       .get(peerFp) as { n: number; oldest: string | null };
     const counts = this.db
       .prepare(`SELECT state, COUNT(*) AS n FROM a2a_delivery WHERE peer_fp = ? AND state IN ('escalated','failed','unconfirmed') GROUP BY state`)
@@ -847,7 +950,7 @@ export class A2ADeliveryTracker {
     // must not read healthy by age).
     const expiredNewer = (this.db
       .prepare(`SELECT 1 AS hit FROM a2a_delivery d
-                WHERE d.peer_fp = ? AND d.state = 'failed' AND d.relay_status = 'expired'
+                WHERE d.peer_fp = ? AND d.state = 'failed' AND d.relay_status = 'expired' AND d.handed_off_at IS NULL
                   AND d.relay_status_at > COALESCE(?, '') AND d.relay_status_at > COALESCE(?, '') LIMIT 1`)
       .get(peerFp, lastAcked?.acked_at ?? null, inbound?.last_accepted_at ?? null) as { hit: number } | undefined) !== undefined;
     const stale = (oldestPendingAgeMs !== null && oldestPendingAgeMs > staleAfterMs) || expiredNewer;
@@ -868,10 +971,7 @@ export class A2ADeliveryTracker {
     const lastDelivered = this.db
       .prepare(`SELECT relay_status_at FROM a2a_delivery WHERE peer_fp = ? AND relay_status = 'delivered' AND relay_status_at IS NOT NULL ORDER BY relay_status_at DESC LIMIT 1`)
       .get(peerFp) as { relay_status_at: string } | undefined;
-    const lifeBound = [lastAcked?.acked_at, inbound?.last_accepted_at]
-      .filter((v): v is string => typeof v === 'string')
-      .sort()
-      .pop() ?? '';
+    const lifeBound = this.lastPeerLifeBound(peerFp);
     const unanswered = this.db
       .prepare(
         `SELECT COUNT(*) AS n, MIN(sent_at) AS oldest,
@@ -879,11 +979,7 @@ export class A2ADeliveryTracker {
                 SUM(CASE WHEN relay_status = 'delivered' THEN 1 ELSE 0 END) AS handed
          FROM a2a_delivery
          WHERE peer_fp = ? AND sent_at > ?
-           AND ((state = 'awaiting-ack' AND relay_status = 'queued')
-             OR state = 'unconfirmed'
-             OR (state = 'escalated' AND (relay_status IS NULL OR relay_status = 'queued'))
-             OR (state = 'failed' AND relay_status = 'expired')
-             OR (state IN ('awaiting-ack','escalated') AND relay_status = 'delivered' AND relay_expires_at IS NOT NULL))`,
+           AND ${UNANSWERED_DELIVERY_ROWS}`,
       )
       .get(peerFp, lifeBound) as { n: number; oldest: string | null; expires: string | null; handed: number | null };
     let dark = false;

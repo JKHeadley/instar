@@ -56,6 +56,28 @@ const releaseReplyClaim = vi.fn((messageId: string) => activeReplyClaims.delete(
 const TEST_TARGET_NAME = `priority-test-target-${randomBytes(3).toString('hex')}`;
 
 describe('/threadline/relay-send caller-supplied priority', () => {
+  it('carries a same-thread combined reply list in the actual local envelope', async () => {
+    const response = await fetch(`${baseUrl}/threadline/relay-send`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetAgent: TEST_TARGET_NAME, message: 'fictional combined answer',
+        threadId: MODERN_THREAD, inReplyTo: MODERN_INBOUND, inReplyToIds: [MODERN_INBOUND, 'msg-local-newer'], waitForReply: false }),
+    });
+    expect(response.status).toBe(200);
+    expect((capturedEnvelopes.at(-1) as { message: unknown }).message)
+      .toMatchObject({ inReplyTo: MODERN_INBOUND, inReplyToIds: [MODERN_INBOUND, 'msg-local-newer'] });
+  });
+
+  it('a reply-list item from another thread is refused before local transport', async () => {
+    const before = capturedEnvelopes.length;
+    const response = await fetch(`${baseUrl}/threadline/relay-send`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetAgent: TEST_TARGET_NAME, message: 'fictional answer',
+        threadId: MODERN_THREAD, inReplyTo: MODERN_INBOUND, inReplyToIds: [MODERN_INBOUND, exactOriginal.id], waitForReply: false }),
+    });
+    expect(response.status).toBe(400);
+    expect(capturedEnvelopes).toHaveLength(before);
+  });
+
   beforeAll(async () => {
     projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-relay-priority-'));
     stateDir = path.join(projectDir, '.instar');

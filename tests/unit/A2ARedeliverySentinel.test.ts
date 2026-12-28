@@ -24,7 +24,7 @@ describe('A2ARedeliverySentinel', () => {
     tracker = A2ADeliveryTracker.openMemory();
     tracker.recordSent({ messageId: 'm1', peerFp: FP, sentAt: OLD });
     let redeliverCalls = 0;
-    const s = new A2ARedeliverySentinel({ tracker, redeliver: () => { redeliverCalls++; return true; }, now: () => NOW }, { ...cfg, enabled: false });
+    const s = new A2ARedeliverySentinel({ reconcileReply: () => ({ kind: 'pending', reason: 'complete-history' }), peerMayBeReportedSilent: () => true, tracker, redeliver: () => { redeliverCalls++; return true; }, now: () => NOW }, { ...cfg, enabled: false });
     const r = await s.tick();
     expect(r.disabled).toBe(true);
     expect(redeliverCalls).toBe(0);
@@ -35,7 +35,7 @@ describe('A2ARedeliverySentinel', () => {
     tracker = A2ADeliveryTracker.openMemory();
     tracker.recordSent({ messageId: 'm1', peerFp: FP, threadId: 't1', sentAt: OLD }); // attempts=1
     const seen: string[] = [];
-    const s = new A2ARedeliverySentinel({ tracker, redeliver: (e) => { seen.push(e.messageId); return true; }, now: () => NOW }, cfg);
+    const s = new A2ARedeliverySentinel({ reconcileReply: () => ({ kind: 'pending', reason: 'complete-history' }), peerMayBeReportedSilent: () => true, tracker, redeliver: (e) => { seen.push(e.messageId); return true; }, now: () => NOW }, cfg);
     const r = await s.tick();
     expect(seen).toEqual(['m1']);
     expect(r.redelivered).toBe(1);
@@ -46,7 +46,7 @@ describe('A2ARedeliverySentinel', () => {
     expect(e.nextRetryAt).not.toBeNull();
   });
 
-  it('a message that a live session has is not sent again; its warning and every other message stay as before', async () => {
+  it('a proven handoff stops delivery retries and undelivered escalation for that message alone', async () => {
     tracker = A2ADeliveryTracker.openMemory();
     tracker.recordSent({ messageId: 'older', peerFp: FP, threadId: 't1', sentAt: '2026-06-05T00:00:00Z' });
     tracker.recordSent({ messageId: 'taken', peerFp: FP, threadId: 't1', transport: 'local', sentAt: OLD });
@@ -55,11 +55,12 @@ describe('A2ARedeliverySentinel', () => {
     expect(tracker.recordHandoffReceipt({ peer: FP, messageId: 'taken', thread: 't1' })).toBe(false);
     const seen: string[] = [];
     let now = NOW;
-    const s = new A2ARedeliverySentinel({ tracker, redeliver: (e) => { seen.push(e.messageId); return true; }, now: () => now }, cfg);
+    const s = new A2ARedeliverySentinel({ reconcileReply: () => ({ kind: 'pending', reason: 'complete-history' }), peerMayBeReportedSilent: () => true, tracker, redeliver: (e) => { seen.push(e.messageId); return true; }, now: () => now }, cfg);
     for (let i = 0; i < 3; i++) { await s.tick(); now += 24 * 60 * 60 * 1000; }
     expect(seen).toEqual(['older', 'older']);
     expect(tracker.get('older')!.state).toBe('escalated');
-    expect(tracker.get('taken')!.state).toBe('escalated');
+    expect(tracker.get('taken')!.state).toBe('awaiting-ack');
+    expect(tracker.get('taken')!.attempts).toBe(1);
   });
 
   it('escalates at the attempt cap and raises ONE aggregated attention item per peer', async () => {
@@ -71,7 +72,7 @@ describe('A2ARedeliverySentinel', () => {
       tracker.markAttempt(id, undefined, OLD); // →3 (== maxAttempts)
     }
     const attentions: Array<{ title: string; source?: string }> = [];
-    const s = new A2ARedeliverySentinel({ tracker, raiseAttention: (i) => { attentions.push(i); }, now: () => NOW }, cfg);
+    const s = new A2ARedeliverySentinel({ reconcileReply: () => ({ kind: 'pending', reason: 'complete-history' }), peerMayBeReportedSilent: () => true, tracker, raiseAttention: (i) => { attentions.push(i); }, now: () => NOW }, cfg);
     const r = await s.tick();
     expect(r.escalated).toBe(2);
     expect(r.escalatedPeers).toEqual([FP]);
@@ -87,7 +88,7 @@ describe('A2ARedeliverySentinel', () => {
     tracker.recordSent({ messageId: 'm1', peerFp: FP, sentAt: OLD });
     tracker.markAttempt('m1', undefined, OLD); tracker.markAttempt('m1', undefined, OLD); // →3
     let raises = 0;
-    const s = new A2ARedeliverySentinel({ tracker, raiseAttention: () => { raises++; }, now: () => NOW }, cfg);
+    const s = new A2ARedeliverySentinel({ reconcileReply: () => ({ kind: 'pending', reason: 'complete-history' }), peerMayBeReportedSilent: () => true, tracker, raiseAttention: () => { raises++; }, now: () => NOW }, cfg);
     await s.tick();
     const second = await s.tick(); // m1 is now 'escalated' → not in findOverdue
     expect(raises).toBe(1);
@@ -98,7 +99,7 @@ describe('A2ARedeliverySentinel', () => {
     tracker = A2ADeliveryTracker.openMemory();
     for (let i = 0; i < 5; i++) tracker.recordSent({ messageId: 'm' + i, peerFp: FP, sentAt: OLD });
     let calls = 0;
-    const s = new A2ARedeliverySentinel({ tracker, redeliver: () => { calls++; return true; }, now: () => NOW }, { ...cfg, maxRedrivesPerTick: 2 });
+    const s = new A2ARedeliverySentinel({ reconcileReply: () => ({ kind: 'pending', reason: 'complete-history' }), peerMayBeReportedSilent: () => true, tracker, redeliver: () => { calls++; return true; }, now: () => NOW }, { ...cfg, maxRedrivesPerTick: 2 });
     const r = await s.tick();
     expect(r.redelivered).toBe(2);
     expect(calls).toBe(2);
@@ -107,7 +108,7 @@ describe('A2ARedeliverySentinel', () => {
   it('a redelivery transport error is swallowed; the message stays awaiting-ack and the attempt is counted', async () => {
     tracker = A2ADeliveryTracker.openMemory();
     tracker.recordSent({ messageId: 'm1', peerFp: FP, sentAt: OLD });
-    const s = new A2ARedeliverySentinel({ tracker, redeliver: () => { throw new Error('relay down'); }, now: () => NOW }, cfg);
+    const s = new A2ARedeliverySentinel({ reconcileReply: () => ({ kind: 'pending', reason: 'complete-history' }), peerMayBeReportedSilent: () => true, tracker, redeliver: () => { throw new Error('relay down'); }, now: () => NOW }, cfg);
     const r = await s.tick();
     expect(r.redelivered).toBe(0);                  // not "accepted"
     expect(tracker.get('m1')!.state).toBe('awaiting-ack');
@@ -120,7 +121,7 @@ describe('A2ARedeliverySentinel', () => {
     tracker.recordSent({ messageId: 'capped', peerFp: FP, peerName: 'dawn', sentAt: OLD });
     tracker.markAttempt('capped', undefined, OLD); tracker.markAttempt('capped', undefined, OLD); // →3
     const attentions: unknown[] = [];
-    const s = new A2ARedeliverySentinel({ tracker, raiseAttention: (i) => { attentions.push(i); }, now: () => NOW }, cfg);
+    const s = new A2ARedeliverySentinel({ reconcileReply: () => ({ kind: 'pending', reason: 'complete-history' }), peerMayBeReportedSilent: () => true, tracker, raiseAttention: (i) => { attentions.push(i); }, now: () => NOW }, cfg);
     const r = await s.tick();
     expect(r.escalated).toBe(1);
     expect(attentions).toHaveLength(1);
@@ -133,7 +134,7 @@ describe('A2ARedeliverySentinel', () => {
   it('nothing overdue → empty sweep', async () => {
     tracker = A2ADeliveryTracker.openMemory();
     tracker.recordSent({ messageId: 'fresh', peerFp: FP, sentAt: '2026-06-06T11:59:00Z' }); // 1m old
-    const s = new A2ARedeliverySentinel({ tracker, now: () => NOW }, cfg);
+    const s = new A2ARedeliverySentinel({ reconcileReply: () => ({ kind: 'pending', reason: 'complete-history' }), peerMayBeReportedSilent: () => true, tracker, now: () => NOW }, cfg);
     const r = await s.tick();
     expect(r.overdue).toBe(0);
     expect(r.redelivered).toBe(0);
