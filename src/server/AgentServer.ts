@@ -2006,6 +2006,7 @@ export class AgentServer {
     topicLinkageHandler?: import('../threadline/TopicLinkageHandler.js').TopicLinkageHandler;
     handshakeManager?: import('../threadline/HandshakeManager.js').HandshakeManager;
     threadlineRelayClient?: import('../threadline/client/ThreadlineClient.js').ThreadlineClient;
+    reportTextOutbox?: import('../threadline/ReportTextOutbox.js').ReportTextOutbox;
     /** Pairing by invite (a2a-pairing-invite-link), from bootstrapThreadline. */
     pairingInvites?: import('../threadline/ThreadlineBootstrap.js').ThreadlineBootstrapResult['pairingInvites'];
     /** Relay connection-LOSS reader from bootstrapThreadline. Lets /threadline/health
@@ -7414,6 +7415,7 @@ export class AgentServer {
       topicLinkageHandler: options.topicLinkageHandler ?? null,
       handshakeManager: options.handshakeManager ?? null,
       threadlineRelayClient: options.threadlineRelayClient ?? null,
+      reportTextOutbox: options.reportTextOutbox,
       pairingInvites: options.pairingInvites ?? null,
       agentIdentity: this.agentIdentityRuntime,
       getLastRelayEvent: options.getLastRelayEvent ?? null,

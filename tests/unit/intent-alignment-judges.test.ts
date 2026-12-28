@@ -69,6 +69,12 @@ describe('checkState floors', () => {
     expect(checkState({ state: 'done', cite: ['pr12'] }, { allowed: ['done', 'open'], reads })).toEqual({ ok: false, reason: 'done-without-outcome' });
     expect(checkState({ state: 'done', cite: ['app-build'] }, { allowed: ['done', 'open'], reads })).toEqual({ ok: false, reason: 'done-without-outcome' });
     expect(checkState({ state: 'done', cite: ['release-12'] }, { allowed: ['done', 'open'], reads }).ok).toBe(true);
+    // A title or a number of entries shows that something exists, not that all of it is done; beside a read that can close, it does no harm.
+    for (const readId of ['delivery', 'surface-needs']) {
+      const more = [...reads, { readId, kind: 'outcome' as const, measured: true, summary: 'exists' }];
+      expect(checkState({ state: 'done', cite: [readId] }, { allowed: ['done', 'open'], reads: more })).toEqual({ ok: false, reason: 'done-without-outcome' });
+      expect(checkState({ state: 'done', cite: [readId, 'release-12'] }, { allowed: ['done', 'open'], reads: more }).ok).toBe(true);
+    }
   });
   it('refuses a state the server did not allow and a citation of a read that does not exist', () => {
     expect(checkState({ state: 'done', cite: ['release-12'] }, { allowed: ['open', 'in-progress'], reads }).ok).toBe(false);

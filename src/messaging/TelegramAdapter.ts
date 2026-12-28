@@ -1227,6 +1227,27 @@ export class TelegramAdapter implements MessagingAdapter {
   /** Approve and Hold under a message that links a work card (`wb:`). Wired by the routes; the handler judges owner, card and state. */
   public onWorkCardTap: ((t: { data: string; fromUserId: unknown; fromIsBot: unknown; chatId: unknown; topicId: number; verified: boolean; message?: unknown }) => Promise<{ text: string; row?: { text: string; data: string } | null }>) | null = null;
 
+  /** What a tap under "Send this report?" does (ReportTextQuestion.tap). */
+  public onReportTextTap: ((data: string) => { text: string; done: boolean }) | null = null;
+  /** The owner's tap on that question. Counts only when verified, from the owner, in the owner's private chat. */
+  async handleReportTextTap(t: { callbackQueryId: string | number; data: string; fromUserId: unknown; chatId: unknown; messageId: unknown; verified: boolean }): Promise<void> {
+    const owner = this.getOwnerUserId();
+    if (!t.verified || !owner || t.fromUserId !== owner || String(t.chatId) !== String(owner)) { await this.answerCallback(t.callbackQueryId, 'Only the owner can do this.'); return; }
+    const r = this.onReportTextTap?.(t.data) ?? { text: 'This is not available right now, so nothing was sent.', done: false };
+    await this.answerCallback(t.callbackQueryId, r.text);
+    if (r.done && typeof t.messageId === 'number') await this.apiCall('editMessageReplyMarkup', { chat_id: owner, message_id: t.messageId, reply_markup: { inline_keyboard: [] } }).catch(() => {
+      // @silent-fallback-ok — tidying only: an old button checks the report again
+    });
+  }
+  /** One message of that question in the owner's private chat, unformatted: the words have to stand there as they would leave. False: it did not arrive. */
+  async sendReportTextToOwner(text: string, buttons: Array<{ text: string; data: string }> = []): Promise<boolean> {
+    return await withNotificationEnvelope(OWNER_DECISION_ENVELOPE, () => this.sendToOwnerDM(text, undefined, { plain: true, buttons })) !== null;
+  }
+  /** How it ended: the answer to the owner's own tap or wish. */
+  async sendReportTextOutcome(text: string): Promise<boolean> {
+    return await withNotificationEnvelope(verifiedReplyEnvelope('verified-report-text-tap'), () => this.sendToOwnerDM(text)) !== null;
+  }
+
   /** A work-card tap, from this adapter's own poll or from a forward the route judged (`verified`). */
   async handleWorkCardTap(t: { callbackQueryId: string | number; data: string; fromUserId: unknown; fromIsBot: unknown; chatId: unknown; topicId: unknown; messageId: unknown; verified: boolean; message?: unknown }): Promise<void> {
     const answer = this.onWorkCardTap ? await this.onWorkCardTap({ ...t, topicId: inboundTopicId(t.chatId as string | number | undefined, typeof t.topicId === 'number' ? t.topicId : undefined, this.topicSpace()) }) : { text: 'The Work Board is not available here right now, so nothing changed.' };
@@ -3203,7 +3224,7 @@ export class TelegramAdapter implements MessagingAdapter {
     return this.sendToOwnerDM(text, replyToMessageId);
   }
 
-  async sendToOwnerDM(text: string, replyToMessageId?: number): Promise<SendResult | null> {
+  async sendToOwnerDM(text: string, replyToMessageId?: number, o: { plain?: boolean; buttons?: Array<{ text: string; data: string }> } = {}): Promise<SendResult | null> {
     const owner = this.getOwnerUserId();
     if (!owner) {
       console.warn('[telegram] sendToOwnerDM called but no ownerUserId is configured');
@@ -3214,6 +3235,8 @@ export class TelegramAdapter implements MessagingAdapter {
         chat_id: owner,
         text,
       };
+      if (o.plain) { params._formatMode = 'legacy-passthrough'; params.link_preview_options = { is_disabled: true }; }
+      if (o.buttons?.length) params.reply_markup = { inline_keyboard: [o.buttons.map((b) => ({ text: b.text, callback_data: b.data }))] };
       // A threaded reply only: never falls back to an unthreaded send when the target is refused.
       if (replyToMessageId !== undefined) params.reply_parameters = { message_id: replyToMessageId, allow_sending_without_reply: false };
       const result = await this.apiCall('sendMessage', params) as { message_id: number };
@@ -8525,6 +8548,10 @@ export class TelegramAdapter implements MessagingAdapter {
     }
 
     // ── Work card Approve or Hold: read from getUpdates here, so authentic.
+    if (query.data.startsWith('rt:')) {
+      await this.handleReportTextTap({ callbackQueryId: query.id, data: query.data, fromUserId: query.from.id, chatId: query.message?.chat?.id, messageId: query.message?.message_id, verified: true });
+      return;
+    }
     if (query.data.startsWith('wb:')) {
       await this.handleWorkCardTap({ callbackQueryId: query.id, data: query.data, fromUserId: query.from.id, fromIsBot: query.from.is_bot, message: query.message,
         chatId: query.message?.chat?.id, topicId: query.message?.message_thread_id, messageId: query.message?.message_id, verified: true });

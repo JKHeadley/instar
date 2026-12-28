@@ -67,6 +67,34 @@ describe('guides about reports', () => {
     expect(patch(once)).toBe(once);
   });
 
+  it('an update adds to the lines of the version before that an owner can approve one report, once', () => {
+    folder();
+    const patch = (text: string): string => (migrator() as unknown as { patchClaudeMdContent: (t: string, r: unknown) => { content: string } }).patchClaudeMdContent(text, result()).content;
+    const before = ['This keeps the report on this machine; it is not sent to the Instar maintainers. Valid types: `bug`, `feature`, `improvement`, `question`, `hallucination`.',
+      'My own line: it is not sent to the Instar maintainers.'];
+    const once = patch(['# Agent', ...before].join('\n'));
+    expect(once.split('\n')).toContain(before[0].replace('maintainers.', 'maintainers unless the owner approves sending that one report.'));
+    expect(once.split('\n')).toContain(before[1]);
+    expect(patch(once)).toBe(once);
+    expect(generateClaudeMd('fixture', 'Fixture', 4042, true)).toContain(before[0].replace('maintainers.', 'maintainers unless the owner approves sending that one report.'));
+  });
+
+  it('an update corrects the section about the feedback loop that an existing project was given, and leaves an edited line alone', () => {
+    folder();
+    const patch = (text: string): string => (migrator() as unknown as { patchClaudeMdContent: (t: string, r: unknown) => { content: string } }).patchClaudeMdContent(text, result()).content;
+    const shipped = [
+      'Instar has a built-in feedback loop. When something isn\'t working, your user can just tell you — "the email job keeps failing" or "I wish you could do X." You can route that feedback upstream, and when the fix lands, you detect the update automatically.',
+      '- You route the feedback to the Instar maintainers with context',
+      '**A rising tide lifts all ships** — every user\'s feedback improves the platform for everyone. Updates are applied automatically.',
+    ];
+    const own = `${shipped[1]}, always with a picture`;
+    const lines = patch(['### The Feedback Loop', ...shipped, own].join('\n')).split('\n');
+    for (const line of shipped) expect(lines).not.toContain(line);
+    expect(lines).toContain('- You write the report with context; it stays on this machine and is not sent to the Instar maintainers unless the owner approves sending that one report');
+    expect(lines).toContain('Updates are applied automatically.');
+    expect(lines).toContain(own);
+  });
+
   it('an update corrects the installed feedback skill in every place, keeps additions of the owner, and changes nothing the second time', () => {
     folder();
     const older = ['---', 'name: feedback', SKILL_HEAD, '---', '', '## How It Works', '', SKILL_HOW, '', 'Keep this addition.', ''].join('\n');

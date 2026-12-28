@@ -12,7 +12,7 @@ compatibility: Works best with instar (npx instar). If not installed, the skill 
 
 # instar-feedback — Structured Feedback Collection
 
-Instar has a built-in feedback system that keeps issues and feature requests as reports on this machine. They are not sent to the instar maintainers.
+Instar has a built-in feedback system that keeps issues and feature requests as reports on this machine. They are not sent to the instar maintainers unless the owner approves sending that one report.
 
 **Do not use GitHub issues or the `gh` CLI to report instar problems.** The feedback API is the right channel. It keeps a local receipt, which also says whether a report was sent.
 
@@ -137,7 +137,7 @@ Each feedback item includes:
 
 ## Forwarding and Retry
 
-A report stays on this machine. It is not sent to the instar maintainers.
+A report stays on this machine. It is not sent to the instar maintainers unless the owner approves sending that one report.
 
 ### Check forwarding status
 

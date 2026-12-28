@@ -858,6 +858,8 @@ import type { SemanticMemory } from '../memory/SemanticMemory.js';
 import type { SessionActivitySentinel } from '../monitoring/SessionActivitySentinel.js';
 import { ProcessIntegrity } from '../core/ProcessIntegrity.js';
 import { buildFeedbackReceipt, deliveryLine, normalizeReportNumber, type IntakeReport } from '../core/feedbackReceipt.js';
+import { REPORT_TEXT_TAP_PREFIX, reportWordsLine } from '../threadline/ReportTextQuestion.js';
+import { mountReportTextRoutes } from './reportTextRoutes.js';
 import { fixedInVersion } from '../core/reportFixes.js';
 import { isPositiveTopicId, markerFor, MAX_RELEASE_NOTE_CHARS, parseAgentStopClaim, type AgentStopOrigin, type ReleaseConditionVerdict } from '../monitoring/agentStopRelease.js';
 import type { StopClassRead } from '../monitoring/GuardLatchStore.js';
@@ -1904,6 +1906,7 @@ export interface RouteContext {
   topicLinkageHandler: import('../threadline/TopicLinkageHandler.js').TopicLinkageHandler | null;
   handshakeManager: HandshakeManager | null;
   threadlineRelayClient: import('../threadline/client/ThreadlineClient.js').ThreadlineClient | null;
+  reportTextOutbox?: import('../threadline/ReportTextOutbox.js').ReportTextOutbox;
   /** Pairing by invite (a2a-pairing-invite-link): engine + store. Absent when this machine has no relay identity. */
   pairingInvites?: import('../threadline/ThreadlineBootstrap.js').ThreadlineBootstrapResult['pairingInvites'] | null;
   /** a2a-single-agent-identity §1–§2: the agent-identity runtime (detector, audit, posture, reload lever). */
@@ -33535,6 +33538,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.json({ feedback: ctx.feedback.list() });
   });
 
+  mountReportTextRoutes(router, ctx);
+
   // One receipt by its number. Read-only. Local storage, delivery and a fix are answered separately,
   // and a report that is only in the maintainers' intake on this machine is found there.
   router.get('/feedback/:id', async (req, res) => {
@@ -33567,7 +33572,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
     }
     const receipt = buildFeedbackReceipt(id, { local, intake, sendingOn: feedbackSendingOn(), allowed: !!local && ctx.feedback?.canForward(local) === true, fixedIn, running: integrity?.runningVersion ?? null });
-    if (receipt) { res.json(receipt); return; }
+    const words = ctx.reportTextOutbox?.find(id);
+    if (receipt) {
+      if (!words) { res.json(receipt); return; }
+      const { delivery } = receipt;
+      res.json({ ...receipt, delivery: delivery.state === 'stays-here' ? { ...delivery, text: 'Not sent by itself. What the owner approved stands under words.' } : delivery, words: reportWordsLine(words) });
+      return;
+    }
     if (!intakeRead) {
       res.status(503).json({ error: 'intake-unreadable', message: 'It is not in this machine’s list, and the received reports could not be read. Try again in a moment.' });
       return;
@@ -37187,6 +37198,20 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         await ctx.telegram.handleMobileApprove({ callbackQueryId, data, fromUserId, chatId, messageId: typeof messageId === 'number' ? messageId : undefined, verified: callbackDecision.verified });
         claimStore.markDone(callbackQueryId);
         res.json({ ok: true, mobileApprove: true });
+      } catch (err) { // @silent-fallback-ok — not silent: the tap is answered 500 and its claim marked failed
+        claimStore.markFailed(callbackQueryId);
+        res.status(500).json({ ok: false, error: operatorError(err, res.app?.locals?.stateDir) });
+      }
+      return;
+    }
+
+    // The owner's tap on "Send this report?": the same standard; an unproven or re-forwarded tap sends nothing.
+    if (typeof data === 'string' && data.startsWith(REPORT_TEXT_TAP_PREFIX)) {
+      try {
+        await ctx.telegram.handleReportTextTap({ callbackQueryId, data, fromUserId, chatId, messageId,
+          verified: callbackDecision.verified === true && req.headers[LIFELINE_INGRESS_CALLER_HEADER] !== LIFELINE_INGRESS_CALLER_SERVER_SELF });
+        claimStore.markDone(callbackQueryId);
+        res.json({ ok: true, reportTextTap: true });
       } catch (err) { // @silent-fallback-ok — not silent: the tap is answered 500 and its claim marked failed
         claimStore.markFailed(callbackQueryId);
         res.status(500).json({ ok: false, error: operatorError(err, res.app?.locals?.stateDir) });
