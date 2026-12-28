@@ -14,6 +14,9 @@
  * safe to land ahead of the trigger that will eventually drive it.
  */
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const execFileSpy = vi.fn();
@@ -25,6 +28,8 @@ vi.mock('node:child_process', () => ({
 }));
 
 import { CodexCliIntelligenceProvider } from '../../../src/core/CodexCliIntelligenceProvider.js';
+import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
+import { NoEligibleLoginError } from '../../../src/core/internalCallLogin.js';
 
 /** The env handed to the child on the most recent call. */
 function lastChildEnv(): Record<string, string | undefined> {
@@ -211,6 +216,35 @@ describe('CodexCliIntelligenceProvider — per-call account selection', () => {
     });
     await provider.evaluate('test prompt');
     expect(seen).toHaveLength(0);
+  });
+
+  it('offers a single subscription call only while the chosen login is signed in', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-login-'));
+    try {
+      let refusal: Error | null = null;
+      const provider = new CodexCliIntelligenceProvider({
+        codexPath: '/usr/local/bin/codex',
+        resolveAccount: () => { if (refusal) throw refusal; return { accountId: 'codex-b', configHome: home }; },
+      });
+      const write = (body: string) => fs.writeFileSync(path.join(home, 'auth.json'), body);
+      expect(provider.singleSubscription).toBe(false); // no login file
+      write(JSON.stringify({ OPENAI_API_KEY: 'invented', tokens: null }));
+      expect(provider.singleSubscription).toBe(false); // a key is not a subscription
+      write('{ half a file');
+      expect(provider.singleSubscription).toBe(false);
+      write(JSON.stringify({ tokens: { refresh_token: 'invented' } }));
+      expect(provider.singleSubscription).toBe(true);
+      refusal = new NoEligibleLoginError('all-cooling-down');
+      expect(provider.singleSubscription).toBe(false); // every account rests
+      // Any other failure of the choice falls back to the computer's own login, here a made-up one.
+      refusal = new Error('the choice failed');
+      process.env.CODEX_HOME = path.join(home, 'empty');
+      expect(provider.singleSubscription).toBe(false);
+      process.env.CODEX_HOME = home;
+      expect(provider.singleSubscription).toBe(true);
+    } finally {
+      SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'tests/unit/core/CodexCliIntelligenceProvider-account.test.ts' });
+    }
   });
 
   it('a THROWING observer never breaks the call it measures', async () => {

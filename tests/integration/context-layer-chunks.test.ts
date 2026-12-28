@@ -21,7 +21,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { resolveFrameworkTranscriptPath } from '../../src/core/FrameworkSessionStore.js';
 import { buildContextLayers } from '../../src/monitoring/contextLayers/contextLayersBoot.js';
 import { ChunkBuilder } from '../../src/monitoring/contextLayers/chunkBuilder.js';
-import type { InstarConfig } from '../../src/core/types.js';
+import type { InstarConfig, IntelligenceProvider } from '../../src/core/types.js';
 
 const OP = 'tests/integration/context-layer-chunks.test.ts';
 const FIXTURE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'context-budget', 'claude-transcript-compacted.jsonl');
@@ -29,6 +29,9 @@ const TOKEN = 'chunks-it-token-0123456789abcdef';
 const CS = 'c1a2b3c4-0000-4000-8000-0000000000aa';
 const TOPIC = '141133';
 const REPLY = JSON.stringify({ attempted: 'Added the bounded chunk lookup route.', outcome: 'A missing import broke the typecheck; fixed, clean.', artifacts: ['src/server/routes.ts'], openThreads: [], summary: 'The agent added the route [msg:1], hit a TS2304, fixed the import.' });
+
+/** Loaded here, so code without the module still shows what a tap on the button gets. */
+const catchUpModule = () => import('../../src/monitoring/contextLayers/inboxCatchUp.js').catch(() => null);
 
 describe('context layer chunks — real AgentServer', () => {
   const dirs: string[] = [];
@@ -38,7 +41,7 @@ describe('context layer chunks — real AgentServer', () => {
     for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: OP });
   });
 
-  async function boot(o: { layers?: boolean; recovery?: boolean; summary?: string } = {}) {
+  async function boot(o: { layers?: boolean; recovery?: boolean; summary?: string; setting?: boolean; signedOut?: boolean } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chunks-it-')); dirs.push(root);
     const stateDir = path.join(root, '.instar');
     const configHome = path.join(root, 'claude-home');
@@ -64,22 +67,28 @@ describe('context layer chunks — real AgentServer', () => {
     fs.copyFileSync(FIXTURE, transcript);
     const layers = o.layers === false ? undefined : buildContextLayers({ stateDir, authToken: TOKEN });
     const calls: string[] = [];
+    const lanes: string[] = [];
+    const intelligence: IntelligenceProvider = { singleSubscription: !o.signedOut, evaluate: async (p, options) => {
+      calls.push(p);
+      return options?.singleSubscription ? (o.summary ?? 'Version 1.3.27 is installed. The change is in chats.js.') : REPLY;
+    } };
     const chunkBuilder = layers ? new ChunkBuilder({
-      store: layers.store, archive: layers.archive, budget: layers.budget, machine: 'm_it',
-      intelligence: { singleSubscription: true, evaluate: async (p, options) => {
-        calls.push(p);
-        return options?.singleSubscription ? (o.summary ?? 'Version 1.3.27 is installed. The change is in chats.js.') : REPLY;
-      } },
+      store: layers.store, archive: layers.archive, budget: layers.budget, machine: 'm_it', intelligence,
     }) : undefined;
+    // server.ts: beside the layers, never inside their gate.
+    const inboxCatchUp = (await catchUpModule())?.buildInboxCatchUp({
+      config: config as never, intelligence, setting: () => o.setting,
+      enqueue: (lane, fn) => { lanes.push(lane); return fn(new AbortController().signal); },
+    });
     const server = new AgentServer({
       config, sessionManager: sessionManager as never, state: new StateManager(stateDir),
       hookEventReceiver: new HookEventReceiver({ stateDir, resolveCurrentInstarSessionId: () => null, isLiveInstarSession: () => false }),
       subagentTracker: new SubagentTracker({ stateDir }),
-      contextLayers: layers, chunkBuilder,
+      contextLayers: layers, chunkBuilder, inboxCatchUp,
     });
     await server.start();
     servers.push(server);
-    return { server, layers, chunkBuilder, calls, transcript };
+    return { server, layers, chunkBuilder, calls, lanes, transcript };
   }
 
   const auth = (r: request.Test) => r.set('Authorization', `Bearer ${TOKEN}`);
@@ -114,6 +123,28 @@ describe('context layer chunks — real AgentServer', () => {
     expect(b.calls).toHaveLength(1);
     expect((await send({ ...range, viewer: 'another' })).status).toBe(200);
     expect(b.calls).toHaveLength(2);
+  });
+
+  const oneUnread = { ref: 'app:trail', viewer: 'reader', start: { atMs: 1, id: 'out:1' }, end: 2, count: 1,
+    rows: [{ atMs: 2, id: 'out:2', text: 'Installed version 1.3.27' }] };
+  const tap = (b: Awaited<ReturnType<typeof boot>>) => auth(request(b.server.getApp()).post('/inbox/summary')).send(oneUnread);
+
+  it('answers one tap on an agent that has app conversations only, in the lane for things a person waits for', async () => {
+    const b = await boot({ layers: false });
+    const answer = await tap(b);
+    expect(answer.status).toBe(200);
+    expect(answer.body.summary).toBe('Version 1.3.27 is installed. The change is in chats.js.');
+    expect(b.calls).toHaveLength(1);
+    expect(b.lanes).toEqual(['interactive']);
+    expect((await auth(request(b.server.getApp()).get('/topic/141133/chunks'))).status).toBe(503); // the layers stay off
+  });
+
+  it('makes no call where the owner switched the context budget off or no subscription is signed in', async () => {
+    for (const o of [{ layers: false, setting: false }, { layers: false, signedOut: true }]) {
+      const b = await boot(o);
+      expect((await tap(b)).status).toBe(503);
+      expect(b.calls).toHaveLength(0);
+    }
   });
 
   it('a PostCompact enqueues exactly one build; the fixture span is archived, chunked and served by the routes', async () => {
