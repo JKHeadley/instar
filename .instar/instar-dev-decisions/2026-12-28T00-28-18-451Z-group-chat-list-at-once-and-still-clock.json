@@ -1,0 +1,95 @@
+{
+  "ts": "2026-12-28T00:28:18.451Z",
+  "slug": "group-chat-list-at-once-and-still-clock",
+  "headCommit": "c81e1fbe0c8c46580c773b24c8d76d7fc794221c",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 2,
+  "loc": 368,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/conversationPeerPages.ts",
+      "src/server/mobileConversationRoutes.ts"
+    ],
+    "addedLines": 318,
+    "deletedLines": 50
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "13ba99b1c8f3fe99078a04df4f28cc8cdf04ce7d1e585a9fcd110a92af16c9d0",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One memory of the last page of each machine, and one line in a test; no new route or setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T00-27-55-641Z-group-chat-list-at-once-and-still-clock-017b8712.json",
+      "hash": "2103b5d5feaa1b105638db7c05d215a8b800a7ad",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-chat-list-at-once-and-still-clock.md",
+      "hash": "f498cc003654d7b025c1fb60e7d6fb948b11c308",
+      "stagedHash": "f498cc003654d7b025c1fb60e7d6fb948b11c308"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 106
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/conversationPeerPages.ts",
+        "added": 164,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1d4e2333c7aa16be7492fae43d1895f646a16ac5"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 154,
+        "deleted": 50,
+        "baseBlob": "6a2d1270267a260db0d66dc17c18e74e93b2fff8",
+        "stagedBlob": "9ecc978d745aec16f5a253cef823178fb6274d86"
+      }
+    ]
+  }
+}

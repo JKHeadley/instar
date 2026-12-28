@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-chat-list-at-once-and-still-clock",
+  "sessionId": "f874a42c-f152-4bd0-9aea-1d1a0243f811",
+  "timestamp": "2026-12-28T00:27:55.641Z",
+  "artifactPath": "upgrades/side-effects/group-chat-list-at-once-and-still-clock.md",
+  "artifactSha256": "193a2c4ff049b966d1d30ee850af497fc627cc15e1ebaef608f7a460495449d9",
+  "coveredFiles": [
+    "src/server/conversationPeerPages.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "tests/e2e/conversation-list-pins-alive.test.ts",
+    "tests/integration/context-layer-standing-packet.test.ts",
+    "tests/integration/conversation-list-pins.test.ts",
+    "tests/unit/conversation-peer-pages.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One memory of the last page of each machine, and one line in a test; no new route or setting.",
+  "eli16Path": "upgrades/side-effects/chat-list-at-once-and-still-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-chat-list-at-once-and-still-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "13ba99b1c8f3fe99078a04df4f28cc8cdf04ce7d1e585a9fcd110a92af16c9d0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T00:27:55.965Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
