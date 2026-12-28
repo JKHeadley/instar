@@ -225,6 +225,14 @@ describe('pairing handshake — production path', () => {
   }, 120_000);
 
   it('the real server tries an unsent invitation button again with the same button, then tells the session that posted the invitation', async () => {
+    // The pauses between the tries are recorded and cut short; every other delay stays as it is.
+    const pauses: number[] = [];
+    const later = vi.spyOn(PairingInviteTelegram.prototype as unknown as { later(fn: () => void, ms: number): void }, 'later')
+      .mockImplementation((fn, ms) => {
+        const pause = ms >= 5_000 && ms <= 30_000;
+        if (pause) pauses.push(ms);
+        setTimeout(fn, pause ? 10 : ms).unref();
+      });
     const project = createTempProject();
     const auth = 'button-auth';
     const boot = await bootstrapThreadline({
@@ -261,11 +269,13 @@ describe('pairing handshake — production path', () => {
       const reply = await post('/telegram/reply/4343', { text: `Send this to the other agent: ${made.message}` });
       expect(reply.status, await reply.text()).toBe(200);
       const word = () => told.filter((t) => t.text.includes('[pairing]'));
-      await vi.waitFor(() => expect(word()).toHaveLength(1), { timeout: 70_000, interval: 250 }); // after 5 s and 30 s more
+      await vi.waitFor(() => expect(word()).toHaveLength(1), { timeout: 20_000, interval: 50 });
+      expect(pauses).toEqual([5_000, 30_000]);
       expect(word()[0].session).toBe('poster');
       expect(tries).toHaveLength(3);
       expect(new Set(tries.map((b) => b[0].data)).size).toBe(1);
     } finally {
+      later.mockRestore();
       await server.stop(); trust.shutdown(); await boot.shutdown(); project.cleanup();
     }
   }, 120_000);
