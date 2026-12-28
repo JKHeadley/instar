@@ -685,6 +685,11 @@ export function chooseTmuxName(
   return `${legacy}-${Date.now()}`;
 }
 
+/** The form an interactive session's name takes from a conversation's name. */
+function sanitizeTopicSessionName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+}
+
 function sanitizeSessionName(name: string): string {
   const sanitized = name.replace(/[^a-zA-Z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
   return sanitized || 'session';
@@ -5078,7 +5083,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
   }
 
-  private topicRegistryCache: { mtimeMs: number; map: Record<string, unknown> } | null = null;
+  private topicRegistryCache: { mtimeMs: number; map: Record<string, unknown>; names: Record<string, unknown> } | null = null;
 
   /**
    * messages-reach-renamed-sessions §A: the tmux name the topic registry binds to a
@@ -5089,14 +5094,32 @@ rm()  { "${shimRunner}" rm  "$@"; }
     try {
       const mtimeMs = fs.statSync(this.registryPath).mtimeMs;
       if (!this.topicRegistryCache || this.topicRegistryCache.mtimeMs !== mtimeMs) {
-        const registry = JSON.parse(fs.readFileSync(this.registryPath, 'utf8')) as { topicToSession?: Record<string, unknown> };
-        this.topicRegistryCache = { mtimeMs, map: registry.topicToSession ?? {} };
+        const registry = JSON.parse(fs.readFileSync(this.registryPath, 'utf8')) as { topicToSession?: Record<string, unknown>; topicToName?: Record<string, unknown> };
+        this.topicRegistryCache = { mtimeMs, map: registry.topicToSession ?? {}, names: registry.topicToName ?? {} };
       }
       const name = this.topicRegistryCache.map[String(topicId)];
       return typeof name === 'string' && name.length > 0 ? name : null;
     } catch { // @silent-fallback-ok: missing/malformed registry means no binding; the resolver falls back to session records
       return null;
     }
+  }
+
+  /**
+   * messages-reach-renamed-sessions §E: a topic can get another name while its session lives. The session that comes back
+   * keeps the name it had, because messages, orders and other sessions are addressed to it, and the session record that
+   * leads from an old name to the topic is cleaned away after a day.
+   * Only for a session started under the topic's own name. A placeholder (`topic-123`) and a doubled prefix still give way
+   * to the proper name, and a name that another role holds is left to it.
+   */
+  private nameKeptForTopic(sanitized: string, planned: string, topicId: number | undefined): string {
+    const had = topicId === undefined ? null : this.sessionNameForTopic(topicId);
+    if (!had || had === planned || had.endsWith(planned) || /-topic-\d+$/.test(had)) return planned;
+    if (sanitizeTopicSessionName(String(this.topicRegistryCache?.names[String(topicId)] ?? '')) !== sanitized) return planned;
+    if (this.tmuxNameFor(had, { topicId }) !== had) {
+      console.warn(`[SessionManager] the session of topic ${topicId} starts as "${planned}": its earlier name "${had}" belongs to another one now`);
+      return planned;
+    }
+    return had;
   }
 
   private getSessionNameForTopic(topicId: number): string | null {
@@ -10871,12 +10894,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
      */
     admissionKind?: AdmissionKind;
   }): Promise<string> {
-    const sanitized = name
-      ? name.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 40)
-      : null;
+    const sanitized = name ? sanitizeTopicSessionName(name) : null;
     const projectBase = path.basename(this.config.projectDir);
     const tmuxSession = sanitized
-      ? this.tmuxNameFor(sanitized, { topicId: options?.telegramTopicId })
+      ? this.nameKeptForTopic(sanitized, this.tmuxNameFor(sanitized, { topicId: options?.telegramTopicId }), options?.telegramTopicId)
       : `${projectBase}-interactive-${Date.now()}`;
 
     // Prevent injection into protected sessions (e.g., the server itself)

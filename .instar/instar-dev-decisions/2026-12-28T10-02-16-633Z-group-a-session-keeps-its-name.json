@@ -1,0 +1,105 @@
+{
+  "ts": "2026-12-28T10:02:16.633Z",
+  "slug": "group-a-session-keeps-its-name",
+  "headCommit": "e670111ebd7e4617e6d3ed82af84c13d3840c2ff",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 35,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts"
+    ],
+    "addedLines": 28,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "01dc750ca49118ad2d83fc2a693afc5bf9c67a89a30da3141afcd6a24216ff4d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or start is added; the change only chooses the name of a session that starts anyway."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One function decides which of two written-down names a session starts under. No stored data, access or setting changes, no session is stopped, and a revert restores the old behaviour.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T10-01-50-406Z-group-a-session-keeps-its-name-a23149e0.json",
+      "hash": "afc3c798c1d50b8d9942baa13e2e0d85dc8c6b89",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-session-keeps-its-name.md",
+      "hash": "f5479a2472470e1f56a2045bcec65db4ceb11065",
+      "stagedHash": "f5479a2472470e1f56a2045bcec65db4ceb11065"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 162
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 349
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 110
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 31
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 241
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 91
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 115
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 163
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 32
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 414
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 28,
+        "deleted": 7,
+        "baseBlob": "8bb539757d4caa2d110849175d729c75cfda52ee",
+        "stagedBlob": "38c63d8ddf5dfe7ae35a5c00304212e3f105f6af"
+      }
+    ]
+  }
+}

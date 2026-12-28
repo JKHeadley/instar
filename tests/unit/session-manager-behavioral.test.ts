@@ -631,6 +631,32 @@ describe('SessionManager behavioral tests', () => {
       expect(second).toBe(first);
     });
 
+    describe('a topic that got another name', () => {
+      const LONG = 'the-tide-tables-of-the-northern-harbour-and-the-islands';
+      const other = (status: string) => ({ telegramTopicId: 7704, status });
+      // The session name in the topic registry, the topic's name there, the name asked for at the start, the name the
+      // session comes back under, and a session record of another topic that has the registered name.
+      it.each<[string, string, string, string, string, { telegramTopicId: number; status: string }?]>([
+        ['its session keeps the name', 'tide-tables', 'Helper: Tides', 'Helper: Tides', 'tide-tables'],
+        ['a name longer than a new one may be stays whole', LONG, 'Helper: Tides', 'Helper: Tides', LONG],
+        ['not when a live session of another topic has the name', 'tide-tables', 'Helper: Tides', 'Helper: Tides', 'helper-tides', other('running')],
+        ['not when an ended session of another topic had it', 'tide-tables', 'Helper: Tides', 'Helper: Tides', 'helper-tides', other('completed')],
+        ['a placeholder gives way to the proper name', 'topic-7703', 'Helper: Tides', 'Helper: Tides', 'helper-tides'],
+        ['a session with a purpose of its own keeps its own name', 'tide-tables', 'Tide tables', 'setup-slack', 'setup-slack'],
+        ['unchanged, with capitals and signs: as before', 'tide-tables', '🌊 Tide  Tables!', '🌊 Tide  Tables!', 'tide-tables'],
+        ['unchanged, with a long name: as before', LONG.slice(0, 40), LONG, LONG, LONG.slice(0, 40)],
+      ])('%s', async (_what, had, topicName, asked, comesBackAs, holder) => {
+        const base = path.basename(tmpDir); const registry = path.join(stateDir, 'topic-session-registry.json');
+        fs.writeFileSync(registry, JSON.stringify({ topicToSession: { 7703: `${base}-${had}` }, topicToName: { 7703: topicName } }));
+        manager.setInputGuard({} as never, registry);
+        if (holder) {
+          state.saveSession({ id: 'other', name: 'other', tmuxSession: `${base}-${had}`, startedAt: new Date().toISOString(), ...holder } as never);
+          if (holder.status === 'running') mockTmuxSessions.add(`${base}-${had}`);
+        }
+        expect(await manager.spawnInteractiveSession(undefined, asked, { telegramTopicId: 7703 })).toBe(`${base}-${comesBackAs}`);
+      });
+    });
+
     it('throws when protected session name is used', async () => {
       // The tmux session name includes the project dir basename
       const projectBase = path.basename(tmpDir);
