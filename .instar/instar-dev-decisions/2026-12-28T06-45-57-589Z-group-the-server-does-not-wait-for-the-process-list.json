@@ -1,0 +1,138 @@
+{
+  "ts": "2026-12-28T06:45:57.589Z",
+  "slug": "group-the-server-does-not-wait-for-the-process-list",
+  "headCommit": "243d66c5bb6816ce1047451c5778e9978f0a6355",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/monitoring/SessionReaper.ts matches session reaper"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 26,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/SessionManager.ts",
+      "src/monitoring/SessionReaper.ts",
+      "src/monitoring/StaleSessionBackstop.ts"
+    ],
+    "addedLines": 23,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "268f395ee39da27a1f5fb1347feb98ff6c05bf203e591c3a6135d4c205f9c31d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none new. The two checks run as often as before and end the same sessions by the same rules"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "An existing non-blocking read is awaited before each session in two passes; no rule for ending a session changes; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T06-45-35-901Z-group-the-server-does-not-wait-for-the-process-list-e0f7e6c8.json",
+      "hash": "ea236fc4c115ed743eb984573bd5ab0283ee3e4b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-the-server-does-not-wait-for-the-process-list.md",
+      "hash": "db42dbf3f1de5e771235bdcf30667a3d5716dc1c",
+      "stagedHash": "db42dbf3f1de5e771235bdcf30667a3d5716dc1c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 5
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 204
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 100
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 81
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 5
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 271
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 160
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 73
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 68
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 284
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "0931da60ad55ed810b75220b302752ce0d1c2c99",
+        "stagedBlob": "7a7e0f9f9692e64f748674c4ac4c718ce0b3c8d3"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 15,
+        "deleted": 3,
+        "baseBlob": "1c3f67c24a59bc516153ac283a8630e590a2f82e",
+        "stagedBlob": "8bb539757d4caa2d110849175d729c75cfda52ee"
+      },
+      {
+        "path": "src/monitoring/SessionReaper.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "e143e267da167fc17c9e9d410a4f4a7e9405060a",
+        "stagedBlob": "eb2578eecc3a5521de60c1fbda02f43208b799e4"
+      },
+      {
+        "path": "src/monitoring/StaleSessionBackstop.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "8d71bdc2c089e35d7e144a50f89dc2ba25941539",
+        "stagedBlob": "99873a03114f861f3e8ce40dbb30bd9db5f62d91"
+      }
+    ]
+  }
+}

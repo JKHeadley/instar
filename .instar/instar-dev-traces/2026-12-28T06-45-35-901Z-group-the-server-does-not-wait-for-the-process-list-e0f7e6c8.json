@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-the-server-does-not-wait-for-the-process-list",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T06:45:35.901Z",
+  "artifactPath": "upgrades/side-effects/group-the-server-does-not-wait-for-the-process-list.md",
+  "artifactSha256": "8a9769516d25e5e139dea642dad3d54576f3d11a911085687d866df2cdbe25d5",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "src/monitoring/SessionReaper.ts",
+    "src/monitoring/StaleSessionBackstop.ts",
+    "tests/unit/session-manager-hotpath-helpers-async.test.ts",
+    "tests/unit/session-reaper-wiring.test.ts",
+    "tests/unit/session-reaper.test.ts",
+    "tests/unit/stale-session-backstop.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "An existing non-blocking read is awaited before each session in two passes; no rule for ending a session changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/the-server-does-not-wait-for-the-process-list.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-server-does-not-wait-for-the-process-list.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "268f395ee39da27a1f5fb1347feb98ff6c05bf203e591c3a6135d4c205f9c31d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T06:45:36.327Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none new. The two checks run as often as before and end the same sessions by the same rules"
+  }
+}

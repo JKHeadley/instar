@@ -286,7 +286,7 @@ describe('StaleSessionBackstop (§P5)', () => {
     expect(h.raised).toHaveLength(0);     // conversational unchanged — no false-positive
   });
 
-  it('lets waiting work run between two sessions instead of reading all of them in one go', async () => {
+  it('before each session lets waiting work run, then has the process table read without blocking', async () => {
     const order: string[] = [];
     const sessions = ['s1', 's2', 's3'].map(mkSession);
     const backstop = new StaleSessionBackstop({
@@ -297,9 +297,10 @@ describe('StaleSessionBackstop (§P5)', () => {
         setImmediate(() => order.push(`work after ${s.id}`));
         return idleSnap();
       },
+      warmProcessTable: async () => { order.push('table'); },
       raiseAttention: async () => true,
     });
     await backstop.tick();
-    expect(order.slice(0, 5)).toEqual(['s1', 'work after s1', 's2', 'work after s2', 's3']);
+    expect(order.slice(0, 8)).toEqual(['table', 's1', 'work after s1', 'table', 's2', 'work after s2', 'table', 's3']);
   });
 });
