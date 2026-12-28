@@ -447,6 +447,33 @@ const KEEP_INSTRUCTIONS_PY = [
 ].join('\n');
 
 /**
+ * May a session without a named audience be shown the operator's own words? Embedded as `python3 -c` (no `"`, `$` or
+ * backtick inside); argv[1] is the state root. Prints yes or nothing. With memory privacy off nothing on the agent is scoped. With
+ * it on, only a proven single person: a finished count that found one, and no second one since. Anything unreadable, also
+ * a setting that is neither true nor false, is a no.
+ */
+export const ONE_PERSON_PY = [
+  'import sys,json,os',
+  'r=sys.argv[1]',
+  'try:',
+  "    on=json.load(open(os.path.join(r,'config.json'))).get('memoryPrivacy',{}).get('enabled',False)",
+  "    s={} if on is False else json.load(open(os.path.join(r,'state','memory-privacy.json')))",
+  "    if on is False or on is True and s.get('multiPerson') is False and s.get('baselineDone') is True and s.get('baselineSingle') is True:",
+  "        print('yes')",
+  'except Exception:',
+  '    pass',
+].join('\n');
+
+/** Shell: may this session be shown the operator's own words? An audience this version does not know is a no. */
+const OWNER_WORDS_SH = `instar_owner_words() {
+  case "\${INSTAR_MEMORY_SCOPE:-open}" in
+    owner|system) return 0 ;;
+    open) [ "\$(python3 -c "${ONE_PERSON_PY}" "\$1" 2>/dev/null)" = yes ] ;;
+    *) return 1 ;;
+  esac
+}`;
+
+/**
  * The standing-packet read (context-budget-layered-summaries §9.5, Phase 1
  * S10), embedded in compaction-recovery.sh as `python3 -c` (no `"`, `$` or
  * backtick inside). argv[1] is the state root, argv[2] the topic. Prints the
@@ -23060,6 +23087,9 @@ if [ -n "\$INSTAR_AGENT_HOME" ] && [ -d "\$INSTAR_AGENT_HOME/.instar" ]; then
 fi
 [ "\${INSTAR_FRAMEWORK:-claude-code}" = "claude-code" ] || exit 0
 [ -n "\$INSTAR_SESSION_ID" ] || exit 0
+# The instructions quote the operator: only in a session of the person the words belong to.
+${OWNER_WORDS_SH}
+instar_owner_words "\$CB_STATE_ROOT" || exit 0
 python3 -c "import os,sys,select,time
 buf=b''; end=time.time()+1.0
 try:
@@ -23160,6 +23190,14 @@ def state(name):
 try:
     if scope not in ('', 'open', 'owner') or not topic.isdigit():
         raise ValueError
+    if scope != 'owner':
+        with open(os.path.join(home, 'config.json'), encoding='utf-8') as f:
+            on = json.load(f).get('memoryPrivacy', {}).get('enabled', False)
+        if on is not False:
+            with open(os.path.join(home, 'state', 'memory-privacy.json'), encoding='utf-8') as f:
+                people = json.load(f)
+            if on is not True or people.get('multiPerson') is not False or people.get('baselineDone') is not True or people.get('baselineSingle') is not True:
+                raise ValueError
     with open(os.path.join(home, 'state', 'last-wishes', (scope or 'open') + '-' + topic + '.json'), encoding='utf-8') as f:
         kept = json.load(f)
     if not 0 <= time.time() - kept['at'] < 86400 or not kept['sources'] or any(state(n) != was for n, was in kept['sources'].items()):
@@ -24993,7 +25031,18 @@ try {
   // The agent home's switch counts, as in session-start.sh; a session in a worktree has no config of its own. Unreadable counts as on.
   let off = false;
   try { off = JSON.parse(fs.readFileSync(path.join(fs.existsSync(path.join(root, 'config.json')) ? root : own, 'config.json'), 'utf-8')).contextBudget?.compactionRecovery?.enabled === false; } catch { /* @silent-fallback-ok — on, as in session-start.sh */ }
-  if (source === 'compact' && !off && /^[0-9]{1,15}$/.test(topic)) {
+  // Only in a session of the person the words belong to. The same rule as ONE_PERSON_PY; unreadable is a no.
+  const scope = process.env.INSTAR_MEMORY_SCOPE || 'open';
+  const read = (...name) => JSON.parse(fs.readFileSync(path.join(root, ...name), 'utf-8'));
+  const onePerson = () => {
+    const { memoryPrivacy = {} } = read('config.json');
+    if (memoryPrivacy.constructor !== Object) return false;
+    const { enabled = false } = memoryPrivacy;
+    if (enabled === false) return true;
+    const people = read('state', 'memory-privacy.json');
+    return enabled === true && people.multiPerson === false && people.baselineDone === true && people.baselineSingle === true;
+  };
+  if (source === 'compact' && !off && /^[0-9]{1,15}$/.test(topic) && (scope === 'owner' || scope === 'system' || (scope === 'open' && onePerson()))) {
     const dir = path.join(root, 'state', 'context-layers', '_standing');
     const p = JSON.parse(fs.readFileSync(path.join(dir, topic + '.json'), 'utf-8'));
     const page = Number(process.argv[2] || 1);
@@ -25283,6 +25332,7 @@ process.stdout.write(out);
 INSTAR_DIR="\${CLAUDE_PROJECT_DIR:-.}/.instar"
 
 ${this.irCurlShellFunction('compaction-recovery')}
+${OWNER_WORDS_SH}
 echo "=== IDENTITY RECOVERY (post-compaction) ==="
 
 # ── 1. TOPIC CONTEXT (highest priority — what are we working on?) ──
@@ -25298,7 +25348,8 @@ if [ "\${CB_PACKET_OK:-}" = "1" ] && [ -n "\$INSTAR_TELEGRAM_TOPIC" ]; then
   if [ -n "\$INSTAR_AGENT_HOME" ] && [ -d "\$INSTAR_AGENT_HOME/.instar" ]; then
     CB_PKT_ROOT="\$INSTAR_AGENT_HOME/.instar"
   fi
-  CB_PKT_OUT=\$(python3 -c "${STANDING_PACKET_PY}" "\$CB_PKT_ROOT" "\$INSTAR_TELEGRAM_TOPIC" 2>/dev/null)
+  # Only in a session of the person the words belong to.
+  CB_PKT_OUT=\$(instar_owner_words "\$CB_PKT_ROOT" && python3 -c "${STANDING_PACKET_PY}" "\$CB_PKT_ROOT" "\$INSTAR_TELEGRAM_TOPIC" 2>/dev/null)
   if [ -n "\$CB_PKT_OUT" ]; then
     echo ""
     printf '%s\\n' "\$CB_PKT_OUT"

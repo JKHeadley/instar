@@ -255,6 +255,21 @@ describe('whole generated session hooks print their injections (ir_curl)', () =>
       const says = (body: object) => { const small = express(); small.use((_req, res) => { res.status(503).json(body); }); return small; };
       real = { app: says({ status: 'starting' }), delayMs: 0 };
       expect(await ask('owner')).toContain('Label every bag.');
+      // A session without a label gets the kept answer only while one person is proven to reach the agent.
+      await allAnswered(); // an answer that comes late clears kept answers, so it must be out before one is laid there
+      const kept = path.join(stateDir, 'state', 'last-wishes');
+      const config = path.join(stateDir, 'config.json');
+      const plain = fs.readFileSync(config, 'utf8');
+      fs.copyFileSync(path.join(kept, `owner-${TOPIC}.json`), path.join(kept, `open-${TOPIC}.json`));
+      fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(plain), memoryPrivacy: { enabled: true } }));
+      const one = { multiPerson: false, baselineDone: true, baselineSingle: true };
+      for (const people of [one, { ...one, multiPerson: true }, { ...one, baselineSingle: false }]) {
+        fs.writeFileSync(path.join(stateDir, 'state', 'memory-privacy.json'), JSON.stringify(people));
+        const unlabelled = await ask('');
+        expect(unlabelled.includes('Label every bag.'), JSON.stringify(people)).toBe(people === one);
+        expect(unlabelled.includes(missing)).toBe(people !== one);
+      }
+      fs.writeFileSync(config, plain);
       real = { app: says({ error: 'correction-learning disabled' }), delayMs: 0 };
       const off = await ask('owner');
       expect(off).not.toContain('Label every bag.');
