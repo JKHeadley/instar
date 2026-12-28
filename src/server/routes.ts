@@ -15445,6 +15445,32 @@ export function createRoutes(ctx: RouteContext): Router {
   });
   /** §3.6 — seeds made from the default since boot (the sheet's count). */
   let newTopicDefaultSeedsSinceBoot = 0;
+  // A topic a person makes in Telegram itself starts on the default saved on this machine, like one made in
+  // the dashboard. An existing record is never changed; without a saved default nothing is written.
+  if (ctx.telegram) {
+    ctx.telegram.onTopicCreatedByPerson = async (topicId) => {
+      try {
+        const tp = ctx.topicProfile;
+        const def = tp?.newTopicDefault?.read() ?? null;
+        if (!tp || !def) return false;
+        const seed = await seedTopicProfileAtCreation({
+          ...dashboardChoiceDeps(tp),
+          codexModels: def.model ? await dashboardModels(def.framework) : null,
+          store: tp.store,
+          regime: () => tp.surface.currentRegime(),
+          audit: (event) => tp.audit?.(event),
+          // The person chose this default; the topic gets no extra line. The audit row is the record.
+          disclose: () => Promise.resolve(undefined),
+        }, String(topicId), 'new-topic-default', { framework: def.framework, model: def.model });
+        if (seed.outcome === 'refused') console.warn(`[topic-profile] saved default not set for a new Telegram topic: ${seed.code}`);
+        if (seed.outcome === 'seeded') newTopicDefaultSeedsSinceBoot++;
+        return seed.outcome === 'seeded';
+      } catch (err) { // @silent-fallback-ok: logged; the topic then starts on the agent's settings, as before
+        console.warn(`[topic-profile] saved default not set for a new Telegram topic: ${err instanceof Error ? err.message : String(err)}`);
+        return false;
+      }
+    };
+  }
 
   // dashboard-new-session-machine-choice §3.4 step 0 — the TARGET's verdict on a
   // door/model choice for a topic it is about to start (the parent's validator,
@@ -35566,6 +35592,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     if (topicId && !text && forwardedTopicName && req.body?.nameOnly === true) {
+      // A new topic (never a rename): its start settings are set before this answer, so before its first message.
+      if (!trust && ingressDecision.senderTrusted && req.body.topicRenamed !== true && req.body.createdByUserId !== undefined) {
+        await ctx.telegram?.handleTopicCreated?.(Number(topicId), Number(req.body.createdByUserId));
+      }
       res.json({ ok: true, nameOnly: true });
       return;
     }
