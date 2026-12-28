@@ -1,0 +1,1 @@
+{"rows": [{"label": "lifetopicR", "head": "73a279e3409ef8cbc79ed09fa772b91d3d9828d0", "base": "d3fbae3136a894fc37c397e5432d1204e36626da", "files": ["tests/unit/TelegramAdapter.test.ts", "tests/unit/sentinel-consolidated-send.test.ts", "tests/unit/server-down-notification-rate-limit.test.ts", "tests/unit/telegram-origin/transport-deadlines.test.ts"]}]}
