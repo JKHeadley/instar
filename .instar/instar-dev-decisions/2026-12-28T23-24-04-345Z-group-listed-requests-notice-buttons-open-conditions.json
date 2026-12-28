@@ -1,0 +1,181 @@
+{
+  "ts": "2026-12-28T23:24:04.345Z",
+  "slug": "group-listed-requests-notice-buttons-open-conditions",
+  "headCommit": "75e6a2c164b905a2044fd4e6eb5f00d6e766c6b7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 13,
+  "loc": 211,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/maturation-board-model.js",
+      "dashboard/console/notifications.js",
+      "src/data/feature-ladders.json",
+      "src/intentAlignment/IntentLedger.ts",
+      "src/intentAlignment/IntentRecords.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/intentAlignment/runtime.ts",
+      "src/intentAlignment/types.ts",
+      "src/monitoring/MaturationLadder.ts",
+      "src/monitoring/MaturationLadderService.ts",
+      "src/server/AgentServer.ts",
+      "src/server/intentAlignmentRoutes.ts",
+      "src/server/maturationBoardRoutes.ts"
+    ],
+    "addedLines": 181,
+    "deletedLines": 30
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8f129cb894fb15359ed72d9e3a3ff316c2e3b4b4645e1c986d6acb846db2944a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One list from records that exist, one button to a page that exists, and one optional field on a list that exists.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T23-23-36-725Z-group-listed-requests-notice-buttons-open-conditions-98e9bd67.json",
+      "hash": "96f9a3157f06b293ff4244ba752f7f342072beee",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-listed-requests-notice-buttons-open-conditions.md",
+      "hash": "976d993fdf17b227166213f0d361dff90986ad23",
+      "stagedHash": "976d993fdf17b227166213f0d361dff90986ad23"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 169
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1165
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1360
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/maturation-board-model.js",
+        "added": 14,
+        "deleted": 3,
+        "baseBlob": "302b8f38e0adf60e8a985728b2d13a17e669e250",
+        "stagedBlob": "fdf40f09a004ad76647d92ded128cca078d5ac51"
+      },
+      {
+        "path": "dashboard/console/notifications.js",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "d963bc6ada78e1c7ca970320b510f1ea708e3489",
+        "stagedBlob": "af92638b13c906ba57f3f814717b0ad3b65a96bc"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 8,
+        "deleted": 8,
+        "baseBlob": "73d4627d71aa35186fd078ea6f8a50098acd06ac",
+        "stagedBlob": "a66cb6219580804d79e9d6434309d26fc0c0bf30"
+      },
+      {
+        "path": "src/intentAlignment/IntentLedger.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "3c750f822096676b6d85d02b750a6d44d7ac67b6",
+        "stagedBlob": "bdf6d4262e61e1b7301af0513555ad0f59b90cd4"
+      },
+      {
+        "path": "src/intentAlignment/IntentRecords.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "27638b72e0178a7169a2777d7ff343144a6b4e4d",
+        "stagedBlob": "a02db5b02b7bf2811a4dc01a0a5c80c53675eab7"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 81,
+        "deleted": 8,
+        "baseBlob": "f1d2dc9741c0b860f9b6d8f09c1f2425189bd341",
+        "stagedBlob": "a36e95812ce836cf010d29a70e7bab107eae10d2"
+      },
+      {
+        "path": "src/intentAlignment/runtime.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "926b718f14884f644882729492f1879214a4d853",
+        "stagedBlob": "5e8dc19bbb0d5aebb3a7cea913e4207a6cbf6102"
+      },
+      {
+        "path": "src/intentAlignment/types.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "a48525e4782e14c6961727192030e864a256359e",
+        "stagedBlob": "ad3d1f21b32c7895314bec425bff1d5ccf86f564"
+      },
+      {
+        "path": "src/monitoring/MaturationLadder.ts",
+        "added": 24,
+        "deleted": 2,
+        "baseBlob": "6f109ff1c2e4f67ace5599b996f882e271cea2a8",
+        "stagedBlob": "ea8da91a3814848ac24a4ab6d875ae73cf0ce453"
+      },
+      {
+        "path": "src/monitoring/MaturationLadderService.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "4e007ba6fd8d0768b9fa558df05ad844af7866f2",
+        "stagedBlob": "cf797523768dd31b2e7f418e7af562d2761ea139"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "cb67872add9f077ab4eedf625e98c88c208589ac",
+        "stagedBlob": "4687076fe3f9af6dea15abf2cb7f76d7b9ec3d85"
+      },
+      {
+        "path": "src/server/intentAlignmentRoutes.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "4582a51cc108f19ead0d7d83d49f5480f97e385c",
+        "stagedBlob": "914c670edf24ae5d6b20a39b107ca7da1fbd1014"
+      },
+      {
+        "path": "src/server/maturationBoardRoutes.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "f075d2dc3882d7fd4a369e0b4619d59ea05866b7",
+        "stagedBlob": "a423f690043c2d1ddfaec04559e1418f1ecb5ebf"
+      }
+    ]
+  }
+}

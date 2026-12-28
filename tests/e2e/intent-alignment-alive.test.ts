@@ -207,13 +207,17 @@ describe('the owner without a team record, through the server start', () => {
 
   it('a request that names no project gets the one the judge chose from the server\'s own list', async () => {
     const rt = await waitFor(() => getIntentAlignmentRuntime());
-    telegram.onMessageLogged!(row(10, 'Show the tide table beside the map', { timestamp: at(0) }));
+    telegram.onMessageLogged!(row(10, 'Show the tide table beside the map', { timestamp: at(0), topicId: 43 })); // no session serves this conversation
     await waitFor(() => rt.store.fold(false).receipts.find((r) => r.nativeId === '10') ?? null);
     await rt.intake.queue.drain();
     tenMinutes();
     await waitFor(() => [...rt.store.fold(false).requests.values()].find((r) => r.checkedAt && r.sources.some((s) => s.sourceKey.endsWith(':10'))) ?? null);
     const listed = (await request(server.getApp()).get('/intent/requests?project=tide-tables').set({ Authorization: `Bearer ${AUTH}` })).body.requests as Array<{ sources: Array<{ nativeId: string }> }>;
     expect(listed.map((r) => r.sources.map((s) => s.nativeId))).toEqual([['10']]);
+    // Its project has no session and nobody took it: after two daily reviews it stands in the list of those nobody has.
+    await rt.review.run('full'); await rt.review.run('full');
+    const nobody = (await request(server.getApp()).get('/intent/requests?waiting=1').set({ Authorization: `Bearer ${AUTH}` })).body.requests as Array<{ waitsLate: boolean; sources: Array<{ nativeId: string }> }>;
+    expect(nobody.filter((r) => r.sources.some((s) => s.nativeId === '10'))).toMatchObject([{ waitsLate: false }]);
   });
 
   it('a request whose proof somebody opened closes in the review the server started, and the list says who checked it', async () => {

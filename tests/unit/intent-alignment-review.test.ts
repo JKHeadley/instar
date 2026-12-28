@@ -11,7 +11,7 @@ import { IntentStore } from '../../src/intentAlignment/IntentStore.js';
 import { SourceKeyStore } from '../../src/intentAlignment/SealedQuotes.js';
 import { IntentIntake } from '../../src/intentAlignment/IntentIntake.js';
 import { IntentReads, type SurfaceId } from '../../src/intentAlignment/IntentReads.js';
-import { IntentReview, type ReviewSeams, type ProjectView } from '../../src/intentAlignment/IntentReview.js';
+import { IntentReview, type ReviewSeams, type ProjectView, type CommitmentView } from '../../src/intentAlignment/IntentReview.js';
 import { isOpen } from '../../src/intentAlignment/IntentLedger.js';
 import { fromTelegram, IntentCatchUp } from '../../src/intentAlignment/IntentCatchUp.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -22,14 +22,14 @@ const firstCandidate = (p: string): string | null => /<<<CANDIDATES\n(ir-[0-9a-f
 let dir: string; let now: number; let store: IntentStore; let intake: IntentIntake; let review: IntentReview;
 let stateAnswer: (p: string) => string; let compareStatus: string; let release: string; let githubDown: boolean; let prState: string; let sent: Array<{ session: string; body: string; ep: string }>; let accept: boolean;
 let ownerKey: string | null; let cosLines: string[]; let effort: Map<string, number>; let mayJudgeOld: () => boolean; let judged: string[]; let read: string[];
-let summaries: string[]; let confinedRoom: boolean; let checkedFile: string | null; let projectList: ProjectView[]; let filed: Array<{ id: string; title: string; createdAt: string }> = [];
+let summaries: string[]; let confinedRoom: boolean; let checkedFile: string | null; let projectList: ProjectView[]; let chiefChat: string | null; let promised: CommitmentView[]; let filed: Array<{ id: string; title: string; createdAt: string }> = [];
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uia-review-'));
   now = Date.parse('2026-12-02T18:00:00.000Z');
   store = new IntentStore({ stateDir: dir, machineId: 'm1', now: () => now });
   const keys = new SourceKeyStore(dir);
-  compareStatus = 'behind'; release = '1.3.2215'; githubDown = false; prState = 'MERGED'; sent = []; accept = true; summaries = []; confinedRoom = false; checkedFile = null; projectList = [];
+  compareStatus = 'behind'; release = '1.3.2215'; githubDown = false; prState = 'MERGED'; sent = []; accept = true; summaries = []; confinedRoom = false; checkedFile = null; projectList = []; chiefChat = 'telegram:43'; promised = [];
   ownerKey = 'owner-p'; cosLines = []; effort = new Map(); mayJudgeOld = () => true; judged = []; read = [];
   stateAnswer = () => JSON.stringify({ state: 'in-progress', cite: [], expectedHours: 24, reason: 'working' });
   const ask = async (p: string, _tier: string, component: string): Promise<string> => {
@@ -55,8 +55,8 @@ beforeEach(() => {
   }, () => now);
   const seams: ReviewSeams & { mayJudgeOld: () => boolean } = {
     store, intake, keys, reads, ask, now: () => now, holdsLease: () => true, enabled: () => true, repo: 'JKHeadley/instar',
-    commitments: () => ({ rows: [], fresh: true }), projects: () => projectList, sessionFor: (ck) => (ck === 'telegram:42' ? 'echo-devices' : null),
-    cardCarrier: () => null, cardState: () => null, chiefOfStaffSession: () => 'echo-cos',
+    commitments: () => ({ rows: promised, fresh: true }), projects: () => projectList, sessionFor: (ck) => (ck === 'telegram:42' ? 'echo-devices' : ck === 'telegram:43' ? 'echo-cos' : null),
+    cardCarrier: () => null, cardState: () => null, chiefOfStaffSession: () => 'echo-cos', chiefOfStaffChat: () => chiefChat,
     sendHandoff: async (session, _s, body, ep) => { sent.push({ session, body, ep }); return accept; },
     upsertSummary: async (_t, md) => { summaries.push(md); return { id: 'doc-1', url: 'https://example.invalid/docs/doc-1' }; },
     toChiefOfStaff: async (l) => { cosLines.push(l); }, effort: () => effort, mayJudgeOld: () => mayJudgeOld(), machines: () => ['m1'], messageLink: () => null, degradation: () => {},
@@ -665,6 +665,8 @@ describe('IntentReview routing and summary', () => {
 describe('IntentReview — a new request gets its owner and its project without waiting for the daily pass', () => {
   const MINUTES = 60_000;
   const project = (key: string, conversationKey: string): ProjectView => ({ key, title: key, conversationKey, session: null, priority: null, active: true });
+  /** A project whose record gives its topic as text. */
+  const recorded = (key: string, home: string): ProjectView => ({ ...project(key, home), conversationKey: null, home });
   /** A new request, with the project its words name, if any. */
   async function ask(id: number, text: string, projectTag: string | null = null): Promise<string> {
     const rc = intake.receipt(row(id, text))!;
@@ -731,6 +733,27 @@ describe('IntentReview — a new request gets its owner and its project without 
     expect(get(id).link.project).toBe('proj-other');
   });
 
+  it('a conversation named as text by exactly one project record gives its request that project; two give none', async () => {
+    projectList = [recorded('proj-other', 'telegram:7'), recorded('proj-devices', 'telegram:42'), recorded('proj-tiles', 'telegram:42')];
+    const id = await ask(3, 'Show the battery level on the tile');
+    await review.run('full');
+    expect(get(id).checkedAt).not.toBeNull();
+    expect(get(id).link.project).toBeNull();
+    projectList.pop();
+    now += 60 * MINUTES;
+    await review.run('full');
+    expect(get(id).link.project).toBe('proj-devices');
+    expect(judged).toHaveLength(1);
+  });
+
+  it('the chat of the Chief of Staff gives no project by its record', async () => {
+    projectList = [recorded('proj-chief', 'telegram:42')]; chiefChat = 'telegram:42';
+    const id = await ask(3, 'Show the battery level on the tile');
+    await review.run('full');
+    expect(get(id).checkedAt).not.toBeNull();
+    expect(get(id).link.project).toBeNull();
+  });
+
   it('a request in a conversation without a project stays without one', async () => {
     projectList = [project('proj-other', 'telegram:7')];
     const id = await ask(3, 'Show the battery level on the tile');
@@ -763,10 +786,140 @@ describe('IntentReview — a new request gets its owner and its project without 
     expect(get(id)).toMatchObject({ link: { project: 'proj-tiles' }, ownerSession: 'echo-devices' });
     stateAnswer = answers('proj-kites');
     now += 73 * 60 * MINUTES;
+    projectList.push(recorded('proj-devices', 'telegram:42')); // a record of its conversation never replaces the choice
     await review.run('full');
     expect(judged).toHaveLength(2);
     expect(judged[1]).not.toContain('<<<PROJECTS');
     expect(get(id).link.project).toBe('proj-tiles');
+  });
+
+  describe('a request nobody has', () => {
+    const DAY = 24 * 60 * MINUTES;
+    const asked = async (id: number, text: string, topicId = 7): Promise<string> => {
+      intake.receipt(fromTelegram({ messageId: id, topicId, text, fromUser: true, timestamp: new Date(now - 3_600_000 + id * 1000).toISOString(), telegramUserId: 111, forwarded: false } as never)!);
+      await intake.queue.drain();
+      return [...store.fold(false).requests.values()].find((r) => r.sources.some((x) => x.sourceKey.endsWith(`:${id}`)))!.id;
+    };
+    /** One full review, some days later: the rows of the letter to the Chief of Staff, [request, days, late]. */
+    const letter = async (days = 0): Promise<unknown[]> => {
+      now += days * DAY; cosLines = [];
+      await review.run('full');
+      const all = cosLines.filter((l) => l.startsWith('Requests of the owner that nobody has'));
+      expect(all.length).toBeLessThan(2);
+      expect(all.join()).not.toMatch(/signal|wind|battery/); // never the words
+      return [...(all[0] ?? '').matchAll(/^- (\S+), message \S+, project proj-tiles: (\d+) day\(s\)(, LATE)?$/gm)].map((m) => [m[1], Number(m[2]), !!m[3]]);
+    };
+    /** The words of message `id` name this project. */
+    const names = (id: number, projectTag: string): void => {
+      const receipt = store.fold(false).receipts.find((x) => x.sourceKey.endsWith(`:${id}`))!;
+      store.put({ ...receipt, asks: receipt.asks.map((a) => ({ ...a, projectTag })) });
+    };
+    const commitment = (id: string): CommitmentView => ({ originMachineId: 'm1', id, status: 'pending', createdAt: new Date(now).toISOString(), agentResponse: 'I will build it', topicId: 7, sourceMessageId: '4' });
+    beforeEach(() => { projectList = [project('proj-tiles', 'telegram:7')]; });
+
+    it('stands once in one list from the second review on, the longest wait first, and is late after three days', async () => {
+      const first = await asked(4, 'Show the signal strength on the tile');
+      expect(await letter()).toEqual([]);
+      const second = await asked(5, 'Show the wind on the tile');
+      expect(await letter(1)).toEqual([[first, 1, false]]);
+      expect(await letter(2)).toEqual([[first, 3, false], [second, 2, false]]);
+      expect(await letter(1)).toEqual([[first, 4, true], [second, 3, false]]);
+      expect(sent.map((x) => x.session)).not.toContain('echo-cos'); // no letter of its own for one request
+    });
+
+    it('the same request twice is one line', async () => {
+      await asked(4, 'Show the battery on the tile'); await asked(5, 'The battery should be on the tile');
+      await letter();
+      expect(await letter(1)).toHaveLength(1);
+    });
+
+    it('a session that is off during one review lists nothing', async () => {
+      projectList[0].session = 'echo-tiles';
+      await asked(4, 'Show the signal strength on the tile');
+      await letter();
+      for (const session of [null, 'echo-tiles', null, 'echo-tiles']) { projectList[0].session = session; expect(await letter(1)).toEqual([]); }
+    });
+
+    it('stays when a session starts later, and leaves when a commitment carries it', async () => {
+      const id = await asked(4, 'Show the signal strength on the tile');
+      await letter();
+      expect(await letter(1)).toHaveLength(1);
+      projectList[0].session = 'echo-tiles';
+      expect(await letter(3)).toEqual([[id, 4, true]]);
+      expect(get(id).ownerSession).toBe('echo-tiles');
+      promised = [commitment('CMT-1')];
+      expect(await letter(1)).toEqual([]);
+      expect(get(id).link.commitment).toBe('m1/CMT-1');
+    });
+
+    it('comes back when the commitment ended and the request is still open; a second open one keeps it off', async () => {
+      const id = await asked(4, 'Show the signal strength on the tile');
+      promised = [commitment('CMT-1')];
+      expect(await letter()).toEqual([]);
+      promised = [{ ...commitment('CMT-1'), status: 'delivered' }, commitment('CMT-2')];
+      for (let i = 0; i < 2; i++) expect(await letter(1)).toEqual([]);
+      promised[1].status = 'withdrawn';
+      expect(await letter(1)).toEqual([]);
+      expect(await letter(1)).toEqual([[id, 1, false]]);
+      promised = []; // the machine that holds the commitment cannot be read
+      expect(await letter(1)).toEqual([]);
+    });
+
+    it('asked in a chat without a session, it belongs to the session in the conversation of its project', async () => {
+      projectList = [project('proj-tiles', 'telegram:42')];
+      const id = await asked(4, 'Show the signal strength on the tile');
+      names(4, 'proj-tiles');
+      for (let i = 0; i < 3; i++) expect(await letter(1)).toEqual([]);
+      expect(get(id).ownerSession).toBe('echo-devices');
+    });
+
+    it('asked in the chat of the Chief of Staff, it is the Chief\'s only when its project is', async () => {
+      projectList = [project('proj-tiles', 'telegram:7'), recorded('proj-devices', 'telegram:42'), project('proj-chief', 'telegram:43')];
+      const silent = await asked(4, 'Show the signal strength on the tile', 43); names(4, 'proj-tiles');
+      await asked(5, 'Show the wind on the tile', 43); names(5, 'proj-devices');
+      const chiefs = await asked(6, 'Tell me the battery level each morning', 43);
+      await asked(7, 'Plan the summer trip', 44); // a chat without a project
+      expect(await letter()).toEqual([]);
+      expect(await letter(1)).toEqual([[silent, 1, false]]);
+      expect(cosLines.join()).toContain('because they have no project yet: 1.');
+      expect(get(chiefs).link.project).toBe('proj-chief');
+      projectList = [projectList[1]]; // its project is on no list any more, and the chat has none: say so, do not guess
+      await letter(1);
+      expect(cosLines.join()).toContain(`${silent}, message telegram:default:telegram:43:4, project unclear (proj-tiles is on no list): 2 day(s)`);
+    });
+
+    it('a project recorded by its conversation is found under the key it got later', async () => {
+      projectList = [project('telegram:8', 'telegram:8')];
+      const id = await asked(4, 'Show the signal strength on the tile', 43); names(4, 'telegram:8');
+      expect(await letter()).toEqual([]);
+      projectList = [{ ...recorded('proj-tiles', 'telegram:8'), session: 'echo-tiles' }];
+      for (let i = 0; i < 2; i++) expect(await letter(1)).toEqual([]);
+      projectList[0].session = null;
+      expect(await letter(1)).toEqual([]);
+      expect(await letter(1)).toEqual([[id, 1, false]]);
+      expect(get(id).link.project).toBe('telegram:8');
+      projectList[0].pausedByOwner = true;
+      expect(await letter(1)).toEqual([]);
+    });
+
+    it('a review that cannot read the projects changes nothing and sends nothing', async () => {
+      const id = await asked(4, 'Show the signal strength on the tile');
+      await letter();
+      expect(await letter(1)).toEqual([[id, 1, false]]);
+      const all = projectList; projectList = [];
+      expect(await letter(1)).toEqual([]);
+      expect(cosLines).toEqual([]);
+      projectList = all;
+      expect(await letter(1)).toEqual([[id, 3, false]]);
+    });
+
+    it('leaves when the owner paused its project', async () => {
+      await asked(4, 'Show the signal strength on the tile');
+      await letter();
+      expect(await letter(1)).toHaveLength(1);
+      projectList[0].pausedByOwner = true;
+      expect(await letter(1)).toEqual([]);
+    });
   });
 
   it('an answer that is not on the list, or "none", leaves the request without a project', async () => {

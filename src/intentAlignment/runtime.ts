@@ -87,7 +87,8 @@ export function projectViews(registry: unknown, work: unknown, isConfined: (conv
   for (const it of ((registry as { items?: Row[] })?.items ?? [])) {
     const topic = typeof it.topicId === 'number' ? it.topicId : typeof it.telegramTopicId === 'number' ? it.telegramTopicId : null;
     const ck = typeof it.conversationKey === 'string' ? it.conversationKey : topic !== null ? `telegram:${topic}` : null;
-    out.push({ key: String(it.id ?? it.slug ?? it.title ?? ''), title: String(it.title ?? it.name ?? it.id ?? ''), conversationKey: ck, goal: goalOf(it.description, it.title, ck), session: typeof it.sessionName === 'string' ? it.sessionName : null, priority: typeof it.priority === 'number' ? it.priority : it.priority === 'high' ? 2 : it.priority === 'low' ? 0 : 1, active: it.status === undefined || it.status === 'active' || it.status === 'in-progress' });
+    const home = ck ?? (typeof it.telegramTopicId === 'string' && /^-?\d+$/.test(it.telegramTopicId) ? `telegram:${it.telegramTopicId}` : null);
+    out.push({ key: String(it.id ?? it.slug ?? it.title ?? ''), title: String(it.title ?? it.name ?? it.id ?? ''), conversationKey: ck, home, goal: goalOf(it.description, it.title, home), session: typeof it.sessionName === 'string' ? it.sessionName : null, priority: typeof it.priority === 'number' ? it.priority : it.priority === 'high' ? 2 : it.priority === 'low' ? 0 : 1, active: it.status === undefined || it.status === 'active' || it.status === 'in-progress' });
   }
   for (const it of ((work as { projects?: Row[] })?.projects ?? [])) {
     // A row without actions is a registry project nobody tracks: the first list holds it already.
@@ -96,7 +97,9 @@ export function projectViews(registry: unknown, work: unknown, isConfined: (conv
     if (ck && out.some((x) => x.conversationKey === ck)) continue;
     out.push({ key: String(it.key ?? it.conversationKey ?? it.title ?? ''), title: String(it.title ?? ''), conversationKey: ck, goal: goalOf(it.goal, it.title, ck), session: null, priority: it.priority === 'high' ? 2 : it.priority === 'low' ? 0 : 1, active: it.parked !== true });
   }
-  return out.filter((x) => x.key);
+  // The page gives `paused` only with the owner's own message; a pause without one does not count here.
+  const paused = new Set(((work as { projects?: Row[] })?.projects ?? []).filter((it) => it.paused).map((it) => it.conversationKey));
+  return out.filter((x) => x.key).map((x) => (paused.has(x.home ?? x.conversationKey ?? '') ? { ...x, pausedByOwner: true } : x));
 }
 
 export interface RuntimeDeps {
@@ -124,6 +127,7 @@ export interface RuntimeDeps {
   sessions: () => Array<{ name: string; tmuxSession: string; status: string; telegramTopicId?: number; slackChannelId?: string; memoryPlaceInput?: { memoryPlaceKey?: string } }>;
   /** The Chief of Staff's one-line decision path (a handoff to its session). */
   chiefOfStaffSession?: () => string | null;
+  chiefOfStaffChat?: () => string | null;
   gh?: (args: string[]) => Promise<unknown>;
   latestRelease?: () => Promise<string | null>;
   fetchImpl?: typeof fetch;
@@ -263,10 +267,11 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
     cardCarrier: (id) => cards.get(id)?.carrier ?? null,
     cardState: (id) => cards.get(id)?.state ?? null,
     chiefOfStaffSession: () => d.chiefOfStaffSession?.() ?? null,
+    chiefOfStaffChat: () => d.chiefOfStaffChat?.() ?? null,
     sendHandoff: (s, subj, body, ep) => (d.sendMessage ? d.sendMessage(s, subj, body, ep) : Promise.resolve(false)),
     momentumHandoff: undefined, // Project Momentum typed requests (PR 4132) are not on main yet: "stuck, no handler".
     upsertSummary: async (title, md) => { if (!d.upsertDocument) return null; const r = await d.upsertDocument(summaryDoc?.id ?? null, title, md); if (r) summaryDoc = r; return r; },
-    toChiefOfStaff: async (line) => { const cos = d.chiefOfStaffSession?.(); if (cos && d.sendMessage) await d.sendMessage(cos, 'Focus drift', line, `uf-${crypto.createHash('sha256').update(line).digest('hex').slice(0, 16)}`); },
+    toChiefOfStaff: async (line, subject = 'Focus drift') => { const cos = d.chiefOfStaffSession?.(); if (cos && d.sendMessage) await d.sendMessage(cos, subject, line, `uf-${crypto.createHash('sha256').update(line).digest('hex').slice(0, 16)}`); },
     effort: () => {
       const m = new Map<string, number>();
       for (const s of d.sessions()) { const ck = s.telegramTopicId !== undefined ? `telegram:${s.telegramTopicId}` : null; const p = ck ? projects.find((x) => x.conversationKey === ck) : null; if (p) m.set(p.key, (m.get(p.key) ?? 0) + 1); }

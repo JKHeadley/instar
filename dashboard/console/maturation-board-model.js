@@ -262,6 +262,7 @@ export function measureText(m) {
 const RUNG_WORDS = { dark: 'Off everywhere', 'dry-run': 'Practising, not acting', 'dev-agent-live': 'On for development agents', fleet: 'On by default' };
 const LADDER_STATE_WORDS = {
   'ready-to-advance': 'Has met its numbers; waiting on the review',
+  'condition-open': 'Numbers met; a condition is still open',
   soaking: 'Numbers met; holding them',
   hold: 'A number is off target',
   collecting: 'Not enough data yet',
@@ -275,13 +276,22 @@ const LADDER_STATE_WORDS = {
   composed: 'Moves with its parent feature',
 };
 
-/** The ladder's own facts for a row, from the machine that read them. */
+/** The ladder's own facts for a row. A machine that knows of an open condition goes before one that does not. */
 export function ladderOf(f) {
-  const o = (f.owners || []).find((x) => x.source === 'ladder');
+  const all = (f.owners || []).filter((x) => x.source === 'ladder' && x.facts);
+  const o = all.find((x) => x.facts.openKind) || all[0];
   return o ? o.facts : null;
 }
 
-/** Ready to move up: the ladder says so, on any machine. */
+/** What the design still asks for before the next step, in plain words, with where it says so. */
+export function conditionLine(f) {
+  const c = ladderOf(f) || {};
+  if (!c.openKind) return '';
+  const lead = c.openKind === 'waits-for-operator' ? 'Waits for the operator' : 'Evidence missing';
+  return `${lead}: ${c.openReason} (${c.openSource})`;
+}
+
+/** Ready to move up: the ladder says so, and no machine knows of an open condition. */
 export function readyToMove(features) {
   return features.filter((f) => (ladderOf(f) || {}).state === 'ready-to-advance');
 }
@@ -316,6 +326,7 @@ export function card(f) {
     { label: 'What it does', text: r.purpose || '' },
     { label: 'Where it is', text: ladderLine(f), tone: (ladderOf(f) || {}).state === 'harmed' ? 'bad' : (ladderOf(f) || {}).state === 'ready-to-advance' ? 'ok' : '' },
     { label: 'To move up', text: r.goal || '' },
+    { label: 'Still open', text: conditionLine(f) },
     // warning-path: askLink
     { label: 'Now', text: measureText(r.measure) || r.summary || '', tone: r.measure && r.measure.trend === 'worse' ? 'bad' : r.measure && r.measure.trend === 'better' ? 'ok' : '' },
     { label: 'Plan', text: r.plan || r.nextStep || '' },

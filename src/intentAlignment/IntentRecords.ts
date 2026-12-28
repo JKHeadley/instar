@@ -113,6 +113,8 @@ export function validateIntentRecord(raw: unknown): IntentRecord | null {
       if (r.rankReason !== null && !isStr(r.rankReason, 400)) return null;
       if (typeof r.fallback !== 'boolean') return null;
       if (r.challengeHoldHash !== null && !isStr(r.challengeHoldHash, 128)) return null;
+      const w = r.waits as Record<string, unknown> | null | undefined;
+      if (w && (!isIso(w.since) || typeof w.listed !== 'boolean')) return null;
       return r as unknown as IntentRecord;
     }
     case 'merge':

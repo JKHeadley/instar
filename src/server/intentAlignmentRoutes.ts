@@ -7,7 +7,7 @@
  */
 import { Router, type Request, type Response } from 'express';
 import type { IntentAlignmentRuntime } from '../intentAlignment/runtime.js';
-import { visibleTo, isOpen } from '../intentAlignment/IntentLedger.js';
+import { visibleTo, isOpen, waiting, waitsLate } from '../intentAlignment/IntentLedger.js';
 import { unseal, WORDS_UNAVAILABLE } from '../intentAlignment/SealedQuotes.js';
 import type { IntentRequest, RequestState } from '../intentAlignment/types.js';
 import { REQUEST_STATES } from '../intentAlignment/types.js';
@@ -59,7 +59,7 @@ function requestJson(r: IntentRequest, rt: IntentAlignmentRuntime, withWords: bo
   const out: Record<string, unknown> = {
     id: r.id, aliases: r.aliases, requesterRole: r.role, requester: r.requester, createdAt: r.createdAt, conversationKey: r.conversationKey,
     state: r.state, standingRule: r.standingRule, rank: r.rank, rankReason: r.rankReason, checkedAt: r.checkedAt,
-    lastOutcomeChangeAt: r.lastOutcomeChangeAt, expectedAt: r.expectedAt, dueAt: r.dueAt, link: r.link, ownerSession: r.ownerSession,
+    lastOutcomeChangeAt: r.lastOutcomeChangeAt, expectedAt: r.expectedAt, dueAt: r.dueAt, link: r.link, ownerSession: r.ownerSession, waitsSince: r.waits?.listed ? r.waits.since : null, waitsLate: waitsLate(r, Date.now()),
     repeats: r.repeats, checkIns: r.checkIns, challengedAt: r.challengedAt, confirmedAt: r.confirmedAt, withdrawnAt: r.withdrawnAt,
     evidence: r.evidence,
     sources: r.sources.map((s) => {
@@ -114,12 +114,13 @@ export function mountIntentAlignmentRoutes(router: Router, get: () => IntentAlig
     if (project) list = list.filter((x) => x.link.project === project || x.projectTag === project);
     if (conversation) list = list.filter((x) => x.places.includes(conversation));
     list.sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || (a.createdAt < b.createdAt ? 1 : -1));
+    if (q.waiting === '1') list = waiting(list); // the requests nobody has, the longest wait first
     const body: Record<string, unknown> = { count: list.length, requests: list.slice(offset, offset + limit).map((x) => requestJson(x, r, false)) };
     // A list that is cut says so, and names the question that gives the following ones.
     const end = offset + limit;
     if (list.length > end) {
       const next = new URLSearchParams();
-      for (const k of ['state', 'open', 'project', 'conversation']) if (typeof q[k] === 'string') next.set(k, q[k] as string);
+      for (const k of ['state', 'open', 'project', 'conversation', 'waiting']) if (typeof q[k] === 'string') next.set(k, q[k] as string);
       next.set('limit', String(limit)); next.set('offset', String(end));
       body.notShown = list.length - end;
       body.next = `/intent/requests?${next}`;

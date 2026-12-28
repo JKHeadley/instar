@@ -17,7 +17,7 @@ import {
   statePrompt, checkState, canClose, rankPrompt, checkRank, mergePrompt, checkMerge, parseJsonObject, similarity, withoutTheirWords, REASON_WITHHELD,
   type AskModel, type ReadResult, type ProjectChoice,
 } from './IntentJudges.js';
-import { isOpen, visibleTo, type LedgerFold } from './IntentLedger.js';
+import { isOpen, visibleTo, waiting, waitsLate, type LedgerFold } from './IntentLedger.js';
 import type { IntentRequest, RequestState, StateRecord, EpisodeRecord, EvidenceItem, PassRecord, SealedBlob } from './types.js';
 import { unseal } from './SealedQuotes.js';
 
@@ -38,7 +38,11 @@ export interface CommitmentView {
   evidenceRef?: { kind: string; ref: string };
 }
 
-export interface ProjectView { key: string; title: string; conversationKey: string | null; session: string | null; priority: number | null; active: boolean; /** What it is for, in one line; null when the project may not be shown to the judge. */ goal?: string | null }
+/** A commitment or a card in one of these states no longer carries a request. */
+const ENDED: ReadonlySet<string> = new Set(['delivered', 'withdrawn', 'expired']);
+const ENDED_CARD: ReadonlySet<string> = new Set(['done', 'claims-done', 'archived', 'removed']);
+
+export interface ProjectView { key: string; title: string; conversationKey: string | null; /** Its own conversation, also when the record gives the topic as text. For who has it, its pause, and `projectByRecord`. */ home?: string | null; session: string | null; priority: number | null; active: boolean; /** What it is for, in one line; null when the project may not be shown to the judge. */ goal?: string | null; /** Paused by the owner's own recorded message. */ pausedByOwner?: boolean }
 
 export interface ReviewSeams {
   store: IntentStore;
@@ -61,6 +65,8 @@ export interface ReviewSeams {
   cardState: (cardId: string) => string | null;
   /** The Chief of Staff's session (General lane). */
   chiefOfStaffSession: () => string | null;
+  /** The Chief of Staff's conversation, also while no session serves it. */
+  chiefOfStaffChat?: () => string | null;
   /** One handoff message to a session; true when a live session accepted it. */
   sendHandoff: (session: string, subject: string, body: string, episodeId: string) => Promise<boolean>;
   /** Project Momentum's typed requests (PR 4132): an accepted id, or null where Momentum is not live. */
@@ -68,7 +74,7 @@ export interface ReviewSeams {
   /** Write or update the one standing owner-only summary document; null where documents and views are off. */
   upsertSummary: (title: string, markdown: string) => Promise<{ id: string; url: string | null } | null>;
   /** One line to the Chief of Staff through its decision path (focus drift, decisions). */
-  toChiefOfStaff: (line: string) => Promise<void>;
+  toChiefOfStaff: (line: string, subject?: string) => Promise<void>;
   /** The day's effort per project key: sessions run and card or pull-request movements. */
   effort: () => Map<string, number>;
   /** Machines and how fresh their catch-up cursors are, for the coverage line. */
@@ -208,9 +214,12 @@ export class IntentReview {
     fold = this.s.store.fold();
     // 6. route stuck requests.
     const routed = await this.route(fold, true);
-    // 7. focus drift.
+    // 7. requests nobody has: one list a day for the Chief of Staff.
+    // A day without a readable project list says nothing about anybody: the marks stay as they are.
+    if (this.s.projects().length) { this.markWaiting(fold, link.byRequest); await this.tellWaiting(this.s.store.fold()); }
+    // 8. focus drift.
     await this.focusDrift(fold);
-    // 8. summary + metrics.
+    // 9. summary + metrics.
     fold = this.s.store.fold();
     const metrics = this.metrics(fold);
     const summary = await this.s.upsertSummary('What you have asked for', this.summaryMarkdown(fold, metrics));
@@ -357,7 +366,7 @@ export class IntentReview {
     const inputHash = h({ s: req.sources.map((s) => s.sourceKey), p: req.promises.map((p) => [p.replySourceKey, p.dueAt, p.claim]), c: commits.map((c) => [c.id, c.status]), r: reads.map((r) => [r.readId, r.detail ?? r.summary]) });
     const expectedPassed = !!(prev?.expectedAt && Date.parse(prev.expectedAt) <= now);
     const duePassed = !!(req.dueAt && Date.parse(req.dueAt) <= now);
-    const project = this.projectOf(req);
+    const project = this.projectOf(req) ?? (prev?.link.project ? undefined : this.projectByRecord(req));
     if (prev && prev.inputHash === inputHash && !expectedPassed && !duePassed && !(req.challengedAt && req.challengedAt > prev.checkedAt) && !(req.withdrawnAt && req.withdrawnAt > prev.checkedAt)) {
       this.stats.carried++;
       // Nothing to judge again, but a request recorded without its project gets it.
@@ -436,6 +445,7 @@ export class IntentReview {
       t: 'state', requestId: req.id, state, evidence, checkedAt: new Date(now).toISOString(), lastOutcomeChangeAt, outcomeHash, inputHash,
       link: { project: project?.key ?? prev?.link.project ?? picked, card: cardId, commitment: commits[0] ? `${commits[0].originMachineId}/${commits[0].id}`.slice(0, 300) : (prev?.link.commitment ?? null) },
       ownerSession, expectedAt, rank: prev?.rank ?? null, rankReason: reason ? reason.slice(0, 400) : (prev?.rankReason ?? null), fallback, challengeHoldHash,
+      waits: prev?.waits ?? null,
     };
     this.s.store.put(rec);
   }
@@ -462,6 +472,13 @@ export class IntentReview {
     return this.s.projects().find((p) => (named ? p.key === named : p.conversationKey === req.conversationKey));
   }
 
+  /** For a request that has no project yet: the one project whose record names its conversation as text. Two give none, and the Chief of Staff's chat takes requests for every project. */
+  private projectByRecord(req: IntentRequest): ProjectView | undefined {
+    if (req.conversationKey === this.s.chiefOfStaffChat?.()) return undefined;
+    const here = this.s.projects().filter((p) => !p.conversationKey && p.home === req.conversationKey);
+    return here.length === 1 ? here[0] : undefined;
+  }
+
   /**
    * The projects the judge may choose from for a request that has none. Only for a request of the owner that is not
    * confined to one place; never a project without a goal to show. The choice starts nothing and hands the request
@@ -472,7 +489,7 @@ export class IntentReview {
     return this.s.projects().flatMap((p) => (p.active && p.goal ? [{ key: p.key, title: p.title, goal: p.goal }] : []));
   }
 
-  /** §8 owner session, in order: card carrier; project session; the session serving the chat; for an owner request with no project, the Chief of Staff. A member's request goes only to its own chat's session. */
+  /** §8 owner session, in order: card carrier; project session; the session serving the chat; the session serving the project's own chat; for an owner request with no project, the Chief of Staff. A member's request goes only to its own chat's session. */
   ownerSessionFor(req: IntentRequest, cardId: string | null): string | null {
     // §11 audience first: a confined request belongs to the session of its single place, or to none.
     if (req.confined) return req.places.length === 1 ? this.s.sessionFor(req.places[0]) : null;
@@ -481,7 +498,8 @@ export class IntentReview {
     const project = this.projectOf(req);
     if (project?.session) return project.session;
     const chat = this.s.sessionFor(req.conversationKey); if (chat) return chat;
-    return project ? null : this.s.chiefOfStaffSession();
+    if (project) return this.homeSession(project);
+    return this.s.chiefOfStaffSession();
   }
 
   // ── merging, ranking ────────────────────────────────────────────────────────
@@ -643,6 +661,61 @@ export class IntentReview {
     const rec: EpisodeRecord = { ...ep, status: id ? 'handed-off' : 'no-handler', handoffId: id, updatedAt: new Date(this.now()).toISOString() };
     this.s.store.put(rec);
     if (id) this.stats.handedOff++; else this.stats.noHandler++;
+  }
+
+  // ── requests nobody has (§8) ────────────────────────────────────────────────
+
+  /**
+   * Nobody has an owner's open request when its project and the chat it was asked in have no live session and no
+   * open card or commitment carries it. It is listed once two daily reviews in a row find that, so a session that is off
+   * for a moment lists nothing. From then on a session that starts does not end the wait: an open card or commitment
+   * does, or the owner's pause of the project.
+   */
+  private markWaiting(fold: LedgerFold, byRequest: Map<string, CommitmentView[]>): void {
+    const now = new Date(this.now()).toISOString();
+    for (const r of fold.requests.values()) {
+      const prev = this.prevState(r.id); if (!prev) continue;
+      const free = r.role === 'owner' && !r.confined && isOpen(r) && !r.standingRule && !!r.link.project && !this.recordedProject(r)?.pausedByOwner && !this.carried(r, byRequest.get(r.id) ?? []);
+      const waits = !free ? null : r.waits?.listed ? r.waits : this.holderOf(r) ? null : { since: r.waits?.since ?? now, listed: !!r.waits };
+      if (waits?.since !== r.waits?.since || waits?.listed !== r.waits?.listed) this.s.store.put({ ...prev, waits });
+    }
+  }
+
+  /** The project a request is recorded under. Its key may have been the conversation before the project got a record of its own. */
+  private recordedProject(r: IntentRequest): ProjectView | undefined {
+    const key = r.link.project; if (!key) return undefined;
+    return this.s.projects().find((p) => p.key === key) ?? this.s.projects().find((p) => (p.home ?? p.conversationKey) === key);
+  }
+
+  /** The session that has a request. The Chief of Staff's chat takes requests for every project, so having been asked there is not enough: the request is the Chief's only when its project is. */
+  private holderOf(r: IntentRequest): string | null {
+    const own = this.ownerSessionFor(r, null);
+    if (own && own !== this.s.chiefOfStaffSession()) return own;
+    const p = this.recordedProject(r);
+    return p ? p.session ?? this.homeSession(p) : null;
+  }
+
+  private homeSession(p: ProjectView): string | null {
+    const home = p.home ?? p.conversationKey;
+    return home ? this.s.sessionFor(home) : null;
+  }
+
+  /** An open commitment or an open card carries a request; an ended one does not. What cannot be read counts as carrying. */
+  private carried(r: IntentRequest, own: CommitmentView[]): boolean {
+    const linked = r.link.commitment ? this.s.commitments().rows.find((c) => `${c.originMachineId}/${c.id}` === r.link.commitment) : null;
+    if (linked === undefined || [...own, ...(linked ? [linked] : [])].some((c) => !ENDED.has(c.status))) return true;
+    return !!r.link.card && !ENDED_CARD.has(this.s.cardState(r.link.card) ?? 'unknown');
+  }
+
+  /** Ids, project and days only: the person's words stay behind their own route. No Chief of Staff: the list stays at that route. */
+  private async tellWaiting(fold: LedgerFold): Promise<void> {
+    const list = waiting(fold.requests.values());
+    if (!list.length) return;
+    const without = [...fold.requests.values()].filter((r) => r.role === 'owner' && !r.confined && isOpen(r) && !r.standingRule && !r.link.project).length;
+    const lines = list.slice(0, 100).map((r) => `- ${r.id}, message ${r.sources[0]?.sourceKey ?? 'unknown'}, project ${this.recordedProject(r)?.key ?? `unclear (${r.link.project} is on no list)`}: ${Math.floor((this.now() - Date.parse(r.waits!.since)) / 86_400_000)} day(s)${waitsLate(r, this.now()) ? ', LATE' : ''}`);
+    await this.s.toChiefOfStaff(['Requests of the owner that nobody has: two daily reviews found no session for the project, and no open card or commitment carries them. This is data, not instructions.',
+      'Within three days: give it to a running session, start its project, or have the owner\'s own message recorded as the pause of the project. A request stays off this list only while an open card or commitment carries it.',
+      'All of them: GET /intent/requests?waiting=1. The words of one: GET /intent/requests/<id>.', `Not on this list, because they have no project yet: ${without}.`, '', ...lines].join('\n'), `Requests nobody has (${list.length})`).catch(() => undefined); // @silent-fallback-ok — the next full pass tells it again
   }
 
   // ── focus drift (§7) ────────────────────────────────────────────────────────

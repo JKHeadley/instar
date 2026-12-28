@@ -3,6 +3,7 @@ import { el, setKids, pageHead, section, note, cardProofHeaders, arrivalScroll, 
 import { sendPageAct } from './owner-send.js';
 import { plainReferenceText, verifiedDisplayName } from './display-identity.js';
 import { topicNameMap } from './topic-names.js';
+import { conversationHref } from './projects-model.js';
 
 async function request(url, options = {}) {
   const response = await fetch(url, { ...options, headers: { Authorization: `Bearer ${localStorage.getItem('instar_token') || ''}`,
@@ -24,6 +25,12 @@ function computerLinks(ids, listed, names) {
   const link = (href, text) => el('a', { href, style: 'display:inline-flex;align-items:center;min-height:44px;margin-right:16px', text });
   return el('p', { style: 'margin:0 0 4px' }, silent.length ? silent.map((id) => link(`${MACHINES_PAGE}?m=${encodeURIComponent(id)}`,
     name(id) ? `Open ${name(id)}` : nameless.length > 1 ? `Open unnamed computer ${nameless.indexOf(id) + 1}` : 'Open the affected computer')) : link(MACHINES_PAGE, 'See machines'));
+}
+/** The way into the conversation a notice is about, only when this reader's own list shows that conversation. */
+function noticeLink(topicId, shown, names) {
+  if (!shown.has(String(topicId))) return '';
+  return el('a', { class: 'btn-primary btn-inline', style: 'min-height:44px', href: conversationHref(`telegram:${topicId}`),
+    text: names[topicId] ? `Open “${names[topicId]}”` : 'Open the conversation' });
 }
 /** `feed` is null when the notices were not read, `choices` false when the choices were not: neither gets a tile. */
 export function notificationsGlanceSpec(feed, activate = {}, choices = true) {
@@ -71,6 +78,7 @@ export async function renderNotifications(main, ctx, view) {
     // What arrived is shown even when the other half did not.
     const status = choicesRead.data, feed = noticesRead.data;
     const topicNames = topicNameMap(topics);
+    const shownTopics = new Set((Array.isArray(topics?.data?.topics) ? topics.data.topics : []).map((row) => String(row?.topicId)));
     const listed = new Set((Array.isArray(pool?.machines) ? pool.machines : []).map((m) => m?.machineId));
     const machineNames = Object.fromEntries((Array.isArray(pool?.machines) ? pool.machines : [])
       .filter((m) => m && typeof m.machineId === 'string' && typeof m.nickname === 'string').map((m) => [m.machineId, m.nickname]));
@@ -102,6 +110,8 @@ export async function renderNotifications(main, ctx, view) {
         catch (error) { feedback.textContent = error.message; }
       } }));
       noticeCards.append(row);
+      const open = noticeLink(item.topicId, shownTopics, topicNames);
+      if (open) row.querySelector(':scope > small').after(open);
     }
     if (feed?.hasMore) notices.append(el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Older notices', onclick: () => renderNotifications(main, ctx, { unread: notificationView.unread, cursors: feed.nextCursors }) }));
     if (notificationView.cursors) notices.append(el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Newest notices', onclick: refresh }));

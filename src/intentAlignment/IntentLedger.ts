@@ -67,7 +67,7 @@ export function foldLedger(records: Iterable<IntentRecord>): LedgerFold {
         conversationKey: rc.conversationKey, projectTag: a.projectTag ?? null, standingRule: a.kind === 'standing-rule',
         sources: [], promises: [], state: a.kind === 'standing-rule' ? 'standing-rule' : rc.status === 'unknown' ? 'unknown' : 'open',
         evidence: [], checkedAt: null, lastOutcomeChangeAt: null, link: { project: null, card: null, commitment: null },
-        ownerSession: null, expectedAt: null, rank: null, rankReason: null, priorityWeight: 0, repeats: 0, checkIns: 0,
+        ownerSession: null, waits: null, expectedAt: null, rank: null, rankReason: null, priorityWeight: 0, repeats: 0, checkIns: 0,
         challengedAt: null, confirmedAt: null, withdrawnAt: null, dueAt: a.dueAt ?? null, places: [], confined: false,
       });
     }
@@ -124,7 +124,7 @@ export function foldLedger(records: Iterable<IntentRecord>): LedgerFold {
     if (req.checkedAt && req.checkedAt > st.checkedAt) continue;
     req.state = req.standingRule && st.state !== 'withdrawn' ? 'standing-rule' : st.state;
     req.evidence = st.evidence; req.checkedAt = st.checkedAt; req.lastOutcomeChangeAt = st.lastOutcomeChangeAt;
-    req.link = st.link; req.ownerSession = st.ownerSession; req.expectedAt = st.expectedAt; req.rank = st.rank; req.rankReason = st.rankReason;
+    req.link = st.link; req.ownerSession = st.ownerSession; req.waits = st.waits ?? null; req.expectedAt = st.expectedAt; req.rank = st.rank; req.rankReason = st.rankReason;
   }
   // A challenge reopens at once (§3 floors), before any review: a done request challenged later is not done.
   for (const req of requests.values()) {
@@ -138,6 +138,14 @@ export function foldLedger(records: Iterable<IntentRecord>): LedgerFold {
 export function visibleTo(req: Pick<IntentRequest, 'places'>, canRead: (conversationKey: string) => boolean): boolean {
   return req.places.length > 0 && req.places.every((p) => canRead(p));
 }
+
+/** The requests nobody has, the longest wait first. */
+export function waiting(requests: Iterable<IntentRequest>): IntentRequest[] {
+  return [...requests].filter((r) => r.waits?.listed && isOpen(r)).sort((a, b) => (a.waits!.since + a.createdAt < b.waits!.since + b.createdAt ? -1 : 1));
+}
+
+/** A request may wait three days; then the list calls it late. */
+export const waitsLate = (r: Pick<IntentRequest, 'waits'>, now: number): boolean => !!r.waits?.listed && now - Date.parse(r.waits.since) > 3 * 86_400_000;
 
 /** Is a request open for routing and review (not closed)? */
 export function isOpen(req: Pick<IntentRequest, 'state'>): boolean {
