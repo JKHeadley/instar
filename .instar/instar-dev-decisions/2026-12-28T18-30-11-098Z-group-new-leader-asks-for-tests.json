@@ -1,0 +1,119 @@
+{
+  "ts": "2026-12-28T18:30:11.098Z",
+  "slug": "group-new-leader-asks-for-tests",
+  "headCommit": "b1de7ccfac3d028d9c8a17c7e902cfc65213a1be",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 103,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/monitoring/GreenPrAutoMerger.ts",
+      "src/monitoring/greenPrAutomergeWiring.ts",
+      "src/monitoring/greenPrLogic.ts",
+      "src/monitoring/greenPrOpenPrList.ts"
+    ],
+    "addedLines": 90,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0232144ceccb9bd273cad2c50cfb4c265961a216d16247bafcdee58e8b427357",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/integration/green-pr-watcher-paging.test.ts",
+      "howCaught": "Six starts in a row with one waiting change must leave exactly one queued test in the real service; a second one turns the case red."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One small chain of early looks, one rule about main, one time field from GitHub, and cases on both sides of each.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T18-29-13-689Z-group-new-leader-asks-for-tests-2b10c12b.json",
+      "hash": "96339dcdc0cf4d4d30b000af4ff532ad97137fac",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-new-leader-asks-for-tests.md",
+      "hash": "8d4c43b9683cdc83ec5cd6be44012eb865a792d9",
+      "stagedHash": "8d4c43b9683cdc83ec5cd6be44012eb865a792d9"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 161
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 65
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1083
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "cb0c70b12fc3681ba44f005745060b5109582cf5",
+        "stagedBlob": "45001c3392b23515532036811f8403a9702ef248"
+      },
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 75,
+        "deleted": 8,
+        "baseBlob": "effc7269c7578a75c79cbaf778949e1f3a2e5890",
+        "stagedBlob": "e1b12593ef63766ddbdf708ff01cbba4e3842194"
+      },
+      {
+        "path": "src/monitoring/greenPrAutomergeWiring.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "915e7df1f8352969f6fa1b8039b906375f76d45c",
+        "stagedBlob": "7b17d95e4adabc1f7e4f09b973377748c5707006"
+      },
+      {
+        "path": "src/monitoring/greenPrLogic.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "c5eac5621d7f5c6e01ae991e9591c9828d7936eb",
+        "stagedBlob": "50ca27c8c38bc910445ff82928c3a2d2872ff4ee"
+      },
+      {
+        "path": "src/monitoring/greenPrOpenPrList.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "43e357de5e17ed0ebb3a32f20d5857e7846579e5",
+        "stagedBlob": "fe9ebc23f939baf1bbedb7de79e0b482322aa150"
+      }
+    ]
+  }
+}

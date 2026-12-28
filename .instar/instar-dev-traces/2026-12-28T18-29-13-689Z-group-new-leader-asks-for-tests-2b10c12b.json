@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-new-leader-asks-for-tests",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T18:29:13.689Z",
+  "artifactPath": "upgrades/side-effects/group-new-leader-asks-for-tests.md",
+  "artifactSha256": "67f6ac4864712629e364b15a555dbf599dd2358ce83164a392e9d1e32d68157c",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/monitoring/greenPrAutomergeWiring.ts",
+    "src/monitoring/greenPrLogic.ts",
+    "src/monitoring/greenPrOpenPrList.ts",
+    "tests/e2e/green-pr-watcher-paging-alive.test.ts",
+    "tests/helpers/watcher-paging-fixture.ts",
+    "tests/integration/green-pr-watcher-paging.test.ts",
+    "tests/unit/green-pr-automerge-wiring.test.ts",
+    "tests/unit/green-pr-local-floor.test.ts",
+    "tests/unit/green-pr-open-pr-list.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One small chain of early looks, one rule about main, one time field from GitHub, and cases on both sides of each.",
+  "eli16Path": "upgrades/side-effects/new-leader-asks-for-tests.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-new-leader-asks-for-tests.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0232144ceccb9bd273cad2c50cfb4c265961a216d16247bafcdee58e8b427357",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T18:29:14.343Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/integration/green-pr-watcher-paging.test.ts",
+      "howCaught": "Six starts in a row with one waiting change must leave exactly one queued test in the real service; a second one turns the case red."
+    }
+  }
+}

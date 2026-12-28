@@ -155,6 +155,13 @@ describe('listOpenPrRowsPaged — every page, proven complete (watcher paging)',
     expect(stats[0]).toMatchObject({ prsSeen: 3, authored: 3, duplicates: 1 });
   });
 
+  it('a PR listed twice whose only difference is the time of its last change is kept once, with that time', async () => {
+    const at = (updatedAt: string) => node(2, 'me', { updatedAt } as Partial<GqlOpenPrListNode>);
+    const gh = pagedGh([page([node(1), at('2026-12-01T00:00:00Z')], 'c1'), page([at('2026-12-01T00:00:09Z')], null)]);
+    const rows = await listOpenPrRowsPaged(gh.exec, 'o/r');
+    expect(rows.map((r) => [r.number, r.updatedAt])).toEqual([[1, ''], [2, '2026-12-01T00:00:00Z']]);
+  });
+
   it.each([
     ['a different head', { headRefOid: 'moved' }],
     ['a different author', { author: { __typename: 'User', login: 'someone-else' } }],
