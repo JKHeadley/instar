@@ -68,6 +68,7 @@ import { BASELINE_PROCESS_PATTERNS, CLAUDE_FILE_WATCHER_PATTERN, CLAUDE_TOOL_SHE
 import { chunkLiteralForTmux, buildLiteralSendArgs, noteLiteralSend, withLiteralSendSource, currentLiteralSendSource } from './tmuxLiteralSend.js';
 import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from './safeErrorDetail.js';
 import { isReadyPromptTail, classifyPaneReadiness, paneShowsDialogFooter, tailHasPromptEvidence, tailShowsComposerWithText, type PaneReadiness } from './claudeReadinessProbe.js';
+import { isPassingKeyRefusal, keyRefusal } from './openMenu.js';
 import { answerAccountOwnerDialog, paneShowsAccountOwnerDialog, MAX_OWNER_DIALOG_ATTEMPTS } from './accountOwnerDialog.js';
 import { markerCarry } from './MomentumWakeReceipt.js';
 import { RerouteRefusedError } from './rerouteRefusedError.js';
@@ -14030,7 +14031,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         if (fired.status === 'refused') {
           // A newer inject is mid-submit on this pane; its Enter is about to land.
           // Not a failure: keep polling without reporting one (CMT-2537).
-          const transient = fired.reason === 'injection-in-flight' || fired.reason === 'shutting-down';
+          const transient = isPassingKeyRefusal(fired.reason);
           if (transient && transientRechecks < markerCheckSchedule.length) {
             transientRechecks += 1;
             setTimeout(() => runCheck(attempt), 500);
@@ -14340,6 +14341,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (this.injectionSequencer().isBusy(tmuxSession)) {
       return { status: 'refused', reason: 'injection-in-flight' };
     }
+    // Nothing waits between this look and the key below.
+    const refusal = keyRefusal(this.captureOutput(tmuxSession, 40));
+    if (refusal) return { status: 'refused', reason: refusal };
     const reportKeyTailFailure = (err: unknown): void => {
       console.error(`[SessionManager] fireStuckInputRecovery second Enter for "${tmuxSession}" attempt ${attempt} failed: ${err instanceof Error ? err.message : String(err)}`);
     };
@@ -14411,6 +14415,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
       return (async () => {
         await injectionDelay(150);
         beforeDelayedKey?.();
+        // The first Enter may have opened a question; the second must not answer it.
+        if (keyRefusal(this.captureOutput(target.replace(/^=/, '').replace(/:$/, ''), 40))) return;
         withSyncOp(() => execFileSync(tmuxPath, ['send-keys', '-t', secondTarget, 'Enter'], { encoding: 'utf-8', timeout: 5000 }));
       })();
     }

@@ -24,6 +24,9 @@ const failPasteFor = new Set<string>();
 const deadSessions = new Set<string>();
 /** tmux session name → its tmux session id ($N), for the delayed-Enter targeting test. */
 const sessionIds = new Map<string, string>();
+/** What a pane shows; a function, so that a menu can open between two looks. Without an entry: our text left in the box. */
+const panes = new Map<string, () => string>();
+const DRAFT_LEFT = ['──────────', '❯ [telegram:1] 1. Yes, first message', '  2. No, not this one', '──────────', '  bypass permissions on'].join('\n');
 
 vi.mock('node:child_process', async () => {
   const actual = await vi.importActual<typeof import('node:child_process')>('node:child_process');
@@ -38,6 +41,10 @@ vi.mock('node:child_process', async () => {
     if (args[0] === 'display-message' && args[4] === '#{session_id}') {
       const target = String(args[3] ?? '').replace(/^=/, '').replace(/:$/, '');
       return sessionIds.get(target) ?? '';
+    }
+    if (args[0] === 'capture-pane') {
+      const pane = panes.get(String(args[2] ?? '').replace(/^=/, '').replace(/:$/, ''));
+      return pane ? pane() : DRAFT_LEFT;
     }
     if (args[0] === 'has-session') {
       const target = String(args[2] ?? '').replace(/^=/, '');
@@ -98,6 +105,7 @@ describe('session injection submits on awaited timers, one writer per pane (CMT-
     failPasteFor.clear();
     deadSessions.clear();
     sessionIds.clear();
+    panes.clear();
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-async-submit-'));
     const state = new StateManager(path.join(tmpDir, 'state'));
     const config: SessionManagerConfig = {
@@ -206,6 +214,32 @@ describe('session injection submits on awaited timers, one writer per pane (CMT-
     expect(keys('claude-a')).toEqual(['paste([telegram:1] first message)']);
     await vi.advanceTimersByTimeAsync(1000);
     expect(manager.fireStuckInputRecovery('claude-a', 0)).toEqual({ status: 'attempted' });
+  });
+
+  it('no rung of the recovery ladder presses a key on an open menu or on a screen nobody can read', async () => {
+    frameworks.set('claude-a', 'claude-code');
+    panes.set('claude-a', () => ' Do you want to proceed?\n ❯ 1. Yes\n   2. No\n esc to cancel');
+    for (const rung of [0, 1, 2, 3]) {
+      expect(manager.fireStuckInputRecovery('claude-a', rung)).toEqual({ status: 'refused', reason: 'menu-open' });
+    }
+    panes.set('claude-a', () => '');
+    expect(manager.fireStuckInputRecovery('claude-a', 0)).toEqual({ status: 'refused', reason: 'pane-unreadable' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(keys('claude-a')).toEqual([]);
+    // The menu closed and the draft is still there: the same rung goes out.
+    panes.delete('claude-a');
+    expect(manager.fireStuckInputRecovery('claude-a', 0)).toEqual({ status: 'attempted' });
+    expect(keys('claude-a')).toEqual(['Enter']);
+  });
+
+  it('a menu that opens after the first Enter does not get the second one', async () => {
+    frameworks.set('claude-a', 'claude-code');
+    // The first Enter answers a menu it knows; what opens after it is another question.
+    panes.set('claude-a', () => ' Resume this session?\n ❯ 1. Resume from summary (instant, recommended)\n   2. Resume full session as-is\n esc to cancel');
+    expect(manager.fireStuckInputRecovery('claude-a', 3)).toEqual({ status: 'attempted' });
+    panes.set('claude-a', () => ' Do you want to proceed?\n ❯ 1. Yes\n   2. No\n esc to cancel');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(keys('claude-a')).toEqual(['Enter']);
   });
 
   it('a paste that fails still returns false synchronously, and frees the pane', () => {

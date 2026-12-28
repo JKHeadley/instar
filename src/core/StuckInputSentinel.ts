@@ -78,6 +78,7 @@ import { timedSync } from '../monitoring/timedSync.js';
 import path from 'node:path';
 import type { SessionManager } from './SessionManager.js';
 import { CLAUDE_WORKING_INDICATORS } from './claudeActivityIndicators.js';
+import { isPassingKeyRefusal, menuForbidsEnter } from './openMenu.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { SessionRecoveryChannel, type RecoveryTier } from './SessionRecoveryChannel.js';
 import {
@@ -541,7 +542,9 @@ export class StuckInputSentinel {
       if (composer === 'unknown') return;
       stuckText = composer === 'present' ? codexMarker : null;
     } else {
-      stuckText = this.extractPromptText(pane);
+      // An open menu paints `❯` on its focused row. Nobody typed that row, and Enter would choose it:
+      // no key, except on the two menus openMenu.ts knows.
+      stuckText = menuForbidsEnter(pane) ? null : this.extractPromptText(pane);
     }
 
     if (!stuckText) {
@@ -659,8 +662,9 @@ export class StuckInputSentinel {
     // writes no event; the next tick re-checks the pane. This cannot loop
     // forever: a pane is busy only while real messages submit, and its queue
     // is bounded (InjectionSequencer DEFAULT_PANE_QUEUE_DEPTH, ~15 s at most).
-    // Likewise while the server shuts down: nothing is wrong with the session.
-    if (outcome === 'refused' && (errMsg === 'injection-in-flight' || errMsg === 'shutting-down')) return;
+    // Likewise while the server shuts down, and when a menu opened or the screen could not be read in the
+    // moment before the key: nothing is wrong with the message.
+    if (outcome === 'refused' && isPassingKeyRefusal(errMsg)) return;
     if (outcome === 'refused') {
       existing.consecutiveRefusals = (existing.consecutiveRefusals ?? 0) + 1;
       const firstRefusal = !existing.refusalLogged;
