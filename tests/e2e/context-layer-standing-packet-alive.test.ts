@@ -124,6 +124,10 @@ describe('standing packet — alive on the production init path', () => {
     const src = fs.readFileSync(path.join(ROOT, 'src/commands/server.ts'), 'utf-8');
     expect(src).toContain("const { wireStandingPacket } = await import('../monitoring/contextLayers/standingPacketBoot.js');");
     expect(src).toContain('try { clearStagedStandingPackets(config.stateDir); }');
+    // What the operator approved reaches the packet: asked at each build, because the registry is built later.
+    expect(src).toContain("approvedPurpose: (key) => _approvedPurpose?.(key) ?? { status: 'missing' },");
+    expect(src).toContain('const rows = layers.standingPacket()?.rows ?? shadowRowSource(topicMemory as never);');
+    expect(src).toContain("_approvedPurpose = createProjectAnchorLookup({ listProjects: () => initiativeTracker.list({ kind: 'project' }), readApproved: readRegistryApprovedProjectAnchor });");
     expect(src).toContain('const standingPacket = _contextLayers?.standingPacket()?.packetForSession(topicId) ?? null;');
     expect(src).toMatch(/const standingPacket = liveConfig\.get<boolean>\('contextBudget\.compactionRecovery\.enabled', true\) !== false\n\s+\? \(_contextLayers\?\.standingPacket\(\)\?\.packetForSession\(topicId\) \?\? null\)/);
     expect(src).toContain('contextContent = topicMemory.formatContextForSession(topicId, 50, { standingPacket });');

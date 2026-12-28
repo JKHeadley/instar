@@ -90,6 +90,39 @@ describe('standing packet — real AgentServer', () => {
     expect(JSON.stringify(caps.body)).toContain('GET /topic/:id/standing-packet');
   });
 
+  it('shows on top the purpose he approved, else his own sentence an agent chose, else none; a sentence he did not write is not shown', async () => {
+    const b = await boot({ layers: true });
+    b.layers!.attachUserCorpus(new UserCorpus({ store: b.layers!.store, rows: b.topicMemory, isOperator: ({ senderKey }) => senderKey === 'telegram:42', machine: 'm_it' }));
+    const say = (messageId: number, telegramUserId: number, origin?: 'imported') => b.topicMemory.insertMessage({ messageId, topicId: T + 1, text: 'Hello.\nWe should\nkeep the \u201clemon\u201d tree alive, always.', fromUser: true, telegramUserId, timestamp: '2026-11-10T04:30:00.000Z', sessionName: null, ...(origin ? { origin } : {}) });
+    say(30, 42); say(31, 7); say(32, 42, 'imported');
+    let approved: string | null = null;
+    const stager = wireStandingPacket({
+      layers: b.layers!, stateDir: b.stateDir, topicMemory: b.topicMemory, sessions: () => [], debounceMs: 60_000,
+      approvedPurpose: (key) => (approved && key === `telegram:${T}` ? { status: 'resolved', projectId: 'garden', anchor: { revision: 1, purpose: approved, sourceMessages: [], done: [], outOfScope: [] } } : { status: 'missing' }),
+    });
+    stops.push(() => stager.stop());
+    const top = () => {
+      expect(stager.stageNow(String(T)).ok).toBe(true);
+      return fs.readFileSync(path.join(standingPacketDir(b.stateDir), `${T}.md`), 'utf-8').split('--- ANCHOR: what this topic is for ---\n')[1].split('\n')[0];
+    };
+    const choose = (messageId: number) => fs.writeFileSync(path.join(b.stateDir, 'state', 'purpose-sentences.json'), JSON.stringify([{ topicId: T, messageTopicId: T + 1, messageId, words: 'keep the "lemon" tree alive' }]));
+    fs.mkdirSync(path.join(b.stateDir, 'state'), { recursive: true });
+    expect(top()).toBe('absent: no purpose is shown for this topic (none is recorded). Do not take its first message for one.');
+    for (const his of [30, 32]) {
+      choose(his);
+      // The day where he lives, not the day in London.
+      expect(top()).toBe(`"…keep the \u201clemon\u201d tree alive…" (the operator's own words, message ${his} of November 9, 2026 in conversation ${T + 1}; chosen by an agent, not approved by the operator as the purpose)`);
+    }
+    // Who asks what a session will see is told the same.
+    const view = await auth(request(b.server.getApp()).get(`/topic/${T}/standing-packet`));
+    expect(view.body.sections.find((s: { key: string }) => s.key === 'anchor')).toMatchObject({ present: true });
+    choose(31);
+    expect(top()).toBe('absent: no purpose is shown for this topic (the sentence chosen for it does not stand in message #31 of the operator). Do not take its first message for one.');
+    choose(30);
+    approved = 'A garden that lives.';
+    expect(top()).toBe('Approved by the operator as the purpose: "A garden that lives."');
+  });
+
   it('a protected reference that no longer matches its TopicMemory row fails verification, is never staged, and is counted', async () => {
     const b = await boot({ layers: true });
     const store = b.layers!.store;
@@ -163,7 +196,8 @@ describe('standing packet — real AgentServer', () => {
     }
 
     it('the first packet already has all his lasting messages, the newest as well', async () => {
-      const { build } = await takenOver();
+      // The clock stands still: what is read is the question here. The next case is about the time limit.
+      const { build } = await takenOver(() => Date.UTC(2026, 10, 10));
       expect(build()).toEqual({ rules: [N, 300, 1], missing: 0 });
     });
 
