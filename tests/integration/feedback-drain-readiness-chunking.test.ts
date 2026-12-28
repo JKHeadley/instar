@@ -5,6 +5,7 @@
  * service, and one tick makes several bounded model calls up to the authority's
  * maxBatch.
  */
+import { agreeToStore, candidatesShown } from '../fixtures/agreedReports.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -38,9 +39,10 @@ describe('feedback drain readiness chunking — HTTP + production wiring', () =>
       clusterId: `cluster-chunk-${String(i).padStart(2, '0')}`, title: `Scheduler regression ${i}`, type: 'bug', reportCount: 2,
       createdAt: '2026-09-01T00:00:00Z', updatedAt: '2026-09-02T00:00:00Z',
     })}\n`).join(''));
+    agreeToStore(stateDir);
     const intelligence: IntelligenceProvider = {
       evaluate: async (prompt, options) => {
-        const packet = JSON.parse(prompt.slice(prompt.indexOf('Candidates: ') + 12)) as Array<{ clusterId: string }>;
+        const packet = candidatesShown(prompt, canonical);
         calls.push(packet.length);
         await new Promise((resolve) => setTimeout(resolve, 5 * packet.length));
         options?.onModel?.({ model: 'gpt-6-astra', framework: 'codex-cli' });

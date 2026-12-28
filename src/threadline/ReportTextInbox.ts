@@ -1,7 +1,8 @@
 /**
  * The collecting agent's side of approved report texts: keeps a text, takes it back, and
- * says which. Off unless `feedback.receiveTexts` is true. No model or session reads the folder;
- * the owner reads the texts on the dashboard after the PIN.
+ * says which. Off unless `feedback.receiveTexts` is true. The sorting of reports gives a
+ * model the texts whose owner allowed an AI to read them (feedback-factory/agreedReports.ts); nothing else reads the
+ * folder, and the owner reads the texts on the dashboard after the PIN.
  *
  * One file per sender and report under `state/machine-local/`, a folder that backups, git-sync, commits and the file
  * routes already refuse. A withdrawal REPLACES the text in the same file, so a later copy finds the refusal, also after

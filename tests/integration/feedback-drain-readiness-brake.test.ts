@@ -5,6 +5,7 @@
  * the operator's approval, and nothing said which check failed. Replayed with the real
  * candidates and a real recorded gpt-6-astra reply.
  */
+import { agreeToStore } from '../fixtures/agreedReports.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -40,6 +41,7 @@ describe('feedback drain readiness brake — HTTP + production wiring', () => {
     fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'brake', authToken: AUTH, dashboardPin: PIN }));
     fs.writeFileSync(path.join(canonical, 'feedback.jsonl'), '');
     fs.writeFileSync(path.join(canonical, 'clusters.jsonl'), fixture.candidates.map((c) => `${JSON.stringify(c)}\n`).join(''));
+    agreeToStore(stateDir);
     const intelligence: IntelligenceProvider = {
       evaluate: async (_prompt, options) => {
         options?.onModel?.({ model: reply.model, framework: 'codex-cli' });

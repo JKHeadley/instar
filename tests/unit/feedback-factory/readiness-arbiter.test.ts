@@ -63,6 +63,19 @@ describe('FeedbackReadinessArbiter', () => {
     expect(decision.outcome).toBe('escalate-human');
   });
 
+  it('names no group by its number, neither as candidate nor as evidence, and takes the answer back to it', async () => {
+    let prompt = '';
+    const sealed = { ...candidate, clusterId: 'cluster-sealed-heading', evidenceIds: ['cluster:cluster-sealed-heading'] };
+    const [decision] = await new FeedbackReadinessArbiter({ evaluate: async (p, options) => {
+      prompt = p;
+      options?.onModel?.({ model: 'claude-fable-5', framework: 'claude-code' });
+      const [shown] = JSON.parse(p.slice(p.indexOf('Candidates: ') + 12)) as Array<{ clusterId: string; evidenceIds: string[] }>;
+      return JSON.stringify({ decisions: [{ clusterId: shown.clusterId, outcome: 'ready', confidence: 0.9, reasonCodes: ['x'], evidenceIds: shown.evidenceIds }] });
+    } }).decideBatch(authority, [sealed]);
+    expect(prompt).not.toMatch(/sealed/i);
+    expect(decision).toMatchObject({ clusterId: sealed.clusterId, outcome: 'ready', evidenceIds: sealed.evidenceIds });
+  });
+
   it('rejects held, changed ids, uncited evidence, and wrong resolved models', async () => {
     await expect(new FeedbackReadinessArbiter(provider({ decisions: [{ ...candidate, outcome: 'held', confidence: 1, reasonCodes: ['x'], evidenceIds: ['feedback:1'] }] })).decideBatch(authority, [candidate])).rejects.toThrow('forbidden outcome');
     await expect(new FeedbackReadinessArbiter(provider({ decisions: [{ clusterId: 'other', outcome: 'ready', confidence: 1, reasonCodes: ['x'], evidenceIds: ['feedback:1'] }] })).decideBatch(authority, [candidate])).rejects.toThrow('changed or duplicated');

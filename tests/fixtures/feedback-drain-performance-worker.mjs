@@ -1,3 +1,4 @@
+import { everyGroupAgreed } from './agreedReports.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -26,6 +27,7 @@ try {
 
 const started = Date.now();
 const processing = new FeedbackProcessingService({ dataDir: dir });
+const agreedTexts = everyGroupAgreed(processing);
 let clusteringMs = 0;
 const processProjected = processing.processProjected.bind(processing);
 processing.processProjected = (records) => {
@@ -52,7 +54,7 @@ for (const clusterId of ['oldest-eligible', 'newer-eligible']) {
 const consumed = [];
 const tracker = new InitiativeTracker(dir);
 const productionConsumer = new FeedbackInitiativeConsumer(tracker);
-const service = new FeedbackDrainService({ store, processing, consumer: { consume: async (work) => {
+const service = new FeedbackDrainService({ store, processing, agreedTexts, consumer: { consume: async (work) => {
   consumed.push(work.feedbackWorkKey);
   return productionConsumer.consume(work);
 } },

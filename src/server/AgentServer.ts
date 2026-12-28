@@ -129,6 +129,7 @@ import {
   followMeBackoffKey,
 } from '../coordination/FollowMeConsumerBackoffStore.js';
 import { CutoverReadiness } from '../feedback-factory/cutoverReadiness.js';
+import { readAgreedTexts } from '../feedback-factory/agreedReports.js';
 import { InboxDrainer } from '../feedback-factory/inbox/InboxDrainer.js';
 import { resolveInboxBlobToken, DEFAULT_INBOX_BLOB_TOKEN_ENV, DEFAULT_INBOX_BLOB_TOKEN_VAULT_KEY } from '../feedback-factory/inbox/resolveInboxBlobToken.js';
 import { BlobInboxClient } from '../feedback-factory/inbox/BlobInboxClient.js';
@@ -5393,6 +5394,7 @@ export class AgentServer {
         service = new FeedbackDrainService({
           store,
           processing: this.feedbackProcessing,
+          agreedTexts: () => readAgreedTexts(options.config.stateDir),
           consumer: new FeedbackInitiativeConsumer(options.initiativeTracker),
           arbiter,
           authorityId: 'feedback-readiness-default',

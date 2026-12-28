@@ -154,7 +154,7 @@ describe('FeedbackDrainService live claims honour the approved batch', () => {
         claimNext: vi.fn((input: { onlyWorkIds?: readonly string[] }) => { claims.push(input.onlyWorkIds); return null; }),
       };
       const processing = { sourceFeedbackGenerationPlan: vi.fn(() => []), processProjected: vi.fn(() => ({ result: { results: [] } })), activeClusters: vi.fn(() => []) };
-      const service = new FeedbackDrainService({ store: store as never, processing: processing as never, consumer: {} as never,
+      const service = new FeedbackDrainService({ store: store as never, processing: processing as never, agreedTexts: () => new Map(), consumer: {} as never,
         authorityId: 'a', ownerHost: 'h', ownerEpoch: () => 1, isCanonicalOwner: () => true, isConsumerLive: () => true,
         consumerBatchBound: () => 2, consumerApprovedWorkIds: () => approval() });
       await service.tick();

@@ -12,6 +12,7 @@ import type { IntelligenceProvider, IntelligenceOptions } from '../../core/types
 import type { AuthorityRecord } from '../drain/FeedbackDrainStore.js';
 import { buildTranscriptSliceIdentityContext } from '../../core/JudgmentProvenanceLog.js';
 import { DP_FEEDBACK_TRIAGE } from '../../data/provenanceCoverage.js';
+import { neutralName, realNumber } from '../agreedReports.js';
 import { parseTriageOutput, TriageOutputRejected, type TriageModelRow } from './triageFloors.js';
 import type { TriagePacket } from './triagePacket.js';
 
@@ -46,6 +47,11 @@ const OUTPUT_SHAPE =
   '"priority":0..100,"confidence":0..1,"summary":"<=400 chars, plain language",' +
   '"brief":{"component":"<=80 chars","symptom":"<=300 chars","expected":"<=200 chars","reproduction":"<=400 chars"}}]}';
 
+/** The packet as a model reads it: every group under its neutral name. */
+const namedPacket = (packet: TriagePacket): TriagePacket => ({
+  ...packet, clusterId: neutralName(packet.clusterId), neighbours: packet.neighbours.map((n) => ({ ...n, clusterId: neutralName(n.clusterId) })),
+});
+
 export function triagePrompt(packets: TriagePacket[]): string {
   return [
     'You are the registered Feedback Factory triage authority for an open-source agent framework.',
@@ -55,7 +61,7 @@ export function triagePrompt(packets: TriagePacket[]): string {
     'Use duplicateOf only for a cluster listed in that item\'s neighbours; use fixedBy only for a PR number listed in that item\'s mergedPrs.',
     'A [evidence truncated: ...] marker means part of the evidence is not shown.',
     `Return JSON only, exactly one row per item: ${OUTPUT_SHAPE}`,
-    `<evidence>${JSON.stringify(packets)}</evidence>`,
+    `<evidence>${JSON.stringify(packets.map(namedPacket))}</evidence>`,
   ].join('\n');
 }
 
@@ -130,7 +136,8 @@ export class FeedbackTriageArbiter {
       !resolvedFramework || resolvedFramework.toLowerCase() !== authority.provider.toLowerCase()) {
       throw new TriageContractViolation('resolved model does not match the registered triage authority', 'resolved-model-mismatch');
     }
-    return { rows: parseTriageOutput(raw, ids), correlationId, resolvedModel, resolvedFramework, packetHash };
+    const real = realNumber(packets.flatMap((p) => [p.clusterId, ...p.neighbours.map((n) => n.clusterId)]));
+    return { rows: parseTriageOutput(raw, ids, real), correlationId, resolvedModel, resolvedFramework, packetHash };
   }
 
   /** A fixed synthetic canary batch for the self-heal ladder (§6); mutates nothing. */
@@ -160,7 +167,7 @@ export async function secondOpinionSaysIgnore(provider: IntelligenceProvider, pa
       TRIAGE_SEVERITY_RUBRIC,
       'Answer whether this item can safely be ignored (no work, no follow-up). When in doubt, answer false.',
       'Return JSON only: {"ignore":true|false}',
-      `<evidence>${JSON.stringify(packet)}</evidence>`,
+      `<evidence>${JSON.stringify(namedPacket(packet))}</evidence>`,
     ].join('\n'), {
       model: 'capable', maxTokens: 64, temperature: 0, timeoutMs: FEEDBACK_TRIAGE_MODEL_TIMEOUT_MS,
       attribution: { component: 'FeedbackTriageSecondOpinion', category: 'gate', gating: true, nature: 'B', injectionExposed: true, lane: 'background' },

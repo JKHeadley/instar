@@ -10,6 +10,7 @@
  * instead of 403ing — with the arbiter's provider/model check passing (the authority is
  * not demoted), because the proposal was computed from the same router the call uses.
  */
+import { agreeToStore } from '../fixtures/agreedReports.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -51,6 +52,7 @@ describe('readiness authority dashboard path — proposal → PIN approve → ti
       createdAt: '2026-09-01T00:00:00Z', updatedAt: '2026-09-02T00:00:00Z',
     })}\n`);
     fs.writeFileSync(path.join(canonical, 'feedback.jsonl'), '');
+    agreeToStore(stateDir);
     tracker = new InitiativeTracker(stateDir);
     // A codex-cli door that reports its model exactly as CodexCliIntelligenceProvider does
     // (resolveCliModelFlag(options.model)); stubbed only at the network edge.

@@ -1,4 +1,5 @@
 // safe-fs-allow: test file — SafeFsExecutor used for tmpdir cleanup.
+import { agreeToStore, reportNumber } from '../fixtures/agreedReports.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -53,7 +54,7 @@ describe('feedback factory drain — real production-adapter lifecycle', () => {
     const inboxClient = new BlobInboxClient({ token: process.env[TOKEN_ENV]!, apiBase: blob.baseUrl });
     for (let index = 0; index < 6; index++) {
       const body = { feedbackId: `feedback-e2e-${index}`, title: 'Recurring scheduler crash', description: 'untrusted raw detail', type: 'bug' };
-      localReports.addFeedback({ ...body, feedbackId: 'fb-local-' + index,
+      localReports.addFeedback({ ...body, feedbackId: reportNumber('local-' + index),
         receivedAt: new Date().toISOString(), verified: true });
       const timestamp = String(Date.now() + index);
       const signature = createHmac('sha256', INBOX_SECRET).update(`${timestamp}.${JSON.stringify(body)}`).digest('hex');
@@ -62,6 +63,7 @@ describe('feedback factory drain — real production-adapter lifecycle', () => {
       }, { store: new BlobInboxStore(inboxClient), rateLimiter: new RateLimiter(RATE_LIMITS), secret: INBOX_SECRET, now: Number(timestamp) });
       expect(received.status).toBe(200);
     }
+    agreeToStore(stateDir);
     tracker = new InitiativeTracker(stateDir);
     intelligence = {
       evaluate: async (prompt, options) => {

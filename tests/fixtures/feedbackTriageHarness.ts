@@ -20,6 +20,7 @@ import { FeedbackTriageService, type AttentionInput, type FeedbackTriageServiceO
 import { TRIAGE_AUTHORITY_ID } from '../../src/feedback-factory/triage/triageAuthorityProposal.js';
 import type { Cluster, FeedbackItem } from '../../src/feedback-factory/processor/types.js';
 import type { IntelligenceOptions, IntelligenceProvider } from '../../src/core/types.js';
+import { shownAs } from './agreedReports.js';
 import type { TriagePacket } from '../../src/feedback-factory/triage/triagePacket.js';
 
 export const KEY = 'k'.repeat(32);
@@ -36,10 +37,12 @@ export function decisionRow(clusterId: string, over: Row = {}): Row {
   };
 }
 
-export function packetsFrom(prompt: string): TriagePacket[] {
+/** The packets of a prompt; with the group numbers given, under those instead of the names a model sees. */
+export function packetsFrom(prompt: string, ids: Iterable<string> = []): TriagePacket[] {
   const start = prompt.lastIndexOf('<evidence>');
   const end = prompt.lastIndexOf('</evidence>');
-  return start >= 0 && end > start ? JSON.parse(prompt.slice(start + '<evidence>'.length, end)) as TriagePacket[] : [];
+  const real = shownAs(ids);
+  return start >= 0 && end > start ? (JSON.parse(prompt.slice(start + '<evidence>'.length, end)) as TriagePacket[]).map((p) => ({ ...p, clusterId: real(p.clusterId) })) : [];
 }
 
 export interface Harness {
@@ -54,6 +57,7 @@ export interface Harness {
   reports: Map<string, FeedbackItem[]>;
   calls: string[];
   secondCalls: number;
+  secondPrompts: string[];
   attention: AttentionInput[];
   degradations: string[];
   sent: Array<{ topicId: number; text: string }>;
@@ -65,6 +69,8 @@ export interface Harness {
   /** Simulated duration of each triage-authority call (advances the harness clock). */
   callAdvanceMs: { value: number };
   ownerEpoch: { value: number };
+  /** Report numbers whose owner did NOT agree; every other invented report is agreed. */
+  notAgreed: Set<string>;
   approve(action?: 'create' | 'replace' | 'revoke'): void;
   addItem(id: string, opts?: { reports?: number; title?: string; description?: string; createdAt?: number }): Promise<string>;
   cleanup(): void;
@@ -78,12 +84,13 @@ export async function createHarness(opts: { config?: Partial<TriageLiveConfig>; 
   const drain = new FeedbackDrainStore({ dbPath: ':memory:', db: new Database(':memory:'), tokenHmacKey: KEY, clock: () => now.value });
   drain.startRun({ ownerHost: 'm1', ownerEpoch: 1, leaseMs: 60_000 });
   const store = new FeedbackTriageStore(drain, { hmacKey: KEY, clock: () => now.value });
-  const audit = new FeedbackTriageAuditLog(path.join(dir, 'logs'), path.join(dir, 'store', 'triage-packets'), () => now.value);
+  // Older code also kept copies of the packets here; set from outside so that this harness runs on both.
+  const audit = Object.assign(new FeedbackTriageAuditLog(path.join(dir, 'logs'), () => now.value), { packetsDir: path.join(dir, 'store', 'triage-packets'), now: () => now.value }) as FeedbackTriageAuditLog;
   const tracker = new InitiativeTracker(dir);
   const clusters = new Map<string, Cluster>();
   const reports = new Map<string, FeedbackItem[]>();
   const h = {
-    dir, now, drain, store, audit, tracker, clusters, reports, calls: [] as string[], secondCalls: 0,
+    dir, now, drain, store, audit, tracker, clusters, reports, calls: [] as string[], secondCalls: 0, secondPrompts: [] as string[],
     attention: [] as AttentionInput[], degradations: [] as string[], sent: [] as Array<{ topicId: number; text: string }>,
     config: { maxBatchChars: 24_000, reportsPerItem: 4, charsPerReport: 1_200, maxCallsPerDay: 150, timeZone: 'America/Los_Angeles', ...(opts.config ?? {}) },
     quota: { value: 10 as number | null },
@@ -92,6 +99,7 @@ export async function createHarness(opts: { config?: Partial<TriageLiveConfig>; 
     second: { verdict: true as boolean | null, framework: 'claude-code', available: true, advanceMs: 0 },
     callAdvanceMs: { value: 0 },
     ownerEpoch: { value: 1 },
+    notAgreed: new Set<string>(),
   } as Harness;
   const intelligence: IntelligenceProvider = {
     evaluate: async (prompt: string, options?: IntelligenceOptions) => {
@@ -100,13 +108,14 @@ export async function createHarness(opts: { config?: Partial<TriageLiveConfig>; 
       now.value += h.callAdvanceMs.value;
       options?.onModel?.({ model: h.model.model, framework: h.model.framework });
       options?.provenance?.onCorrelationId?.(`d-test-${h.calls.length}`);
-      const out = h.decide.fn(packetsFrom(prompt), prompt);
+      const out = h.decide.fn(packetsFrom(prompt, clusters.keys()), prompt);
       return typeof out === 'string' ? out : JSON.stringify({ decisions: out });
     },
   };
   const secondProvider: IntelligenceProvider = {
-    evaluate: async (_prompt: string, options?: IntelligenceOptions) => {
+    evaluate: async (prompt: string, options?: IntelligenceOptions) => {
       h.secondCalls++;
+      h.secondPrompts.push(prompt);
       now.value += h.second.advanceMs;
       options?.onModel?.({ model: 'claude-opus-4-8', framework: h.second.framework });
       if (h.second.verdict === null) throw new Error('second opinion failed');
@@ -116,6 +125,7 @@ export async function createHarness(opts: { config?: Partial<TriageLiveConfig>; 
   h.service = new FeedbackTriageService({
     drainStore: drain, store, audit,
     processing: { activeClusters: () => [...clusters.values()].map((c) => ({ ...c })), feedbackByCluster: () => new Map([...reports].map(([k, v]) => [k, v.map((r) => ({ ...r }))])) },
+    agreedTexts: () => new Map([...reports.values()].flat().filter((r) => !h.notAgreed.has(r.feedbackId)).map((r) => [r.feedbackId, { title: r.title, text: r.description }])),
     initiatives: tracker,
     arbiter: new FeedbackTriageArbiter(intelligence),
     secondOpinion: () => (h.second.available ? secondProvider : null),

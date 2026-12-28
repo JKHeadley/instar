@@ -9,6 +9,7 @@
  * on a real AgentServer: one timeout is retried, not a demotion; a same-machine epoch
  * advance keeps the approval; another machine owning the drain still requires a new one.
  */
+import { agreeToStore } from '../fixtures/agreedReports.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -49,6 +50,7 @@ describe('readiness authority continuity — production path', () => {
       createdAt: '2026-09-01T00:00:00Z', updatedAt: '2026-09-02T00:00:00Z',
     })}\n`);
     fs.writeFileSync(path.join(canonical, 'feedback.jsonl'), '');
+    agreeToStore(stateDir);
     // Reports its model exactly as CodexCliIntelligenceProvider does, and fails the way the
     // live call did: onModel fires, then the exec times out.
     const codex = {

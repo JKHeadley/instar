@@ -75,9 +75,9 @@ export class TriageOutputRejected extends Error {
 /**
  * Validate one model answer against the closed schema. Any structural problem rejects the
  * WHOLE batch (floor 1: nothing is ever defaulted to a disposition). Length/charset problems
- * in free text are hygiene and are truncated, never rejected.
+ * in free text are hygiene and are truncated, never rejected. `real` turns the names the model was shown back into group numbers.
  */
-export function parseTriageOutput(raw: string, expectedIds: readonly string[]): TriageModelRow[] {
+export function parseTriageOutput(raw: string, expectedIds: readonly string[], real: (name: string) => string = (name) => name): TriageModelRow[] {
   const body = raw.trim().replace(/^```(?:json)?\s*\n([\s\S]*)\n```$/, '$1');
   let parsed: unknown;
   try { parsed = JSON.parse(body); } catch { throw new TriageOutputRejected('triage authority returned invalid JSON', 'invalid-json'); }
@@ -89,7 +89,7 @@ export function parseTriageOutput(raw: string, expectedIds: readonly string[]): 
   const seen = new Set<string>();
   return rows.map((value) => {
     const row = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
-    const clusterId = String(row.clusterId ?? '');
+    const clusterId = real(String(row.clusterId ?? ''));
     if (!expected.has(clusterId) || seen.has(clusterId)) throw new TriageOutputRejected('triage authority changed or duplicated item ids', 'changed-or-duplicated-id');
     seen.add(clusterId);
     const disposition = String(row.disposition ?? '');
@@ -111,13 +111,14 @@ export function parseTriageOutput(raw: string, expectedIds: readonly string[]): 
       const text = String(v).trim();
       return text ? text.slice(0, 200) : null;
     };
+    const duplicateOf = ref(row.duplicateOf);
     if (!row.brief || typeof row.brief !== 'object') throw new TriageOutputRejected('brief is required', 'missing-brief');
     if (typeof row.summary !== 'string') throw new TriageOutputRejected('summary is required', 'missing-summary');
     return {
       clusterId,
       disposition: disposition as TriageDisposition,
       reason: reason as TriageReason,
-      duplicateOf: ref(row.duplicateOf),
+      duplicateOf: duplicateOf === null ? null : real(duplicateOf),
       fixedBy: ref(row.fixedBy),
       severity: severity as TriageSeverity,
       effort: effort as TriageEffort,

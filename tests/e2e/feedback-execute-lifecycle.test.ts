@@ -10,6 +10,7 @@
  * days → Initiative completed. The routes answer 200 when the feature is live and 503 when dark.
  * Only the model and the executor's external boundaries (git, GitHub, sandbox runtime, sessions) are scripted.
  */
+import { agreeToStore, reportNumber } from '../fixtures/agreedReports.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -210,7 +211,7 @@ describe('feedback executor — production lifecycle (live on a development agen
     const localReports = new JsonlFeedbackStore(path.join(stateDir, 'state', 'feedback-factory', 'store'));
     const inboxClient = new BlobInboxClient({ token: process.env[TOKEN_ENV]!, apiBase: blob.baseUrl });
     for (const [index, body] of Array.from({ length: 3 }, (_, i) => ({ feedbackId: `fb-crash-${i}`, title: 'Scheduler crashes on resume', description: 'untrusted raw detail', type: 'bug' })).entries()) {
-      localReports.addFeedback({ ...body, feedbackId: 'fb-local-' + index,
+      localReports.addFeedback({ ...body, feedbackId: reportNumber('local-' + index),
         receivedAt: new Date().toISOString(), verified: true });
       const timestamp = String(Date.now() + index);
       const signature = createHmac('sha256', INBOX_SECRET).update(`${timestamp}.${JSON.stringify(body)}`).digest('hex');
@@ -218,6 +219,7 @@ describe('feedback executor — production lifecycle (live on a development agen
         { store: new BlobInboxStore(inboxClient), rateLimiter: new RateLimiter(RATE_LIMITS), secret: INBOX_SECRET, now: Number(timestamp) });
       expect(received.status).toBe(200);
     }
+    agreeToStore(stateDir);
     tracker = new InitiativeTracker(stateDir);
     const intelligence: IntelligenceProvider = {
       evaluate: async (prompt: string, options?: IntelligenceOptions) => {

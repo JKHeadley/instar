@@ -8,6 +8,7 @@
  * ranked queue) and (ignore → shadow hold → Initiative paused). The routes answer 200 when the
  * feature is live and 503 when it is dark. Only the model and external I/O are scripted.
  */
+import { agreeToStore, reportNumber } from '../fixtures/agreedReports.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -94,7 +95,7 @@ describe('feedback triage — production lifecycle (live on a development agent)
       { feedbackId: 'fb-color-0', title: 'Tooltip colour slightly too pale', description: 'cosmetic only', type: 'feature' },
     ];
     for (const [index, body] of submissions.entries()) {
-      localReports.addFeedback({ ...body, feedbackId: 'fb-local-' + index,
+      localReports.addFeedback({ ...body, feedbackId: reportNumber('local-' + index),
         receivedAt: new Date().toISOString(), verified: true });
       const timestamp = String(Date.now() + index);
       const signature = createHmac('sha256', INBOX_SECRET).update(`${timestamp}.${JSON.stringify(body)}`).digest('hex');
@@ -102,6 +103,7 @@ describe('feedback triage — production lifecycle (live on a development agent)
         { store: new BlobInboxStore(inboxClient), rateLimiter: new RateLimiter(RATE_LIMITS), secret: INBOX_SECRET, now: Number(timestamp) });
       expect(received.status).toBe(200);
     }
+    agreeToStore(stateDir);
     tracker = new InitiativeTracker(stateDir);
     const intelligence: IntelligenceProvider = {
       evaluate: async (prompt: string, options?: IntelligenceOptions) => {
@@ -300,8 +302,9 @@ describe('feedback triage — production account-selection wiring', () => {
       const canonical = path.join(stateDir, 'state', 'feedback-factory', 'store');
       fs.writeFileSync(path.join(canonical, 'clusters.jsonl'), `${JSON.stringify({ clusterId: 'spare-e2e', title: 'Jobs page crashes', type: 'bug', reportCount: 2,
         createdAt: new Date(now - 86_400_000).toISOString(), updatedAt: new Date(now).toISOString() })}\n`);
-      fs.writeFileSync(path.join(canonical, 'feedback.jsonl'), `${JSON.stringify({ feedbackId: 'fb-spare-e2e', title: 'Jobs page crashes',
+      fs.writeFileSync(path.join(canonical, 'feedback.jsonl'), `${JSON.stringify({ feedbackId: reportNumber('spare'), title: 'Jobs page crashes',
         description: 'Opening jobs crashes', type: 'bug', clusterId: 'spare-e2e', receivedAt: new Date(now).toISOString() })}\n`);
+      agreeToStore(stateDir);
       await tracker.create({ id: 'feedback-spare-e2e', kind: 'task', pipelineStage: 'outline', feedbackWorkKey: 'feedback-work:spare-e2e:1',
         title: 'Jobs page crashes', description: 'd', phases: [{ id: 'class-review', name: 'Class review' }],
         links: [{ type: 'other', label: 'Feedback cluster', ref: 'spare-e2e' }] });

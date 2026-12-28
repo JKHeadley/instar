@@ -8,6 +8,7 @@
  * runaway-ignore model outputs, the queue and summary, the PIN plan/commit routes, and the
  * non-owner posture (409 on ticks, owner proxy then stale copy then 503 on GETs).
  */
+import { agreeToStore, reportNumber } from '../fixtures/agreedReports.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -38,11 +39,12 @@ function writeStore(canonical: string, clusters: Array<{ id: string; reports: nu
   for (const c of clusters) {
     clusterLines.push(JSON.stringify({ clusterId: c.id, title: c.title ?? `Problem ${c.id}`, type: 'bug', reportCount: c.reports, createdAt: '2026-09-01T00:00:00Z', updatedAt: '2026-09-02T00:00:00Z' }));
     for (let i = 0; i < c.reports; i++) {
-      feedbackLines.push(JSON.stringify({ feedbackId: `fb-${c.id}-${i}`, title: c.title ?? `Problem ${c.id}`, description: c.body ?? `report ${i}`, type: 'bug', status: 'processing', clusterId: c.id, receivedAt: `2026-09-0${(i % 9) + 1}T00:00:00Z` }));
+      feedbackLines.push(JSON.stringify({ feedbackId: reportNumber(`${c.id}-${i}`), title: c.title ?? `Problem ${c.id}`, description: c.body ?? `report ${i}`, type: 'bug', status: 'processing', clusterId: c.id, receivedAt: `2026-09-0${(i % 9) + 1}T00:00:00Z` }));
     }
   }
   fs.appendFileSync(path.join(canonical, 'clusters.jsonl'), clusterLines.map((l) => `${l}\n`).join(''));
   fs.appendFileSync(path.join(canonical, 'feedback.jsonl'), feedbackLines.map((l) => `${l}\n`).join(''));
+  agreeToStore(path.resolve(canonical, '..', '..', '..'));
 }
 
 async function makeServer(opts: { root: string; meshSelfId?: string; operatedHostMachineId?: string; resolvePeerUrls?: () => Array<{ machineId: string; url: string }>; decide: { fn: Decide }; clock: { now: number }; attention: unknown[];
@@ -56,13 +58,14 @@ async function makeServer(opts: { root: string; meshSelfId?: string; operatedHos
   fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
   fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'studio', authToken: AUTH, dashboardPin: PIN }));
   const tracker = new InitiativeTracker(stateDir);
+  const numbers = () => fs.readFileSync(path.join(canonical, 'clusters.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => String((JSON.parse(l) as { clusterId: string }).clusterId));
   const codex = {
     frameworkId: 'codex-cli',
     evaluate: async (prompt: string, options?: IntelligenceOptions) => {
       if (options?.launchGuard && !options.launchGuard()) throw new Error('launch guard refused');
       if (options?.accountOverride) opts.accountSeen?.push(options.accountOverride.accountId);
       options?.onModel?.({ model: resolveCliModelFlag(options?.model), framework: 'codex-cli' });
-      const out = opts.decide.fn(packetsFrom(prompt), prompt);
+      const out = opts.decide.fn(packetsFrom(prompt, numbers()), prompt);
       return typeof out === 'string' ? out : JSON.stringify({ decisions: out });
     },
   };
@@ -194,6 +197,9 @@ describe('feedback triage routes — owner', () => {
     const app = server.getApp();
     decide.fn = (packets) => packets.map((p) => decisionRow(p.clusterId, { disposition: 'ignore', reason: 'low-value', severity: 'low' }));
     await addItems(tracker, canonical, Array.from({ length: 60 }, (_, i) => ({ id: `junk${i}`, reports: 1 })));
+    await tickAndWait(app, clock);
+    // A model reads fifty reports a day: the rest of them follows on the next.
+    clock.now += 9 * 3_600_000;
     await tickAndWait(app, clock);
     await addItems(tracker, canonical, [{ id: 'afterbrake', reports: 1 }]);
     const summary = await tickAndWait(app, clock);

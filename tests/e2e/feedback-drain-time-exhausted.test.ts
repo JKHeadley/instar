@@ -13,6 +13,7 @@
  * script against the real server: the run must end succeeded with the informational note,
  * the rest must stay due, and the job must record success honestly.
  */
+import { agreeToStore, candidatesShown } from '../fixtures/agreedReports.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -70,9 +71,10 @@ describe('feedback drain — a tick that runs out of time succeeds and the job r
     fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
     fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'e2e', authToken: AUTH, dashboardPin: PIN, developmentAgent: true }));
     fs.writeFileSync(path.join(canonical, 'feedback.jsonl'), [...shapes.firstLines, ...shapes.laterReports].map((row) => `${JSON.stringify(row)}\n`).join(''));
+    agreeToStore(stateDir);
     const intelligence: IntelligenceProvider = {
       evaluate: async (prompt, options) => {
-        const packet = JSON.parse(prompt.slice(prompt.indexOf('Candidates: ') + 12)) as Array<{ clusterId: string }>;
+        const packet = candidatesShown(prompt, canonical);
         calls.push(packet.map(({ clusterId }) => clusterId));
         offset += FIXED_MS + packet.length * PER_CANDIDATE_MS;
         options?.onModel?.(shapes.arbiterResolvedModel);

@@ -1,3 +1,4 @@
+import { everyGroupAgreed, candidatesShown } from '../fixtures/agreedReports.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -51,7 +52,7 @@ function setup(consumerLive = true, consumerBatchBound = 50, failAfterFirstArtif
       const injected = settings.arbiterError?.();
       if (injected) throw injected;
       evalOptions?.onModel?.({ model: settings.resolvedModel ?? 'claude-fable-5', framework: 'claude-code' });
-      const packet = JSON.parse(prompt.slice(prompt.indexOf('Candidates: ') + 12)) as Array<{ clusterId: string }>;
+      const packet = candidatesShown(prompt, canonical);
       return JSON.stringify({ decisions: packet.map(({ clusterId }) => ({ clusterId, outcome: clusterId === 'cluster-1' ? 'ready' : 'collecting', confidence: 0.95, reasonCodes: ['coherent-recurrence'], evidenceIds: [`cluster:${clusterId}`] })) });
     },
   });
@@ -66,8 +67,9 @@ function setup(consumerLive = true, consumerBatchBound = 50, failAfterFirstArtif
       return artifact;
     },
   } as FeedbackInitiativeConsumer : realConsumer;
+  const processing = new FeedbackProcessingService({ dataDir: canonical });
   const service = new FeedbackDrainService({
-    store, processing: new FeedbackProcessingService({ dataDir: canonical }),
+    store, processing, agreedTexts: everyGroupAgreed(processing),
     consumer, arbiter, authorityId: 'dev-readiness',
     ownerHost: 'machine-a', ownerEpoch: settings.ownership?.epoch ?? (() => 1),
     isCanonicalOwner: settings.ownership?.held ?? (() => true), isConsumerLive: () => consumerLive,

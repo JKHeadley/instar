@@ -663,15 +663,19 @@ describe('ignore-rate brake', () => {
 });
 
 describe('audit and packets', () => {
-  it('the audit log carries ids, dispositions and floors but never report text; packets are stored by reference', async () => {
+  it('the audit log carries ids, dispositions and floors but never report text; no copy of what the model read is kept', async () => {
     h = await createHarness();
     const id = await h.addItem('a', { description: 'SECRET-REPORT-BODY-TEXT unique words here' });
+    const old = path.join(h.dir, 'store', 'triage-packets', `pkt-${'a'.repeat(24)}.json`); // a copy an older version left: it stays
+    fs.mkdirSync(path.dirname(old), { recursive: true });
+    fs.writeFileSync(old, '{}');
+    fs.utimesSync(old, 0, 0);
     await h.service.tick();
     const log = fs.readFileSync(path.join(h.dir, 'logs', 'feedback-triage.jsonl'), 'utf8');
     expect(log).toContain(id);
     expect(log).not.toContain('SECRET-REPORT-BODY-TEXT');
-    const packetRef = h.store.get(id)!.packetRef!;
-    expect(JSON.stringify(h.audit.readPacket(packetRef))).toContain('SECRET-REPORT-BODY-TEXT');
+    expect(h.calls.join('\n')).toContain('SECRET-REPORT-BODY-TEXT');
+    expect(fs.readdirSync(path.dirname(old))).toEqual([path.basename(old)]);
   });
 });
 

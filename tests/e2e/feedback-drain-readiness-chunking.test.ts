@@ -10,6 +10,7 @@
  * honest about the failure, the authority stays active, and the next tick
  * finishes the pass.
  */
+import { agreeToStore, candidatesShown } from '../fixtures/agreedReports.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -71,9 +72,10 @@ describe('feedback drain — chunked readiness on the operated store\'s real sha
     fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
     fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'e2e', authToken: AUTH, dashboardPin: PIN }));
     fs.writeFileSync(path.join(canonical, 'feedback.jsonl'), [...shapes.firstLines, ...shapes.laterReports].map((row) => `${JSON.stringify(row)}\n`).join(''));
+    agreeToStore(stateDir);
     const intelligence: IntelligenceProvider = {
       evaluate: async (prompt, options) => {
-        const packet = JSON.parse(prompt.slice(prompt.indexOf('Candidates: ') + 12)) as Array<{ clusterId: string }>;
+        const packet = candidatesShown(prompt, canonical);
         calls.push(packet.map(({ clusterId }) => clusterId));
         if (calls.length === timeoutOnCall) throw new CodexExecJsonTimeoutError(60_000, '');
         options?.onModel?.(shapes.arbiterResolvedModel);
