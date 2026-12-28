@@ -76,3 +76,5 @@ No new owner decision is asked for here. The owner's "Yes" approved the directio
 ## Gap found during the build (29 November)
 
 The build review found one narrow gap, now recorded as Known gap 13. When the repair clears a stuck nudge from a session's input box, a message pasted in that exact instant could be cleared with it. The window is only a few milliseconds. Owner messages are logged, so a respawn waits whenever one arrived, but a message lost this way is not recovered automatically.
+
+A stalled project using Momentum gets another try after half an hour. The following waits are one hour, two hours and then four hours each. Only a wake that arrived counts. At three the Chief gets one private notice. You do not need to unblock the project. Verified progress starts the sequence over. If you paused the work or it is waiting for something specific, that still comes first.

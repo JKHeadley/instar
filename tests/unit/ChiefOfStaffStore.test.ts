@@ -266,6 +266,82 @@ describe('ChiefOfStaffStore — foldProjectCheckState (brakes)', () => {
     const st = foldProjectCheckState([], CK, cfg, now);
     expect(st.restartsWithoutProgress).toBe(0); expect(st.parked).toBe(false); expect(st.nextCheckAt).toBeNull(); expect(st.nextActionAllowedAt).toBeNull();
   });
+
+  const enrolled = { ...cfg, momentum: { floorHours: 1, floorWakesPerWeek: 10 } };
+  it('retries delivered stalled wakes at half, one, two and four hours without parking on the sixth', () => {
+    const entries = [check(0, false)];
+    for (const [i, hours] of [0.5, 1, 2, 4, 4, 4, 4].entries()) {
+      const at = (i + 1) * 5 * H;
+      entries.push(...attempt(i + 1, at));
+      const st = foldProjectCheckState(entries, CK, enrolled, new Date(T0 + at + 10));
+      expect(st.nextActionAllowedAt).toBe(iso(T0 + at + 2 + hours * H));
+      expect(st.parked).toBe(false);
+      expect(st.breakerTripped).toBe(false);
+    }
+  });
+  it('counts a delivered intent once and ignores lost, refused and dropped delivery attempts', () => {
+    const delivered = attempt(1, H);
+    const dropped = attempt(4, 4 * H);
+    dropped[0].data.action = 'restart-inject';
+    dropped[2].data.injectId = 'sample:' + CK + ':1:4:turn-running';
+    delete dropped[2].data.runId;
+    const registration = attempt(5, 5 * H);
+    registration[2].data.reason = 'settled-from-registry';
+    const entries = [check(0, false), ...registration, ...delivered, ...delivered, ...attempt(2, 2 * H, 'lost'), ...attempt(3, 3 * H, 'rejected'), ...dropped];
+    const st = foldProjectCheckState(entries, CK, enrolled, now);
+    expect(st.restartsWithoutProgress).toBe(1);
+    expect(st.nextActionAllowedAt).toBe(iso(T0 + 1.5 * H + 2));
+  });
+  it('returns to half an hour after verified progress and leaves other project limits in force', () => {
+    const entries = [check(0, false), ...attempt(1, H), ...attempt(2, 2 * H), check(3 * H, true), check(4 * H, false), ...attempt(3, 5 * H)];
+    const limits = { maxRestartsWithoutProgress: 1, breakerRestartsPerWeek: 1 };
+    const st = foldProjectCheckState(entries, CK, { ...enrolled, ...limits }, new Date(T0 + 6 * H));
+    expect(st.nextActionAllowedAt).toBe(iso(T0 + 5.5 * H + 2));
+    expect(st.parked).toBe(false);
+    expect(foldProjectCheckState(entries, CK, { ...cfg, ...limits }, new Date(T0 + 6 * H)).parked).toBe(true);
+    const redirects = attempt(4, 6 * H);
+    redirects[0].data.action = 'redirect';
+    expect(foldProjectCheckState([check(0, false), ...redirects], CK, { ...enrolled, ...limits }, now).parked).toBe(true);
+  });
+
+  it('uses the current Momentum stall even with an unknown Chief check and yields to a later wait', () => {
+    const unknown = check(0, false); unknown.data.verdict = 'unknown';
+    const observation = { at: T0 + H, state: 'stalled' as const, reason: 'A runnable review has no evidence.' };
+    const records = [unknown, ...attempt(1, H)];
+    const st = foldProjectCheckState(records, CK, { ...enrolled, momentumObservation: observation }, now);
+    expect(st.nextActionAllowedAt).toBe(iso(T0 + 1.5 * H + 2));
+    const held = foldProjectCheckState(records, CK, { ...enrolled, momentumObservation: { ...observation, state: 'waiting', at: T0 + 2 * H } }, now);
+    expect(held.stalledRetry).toBeUndefined();
+  });
+  it('spaces a day of delivered corrections without counting refusals or advancing the wake step', () => {
+    const entries = [check(0, false), ...attempt(1, 1)];
+    let due = H / 2 + 3;
+    for (let seq = 2; due < 24 * H; seq++) {
+      const drifting = check(due - 1, false); drifting.data.verdict = 'drifting';
+      const redirect = attempt(seq, due); redirect[0].data.action = 'redirect';
+      entries.push(drifting, ...redirect);
+      const state = foldProjectCheckState(entries, CK, enrolled, new Date(T0 + due + 3));
+      due += Math.min(4, 2 ** (seq - 2)) * H + 2;
+      expect(state.nextActionAllowedAt).toBe(iso(T0 + due));
+      expect(state).toMatchObject({ parked: false, breakerTripped: false, restartsWithoutProgress: 1 });
+      expect(state.stalledRetry?.thirdIntent).toBeUndefined();
+    }
+    const refused = attempt(90, due - 100, 'rejected'); refused[0].data.action = 'redirect';
+    entries.push(...refused, check(due - 50, false));
+    expect(foldProjectCheckState(entries, CK, enrolled, now).nextActionAllowedAt).toBe(iso(T0 + due));
+    entries.push(...attempt(91, due));
+    expect(foldProjectCheckState(entries, CK, enrolled, now).nextActionAllowedAt).toBe(iso(T0 + due + H + 2));
+  });
+  it('does not count redirects or restore the weekly park inside a run of stalled wakes', () => {
+    const redirect = attempt(7, 7 * H); redirect[0].data.action = 'redirect';
+    const entries = [check(0, false), ...[1,2,3,4,5,6].flatMap(i => attempt(i, i * H)), ...redirect];
+    const at = new Date(T0 + 8 * H);
+    const st = foldProjectCheckState(entries, CK, enrolled, at);
+    expect(st).toMatchObject({ parked: false, breakerTripped: false, restartsWithoutProgress: 6 });
+    expect(st.nextActionAllowedAt).toBe(iso(T0 + 11 * H + 2));
+    expect(foldProjectCheckState(entries, CK, { ...enrolled, stalledRetries: false }, at))
+      .toMatchObject({ parked: true, breakerTripped: true });
+  });
   it('started and lost attempts count; a rejected one does not', () => {
     const st = foldProjectCheckState([...attempt(1, 1 * H), ...attempt(2, 2 * H, 'lost'), ...attempt(3, 3 * H, 'rejected')], CK, cfg, now);
     expect(st.restartsWithoutProgress).toBe(2);

@@ -34116,6 +34116,23 @@ export async function startServer(options: StartOptions): Promise<void> {
                   return results;
                 },
                 mirrorInitiativeStatus: (id, status) => { try { (initiativeTracker as unknown as { update?: (id: string, patch: Record<string, unknown>) => unknown }).update?.(id, { status }); } catch { /* @silent-fallback-ok: the binding is the authority; the mirror retries next tick (§1.2) */ } },
+                chiefSessionAvailable: () => {
+                  const topic = _cosTopicId();
+                  return topic !== null && !!telegram?.getSessionForTopic?.(topic);
+                },
+                sendStallToChief: async (text, key) => {
+                  const threadId = 'cos-stall-' + key;
+                  if ((await messageStore.getThread(threadId))?.messageCount) return true;
+                  const topic = _cosTopicId();
+                  const session = topic === null ? null : telegram?.getSessionForTopic?.(topic);
+                  if (!session) return false;
+                  const result = await messageRouter.send(
+                    { agent: config.projectName, session: 'server', machine: meshSelfId },
+                    { agent: config.projectName, session, machine: 'local' },
+                    'alert', 'high', 'Project stalled after three wakes', text, { threadId },
+                  );
+                  return result.phase !== 'failed';
+                },
                 sendNote: sendToCos, sendImmediate: sendToCos,
                 // A held note that arrived later stands in this machine's history with its Telegram message id.
                 sentHistory: () => { const t = _cosTopicId(); return t && telegram ? telegram.getTopicHistory(t, 1_000).filter((r) => !r.fromUser && r.provenance === 'automation' && Number.isSafeInteger(r.messageId) && r.messageId > 0).map((r) => ({ messageId: r.messageId, at: r.timestamp, text: r.text })) : []; },

@@ -22,7 +22,7 @@ Momentum watches every project and nudges it when it stops moving. Parts 1 to 9 
 
 ## Safeguards
 
-Everything stays switched off until Momentum is switched on. The judge's answers can only release a wait and nudge through the existing path, which already respects pauses, parking and the weekly limit. The owner never gets a card the judge couldn't confirm.
+Everything stays switched off until Momentum is switched on. The judge's answers can only release a wait and nudge through the existing path, which already respects pauses and any limits that apply to that project. The owner never gets a card the judge couldn't confirm.
 
 ## What the reader needs to decide
 
@@ -31,3 +31,5 @@ Nothing. The pacing change was agreed by the Chief of Staff. The owner-facing ch
 ## Note added with S10 (29 November)
 
 S10 adds one more pacing rule beside this slice's hourly floor. While a session keeps making ordered progress, it can be nudged again at each turn end, up to 24 times a day, outside the floor's weekly budget. The Chief of Staff still makes every pacing decision, and each nudge records which rule allowed it.
+
+A stalled project using Momentum gets another try after half an hour. The following waits are one hour, two hours and then four hours each. Only a wake that arrived counts. At three the Chief gets one private notice. You do not need to unblock the project. Verified progress starts the sequence over. If you paused the work or it is waiting for something specific, that still comes first.

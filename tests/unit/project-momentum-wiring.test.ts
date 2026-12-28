@@ -81,7 +81,9 @@ describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s
     // 10: Needs-you's currentWait (#4178) is the tenth fold; it also goes through stateCfg, checked on the next line.
     // 11: syncWaitCards (cos-measured-done-items) refreshes the cards right after a restore, through the same helper.
     // 12: setAgentWait (waiting-on-us) reads whether the owner has anything to decide, through the same helper.
-    expect(folds).toBe(12);
+    // 13: notifyStall verifies the third delivered wake before reserving the notice.
+    // 14: a new stall can make a previously parked project eligible for another wake.
+    expect(folds).toBe(14);
     expect((src.match(/foldProjectCheckState\([^;]*this\.stateCfg\(cfg, /g) ?? []).length).toBe(folds);
   });
   it('the config migration carries the new pacing keys (clamped in code)', () => {
