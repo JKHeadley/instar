@@ -50,6 +50,7 @@ import type { TopicProfileStore, TopicProfile } from './TopicProfileStore.js';
 import { ProfileValidationRefusal, ProfileLockTimeoutError, ProfileDisplayConflictError, FlushRefusedError } from './TopicProfileStore.js';
 import type { TopicProfileResolver } from './TopicProfileResolver.js';
 import {
+  persistentThinkingError,
   validateProfileFields,
   type ProfilePatchInput,
   type ProfileValidationError,
@@ -94,6 +95,7 @@ export interface ProfileOrchestratorLike {
 }
 
 export interface ProfileWriteResult {
+  persistentInactive?: boolean;
   ok: boolean;
   /** Operator-facing reply text (refusal or confirmation+disclosure). */
   reply: string;
@@ -272,7 +274,7 @@ export class TopicProfileWriteSurface {
         };
       }
     }
-    const validated = validateProfileFields(req.patch, resolved.framework);
+    const validated = validateProfileFields(req.patch, resolved.framework, resolved);
     if (!validated.ok) {
       this.deps.audit({
         type: 'write',
@@ -294,7 +296,7 @@ export class TopicProfileWriteSurface {
     const patch = validated.patch;
 
     // ── §5.2 local-model-binding precedence (cloud pin refused) ────────────
-    if ((patch.model != null || patch.modelTier != null) && this.deps.localModelBinding(topicKey)) {
+    if ((patch.model != null || patch.modelTier != null || patch.thinkingMode === 'persistent') && this.deps.localModelBinding(topicKey)) {
       this.deps.audit({
         type: 'write', outcome: 'refused', reason: 'local-model-binding-active',
         topic: topicKey, principal: updatedBy, origin: req.origin,
@@ -478,8 +480,16 @@ export class TopicProfileWriteSurface {
 
     // ── §8 disclosure (delta-carrying, audit-stamped) ───────────────────────
     const parts: string[] = [];
+    const selected = resolved.thinkingMode === 'persistent' && patch.thinkingMode === undefined &&
+      liveFields.some(field => ['framework', 'model', 'modelTier'].includes(field))
+      ? this.deps.resolver.resolve(topicKey) : undefined;
+    const persistentInactive = !!selected && !!persistentThinkingError(
+      selected.thinkingMode, selected.framework, selected.model, selected.sources.model === 'local-model-binding',
+    );
+    const levelNote = 'Persistent thinking stays saved and will apply only when Codex runs GPT-6.3 Astra.';
     if (liveFields.length > 0) {
       parts.push(`${this.renderDelta(before, after)}${respawnNote}`);
+      if (persistentInactive) parts.push(levelNote);
     }
     if (shadowFields.length > 0) {
       parts.push(
@@ -493,7 +503,8 @@ export class TopicProfileWriteSurface {
       parts.push('Your previously parked pin was superseded by this change.');
     }
     if (liveFields.length > 0 && !changed && shadowFields.length === 0 && refusedFields.length === 0) {
-      return { ok: true, noop: true, reply: 'Already set — nothing to change.', appliedLive: [] };
+      return { ok: true, noop: true, reply: 'Already set — nothing to change.' + (persistentInactive ? ' ' + levelNote : ''),
+        appliedLive: [], ...(persistentInactive ? { persistentInactive } : {}) };
     }
 
     const reply = `${parts.join('\n')}\n(profile change ${seq}${req.origin === 'http' ? ', via API' : ''})`;
@@ -506,6 +517,7 @@ export class TopicProfileWriteSurface {
     return {
       ok: true,
       reply,
+      ...(persistentInactive ? { persistentInactive } : {}),
       appliedLive: liveFields,
       shadowed: shadowFields,
       refusedFields,
@@ -759,11 +771,11 @@ export class TopicProfileWriteSurface {
   ): { ok: true; echo: string; patch: ValidatedProfilePatch } | { ok: false; reply: string; validation?: ProfileValidationError } {
     const key = String(topicKey);
     const resolved = this.deps.resolver.resolve(key);
-    const validated = validateProfileFields(patch, resolved.framework);
+    const validated = validateProfileFields(patch, resolved.framework, resolved);
     if (!validated.ok) {
       return { ok: false, reply: `Can't propose that: ${validated.error.reason}.`, validation: validated.error };
     }
-    if ((validated.patch.model != null || validated.patch.modelTier != null) && this.deps.localModelBinding(key)) {
+    if ((validated.patch.model != null || validated.patch.modelTier != null || validated.patch.thinkingMode === 'persistent') && this.deps.localModelBinding(key)) {
       return { ok: false, reply: 'This topic has a local-model binding — clear it first to pin a cloud model.' };
     }
     const regime = this.deps.regime();

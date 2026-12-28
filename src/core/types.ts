@@ -49,7 +49,7 @@ export interface ProviderCredential {
 // ── Session Management ──────────────────────────────────────────────
 
 /** The neutral per-job / per-topic thinking-mode enum (mirrors THINKING_MODES in topicProfileValidation). */
-export type LaunchThinkingMode = 'off' | 'low' | 'medium' | 'high' | 'max';
+export type LaunchThinkingMode = import('./topicProfileValidation.js').ThinkingMode;
 
 /** The per-job advisor model (job-advisor-model): a Claude model tier the executor may consult.
  *  Mirrors ADVISOR_MODELS in core/frameworkSessionLaunch. */
@@ -254,7 +254,7 @@ export interface Session {
    * The launch record (docs/specs/job-launch-intent-record.md §3/§4): built from the FINAL argv and
    * `-e` env actually passed to tmux, immediately before the spawn, on both the headless and the
    * rerouted-interactive lanes. `cliVersion` is the cached value or 'unknown' at spawn time.
-   * Absent when the session was not spawned through those lanes.
+   * Also recorded for interactive sessions requesting persistent thinking.
    */
   launch?: JobRunLaunch;
   /**
@@ -660,7 +660,7 @@ export interface JobDefinition {
   /** Opt-in to reviewed, non-safety session-start context omissions. */
   leanContext?: boolean;
   /** Per-job thinking mode (docs/specs/job-launch-intent-record.md): the neutral
-   *  `off|low|medium|high|max` intent each engine's launch builder translates or drops with a
+   *  `off|low|medium|high|max|persistent` intent each engine's launch builder translates or drops with a
    *  recorded reason. Absent → the engine's default, argv/env unchanged. For agentmd jobs the
    *  manifest value is authority. */
   thinkingMode?: LaunchThinkingMode;

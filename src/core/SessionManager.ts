@@ -11530,6 +11530,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Linux: the sandboxed shell reaches the agent server only through the sandbox proxy.
     const memoryCurlHome = memoryScoped ? prepareSessionCurlHome(memoryPlan!.scopeDir!) : null;
 
+    const interactiveCapture: { launch?: JobRunLaunch } = {};
     // Spawn the framework CLI in tmux — no bash -c shell intermediary.
     // Uses tmux -e flags to set/unset env vars directly, matching spawnSession pattern.
     // This avoids shell injection risks and handles binary paths with spaces.
@@ -11652,6 +11653,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
       if (!telegramAudienceStillCurrent()) throw new MemoryPrivacyUnavailableError('Telegram privacy changed during startup');
       this.ensureCleanTmuxServer(); // CMT-169: the server must not start from this secret-bearing argv
+      if (options?.thinkingMode === 'persistent') {
+        this.captureLaunchRecord(interactiveCapture, binaryPath, launchSpec, options.thinkingMode, tmuxArgs);
+      }
       this.runBoundedNewSession(tmuxArgs, tmuxSession, interactiveSessionId);
       interactiveTmuxCreated = true;
       this.retainFailedExitStatus(tmuxSession);
@@ -11691,6 +11695,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Track it in state (with default timeout — interactive sessions shouldn't hang forever)
     const session: Session = {
       id: interactiveSessionId,
+      ...(interactiveCapture.launch ? { launch: interactiveCapture.launch } : {}),
       name: name || tmuxSession,
       ...(options?.telegramTopicId !== undefined ? { telegramTopicId: options.telegramTopicId } : {}),
       status: 'running',
