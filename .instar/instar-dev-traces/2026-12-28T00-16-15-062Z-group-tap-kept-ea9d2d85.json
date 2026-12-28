@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-tap-kept",
+  "sessionId": "f874a42c-f152-4bd0-9aea-1d1a0243f811",
+  "timestamp": "2026-12-28T00:16:15.062Z",
+  "artifactPath": "upgrades/side-effects/group-tap-kept.md",
+  "artifactSha256": "48b98e64717ecdd38866e122ed8df53c4d4252c782d1d8515671c079fd7a2ba4",
+  "coveredFiles": [
+    "src/server/fileRoutes.ts",
+    "src/server/routes.ts",
+    "src/threadline/PairingInviteTelegram.ts",
+    "src/threadline/PairingTopicStore.ts",
+    "tests/e2e/threadline/pairing-handshake-production-path.test.ts",
+    "tests/integration/pairing-invite-telegram-routes.test.ts",
+    "tests/unit/threadline/pairing-tap-after-restart.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Four runtime files, about 130 lines. No migration; a revert fully undoes it, and the added field is then ignored.",
+  "eli16Path": "upgrades/side-effects/tap-kept.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-tap-kept.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d7fe12e5bd32a4a9b0f1adbc44ac408c8977ddb63f67524a93a65679a2fbc320",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T00:16:15.514Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "`unbounded-self-action`: closure n/a. The change adds one repetition with a fixed end: a question that cannot be sent is tried again once a minute until it is sent, decided, or the invitation ends. Once sent, it is not repeated in that run of the server."
+  }
+}

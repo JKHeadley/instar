@@ -155,6 +155,10 @@ export const NEVER_SERVED_PREFIXES = [
   '.instar/state/subscription-relogin',
   'state/claim-verification/',
   '.instar/state/claim-verification/',
+  // Pairing invites (a2a-pairing-invite-link §4.1): the store holds an invite's one-time secret while the
+  // invite is open. No extension, so a copy set aside is covered too. GET /threadline/pairing/invites lists them without it.
+  'threadline/pairing-invites',
+  '.instar/threadline/pairing-invites',
   // Jev circles would-nudge excerpts (CMT-2299): secret-scrubbed windows of
   // session activity, kept 0600 for grading. The server reads files as its own
   // user, so the file mode alone does not stop the File Viewer; this config-
@@ -653,6 +657,11 @@ const NEVER_EDITABLE_PREFIXES = [
   // ones such as `.instar/jobs.json`, so an edited snapshot copy would reach a fenced file at the next
   // restore. Nobody edits a snapshot from the phone; viewing is unchanged.
   '.instar/backups/',
+  // Pairing: the first file keeps the owner's own-agent tap (a2a-pairing-invite-link §11.6), which lets a
+  // pairing finish without another question; the second says which agents are trusted. Only their own
+  // stores write them. The nested match below covers `.instar/` and temp siblings. Viewing is unchanged.
+  'threadline/pairing-topics.json',
+  'threadline/trust-profiles.json',
 ];
 
 /**

@@ -8,7 +8,7 @@
  * - Observe once the lifeline has proven itself: the same prompt (a tap still needs the secret).
  * - A lifeline that never proved itself, or not the owner: no prompt, a pointer to the dashboard.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -55,6 +55,8 @@ interface Boot {
   sendThrows?: boolean;
   /** No pairing engine on this agent (pairing by invite off): routes builds no handler. */
   noPairing?: boolean;
+  /** This agent's own invites, as its invite store lists them. */
+  invites?: Array<{ iid: string; exp: string; state: string; acceptor?: { agent: string; owner: string }; decision?: string }>;
 }
 
 function makeContext(stateDir: string, fx: Effects, extra: Record<string, unknown>, b: Boot = {}): RouteContext {
@@ -69,6 +71,7 @@ function makeContext(stateDir: string, fx: Effects, extra: Record<string, unknow
     declineAccept: (iid: string) => { fx.flow.push(`decline:${iid}`); return { ok: true }; },
     approveFinish: (iid: string) => { fx.flow.push(`finish:${iid}`); return { ok: true }; },
     rejectFinish: (iid: string) => { fx.flow.push(`not-them:${iid}`); return { ok: true }; },
+    preauthorizeFinish: (iid: string) => { fx.flow.push(`own-agent:${iid}`); return { ok: true }; },
   };
   return {
     config: {
@@ -96,7 +99,7 @@ function makeContext(stateDir: string, fx: Effects, extra: Record<string, unknow
         hasPairingHandler: () => b.pollingHandler!.h !== null,
       } : {}),
     } as never,
-    pairingInvites: b.noPairing ? null : { flow, handshake: flow, store: {} as never, events: b.outcomes?.events ?? new EventEmitter() } as never,
+    pairingInvites: b.noPairing ? null : { flow, handshake: flow, store: { list: () => b.invites ?? [], getInternal: (iid: string) => b.invites?.find((i) => i.iid === iid) } as never, events: b.outcomes?.events ?? new EventEmitter() } as never,
     topicOperatorStore: b.operators ?? null,
     relationships: null, feedback: null, dispatches: null, updateChecker: null, autoUpdater: null,
     autoDispatcher: null, quotaTracker: null, publisher: null, viewer: null, tunnel: null,
@@ -165,6 +168,30 @@ describe('invite pairing — Telegram routes', () => {
         expect(seen[0]).toEqual({ topic: 4242, message: '71', decision: 'deliver' });
         expect(seen[1]).toMatchObject({ message: undefined, decision: 'record' });
       } finally { await gate.close(); }
+    });
+
+    it('after a restart the kept own-agent tap counts again and a waiting Finish question is asked again; its tap finishes', async () => {
+      const open = 'a1'.repeat(16);
+      fs.mkdirSync(path.join(stateDir, 'threadline'), { recursive: true });
+      fs.writeFileSync(path.join(stateDir, 'threadline', 'pairing-topics.json'), JSON.stringify({ entries: [
+        { iid: open, topicId: 4242, role: 'inviter', exp: INVITE_ENDS, at: INVITE_ENDS, ownAgentBy: OWNER },
+        { iid: IID, topicId: 4243, role: 'inviter', exp: INVITE_ENDS, at: INVITE_ENDS },
+      ] }));
+      const key = secret();
+      vi.useFakeTimers({ toFake: ['setTimeout'] });
+      let app: express.Express;
+      try {
+        app = boot(dev, { invites: [
+          { iid: open, exp: INVITE_ENDS, state: 'open' },
+          { iid: IID, exp: INVITE_ENDS, state: 'used', acceptor: { agent: 'Peer', owner: 'someone' } },
+          { iid: 'b2'.repeat(16), exp: INVITE_ENDS, state: 'used', acceptor: { agent: 'Old', owner: 'someone' }, decision: 'finished' },
+        ] });
+        await vi.advanceTimersByTimeAsync(60_000);
+      } finally { vi.useRealTimers(); }
+      expect(fx.flow).toEqual([`own-agent:${open}`]);
+      expect(fx.sent.map((m) => [m.topicId, m.buttons?.map((x) => x.text)])).toEqual([[4243, ['Finish', 'Not them']]]);
+      await callback(app, fx.sent[0].buttons![0].data, { secret: key });
+      expect(fx.flow).toEqual([`own-agent:${open}`, `finish:${IID}`]);
     });
 
     it('the owner forwards an invite: Approve prompt, nothing reaches a session or the log; the tap approves via the engine', async () => {

@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-28T00:16:40.480Z",
+  "slug": "group-tap-kept",
+  "headCommit": "ef17e8e77514cc1944db68f55d09d8c6575690a4",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 122,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/fileRoutes.ts",
+      "src/server/routes.ts",
+      "src/threadline/PairingInviteTelegram.ts",
+      "src/threadline/PairingTopicStore.ts"
+    ],
+    "addedLines": 112,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d7fe12e5bd32a4a9b0f1adbc44ac408c8977ddb63f67524a93a65679a2fbc320",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "`unbounded-self-action`: closure n/a. The change adds one repetition with a fixed end: a question that cannot be sent is tried again once a minute until it is sent, decided, or the invitation ends. Once sent, it is not repeated in that run of the server."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Four runtime files, about 130 lines. No migration; a revert fully undoes it, and the added field is then ignored.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T00-16-15-062Z-group-tap-kept-ea9d2d85.json",
+      "hash": "3c5f384091b520979919933572c3f73c202187b7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-tap-kept.md",
+      "hash": "4b9ba6a18e68e0837d3e223011b21793acebca6f",
+      "stagedHash": "4b9ba6a18e68e0837d3e223011b21793acebca6f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 116
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 267
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 183
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 49
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 545
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 186
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 222
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 20
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 122
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 749
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/fileRoutes.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "35661b93e77af01659d9afba6d7735aa14b53723",
+        "stagedBlob": "7ca0086361ecfd99f7e0ea439939ccc1e2c82b3d"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "988e2232288afdd11b27aa8db68322bbc32d2b3c",
+        "stagedBlob": "ed126f0ab2029b88034f50815a6d3841c6aba45c"
+      },
+      {
+        "path": "src/threadline/PairingInviteTelegram.ts",
+        "added": 75,
+        "deleted": 7,
+        "baseBlob": "58cf97805dbb43da5603b95d847a675508263911",
+        "stagedBlob": "73fcbb4183b8748cd6ff4819e381c844fa677373"
+      },
+      {
+        "path": "src/threadline/PairingTopicStore.ts",
+        "added": 25,
+        "deleted": 3,
+        "baseBlob": "164de9f6d4385ae21134caead90faf7ebce5dc4c",
+        "stagedBlob": "cb1db12802b3f51c238ace6e94ea0a18183dab49"
+      }
+    ]
+  }
+}
