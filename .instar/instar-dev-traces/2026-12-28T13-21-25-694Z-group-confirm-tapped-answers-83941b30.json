@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-confirm-tapped-answers",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T13:21:25.694Z",
+  "artifactPath": "upgrades/side-effects/group-confirm-tapped-answers.md",
+  "artifactSha256": "46429da0a8258295a06d81d6ed9e4aa2307fe8402c89c1fc6818c77f02213420",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/answerButtons.ts",
+    "src/server/routes.ts",
+    "tests/e2e/answer-buttons-alive.test.ts",
+    "tests/unit/session-manager-pending-inject-wiring.test.ts",
+    "tests/unit/session-telegram-inject.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Unit cases check button matching and session routing. Integration covers forwarding. Lifecycle cases use the real router and simulated session failures.",
+  "eli16Path": "upgrades/side-effects/confirm-tapped-answers.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-confirm-tapped-answers.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "43efa2daa5080ce7f08fdb8316b55effa94905a9c8fc0317013d253638cb7751",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T13:21:26.140Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
