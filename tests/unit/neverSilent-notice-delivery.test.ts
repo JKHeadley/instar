@@ -2,14 +2,14 @@
  * docs/specs/never-silent-notice-delivery.md — a failed never-silent notice is retried with a
  * bound, parked, routed to the owner's phone, and measured exactly once.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { NeverSilentStore, type PushBatch, type OutcomeRow } from '../../src/monitoring/neverSilent/NeverSilentStore.js';
 import {
   NeverSilentWatcher, type NeverSilentConfig, type NeverSilentDeps, type NoticeUndelivered, type OwnerPushResult,
-  LATE_SPACING_START_MS, PUSH_NOT_READY_CUTOFF_MS, BRAKE_AUTO_CLEAR_MS,
+  LATE_SPACING_START_MS, NOTICE_SEND_DEADLINE_MS, PUSH_NOT_READY_CUTOFF_MS, BRAKE_AUTO_CLEAR_MS,
 } from '../../src/monitoring/neverSilent/NeverSilentWatcher.js';
 import type { ConversationSilenceJudge, SilenceVerdict } from '../../src/monitoring/neverSilent/ConversationSilenceJudge.js';
 
@@ -20,13 +20,14 @@ type Send = NeverSilentDeps['sendNotice'];
 function harness(opts: {
   send?: Send; push?: (b: PushBatch) => Promise<OwnerPushResult>; verdict?: Partial<SilenceVerdict>;
   handedOff?: () => boolean; readiness?: () => boolean; dir?: string;
+  judge?: () => Promise<SilenceVerdict>; outcome?: NeverSilentDeps['noticeOutcome'];
 } = {}) {
   const dir = opts.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'ns-deliv-'));
   const store = new NeverSilentStore(dir, now);
   const sent: string[] = [];
   const pushes: PushBatch[] = [];
   const rows: OutcomeRow[] = [];
-  const judge = { judge: async () => ({ silenceClass: 'crashed', confidence: 1, route: 'x', evidence: 'x', truncated: false, actionsSinceMessage: 'none', calls: 1, ...(opts.verdict ?? {}) }) } as unknown as ConversationSilenceJudge;
+  const judge = { judge: opts.judge ?? (async () => ({ silenceClass: 'crashed', confidence: 1, route: 'x', evidence: 'x', truncated: false, actionsSinceMessage: 'none', calls: 1, ...(opts.verdict ?? {}) })) } as unknown as ConversationSilenceJudge;
   const cfg: NeverSilentConfig = { enabled: true, judge: true, actions: false, frameworkFallback: false, confidenceFloor: 0.8, noticeAfterMs: 60_000 };
   const deps: NeverSilentDeps = {
     store, config: () => cfg, judge,
@@ -40,6 +41,7 @@ function harness(opts: {
     notifyOwner: async (b) => { pushes.push(b); return opts.push ? opts.push(b) : { outcome: 'accepted' }; },
     pushReadiness: opts.readiness ?? (() => true),
     handedOff: opts.handedOff ?? (() => false),
+    ...(opts.outcome ? { noticeOutcome: opts.outcome } : {}),
     recordOutcome: (r) => { rows.push(r); },
     now,
   };
@@ -75,7 +77,7 @@ describe('never-silent notice delivery', () => {
     expect(h.pushes).toHaveLength(1);
   });
 
-  it('retries at 30 s and 150 s after the first, then parks and pushes once', async () => {
+  it('retries at 30 s and 90 s after the first, then parks and pushes once', async () => {
     let attempts = 0;
     const h = harness({ send: async () => { attempts++; throw new Error('x'); } });
     h.w.onInbound('telegram', '7', '1', 'hi');
@@ -83,7 +85,7 @@ describe('never-silent notice delivery', () => {
     expect(attempts).toBe(1);
     t += 29_000; await h.w.tick(); expect(attempts).toBe(1);
     t += 1_000; await h.w.tick(); expect(attempts).toBe(2);
-    t += 119_000; await h.w.tick(); expect(attempts).toBe(2);
+    t += 59_000; await h.w.tick(); expect(attempts).toBe(2);
     t += 1_000; await h.w.tick(); expect(attempts).toBe(3);
     expect(pending(h.store)?.status?.conversation.state).toBe('parked');
     expect(h.pushes).toHaveLength(1);
@@ -106,28 +108,36 @@ describe('never-silent notice delivery', () => {
     expect(pending(h.store)?.status).toBeUndefined();
   });
 
-  it('a parked notice on an idle platform is tried again at 10 and then 20 minutes', async () => {
+  /** A notice whose every try fails, looked at every 15 seconds for the first hour. */
+  async function failingForAnHour() {
     let attempts = 0;
     const h = harness({ send: async () => { attempts++; throw new Error('x'); } });
     h.w.onInbound('telegram', '7', '1', 'hi');
-    t += 61_000; await h.w.tick(); t += 30_000; await h.w.tick(); t += 120_000; await h.w.tick();
-    expect(attempts).toBe(3);
-    t += LATE_SPACING_START_MS; await h.w.tick(); expect(attempts).toBe(4);
-    t += LATE_SPACING_START_MS; await h.w.tick(); expect(attempts).toBe(4);
-    t += LATE_SPACING_START_MS; await h.w.tick(); expect(attempts).toBe(5);
+    t += 61_000; await h.w.tick();
+    const first = t;
+    while (t < first + 62 * 60_000) { t += 15_000; await h.w.tick(); }
+    return { h, tries: () => attempts };
+  }
+
+  it('a parked notice is tried about every minute for an hour, then at 20 and 40 minutes', async () => {
+    const { h, tries } = await failingForAnHour();
+    const hour = tries();
+    expect(hour).toBeGreaterThanOrEqual(55);
+    expect(hour).toBeLessThanOrEqual(62);
+    expect(h.pushes).toHaveLength(1);
+    t += LATE_SPACING_START_MS; await h.w.tick(); expect(tries()).toBe(hour);
+    t += LATE_SPACING_START_MS; await h.w.tick(); expect(tries()).toBe(hour + 1);
+    t += 2 * LATE_SPACING_START_MS; await h.w.tick(); expect(tries()).toBe(hour + 1);
+    t += 2 * LATE_SPACING_START_MS; await h.w.tick(); expect(tries()).toBe(hour + 2);
   });
 
-  it('a send success on the platform brings a parked attempt forward, never under 10 minutes', async () => {
-    let attempts = 0;
-    const h = harness({ send: async () => { attempts++; throw new Error('x'); } });
-    h.w.onInbound('telegram', '7', '1', 'hi');
-    t += 61_000; await h.w.tick(); t += 30_000; await h.w.tick(); t += 120_000; await h.w.tick();
-    t += LATE_SPACING_START_MS; await h.w.tick(); // late attempt 1, spacing now 20 min
-    expect(attempts).toBe(4);
+  it('after that hour a send success on the platform brings the next try forward, never under 10 minutes', async () => {
+    const { h, tries } = await failingForAnHour();
+    const hour = tries();
     t += 5 * 60_000; h.w.onPlatformSendOk('telegram'); await h.w.tick();
-    expect(attempts).toBe(4); // only 5 minutes since the last attempt
+    expect(tries()).toBe(hour); // too soon after the last try
     t += 5 * 60_000; h.w.onPlatformSendOk('telegram'); await h.w.tick();
-    expect(attempts).toBe(5);
+    expect(tries()).toBe(hour + 1);
   });
 
   it('target-gone is its own outcome (not harm) and still pushes', async () => {
@@ -413,5 +423,114 @@ describe('never-silent notice delivery', () => {
     t += 15_000; await h.w.tick(); // the regular sweep speaks
     expect(h.sent).toHaveLength(1);
     expect(attempts).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('one line after five minutes', () => {
+  const LINE = "I haven't answered your last message yet.";
+  const hangs = () => new Promise<SilenceVerdict>(() => {});
+  /** The two timers of the running server, every 15 seconds; a pass that hangs is not waited for. */
+  const lookUntil = async (h: ReturnType<typeof harness>, minute: number) => {
+    let sweeping = false;
+    while (t < 1_000_000 + minute * 60_000) {
+      t += 15_000;
+      if (!sweeping) { sweeping = true; void h.w.tick().finally(() => { sweeping = false; }); }
+      await h.w.waitingPass();
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    }
+  };
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('comes although the judge hangs, in every conversation that waits, and only once', async () => {
+    const h = harness({ judge: hangs });
+    h.w.onInbound('telegram', '7', '1', 'hi');
+    h.w.onInbound('telegram', '8', '1', 'hi');
+    await lookUntil(h, 4.75);
+    expect(h.sent).toEqual([]);
+    await lookUntil(h, 5);
+    expect(h.sent).toEqual([LINE, LINE]);
+    await lookUntil(h, 30);
+    expect(h.sent).toHaveLength(2);
+  });
+
+  it('five failed sends in a row, then one that gets out: one line', async () => {
+    let tries = 0;
+    const got: string[] = [], at: number[] = [];
+    const h = harness({ judge: hangs, outcome: async () => ({ state: 'not-sent' }),
+      send: async (_p, _k, text) => { at.push(t); if (++tries <= 5) throw new Error('held'); got.push(text); return 'm1'; } });
+    h.w.onInbound('telegram', '7', '1', 'hi');
+    await lookUntil(h, 30);
+    expect(got).toEqual([LINE]);
+    expect(tries).toBe(6);
+    expect(Math.max(...at.slice(1).map((x, i) => x - at[i]!))).toBeLessThanOrEqual(75_000);
+  });
+
+  it.each([
+    ['the answer came at 4:59', (h: ReturnType<typeof harness>) => h.w.onReply('telegram', '7')],
+    ['a standby line is out', (h: ReturnType<typeof harness>) => h.w.onStandby('telegram', '7')],
+  ])('nothing when %s', async (_name, happened) => {
+    const h = harness({ judge: hangs });
+    h.w.onInbound('telegram', '7', '1', 'hi');
+    await lookUntil(h, 4.75);
+    t += 14_000; happened(h);
+    await lookUntil(h, 30);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('nothing here when another machine leads the conversation', async () => {
+    const h = harness({ judge: hangs, handedOff: () => true });
+    h.w.onInbound('telegram', '7', '1', 'hi');
+    await lookUntil(h, 30);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('two messages in a row are one line', async () => {
+    const h = harness({ judge: hangs });
+    h.w.onInbound('telegram', '7', '1', 'hi');
+    await lookUntil(h, 1);
+    h.w.onInbound('telegram', '7', '2', 'and this');
+    await lookUntil(h, 30);
+    expect(h.sent).toEqual(["I haven't answered your last 2 messages yet."]);
+  });
+
+  it('a send whose outcome is unknown is not sent again; the phone is told', async () => {
+    let tries = 0;
+    const read: string[] = [];
+    const h = harness({ verdict: { silenceClass: 'undetermined', confidence: 0 }, send: async (_p, _k, _text, _b, id) => { tries++; read.push(id!); throw new Error('no answer'); },
+      outcome: async (_p, _k, id) => { expect(id).toBe(read[0]); return { state: 'unknown' }; } });
+    h.w.onInbound('telegram', '7', '1', 'hi');
+    await lookUntil(h, 30);
+    expect(tries).toBe(1);
+    expect(h.pushes).toHaveLength(1);
+  });
+
+  it('after a restart the outcome of the last try is read first: delivered means no second line', async () => {
+    let first = '';
+    const before = harness({ judge: hangs, send: async (_p, _k, _text, _b, id) => { first = id!; throw new Error('cut off'); } });
+    before.w.onInbound('telegram', '7', '1', 'hi');
+    await lookUntil(before, 5);
+    const after = harness({ judge: hangs, dir: before.dir, outcome: async (_p, _k, id) => (id === first ? { state: 'delivered', id: 'm1' } : { state: 'not-sent' }) });
+    await lookUntil(after, 30);
+    expect(after.sent).toEqual([]);
+    expect(pending(after.store)?.waiting).toBeUndefined();
+    expect(after.store.openFor('telegram', '7')[0]!.coveredBy).toEqual(['waiting']);
+  });
+
+  it('a send that takes longer than its deadline is waited for, not sent a second time', async () => {
+    vi.useFakeTimers();
+    let tries = 0, arrive = (_id: string): void => {};
+    const h = harness({ judge: hangs, send: () => { tries++; return new Promise<string>((resolve) => { arrive = resolve; }); } });
+    h.w.onInbound('slack', 'C1', '1', 'hi');
+    t += 5 * 60_000;
+    const pass = h.w.waitingPass();
+    await vi.advanceTimersByTimeAsync(NOTICE_SEND_DEADLINE_MS);
+    await pass;
+    for (let i = 0; i < 3; i++) { t += 60_000; await h.w.waitingPass(); }
+    arrive('m1');
+    await vi.advanceTimersByTimeAsync(0);
+    t += 60_000; await h.w.waitingPass();
+    t += 60_000; await h.w.waitingPass();
+    expect(tries).toBe(1);
+    expect(h.store.openFor('slack', 'C1')[0]!.coveredBy).toEqual(['waiting']);
   });
 });
