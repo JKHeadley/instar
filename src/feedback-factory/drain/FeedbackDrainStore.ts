@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import type { Database as BetterSqliteDatabase } from 'better-sqlite3';
+import { readDatabaseFile } from '../../core/cloneLargeFile.js';
 import { registerSqliteHandle } from '../../core/SqliteRegistry.js';
 import type { CanonicalPipelineStageMetadata } from '../../core/canonicalPipelineRegistry.js';
 import { NativeModuleHealer } from '../../memory/NativeModuleHealer.js';
@@ -359,7 +360,7 @@ export class FeedbackDrainStore {
       throw new DrainConflictError('feedback drain WAL checkpoint is busy or incomplete');
     }
     if (!this.integrityCheck()) throw new Error('feedback drain integrity check failed before backup');
-    const bytes = fs.readFileSync(this.dbPath);
+    const bytes = readDatabaseFile(this.dbPath);
     const payload = { schemaVersion: 1 as const, snapshotId: `feedback-drain:${randomUUID()}`, checksum: createHash('sha256').update(bytes).digest('hex'),
       dbFileIdentity: sqliteFileIdentity(this.dbPath), ownerAuthorityEpoch, createdAt: new Date(this.now()).toISOString() };
     const record = { ...payload, manifestChecksum: createHash('sha256').update(JSON.stringify(payload)).digest('hex') };
@@ -387,7 +388,7 @@ export class FeedbackDrainStore {
       throw new DrainConflictError('feedback drain checkpoint manifest checksum is invalid');
     }
     if (sameSqliteFileIdentity(checkpoint.dbFileIdentity, sqliteFileIdentity(this.dbPath))) return false;
-    const currentChecksum = createHash('sha256').update(fs.readFileSync(this.dbPath)).digest('hex');
+    const currentChecksum = createHash('sha256').update(readDatabaseFile(this.dbPath)).digest('hex');
     if (currentChecksum !== checkpoint.checksum || this.ownerAuthorityEpoch() !== checkpoint.ownerAuthorityEpoch) {
       throw new DrainConflictError('restored feedback drain does not match its checkpoint');
     }
@@ -902,7 +903,7 @@ export class FeedbackDrainStore {
     const payload = { schemaVersion: checkpoint.schemaVersion, snapshotId: checkpoint.snapshotId, checksum: checkpoint.checksum, dbFileIdentity: checkpoint.dbFileIdentity,
       ownerAuthorityEpoch: checkpoint.ownerAuthorityEpoch, createdAt: checkpoint.createdAt };
     const expectedManifest = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
-    const restoredDbChecksum = createHash('sha256').update(fs.readFileSync(this.dbPath)).digest('hex');
+    const restoredDbChecksum = createHash('sha256').update(readDatabaseFile(this.dbPath)).digest('hex');
     if (checkpoint.schemaVersion !== 1 || checkpoint.manifestChecksum !== expectedManifest || input.manifestChecksum !== checkpoint.manifestChecksum ||
         input.snapshotId !== checkpoint.snapshotId || checkpoint.checksum !== restoredDbChecksum || checkpoint.ownerAuthorityEpoch !== input.restoredOwnerAuthorityEpoch ||
         sameSqliteFileIdentity(checkpoint.dbFileIdentity, sqliteFileIdentity(this.dbPath))) {
