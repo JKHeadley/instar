@@ -363,6 +363,23 @@
       }
     },
     {
+      "category": "profile-questions",
+      "description": "Open settings questions the owner can still answer with yes (ProfileProposalRequests): the change, the question's own text, the numbers of its messages, and whether it is used up. It lets a yes count after a restart. MACHINE-LOCAL on purpose: a move to another machine voids the question. Owner-only file under state/machine-local/, which backups, git-sync, commits and file routes skip.",
+      "scope": "machine-local",
+      "freshness": "real-time",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": [
+        "state/machine-local/profile-questions.json"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "A",
+        "access": "whole-sync",
+        "note": "Rewritten whole with each delivered or used question, without expired ones (30 minutes); it holds a handful of rows."
+      }
+    },
+    {
       "category": "telegram-test-groups",
       "description": "Audit log of typed Telegram test-group operations (create/list/delete intents, outcomes, flood and damage holds) plus the dedicated marker key. Authority lives on the account (issuer-keyed marker in each group title, verified by a live read), so nothing here needs replicating; the log only bounds the daily create count and carries holds for the one enrolled profile.",
       "scope": "machine-local",
