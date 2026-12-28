@@ -50,7 +50,7 @@ export const FOLD_PACKET_HEADER_PREFIX = '=== RESTORED CONTEXT (fold ';
 export const FOLD_PACKET_END = '=== END RESTORED CONTEXT ===';
 
 export const FOLD_SECTION = {
-  anchor: '--- A: WHAT THIS TOPIC IS FOR (the operator\'s framing words, verbatim) ---',
+  anchor: '--- A: WHAT THIS TOPIC IS FOR ---',
   recent: '--- U: THE OPERATOR\'S RECENT MESSAGES (verbatim, oldest first) ---',
   h3: '--- H3: LONG-TERM VIEW (derived) ---',
   ledger: '--- G: DECISIONS AND EVOLUTIONS (live ledger) ---',

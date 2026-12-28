@@ -47,7 +47,6 @@ import { userCorpusView } from '../monitoring/contextLayers/userCorpus.js';
 import { anchorLedgerView } from '../monitoring/contextLayers/anchorLedger.js';
 import { standingPacketView } from '../monitoring/contextLayers/standingPacket.js';
 import { CodexSeedService } from '../monitoring/contextLayers/codexSeed.js';
-import { packetRowSource } from '../monitoring/contextLayers/standingPacketBoot.js';
 import { computeContextBudgetMetrics, parseMetricsQuery } from '../monitoring/contextBudgetMetrics.js';
 import { h3SummarizeView } from '../monitoring/contextLayers/h3Builder.js';
 import { TopicSummaryTable, H3_OWNS_REASON } from '../memory/TopicSummaryTable.js';
@@ -11319,7 +11318,7 @@ export function createRoutes(ctx: RouteContext): Router {
     let intent: ReturnType<NonNullable<typeof ctx.topicIntentStore>['read']> | null = null;
     try { intent = ctx.topicIntentStore ? ctx.topicIntentStore.read(Number(raw)) : null; } catch { intent = null; /* @silent-fallback-ok — without the topic-intent file the live set has no phase and no re-references (the anchor route's behaviour) */ }
     try {
-      res.json({ topicId: Number(raw), ...standingPacketView(stager, ctx.config.stateDir, raw, packetRowSource(ctx.topicMemory), intent, ctx.contextLayers.store) });
+      res.json({ topicId: Number(raw), ...standingPacketView(stager, ctx.config.stateDir, raw, stager.rows, intent, ctx.contextLayers.store) });
     } catch (e) { // @silent-fallback-ok — reported to the caller as a 500 with its reason
       res.status(500).json({ error: 'standing packet view failed', detail: operatorError(e, ctx.config.stateDir).slice(0, 200) });
     }

@@ -9,7 +9,7 @@
  * never composes), and read by the spawn path's `formatContextForSession`.
  *
  * Contents, in priority order (§8: protected class first):
- *   1. the Anchor's framing message(s), verbatim from the TopicMemory rows;
+ *   1. the Anchor: what the topic is for (purposeLine.ts), never guessed from a first message;
  *   2. the ledger's LIVE set (§6.2 `selectLiveSet`): each entry's bound
  *      operator row verbatim, or a one-line derived label when it has none;
  *   3. the operator's last N typed messages (U, `operator` label), verbatim,
@@ -57,7 +57,7 @@ import { SafeFsExecutor } from '../../core/SafeFsExecutor.js';
 import { contextLayersRoot } from '../clearSeedPointer.js';
 import { keepInstructionsDir, readKeepInstructionsPointer, removeKeepInstructions, writeKeepInstructions, KEEP_INSTRUCTIONS_MAX_CHARS } from '../keepInstructions.js';
 import { rowRefMatches, type LayerStore, type RowRef, type StoredRecord } from './LayerStore.js';
-import { ANCHOR_KEY, RECENT_OPERATOR_TURNS, anchorLedgerView, entryView } from './anchorLedger.js';
+import { RECENT_OPERATOR_TURNS, anchorLedgerView, entryView } from './anchorLedger.js';
 import { LASTING_WORDS_MAX_CHARS, entryKeyFor, lastingMarks, lastingWordsOf, stubFor } from './userCorpus.js';
 import { layerFreshness } from './layerProjection.js';
 import { H3_KEY, renderH3 } from './h3Builder.js';
@@ -80,6 +80,8 @@ export const KEEP_PACKET_MAX_CHARS = 5_000;
 export const SPAWN_PACKET_MAX_CHARS = 32_000;
 /** The full packet keeps operator rows whole up to this size; every further row is one line (number, time, first words). */
 export const STANDING_PACKET_FULL_TARGET_CHARS = 40_000;
+/** A long message of the last 7 days shows this much of its beginning. */
+const RECENT_BEGINNING_CHARS = 160;
 /** First characters of a row shown on its one line. */
 const POINTER_WORDS_CHARS = 70;
 /** The one-line pointers take at most this; older ones are counted, so the packet cannot grow with the topic's age. */
@@ -105,6 +107,8 @@ export const STANDING_PACKET_MAX_AGE_MS = 7 * 86_400_000;
 export const LASTING_TEXT_MAX_CHARS = 9_500;
 /** As many pages as the topic needs, at most this many (the hook entries: LASTING_WORDS_SETTINGS_HOOKS). */
 export const LASTING_TEXT_PAGES = 6;
+/** What the operator wrote in this time is never left out: it is the likeliest to be still running. */
+export const RECENT_WORDS_MS = 7 * 86_400_000;
 /** The staged file of page 1, 2, … */
 export const lastingFile = (topicKey: string, page: number): string => `${topicKey}.lasting${page > 1 ? `-${page}` : ''}.md`;
 /** The feature id (the layers' maturation-ladder entry). */
@@ -113,7 +117,7 @@ export const STANDING_PACKET_SOURCE = 'standing-packet';
 export const PACKET_HEADER_PREFIX = '=== STANDING PACKET (topic ';
 export const PACKET_END = '=== END STANDING PACKET ===';
 export const SECTION = {
-  anchor: '--- ANCHOR: what this topic is for (the operator\'s framing words, verbatim) ---',
+  anchor: '--- ANCHOR: what this topic is for ---',
   ledger: '--- DECISIONS AND EVOLUTIONS (live ledger, newest first) ---',
   recent: '--- THE OPERATOR\'S RECENT AND LASTING MESSAGES (verbatim, oldest first) ---',
   h1: '--- CURRENT WORK (H1, derived) ---',
@@ -140,6 +144,8 @@ export interface PacketRowSource {
   topicName?(topicId: number): string | null;
   /** The agent's newest message in the topic (id and time), for the "is the operator's newest message answered" line. */
   lastAgentMessage?(topicId: number): { messageId: number; timestamp: string | null } | null;
+  /** What the topic is for: approved, or the operator's own sentence an agent chose; null when nothing is recorded. */
+  purpose?(topicId: number): { line: string } | { problem: string } | null;
 }
 
 export interface AssembleOptions {
@@ -157,7 +163,7 @@ export interface AssembleOptions {
 
 /** One rendered protected row: where its verbatim text sits in a packet. */
 export interface ProtectedSpan {
-  kind: 'anchor' | 'ledger' | 'u';
+  kind: 'ledger' | 'u';
   messageId: number;
   ref: RowRef;
   start: number;
@@ -251,20 +257,13 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
   const countAfter = (id: number) => (rows.countMessagesAfter && Number.isSafeInteger(topicId) ? rows.countMessagesAfter(topicId, id) : null);
 
   // 1. Anchor.
-  const anchor = store.read(topicKey, 'anchor', ANCHOR_KEY);
   const anchorIds: string[] = [];
-  if (!anchor) notes.anchor.push('absent: the Anchor has not been evaluated for this topic yet.');
-  else if (anchor.status !== 'anchored' || !anchor.rows?.length) notes.anchor.push('absent: no-anchor (no operator message frames this topic; H3 carries its purpose).');
-  else {
-    for (const ref of anchor.rows) {
-      const row = getRow(ref.messageId);
-      if (!row) { missingRows.push(ref.messageId); notes.anchor.push(`missing: framing message #${ref.messageId} is not in TopicMemory.`); continue; }
-      const id = `anchor-${ref.messageId}`;
-      parts.push(quotePart(id, 'anchor', 'anchor', ref, row, `[#${ref.messageId} · ${tsOf(row.timestamp)} · operator · framing]`, `Anchor message #${ref.messageId} (${ref.length} characters)`));
-      anchorIds.push(id);
-      quoted.add(ref.messageId);
-    }
-  }
+  let purpose: ReturnType<NonNullable<PacketRowSource['purpose']>> = null;
+  try { purpose = rows.purpose && Number.isSafeInteger(topicId) ? rows.purpose(topicId) : null; } catch { purpose = { problem: 'it could not be read' }; /* @silent-fallback-ok — said in the packet, never guessed */ }
+  if (purpose && 'line' in purpose) {
+    parts.push({ id: 'anchor-purpose', section: 'anchor', kind: 'fixed', text: purpose.line, spans: [], omitLabel: 'what this topic is for' });
+    anchorIds.push('anchor-purpose');
+  } else notes.anchor.push(`absent: no purpose is shown for this topic (${purpose ? purpose.problem : 'none is recorded'}). Do not take its first message for one.`);
 
   // 2. Ledger live set (§6.2).
   const ledgerIds: string[] = [];
@@ -480,7 +479,7 @@ function shortenForFull(topicKey: string, parts: Part[], notes: BuiltParts['note
   const byId = new Map(parts.filter(isRow).map((p) => [p.id, p]));
   const ranked = [...new Set([...priority, ...byId.keys()])].filter((id) => byId.has(id)).map((id) => byId.get(id)!);
   const newest = new Set(priority.filter((id) => id.startsWith('u-')).slice(0, NEWEST_TURNS_FIRST).map((id) => Number(id.slice(2))));
-  const always = (p: Part) => p.section === 'anchor' || newest.has(p.spans[0].messageId);
+  const always = (p: Part) => newest.has(p.spans[0].messageId);
   const line = (p: Part): string => {
     const s = p.spans[0];
     const words = p.text.slice(s.start, s.start + s.length).replace(/\s+/g, ' ').trim();
@@ -596,7 +595,7 @@ export function renderKeepInstructions(store: LayerStore, rows: PacketRowSource,
   const max = Math.min(o.maxChars ?? KEEP_PACKET_MAX_CHARS, KEEP_INSTRUCTIONS_MAX_CHARS);
   const { parts, notes, missingRows, protectedPriority } = o.built ?? buildParts(store, rows, topicKey, { fullPacketPath: '', intent: o.intent, now: o.now });
   const keepSections: SectionKey[] = ['anchor', 'ledger', 'h1', 'omitted'];
-  const pre = 'When you write this compaction summary, carry the following forward. The quoted operator words (between a [#id ...] line and its [end #id] line) are the topic\'s framing and decisions: keep them verbatim and whole, never paraphrased. Keep the in-flight work (H1) and any unanswered operator message.';
+  const pre = 'When you write this compaction summary, carry the following forward. The quoted operator words (between a [#id ...] line and its [end #id] line) are the topic\'s decisions: keep them verbatim and whole, never paraphrased. Keep the line that says what the topic is for as it stands, with its note. Keep the in-flight work (H1) and any unanswered operator message.';
   const builtAt = o.now ?? Date.now();
   const render = (inc: Set<string>) => {
     const r = renderPackets(topicKey, null, builtAt, parts, notes, inc, keepSections, { readLine: 'The standing packet re-seeds the full set after the compaction.', extra: [], intro: false });
@@ -805,13 +804,14 @@ export function readStandingPacketPointer(stateDir: string, topicKey: string): S
 }
 
 /**
- * The operator's lasting decisions that the short text does not show, newest first, one line each: the words chosen
- * when the message was recorded, or the whole message when it is short. What the pages cannot hold is counted, never
- * shortened by rule. One text per page; none when there is nothing to add.
+ * The operator's lasting decisions that the short text does not show, and every message of the last 7 days, newest first,
+ * one line each: the words chosen when the message was recorded, or the whole message when it is short. A long message
+ * of the last 7 days without chosen words shows its beginning; any other that does not fit is counted, never shortened
+ * by rule. One text per page; none when there is nothing to add.
  */
 export function renderLastingPages(store: LayerStore, rows: PacketRowSource, p: StandingPacket, lastingMessages: readonly number[], restoredIsOperators: (topicId: number, messageId: number) => boolean = () => false, pages: number = LASTING_TEXT_PAGES): string[] {
   const shown = new Set(p.deliveredSpans.map((s) => s.messageId));
-  const head = '=== WHAT THE OPERATOR SAID TO LAST (his own words, newest first; the newer one counts; … = left out, see the number; [ ] = what he answered, in words of the agent) ===';
+  const head = '=== WHAT THE OPERATOR SAID TO LAST, AND ALL OF HIS LAST 7 DAYS (his own words, newest first; the newer one counts; … = left out, see the number; [ ] = what he answered, in words of the agent) ===';
   // The pages reach the session in any order, so each names its place, and where the next one stands.
   const place = (page: number, of: number) => of < 2 ? '' : page < of ? `Page ${page} of ${of}; the older ones: .instar/state/context-layers/_standing/${lastingFile(p.topicKey, page + 1)}\n` : `Page ${page} of ${of}, the oldest ones.\n`;
   const tail = (n: number) => `${n > 0 ? `${n} more lasting message(s) of his are not shown here: search ${p.fullPacketPath} or the history before you decide what he settled.\n` : ''}=== END WHAT THE OPERATOR SAID TO LAST ===`;
@@ -821,7 +821,8 @@ export function renderLastingPages(store: LayerStore, rows: PacketRowSource, p: 
   const over = overtaken(store.list(p.topicKey, 'ledger-entry'));
   const order = new Map(us.map((u) => [u.rows?.[0]?.messageId, [Number(u.data.at) || 0, Number(u.data.rowId) || 0]]));
   const of = (m: number, i: 0 | 1) => order.get(m)?.[i] ?? 0;
-  const wanted = [...new Set([...lastingMessages, ...[...restored].filter(([m, yes]) => yes && !over.has(m) && restoredIsOperators(Number(p.topicKey), m)).map(([m]) => m)])]
+  const recent = new Set(us.filter((u) => u.data.label === 'operator' && u.data.authority === 'operator' && u.rows?.[0] && Number(u.data.at) >= p.builtAt - RECENT_WORDS_MS).map((u) => u.rows![0].messageId));
+  const wanted = [...new Set([...recent, ...lastingMessages, ...[...restored].filter(([m, yes]) => yes && !over.has(m) && restoredIsOperators(Number(p.topicKey), m)).map(([m]) => m)])]
     .sort((a, b) => of(b, 0) - of(a, 0) || of(b, 1) - of(a, 1));
   const room = LASTING_TEXT_MAX_CHARS - head.length - place(1, LASTING_TEXT_PAGES).length - tail(wanted.length).length - 2;
   const filled: { lines: string[]; used: number }[] = [];
@@ -833,10 +834,12 @@ export function renderLastingPages(store: LayerStore, rows: PacketRowSource, p: 
     // Only the text that was marked, and no pasted artifact: its words may be somebody else's.
     const his = row && u?.rows?.[0] && u.data.pastedArtifact !== true && rowRefMatches(u.rows[0], row.text) ? row.text : '';
     const words = lastingWordsOf(store, p.topicKey, m, his);
-    const said = words ?? (his.length <= LASTING_WORDS_MAX_CHARS ? his.replace(/\s+/g, ' ').trim() : '');
+    const whole = his.replace(/\s+/g, ' ').trim();
+    let said = words ?? (his.length <= LASTING_WORDS_MAX_CHARS ? whole : '');
+    if (!said && recent.has(m)) said = whole ? `${whole.slice(0, RECENT_BEGINNING_CHARS)} … (${whole.length} characters)` : '(only pasted text, or not readable here: read it by its number)';
     // "Approved" alone says nothing: a message shown whole stands beside what it answers.
     const answers = words === null && said ? stubFor(store, p.topicKey, m)?.text : undefined;
-    const line = `- #${m} ${(row?.timestamp ?? '').slice(0, 10)}${u?.data.label === 'recovered' ? ' (restored from an older record)' : ''}${u?.data.mayHoldPaste === true ? ' (may hold pasted text)' : ''}${answers ? ` ${answers}` : ''}: ${said}`;
+    const line = `- #${m} ${(row?.timestamp ?? '').slice(0, 10)}${u?.data.label === 'recovered' ? ' (restored from an older record)' : ''}${over.has(m) ? ' (replaced or withdrawn since)' : ''}${u?.data.mayHoldPaste === true ? ' (may hold pasted text)' : ''}${answers ? ` ${answers}` : ''}: ${said}`;
     // Newest first and in order: a line that does not fit starts the next page.
     let page = filled.at(-1);
     if (said && (!page || page.used + line.length + 1 > room) && filled.length < pages) filled.push(page = { lines: [], used: 0 });
@@ -932,6 +935,9 @@ export class StandingPacketStager {
   private stopped = false;
 
   constructor(private readonly d: StandingPacketStagerDeps) {}
+
+  /** What this stager reads. Whoever describes or rebuilds the packet takes the same, or it describes another one. */
+  get rows(): PacketRowSource { return this.d.rows; }
 
   private now(): number { return (this.d.now ?? Date.now)(); }
 

@@ -1650,6 +1650,8 @@ function settleAppNotInjected<T extends { sessionKey: string; messageId: string 
 }
 let _appPoolAdvertised: () => boolean = () => false;
 let _memoryPrivacyEnforced: () => boolean = () => false;
+/** The purpose the operator approved for a conversation; the project registry is built after the context layers. */
+let _approvedPurpose: import('../monitoring/contextLayers/purposeLine.js').PurposeSources['approved'];
 /** SEC-170: this machine's share of the agent's unknown-browser PIN budget, built once at boot. */
 let _pinShare: import('../core/PinShare.js').PinShareProvider | null = null;
 let _appPoolStatusRows: () => { appOwned: Array<{ key: string; epoch: number; status: string }>; appRecent: Array<{ key: string; owner: string; epoch: number; status: string }> } = () => ({ appOwned: [], appRecent: [] });
@@ -15187,6 +15189,8 @@ export async function startServer(options: StartOptions): Promise<void> {
               layers: _contextLayers, stateDir: config.stateDir, topicMemory,
               intent: (t) => topicIntentStore.read(t),
               sessions: () => sessionManager.listRunningSessions(),
+              approvedPurpose: (key) => _approvedPurpose?.(key) ?? { status: 'missing' },
+              timezone: (config as { timezone?: string }).timezone,
             });
           } catch (err) {
             DegradationReporter.getInstance().report({
@@ -26388,6 +26392,8 @@ export async function startServer(options: StartOptions): Promise<void> {
 
     const { InitiativeTracker } = await import('../core/InitiativeTracker.js');
     const initiativeTracker = new InitiativeTracker(config.stateDir);
+    const { createProjectAnchorLookup, readRegistryApprovedProjectAnchor } = await import('../core/ProjectAnchorRegistry.js');
+    _approvedPurpose = createProjectAnchorLookup({ listProjects: () => initiativeTracker.list({ kind: 'project' }), readApproved: readRegistryApprovedProjectAnchor });
 
     // Project-scope Phase 1.9 — wire the digest cache writer so every
     // project mutation re-renders `.instar/projects-digest.cache`. The
@@ -39719,7 +39725,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         const layers = _contextLayers;
         const coord = _foldCoordinator;
         const holds = _foldHolds;
-        const rows = shadowRowSource(topicMemory as never);
+        const rows = layers.standingPacket()?.rows ?? shadowRowSource(topicMemory as never);
         const ledger = () => server.getTokenLedger();
         _shadowFoldRunner = startShadowFoldRunner({
           stateDir: config.stateDir,
