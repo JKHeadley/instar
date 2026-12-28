@@ -10567,6 +10567,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       telegram = new TelegramAdapter(
         {
           ...(telegramConfig.config as any),
+          answerTimeZone: (config as { timezone?: string }).timezone,
           privacyBotIds: () => telegramOriginBoot?.runtime.options.additionalBots?.map(bot => bot.accountId) ?? [],
           // PR2: hot-reloadable accessors. Sending-side authoritative —
           // each send re-reads config so a canary flip lands without restart.
@@ -10760,6 +10761,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       telegram = new TelegramAdapter(
         {
           ...(telegramConfig.config as any),
+          answerTimeZone: (config as { timezone?: string }).timezone,
           privacyBotIds: () => telegramOriginBoot?.runtime.options.additionalBots?.map(bot => bot.accountId) ?? [],
           // PR2: hot-reloadable accessors. Sending-side authoritative —
           // each send re-reads config so a canary flip lands without restart.

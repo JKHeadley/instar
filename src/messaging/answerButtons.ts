@@ -8,6 +8,7 @@
  * The answers come from the message's "What I need from you" section, or from the sender (`--answer`). Where the section
  * does not name them beyond doubt, there are no buttons: a missing button costs some typing, a wrong one a wrong answer.
  */
+import { resolveTimeZone } from '../monitoring/promisedUpdateDetector.js';
 import { isExactStopMessage } from '../core/MessageSentinel.js';
 
 export const ANSWER_TAP_PREFIX = 'qa:';
@@ -31,12 +32,22 @@ export const ANSWER_TAP_TEXT = {
   unreadable: 'This question is too old for its buttons. Please type your answer.',
   closed: 'This question was already answered, so nothing changed. You can still type.',
   onItsWay: 'Your answer is on its way.',
-  uncertain: "I'm not sure yet that your tap arrived. If I don't reply in a few minutes, please write your answer.",
   failed: "Your tap didn't arrive. Please write your answer.",
   queued: "Got your answer. I'll read it soon.",
   queuedLine: "Got your answer. I'll read it as soon as I'm back.",
   closedLine: 'Already answered in this conversation.',
 } as const;
+
+/** Name the original tap, even when its outcome comes minutes later. */
+export function delayedTapNotice(answer: string, at: number, zone: string | undefined, uncertain: boolean, buttons: boolean): string {
+  const time = new Date(at).toLocaleTimeString('en-US', {
+    timeZone: resolveTimeZone(zone), hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true,
+  });
+  // tappedAnswer already rejects labels over ANSWER_MAX_CHARS.
+  const tap = `tap on "${answer}" at ${time}`;
+  if (uncertain) return `I'm not sure yet that your ${tap} arrived. If I don't reply in a few minutes, please write your answer.`;
+  return `Your ${tap} didn't arrive. ${buttons ? 'Please tap again or write your answer.' : 'Please write your answer.'}`;
+}
 
 const unusable = (a: string): boolean => !a || a.length > ANSWER_MAX_CHARS || /[\r\n]/.test(a) || a.startsWith('/') || isExactStopMessage(a);
 
