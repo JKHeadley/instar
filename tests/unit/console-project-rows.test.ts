@@ -291,9 +291,10 @@ describe('after Ask for an update the section refreshes', () => {
     linked.dispatchEvent(new (window as any).Event('toggle'));
     expect((projectsSection(data).querySelector('.projects-paused') as any).open).toBe(true);
   });
-  it('on a phone the day stands under the name in the Paused fold', () => {
+  it('shows the status on its own line on phones for every project including paused projects', () => {
     const css = readFileSync(path.join(CONSOLE, 'console.css'), 'utf8');
-    expect(css).toMatch(/@media \(max-width: 599px\) \{ \.projects-section \.projects-paused \.project-text > \.project-state \{ position: static; width: auto; height: auto;/);
+    expect(css).toMatch(/\.projects-section \.project-text > \.project-state \{[^}]*flex: 0 0 100%/);
+    expect(css).not.toMatch(/\.project-state\s*\{[^}]*(?:clip:|(?:width|height):\s*1px|display:\s*none|visibility:\s*hidden)/);
   });
 });
 
@@ -306,4 +307,16 @@ describe('what a project last worked on', () => {
     expect(projectsView(answer({ text: 'Mended the kite.', at: new Date(2026, 10, 18, 23, 50).toISOString() }), new Date(2026, 10, 19, 0, 30).getTime()).active[0].workLine).toMatch(/^Last worked on \(Nov 18 23:50\): /);
     for (const none of [undefined, { text: '', at: new Date(now).toISOString() }, { text: 'Mended the kite.', at: 'soon' }]) expect(line(none)).toBeNull();
   });
+});
+
+
+it('shows neutral words for waiting and unread project states on the Work list', () => {
+  const v = projectsView({ projects: [
+    { key: 'telegram:1', state: 'moving', stateWords: 'All steps waiting' },
+    { key: 'telegram:2', state: 'unknown' },
+  ] });
+  expect(v.active).toMatchObject([
+    { stateWords: 'All steps waiting', tone: 'quiet' },
+    { stateWords: 'Unknown', tone: 'quiet' },
+  ]);
 });
