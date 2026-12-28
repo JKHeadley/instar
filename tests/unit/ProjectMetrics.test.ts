@@ -115,6 +115,12 @@ describe('what a project may name', () => {
   });
 });
 
+it('a note is one short sentence', () => {
+  const said = (note: any) => checkDefinitions([{ ...speed, note }, missing]);
+  expect(said('It counts what was asked, not what was meant.')).toEqual([]);
+  for (const bad of ['', 'x'.repeat(201), 5]) expect(said(bad)).toEqual([expect.stringContaining('the note')]);
+});
+
 it('gives the judge at least fifteen minutes to read a measurement', () => {
   expect(checkDefinitions([{ ...speed, freshForMinutes: 14 }, missing])).toContainEqual(expect.stringContaining('15 minutes'));
   expect(checkDefinitions([{ ...speed, freshForMinutes: 15 }, missing])).toEqual([]);

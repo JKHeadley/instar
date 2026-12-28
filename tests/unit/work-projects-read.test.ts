@@ -1,7 +1,8 @@
+import fs from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import request from 'supertest';
-import { settlementOptions, composeProjects, projectState, mountProjectsRoutes, readRegistryTopics, UNTRACKED_UNKNOWN_WORDS, UNTRACKED_WHY, type RegistryTopicSources, PROJECT_STATE_WORDS, PROJECTS_MAX_CARDS_PER_PROJECT, WAIT_FACET_WORDS, type CosProjectRow, type ProjectRow } from '../../src/server/workProjectsRoutes.js';
+import { metricsProjects, settlementOptions, composeProjects, projectState, mountProjectsRoutes, readRegistryTopics, UNTRACKED_UNKNOWN_WORDS, UNTRACKED_WHY, type RegistryTopicSources, PROJECT_STATE_WORDS, PROJECTS_MAX_CARDS_PER_PROJECT, WAIT_FACET_WORDS, type CosProjectRow, type ProjectRow } from '../../src/server/workProjectsRoutes.js';
 
 const proj = (over: Partial<CosProjectRow> = {}): CosProjectRow => ({
   conversationKey: 'telegram:142909', title: 'Android app', goal: 'An Android app at the iPhone level.', lastVerdict: 'moving', lastCheckAt: '2026-11-16T08:30:50.653Z', parked: false,
@@ -390,17 +391,33 @@ describe('topics with an active registry project that nobody tracks', () => {
       expect.objectContaining({ conversationKey: 'telegram:101', conversationName: names[101] }),
     ]));
   });
-  it('the route offers an app only on the tracked row: adding one to an untracked project would be refused', async () => {
+  it('an untracked project has Metrics and no other app; a paused one has none', async () => {
     const app = express(); const router = express.Router();
     mountProjectsRoutes(router, {
-      projects: () => [proj()], boardFor: () => board([]), bearerOk: () => true, registryTopics: () => readRegistryTopics(sources([record('101', 'harbour-lights')])),
-      appsFor: () => ({ apps: [], offers: [], answers: [], addable: [{ appRef: 'builtin:maturation-board', title: 'Board' }] }),
+      projects: () => [proj()], boardFor: () => board([]), bearerOk: () => true, registryTopics: () => readRegistryTopics(sources([record('101', 'harbour-lights'), record('102', 'balloons', 'paused')])),
+      appsFor: () => ({ apps: [{ appRef: 'builtin:project-metrics' }, { appRef: 'custom:pa_1' }], offers: [{ appRef: 'custom:pa_2' }], answers: [], addable: [{ appRef: 'builtin:maturation-board', title: 'Board' }] }),
     });
     app.use(router);
     const rows = (await request(app).get('/work/projects')).body.projects as Array<Record<string, unknown>>;
     expect(rows.find((p) => p.key === proj().conversationKey)!.addable).toHaveLength(1);
     const untracked = rows.find((p) => p.key === 'telegram:101')!;
-    for (const field of ['apps', 'offers', 'answers', 'addable']) expect(untracked).not.toHaveProperty(field);
+    expect(untracked).toMatchObject({ apps: [{ appRef: 'builtin:project-metrics' }], offers: [], answers: [], addable: [] });
+    expect(untracked).not.toHaveProperty('actions');
+    const paused = rows.find((p) => p.key === 'telegram:102')!;
+    expect(paused.state).toBe('paused'); expect(paused).not.toHaveProperty('apps');
+  });
+  it('the Metrics pages follow the Work list: tracked and registry projects once each, closed, paused and Chief of Staff topics never', () => {
+    const tracked = [proj()]; const both = tracked[0].conversationKey.slice('telegram:'.length);
+    const rows = [record('101', 'harbour-lights'), record(both, 'boat repair'), record('102', 'balloons', 'paused'), record('103', 'old lights', 'active', '2026-10-01T10:00:00.000Z'), record('104', 'office')];
+    const over = { chiefOfStaffTopicId: 104, closedProjects: () => new Map([['telegram:103', Date.parse('2026-11-04T10:00:00.000Z')]]) };
+    const listed = metricsProjects(tracked, () => readRegistryTopics(sources(rows, over)));
+    expect(listed).toEqual([{ key: tracked[0].conversationKey, title: tracked[0].title }, { key: 'telegram:101', title: '🌊 Harbour Lights' }]);
+    expect(listed!.map((p) => p.key).sort()).toEqual(compose(rows, tracked, over).projects.filter((p) => p.state !== 'paused').map((p) => p.key).sort());
+    expect(metricsProjects(tracked, () => { throw new Error('locked'); })).toHaveLength(1);
+    expect(metricsProjects(null, () => readRegistryTopics(sources(rows)))).toBeNull();
+    // The running server hands this list to the pages and to the link.
+    const start = fs.readFileSync(new URL('../../src/commands/server.ts', import.meta.url), 'utf8');
+    for (const line of ['metricsKeys: () => withMetrics()', 'projects: () => withMetrics() ?? []']) expect(start).toContain(line);
   });
   it('the route: the owner gets the row, a registry that throws is named, a member still gets nothing', async () => {
     const make = (registryTopics: () => ReturnType<typeof readRegistryTopics>) => {

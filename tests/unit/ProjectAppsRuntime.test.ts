@@ -322,6 +322,18 @@ describe('apps a project has without an owner tap', () => {
     h.rt.answer(CK, METRICS, 'attach', OWNER);
     expect(refs(h)).toEqual([METRICS]);
   });
+  it('a project without tracking gets the pinned page and the owner can remove it; other apps still need tracking', async () => {
+    const OPEN = 'telegram:101';
+    const h = harness({ ...WITH_METRICS, metricsKeys: () => [CK, OPEN] });
+    expect(h.rt.ensureMetricsPin('telegram:999')).toBe(false);
+    expect(h.rt.ensureMetricsPin(OPEN)).toBe(true);
+    await h.settle();
+    expect(h.ops.sent).toEqual([`📌 Metrics: ${BASE}/dashboard/console/#/work/metrics?project=telegram%3A101`]);
+    expect(h.rt.answer(OPEN, METRICS, 'detach', OWNER)).toMatchObject({ ok: true, changed: true });
+    expect(refs(h, OPEN)).toEqual([]);
+    expect(h.rt.answer(OPEN, REF, 'attach', OWNER)).toMatchObject({ error: 'unknown-project' });
+    expect(h.rt.answer('telegram:999', METRICS, 'detach', OWNER)).toMatchObject({ error: 'unknown-project' });
+  });
   it('a custom app approved on the phone shows on its own project; any other state does not', () => {
     let app = custom('not-approved');
     const h = harness({ builtinAvailable: () => false, customApp: () => app, customAppsOf: (ck) => (ck === app.conversationKey ? [C] : []) });

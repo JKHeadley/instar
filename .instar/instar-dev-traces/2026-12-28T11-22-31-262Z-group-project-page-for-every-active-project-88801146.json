@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-project-page-for-every-active-project",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T11:22:31.262Z",
+  "artifactPath": "upgrades/side-effects/group-project-page-for-every-active-project.md",
+  "artifactSha256": "73dbe101c35903775ed1ee52b77d7046a51b0cc79db2ffc009791787f3b47489",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/project-metrics-model.js",
+    "dashboard/console/project-metrics.js",
+    "src/commands/server.ts",
+    "src/core/ProjectMetrics.ts",
+    "src/data/awareness/project-metrics.md",
+    "src/server/ProjectAppsRuntime.ts",
+    "src/server/ProjectMetricsService.ts",
+    "src/server/projectMetricsRoutes.ts",
+    "src/server/projectMetricsWiring.ts",
+    "src/server/projectPurposes.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/project-metrics-alive.test.ts",
+    "tests/integration/project-metrics-pin.test.ts",
+    "tests/integration/project-metrics-purpose.test.ts",
+    "tests/unit/ProjectAppsRuntime.test.ts",
+    "tests/unit/ProjectMetrics.test.ts",
+    "tests/unit/ProjectMetricsService.test.ts",
+    "tests/unit/project-metrics-model.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One read of the paired computers that exist, one small reader for the purpose, one function that both pages use, and one shared rule for the list of projects.",
+  "eli16Path": "upgrades/side-effects/project-page-for-every-active-project.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-project-page-for-every-active-project.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4f4ad46468cf0a62b595821b999ee9e7ffcb45c1a09ce01b1c0834fb98a2b2d9",
+    "excludedPaths": [],
+    "withheldPathCount": 29,
+    "checkedAt": "2026-12-28T11:22:33.884Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

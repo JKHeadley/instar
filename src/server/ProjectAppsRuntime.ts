@@ -114,6 +114,8 @@ export interface ProjectAppsRuntimeDeps {
   holdsLease: () => boolean;
   /** The bound projects' conversation keys (the Chief of Staff), null when it is off. */
   projectKeys: () => string[] | null;
+  /** Every project that has a Metrics page, also one without tracking; absent = the bound ones. */
+  metricsKeys?: () => string[] | null;
   /** The agent's stable public address, best first; null when there is none. */
   publicBase: () => string | null;
   platformFor: (conversationKey: string) => { platform: PinPlatform; ops: PinPlatformOps } | null;
@@ -234,6 +236,8 @@ export class ProjectAppsRuntime {
     return [...own.values()];
   }
 
+  private metricsKeys(): string[] | null { return (this.d.metricsKeys ?? this.d.projectKeys)(); }
+
   private titleOf(ref: string): string { return builtinApp(ref)?.title ?? this.custom(ref)?.title ?? ref; }
 
   private custom(ref: string): ReturnType<NonNullable<ProjectAppsRuntimeDeps['customApp']>> {
@@ -328,7 +332,7 @@ export class ProjectAppsRuntime {
    * The body never decides `by` or `via`.
    */
   answer(conversationKey: string, appRef: string, answer: string, proof: { by: 'owner' | 'agent'; via: AnswerVia; principal?: string }, requestId?: string): { ok: true; changed: boolean } | Refusal {
-    const keys = this.d.projectKeys();
+    const keys = appRef === 'builtin:project-metrics' ? this.metricsKeys() : this.d.projectKeys();
     if (!keys || !keys.includes(conversationKey)) return refuse(404, 'unknown-project');
     if (!builtinApp(appRef)) {
       if (!CUSTOM_APP_REF_RE.test(appRef)) return refuse(404, 'unknown-app');
@@ -373,7 +377,7 @@ export class ProjectAppsRuntime {
    * The lease holder records the intent. The acting machine still runs the usual pin steps. */
   ensureMetricsPin(ck: string): boolean {
     const ref = 'builtin:project-metrics';
-    if (!this.d.holdsLease() || !this.d.projectKeys()?.includes(ck) || !this.d.publicBase()) return false;
+    if (!this.d.holdsLease() || !this.metricsKeys()?.includes(ck) || !this.d.publicBase()) return false;
     const platform = this.d.platformFor(ck)?.platform;
     if (platform !== 'telegram' || this.pair(ck, ref)?.state !== 'attached') return false;
     const row = this.view(ck).apps.find(a => a.appRef === ref);

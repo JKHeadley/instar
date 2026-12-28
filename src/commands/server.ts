@@ -34207,8 +34207,14 @@ export async function startServer(options: StartOptions): Promise<void> {
               });
               const topicOf = (ck: string): number | null => { const m = /^telegram:(\d+)$/.exec(ck); return m ? Number(m[1]) : null; };
               const paTelegram = telegram;
-              const { getProjectMetrics, startProjectMetrics } = await import('../server/projectMetricsWiring.js');
+              const { getProjectMetrics, otherMachines, startProjectMetrics } = await import('../server/projectMetricsWiring.js');
               const { foldProjectMomentum } = await import('../core/ProjectMomentumFold.js');
+              const { metricsProjects, readRegistryTopics } = await import('../server/workProjectsRoutes.js');
+              // The same projects the Work page lists as active: tracked ones and those that stand only in the registry.
+              const withMetrics = () => metricsProjects(_cosLoop?.projectsOverview() ?? null, () => readRegistryTopics({
+                tracker: initiativeTracker, topicName: (id) => paTelegram?.getTopicName(id) ?? null, chiefOfStaffTopicId: _cosTopicId(),
+                otherMachine: () => false, closedProjects: () => _cosLoop?.closedProjectTimes() ?? new Map(),
+              }));
               _projectAppsRuntime = new ProjectAppsRuntime({
                 emit: (recordKey, build) => paEmitter.emit(paStore.PROJECT_APP_STORE_KEY, recordKey, build),
                 // The stream reader already materializes this machine's own stream too; unflushed own
@@ -34233,6 +34239,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   } catch { return false; } // @silent-fallback-ok — when unsure this machine does not act
                 },
                 projectKeys: () => _cosLoop?.projectsOverview()?.map((p) => p.conversationKey) ?? null,
+                metricsKeys: () => withMetrics()?.map((p) => p.key) ?? null,
                 publicBase: () => {
                   const named = config.tunnel?.type === 'named' && typeof config.tunnel.hostname === 'string' && /^[A-Za-z0-9.-]+$/.test(config.tunnel.hostname) ? `https://${config.tunnel.hostname.toLowerCase()}` : null;
                   if (named) return named;
@@ -34268,9 +34275,11 @@ export async function startServer(options: StartOptions): Promise<void> {
                 },
               });
               startProjectMetrics({
+                purposeStore: () => topicMemory, ownerId: () => _memoryTelegramOwner?.(),
                 stateDir: config.stateDir, projectDir: config.projectDir, port: config.port, authToken: config.authToken ?? '',
-                acting: () => { try { return paLease.holdsLease(); } catch { return false; } }, // @silent-fallback-ok — when unsure this machine measures nothing
-                projects: () => _cosLoop?.projectsOverview()?.map((p) => ({ key: p.conversationKey, title: p.title })) ?? [],
+                machineName: () => _listPoolMachines?.().find((m) => m.machineId === meshSelfId)?.nickname || os.hostname(),
+                elsewhere: otherMachines({ config, resolvePeerUrls: () => _resolvePeerUrls?.() ?? [], recordRopeResult: (...args) => _recordRopeResult?.(...args) }),
+                projects: () => withMetrics() ?? [],
                 milestones: (ck) => (_metricsMomentum ? foldProjectMomentum(ck, _metricsMomentum().entries).nodes : []),
                 onReading: (ck) => { _projectAppsRuntime?.invalidateWork(); void _projectAppsRuntime?.ensureMetricsPin(ck); },
               });
