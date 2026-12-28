@@ -26,6 +26,7 @@ import { normalizeCreationParentRef, type AppCreationContext } from '../core/App
 //   *Live-User-Channel Proof Before Done*
 
 import { CONVERSATION_PEER_DEADLINE_MS, withConversationPeerDeadline } from './conversationPeerDeadline.js';
+import { ConversationPeerPages, waitingFields, type PeerAnswer, type PeerPart } from './conversationPeerPages.js';
 import { parseMarker } from '../messaging/AgentTelegramComms.js';
 import { signedInPinSource } from './ownerPinSource.js';
 import { OrgPackStore } from '../core/OrgPackStore.js';
@@ -3386,6 +3387,9 @@ let internalGeminiTierSource: { verify: (trigger: 'repair') => Promise<unknown>;
 export function setInternalGeminiTierSource(src: typeof internalGeminiTierSource): void {
   internalGeminiTierSource = src;
 }
+
+/** Another machine's rows of one chat, as it sent them. */
+interface TopicPeerRows { messages: unknown; truncated?: unknown; oldest?: unknown; rowTruncated?: unknown }
 
 export function createRoutes(ctx: RouteContext): Router {
   const creationProvenance = new TopicCreationProvenanceStore(ctx.config.stateDir);
@@ -24572,6 +24576,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   // ── Telegram ────────────────────────────────────────────────────
 
+  /** The last topic list of each other machine, and whether that machine served Telegram then. */
+  const peerTopics = new ConversationPeerPages<{ topics: unknown; serving: boolean }>({ maxPages: 16, maxBytes: 4 * 1024 * 1024 });
   router.get('/telegram/topics', async (req, res) => {
     if (req.query.scope !== undefined && req.query.scope !== 'pool') {
       res.status(400).json({ error: 'invalid-topic-scope' });
@@ -24601,24 +24607,38 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
     };
     absorb(local);
-    const failed: Array<{ machineId: string; error: string }> = [];
-    const servingCandidates: unknown[][] = [];
     const peers = ctx.resolvePeerUrls?.() ?? [];
-    await Promise.all(peers.map(async p => {
-      try {
-        const allowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
-        if (!peerReadAllowed(p, '/telegram/topics', allowlist)) { failed.push({ machineId: p.machineId, error: 'peer URL refused' }); return; }
-        const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/telegram/topics', {
-          headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(CONVERSATION_PEER_DEADLINE_MS), redirect: 'manual',
-        });
-        if (!r.ok) { failed.push({ machineId: p.machineId, error: `HTTP ${r.status}` }); return; }
-        const body = await r.json() as { topics?: unknown; serving?: boolean };
-        if (body.serving === true && Array.isArray(body.topics)) servingCandidates.push(body.topics);
-        else absorb(body.topics);
-      } catch (error) {
-        failed.push({ machineId: p.machineId, error: error instanceof Error && error.name === 'TimeoutError' ? 'deadline' : operatorError(error, ctx.config.stateDir) });
+    peerTopics.retain(peers.map(p => p.machineId));
+    const parts = await Promise.all(peers.map(async (p): Promise<PeerPart<{ topics: unknown; serving: boolean }>> => {
+      const allowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
+      if (!peerReadAllowed(p, '/telegram/topics', allowlist)) {
+        peerTopics.forget(p.machineId);
+        return { machineId: p.machineId, state: 'failed', reason: 'peer URL refused', page: null };
       }
+      return peerTopics.read(p.machineId, 'topics', async (limitMs) => {
+        try {
+          const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/telegram/topics', {
+            headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(limitMs), redirect: 'manual',
+          });
+          if (!r.ok) return { kind: 'failed', reason: `HTTP ${r.status}`, silent: r.status >= 500 };
+          const text = await r.text();
+          const body = JSON.parse(text) as { topics?: unknown; serving?: boolean };
+          return { kind: 'page', value: { topics: body.topics, serving: body.serving === true && Array.isArray(body.topics) }, bytes: Buffer.byteLength(text) };
+        } catch (error) { // @silent-fallback-ok — the machine is named in pool.failed
+          return { kind: 'failed', reason: error instanceof Error && error.name === 'TimeoutError' ? 'deadline' : operatorError(error, ctx.config.stateDir), silent: true };
+        }
+      });
     }));
+    const fresh = parts.flatMap(p => 'fresh' in p && p.fresh.kind === 'page' ? [p.fresh.value] : []);
+    const remembered = parts.flatMap(p => 'fresh' in p || !p.page ? [] : [p.page.value]);
+    // Rows that are missing must be named: an app takes an empty list as "every machine is in this answer".
+    const failed = parts.flatMap(p => 'fresh' in p || (p.state === 'answering' && p.page) ? [] : [{ machineId: p.machineId, error: p.reason }]);
+    // A page from the time when a machine served Telegram speaks for it only while no machine is known to serve now.
+    const servingNow = ctx.telegramOrigin?.options.holdsLease?.() === true || fresh.some(v => v.serving);
+    const speaks = (v: { serving: boolean }) => v.serving && (fresh.includes(v as (typeof fresh)[number]) || !servingNow);
+    const pages = [...fresh, ...remembered]; // what a machine says now goes before what one said last
+    for (const v of pages) if (!speaks(v)) absorb(v.topics);
+    const servingCandidates = pages.filter(speaks).map(v => v.topics as unknown[]);
     // A rename is observed by the Telegram lease holder first. Its verified
     // title wins over a stale standby copy, regardless of response order.
     for (const rows of servingCandidates) {
@@ -24633,7 +24653,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const unresolved = [...knownIds].filter(id => !named.has(id)).sort((a, b) => a - b);
     res.json({
       topics: filterTopicsForTeam(ctx.mobilePairingService, req, [...named.values()].sort((a, b) => a.topicId - b.topicId), (t) => t.topicId),
-      pool: { failed, unresolved },
+      pool: { failed, ...(req.query.waiting === '1' ? waitingFields(parts) : {}), unresolved },
     });
   });
 
@@ -25894,6 +25914,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     } catch { return res.status(503).json({ error: 'pool-history-unavailable' }); }
   });
 
+  /** The newest page of the chats read last, as each other machine gave it: 32 pages, so eight chats over four machines.
+   *  A machine that answered last time is waited for as long as ever, so that its newest message does not come one read late. */
+  const peerMessages = new ConversationPeerPages<{ via: 'signed' | 'bearer'; page: TopicPeerRows }>({ maxPages: 32, maxBytes: 4 * 1024 * 1024, pageWaitMs: CONVERSATION_PEER_DEADLINE_MS });
+  /** Machines whose last answer to such a read was a refusal: they are awake. */
+  const refusedMessages = new Set<string>();
   router.get('/telegram/topics/:topicId/messages', async (req, res) => {
     if (!ctx.telegram) {
       res.status(503).json({ error: 'Telegram not configured' });
@@ -26024,12 +26049,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         rows.push(row);
       }
     };
-    await Promise.all(peers.map(async p => {
+    const readPeer = (p: (typeof peers)[number], limitMs?: number) => {
       const command = {
         type: 'topic-history-pull' as const, topic: topicId, limit, shape: 'pool' as const,
         ...(beforeMs === null ? {} : { before: beforeMs }), ...(beforeMessageId === null ? {} : { beforeMessageId }),
       };
-      const outcome = await withConversationPeerDeadline((signal, remainingMs) => signedThenBearer<{ messages: unknown; truncated?: unknown; oldest?: unknown; rowTruncated?: unknown }>({
+      return withConversationPeerDeadline((signal, remainingMs) => signedThenBearer<TopicPeerRows>({
         machineId: p.machineId, kind: 'historyPool', peerVersion: peerVersionOf(p.machineId), capability: signedReads, versionFloor: versionFloorOf(p.machineId), onFallbackRefused: onSignedReadFallbackRefused(p.machineId, 'historyPool'),
         signed: ctx.meshSignedRead ? () => ctx.meshSignedRead!(p.machineId, command, remainingMs()) : null,
         accept: (result) => {
@@ -26051,21 +26076,48 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           if (beforeMessageId !== null && body.historyCursorVersion !== 2) throw new BearerReadRefused('history-cursor-upgrade-needed');
           return { messages: body.messages };
         },
-      })).catch((error: unknown) => ({
+      }), limitMs).catch((error: unknown) => ({
         via: null, unreachable: true,
         error: error instanceof Error && error.name === 'TimeoutError' ? 'deadline' : operatorError(error, ctx.config.stateDir),
       }) as const);
-      if (outcome.via === null) {
-        failed.push({ machineId: p.machineId, error: outcome.error });
-        const a = asleepEntry(p.machineId, outcome.error, outcome.unreachable).machine;
-        if (a) asleepOrUnreachable.push(a as Record<string, unknown>);
-        return;
+    };
+    const notFresh = (machineId: string, error: string, unreachable: boolean): void => {
+      failed.push({ machineId, error });
+      const a = asleepEntry(machineId, error, unreachable).machine;
+      if (a) asleepOrUnreachable.push(a as Record<string, unknown>);
+    };
+    const takePage = (machineId: string, how: 'signed' | 'bearer', v: TopicPeerRows): void => {
+      via[machineId] = how;
+      if (v.truncated === true || v.rowTruncated) truncatedBy.push({ machineId, ...(v.oldest ? { oldest: v.oldest } : {}), ...(v.rowTruncated ? { rowTruncated: v.rowTruncated } : {}) });
+      takeRows(machineId, v.messages, v.rowTruncated && typeof v.rowTruncated === 'object' ? v.rowTruncated as { row?: unknown } : undefined);
+    };
+    let waiting: ReturnType<typeof waitingFields> = {};
+    if (beforeMs !== null) {
+      // Scrolling back waits for every machine: a row left out here would not come again.
+      await Promise.all(peers.map(async p => {
+        const outcome = await readPeer(p);
+        if (outcome.via === null) notFresh(p.machineId, outcome.error, outcome.unreachable);
+        else takePage(p.machineId, outcome.via, outcome.value);
+      }));
+    } else {
+      peerMessages.retain(peers.map(p => p.machineId));
+      const parts = await Promise.all(peers.map(p => peerMessages.read(p.machineId, `${topicId} ${limit} ${withOrigin}`, async (limitMs): Promise<PeerAnswer<{ via: 'signed' | 'bearer'; page: TopicPeerRows }>> => {
+        const outcome = await readPeer(p, limitMs);
+        if (outcome.via !== null || outcome.unreachable) refusedMessages.delete(p.machineId); else refusedMessages.add(p.machineId);
+        if (outcome.via !== null) return { kind: 'page', value: { via: outcome.via, page: outcome.value }, bytes: Buffer.byteLength(JSON.stringify(outcome.value)) };
+        // Only silence leaves the last page in use; a machine that says no is taken at its word.
+        return { kind: 'failed', reason: outcome.error, silent: outcome.unreachable || /^HTTP 5\d\d$/.test(outcome.error) };
+      })));
+      // What a machine says now goes before a remembered copy of the same message.
+      for (const p of parts) if ('fresh' in p && p.fresh.kind === 'page') takePage(p.machineId, p.fresh.value.via, p.fresh.value.page);
+      for (const p of parts) {
+        if ('fresh' in p) continue;
+        // Named also when its remembered rows are here: an app replaces its screen by an answer that names nobody.
+        notFresh(p.machineId, p.reason, (p.state === 'failed' || !p.page) && !refusedMessages.has(p.machineId)); // a machine that is only late is not asleep
+        if (p.page) takePage(p.machineId, p.page.value.via, p.page.value.page);
       }
-      via[p.machineId] = outcome.via;
-      const v = outcome.value;
-      if (v.truncated === true || v.rowTruncated) truncatedBy.push({ machineId: p.machineId, ...(v.oldest ? { oldest: v.oldest } : {}), ...(v.rowTruncated ? { rowTruncated: v.rowTruncated } : {}) });
-      takeRows(p.machineId, v.messages, v.rowTruncated && typeof v.rowTruncated === 'object' ? v.rowTruncated as { row?: unknown } : undefined);
-    }));
+      if (req.query.waiting === '1') waiting = waitingFields(parts);
+    }
     const keyOf = (m: Record<string, unknown>) => typeof m.eventId === 'string' && m.eventId ? `e:${m.eventId}` : `m:${m.fromUser ? 'in' : 'out'}:${m.messageId}`;
     if (withOrigin) {
       // Own rows join here; a peer row's origin is re-checked (its display bits replaced by this
@@ -26105,7 +26157,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       .slice(-limit);
     // After the merge, own-row-wins dedupe and the device join, never before (same reason as above).
     const joinedPool = joinForDevice(merged, cutoff);
-    res.json({ topicId, ...filterKnownRows(isDevice ? stripViewSignatures(joinedPool) : joinedPool, knownRows), historyCursorVersion: 2, pool: { failed, queried: peers.map(p => p.machineId), via, asleepOrUnreachable, ...(truncatedBy.length ? { truncated: truncatedBy } : {}) }, ...readUpToField(), ...pinsField() });
+    res.json({ topicId, ...filterKnownRows(isDevice ? stripViewSignatures(joinedPool) : joinedPool, knownRows), historyCursorVersion: 2, pool: { failed, ...waiting, queried: peers.map(p => p.machineId), via, asleepOrUnreachable, ...(truncatedBy.length ? { truncated: truncatedBy } : {}) }, ...readUpToField(), ...pinsField() });
   });
 
   // ── Message Log Search ──────────────────────────────────────────
