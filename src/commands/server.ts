@@ -6232,8 +6232,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       });
     }
 
-    // Warn if no auth token configured — server allows unauthenticated access
-    if (!config.authToken) {
+    if (config.authToken != null && typeof config.authToken !== 'string') {
+      console.log(pc.yellow(pc.bold('The agent key is unavailable. Protected requests are refused and replies may be delayed. Restore the key and restart.')));
+    } else if (!config.authToken) {
       console.log(pc.yellow(pc.bold('  ⚠ WARNING: No auth token configured — all API endpoints are unauthenticated!')));
       console.log(pc.yellow('  Set authToken in .instar/config.json or re-run instar init'));
       console.log();

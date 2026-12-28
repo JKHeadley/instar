@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-an-unreadable-agent-key-is-refused-clearly",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T09:59:15.632Z",
+  "artifactPath": "upgrades/side-effects/group-an-unreadable-agent-key-is-refused-clearly.md",
+  "artifactSha256": "746daa16734bb2abd7a2ce07acd88f09bb7594b2c584a3a807d819fd60a16802",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/Config.ts",
+    "src/server/AgentServer.ts",
+    "src/server/middleware.ts",
+    "tests/e2e/health-detail-authed-alive.test.ts",
+    "tests/integration/dashboard-scoped-session-token.test.ts",
+    "tests/unit/auth-middleware-live-token.test.ts",
+    "tests/unit/telegram-reply-recoverable-classification.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The door of the server changes in one check. Two sessions that did not write it read the code, one of them for the security of the check.",
+  "eli16Path": "upgrades/side-effects/an-unreadable-agent-key-is-refused-clearly.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-an-unreadable-agent-key-is-refused-clearly.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1c8581e6a26c139b68828b51d94c28394babcbab151763ca1f54c0b61bdef652",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T09:59:16.217Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

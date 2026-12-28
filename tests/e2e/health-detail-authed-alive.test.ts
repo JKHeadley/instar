@@ -41,6 +41,27 @@ const sm = () => ({ listRunningSessions: () => [], getSession: () => null, getCa
 afterAll(() => { for (const d of tmpDirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/health-detail-authed-alive.test.ts' }); });
 
 describe('SEC-130 E2E (health detail is authenticated-only, alive on the real server)', () => {
+  it('starts with an unresolved key, refuses agent requests and recovers after a live key change', async () => {
+    const { config, stateDir } = mkConfig();
+    config.authToken = { secret: true } as unknown as string;
+    const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir) });
+    await server.start();
+    try {
+      const app = server.getApp();
+      const headers = { Authorization: 'Bearer ' + AUTH, 'X-Instar-AgentId': config.projectName };
+      for (const key of [config.authToken, 42, {}, 0, false]) {
+        config.authToken = key as string;
+        await request(app).get('/jobs').set(headers).expect(503, { error: 'agent-key-unavailable' });
+        await request(app).get('/jobs').expect(401);
+        await request(app).get('/health').set(headers).expect(200);
+        await request(app).get('/view/item?sig=abcd').expect(401);
+      }
+      config.authToken = AUTH;
+      await request(app).get('/jobs').set(headers).expect(200);
+      await request(app).get('/jobs').set('Authorization', 'Bearer wrong').expect(403);
+    } finally { await server.stop(); }
+  });
+
   it('public /health keeps status and count but not the degradation text; the bearer read has it', async () => {
     const { config, stateDir } = mkConfig();
     const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir) });

@@ -28,6 +28,8 @@
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import http from 'node:http';
+import express from 'express';
+import { authMiddleware } from '../../src/server/middleware.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -186,6 +188,30 @@ function queueRowCount(): number {
 }
 
 describe('telegram-reply.sh — recoverable-class detection', () => {
+  it('queues the real reply when the server key is unavailable', async () => {
+    const app = express();
+    const statuses: number[] = [];
+    app.use((req, res, next) => {
+      if (req.path.startsWith('/telegram/reply/')) res.once('finish', () => statuses.push(res.statusCode));
+      next();
+    });
+    app.use(authMiddleware(() => ({ secret: true } as unknown as string)));
+    const server = app.listen(0, '127.0.0.1');
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('listening', resolve);
+        server.once('error', reject);
+      });
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') throw new Error('missing test port');
+      writeConfig(addr.port);
+      const result = await runScript(50, 'queued reply');
+      expect(statuses).toEqual([503]);
+      expect(result.exitCode).toBe(1);
+      expect(queueRowCount()).toBe(1);
+    } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+  });
+
   it('5xx → enqueues + exits 1', async () => {
     const fake = await startFakeServer({ replyStatus: 503, replyBody: '{"error":"upstream"}' });
     writeConfig(fake.port);

@@ -13,7 +13,7 @@
 
 import { describe, it, expect } from 'vitest';
 import type { Request, Response, NextFunction } from 'express';
-import { authMiddleware, signViewPath } from '../../src/server/middleware.js';
+import { authMiddleware, bearerMatches, signViewPath } from '../../src/server/middleware.js';
 
 function mockReq(opts: { path?: string; method?: string; auth?: string; sig?: string }): Request {
   const headers: Record<string, unknown> = {};
@@ -98,6 +98,16 @@ describe('authMiddleware live-token resolution', () => {
     // A URL signed with the NEW token works.
     const newSig = signViewPath(viewPath, 'tok-NEW');
     expect(run(mw, mockReq({ path: viewPath, sig: newSig }), mockRes())).toBe(true);
+  });
+
+  it('non-text keys never authenticate health details or signed views', () => {
+    for (const value of [0, false, { secret: true }, 7, {}, Buffer.from('fixture')]) {
+      const key = value as unknown as string;
+      expect(bearerMatches(mockReq({ auth: 'fixture' }), key)).toBe(false);
+      const res = mockRes();
+      expect(run(authMiddleware(key), mockReq({ path: '/view/item', sig: 'abcd' }), res)).toBe(false);
+      expect(res.statusCode).toBe(401);
+    }
   });
 
   it('getter returning undefined → open (test/dev passthrough)', () => {

@@ -45,6 +45,19 @@ beforeEach(() => { project = createTempProject(); mockSM = createMockSessionMana
 afterEach(() => { project.cleanup(); });
 
 describe('dashboard scoped session token (b) — integration', () => {
+  it('a non-text agent key preserves dashboard sessions and PIN step-up', async () => {
+    const config = makeConfig(project.stateDir, true);
+    const app = new AgentServer({ config, sessionManager: mockSM as never, state: project.state }).getApp();
+    const unlock = await request(app).post('/dashboard/unlock').send({ pin: PIN }).expect(200);
+    const auth = 'Bearer ' + unlock.body.token;
+    config.authToken = false as unknown as string;
+    await request(app).get('/jobs').set('Authorization', auth).expect(200);
+    const denied = await request(app).post('/credentials/swap').set('Authorization', auth).send({});
+    expect(denied.status).toBe(403);
+    expect(denied.body.error).toBe('step-up-required');
+    await request(app).get('/jobs').set('Authorization', 'Bearer dst_invalid').expect(401);
+  });
+
   it('ENABLED: unlock returns a scoped dst_ token, not the master; it works on an ordinary route', async () => {
     const app = server(true);
     const r = await request(app).post('/dashboard/unlock').send({ pin: PIN });
