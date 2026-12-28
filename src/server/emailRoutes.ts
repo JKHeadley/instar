@@ -8,7 +8,7 @@
 import type { Request, Response, Router } from 'express';
 import crypto from 'node:crypto';
 import type { EmailService } from '../email/EmailService.js';
-import { OWNER_TEXT_MAX_BYTES, SUBJECT_MAX_CHARS } from '../email/emailCore.js';
+import { EMAIL_FORWARD_UNKNOWN, OWNER_TEXT_MAX_BYTES, SUBJECT_MAX_CHARS } from '../email/emailCore.js';
 
 export interface EmailRouteDeps {
   service: () => EmailService | null;
@@ -80,7 +80,11 @@ export function registerEmailRoutes(router: Router, deps: EmailRouteDeps): void 
         res.status(503).json({ error: 'holder-unreachable' });
         return;
       }
-      const fwd = await deps.forwardToHolder({ id, subject, text, fallbackTopicId: topicId }).catch(() => ({ ok: false as const, reason: 'holder-unreachable' }));
+      const fwd = await deps.forwardToHolder({ id, subject, text, fallbackTopicId: topicId }).catch(() => ({ ok: false as const, reason: EMAIL_FORWARD_UNKNOWN }));
+      if (!fwd.ok && fwd.reason === EMAIL_FORWARD_UNKNOWN) {
+        res.status(202).json({ id, forwarded: true, status: 'unknown', detail: 'The leading machine did not answer, so this email may have been sent. Do not send it again. The list of emails on this machine never shows it; say that it is not certain the email arrived.' });
+        return;
+      }
       if (!fwd.ok) {
         res.status(fwd.reason === 'credential-exposure' ? 422 : 503).json({ error: fwd.reason });
         return;
