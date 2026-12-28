@@ -20,6 +20,7 @@ import { RECOVERY_MARKER } from './compactionCanary.js';
 import { buildHealReseedPayload, prepareHealInjectionText } from '../messaging/shared/compactionResumePayload.js';
 import { pressTargetRefusal, pressTopicKey, type PressCandidate, type PressTargetChecks } from './syntheticPress.js';
 import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK, type ClaudeOrCodexEngine } from '../core/frameworkFacts.js';
+import { tmuxSaysSessionGone } from '../core/tmuxCleanServer.js';
 
 /**
  * Is a tmux session alive? `true` / `false` only on a definite answer; a
@@ -34,7 +35,7 @@ export function tmuxHasSession(name: string, run: typeof spawnSync = spawnSync, 
   const err = String(r.stderr ?? '');
   // tmux exits 1 with one of these when the session (or the whole server) does not exist.
   // A socket that does not exist or refuses connections means no server; a PERMISSION error does not.
-  if (r.status === 1 && (/can't find session|no server running/i.test(err) || /error connecting to .*\((No such file or directory|Connection refused)\)/i.test(err))) return false;
+  if (r.status === 1 && (tmuxSaysSessionGone(r) || /error connecting to .*\(Connection refused\)/i.test(err))) return false;
   return 'unknown';
 }
 
