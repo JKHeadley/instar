@@ -3694,6 +3694,25 @@ export class PostUpdateMigrator {
     }
   }
 
+  /**
+   * `.instar/context/architecture.md` is written once by ContextHierarchy and never overwritten. Its
+   * invite-only line promised a code, and nothing makes or checks one. Only the whole stock line, and
+   * only if it stands there once, is replaced; an edited or quoted copy is left alone.
+   */
+  private migrateInviteOnlyContext(result: MigrationResult): void {
+    try {
+      const file = path.join(this.config.stateDir, 'context', 'architecture.md');
+      if (!fs.existsSync(file)) return;
+      const text = fs.readFileSync(file, 'utf-8');
+      const stock = /^- `invite-only` — requires invite code(?=\r?\n|$(?![\s\S]))/gm;
+      if (text.match(stock)?.length !== 1) return;
+      fs.writeFileSync(file, text.replace(stock, '- `invite-only` — only people the owner adds; whoever asks is told so, and the owner is not notified'));
+      result.upgraded.push('context/architecture.md: the invite-only line no longer promises a code');
+    } catch (err) {
+      result.errors.push(`context/architecture.md invite-only line: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   private migrateGitSyncGate(result: MigrationResult): void {
     let raw: string;
     try {
@@ -3726,6 +3745,7 @@ export class PostUpdateMigrator {
     this.migrateHooks(result);
     this.migrateClaudeMd(result);
     this.migrateSafetyContext(result);
+    this.migrateInviteOnlyContext(result);
     this.migrateAgentMdReportDelivery(result);
     this.migrateFrameworkShadowDeadlines(result);
     if (!fs.existsSync(path.join(this.config.projectDir, 'CLAUDE.md')) || this.readClaudeMdLayout() === 'full') {
