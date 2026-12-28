@@ -15,6 +15,8 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { S10World, KEY, MIN, HOUR, DAY, OWNER_ID, WAKE_IDS, type S10WorldOptions, type S10Machine } from '../replay/momentum/s10World.js';
+import { episodeKeyForTurn } from '../../src/core/MomentumS10.js';
+import { s10EpisodeKey } from '../../src/core/MomentumWakeReceipt.js';
 import { wakeIntentId } from '../../src/core/MomentumStall.js';
 import { turnSeqGap, decideRelease } from '../../src/core/MomentumDeliveryReservation.js';
 import { chainEvidence } from '../../src/core/MomentumContinuation.js';
@@ -119,6 +121,65 @@ describe('Project Momentum S10 replay R93-R122', () => {
     expect(episodeOf(s, w1)).not.toBe(episodeOf(s, w2));
     expect(automatedRows(s.ownerM)).toHaveLength(2);
     expect(s.ev('episode-recently-woken')).toBe(0);
+  });
+
+  it('uses the saved event key for a missing turn and preserves real turn keys exactly', () => {
+    const event = { id: crypto.randomUUID(), conversationKey: KEY, tmuxSession: 'fixture', framework: 'claude-code',
+      at: Date.now(), lastMessage: null, claudeSessionId: null };
+    const real = '  known-turn  ';
+    expect(episodeKeyForTurn(KEY, { ...event, turnId: real })).toBe(s10EpisodeKey(KEY, real));
+    for (const turnId of [undefined, '', '   ', 'unknown']) {
+      expect(episodeKeyForTurn(KEY, { ...event, turnId })).toBe(s10EpisodeKey(KEY, event.id));
+    }
+  });
+
+  it('a fresh stall after a second unidentified turn reaches the action gate once', async () => {
+    const w = mk('fresh-after-gap');
+    w.parked = true;
+    await w.closeTurn();
+    await w.turn();
+    w.advance(MIN);
+    await w.closeTurn();
+    expect(w.recs('wake-intent')).toHaveLength(0);
+    w.parked = false;
+    await w.pass();
+    await w.pass();
+    expect(wakes(w)).toEqual([wakeIntentId(w.episode()!.episodeKey, 1)]);
+  });
+
+  it('replaying the same unidentified stop before and after restart keeps one episode', async () => {
+    const w = mk('repeat-gap');
+    w.parked = true;
+    await w.closeTurn();
+    const first = w.episode()!.episodeKey;
+    const queue = path.join(w.ownerM.stateDir, 'project-momentum', 'turn-ends', 'turn-ends.jsonl');
+    const line = fs.readFileSync(queue, 'utf8').trim();
+    expect(JSON.parse(line).turnId).toBe('unknown');
+    for (const restart of [false, true]) {
+      if (restart) w.restart(w.ownerM.id);
+      fs.appendFileSync(queue, line + '\n');
+      await w.drain();
+      expect(w.episode()!.episodeKey).toBe(first);
+      expect(w.recs('stop-record')).toHaveLength(1);
+    }
+    w.parked = false;
+    w.paused = true;
+    await w.pass();
+    expect(w.recs('wake-intent')).toHaveLength(0);
+  });
+
+  it('keeps refusing a wake when freshness names a different event', async () => {
+    const w = mk('stale-gap');
+    w.parked = true;
+    await w.closeTurn();
+    const fresh = w.entries.filter(e => e.data.recordType === 'momentum-freshness').at(-1)!.data.body as Record<string, unknown>;
+    w.advance(1);
+    expect(w.writeRecord('momentum-freshness', 'server', KEY, ['freshness'],
+      { ...fresh, eventId: crypto.randomUUID() }).outcome).toBe('emitted');
+    w.parked = false;
+    await w.pass();
+    expect(w.recs('wake-intent')).toHaveLength(0);
+    expect(wakes(w)).toHaveLength(0);
   });
 
   it('R95 (post-cap): two stops in one calendar minute get two episode keys from their turn ids; a replayed stop repeats its key and id, reserve returns consumed; exactly 2 sends', async () => {

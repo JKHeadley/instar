@@ -202,6 +202,28 @@ const ofType = (w: World, type: string, key: string) => w.u.entries.map((e, i) =
 const bodyOf = (d: Record<string, unknown>) => d.body as Record<string, unknown>;
 
 describe('S10 capture: receipts, reservations and the chain (Claude Stop path and Codex poll)', () => {
+  it('two unidentified stops around a real turn open separate episodes', async () => {
+    const w = world();
+    const t = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(t);
+    try {
+      for (const step of [0, 1, 2]) {
+        clock.mockReturnValue(t + step * 1000);
+        if (step === 1) fs.appendFileSync(w.transcript, claudeUser('middle', 'fixture', t + 500));
+        w.stop(stopPayload(w));
+        expect(await w.cap.capture.drain()).toBe(1);
+      }
+      const events = queueLines(w);
+      expect(events.map(e => e.turnId)).toEqual(['unknown', 'middle', 'unknown']);
+      const opened = ofType(w, 'stop-record', KEY_C).map(x => bodyOf(x.d)).filter(s => s.closedAtMs === null);
+      expect(opened.map(s => s.lastEventId)).toEqual(events.map(e => e.id));
+      expect(opened[1].episodeKey).toBe(s10EpisodeKey(KEY_C, 'middle'));
+      expect(opened[0].episodeKey).not.toBe(opened[2].episodeKey);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('one marked, delivered prompt per framework: receipt first, reservation consumed, momentum-outstanding refused, chain applied', async () => {
     const w = world();
     // ── turn 1 on both bindings: each switches to S10 at its first turn end and opens an S10 episode ──

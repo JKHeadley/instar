@@ -874,7 +874,8 @@ import type { CapabilityMapper } from '../core/CapabilityMapper.js';
 import type { SelfKnowledgeTree } from '../knowledge/SelfKnowledgeTree.js';
 import type { CoverageAuditor } from '../knowledge/CoverageAuditor.js';
 import type { TopicResumeMap } from '../core/TopicResumeMap.js';
-import type { MessageType, MessagePriority, MessageFilter } from '../messaging/types.js';
+import type { MessageType, MessagePriority, MessageFilter, ThreadPresence } from '../messaging/types.js';
+import type { ThreadPlace } from '../threadline/ThreadResumeMap.js';
 import { verifyAgentToken, getAgentToken } from '../messaging/AgentTokenManager.js';
 import { LOCAL_HANDOFF_RECEIPT_VERSION, isHandoffReceipt, isHandoffReceiptBody, sendHandoffReceiptWhenReached, wantsHandoffReceipt } from '../threadline/localHandoffReceipt.js';
 import type { WorkingMemoryAssembler } from '../memory/WorkingMemoryAssembler.js';
@@ -26527,7 +26528,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // Only silence leaves the last page in use; a machine that says no is taken at its word.
         // 'read-failed' (it could not read its own messages) and 'refused' (an answer that names no reason) are no such word.
         return { kind: 'failed', reason: outcome.error, silent: outcome.unreachable || /^(?:HTTP 5\d\d|read-failed|refused)$/.test(outcome.error) };
-      })));
+      }, req.query.waiting === '1')));
       // What a machine says now goes before a remembered copy of the same message.
       for (const p of parts) if ('fresh' in p && p.fresh.kind === 'page') takePage(p.machineId, p.fresh.value.via, p.fresh.value.page);
       for (const p of parts) {
@@ -50575,12 +50576,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (!isSafeFileId(threadId)) return options; // send() refuses it
     const fingerprint = peer.fingerprint.toLowerCase();
     try {
-      // A number made here has no history; a stored thread has one, also when its letters cannot be read any more.
-      const hasStoredMessages = !!options?.threadId && !!(await ctx.messageRouter!.getThread(threadId));
-      if (threads.claimOwner(threadId, fingerprint, { hasStoredMessages }).owner === fingerprint) {
+      const stored = options?.threadId ? await ctx.messageRouter!.threadPresence(threadId) : 'none'; // a number made here is new
+      if (stored !== 'unreadable' && threads.claimOwner(threadId, fingerprint, { hasStoredMessages: stored === 'present' }).owner === fingerprint) {
         const originTopicId = ctx.telegram?.getTopicForSession?.(fromSession);
-        const known = threads.get(threadId)?.originTopicId;
-        if (originTopicId && (known === undefined || known === originTopicId)) {
+        const known = threads.place(threadId)?.topicId ?? null;
+        if (originTopicId && (known === null || known === originTopicId)) {
           ctx.topicLinkageHandler?.captureOriginOnSend({
             threadId, remoteAgent: fingerprint, remoteAgentDisplayName: to.agent, originTopicId, subject: 'Threadline conversation',
           });
@@ -52777,28 +52777,58 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // of an unverified profile (memory-privacy-agent-places §2).
     // Read lazily: the nickname is resolved further down this handler.
     const addressedFpNow = (): string | null => (looksLikeFingerprint ? targetAgent.toLowerCase() : (nicknameResolvedFp ? nicknameResolvedFp.toLowerCase() : null));
+    // The thread as this send finds it: asked before the message is stored, because afterwards every thread has one.
+    type ThreadBefore = { stored: ThreadPresence; place: ThreadPlace | null };
+    const threadBefore = async (id: string): Promise<ThreadBefore> => {
+      try {
+        return { stored: ctx.messageRouter ? await ctx.messageRouter.threadPresence(id) : 'none', place: ctx.threadResumeMap?.place(id) ?? null };
+      } catch { return { stored: 'unreadable', place: null }; } // @silent-fallback-ok — the thread is then left as it is
+    };
+    /** The message this send answers was proven to come from that very agent, on that very thread. A name proves nothing. */
+    const answersProven = (id: string, fingerprint: string): boolean => {
+      if (typeof inReplyTo !== 'string') return false;
+      const inbox = ctx.listenerManager?.readCanonicalInboxEntry(inReplyTo);
+      if (inbox?.threadId === id && inbox.senderAuthenticated === true && inbox.from.toLowerCase() === fingerprint) return true;
+      return ctx.threadLog?.isPathConfined(id) === true
+        && ctx.threadLog.findLiveEntry(id, inReplyTo, 'inbound')?.author?.agentFingerprint?.toLowerCase() === fingerprint;
+    };
+    /** Gives the thread to the agent this send went to, where that is justified; says whether its answers may come to this topic. */
+    const settleThread = (id: string, peer: string, { stored, place: before }: ThreadBefore): boolean => {
+      const threads = ctx.threadResumeMap;
+      if (stored === 'unreadable') return false;
+      if (!threads) return true;
+      const addressedFp = addressedFpNow();
+      const claimed = !!addressedFp && threads.claimOwner(id, addressedFp, { hasStoredMessages: stored === 'present' }).owner === addressedFp;
+      const fresh = !addressedFp && stored === 'none' && !before;
+      if (fresh) threads.markOwnerless(id);
+      // Read again: another agent or topic can have taken the thread while the message was on its way.
+      const now = threads.place(id);
+      if (now?.owner && now.owner !== (addressedFp ?? peer)) return false;
+      if (now && now.topicId !== null && now.topicId !== resolvedOriginTopicId) return false;
+      if (claimed || fresh) return true;
+      if (!before || !now) return false; // nobody can say any more which topic the thread belonged to
+      if (now.topicId !== null) return now.peer === peer && STANDING_FP_RE.test(peer); // linked to this topic before: nothing new
+      return !!addressedFp && !now.owner && !now.ownerless && answersProven(id, addressedFp);
+    };
     const captureOrigin = async (
       effThreadId: string,
       canonicalRemoteAgent: string,
-      displayName?: string,
+      displayName: string,
+      before: ThreadBefore,
     ): Promise<void> => {
       // Memory privacy (memory-privacy-agent-places §2): a send that addressed a fingerprint,
       // an owner-curated nickname or a verified pairing's name, owns its thread for that peer. Write-once; a thread
       // addressed any other way stays unowned.
-      const addressedFp = addressedFpNow();
-      if (ctx.threadResumeMap) {
-        try {
-          if (addressedFp) ctx.threadResumeMap.claimOwner(effThreadId, addressedFp, { hasStoredMessages: false });
-          else ctx.threadResumeMap.markOwnerless(effThreadId);
-        } catch { /* @silent-fallback-ok — an unclaimed thread is unowned: the strict direction */ }
-      }
+      try {
+        if (!settleThread(effThreadId, canonicalRemoteAgent, before)) return;
+      } catch { return; } // @silent-fallback-ok — an unclaimed thread is unowned: the strict direction
       if (!ctx.topicLinkageHandler) return;
       if (!resolvedOriginTopicId) return;
       try {
         ctx.topicLinkageHandler.captureOriginOnSend({
           threadId: effThreadId,
           remoteAgent: canonicalRemoteAgent,
-          remoteAgentDisplayName: displayName ?? canonicalRemoteAgent,
+          remoteAgentDisplayName: displayName,
           originTopicId: resolvedOriginTopicId,
           purpose: resolvedPurpose,
           subject: 'Threadline conversation',
@@ -52952,7 +52982,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // Mint a stable UUID threadId when caller didn't provide one so
     // first-contact messages aren't dropped on the recipient side. Both
     // sender and recipient will agree on this id going forward.
-    let effectiveThreadId = threadId ?? randomUUID();
+    const freshThreadId = randomUUID();
+    let effectiveThreadId = threadId ?? freshThreadId;
     // The thread THIS route decided the wire must carry when the caller named
     // none: a requested fork (the freshly minted id) or an enforced join of the
     // canonical thread. Left undefined, the relay leg passes no thread and the
@@ -52993,6 +53024,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
       } catch { /* @silent-fallback-ok: the resolver is recoverable routing; on any error keep the minted threadId */ }
     }
+    const beforeSend = effectiveThreadId === freshThreadId ? { stored: 'none' as const, place: null } : await threadBefore(effectiveThreadId);
 
     // ── Negotiator lease/voice gate (Robustness Phase 1, D-B) ───────
     // Enforce single-voice: only the session that owns this conversation's lease
@@ -53496,6 +53528,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                     effectiveThreadId,
                     resolvePeerFingerprint(localTarget) || localTarget.name,
                     localTarget.name,
+                    beforeSend,
                   );
                   // a2a-required-acknowledgment D5: only an accepted send closes a watch.
                   if (accepted) ctx.requiredAck?.onSessionSendAccepted(resolvePeerFingerprint(localTarget) || localTarget.name, effectiveThreadId);
@@ -53727,6 +53760,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // proven. Exempt from the ledger's 5-minute replay wait: the relay has
       // never seen this id. The relay leg's verdict stays the row's verdict.
       const fallthrough = backupRoutesOn ? classifyFallthrough(localPostOutcome) : null;
+      if (!threadId && !routeDecidedWireThreadId && resolvedOriginTopicId) {
+        // The client would continue its last thread with this agent. When its answers go to another topic, or nobody can say any
+        // more where they go, start a new one.
+        const continued = relayClient.continuedThread?.(resolvedId);
+        const place = continued && ctx.threadResumeMap ? ctx.threadResumeMap.place(continued) : undefined;
+        if (place === null || (place && place.topicId !== null && place.topicId !== resolvedOriginTopicId)) routeDecidedWireThreadId = freshThreadId;
+      }
       const relayLegThreadId = fallthrough?.postIssued ? effectiveThreadId : (threadId ?? routeDecidedWireThreadId);
       if (fallthrough?.postIssued) {
         if (fallthrough.marked) {
@@ -53780,6 +53820,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         return answerResult;
       }
       const { messageId: relayMsgId, threadId: effectiveRelayThreadId } = sent;
+      // The relay client names its own thread when the caller named none.
+      const beforeRelay = effectiveRelayThreadId === effectiveThreadId ? beforeSend : await threadBefore(effectiveRelayThreadId);
       rememberAsker(effectiveRelayThreadId, resolvedId);
       // A requested fork must have gone on the wire on the new thread. The relay
       // client honours an explicit thread, so a mismatch means a client that
@@ -53857,7 +53899,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // `resolvedId` is the peer's full routing fingerprint; store IT as the
       // canonical thread owner (display = the raw target the caller typed) so a
       // reply matches the anti-hijack guard instead of being false-isolated.
-      await captureOrigin(effectiveRelayThreadId, resolvedId, targetAgent);
+      await captureOrigin(effectiveRelayThreadId, resolvedId, targetAgent, beforeRelay);
 
       const RELAY_ACK_WAIT_MS = 3000;
       const verdict = await relayClient.awaitRelayAck(relayMsgId, RELAY_ACK_WAIT_MS);

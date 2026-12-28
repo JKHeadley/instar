@@ -163,7 +163,11 @@ export function closeStallFor(prev: Record<string, unknown> | null, turn: { at: 
 }
 
 /** The S10 episode key for a turn end (F7). */
-export function episodeKeyForTurn(key: string, e: TurnEndEvent): string { return s10EpisodeKey(key, e.turnId ?? e.id); }
+export function episodeKeyForTurn(key: string, e: TurnEndEvent): string {
+  // A scan without an open turn reports "unknown". The queue id survives replay and restart.
+  const id = e.turnId;
+  return s10EpisodeKey(key, typeof id === 'string' && id.trim() && id !== 'unknown' ? id : e.id);
+}
 
 /** §5 owner-turn hold for a captured turn (null: none). */
 export function ownerHoldFor(d: S10CaptureDeps, key: string, scan: TurnScan | undefined, stopAt: number): { ownerOpened: boolean; until: number | null } {

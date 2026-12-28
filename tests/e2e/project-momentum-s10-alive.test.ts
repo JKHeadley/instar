@@ -25,6 +25,7 @@ import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
+import { s10EpisodeKey } from '../../src/core/MomentumWakeReceipt.js';
 import { buildCaptureRuntime } from '../../src/server/projectMomentumCaptureRuntime.js';
 import { buildS10Runtime, type S10Runtime } from '../../src/server/projectMomentumS10Runtime.js';
 import { buildS10ServerHandles } from '../../src/server/projectMomentumS10Wiring.js';
@@ -153,6 +154,16 @@ function boot(enabled: boolean) {
 const claudeUser = (promptId: string, text: string, at: number) => JSON.stringify({ type: 'user', sessionId: SID, promptId, timestamp: iso(at), message: { role: 'user', content: text } }) + '\n';
 
 describe('Project Momentum S10 — production wiring', () => {
+  it('a Stop without a prompt opens the episode for the queued event', async () => {
+    const b = boot(true);
+    b.stop();
+    expect(await b.cap!.capture.drain()).toBe(1);
+    const ep = openEpisode(b.entries, KEY)!;
+    expect(ep.lastEventId).toBeTruthy();
+    expect(ep.episodeKey).toBe(s10EpisodeKey(KEY, ep.lastEventId!));
+    expect(b.typed).toHaveLength(0);
+  });
+
   it('flag on, gate open: one Stop with a marked, delivered prompt gives a consumed durable reservation, a wake-receipt and a stall-to-next-step value', async () => {
     const b = boot(true);
     expect(getProjectMomentumS10()).toBe(b.s10);

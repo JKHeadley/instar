@@ -67,6 +67,9 @@ const GROUPS_OPEN_KEY = 'instar_chat_groups_open';
 
 const completeHistory = data => Array.isArray(data?.messages) && !data.partial
   && !data.failed?.length && !data.pool?.failed?.length;
+/** How soon to ask again while a computer is still answering (0 = nobody is late). The server stops asking for it after about ten seconds. */
+const lateIn = r => (r.ok && Number(r.data?.pool?.readAgainMs)) || 0;
+const LATE_READS = 10;
 const bearer = () => { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; } };
 const now = () => Date.now();
 
@@ -1431,7 +1434,16 @@ class ChatsPage {
     }, 10_000);
     this.spent();
     try {
-      const r = await this.readHistory(v, this.historyPath(v, { pool: true }));
+      // The server answers soon and names a computer that is late (Telegram only). This page then reads again by itself.
+      const path = this.historyPath(v, { pool: true }) + (v.ref.kind === 'telegram' ? '&waiting=1' : '');
+      let r = await this.readHistory(v, path);
+      // Nothing at all yet: the messages may lie on the late computer, so this is still loading and no empty chat.
+      for (let n = 0; n < LATE_READS && lateIn(r) && !r.data.messages?.length; n++) {
+        await this.pause(lateIn(r));
+        if (!this.live || !v.live || this.view !== v) return;
+        this.spent();
+        r = await this.readHistory(v, path);
+      }
       if (!this.live || !v.live || this.view !== v || r.gone) return;
       if (!r.ok) {
         v.sourceNotice.hidden = true;
@@ -1446,6 +1458,7 @@ class ChatsPage {
       // Preserve the existing open-time recovery; a history retry never resumes a send.
       if (recoverUnfinished) this.resumeUnfinished(v);
       if (!v.keptPosition) this.scrollToEnd(v);
+      this.readLate(v, path, lateIn(r));
       this.findSource(v);
     } catch {
       // A failed history read changes only its explanation, never messages or a draft.
@@ -1459,6 +1472,44 @@ class ChatsPage {
       v.historyWaitTimer = null;
       if (this.live && v.live && this.view === v) this.paintHistoryState(v);
     }
+  }
+
+  pause(ms) { return new Promise(resolve => this.later(resolve, ms)); }
+
+  /** Messages of a computer that was late at the opening join the open chat when they are there. */
+  readLate(v, path, ms, left = LATE_READS) {
+    v.late = Boolean(ms && left);
+    if (!v.late) { if (v.sourceAgain) this.findSource(v); return; }
+    this.later(async () => {
+      if (!this.live || !v.live || this.view !== v) return;
+      this.spent();
+      const r = await this.readHistory(v, path).catch(() => null);
+      if (!this.live || !v.live || this.view !== v) return;
+      if (r?.ok) await this.joinLate(v, r.data);
+      if (!this.live || !v.live || this.view !== v) return;
+      // No access or no such chat any more: do not ask again.
+      const over = r && [401, 403, 404, 410].includes(r.status);
+      this.readLate(v, path, r?.ok ? lateIn(r) : over ? 0 : ms, left - 1);
+    }, ms);
+  }
+
+  /** With the late computer's rows the newest page can reach less far back than it did at the opening: what lies between is read too. */
+  async joinLate(v, data) {
+    this.applyHistory(v, data);
+    const from = v.pageTop;
+    const topOf = rows => Date.parse(rows?.[0]?.timestamp);
+    let rows = data.messages, before = topOf(rows);
+    if (!from || !before) return;
+    for (let page = 0; page < 5 && rows.length >= 50 && before > from; page++) {
+      this.spent();
+      const r = await this.call('GET', this.historyPath(v, { pool: true, before: String(before) })).catch(() => null);
+      if (!this.live || !v.live || this.view !== v) return;
+      if (!r?.ok || !(topOf(r.data?.messages) < before)) break;
+      this.applyHistory(v, r.data);
+      rows = r.data.messages; before = topOf(rows);
+    }
+    // More is there than the opening knew, or the part between is not complete: "Load earlier" goes on from here.
+    if (rows.length >= 50 && (before > from || (v.earlier.hidden && v.oldestTs === from))) { v.oldestTs = before; v.earlier.hidden = false; }
   }
 
   // Only a fresh local history request can start this lookup. Saved and peer snapshots cannot.
@@ -1523,7 +1574,9 @@ class ChatsPage {
     // Messages that arrived during the first read are in v.list but in no saved copy yet: save both together.
     const overtaken = historyVersion !== (v.historyVersion || 0);
     if (!ticket || !r.ok || (overtaken && v.historyReady)) return r;
-    if (!ticket.latest()) return { ...r, stale: true, gone: true, ok: false };
+    // This page's own quick read of one computer starts with the opening read and answers first. The opening read still
+    // counts: it alone knows the other computers' messages, and which computer is late. Only the saved copy is not its.
+    if (!ticket.latest()) return path.includes('&waiting=1') ? r : { ...r, stale: true, gone: true, ok: false };
     if (completeHistory(r.data)) {
       const data = path.includes('knownRows=') ? rebuildQuickPage(baseline, r.data).data : r.data;
       if (Array.isArray(data?.messages)) {
@@ -1577,6 +1630,7 @@ class ChatsPage {
       v.nextBefore = typeof data.nextBefore === 'string' ? data.nextBefore : null;
       if (v.ref.kind === 'telegram') { const t = rows.length ? Date.parse(rows[0].timestamp) : NaN; v.oldestTs = Number.isFinite(t) ? t : null; }
       v.earlier.hidden = v.ref.kind === 'telegram' ? !(rows.length >= 50) : !v.nextBefore;
+      if (replace) v.pageTop = v.oldestTs;
     }
     if (!earlier && !rows.length && !completeHistory(data)) {
       v.historyError = 'Couldn’t check the whole conversation. Try again.';
@@ -2133,6 +2187,7 @@ class ChatsPage {
   pauseSource(v) {
     if (!v.sourceTarget) return;
     v.sourceGeneration++;
+    v.sourceAgain = false;
     v.sourceText.textContent = 'Original message navigation paused. ';
     v.sourceMore.textContent = 'Return to original message';
     v.sourceMore.hidden = false;
@@ -2142,6 +2197,7 @@ class ChatsPage {
   async findSource(v) {
     const target = v.sourceTarget;
     const generation = ++v.sourceGeneration;
+    v.sourceAgain = false;
     const current = () => v.live && v.sourceGeneration === generation;
     v.sourceNotice.hidden = !target;
     v.sourceMore.hidden = true;
@@ -2157,6 +2213,8 @@ class ChatsPage {
         v.sourceText.textContent = 'Original message';
         return;
       }
+      // It can still come with a computer that is late: look again when that is known.
+      if (v.earlier.hidden && v.late) { v.sourceAgain = true; return; }
       if (v.earlier.hidden) {
         v.sourceText.textContent = 'The original message is not in the available history.';
         return;

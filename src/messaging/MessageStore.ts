@@ -27,6 +27,7 @@ import type {
   IMessageStore,
   MessageEnvelope,
   MessageThread,
+  ThreadPresence,
   ThreadStatus,
   DeliveryState,
   MessageFilter,
@@ -729,6 +730,25 @@ export class MessageStore implements IMessageStore {
         return null;
       }
     }
+  }
+
+  /**
+   * What is stored under this thread number, from its two possible files alone: no message is opened and no folder
+   * listed. `none` only when neither an active nor an archived file exists; a damaged one is `unreadable`.
+   */
+  async threadPresence(threadId: string): Promise<ThreadPresence> {
+    // The active file first: archiving moves it, so a thread that moves in between is still seen.
+    for (const archived of [false, true]) {
+      const filePath = this.threadFilePath(threadId, archived);
+      if (!filePath) return 'unreadable';
+      try {
+        const thread = JSON.parse(await fs.promises.readFile(filePath, 'utf-8')) as MessageThread | null;
+        return thread?.id === threadId && Array.isArray(thread.messageIds) ? 'present' : 'unreadable';
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return 'unreadable'; // @silent-fallback-ok — said as such: the caller leaves the thread alone
+      }
+    }
+    return 'none';
   }
 
   async listThreads(status?: ThreadStatus): Promise<MessageThread[]> {
