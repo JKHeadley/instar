@@ -224,6 +224,11 @@ describe('the same ask is never listed twice (the PR 2380 double)', () => {
 });
 
 describe('no confident all-clear while part of the list could not be read', () => {
+  it('never gives the all-clear while a machine is missing from attention', () => {
+    const needs = buildNeeds({ ok: true, data: { items: [], pool: { failed: [{ machineId: 'm2', error: 'timeout' }] } } } as never, Date.now());
+    expect(headline({ needs })).toMatchObject({ text: 'Some machines haven’t answered yet.', tone: 'muted' });
+  });
+
   it('an empty queue plus a failed promises read is "that I can see", muted, with a re-check', async () => {
     const { buildNeeds, buildPromised, combineNeeds, headline } = await import('../../dashboard/console/home-model.js');
     const NOW = Date.now();

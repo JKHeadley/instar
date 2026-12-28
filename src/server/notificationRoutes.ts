@@ -1,3 +1,4 @@
+import { poolList } from './poolListRead.js';
 import { storageErrorResponse } from '../core/storageMachineName.js';
 import { readPeerJobs, readPeerNotifications } from './notificationPoolRead.js';
 import { poolPeerFetch } from './poolPeerFetch.js';
@@ -28,14 +29,15 @@ export function mountNotificationRoutes(router: Router, ctx: RouteContext, verif
       res.json(await gate.route(topicId, request.policy?.text ?? body.text ?? body.caption ?? '', runtime.service.restoreJobEnvelope(record, envelope), record.operationId));
     } catch { res.status(503).json(storageErrorResponse({ error: 'Notification classification could not be saved' }, ctx.config.stateDir)); }
   });
+  const jobPages = poolList<{ jobs?: unknown }>(5000);
   router.get('/notifications/selectivity', async (req, res) => {
     const gate = ctx.telegram?.selectivity;
     if (!gate) { res.status(503).json({ error: 'Notification feed is not available on this machine' }); return; }
     try {
       const choices = gate.jobPush();
-      const pool = req.query.scope === 'pool' ? await readPeerJobs(ctx) : { jobs: [], unavailable: [] };
+      const pool = req.query.scope === 'pool' ? await readPeerJobs(ctx, jobPages, req.query.waiting === '1') : { jobs: [], unavailable: [], pool: undefined };
       const known = new Map([...pool.jobs, ...(ctx.scheduler?.getJobs() ?? [])].map(job => [job.slug, job]));
-      res.json({ ...gate.status(), jobsScope: req.query.scope === 'pool' ? 'pool' : 'this-machine', jobsUnavailable: pool.unavailable,
+      res.json({ ...gate.status(), jobsScope: req.query.scope === 'pool' ? 'pool' : 'this-machine', jobsUnavailable: pool.unavailable, ...(pool.pool ? { pool: pool.pool } : {}),
         jobs: [...known.values()].map(job => ({ slug: job.slug, name: job.name, enabled: job.enabled !== false, push: choices[job.slug] === true, decided: typeof choices[job.slug] === 'boolean' })) });
     } catch { res.status(503).json({ error: 'Notification status is not available right now' }); }
   });
