@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { MessagingToneGate } from '../../src/core/MessagingToneGate.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -45,7 +46,13 @@ describe('the look for an earlier answer is alive in AgentServer', () => {
   const reply = (text: string) => request(server.getApp()).post('/telegram/reply/42').set('Authorization', 'Bearer fixture-answered').send({ text });
   it('hands the repeated question back with the number of his answer, and sends a report', async () => {
     expect(server.conversationEmbeddings).not.toBeNull();
-    const held = await reply('Should the garden lights switch off at midnight, or stay on?');
+    const warn = vi.spyOn(console, 'warn'); const asked = 'Should the garden lights switch off at midnight, or stay on?';
+    const held = await reply(asked);
+    // The server's log keeps console lines: the decision stands there, the message does not.
+    const lines = warn.mock.calls.map((c) => c.join(' ')).filter((l) => l.startsWith('[tone-gate] ')); warn.mockRestore();
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0].slice('[tone-gate] '.length))).toMatchObject({ rule: 'B28_ANSWERED_BEFORE', pass: false, advisory: true, topicId: 42, textLen: asked.length, textSha: createHash('sha256').update(asked).digest('hex').slice(0, 12) });
+    expect(lines[0]).not.toContain('garden');
     expect(held.status).toBe(422); expect(held.body).toMatchObject({ notSent: true, rule: 'B28_ANSWERED_BEFORE' }); expect(held.body.issue).toContain('message 502');
     expect(sent).toEqual([]);
     expect((await reply('The garden lights are repaired.')).status).toBe(200); expect(sent).toEqual(['The garden lights are repaired.']);
