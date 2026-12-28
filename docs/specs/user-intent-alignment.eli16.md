@@ -14,6 +14,7 @@ Work cards are made when a session records a request. A scanner already notices 
 - **One message when something is stuck.** A stuck request gets one clear message to the session that owns it, with a link to his words, what was promised and what is missing. If that does not move it, it is handed to Project Momentum, which owns restarting and reassigning work.
 - **Old messages are caught up quietly.** For a while the agent could not tell who its owner was unless a team had been set up, so it noted the owner's messages but made no requests of them. After the next start it goes through those messages again, a few at a time, and lists what was asked. Nobody gets a message about these old requests. If the owner writes about one again, it counts like a new one.
 - **Lists nobody has to maintain.** Which projects and chats are being watched is worked out automatically.
+- **Every request in its project.** A request that names no project is sorted into the one it plainly belongs to, chosen from the real list. If none plainly fits, it stays without one: a wrong project is worse than none.
 - **A short daily summary for Justin**: the ten most important things not done, what he was told, and what is really true.
 
 ## What it does not do
