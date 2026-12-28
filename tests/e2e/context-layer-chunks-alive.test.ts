@@ -33,11 +33,14 @@ const CS = 'c1a2b3c4-0000-4000-8000-0000000000aa';
 const T = 141133;
 const REPLY = JSON.stringify({ attempted: 'Added a route.', outcome: 'Clean after one fix.', artifacts: ['src/server/routes.ts'], openThreads: [], summary: 'Route added and typechecked.' });
 
+/** Loaded here, so code without the module still shows what a tap on the button gets. */
+const catchUpModule = () => import('../../src/monitoring/contextLayers/inboxCatchUp.js').catch(() => null);
+
 describe('context layer chunks — alive on the production init path', () => {
   const dirs: string[] = [];
   afterEach(() => { for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: OP }); });
 
-  function boot(config: { developmentAgent?: boolean; contextBudget?: { enabled?: boolean } }) {
+  async function boot(config: { developmentAgent?: boolean; contextBudget?: { enabled?: boolean } }) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clch-e2e-')); dirs.push(root);
     const sd = path.join(root, '.instar');
     fs.mkdirSync(sd);
@@ -55,6 +58,12 @@ describe('context layer chunks — alive on the production init path', () => {
       intelligence: createQueuedIntelligence(sharedIntelligence, (_lane, fn) => fn()),
       machine: 'm_e2e',
     }) : null;
+    // server.ts: the summary behind "Catch me up", outside the layers' gate.
+    const _inboxCatchUp = (await catchUpModule())?.buildInboxCatchUp({
+      config: { stateDir: sd, authToken: 'e2e-auth-token-0123456789', secrets: { forceFileKey: true } },
+      intelligence: sharedIntelligence, enqueue: (_lane, fn) => fn(new AbortController().signal),
+      setting: () => config.contextBudget?.enabled,
+    }) ?? null;
     const session = { id: 'inst-1', tmuxSession: 'echo-t', telegramTopicId: T, claudeSessionId: CS, framework: 'claude-code', cwd: root };
     const transcript = resolveFrameworkTranscriptPath({ framework: 'claude-code', sessionId: CS, projectDir: root, configHome });
     fs.mkdirSync(path.dirname(transcript), { recursive: true });
@@ -67,7 +76,7 @@ describe('context layer chunks — alive on the production init path', () => {
       updateChecker: null, autoUpdater: null, autoDispatcher: null, quotaTracker: null,
       publisher: null, viewer: null, tunnel: null, evolution: null, watchdog: null,
       triageNurse: null, topicMemory: null, feedbackAnomalyDetector: null, discoveryEvaluator: null,
-      startTime: new Date(), contextLayers: _contextLayers, chunkBuilder: _chunkBuilder,
+      startTime: new Date(), contextLayers: _contextLayers, chunkBuilder: _chunkBuilder, inboxCatchUp: _inboxCatchUp,
     } as unknown as RouteContext;
     const app = express();
     app.use(express.json());
@@ -79,8 +88,11 @@ describe('context layer chunks — alive on the production init path', () => {
   const postCompact = (app: express.Express) => request(app).post('/hooks/post-compact').set('X-Instar-Session-Id', 'inst-1')
     .send({ hook_event_name: 'PostCompact', session_id: CS, trigger: 'auto', compact_summary: 'summary' });
 
-  it('serves an authenticated inbox summary through the queued context provider', async () => {
-    const b = boot({ developmentAgent: true });
+  it.each([
+    ['a development agent', { developmentAgent: true }],
+    ['an ordinary agent that never wrote the context budget switch', {}],
+  ])('serves an authenticated inbox summary on %s', async (_who, config) => {
+    const b = await boot(config);
     const path = '/inbox/summary';
     expect((await request(b.app).post(path).send({})).status).toBe(401);
     const r = await request(b.app).post(path).set('Authorization', 'Bearer e2e-auth-token-0123456789')
@@ -92,7 +104,7 @@ describe('context layer chunks — alive on the production init path', () => {
   });
 
   it('dev agent: a PostCompact produces an archive entry and a chunk that GET /topic/:id/chunks returns', async () => {
-    const b = boot({ developmentAgent: true });
+    const b = await boot({ developmentAgent: true });
     const res = await postCompact(b.app);
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ recorded: true, chunk: 'enqueued' });
@@ -111,7 +123,7 @@ describe('context layer chunks — alive on the production init path', () => {
   });
 
   it('fleet agent: no layers, no builder, 503 and nothing on disk', async () => {
-    const b = boot({});
+    const b = await boot({});
     expect(b.layers).toBeNull();
     expect((await postCompact(b.app)).body).toMatchObject({ recorded: true, chunk: 'off' });
     expect((await request(b.app).get(`/topic/${T}/chunks`)).status).toBe(503);
@@ -123,6 +135,7 @@ describe('context layer chunks — alive on the production init path', () => {
     expect(src).toContain("const { ChunkBuilder, CHUNK_COMPONENT } = await import('../monitoring/contextLayers/chunkBuilder.js');");
     expect(src).toContain('intelligence: sharedIntelligence ? queuedForChunks(sharedIntelligence, (lane, fn, costCents) => sharedLlmQueue.enqueue(lane, fn, costCents)) : null,');
     expect(src).toContain('chunkBuilder: _chunkBuilder ?? undefined,');
+    expect(src).toContain('inboxCatchUp: _inboxCatchUp ?? undefined,');
     expect(src).toContain("feature: 'contextBudget.layers.chunks',");
     const as = fs.readFileSync(path.join(ROOT, 'src/server/AgentServer.ts'), 'utf-8');
     expect(as).toContain('chunkBuilder: options.chunkBuilder ?? null,');

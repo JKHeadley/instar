@@ -1633,6 +1633,8 @@ export interface RouteContext {
   contextLayers?: import('../monitoring/contextLayers/contextLayersBoot.js').ContextLayers | null;
   /** context-budget-layered-summaries §6.5/§9.5: chunk (C) and range (C2) builds; null when the layers are off. */
   chunkBuilder?: import('../monitoring/contextLayers/chunkBuilder.js').ChunkBuilder | null;
+  /** "Catch me up": the on-tap summary of unread messages; independent of the layers. */
+  inboxCatchUp?: import('../monitoring/contextLayers/inboxCatchUp.js').InboxCatchUp | null;
   /** H3, the long-term view and the topic summary table's single writer (§6, §6.5; Phase 1 S9). */
   h3Builder?: import('../monitoring/contextLayers/h3Builder.js').H3Builder | null;
   /** The coalescing audit sink for stand-down transitions. */
@@ -11281,8 +11283,8 @@ export function createRoutes(ctx: RouteContext): Router {
       res.status(403).json({ error: 'dashboard-session-required' }); return;
     }
     try {
-      if (!ctx.chunkBuilder) { res.status(503).json({ error: 'summary-unavailable' }); return; }
-      const summary = await ctx.chunkBuilder.inboxSummary(req.body);
+      if (!ctx.inboxCatchUp?.available()) { res.status(503).json({ error: 'summary-unavailable' }); return; }
+      const summary = await ctx.inboxCatchUp.summary(req.body);
       if (!summary) { res.status(422).json({ error: 'incomplete-range' }); return; }
       res.json({ summary });
     } catch {
