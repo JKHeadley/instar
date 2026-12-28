@@ -355,7 +355,8 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
     const lines = [`${stamp(h1)} · ${authorLine(h1)}`, `Goal: ${cut(String(d.goal ?? ''), DERIVED_FIELD_MAX_CHARS)}`];
     if (d.trend) lines.push(`Trend: ${cut(String(d.trend), DERIVED_FIELD_MAX_CHARS)}`);
     if (Array.isArray(d.themes) && d.themes.length) lines.push(`Themes: ${cut((d.themes as unknown[]).map(String).join('; '), 400)}`);
-    if (typeof d.disclosure === 'string') lines.push(`(${cut(d.disclosure, 200)})`);
+    // A work-only record says so before its goal can be read as the purpose.
+    if (typeof d.disclosure === 'string') lines.splice(d.basis === 'work-only' ? 1 : lines.length, 0, `(${cut(d.disclosure, 200)})`);
     parts.push({ id: 'h1', section: 'h1', kind: 'derived', text: neutralizeDerived(lines.join('\n')), spans: [], omitLabel: 'H1' });
   }
   const h2 = store.read(topicKey, 'h2', 'current');

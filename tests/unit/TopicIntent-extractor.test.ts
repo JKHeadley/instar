@@ -205,6 +205,10 @@ describe('TopicIntentExtractor — ingest', () => {
     expect(result.awarenessAgentAnchorRefused).toBe(true);
     expect(store.read(509).awareness).toBeUndefined();
     expect(store.read(509).telemetry.capture?.awareness_agent_anchor_refused).toBe(1);
+    // Its current work alone is kept, as a note.
+    expect(result.workNoteUpdated).toBe(true);
+    expect(store.read(509).workNote).toMatchObject({ goal: 'Agent work', sourceSpeaker: 'agent' });
+    expect(JSON.stringify(store.read(509))).not.toMatch(/Agent-inferred origin|Agent arc/);
   });
 
   it('ignores an out-of-order projection and keeps its ref on the captured arc snapshot', async () => {

@@ -29,6 +29,8 @@ export const LAYER_UPDATE_COMPONENT = 'LayerUpdate';
 export const DEFAULT_TICK_BASE_MS = 10 * 60_000;
 export const DEFAULT_TICK_TOOL_NAMES = 12;
 export const TICK_RESULT_EDGE_CHARS = 500;
+/** With `ownWords`: how many of the agent's last texts a tick carries, each cut to the edge length. */
+export const TICK_OWN_TEXTS = 3;
 /**
  * The digest's bound: what the extractor actually carries (it clips a message
  * to MAX_MESSAGE_CHARS). Within §6.4's "≤ 4K tokens"; a digest the prompt
@@ -181,23 +183,27 @@ function resultText(content: unknown, separator = '\n'): string {
 
 /**
  * Build a tick digest from transcript JSONL lines (Claude Code shape). Only
- * tool calls and tool results are read; operator and agent prose already
- * reach the layer through the message path. Each result is scrubbed WHOLE
+ * tool calls and tool results go into `text`; operator and agent prose already
+ * reach the layer through the message path. Only with `ownWords` (a conversation
+ * without awareness, where tool results alone do not say what the work is) the
+ * agent's last sentences stand first. Each result is scrubbed WHOLE
  * (shape patterns, then the live-value pass) BEFORE it is cut to its edges, so
  * a secret straddling a cut can never survive as a fragment. Newest results
  * first; `sampled` counts exactly the results the digest carries.
  */
-export function buildTickDigest(lines: string[], o: { maxToolNames?: number; liveSecrets?: readonly string[]; maxChars?: number } = {}): TickDigest | null {
+export function buildTickDigest(lines: string[], o: { maxToolNames?: number; liveSecrets?: readonly string[]; maxChars?: number; ownWords?: boolean } = {}): TickDigest | null {
   const k = o.maxToolNames ?? DEFAULT_TICK_TOOL_NAMES;
   const cap = o.maxChars ?? TICK_MAX_CHARS;
   const calls: string[] = [];
   const results: string[] = [];
+  const prose: string[] = [];
   for (const line of lines) {
-    let e: { type?: string; payload?: { type?: string; name?: unknown; output?: unknown }; message?: { content?: unknown } } | null;
+    let e: { type?: string; isSidechain?: boolean; payload?: { type?: string; name?: unknown; output?: unknown; role?: unknown; content?: unknown }; message?: { content?: unknown } } | null;
     try { e = JSON.parse(line); } catch { continue; /* @silent-fallback-ok — a torn tail line is skipped */ }
     if (e?.type === 'response_item') {
       const p = e.payload;
       if ((p?.type === 'function_call' || p?.type === 'custom_tool_call') && typeof p.name === 'string') calls.push(p.name);
+      if (p?.type === 'message' && p.role === 'assistant') prose.push(resultText(p.content));
       if (p?.type === 'function_call_output' || p?.type === 'custom_tool_call_output') {
         // A value can span text blocks. Reassemble it before the shared scrub and edge cut.
         const text = codexResultText(p.output);
@@ -209,13 +215,17 @@ export function buildTickDigest(lines: string[], o: { maxToolNames?: number; liv
     if (!e || !Array.isArray(content)) continue;
     for (const c of content as Array<Record<string, unknown>>) {
       if (e.type === 'assistant' && c?.type === 'tool_use' && typeof c.name === 'string') calls.push(c.name);
+      if (e.type === 'assistant' && !e.isSidechain && c?.type === 'text' && typeof c.text === 'string') prose.push(c.text);
       if (e.type === 'user' && c?.type === 'tool_result') results.push(resultText(c.content));
     }
   }
   if (calls.length === 0 && results.length === 0) return null;
   const names = calls.slice(-k);
   const newestFirst = results.slice(-k).reverse();
-  const header = (n: number) => `[transcript-growth tick: ${n} of ${results.length} recent tool results sampled, newest first; last tools: ${names.join(', ') || 'none'}]`;
+  const said = o.ownWords ? prose.filter((s) => s.trim()).slice(-TICK_OWN_TEXTS)
+    .map((s) => `- ${redactLiveValues(scrubForStore(s).text, o.liveSecrets ?? []).text.replace(/\s+/g, ' ').trim().slice(0, TICK_RESULT_EDGE_CHARS)}`) : [];
+  const own = said.length > 0 ? `[what the agent itself wrote last, oldest first]\n${said.join('\n')}\n` : '';
+  const header = (n: number) => `${own}[transcript-growth tick: ${n} of ${results.length} recent tool results sampled, newest first; last tools: ${names.join(', ') || 'none'}]`;
   const parts: string[] = [];
   for (const r of newestFirst) {
     const whole = redactLiveValues(scrubForStore(r).text, o.liveSecrets ?? []).text;
