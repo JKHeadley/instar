@@ -13849,7 +13849,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     text = this.guardConfinedToolsText(tmuxSession, text);
     // Record one send after the confinement checks, before splitting the text.
     noteLiteralSend(tmuxSession, text);
-    const pasted = text.includes('\n') || text.includes('\t');
+    // Codex completes words while they are typed: `$(` became the name of a skill, and texts got lost. So every
+    // text for Codex is pasted; only its own commands (`/goal`) are typed.
+    const pasted = text.includes('\n') || text.includes('\t') || (framework === CODEX_CLI_FRAMEWORK && !text.startsWith('/'));
     const span = studioTraceBegin('delivery-effect', { characters: text.length, multiline: pasted });
     try {
       const exactTarget = `=${tmuxSession}:`;
