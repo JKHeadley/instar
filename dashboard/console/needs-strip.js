@@ -7,6 +7,8 @@ import { sendPageAct } from './owner-send.js';
 import { createStrictAction, drawableStrictRows, isLegacyRow, signInMatchLine, withQuotedTitle } from './needs-actions.js';
 
 export const STRIP_ROWS = 3;
+// Home keeps the strip's room from the first drawing, so only the first request stands open there; one tap shows the rest.
+const HOME_ROWS = 1;
 // Its own period, apart from the pages' 30 s refresh, so a leak of either is visible on its own.
 export const STRIP_REFRESH_MS = 45000;
 // warning-path: row
@@ -20,7 +22,7 @@ const list = (words) => (words.length <= 1 ? words.join('') : `${words.slice(0, 
  * res: the console read result ({ ok, data } | { ok: false, reason }), or null while loading.
  * Returns what the strip shows. Pure, no DOM.
  */
-export function stripModel(res, { expanded = false } = {}) {
+export function stripModel(res, { expanded = false, max = STRIP_ROWS } = {}) {
   if (!res) return { show: true, state: 'loading', badge: '…', incomplete: true, title: 'Checking what needs you…', rows: [], more: 0, line: '' };
   if (!res.ok) {
     // An agent server older than the read (404) is "could not check" too: never a zero.
@@ -50,7 +52,7 @@ export function stripModel(res, { expanded = false } = {}) {
   const omitted = Math.max(0, count - items.length);
   if (count === 0 && complete && !truncated) return { show: false, state: 'ok', badge: '0', incomplete: false, title: '', rows: [], more: 0, line: divertNote };
   // Expand only rows actually received. The server bounds each answer; name any omitted rows.
-  const shown = expanded ? items : items.slice(0, STRIP_ROWS);
+  const shown = expanded ? items : items.slice(0, max);
   const rows = strict ? shown.map(withQuotedTitle) : shown;
   return {
     show: true,
@@ -206,7 +208,8 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
         custom, quiet('Use this time', () => act(new Date(custom.value).getTime())))));
   };
   const paint = () => {
-    const m = stripModel(answer, { expanded });
+    const max = home ? HOME_ROWS : STRIP_ROWS;
+    const m = stripModel(answer, { expanded, max });
     const counts = inbox && answer?.ok && m.badge !== '?' && answer.data?.inbox;
     if (counts) {
       later = counts.showingLater;
@@ -240,9 +243,12 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
       });
     }
     onModel?.(m);
+    delete host.dataset.cut;
     host.hidden = !m.show && !home && !actionStatus;
     if (!m.show && (home || actionStatus)) {
-      host.replaceChildren(el('p', { class: 'needs-line', role: 'status', text: actionStatus || 'Nothing needs you right now.' }));
+      // On Home the headline already says it: the sentence stays for screen readers, without an empty frame.
+      host.dataset.state = 'ok';
+      host.replaceChildren(el('p', { class: home && !actionStatus ? 'sr-only' : 'needs-line', role: 'status', text: actionStatus || 'Nothing needs you right now.' }));
       if (home && m.line) host.append(el('p', { class: 'needs-line', text: m.line }));
       return;
     }
@@ -313,17 +319,21 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
     }));
     if (counts && !counts.available) controls.push(el('p', { class: 'needs-line', text: 'Later is unavailable. All requests are shown.' }));
     const previous = counts && !later && undo?.said === actionStatus && undo.reminder.until > Date.now() ? undo : null;
-    if (m.more > 0 || (expanded && (pageLength > STRIP_ROWS || m.page?.previousCursor)) || (!expanded && m.page?.nextCursor)) {
+    // What was not checked, and other notes, open with the same tap. Beside a request the button names it; without one it stays in sight.
+    const flip = () => {
+      expanded = !expanded;
+      if (!expanded && m.page?.start > 0) { void load({ cursor: null, start: 0 }); return; }
+      if (!expanded) cursor = null;
+      paint();
+      const firstNewRow = expanded && host.querySelector('.needs-groups');
+      (firstNewRow || host.querySelector('[aria-expanded]'))?.focus();
+    };
+    const folds = home && !failure && m.line && m.rows.length > 0;
+    if (m.more > 0 || folds || (expanded && (home || pageLength > max || m.page?.previousCursor)) || (!expanded && m.page?.nextCursor)) {
       const text = expanded ? 'Show fewer' : m.page?.nextCursor ? 'Show more needs' : m.truncated ? `Show ${m.more} more available ${m.more === 1 ? 'item' : 'items'}` :
+        m.more === 0 ? (m.incomplete ? 'Show what was not checked' : 'About this list') :
         (m.more === 1 ? 'One more thing needs you. Show it' : `${m.more} more things need you. Show all`);
-      controls.push(button(text, () => {
-        expanded = !expanded;
-        if (!expanded && m.page?.start > 0) { void load({ cursor: null, start: 0 }); return; }
-        if (!expanded) cursor = null;
-        paint();
-        const firstNewRow = expanded && host.querySelector('.needs-groups');
-        (firstNewRow || host.querySelector('[aria-expanded]'))?.focus();
-      }, { 'aria-expanded': String(expanded) }));
+      controls.push(button(folds && !expanded && m.incomplete ? `${text} · ${INCOMPLETE.toLowerCase()}` : text, flip, { 'aria-expanded': String(expanded) }));
     }
     if (expanded && m.page && pageLength) {
       const { start, previousCursor, nextCursor } = m.page;
@@ -335,12 +345,25 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
     if (failure) controls.push(button(failure === 'stale' ? 'Reload current list' : 'Try again',
       () => load(failure === 'stale' ? { cursor: null, start: 0 } : retryTarget)));
     host.replaceChildren(el('div', { class: 'needs-head' }, heading,
-      el('span', { class: 'needs-badge', 'aria-label': m.incomplete ? `${String(m.badge).replace(/\+$/, '')} or more` : m.badge, text: m.badge }),
+      // "0+" beside "Some checks are incomplete" says nothing more.
+      !(home && m.badge === '0+') && el('span', { class: 'needs-badge', 'aria-label': m.incomplete ? `${String(m.badge).replace(/\+$/, '')} or more` : m.badge, text: m.badge }),
       el('button', { type: 'button', class: 'needs-close link-btn', 'aria-expanded': 'true', 'aria-label': 'Hide the list', text: 'Hide', onclick: () => toggle(false) })),
       ...(m.rows.length ? [rows] : []), ...controls,
       ...(actionStatus ? [el('div', { class: 'needs-line sort-row' }, el('p', { role: 'status', text: actionStatus }),
         previous && quiet('Undo', () => save(previous, null)))] : []),
-      ...(m.line ? [el('p', { class: 'needs-line', text: failure === 'stale' ? 'The needs list changed. Reload to see its current items.' : m.line })] : []));
+      ...(m.line && (expanded || !folds) ? [el('p', { class: 'needs-line', text: failure === 'stale' ? 'The needs list changed. Reload to see its current items.' : m.line })] : []));
+    // Home shows a long request as a preview (console.css). Steps that do not fit the reserved
+    // room wait behind the same tap; measured at that height, so the page never moves, not even for a moment.
+    const list = home && !expanded && host.querySelector('.needs-rows');
+    if (!list) return;
+    host.style.height = host.ownerDocument.defaultView.getComputedStyle(host).minHeight;
+    const tall = host.lastElementChild.getBoundingClientRect().bottom > host.getBoundingClientRect().bottom + 1;
+    if (tall) host.dataset.cut = '1';
+    if (!host.querySelector('button.needs-more[aria-expanded]')
+      && (tall || [...list.querySelectorAll('.needs-title, .needs-why')].some((x) => x.scrollHeight > x.clientHeight + 1))) {
+      list.after(button('Show the whole request', flip, { 'aria-expanded': 'false' }));
+    }
+    host.style.height = '';
   };
   const load = async (target, background = false) => {
     const run = ++sequence;

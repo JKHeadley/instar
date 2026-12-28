@@ -575,6 +575,17 @@ function paintHeadline(models) {
   } else h1.textContent = h.text;
   // The count itself is explained by the "What needs you" card underneath; the sub-line only qualifies it.
   sub.textContent = h.sub || '';
+  // A question too long for the headline's room stands in the card below; the headline then says how many there are.
+  const hero = h1.closest('.home-hero');
+  if (hero && h.short) {
+    // Measured at the reserved height, so a long question never moves the page, not even for a moment.
+    hero.style.height = hero.ownerDocument.defaultView.getComputedStyle(hero).minHeight;
+    if (Math.max(h1.getBoundingClientRect().bottom, sub.getBoundingClientRect().bottom) > hero.getBoundingClientRect().bottom + 1) {
+      (h1.querySelector('a') || h1).textContent = h.short;
+      sub.textContent = h.action ? 'Tap to review and respond.' : '';
+    }
+    hero.style.height = '';
+  }
   const statusSummary = $('.home-details summary');
   if (statusSummary) {
     const incomplete = Object.values(models).some((m) => m && ['unknown', 'partial', 'stale'].includes(m.state));
@@ -711,20 +722,24 @@ function renderHome(main, ctx) {
   const run = { active: true, document, models, raw: {}, results: {}, pending: {}, failures: {} };
   homeRun = run;
   main.replaceChildren(
-    el('section', { class: 'hero' },
-      el('div', { class: 'eyebrow', id: 'heroTime', text: 'Checking in' }),
-      el('h1', { id: 'heroTitle', text: 'Checking in…' }),
-      el('p', { id: 'heroSub' }),
-      el('a', { id: 'heroIssueLink', class: 'hero-issue-link', hidden: true }),
+    // The headline and the first request keep one room from the first drawing on (console.css).
+    el('div', { class: 'home-top' },
+      el('section', { class: 'hero home-hero' },
+        el('div', { class: 'eyebrow', id: 'heroTime', text: 'Checking in' }),
+        el('h1', { id: 'heroTitle', text: 'Checking in…' }),
+        el('p', { id: 'heroSub' }),
+        el('a', { id: 'heroIssueLink', class: 'hero-issue-link', hidden: true }),
+      ),
+      el('section', { class: 'needs-strip', id: 'homeNeedsStrip', 'aria-label': 'What needs you' }),
     ),
-    el('section', { class: 'needs-strip', id: 'homeNeedsStrip', 'aria-label': 'What needs you' }),
     el('details', { class: 'home-details' },
       el('summary', { text: 'See agent status' }),
-      el('p', { id: 'homeStatusNote', class: 'home-status-note', hidden: true }),
       el('div', { class: 'home-cols' },
         el('div', { class: 'col col-main' }, CARDS.filter((c) => c.col === 'main').map(cardShell)),
         el('div', { class: 'col col-side' }, CARDS.filter((c) => c.col === 'side').map(cardShell)),
       ),
+      // Under the cards: it comes late, and must not move them.
+      el('p', { id: 'homeStatusNote', class: 'home-status-note', hidden: true }),
     ),
   );
   const stopNeeds = mountNeedsStrip(main.querySelector('#homeNeedsStrip'), {

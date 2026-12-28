@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-home-keeps-its-place",
+  "sessionId": "f874a42c-f152-4bd0-9aea-1d1a0243f811",
+  "timestamp": "2026-12-28T00:33:21.368Z",
+  "artifactPath": "upgrades/side-effects/group-home-keeps-its-place.md",
+  "artifactSha256": "7adb78630bf6304e8498960c4a407190419e7ed5b56dc9f7dbfede384c0a4ae4",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/console.js",
+    "dashboard/console/home-model.js",
+    "dashboard/console/needs-strip.js",
+    "tests/integration/console-project-list-first-screen.test.ts",
+    "tests/unit/console-dom.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One layout rule and one row fewer on one page. No new part, route or setting.",
+  "eli16Path": "upgrades/side-effects/home-keeps-its-place.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-home-keeps-its-place.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "effde77d34556130087a6fe371beecc2817ea3d457dccef8e2b99d64d137676a",
+    "excludedPaths": [],
+    "withheldPathCount": 21,
+    "checkedAt": "2026-12-28T00:33:23.879Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
