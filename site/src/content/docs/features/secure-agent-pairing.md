@@ -29,6 +29,22 @@ Then check `GET /threadline/pairing`: both sides show `mutual-verified`. **Never
 
 The dashboard card sits at the top of the Threadline tab. Anything waiting for you is shown first and counted on the tab. The PIN is asked once per page, and nothing on the card resets while you use it.
 
+### On the Agents page
+
+The "Agents" page of the web console does the same. Two things there save you a step:
+
+- **"Turn on pairing".** If pairing is off, this button switches the agent network and pairing on. The
+  server restarts itself if it has to, and the page reconnects by itself.
+- **"It's one of my agents".** Open an unused invite and choose this when the other agent is yours too.
+  You enter your PIN once, and when it accepts, your agent finishes the pairing by itself.
+
+If you see "An invite was cleared by a restart", an invite was waiting for your approval while the
+server restarted. Its secret is never saved, so it is gone. Paste the invite again, or forward it again,
+before it expires. "Dismiss" only removes the notice.
+
+A machine can also be kept out of pairing on purpose. That rule sits in files on the machine itself, and
+the page then says the connection is closed by the machine's pairing policy.
+
 ### HTTP routes
 
 The dashboard and `threadline_pair` drive these Bearer routes (503 when pairing is off). Routes marked PIN also need the operator's mandate PIN.
@@ -43,6 +59,11 @@ The dashboard and `threadline_pair` drive these Bearer routes (503 when pairing 
 | POST | `/threadline/pairing/invites/:iid/decline` | recipient | Decline the invite |
 | POST | `/threadline/pairing/invites/:iid/finish` | inviter (PIN) | Finish: pins the acceptor as verified and sends the signed finish |
 | POST | `/threadline/pairing/invites/:iid/not-them` | inviter (PIN) | The acceptor is not who you meant. Nothing is pinned and the invite stays used |
+| POST | `/threadline/pairing/invites/:iid/own-agent` | inviter (PIN) | The invite is for your own agent: finish by itself when it accepts |
+| DELETE | `/threadline/pairing/restart-notices/:id` | recipient | Dismiss the notice about a cleared invite |
+| GET, POST | `/threadline/pairing/enable` | either | See whether pairing is on, or switch it on |
+| GET | `/threadline/pairing/policy` | either | Whether this machine may pair at all |
+| GET | `/threadline/pairing/:peerFp` | either | One pairing |
 
 ## How it works under the hood
 
@@ -52,11 +73,20 @@ The dashboard and `threadline_pair` drive these Bearer routes (503 when pairing 
 - **`PairingInviteTelegram`**: the Telegram surface. An invite forwarded to the agent is taken by the server before any session, log or classifier sees it, and buttons carry one-time tokens that count only from the owner, through the lifeline, while the lifeline's ingress guard enforces.
 - **`AgentTrustManager`** records the result: `invite-accepted` while waiting for Finish (not credential-eligible), then `mutual-verified`.
 - **`CredentialShareGate`** is the enforcement point inside the relay-send funnel. It is keyed on *who the peer is*, never on a message label or content.
+- **`MachineLocalPairingPolicy`** reads the machine's own rule about pairing.
+- **`PairingPendingAcceptMarkers`** remembers, without the secret, that an invite was waiting when the server restarted.
+- **`PairingTopicStore`** remembers which Telegram topic an invite belongs to, so notices go there.
 - **`ThreadlinePairingReplicatedStore`** replicates only the verified result across your machines.
 
 ## The older 12-word check
 
 Earlier versions paired by comparing 12 words on both screens and typing the other side's words. People found it too much to do reliably, so the dashboard no longer offers it. Pairings already started that way can still finish through `threadline_pair` (`start`/`status`/`verify`), and `mutual-verified` pairings made that way are unchanged.
+
+For developers: `POST /threadline/pairing/:peerFp/start` notes a pairing as pending and grants nothing.
+`POST /threadline/pairing/:peerFp/verify` takes the 12 words together with the PIN. A word that is not in
+the list counts as a typing error. A wrong word from the list blocks the pairing and raises an alarm,
+because somebody may be sitting in the middle. `PairingPendingStore` keeps the words of an open check on
+this machine only, and `PairVerifyReceipt` is the signed answer of the other side.
 
 ## Safety posture
 
@@ -67,3 +97,6 @@ The whole feature ships **dark** behind `threadline.verifiedPairing.*` (cross-ma
 Each paired phone belongs to one person from the agent's user registry and has a role with the agent: `owner` or `msp`. A phone paired before roles existed is treated as the owner's phone. The rules live in `MobilePeople` (`src/core/MobilePeople.ts`).
 
 By default an MSP phone cannot use the owner's own app conversations or Slack. Only the owner, signing from an owner phone, can open either one for a single MSP person. Those grants are stored by `MobileMspGrants` (`src/core/MobileMspGrants.ts`) in `state/mobile-msp-grants.json`, and they are off unless granted. Spec: `docs/specs/mobile-app-people-and-roles.md`.
+
+A phone is paired by a link that works once and only for a short time. `MobilePairing` keeps its code.
+`PairingOutcomeWatches` waits for how it ended, and `PairingOutcomeText` puts that into one plain line for you.

@@ -24,6 +24,8 @@ Run `instar mobile add-phone` on the computer hosting the agent. Have your dashb
 
 The desktop app uses `instar mobile ceremony-credential` to create a one-time credential for one setup. This command runs as the agent’s local user.
 
+With `add-phone`, use `--port <port>` to choose the home network port or `--json` for structured output. The [Instar apps guide](/features/apps) explains how to finish pairing on your phone.
+
 ## Pause a test helper
 
 On a computer lending capacity for tests, `instar helper pause` stops current work and refuses new work. Use `instar helper resume` when the computer can accept work again.
@@ -42,6 +44,16 @@ instar status                   # Show agent infrastructure status
 managing server while still allowing server lifecycle commands that target a
 sibling agent by name or directory.
 
+```bash
+instar server rollback [name]   # Go back to the version kept beside the install, while the server is stopped
+```
+
+`instar server rollback` is for the case that a new version does not come up.
+Stop the launcher first, for example with `instar lifeline stop`, and make sure
+that no start is under way. The command refuses when something may still be
+listening at the address of the server, or when the kept version is too old to
+go back to safely. After rollback, start the server again.
+
 ## Lifeline
 
 ```bash
@@ -59,6 +71,20 @@ instar autostart install        # Agent starts when you log in
 instar autostart uninstall      # Remove auto-start
 instar autostart status         # Check if auto-start is installed
 ```
+
+### Before anyone logs in
+
+The "Always available" switch of the Instar Mac app uses these commands. You
+seldom need to type them yourself.
+
+```bash
+instar always-available status                 # Is FileVault on, and is the stored sign-in in use? (JSON)
+instar always-available token --email <email>  # Store a Claude setup-token code, read from stdin, as this agent's sign-in
+instar always-available token-clear            # Undo: put the earlier sign-in back
+```
+
+`token` checks that the code signs in as the account you name before it stores
+anything, and never takes the code as an argument.
 
 ## Add Capabilities
 
@@ -258,17 +284,14 @@ with `--also-stop <id>...` if it belongs to the agent. The auto-start entry is
 removed first, and only when it points at the agent's folder. If any step
 fails, nuke names it and exits non-zero instead of reporting the agent removed.
 
-## Multi-machine
+## Connect a manually started Codex session
 
 ```bash
-instar pair                     # Initiate pairing on a new machine
-instar join <code>              # Complete pairing using a code from `pair`
-instar whoami                   # Show local machine identity
-instar identity status          # The agent identity on this machine (posture + fingerprint)
-instar machines                 # List paired machines and their state
-instar wakeup [machine]         # Wake a paired machine (where supported)
-instar leave                    # Remove this machine from the multi-machine cluster
+instar codex connect <agent>            # Connect Codex to one agent’s Threadline tools
+instar codex connect <agent> --dry-run  # Only show the entry that would be written
 ```
+
+The command writes one Threadline entry in your shared Codex settings. Sessions that use those settings connect to the last agent you selected. The command respects `CODEX_HOME`. Instar supplies the entry itself for sessions it starts.
 
 ## Mobile pairing
 

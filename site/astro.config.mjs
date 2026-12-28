@@ -81,6 +81,9 @@ export default defineConfig({
         {
           label: 'Features',
           items: [
+            { label: 'The Instar Apps', slug: 'features/apps' },
+            { label: 'The Work Page', slug: 'features/work-page' },
+            { label: 'Promises', slug: 'features/promises' },
             { label: 'Job Scheduler', slug: 'features/scheduler' },
             { label: 'Telegram Integration', slug: 'features/telegram' },
             { label: 'Tunnels', slug: 'features/tunnel' },
@@ -96,6 +99,7 @@ export default defineConfig({
             { label: 'Design Policy Inspection', slug: 'features/design-policy-inspection' },
             { label: 'Intent Alignment', slug: 'features/intent' },
             { label: 'Multi-Machine', slug: 'features/multi-machine' },
+            { label: 'Machine Care', slug: 'features/machine-care' },
             { label: 'Serendipity Protocol', slug: 'features/serendipity' },
             { label: 'Threadline Protocol', slug: 'features/threadline' },
             { label: 'Agent Skills', slug: 'features/skills' },
