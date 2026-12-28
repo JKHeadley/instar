@@ -22,6 +22,7 @@ import { MomentumCommandRunner, shellQuoteArgv, sha256 } from '../core/MomentumC
 import { MomentumCheckService } from '../core/MomentumCheckService.js';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
 import type { SourceReading } from '../core/MomentumWaitCheck.js';
+import { metricCheckReader } from './projectMomentumMetricCheck.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 
 export interface ChecksRuntimeDeps {
@@ -171,6 +172,7 @@ export async function buildChecksRuntime(d: ChecksRuntimeDeps): Promise<{ runner
     runner,
     readPr: d.readPr,
     readCiRun: d.readCiRun,
+    readMetric: metricCheckReader,
     writeServerResult: (key, body) => d.writeResult(key, 'server', body),
   });
   return { runner, service };

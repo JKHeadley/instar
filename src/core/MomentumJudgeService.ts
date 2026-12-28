@@ -19,7 +19,7 @@
  */
 import type { MomentumUnionRead } from './ProjectMomentumUnion.js';
 import { foldProjectMomentum } from './ProjectMomentumFold.js';
-import { buildWaitJudgmentPrompt, parseWaitJudgment, buildAcceptCheckPrompt, parseAcceptCheck, buildDoneJudgmentPrompt, parseDoneJudgment, buildDropJudgmentPrompt, neutralWaitLine, type Disposition } from './MomentumJudgment.js';
+import { completeMetricRule, buildWaitJudgmentPrompt, parseWaitJudgment, buildAcceptCheckPrompt, parseAcceptCheck, buildDoneJudgmentPrompt, parseDoneJudgment, buildDropJudgmentPrompt, neutralWaitLine, type Disposition } from './MomentumJudgment.js';
 import { MomentumOutageRecorder, classifyJudgeError, type OutageSnapshot } from './MomentumOutageRecorder.js';
 import type { WaitCheckOutcome } from './MomentumWaitCheck.js';
 import type { MomentumSpendLedger } from './MomentumSpendLedger.js';
@@ -99,6 +99,9 @@ export interface MomentumJudgeServiceDeps {
    * normal behaviour, never a stuck node).
    */
   purposeSuspended?: (conversationKey: string) => ReadonlySet<string>;
+  metricDefinition?: (n: { conversationKey: string; nodeId: string; spec: string }) => string | null;
+  /** The evidence a `metric-reached` check has now, as the result's `artifactHash`; null when it doesn't hold. Absent: null. */
+  metricEvidence?: (n: { conversationKey: string; nodeId: string; spec: string }) => string | null;
 }
 
 export interface JudgePassResult { judged: number; couldNotCheck: number; skipped: Array<{ what: string; why: string }>; outage: OutageSnapshot }
@@ -455,6 +458,15 @@ export class MomentumJudgeService {
       for (const n of view.nodes) {
         // A provisional (self-judged) done is still reviewed by the judge once it can be reached.
         if (n.status !== 'active' && n.status !== 'planned' && !n.doneProvisional) continue;
+        let rule: string | null = null;
+        if (n.check.type === 'metric-reached') {
+          try { rule = this.d.metricDefinition?.({ conversationKey: key, nodeId: n.nodeId, spec: n.check.spec }) ?? null; }
+          catch { rule = null; } // @silent-fallback-ok — the skipped judgment is recorded below
+          if (!completeMetricRule(rule)) {
+            result.skipped.push({ what: `${n.checkAccepted ? 'done' : 'accept'} ${key}/${n.nodeId}`, why: 'metric-definition-not-readable' });
+            continue;
+          }
+        }
         if (!n.checkAccepted) {
           if (n.status !== 'active') continue;
           // Asked once per acceptance hash; a rejection stands until the project revises the node; couldn't-check backs off.
@@ -462,7 +474,7 @@ export class MomentumJudgeService {
           if (rs.some((r) => r.verdict === 'accepted' || r.verdict === 'rejected')) continue;
           const lastR = rs[rs.length - 1];
           if (lastR?.retryAfter !== null && lastR?.retryAfter !== undefined && now < lastR.retryAfter) continue;
-          const ans = await this.ask(buildAcceptCheckPrompt({ nodeId: n.nodeId, title: n.title, result: n.result, check: n.check }, n.isFix === true), 'accept', DONE_JUDGMENT_MAX_CENTS);
+          const ans = await this.ask(buildAcceptCheckPrompt({ nodeId: n.nodeId, title: n.title, result: n.result, check: n.check }, n.isFix === true, rule), 'accept', DONE_JUDGMENT_MAX_CENTS);
           if (ans.kind === 'skipped') { result.skipped.push({ what: `accept ${key}/${n.nodeId}`, why: ans.why }); continue; }
           const p = ans.kind === 'answer' ? parseAcceptCheck(ans.raw) : null;
           if (p?.ok) { this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, n.acceptanceHash, 'accept'], body: { kind: 'accept-check', nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, verdict: p.verdict, reason: p.reason } }); result.judged += 1; }
@@ -481,10 +493,15 @@ export class MomentumJudgeService {
         if (real.length && real[real.length - 1].at >= latest.physical) continue;
         const lastR = rs[rs.length - 1];
         if (lastR && lastR.verdict === 'couldnt-check' && lastR.at >= latest.physical && lastR.retryAfter !== null && now < lastR.retryAfter) continue;
+        // A measured milestone is read again before the judge is asked and once more before its ruling is written: the
+        // ruling stands only on the very readings the result names. After newer ones the check service writes a new result.
+        const holds = () => { if (n.check.type !== 'metric-reached') return true; try { return latest.artifactHash !== null && this.d.metricEvidence?.({ conversationKey: key, nodeId: n.nodeId, spec: n.check.spec }) === latest.artifactHash; } catch { return false; } }; // @silent-fallback-ok: unreadable evidence keeps the node open
+        if (!holds()) { result.skipped.push({ what: `done ${key}/${n.nodeId}`, why: 'metric-evidence-changed' }); continue; }
         const checkResult = { passed: latest.passed, exitCode: latest.exitCode, artifactHash: latest.artifactHash, recordedAt: latest.recordedAt, writerRole: latest.writerRole };
-        const ans = await this.ask(buildDoneJudgmentPrompt({ node: { nodeId: n.nodeId, title: n.title, result: n.result, check: n.check }, checkResult, history: [], truncations: [] }), 'done', DONE_JUDGMENT_MAX_CENTS);
+        const ans = await this.ask(buildDoneJudgmentPrompt({ node: { nodeId: n.nodeId, title: n.title, result: n.result, check: n.check }, checkResult, history: [], truncations: [] }, rule), 'done', DONE_JUDGMENT_MAX_CENTS);
         if (ans.kind === 'skipped') { result.skipped.push({ what: `done ${key}/${n.nodeId}`, why: ans.why }); continue; }
         const p = ans.kind === 'answer' ? parseDoneJudgment(ans.raw, checkResult) : null;
+        if (!holds()) { result.skipped.push({ what: `done ${key}/${n.nodeId}`, why: 'metric-evidence-changed' }); continue; }
         if (p?.ok) { this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, n.acceptanceHash, 'done', String(now)], body: { kind: 'done', nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, verdict: p.verdict, reason: p.reason, delayReview: p.delayReview } }); result.judged += 1; }
         else {
           this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, n.acceptanceHash, 'done', String(now)], body: { kind: 'done', nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, verdict: 'couldnt-check', retryAfter: new Date(now + rulingRetryMs(trailingCouldNotCheck(rs))).toISOString() } });

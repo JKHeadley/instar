@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GROUPS, CONSOLE_ONLY_TABS, allTabIds, legacyHref, ICONS, MERGED, NATIVE_PAGES, LEGACY_DASHBOARD, tabHref } from '../../dashboard/console/nav-model.js';
+import { GROUPS, CONSOLE_ONLY_TABS, allTabIds, legacyHref, ICONS, MERGED, NATIVE_PAGES, LEGACY_DASHBOARD, resolveRoute, tabHref } from '../../dashboard/console/nav-model.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HTML = fs.readFileSync(path.resolve(__dirname, '../../dashboard/index.html'), 'utf-8');
@@ -21,6 +21,10 @@ function registryIds(): string[] {
 }
 
 describe('console navigation', () => {
+  it('opens the metrics page itself, for all projects and for one, and not the Work section', () => {
+    for (const hash of ['work/metrics', 'work/metrics?project=telegram%3A1234']) expect(resolveRoute(hash)).toMatchObject({ kind: 'page', path: 'work/metrics' });
+  });
+
   it('covers every legacy tab exactly once', () => {
     const legacy = registryIds();
     expect(legacy.length).toBeGreaterThanOrEqual(29);

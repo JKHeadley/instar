@@ -128,6 +128,15 @@ export function s12GateOpen(machines: ReadonlyArray<{ machineId: string; stateSy
  */
 export const PROJECT_MOMENTUM_S12B_CAPABILITY = 'projectMomentumS12b';
 
+/**
+ * The check type `metric-reached` (a milestone a measured number reaches). An older build's validator refuses the type, so
+ * a node carrying it is written only while every pool machine, this one included, advertises this capability.
+ */
+export const PROJECT_MOMENTUM_METRIC_CHECK_CAPABILITY = 'projectMomentumMetricCheck';
+export function metricCheckGateOpen(machines: ReadonlyArray<{ machineId: string; stateSyncReceive?: Record<string, boolean> | null }>, self: { machineId: string; advertises: boolean }): boolean {
+  return self.advertises && machines.every((m) => m.machineId === self.machineId || m.stateSyncReceive?.[PROJECT_MOMENTUM_METRIC_CHECK_CAPABILITY] === true);
+}
+
 /** The S12b version gate: every pool machine, this one included, advertises `stateSync.projectMomentumS12b`. */
 export function s12bGateOpen(machines: ReadonlyArray<{ machineId: string; stateSyncReceive?: Record<string, boolean> | null }>, self: { machineId: string; advertises: boolean }): boolean {
   if (!self.advertises) return false;
@@ -186,7 +195,7 @@ export const WRITERS_BY_TYPE: Readonly<Record<MomentumRecordType, ReadonlyArray<
 export const SESSION_WRITABLE_TYPES: ReadonlySet<MomentumRecordType> = new Set(['milestone-node', 'momentum-wait']);
 
 export type NodeStatus = 'planned' | 'active' | 'done' | 'dropped';
-export type CheckType = 'pr-merged' | 'ci-green' | 'command' | 'doc-published' | 'owner-confirms';
+export type CheckType = 'pr-merged' | 'ci-green' | 'command' | 'doc-published' | 'owner-confirms' | 'metric-reached';
 /**
  * `resource` (s12 §3): a registered resource (`projectMomentum.resources`) by id. Accepted on a session write only while
  * the S12b version gate is open (`validateSessionWait`); an older (S12a or earlier) peer's receive validator refuses it.
@@ -196,7 +205,7 @@ export type WaitReason = 'quota-throttle' | 'external' | 'internal-turn' | 'othe
 export type AccountableParty = 'owner' | 'outside-party' | 'other-project' | 'shared-resource' | 'token-pacing';
 
 export const EVIDENCE_TYPES: ReadonlyArray<EvidenceType> = ['pr', 'ci-run', 'queue-booking', 'test-slot', 'message-ref', 'quota-reading', 'commitment', 'resource'];
-const CHECK_TYPES: ReadonlyArray<CheckType> = ['pr-merged', 'ci-green', 'command', 'doc-published', 'owner-confirms'];
+const CHECK_TYPES: ReadonlyArray<CheckType> = ['pr-merged', 'ci-green', 'command', 'doc-published', 'owner-confirms', 'metric-reached'];
 const NODE_STATUSES_SESSION: ReadonlyArray<NodeStatus> = ['planned', 'active', 'dropped']; // `done` is derived, never written (§3.1)
 const WAIT_REASONS: ReadonlyArray<WaitReason> = ['quota-throttle', 'external', 'internal-turn', 'other-evidenced'];
 const ACCOUNTABLE: ReadonlyArray<AccountableParty> = ['owner', 'outside-party', 'other-project', 'shared-resource', 'token-pacing'];

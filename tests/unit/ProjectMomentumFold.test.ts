@@ -40,6 +40,19 @@ describe('foldProjectMomentum', () => {
     expect(changed.nodes[0].status).toBe('active');
   });
 
+  it('dates a completion by the first ruling for the node as it stands; reopened it has none, changed back it has the first again', () => {
+    const body = nodeBody('a'); const hash = acceptanceHash(validateNodeRevision(body));
+    const done = () => rec('done-judgment', { nodeId: 'a', acceptanceHash: hash, kind: 'done', verdict: 'done' }, 'judge');
+    const first = done(); const at = new Date((first.data.hlc as { physical: number }).physical).toISOString();
+    const when = (...e: MomentumUnionEntry[]) => foldProjectMomentum(KEY, e).nodes[0].completedAt;
+    const node = rec('milestone-node', body);
+    expect(when(node)).toBe(null);
+    expect(when(node, done(), first)).toBe(at);
+    const other = rec('milestone-node', nodeBody('a', { result: 'something else' }));
+    expect(when(node, first, other)).toBe(null);
+    expect(when(node, first, other, rec('milestone-node', body))).toBe(at);
+    expect(when(node, rec('done-judgment', { nodeId: 'a', acceptanceHash: hash, kind: 'done', verdict: 'done' }, 'project-session'))).toBe(null);
+  });
   it('does not count a self-judged done as done (it stays provisional, §5.3)', () => {
     const body = nodeBody('a');
     const hash = acceptanceHash(validateNodeRevision(body));
