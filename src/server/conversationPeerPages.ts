@@ -104,7 +104,7 @@ export class ConversationPeerPages<T> {
     return missed >= 2 ? SILENT_WAIT_MS : this.waitMs;
   }
 
-  private silences(m: Machine<T>): number {
+  private silences(m: { missed: number; running: ReadonlyMap<string, { startedAt: number }> }): number {
     let oldest = this.now();
     for (const r of m.running.values()) if (r.startedAt < oldest) oldest = r.startedAt;
     return m.missed + Math.floor((this.now() - oldest) / this.waitMs);
@@ -115,9 +115,15 @@ export class ConversationPeerPages<T> {
     const done = ask(BACKGROUND_LIMIT_MS)
       .catch((): PeerAnswer<T> => ({ kind: 'failed', reason: 'unreachable', silent: true })) // @silent-fallback-ok — the machine is named as failed in the answer
       .then((answer) => {
+        const before = m.missed;
+        // One silence for each full normal wait that this request took.
+        const missed = this.silences({ ...m, running: new Map([[path, { startedAt }]]) });
+        const newest = startedAt >= m.settledAt;
         m.running.delete(path);
         // Forgotten meanwhile (left the pool, address refused): nothing of it is kept.
         if (this.machines.get(machineId) === m) this.settle(m, machineId, path, startedAt, answer);
+        // An answer that came after the wait is taken in, but the next read does not stand still for this machine again.
+        if (missed > before) m.missed = newest ? missed : before;
         return answer;
       });
     const run = { startedAt, done };

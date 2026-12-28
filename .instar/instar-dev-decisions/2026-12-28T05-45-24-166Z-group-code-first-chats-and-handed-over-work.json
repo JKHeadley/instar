@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-28T05:45:24.166Z",
+  "slug": "group-code-first-chats-and-handed-over-work",
+  "headCommit": "0762dabf5b51f29b63e5860679b94c6f7c062e4d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 219,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/index.html",
+      "dashboard/console/linked-dashboard.js",
+      "dashboard/console/work.js",
+      "src/data/awareness/orders-come-back.md",
+      "src/orders/orderModel.ts",
+      "src/server/conversationPeerPages.ts",
+      "src/server/orderRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 197,
+    "deletedLines": 22
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dc609471cea494c84547c75a3c0d55800b8f34b896de88d5343a33dec1a80c13",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or retry is added; the one new timer of the start page runs once for each opening."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One order of loading in the start page, one shorter wait for the newest page of a chat and one more field of a summary that exists; no route, setting or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T05-44-50-675Z-group-code-first-chats-and-handed-over-work-86125e1f.json",
+      "hash": "be1515267d6922610651c9780b650a5127098d94",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-code-first-chats-and-handed-over-work.md",
+      "hash": "a5d796233e9fdb66c6f9eb96328d238b8cde5b73",
+      "stagedHash": "a5d796233e9fdb66c6f9eb96328d238b8cde5b73"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 179
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 2332
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2514
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "3ec7353ace83e71942283ab2496322b5b4e0dc7b",
+        "stagedBlob": "31dea8fd8f17fddce203ed4f66a66be4c889e42e"
+      },
+      {
+        "path": "dashboard/console/index.html",
+        "added": 24,
+        "deleted": 4,
+        "baseBlob": "f74f09a3a998fb4d9632c7b291ca68461f9357b6",
+        "stagedBlob": "1aaa8de0f08527e7a8639af283ea76943595a8f6"
+      },
+      {
+        "path": "dashboard/console/linked-dashboard.js",
+        "added": 42,
+        "deleted": 9,
+        "baseBlob": "6b0182d0eb086a6635a9daf6471c43542516f3a4",
+        "stagedBlob": "a050327e3c03e0d4cf4c46db224a46ac86ac4995"
+      },
+      {
+        "path": "dashboard/console/work.js",
+        "added": 65,
+        "deleted": 0,
+        "baseBlob": "4df978b4001f8724ce5249d903c226b8a789d964",
+        "stagedBlob": "ef98fb3561c9872296a741169439bcf2fb5b5f94"
+      },
+      {
+        "path": "src/data/awareness/orders-come-back.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "795767fcb325217e0dcfeea0d0fd622bdc95ef8c",
+        "stagedBlob": "91bc407831a72568ee8e9c126560219fdc7acb86"
+      },
+      {
+        "path": "src/orders/orderModel.ts",
+        "added": 45,
+        "deleted": 1,
+        "baseBlob": "1f79060cee3af78292e0d297e79010322749b446",
+        "stagedBlob": "755746a32ba344b490f78cc2a472e946a502ff4b"
+      },
+      {
+        "path": "src/server/conversationPeerPages.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "589ec10adbbf80e3fe359b5b848341eb4cc02b07",
+        "stagedBlob": "fca7f65d1313ea560e2a4eb7b4b1d3365f872b0b"
+      },
+      {
+        "path": "src/server/orderRoutes.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "b2d14c2cb71b2bc38a5a31469f54fae81a2ec1b2",
+        "stagedBlob": "fb463742ed53e9bbcc168bf528017304e66c66c9"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "417e07cf5fd8e8d8632498c71b5218ba2d9c1999",
+        "stagedBlob": "515502243a1b81b161885428d065796d34aa076d"
+      }
+    ]
+  }
+}

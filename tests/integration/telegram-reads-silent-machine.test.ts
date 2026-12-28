@@ -186,12 +186,28 @@ describe('the newest page of a chat while a machine is silent', () => {
     await until(async () => texts((await at.chat(1234)).body).join() === 'first,mine,only there');
   });
 
+  it('does not wait two seconds for a machine that answered last time and is late now', async () => {
+    const late = await machine('m_late', { messages: { 1234: [message(1, 'first', 1)] } });
+    const at = await here([late]);
+    await at.chat(1234);
+    late.hold = true;
+    const { body, ms } = await at.chat(1234, '&waiting=1');
+    expect(ms).toBeLessThan(1500);
+    expect(texts(body)).toEqual(['first']);
+    expect(body.pool.waiting).toMatchObject([{ machineId: 'm_late', state: 'answering' }]);
+    expect(body.pool.failed).toEqual([{ machineId: 'm_late', error: 'deadline' }]);
+    // Another chat, without rows from before: the machine is named as late, and not as asleep.
+    const other = (await at.chat(42, '&waiting=1')).body;
+    expect(other.pool.waiting).toEqual([{ machineId: 'm_late', state: 'answering', rowsAt: null }]);
+    expect(other.pool.asleepOrUnreachable).toEqual([]);
+  });
+
   it('waits for a machine that is only busy, so its newest message is there and nobody is named', async () => {
     const busy = await machine('m_busy', { messages: { 1234: [message(1, 'first', 1)] } });
     const at = await here([busy]);
     await at.chat(1234);
     busy.messages[1234].push(message(3, 'new there', 3));
-    busy.delayMs = 700;
+    busy.delayMs = 200;
     const { body } = await at.chat(1234);
     expect(texts(body)).toEqual(['first', 'new there']);
     expect(body.pool.failed).toEqual([]);
