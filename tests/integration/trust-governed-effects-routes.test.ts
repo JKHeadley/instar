@@ -142,6 +142,72 @@ describe('ordinary Threadline messages through the operation gate', () => {
     expect(runtime.store.openRequests()).toEqual([]);
   });
 
+  describe('a new message to a name', () => {
+    const notFound = "I couldn't find that name in the contacts available here. Nothing was sent and no approval was requested. Check the name or use the agent's verified full address.";
+    const contacts = (file: string, body: string) => {
+      fs.mkdirSync(path.join(stateDir, 'threadline'), { recursive: true });
+      fs.writeFileSync(path.join(stateDir, 'threadline', file), body);
+    };
+    const agents = (...list: Array<{ name: string; fingerprint: string }>) => contacts('known-agents.json', JSON.stringify({ agents: list }));
+    const to = async (agentId: string, more = {}) => (await check(sendTool, { agentId, message: 'Hello', ...more })).body;
+    const asked = async (agentId: string, more = {}) => {
+      const body = await to(agentId, more);
+      expect(body.trust?.verdict, agentId).toBe('ask');
+      expect(body.reason).not.toBe(notFound);
+    };
+    beforeEach(() => agents({ name: 'Heron', fingerprint: stranger }));
+
+    it('that nobody here has is refused in plain words, and no approval is opened', async () => {
+      await accept();
+      const before = sent.length;
+      expect(await to('Nobody Example')).toMatchObject({ action: 'block', reason: notFound });
+      expect(runtime.store.allRequests()).toEqual([]);
+      expect(sent).toHaveLength(before);
+    });
+
+    it('that only the trust records know gets the very same answer as a name nobody has', async () => {
+      const hidden = computeFingerprint(generateIdentityKeyPair().publicKey);
+      const manager = routeContext.unifiedTrust!.trustManager;
+      manager.getOrCreateProfileByFingerprint(hidden, 'Hidden Example');
+      manager.flush();
+      expect(manager.listProfiles().some(p => p.agent === 'Hidden Example')).toBe(true);
+      const { evaluatedAt: _a, ...known } = await to('Hidden Example');
+      const { evaluatedAt: _b, ...absent } = await to('Absent Example');
+      expect(known).toEqual({ action: 'block', reason: notFound, llmEvaluated: false });
+      expect(absent).toEqual(known);
+      expect(runtime.store.allRequests()).toEqual([]);
+    });
+
+    it('of a visible agent without a pairing still asks, by its name, a nickname or its address', async () => {
+      contacts('nicknames.json', JSON.stringify({ version: 1, nicknames: { [stranger]: { nickname: 'Grey Bird', source: 'user', updatedAt: '2026-12-01T00:00:00.000Z' } } }));
+      for (const address of ['Heron', ' heron ', 'grey  bird', stranger, stranger.slice(0, 8), `Absent Example:${stranger.slice(0, 8)}`]) await asked(address);
+    });
+
+    it('that two agents bear still asks and is never called missing', async () => {
+      agents({ name: 'Heron', fingerprint: stranger }, { name: 'Heron', fingerprint: 'a'.repeat(32) });
+      await asked('Heron');
+    });
+
+    it('is never called missing on a thread or in an answer', async () => {
+      await asked('Absent Example', { threadId: 'some-thread' });
+      await asked('Absent Example', { threadId: 'some-thread', inReplyTo: 'some-message' });
+    });
+
+    it('is never called missing when a list is damaged, also when it still parses', async () => {
+      const whole = JSON.stringify({ version: 1, nicknames: {} });
+      for (const damaged of ['{ damaged', '{"version":1,"nicknames":null}', JSON.stringify({ version: 1, nicknames: { [stranger]: { source: 'user' } } })]) {
+        contacts('nicknames.json', damaged);
+        await asked('Absent Example');
+      }
+      contacts('nicknames.json', whole);
+      expect((await to('Absent Example')).reason).toBe(notFound);
+      for (const damaged of ['{ damaged', JSON.stringify({ agents: [{ name: 'Heron', fingerprint: stranger }, { fingerprint: 'a'.repeat(32) }] })]) {
+        contacts('known-agents.json', damaged);
+        await asked('Absent Example');
+      }
+    });
+  });
+
   describe('a reply to an unpaired neighbour, read from the thread log', () => {
     const threadId = '338952fb-9a55-4b29-9f06-a3f8f34c8903';
     const answer = { agentId: 'bob', message: 'Thanks, noted.', threadId, inReplyTo: 'msg-in-1' };
