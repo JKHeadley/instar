@@ -17,6 +17,12 @@ cheap-to-change-tags: 1
 contested-then-cleared: 1
 ---
 
+> **Replaced in part (2026-12-28).** The component no longer writes about a run that works: being alive without news is
+> not a message. It now says one thing, once: the run has stopped, its session ended and no restart brought it back.
+> The parts below about the line on a quiet run, its focus text and scrub, the growing pauses, the cap for each run and the
+> development-only start describe the first version. `enabled: false` and `dryRun: true` are obeyed. Kept: the lasting
+> record for each run, the owner-machine check, the one-voice lease and the status route.
+
 ## Problem (the incident this closes)
 
 On 2026-06-16 (topic 12476), during a 24h autonomous run, the agent finished a milestone, told the user "PR #1206 is armed to merge," then went fully heads-down for ~an hour fixing that PR's CI — real work the whole time (commits, subagents, gate fixes) — but emitted ZERO user-facing message during it. From the operator's side, an hour of silence is indistinguishable from a stall. The operator asked: "Did the session stall?"

@@ -1,528 +1,267 @@
 /**
- * Unit tests for AutonomousProgressHeartbeat — the per-topic predicate, both
- * sides of EVERY decision boundary (autonomous-progress-heartbeat spec §Testing).
- *
- * FIRES when: autonomous-active + not-mid-move + warmup-elapsed + alive +
- *   silent≥N + cooldown-elapsed + budget-remaining + recent-output-change (shared
- *   snapshot lastOutputAt advanced) + lease-free.
- * SUPPRESSES on each failing predicate, tested individually:
- *   not-autonomous (empty run set) / mid-move marker / warmup-not-elapsed /
- *   not-alive / spoke-recently / cooldown-not-elapsed / budget-exhausted /
- *   frozen-spinner (snapshot lastOutputAt did NOT advance) / shared-snapshot
- *   unavailable (fail-closed, no own capture) / lease held by another holder.
- * Plus: own-conversational-send-resets-clock, dryRun-respects-cooldown,
- *   focus-scrub-drops-on-match (+ clamp + escape), content builder (focus vs
- *   generic; no "still working" assertion), and the widening backoff + cap.
+ * AutonomousProgressHeartbeat says once that an autonomous run has stopped, and nothing without news.
+ * The component is real; sessions, history and the send are stand-ins, so no conversation is reached.
  */
-
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import {
   AutonomousProgressHeartbeat,
+  type AutonomousHeartbeatConfig,
   type AutonomousHeartbeatDeps,
-  type ActiveAutonomousRun,
-  type RunMarkers,
   type OutboundHistoryEntry,
+  type RunMarkers,
 } from '../../src/monitoring/AutonomousProgressHeartbeat.js';
+import type { AutonomousHeartbeatRunState } from '../../src/monitoring/AutonomousHeartbeatRunStateStore.js';
 import { ProxyCoordinator } from '../../src/monitoring/ProxyCoordinator.js';
-import { scrubFocus, FOCUS_MAX_LENGTH } from '../../src/monitoring/autonomousHeartbeatScrub.js';
-import type {
-  AutonomousHeartbeatRunState,
-  AutonomousHeartbeatRunStateStoreLike,
-} from '../../src/monitoring/AutonomousHeartbeatRunStateStore.js';
+import { ReapNotifier } from '../../src/monitoring/ReapNotifier.js';
+import { RUN_MOVE_UNFINISHED_NOTICE, RUN_STOPPED_NOTICE } from '../../src/messaging/userNotices.js';
 
 const MIN = 60_000;
 const TOPIC = 4242;
+/** What the server used to pass; it must not bring the old messages back. */
+const FORMER = { guaranteedReporting: true };
+const FORMER_DEPS = { getSharedLastOutputAt: () => null, getFocusForTopic: () => null };
 
-interface Harness {
-  hb: AutonomousProgressHeartbeat;
-  proxy: ProxyCoordinator;
-  sent: Array<{ topicId: number; text: string; metadata: unknown }>;
-  setNow: (ms: number) => void;
-  /** Mutable predicate inputs. */
-  state: {
-    runs: ActiveAutonomousRun[];
-    markers: RunMarkers | null;
-    alive: boolean;
-    history: OutboundHistoryEntry[];
-    sharedLastOutputAt: number | null;
-    focus: string | null;
-    capturesPerformed: number; // proves the heartbeat never captures its own frame
-  };
-}
-
-function makeHarness(
-  overrides: Partial<Harness['state']> = {},
-  cfg: { dryRun?: boolean; enabled?: boolean; guaranteedReporting?: boolean; silenceThresholdMinutes?: number; maxHeartbeatsPerRun?: number; recentOutputChangeWindowMs?: number } = {},
-  depsOverrides: Partial<AutonomousHeartbeatDeps> = {},
-): Harness {
-  let now = 100 * MIN;
+function setup(cfg: AutonomousHeartbeatConfig = { enabled: true, dryRun: false }, over: Partial<AutonomousHeartbeatDeps> = {}) {
+  const at = { now: 1000 * MIN };
+  const seen = { alive: true, paused: false, history: [] as OutboundHistoryEntry[], restarting: false,
+    markers: { movedTo: null, moveSuspended: false, startedAtMs: 0, runId: 'run-1' } as RunMarkers };
+  const sent: string[] = [];
+  const written = new Map<string, AutonomousHeartbeatRunState>();
   const proxy = new ProxyCoordinator();
-  const sent: Harness['sent'] = [];
-  const startedAtMs = 0; // the run started long before `now` → warmup elapsed by default
-  const state: Harness['state'] = {
-    runs: [{ topicId: TOPIC, sessionName: 'ai.instar.topic-4242', remainingSeconds: 3600 }],
-    markers: { movedTo: null, moveSuspended: false, startedAtMs, runId: 'run-1' },
-    alive: true,
-    history: [], // no outbound → silent forever
-    sharedLastOutputAt: now - 1 * MIN, // output advanced 1m ago (recent)
-    focus: 'wiring the migration backfill',
-    capturesPerformed: 0,
-    ...overrides,
-  };
-
-  const deps: AutonomousHeartbeatDeps = {
-    listActiveAutonomousRuns: () => state.runs,
-    getRunMarkers: () => state.markers,
-    isSessionAlive: () => state.alive,
-    getTopicHistory: () => state.history,
-    getSharedLastOutputAt: () => {
-      // The shared snapshot is a CACHED read — incrementing this would mean the
-      // heartbeat captured its own frame, which it must NEVER do.
-      return state.sharedLastOutputAt;
-    },
-    getFocusForTopic: () => state.focus,
+  const start = () => new AutonomousProgressHeartbeat({
+    listActiveAutonomousRuns: () => [{ topicId: TOPIC, sessionName: 'demo-run', remainingSeconds: 3600, paused: seen.paused }],
+    getRunMarkers: () => seen.markers,
+    isSessionAlive: () => seen.alive,
+    getTopicHistory: () => seen.history,
+    restartPending: () => seen.restarting,
     proxyCoordinator: proxy,
-    sendMessage: async (topicId, text, metadata) => {
-      sent.push({ topicId, text, metadata });
-    },
-    now: () => now,
-    ...depsOverrides,
+    runStateStore: { read: (id) => written.get(id) ?? null, write: (s) => { written.set(s.runId, { ...s }); }, retain: () => {} },
+    sendMessage: async (_topic, text) => { sent.push(text); seen.history.push({ fromUser: false, at: at.now, text }); },
+    now: () => at.now,
+    ...FORMER_DEPS,
+    ...over,
+  }, { ...FORMER, ...cfg });
+  let hb = start();
+  return {
+    sent, seen, at, proxy,
+    status: () => hb.status(),
+    restartServer: () => { hb = start(); },
+    /** One look a minute, as in production. */
+    minutes: async (n: number) => { for (let i = 0; i < n; i++) { await hb.tick(); at.now += MIN; } },
   };
-  const hb = new AutonomousProgressHeartbeat(deps, {
-    enabled: cfg.enabled ?? true,
-    dryRun: cfg.dryRun ?? false,
-    guaranteedReporting: cfg.guaranteedReporting,
-    silenceThresholdMinutes: cfg.silenceThresholdMinutes ?? 25,
-    maxHeartbeatsPerRun: cfg.maxHeartbeatsPerRun,
-    recentOutputChangeWindowMs: cfg.recentOutputChangeWindowMs,
-  });
-  return { hb, proxy, sent, state, setNow: (ms) => { now = ms; } };
 }
 
-describe('fleet autonomous reporting', () => {
-  const fleet = { guaranteedReporting: true, silenceThresholdMinutes: 30, maxHeartbeatsPerRun: 1 };
+describe('an autonomous run that works', () => {
+  it('sends nothing, however long it says nothing itself', async () => {
+    const s = setup();
+    await s.minutes(300);
+    expect(s.sent).toEqual([]);
+  });
+});
 
-  it('reports a live run even when its output snapshot is unavailable', async () => {
-    const h = makeHarness({ sharedLastOutputAt: null }, fleet);
-    await h.hb.tick();
-    expect(h.sent[0].text).toContain('cannot verify recent session activity');
+describe('an autonomous run whose session is gone', () => {
+  it('is told once, after a restart had ten minutes, and not again hours later or after a server restart', async () => {
+    const s = setup();
+    s.seen.alive = false;
+    await s.minutes(10);
+    expect(s.sent).toEqual([]);
+    await s.minutes(1);
+    expect(s.sent).toEqual([RUN_STOPPED_NOTICE]);
+    await s.minutes(200);
+    s.restartServer();
+    await s.minutes(200);
+    expect(s.sent).toHaveLength(1);
   });
 
-  it('says why a run is paused when the session is gone', async () => {
-    const h = makeHarness({ alive: false }, fleet);
-    await h.hb.tick();
-    expect(h.sent[0].text).toContain('session is not running');
+  it('is told a second time only after it was alive in between', async () => {
+    const s = setup();
+    s.seen.alive = false;
+    await s.minutes(60);
+    s.seen.alive = true;
+    await s.minutes(60);
+    s.seen.alive = false;
+    await s.minutes(60);
+    expect(s.sent).toEqual([RUN_STOPPED_NOTICE, RUN_STOPPED_NOTICE]);
   });
 
-  it('reports an explicit pause and a suspended move', async () => {
-    const paused = makeHarness({ runs: [{ topicId: TOPIC, sessionName: null, remainingSeconds: 3600, paused: true }] }, fleet);
-    await paused.hb.tick();
-    expect(paused.sent[0].text).toContain('paused in its local run state');
-
-    const move = makeHarness(
-      { markers: { movedTo: 'm_destination', moveSuspended: true, startedAtMs: 0, runId: 'run-1' } },
-      fleet,
-      { isLocalTopicOwner: () => true },
-    );
-    await move.hb.tick();
-    expect(move.sent[0].text).toContain('move to another machine was suspended');
-
-    const movedAway = makeHarness(
-      { markers: { movedTo: 'm_destination', moveSuspended: true, startedAtMs: 0, runId: 'run-1' } },
-      fleet,
-      { isLocalTopicOwner: () => false },
-    );
-    await movedAway.hb.tick();
-    expect(movedAway.sent).toHaveLength(0);
+  it('is not told while a restart is still being tried, but is told when that takes forty minutes', async () => {
+    const s = setup();
+    s.seen.alive = false;
+    s.seen.restarting = true;
+    await s.minutes(40);
+    expect(s.sent).toEqual([]);
+    await s.minutes(1);
+    expect(s.sent).toEqual([RUN_STOPPED_NOTICE]);
   });
 
-  it('holds a suspended move when ownership is unknown', async () => {
-    const h = makeHarness(
-      { markers: { movedTo: 'm_destination', moveSuspended: true, startedAtMs: 0, runId: 'run-1' } },
-      fleet,
-      { isLocalTopicOwner: () => null },
-    );
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(0);
+  it('is not told again when the conversation already heard that the session was ended', async () => {
+    const s = setup();
+    s.seen.alive = false;
+    s.seen.history.push({ fromUser: false, at: s.at.now, text: "I had to stop here before I was finished, because I had got stuck. Write anything here and I'll carry on." });
+    await s.minutes(200);
+    expect(s.sent).toEqual([]);
   });
 
-  it.each([true, false])('reports a failed history read and preserves guaranteedReporting=%s behavior', async (guaranteedReporting) => {
+  it('waits until our last message is thirty minutes old; what the person writes does not count', async () => {
+    const s = setup();
+    s.seen.alive = false;
+    s.seen.history.push({ fromUser: false, at: s.at.now, text: 'A made-up answer.' });
+    await s.minutes(30);
+    expect(s.sent).toEqual([]);
+    s.seen.history.push({ fromUser: true, at: s.at.now, text: 'A made-up question.' });
+    await s.minutes(1);
+    expect(s.sent).toHaveLength(1);
+  });
+
+  it('is still told once when the history cannot be read', async () => {
     const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
     try {
-      const h = makeHarness({}, { ...fleet, guaranteedReporting }, {
-        getTopicHistory: () => { throw new Error('history-read-failed'); },
-      });
-      await h.hb.tick();
-      expect(report).toHaveBeenCalledWith(expect.objectContaining({
-        feature: 'AutonomousProgressHeartbeat.history',
-        reason: 'history-read-failed',
-        internalOnly: true,
-      }));
-      expect(h.sent).toHaveLength(guaranteedReporting ? 1 : 0);
-    } finally {
-      report.mockRestore();
-    }
+      const s = setup(undefined, { getTopicHistory: () => { throw new Error('history-read-failed'); } });
+      s.seen.alive = false;
+      await s.minutes(100);
+      expect(s.sent).toHaveLength(1);
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ feature: 'AutonomousProgressHeartbeat.history', internalOnly: true }));
+    } finally { report.mockRestore(); }
   });
 
-  it('keeps reporting after the legacy per-run budget is exhausted', async () => {
-    const h = makeHarness({}, fleet);
-    await h.hb.tick();
-    h.setNow(140 * MIN);
-    h.state.sharedLastOutputAt = 139 * MIN;
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(2);
+  it('is told later when the first send fails', async () => {
+    const texts: string[] = [];
+    let works = false;
+    const s = setup(undefined, { sendMessage: async (_topic, text) => { if (!works) throw new Error('no connection'); texts.push(text); } });
+    s.seen.alive = false;
+    await s.minutes(20);
+    works = true;
+    await s.minutes(20);
+    expect(texts).toEqual([RUN_STOPPED_NOTICE]);
   });
-});
 
-class MemoryRunStateStore implements AutonomousHeartbeatRunStateStoreLike {
-  readonly runs = new Map<string, AutonomousHeartbeatRunState>();
-  failWrites = false;
-
-  read(runId: string): AutonomousHeartbeatRunState | null {
-    const state = this.runs.get(runId);
-    return state ? { ...state } : null;
-  }
-
-  write(state: AutonomousHeartbeatRunState): void {
-    if (this.failWrites) throw new Error('fixture-write-failed');
-    this.runs.set(state.runId, { ...state });
-  }
-
-  retain(runIds: ReadonlySet<string>): void {
-    for (const runId of this.runs.keys()) {
-      if (!runIds.has(runId)) this.runs.delete(runId);
-    }
-  }
-}
-
-describe('AutonomousProgressHeartbeat — fires on the happy path', () => {
-  it('emits ONE hedged liveness line when every predicate passes', async () => {
-    const h = makeHarness();
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(1);
-    expect(h.sent[0].topicId).toBe(TOPIC);
-    expect(h.sent[0].text).toContain('last observed activity was «wiring the migration backfill»');
-    expect(h.sent[0].text).toContain('Message me if you need me');
-    // never an assertive progress claim
-    expect(h.sent[0].text.toLowerCase()).not.toContain('still working');
-    expect(h.sent[0].text.toLowerCase()).not.toContain('still going');
-    // sent through the canonical proxy funnel metadata
-    expect(h.sent[0].metadata).toEqual({ source: 'autonomous-heartbeat', isProxy: true, tier: 1 });
-    // the lease was released in finally (a later acquire by another holder succeeds)
-    expect(h.proxy.tryAcquire(TOPIC, 'promise-beacon')).toBe(true);
-    // status surfaces the (scrubbed) emit
-    const st = h.hb.status();
-    expect(st.lastEmits).toHaveLength(1);
-    expect(st.lastEmits[0].focus).toBe('wiring the migration backfill');
-    expect(st.lastEmits[0].dryRun).toBe(false);
-    expect(st.topicsConsidered).toBe(1);
+  it('waits for another voice in the conversation, and gives the turn back', async () => {
+    const s = setup();
+    s.seen.alive = false;
+    expect(s.proxy.tryAcquire(TOPIC, 'presence-proxy')).toBe(true);
+    await s.minutes(20);
+    expect(s.sent).toEqual([]);
+    s.proxy.release(TOPIC, 'presence-proxy');
+    await s.minutes(1);
+    expect(s.sent).toHaveLength(1);
+    expect(s.proxy.currentHolder(TOPIC)).toBeNull();
   });
 });
 
-describe('AutonomousProgressHeartbeat — suppresses on each failing predicate', () => {
-  it('#1 not autonomous: empty run set → no emit', async () => {
-    const h = makeHarness({ runs: [] });
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(0);
-  });
-
-  it('#2 mid-move marker (moved_to) → no emit', async () => {
-    const h = makeHarness({ markers: { movedTo: 'mac-mini', moveSuspended: false, startedAtMs: 0, runId: 'run-1' } });
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(0);
-  });
-
-  it('#2 mid-move marker (move_suspended_at) → no emit', async () => {
-    const h = makeHarness({ markers: { movedTo: null, moveSuspended: true, startedAtMs: 0, runId: 'run-1' } });
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(0);
-  });
-
-  it('#3 warmup NOT elapsed: run started < one window ago → no emit', async () => {
-    // now = 100m; started 10m ago (< 25m window)
-    const h = makeHarness({ markers: { movedTo: null, moveSuspended: false, startedAtMs: 90 * MIN, runId: 'run-1' } });
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(0);
-  });
-
-  it('markers unreadable (null) → fail closed, no emit', async () => {
-    const h = makeHarness({ markers: null });
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(0);
-  });
-
-  it('#4 session not alive → no emit', async () => {
-    const h = makeHarness({ alive: false });
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(0);
-  });
-
-  it('#5 spoke recently: an outbound within the window → no emit', async () => {
-    const h = makeHarness({ history: [{ fromUser: false, at: 100 * MIN - 5 * MIN }] }); // 5m ago < 25m
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(0);
-  });
-
-  it('#8 frozen spinner: shared snapshot lastOutputAt did NOT advance recently → no emit', async () => {
-    const h = makeHarness({ sharedLastOutputAt: 100 * MIN - 30 * MIN }); // output last changed 30m ago > 5m window
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(0);
-  });
-
-  it('#8 shared snapshot unavailable (null) → fail closed, no own capture, no emit', async () => {
-    const h = makeHarness({ sharedLastOutputAt: null });
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(0);
-    // the heartbeat never reaches for its own capture (proven structurally —
-    // there is no capture dep, and capturesPerformed stays 0).
-    expect(h.state.capturesPerformed).toBe(0);
-  });
-
-  it('#9 another holder owns the lease → no emit', async () => {
-    const h = makeHarness();
-    h.proxy.tryAcquire(TOPIC, 'presence-proxy'); // PresenceProxy holds the topic
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(0);
-  });
-});
-
-describe('AutonomousProgressHeartbeat — cooldown, budget, and backoff', () => {
-  it('#6 cooldown not elapsed: a second tick before the cooldown → no second emit', async () => {
-    const h = makeHarness();
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(1);
-    // advance 10m (< first 25m backoff) and keep output fresh
-    h.setNow(110 * MIN);
-    h.state.sharedLastOutputAt = 110 * MIN - 1 * MIN;
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(1); // still 1 — cooldown blocked it
-  });
-
-  it('widening backoff: 25m → 40m → 60m → 90m across continuously-silent ticks', async () => {
-    const h = makeHarness();
-    const fireAt = async (mins: number) => {
-      h.setNow(mins * MIN);
-      h.state.sharedLastOutputAt = mins * MIN - 1 * MIN; // always fresh output
-      await h.hb.tick();
-    };
-    await fireAt(100); // 1st emit
-    await fireAt(120); // +20m < 25m cooldown → blocked
-    expect(h.sent).toHaveLength(1);
-    await fireAt(126); // +26m ≥ 25m → 2nd emit
-    expect(h.sent).toHaveLength(2);
-    await fireAt(160); // +34m < 40m (2nd backoff) → blocked
-    expect(h.sent).toHaveLength(2);
-    await fireAt(167); // +41m ≥ 40m → 3rd emit
-    expect(h.sent).toHaveLength(3);
-  });
-
-  it('#7 per-run budget exhausted: stops at maxHeartbeatsPerRun', async () => {
-    const h = makeHarness({}, { maxHeartbeatsPerRun: 2 });
-    let t = 100;
-    const step = async (mins: number) => {
-      t = mins;
-      h.setNow(t * MIN);
-      h.state.sharedLastOutputAt = t * MIN - 1 * MIN;
-      await h.hb.tick();
-    };
-    await step(100);  // emit 1
-    await step(226);  // big jump past every backoff → emit 2
-    await step(400);  // budget exhausted → no emit 3
-    expect(h.sent).toHaveLength(2);
-  });
-
-  it('a NEW run (different startedAtMs) resets the per-run budget', async () => {
-    const h = makeHarness({}, { maxHeartbeatsPerRun: 1 });
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(1);
-    // a fresh run on the same topic: new startedAtMs, still warmed up
-    h.setNow(200 * MIN);
-    h.state.markers = { movedTo: null, moveSuspended: false, startedAtMs: 150 * MIN, runId: 'run-2' };
-    h.state.sharedLastOutputAt = 200 * MIN - 1 * MIN;
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(2); // budget reset → fires again
-  });
-
-  it('persists the per-run cap across a component/server restart', async () => {
-    const store = new MemoryRunStateStore();
-    const firstProcess = makeHarness({}, { maxHeartbeatsPerRun: 1 }, { runStateStore: store });
-    await firstProcess.hb.tick();
-    expect(firstProcess.sent).toHaveLength(1);
-    expect(store.runs.get('run-1')?.count).toBe(1);
-
-    const restartedProcess = makeHarness({}, { maxHeartbeatsPerRun: 1 }, { runStateStore: store });
-    await restartedProcess.hb.tick();
-    expect(restartedProcess.sent).toHaveLength(0);
-    expect(store.runs.get('run-1')?.count).toBe(1);
-  });
-
-  it('persists the widening backoff position across a component/server restart', async () => {
-    const store = new MemoryRunStateStore();
-    const firstProcess = makeHarness({}, {}, { runStateStore: store });
-    await firstProcess.hb.tick(); // first heartbeat at 100m
-
-    const restartedProcess = makeHarness({}, {}, { runStateStore: store });
-    restartedProcess.setNow(110 * MIN); // only 10m later; persisted 25m gap still holds
-    restartedProcess.state.sharedLastOutputAt = 109 * MIN;
-    await restartedProcess.hb.tick();
-    expect(restartedProcess.sent).toHaveLength(0);
-    expect(store.runs.get('run-1')?.lastHeartbeatAt).toBe(100 * MIN);
-  });
-
-  it('reserves the durable slot before send and suppresses if persistence fails', async () => {
-    const store = new MemoryRunStateStore();
-    store.failWrites = true;
-    const h = makeHarness({}, {}, { runStateStore: store });
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(0);
-    expect(h.hb.status()).toMatchObject({ persistenceConfigured: true, persistenceHealthy: false });
-  });
-
-  it('keeps a pre-send reservation when a failed send cannot be durably rolled back', async () => {
-    const store = new MemoryRunStateStore();
-    let sendAttempts = 0;
-    const h = makeHarness({}, { maxHeartbeatsPerRun: 1 }, {
-      runStateStore: store,
-      sendMessage: async () => {
-        sendAttempts += 1;
-        store.failWrites = true; // make only the post-failure rollback fail
-        throw new Error('fixture-send-failed');
-      },
+describe('several runs that stop together', () => {
+  const several = (count: number, over: Partial<AutonomousHeartbeatDeps> = {}) => {
+    const together: number[][] = [];
+    const topics = Array.from({ length: count }, (_, i) => TOPIC + i);
+    const s = setup(undefined, {
+      listActiveAutonomousRuns: () => topics.map((topicId) => ({ topicId, sessionName: `demo-${topicId}`, remainingSeconds: 3600 })),
+      getRunMarkers: (topicId) => ({ movedTo: null, moveSuspended: false, startedAtMs: 0, runId: `run-${topicId}` }),
+      getTopicHistory: () => [],
+      tellTogether: async (ids) => { together.push(ids); },
+      ...over,
     });
-    await h.hb.tick();
-    expect(sendAttempts).toBe(1);
-    expect(store.runs.get('run-1')?.count).toBe(1);
+    s.seen.alive = false;
+    return { ...s, topics, together };
+  };
 
-    store.failWrites = false;
-    const restartedProcess = makeHarness({}, { maxHeartbeatsPerRun: 1 }, { runStateStore: store });
-    await restartedProcess.hb.tick();
-    expect(restartedProcess.sent).toHaveLength(0);
+  it('four are ONE message for all of them, once, also after a server restart; three stay in their own conversations', async () => {
+    const four = several(4);
+    await four.minutes(60);
+    four.restartServer();
+    await four.minutes(60);
+    expect(four.together).toEqual([four.topics]);
+    expect(four.sent).toEqual([]);
+    const three = several(3);
+    await three.minutes(60);
+    expect(three.together).toEqual([]);
+    expect(three.sent).toHaveLength(3);
+  });
+
+  it('are not told again when the notifier of ended sessions has told them, also while its notice waits for the morning', async () => {
+    const at = { now: 1000 * MIN };
+    const waiting: string[] = [];
+    const notifier = new ReapNotifier({ resolveTopic: (name) => Number(name.slice(5)), mainConversation: () => 1, send: async () => {}, enqueueNotice: (n) => { waiting.push(n.text); return true; }, now: () => at.now });
+    const s = several(2, { toldAt: (id) => notifier.toldAt(id) });
+    for (const id of s.topics) notifier.onReaped({ session: { name: `demo-${id}`, tmuxSession: `demo-${id}` }, reason: 'quota-shed', midWork: true });
+    await s.minutes(5);
+    at.now += 5 * MIN;
+    await notifier.flush();
+    await s.minutes(200);
+    expect(waiting).toHaveLength(2);
+    expect([s.together, s.sent]).toEqual([[], []]);
+  });
+
+  it.each([['one message for four', 4], ['the notice in one conversation', 1]])('%s that was neither put in line nor sent does not count as told', async (_name, count) => {
+    const at = { now: 1000 * MIN };
+    const down = { store: true };
+    const heard: string[] = [];
+    const say = async (text: string) => { if (down.store) throw new Error('no connection'); heard.push(text); };
+    const notifier = new ReapNotifier({ resolveTopic: (name) => Number(name.slice(5)), mainConversation: () => 1, now: () => at.now,
+      enqueueNotice: (n) => { if (down.store) return false; heard.push(n.text); return true; }, send: (_topic, text) => say(text) });
+    const s = several(count, { toldAt: (id) => notifier.toldAt(id), tellTogether: (ids) => notifier.tellTogether(ids), sendMessage: (_topic, text) => say(text) });
+    for (const id of s.topics) notifier.onReaped({ session: { name: `demo-${id}`, tmuxSession: `demo-${id}` }, reason: 'quota-shed', midWork: true });
+    at.now += 5 * MIN;
+    await notifier.flush();
+    await s.minutes(60);
+    expect(heard).toEqual([]);
+    expect(s.topics.map((id) => notifier.toldAt(id))).toEqual(s.topics.map(() => null));
+    down.store = false;
+    await s.minutes(60);
+    expect(heard).toHaveLength(1);
   });
 });
 
-describe('AutonomousProgressHeartbeat — live config', () => {
-  it('applies a changed silence threshold at the next tick without a restart', async () => {
-    let silenceThresholdMinutes = 25;
-    const h = makeHarness(
-      { history: [{ fromUser: false, at: 90 * MIN }] },
-      { silenceThresholdMinutes },
-      { getConfig: () => ({ enabled: true, dryRun: false, silenceThresholdMinutes }) },
-    );
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(0); // only 10m silent, below the original 25m gate
+describe('what is not a stop to tell', () => {
+  it('a pause somebody asked for, a run another machine owns, a run that was ended, and a failed look', async () => {
+    const paused = setup();
+    paused.seen.alive = false;
+    paused.seen.paused = true;
+    await paused.minutes(100);
+    const elsewhere = setup(undefined, { isLocalTopicOwner: () => false });
+    elsewhere.seen.alive = false;
+    await elsewhere.minutes(100);
+    const ended = setup();
+    ended.seen.alive = false;
+    ended.seen.markers = { ...ended.seen.markers, stopped: true };
+    await ended.minutes(100);
+    const unread = setup(undefined, { isSessionAlive: () => { throw new Error('no answer'); } });
+    await unread.minutes(100);
+    expect([paused, elsewhere, ended, unread].map((s) => s.sent)).toEqual([[], [], [], []]);
+  });
 
-    silenceThresholdMinutes = 5;
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(1);
-    expect(h.hb.status().silenceThresholdMinutes).toBe(5);
+  it('a move to another computer that did not finish is told by its confirmed owner, once', async () => {
+    const move = { movedTo: 'm_destination', moveSuspended: true, startedAtMs: 0, runId: 'run-1' };
+    const owner = setup(undefined, { isLocalTopicOwner: () => true });
+    owner.seen.markers = move;
+    await owner.minutes(200);
+    expect(owner.sent).toEqual([RUN_MOVE_UNFINISHED_NOTICE]);
+    const unknown = setup(undefined, { isLocalTopicOwner: () => null });
+    unknown.seen.markers = move;
+    await unknown.minutes(200);
+    expect(unknown.sent).toEqual([]);
   });
 });
 
-describe('AutonomousProgressHeartbeat — silence-clock self-reset (one-voice for the primary speaker)', () => {
-  it("the agent's OWN conversational reply (fromUser:false) pushes the silence window back and suppresses", async () => {
-    const h = makeHarness();
-    // the agent spoke 5m ago via its own normal reply (fromUser:false) — within the window
-    h.state.history = [{ fromUser: false, at: 100 * MIN - 5 * MIN }];
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(0);
+describe('the setting', () => {
+  it('is on without a setting, and obeys a no and a dry run', async () => {
+    const run = async (cfg: AutonomousHeartbeatConfig) => { const s = setup(cfg); s.seen.alive = false; await s.minutes(100); return s; };
+    expect((await run({})).sent).toHaveLength(1);
+    const off = await run({ enabled: false });
+    expect(off.sent).toEqual([]);
+    expect(off.status().enabled).toBe(false);
+    const dry = await run({ dryRun: true });
+    expect(dry.sent).toEqual([]);
+    expect(dry.status().lastEmits).toMatchObject([{ topicId: TOPIC, dryRun: true }]);
   });
 
-  it('an INBOUND user message (fromUser:true) does NOT reset the silence clock', async () => {
-    const h = makeHarness();
-    // only an inbound message exists; no outbound → still silent-to-user
-    h.state.history = [{ fromUser: true, at: 100 * MIN - 1 * MIN }];
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(1);
-  });
-});
-
-describe('AutonomousProgressHeartbeat — dryRun respects cooldown + budget', () => {
-  it('dryRun logs a "would emit" without sending, and the next tick does NOT log again until cooldown elapses', async () => {
-    const h = makeHarness({}, { dryRun: true });
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(0); // dryRun never sends
-    expect(h.hb.status().lastEmits).toHaveLength(1);
-    expect(h.hb.status().lastEmits[0].dryRun).toBe(true);
-    // next tick, 10m later (< 25m cooldown) → no second would-emit log (proves
-    // dryRun gates on the SAME lastHeartbeatAt cooldown, not a per-tick flood)
-    h.setNow(110 * MIN);
-    h.state.sharedLastOutputAt = 110 * MIN - 1 * MIN;
-    await h.hb.tick();
-    expect(h.hb.status().lastEmits).toHaveLength(1);
-  });
-});
-
-describe('AutonomousProgressHeartbeat — focus scrub (drop-to-generic, clamp, escape)', () => {
-  it('focus containing a credential pattern → GENERIC line, and lastEmits carries no raw secret', async () => {
-    const h = makeHarness({ focus: 'exporting GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789 now' });
-    await h.hb.tick();
-    expect(h.sent).toHaveLength(1);
-    expect(h.sent[0].text).toBe('I haven\'t posted here in a while on this autonomous run. Message me if you need me.');
-    expect(h.sent[0].text).not.toContain('ghp_');
-    const emit = h.hb.status().lastEmits[0];
-    expect(emit.focus).toBeNull();
-    expect(JSON.stringify(emit)).not.toContain('ghp_');
-  });
-
-  it('focus containing a sensitive path → GENERIC line', async () => {
-    const h = makeHarness({ focus: 'reading /Users/justin/.instar/config.json' });
-    await h.hb.tick();
-    expect(h.sent[0].text).toContain('on this autonomous run');
-    expect(h.sent[0].text).not.toContain('/Users/');
-  });
-
-  it('scrubFocus: clamps to FOCUS_MAX_LENGTH and HTML-escapes', () => {
-    const long = 'a'.repeat(FOCUS_MAX_LENGTH + 50);
-    const r = scrubFocus(long);
-    expect(r.dropped).toBe(false);
-    expect((r.focus ?? '').length).toBe(FOCUS_MAX_LENGTH);
-
-    const html = scrubFocus('fixing <script> & "quotes"');
-    expect(html.dropped).toBe(false);
-    expect(html.focus).toBe('fixing &lt;script&gt; &amp; "quotes"');
-
-    expect(scrubFocus('').dropped).toBe(true);
-    expect(scrubFocus('   ').reason).toBe('empty');
-    expect(scrubFocus('sk-ant-abcdefghijklmnopqrstuvwx').reason).toBe('scrub-match');
-  });
-});
-
-describe('AutonomousProgressHeartbeat — content builder', () => {
-  let h: Harness;
-  beforeEach(() => { h = makeHarness(); });
-
-  it('focus present → untrusted-framed «…» line, never an assertive claim', () => {
-    const text = h.hb.buildMessage('porting the parity tests');
-    expect(text).toBe('I haven\'t posted here in a while — last observed activity was «porting the parity tests». Message me if you need me.');
-    expect(text.toLowerCase()).not.toContain('still working');
-    expect(text.toLowerCase()).not.toContain('still going');
-  });
-
-  it('focus null → generic fallback, no interpolated content, no fabricated time claim', () => {
-    const text = h.hb.buildMessage(null);
-    expect(text).toBe('I haven\'t posted here in a while on this autonomous run. Message me if you need me.');
-    expect(text).not.toContain('«');
-    expect(text).not.toMatch(/\d+\s*min/);
-  });
-});
-
-describe('AutonomousProgressHeartbeat — config floor clamps', () => {
-  it('silenceThresholdMinutes is floor-clamped (~5) and tickIntervalMs (~30s) — a misconfig cannot spam', () => {
-    const h = makeHarness({}, { silenceThresholdMinutes: 1 });
-    // a 1-minute threshold is clamped up to the 5-minute floor → status reports 5
-    expect(h.hb.status().silenceThresholdMinutes).toBe(5);
-  });
-});
-
-describe('AutonomousProgressHeartbeat — disabled / re-entrancy', () => {
-  it('disabled: start() is a no-op and tick never emits when enabled:false', async () => {
-    const h = makeHarness({}, { enabled: false });
-    h.hb.start(); // no timer armed
-    await h.hb.tick(); // a manual tick still runs the predicate but...
-    // enabled:false means the gate didn't arm it; a direct tick still evaluates
-    // (the gate lives at start()), so we assert start() armed nothing instead:
-    expect(h.hb.status().enabled).toBe(false);
-    h.hb.stop();
+  it('is read at each look, without a restart', async () => {
+    let live: AutonomousHeartbeatConfig = { enabled: false };
+    const s = setup({}, { getConfig: () => live });
+    s.seen.alive = false;
+    await s.minutes(50);
+    expect(s.sent).toEqual([]);
+    live = {};
+    await s.minutes(50);
+    expect(s.sent).toHaveLength(1);
   });
 });

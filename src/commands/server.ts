@@ -175,7 +175,7 @@ import { trimLogToTail } from '../core/trimLogToTail.js';
 import { handleOwnerModelOrder, parseOwnerModelOrder, remainingAfterModelOrder } from '../core/ownerModelOrder.js';
 import { parseProfileTrigger, platformMessageIdFrom } from '../core/topicProfileIngress.js';
 import { NewTopicDefaultStore, evaluateSessionPoolLocalClaim, createSpawnForTopic, createDashboardPoolClaimOps, seedTopicProfileAtCreation } from '../core/dashboardTopicProfile.js';
-import { movedMachinesMidStepNotice, movedMachinesResumingNotice, SESSION_RESTARTING_NOTICE, SESSION_BACK_NOTICE, allAccountsFullNotice, LIMIT_MAY_STILL_HOLD_NOTICE, SESSION_LIMITED_ACCESS_NOTICE, INBOUND_RECEIVED_NOTICE, telegramInboundStatusNotice } from '../messaging/userNotices.js';
+import { movedMachinesMidStepNotice, movedMachinesResumingNotice, SESSION_RESTARTING_NOTICE, allAccountsFullNotice, LIMIT_MAY_STILL_HOLD_NOTICE, SESSION_LIMITED_ACCESS_NOTICE, INBOUND_RECEIVED_NOTICE, telegramInboundStatusNotice } from '../messaging/userNotices.js';
 import { handOffInterruptedMove, InterruptedMoveResumeReceiver, parseInterruptedMoveResume } from '../core/InterruptedMoveResume.js';
 /** The target answers within its 20 s ownership wait; the mesh route's own limit is 30 s. */
 const INTERRUPTED_MOVE_RESUME_TIMEOUT_MS = 28_000;
@@ -2413,7 +2413,7 @@ async function respawnSessionForTopic(
   topicMemory?: TopicMemory,
   userProfile?: UserProfile,
   recoveryPrompt?: string,
-  options?: { silent?: boolean; quietAfterRespawn?: boolean; configHome?: string; accountId?: string; awaitInitialInjection?: boolean;
+  options?: { configHome?: string; accountId?: string; awaitInitialInjection?: boolean;
     /** The account the replaced session ended on at its usage limit: another one with room is chosen first. */
     avoidAccountId?: string;
     /** Orders follow-through: hand the new session this internal notice instead of a latest message. */
@@ -2496,18 +2496,7 @@ async function respawnSessionForTopic(
   );
 
   telegram.registerTopicSession(topicId, newSessionName, topicName);
-  // `quietAfterRespawn`: the caller already told the person a restart is under way
-  // for their message (the dead-session and too-long paths), and the reply itself
-  // confirms it — a second "back" note is lifecycle narration (Near-Silent
-  // Notifications; UX standard Rule 8). Every other caller confirms once.
-  const startedLimited = sessionManager.listRunningSessions?.()
-    .some(session => session.tmuxSession === newSessionName && session.memoryScopeDir);
-  if (!startedLimited && !options?.silent && !options?.quietAfterRespawn) {
-    // The respawn already succeeded. A held or failed notice must not turn it
-    // into a reported failure (the caller would respawn again: a duplicate session).
-    try { await withNotificationEnvelope(stampResponse(), async () => (telegram)!.sendToTopic(topicId, SESSION_BACK_NOTICE)); }
-    catch (err) { console.warn(`[telegram→session] Respawned for topic ${topicId}, but the back-up notice was not sent: ${err instanceof Error ? err.message : String(err)}`); }
-  }
+  // No "I'm back" message: the answer itself shows it, and without a waiting message there is nothing to say.
   console.log(`[telegram→session] Respawned "${newSessionName}" for topic ${topicId}`);
 }
 
@@ -2797,7 +2786,7 @@ function wireTelegramCallbacks(
     try {
       await respawnSessionForTopic(
         sessionManager, telegram, existingSession, topicId, undefined,
-        topicMemory, undefined, undefined, { silent: true, awaitInitialInjection: true },
+        topicMemory, undefined, undefined, { awaitInitialInjection: true },
       );
       return { respawned: true };
     } catch (err) {
@@ -2861,7 +2850,7 @@ function wireTelegramCallbacks(
       try {
         await respawnSessionForTopic(
           sessionManager, telegram, existingSession, topicId, undefined,
-          topicMemory, undefined, undefined, { silent: true },
+          topicMemory,
         );
       } catch (err) {
         return { ok: false, message: `Persisted "${framework}", but respawn failed: ${err instanceof Error ? err.message : String(err)}. The new framework will take effect on the next session for this topic.` };
@@ -2976,7 +2965,7 @@ function wireTelegramCallbacks(
         try {
           await respawnSessionForTopic(
             sessionManager, telegram, existingSession, topicId, undefined,
-            topicMemory, undefined, undefined, { silent: true },
+            topicMemory,
           );
         } catch (err) {
           return { ok: false, message: `Cleared local-model binding, but respawn failed: ${err instanceof Error ? err.message : String(err)}. Effect on next session.` };
@@ -3017,7 +3006,7 @@ function wireTelegramCallbacks(
       try {
         await respawnSessionForTopic(
           sessionManager, telegram, existingSession, topicId, undefined,
-          topicMemory, undefined, undefined, { silent: true },
+          topicMemory,
         );
       } catch (err) {
         return { ok: false, message: `Persisted local-model binding, but respawn failed: ${err instanceof Error ? err.message : String(err)}. Effect on next session.` };
@@ -4136,7 +4125,7 @@ export function wireTelegramRouting(
           if (_topicResumeMap) {
             _topicResumeMap.remove(topicId);
           }
-          sessionTextFor().then((sessionText) => respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, sessionText, topicMemory, resolvedUser ?? undefined, undefined, { quietAfterRespawn: true, ...liveFirstMessageLabel() }))
+          sessionTextFor().then((sessionText) => respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, sessionText, topicMemory, resolvedUser ?? undefined, undefined, liveFirstMessageLabel()))
             .then(() => confirmLocalSessionPoolClaim())
             .catch(err => {
               console.error(`[telegram→session] Context exhaustion respawn failed:`, err);
@@ -4199,7 +4188,7 @@ export function wireTelegramRouting(
               impact: 'The notice may be held or uncertain; no replacement send is authorized',
             });
           });
-          sessionTextFor().then((sessionText) => respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, sessionText, topicMemory, resolvedUser ?? undefined, undefined, { quietAfterRespawn: true, ...(avoidAccountId ? { avoidAccountId } : {}), ...liveFirstMessageLabel() }))
+          sessionTextFor().then((sessionText) => respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, sessionText, topicMemory, resolvedUser ?? undefined, undefined, { ...(avoidAccountId ? { avoidAccountId } : {}), ...liveFirstMessageLabel() }))
             .then(() => confirmLocalSessionPoolClaim())
             .catch(async (err) => {
               if (await agyWiring.agyHeldInCapacityWait(err, `[telegram→session] ${topicRef(topicId)}`)) return;
@@ -4565,7 +4554,7 @@ export function wireTelegramRouting(
         if (fresh) _topicResumeMap?.remove(topicId);
         await respawnSessionForTopic(
           sessionManager, telegram, name, topicId, text,
-          topicMemory, undefined, undefined, { silent: true, awaitInitialInjection: true },
+          topicMemory, undefined, undefined, { awaitInitialInjection: true },
         );
       },
       coldSpawn: async (topicId, text) => {
@@ -14379,7 +14368,6 @@ export async function startServer(options: StartOptions): Promise<void> {
                   }
                 } catch { /* @silent-fallback-ok: settle-kill is best-effort; the operator-stop record already prevents future revival of this topic. */ }
               },
-              notifyTopic: async (topicId, text) => { notify('SUMMARY', 'autonomous-liveness', text, topicId); },
               raiseAggregated: (kind, detail) => raiseResumeAggregated(`liveness:${kind}`, detail),
               audit: auditLiveness,
               queueResurrectionCount: (topicId) => rq.resurrectionCountForTopic(topicId),
@@ -14416,7 +14404,6 @@ export async function startServer(options: StartOptions): Promise<void> {
               maxPressureBlockedSec: livenessCfgRaw.maxPressureBlockedSec ?? 1_800,
               allowFreshFallback: livenessCfgRaw.allowFreshFallback ?? false,
               inflightSpawnTtlMs: livenessCfgRaw.inflightSpawnTtlMs,
-              notifyUser: livenessCfgRaw.notifyUser ?? true,
             },
           );
           reconciler.start();
@@ -14704,7 +14691,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       respawn: async (tmuxSession, topicId) => {
         if (!telegram) throw new Error('no Telegram adapter to restart a topic session');
         await respawnSessionForTopic(sessionManager, telegram, tmuxSession, topicId, undefined, topicMemory, undefined,
-          'Your previous session stopped on its own while it was starting up, so it was restarted.', { silent: true });
+          'Your previous session stopped on its own while it was starting up, so it was restarted.');
       },
       raiseExhausted: ({ topicId, sessionName }) => {
         void telegram?.createAttentionItem({
@@ -16035,9 +16022,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             }
             if (telegram) await sendTriageNotice(topicId, text, originAuthor);
           },
-          respawnSession: (name, topicId, options) => {
+          respawnSession: (name, topicId) => {
             if (telegram) {
-              return respawnSessionForTopic(sessionManager, telegram, name, topicId, undefined, topicMemory, undefined, undefined, options);
+              return respawnSessionForTopic(sessionManager, telegram, name, topicId, undefined, topicMemory);
             }
             // Slack respawn: kill and let next message trigger fresh session
             const stuckSession = sessionManager.listRunningSessions().find(s => s.tmuxSession === name);
@@ -16123,8 +16110,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             }
             if (telegram) await sendTriageNotice(topicId, text, originAuthor);
           },
-          respawnSession: (name, topicId, options) => {
-            if (telegram) return respawnSessionForTopic(sessionManager, telegram, name, topicId, undefined, topicMemory, undefined, undefined, options);
+          respawnSession: (name, topicId) => {
+            if (telegram) return respawnSessionForTopic(sessionManager, telegram, name, topicId, undefined, topicMemory);
             const stuckSession = sessionManager.listRunningSessions().find(s => s.tmuxSession === name);
             if (stuckSession) sessionManager.killSession(stuckSession.id);
             return Promise.resolve();
@@ -16284,7 +16271,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             if (telegram) {
               const targetSession = telegram.getSessionForTopic(topicId);
               if (!targetSession) return;
-              await respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, undefined, topicMemory, undefined, recoveryPrompt, { silent: true });
+              await respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, undefined, topicMemory, undefined, recoveryPrompt);
             }
           },
           sendToTopic: async (topicId, message) => {
@@ -16449,7 +16436,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 console.warn(`[respawnSessionFresh] No Telegram or Slack session found for topicId=${topicId} — recovery has no target`);
                 return;
               }
-              await respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, undefined, topicMemory, undefined, recoveryPrompt, { silent: true });
+              await respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, undefined, topicMemory, undefined, recoveryPrompt);
             } else if (!slackChId) {
               console.warn(`[respawnSessionFresh] No platform handler for topicId=${topicId} — recovery is a no-op`);
             }
@@ -18054,11 +18041,6 @@ export async function startServer(options: StartOptions): Promise<void> {
     let socketRecoveryActive: ((sessionName: string) => boolean) | undefined;
     let silenceRecoveryActive: ((sessionName: string) => boolean) | undefined;
     let wedgeRecoveryActive: ((sessionName: string) => boolean) | undefined;
-    // Lifted out of the trio block so AutonomousProgressHeartbeat (wired later,
-    // near PromiseBeacon) can read ActiveWorkSilenceSentinel's ALREADY-COMPUTED
-    // lastOutputAt snapshot (predicate #8 — a shared/cached read, never its own
-    // tmux capture). undefined when the silence sentinel is disabled.
-    let sharedOutputTracker: import('../monitoring/sentinelWiring.js').OutputActivityTracker | undefined;
     {
       const { SocketDisconnectSentinel } = await import('../monitoring/SocketDisconnectSentinel.js');
       const { ActiveWorkSilenceSentinel } = await import('../monitoring/ActiveWorkSilenceSentinel.js');
@@ -18158,9 +18140,6 @@ export async function startServer(options: StartOptions): Promise<void> {
         const tracker = new OutputActivityTracker({
           ...sessionSurface, listCachedSessions, captureOutputAsync: silenceCapture,
         });
-        // Share this tracker's snapshot with AutonomousProgressHeartbeat
-        // (predicate #8 reads its lastOutputAt — never its own capture).
-        sharedOutputTracker = tracker;
         // Auto-heal ladder (DARK, off by default): when a confirmed-silent session
         // can't be nudged back, respawn it fresh (conversation preserved via
         // --resume) instead of only asking the user. Gated by autoRecover; the
@@ -20419,64 +20398,20 @@ export async function startServer(options: StartOptions): Promise<void> {
     }
 
     // ── AutonomousProgressHeartbeat ──────────────────────────────────
-    // Every machine reports its own registered autonomous runs after a
-    // long user silence. Observation determines honest wording, never
-    // whether a run may go entirely silent. A moved-away run belongs to
-    // the destination; a locally suspended move is reported here.
+    // Says once that an autonomous run has stopped, on the machine that owns it.
+    // A running one reports its own news; being alive without news is no message.
     try {
-      // Reporting is an autonomous-run invariant on every machine. The
-      // legacy dev-gated heartbeat settings must not leave fleet owners
-      // silent (or stuck in dry-run) after an update.
       if (telegram) {
-        const { AutonomousProgressHeartbeat } = await import('../monitoring/AutonomousProgressHeartbeat.js');
+        const { AutonomousProgressHeartbeat, openRunsWithSession } = await import('../monitoring/AutonomousProgressHeartbeat.js');
         const { AutonomousHeartbeatRunStateStore } = await import('../monitoring/AutonomousHeartbeatRunStateStore.js');
-        const {
-          reportableAutonomousJobs,
-          readAutonomousRunMarkers,
-        } = await import('../core/AutonomousSessions.js');
-        const { ParallelActivityIndex: AHParallelActivityIndex, runningTopicIds: ahRunningTopicIds } = await import('../core/ParallelActivityIndex.js');
-        // Own ParallelActivityIndex (focus source) — fetched ONCE per tick
-        // and indexed by topic inside the deps closure.
-        // Wired even though this caller reads only topicId/focus today: an
-        // omitted `isRunning` is indistinguishable from "nothing is running",
-        // so a future consumer of `running` here would inherit a silent false.
-        const ahActivityIndex = new AHParallelActivityIndex({
-          stateDir: config.stateDir,
-          isRunning: (topicId) => {
-            try {
-              return ahRunningTopicIds(
-                sessionManager.listRunningSessions(),
-                (name) => telegram?.getTopicForSession?.(name),
-              ).has(topicId);
-            } catch {
-              // @silent-fallback-ok: `false` is the pre-existing value for an
-              // unresolvable topic — the same value the optional dependency
-              // defaults to — and this index feeds a focus lookup, never a gate.
-              return false;
-            }
-          },
-        });
+        const { readAutonomousRunMarkers } = await import('../core/AutonomousSessions.js');
         const ahRunStateStore = new AutonomousHeartbeatRunStateStore(
           path.join(config.stateDir, 'state', 'autonomous-heartbeat.json'),
         );
         const localTelegram2 = telegram;
         const autonomousHeartbeat = new AutonomousProgressHeartbeat(
           {
-            listActiveAutonomousRuns: () => {
-              const out: import('../monitoring/AutonomousProgressHeartbeat.js').ActiveAutonomousRun[] = [];
-              for (const { job, remainingSeconds } of reportableAutonomousJobs(config.stateDir)) {
-                if (job.topic == null) continue;
-                const topicId = Number(job.topic);
-                if (!Number.isFinite(topicId)) continue;
-                out.push({
-                  topicId,
-                  sessionName: localTelegram2.getSessionForTopic(topicId) ?? null,
-                  remainingSeconds,
-                  paused: job.paused,
-                });
-              }
-              return out;
-            },
+            listActiveAutonomousRuns: () => openRunsWithSession(config.stateDir, sessionManager.listRunningSessions(), localTelegram2),
             isLocalTopicOwner: (topicId) => {
               try {
                 const owner = sessionOwnershipRegistry?.ownerOf(String(topicId));
@@ -20507,59 +20442,34 @@ export async function startServer(options: StartOptions): Promise<void> {
               localTelegram2.getTopicHistory(topicId, 50).map((e) => ({
                 fromUser: e.fromUser,
                 at: new Date(e.timestamp).getTime(),
+                text: e.text,
               })),
-            // Predicate #8 — read ActiveWorkSilenceSentinel's ALREADY-computed
-            // snapshot (the shared OutputActivityTracker). NEVER a capture.
-            // Missing when the sentinel is disabled → report uncertainty.
-            getSharedLastOutputAt: (name) =>
-              sharedOutputTracker ? sharedOutputTracker.lastOutputAtFor(name) : null,
-            getFocusForTopic: (() => {
-              // Index the cross-topic activities ONCE per tick (O(1)/topic).
-              let cachedAt = 0;
-              let cache = new Map<number, string | null>();
-              return (topicId: number): string | null => {
-                const now = Date.now();
-                if (now - cachedAt > 5_000) {
-                  cache = new Map(
-                    ahActivityIndex.activities(now).map((a) => [a.topicId, a.focus]),
-                  );
-                  cachedAt = now;
-                }
-                return cache.get(topicId) ?? null;
-              };
-            })(),
+            restartPending: (topicId) => {
+              const restarter = autonomousLivenessReconciler?.status();
+              const state = restarter?.conditions.find((c) => c.topicId === topicId)?.state;
+              return !!restarter?.enabled && !restarter.dryRun && !!state
+                && ['orphaned-observing', 'debouncing', 'respawned', 'blocked-pressure', 'blocked-quota', 'blocked-queue-owns'].includes(state);
+            },
+            tellTogether: (topicIds) => reapNotifier.tellTogether(topicIds),
+            toldAt: (topicId) => reapNotifier.toldAt(topicId),
             proxyCoordinator,
             runStateStore: ahRunStateStore,
-            // Tick cadence and the observation window remain live tuning inputs.
             getConfig: () => {
               // Read only this non-secret block. Calling loadConfig here
               // would re-run binary discovery + secret merge every minute.
               const disk = JSON.parse(
                 fs.readFileSync(path.join(config.stateDir, 'config.json'), 'utf8'),
-              ) as { monitoring?: { autonomousHeartbeat?: { tickIntervalMs?: number; recentOutputChangeWindowMs?: number } } };
-              const live = disk.monitoring?.autonomousHeartbeat ?? {};
-              return {
-                enabled: true,
-                dryRun: false,
-                guaranteedReporting: true,
-                silenceThresholdMinutes: 30,
-                tickIntervalMs: live.tickIntervalMs,
-                recentOutputChangeWindowMs: live.recentOutputChangeWindowMs,
-              };
+              ) as { monitoring?: { autonomousHeartbeat?: import('../monitoring/AutonomousProgressHeartbeat.js').AutonomousHeartbeatConfig } };
+              return disk.monitoring?.autonomousHeartbeat ?? {};
             },
             sendMessage: async (topicId, text, metadata) => {
               const response = await sendAutomationReply('autonomous-heartbeat', topicId, { text, metadata }, deterministicAutomationAuthor());
               if (!response.ok) throw new Error(`Autonomous-heartbeat reply failed: ${response.status}`);
             },
           },
-          {
-            enabled: true,
-            dryRun: false,
-            guaranteedReporting: true,
-            silenceThresholdMinutes: 30,
-          },
+          config.monitoring?.autonomousHeartbeat,
         );
-        // The focus line is a session's own words: never in a row. Suppressions run every tick, so only a change of reason per topic writes one.
+        // Suppressions run every tick, so only a change of reason per topic writes one.
         const ahLastHold = new Map<number, string>();
         autonomousHeartbeat.on('would-emit', (e: { topicId: number; minutesSilent: number }) => {
           ahLastHold.delete(e.topicId);
@@ -20585,7 +20495,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         (globalThis as Record<string, unknown>).__instarAutonomousHeartbeat = autonomousHeartbeat;
         guardRegistry.register('monitoring.autonomousHeartbeat.enabled', () => autonomousHeartbeat.guardStatus());
         console.log(pc.green(
-          '  AutonomousProgressHeartbeat enabled (all-machine autonomous-run reporting)',
+          '  AutonomousProgressHeartbeat started (says once that an autonomous run stopped)',
         ));
       }
     } catch (err) {
@@ -30623,7 +30533,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // Silent: the pass never tells the person a session came back (nothing it sends reaches the person).
         // The brief goes in as an internal notice, never as the person's latest message (a latest
         // message is framed as the user's Telegram message and the session would answer it there).
-        respawn: (session, topicId, brief) => respawnSessionForTopic(sessionManager, tg, session, topicId, undefined, topicMemory, undefined, undefined, { silent: true, internalNotice: brief }),
+        respawn: (session, topicId, brief) => respawnSessionForTopic(sessionManager, tg, session, topicId, undefined, topicMemory, undefined, undefined, { internalNotice: brief }),
         spawn: async (topicId, brief) => {
           const name = (await tg.resolveTopicName(topicId)) ?? `topic-${topicId}`;
           tg.registerTopicSession(topicId, await spawnSessionForTopic(sessionManager, tg, name, topicId, undefined, topicMemory, undefined, undefined, undefined, { internalNotice: brief }), name);

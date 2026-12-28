@@ -276,7 +276,6 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       maxPressureBlockedTicks: 10,
       maxPressureBlockedSec: 1800,
       allowFreshFallback: false,
-      notifyUser: true,
     },
     // SingleMachineFailoverGapDetector (increment 2) — pure SIGNAL-only guard that
     // surfaces the "no failover target for active autonomous work" gap. DEV-GATED:
@@ -298,13 +297,12 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
     missingLoginSession: {
       dryRun: true,
     },
-    // Legacy heartbeat settings retained for existing config compatibility.
-    // server.ts now makes autonomous-run reporting live on every machine and
-    // ignores the old enabled/dryRun/cap switches. The tick and recent-output
-    // window remain tuning inputs; output only changes truthful wording.
+    // Says once that an autonomous run has stopped. On everywhere; an owner's
+    // own `enabled: false` or `dryRun: true` is obeyed without a restart.
     autonomousHeartbeat: {
+      enabled: true,
+      silenceThresholdMinutes: 30,
       tickIntervalMs: 60_000,
-      recentOutputChangeWindowMs: 300_000,
     },
     // Periodic Goal Re-Alignment Phase 1 ("see it"). DEV-GATED: enabled is
     // deliberately omitted so it runs on the development agent and stays dark

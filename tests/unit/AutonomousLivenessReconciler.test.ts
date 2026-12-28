@@ -38,7 +38,6 @@ interface Harness {
   audit: Record<string, unknown>[];
   respawned: { topicId: number; resumeUuid: string | null; cwd: string }[];
   settleKilled: number[];
-  notices: { topicId: number; text: string }[];
   aggregated: { kind: string; detail: string }[];
   nowMs: { v: number };
   capSaved: DurableCapState[];
@@ -72,7 +71,6 @@ function build(config: AutonomousLivenessReconcilerConfig = {}, queueCount?: (to
   const audit: Record<string, unknown>[] = [];
   const respawned: { topicId: number; resumeUuid: string | null; cwd: string }[] = [];
   const settleKilled: number[] = [];
-  const notices: { topicId: number; text: string }[] = [];
   const aggregated: { kind: string; detail: string }[] = [];
   const capSaved: DurableCapState[] = [];
   const nowMs = { v: 1_000_000 };
@@ -140,9 +138,6 @@ function build(config: AutonomousLivenessReconcilerConfig = {}, queueCount?: (to
     settleKill: async (t) => {
       settleKilled.push(t);
     },
-    notifyTopic: async (topicId, text) => {
-      notices.push({ topicId, text });
-    },
     raiseAggregated: (kind, detail) => aggregated.push({ kind, detail }),
     audit: (e) => audit.push(e),
     queueResurrectionCount: queueCount ?? ((t) => flags.queueResurrections.get(t) ?? 0),
@@ -159,11 +154,10 @@ function build(config: AutonomousLivenessReconcilerConfig = {}, queueCount?: (to
     spawnFailureRetryCeiling: 3,
     maxPressureBlockedTicks: 3,
     maxPressureBlockedSec: 100000,
-    notifyUser: true,
     ...config,
   });
 
-  return { reconciler, audit, respawned, settleKilled, notices, aggregated, nowMs, capSaved, flags };
+  return { reconciler, audit, respawned, settleKilled, aggregated, nowMs, capSaved, flags };
 }
 
 /** Advance time + tick enough to clear the debounce (2 ticks spanning the window). */
@@ -238,7 +232,6 @@ describe('AutonomousLivenessReconciler', () => {
       expect(topicsRespawned(h)).toEqual([100]);
       expect(h.respawned[0]).toMatchObject({ topicId: 100, resumeUuid: 'uuid-100' });
       expect(h.audit.some((e) => e.event === 'respawned')).toBe(true);
-      expect(h.notices).toHaveLength(1);
     });
 
     it('does NOT act on the first observation (debounce not met)', async () => {
@@ -399,7 +392,6 @@ describe('AutonomousLivenessReconciler', () => {
       const h = build({ dryRun: true });
       await tickPastDebounce(h);
       expect(h.respawned).toHaveLength(0);
-      expect(h.notices).toHaveLength(0);
       expect(h.audit.some((e) => e.event === 'would-respawn' && e.dryRun === true)).toBe(true);
     });
 
@@ -540,7 +532,6 @@ describe('AutonomousLivenessReconciler', () => {
       expect(topicsRespawned(h)).toEqual([100]); // the spawn DID happen
       expect(h.settleKilled).toEqual([100]); // then was terminally killed
       expect(h.audit.some((e) => e.event === 'settle-killed')).toBe(true);
-      expect(h.notices).toHaveLength(0); // no self-heal notice on a settle-killed spawn
     });
 
     it('the actuation-instant recheck aborts on a live session appearing', async () => {

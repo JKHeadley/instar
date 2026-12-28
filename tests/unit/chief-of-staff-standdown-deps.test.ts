@@ -100,7 +100,6 @@ function reconcilerWith(cos: AutonomousLivenessReconcilerDeps['cosStandDown'] | 
     claimInflight: () => true,
     releaseClaim: () => {},
     settleKill: async () => {},
-    notifyTopic: async () => {},
     raiseAggregated: () => {},
     audit: () => {},
     queueResurrectionCount: () => 0,

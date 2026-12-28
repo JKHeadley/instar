@@ -2,6 +2,12 @@
 
 > This is the plain-English companion to `autonomous-progress-heartbeat.md`. The technical spec is the appendix.
 
+## What changed on 28 December 2026
+
+The first version, described below, still sent a line now and then while a run was working. Those lines were the same for every run and said nothing a person could use, so they are gone. The watcher now says one thing, once: the work has stopped. It speaks when the session of an open run ended and no restart brought it back, after ten minutes, or after forty while a restart is still being tried. It says what happened, that nothing is being done right now, and that writing anything in the conversation starts the work again. If more than three runs stop together, one message names them all. A message that was lost does not count as told and is sent at the next look.
+
+A working run, a pause somebody asked for and a run that goes on after a restart bring no message. The switch-off and the log-only setting of an owner are obeyed. The text below about the line on a quiet run, its brakes and its careful start describes the first version.
+
 ## What problem this fixes
 
 When the agent is running a long autonomous job, it sometimes goes heads-down for a long stretch — building, fixing tests, running sub-agents — doing real work the whole time, but never sending the operator a message. From the operator's chair, an hour of silence looks exactly like the agent froze or died. That actually happened on 2026-06-16: the agent worked for about an hour straight fixing a pull request, said nothing, and the operator had to ask "did you stall?"

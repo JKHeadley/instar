@@ -7314,8 +7314,6 @@ export interface MonitoringConfig {
     allowFreshFallback?: boolean;
     /** Stale-`spawning` TTL (default respawnTimeoutMs + grace). */
     inflightSpawnTtlMs?: number;
-    /** Self-heal line on a live respawn (default true). */
-    notifyUser?: boolean;
   };
   /**
    * U4.5 — Rope-Health Alerts (docs/specs/u4-5-rope-health-alerts.md). The
@@ -7354,23 +7352,16 @@ export interface MonitoringConfig {
      */
     wakeGraceMaxMs?: number;
   };
-  /** Autonomous-run reporting on every machine. Legacy switches are kept in
-   * the type for config compatibility; server.ts ignores enabled, dryRun,
-   * silenceThresholdMinutes and maxHeartbeatsPerRun so old fleet-dark config
-   * cannot silence the reporting invariant. */
+  /** Says once that an autonomous run has stopped. Read again at each check. */
   autonomousHeartbeat?: {
-    /** Legacy switch; ignored for autonomous-run reporting. */
+    /** Default true; false: no such message. */
     enabled?: boolean;
-    /** Legacy switch; ignored for autonomous-run reporting. */
+    /** Default false; true: the message is only logged. */
     dryRun?: boolean;
-    /** User-silence gate, minutes (default 25; floor-clamped to ~5). */
+    /** No message within this many minutes of our last one (default 30; at least 5). */
     silenceThresholdMinutes?: number;
-    /** Check cadence, ms (default 60_000; floor-clamped to ~30_000). */
+    /** Check cadence, ms (default 60_000; at least 30_000). */
     tickIntervalMs?: number;
-    /** Legacy cap; ignored for autonomous-run reporting. */
-    maxHeartbeatsPerRun?: number;
-    /** How recently the shared snapshot's lastOutputAt must have advanced (default 300_000). */
-    recentOutputChangeWindowMs?: number;
   };
   /**
    * Periodic Goal Re-Alignment Phase 1 ("see it"). Dev-gated and dry-run

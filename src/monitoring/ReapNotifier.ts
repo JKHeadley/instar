@@ -97,6 +97,8 @@ export const BUNDLE_WINDOW_MS = 10 * 60_000;
 export const MAX_SEPARATE_NOTICES = 3;
 /** Conversations named in the one message; the rest are counted. */
 const MAX_NAMED = 10;
+/** How a conversation hears that its session was ended before the work was done. */
+export const STOPPED_EARLY_TEXT = 'I had to stop here before I was finished';
 export const WORK_GOES_ON = 'the work goes on, here or on another machine';
 
 /** Plain-English reasons. A reason without an entry is left out of the text: never a code. */
@@ -123,6 +125,8 @@ export class ReapNotifier {
   private byTopic = new Map<number, string>();
   private slack = new Set<string>();
   private noticeSeq = 0;
+  /** When each conversation's stop was last told, there or in the main conversation. */
+  private readonly told = new Map<number, number>();
 
   constructor(deps: ReapNotifierDeps, opts?: Partial<ReapNotifierOptions>) {
     this.deps = deps;
@@ -188,10 +192,11 @@ export class ReapNotifier {
     }
 
     if (byTopic.size > MAX_SEPARATE_NOTICES) {
-      await this.tellMainConversation(this.formatBundle([...byTopic.keys()]));
+      await this.bundle([...byTopic.keys()]);
     } else {
       for (const [topicId, reason] of byTopic) {
-        await this.deliver(topicId, `I had to stop here before I was finished${plainEnglishReason(reason)}. I won't start again by myself. Write anything here and I'll carry on.`);
+        const text = `${STOPPED_EARLY_TEXT}${plainEnglishReason(reason)}. I won't start again by myself. Write anything here and I'll carry on.`;
+        if (await this.deliver(topicId, text)) this.told.set(topicId, this.now());
       }
     }
     if (slack.size > 0) {
@@ -199,6 +204,22 @@ export class ReapNotifier {
         ? "I had to stop before I was finished in a Slack conversation. I won't start again there by myself. Write anything in it and I'll carry on there."
         : this.stoppedIn(slack.size, 'Slack conversations'));
     }
+  }
+
+  /** Several stops in ONE message in the main conversation, naming each. Throws when it went nowhere. */
+  async tellTogether(topicIds: number[]): Promise<void> {
+    if (!await this.bundle(topicIds)) throw new Error('the message about several stops was neither put in line nor sent');
+  }
+
+  private async bundle(topicIds: number[]): Promise<boolean> {
+    const accepted = await this.tellMainConversation(this.formatBundle(topicIds));
+    if (accepted) for (const topicId of topicIds) this.told.set(topicId, this.now());
+    return accepted;
+  }
+
+  /** When a notice about it was put in line or sent; a lost one does not count. */
+  toldAt(topicId: number): number | null {
+    return this.told.get(topicId) ?? null;
   }
 
   private stoppedIn(count: number, what: string): string {
@@ -215,16 +236,15 @@ export class ReapNotifier {
     return [this.stoppedIn(topicIds.length, 'conversations'), ...lines].join('\n');
   }
 
-  private async tellMainConversation(text: string): Promise<void> {
+  private async tellMainConversation(text: string): Promise<boolean> {
     const main = this.read(() => this.deps.mainConversation(), null);
     if (main != null) {
-      await this.deliver(main, text, null);
-      return;
+      return this.deliver(main, text, null);
     }
-    this.tellGateway(text);
+    return this.tellGateway(text);
   }
 
-  private tellGateway(text: string): void {
+  private tellGateway(text: string): boolean {
     const delivered = this.read(() => this.deps.fallbackNotify?.(text) ?? false, false);
     this.deps.recordNotify?.({
       noticeId: this.nextNoticeId(null),
@@ -234,7 +254,7 @@ export class ReapNotifier {
         ? 'delivered via the notification gateway'
         : 'no fallback destination',
     });
-    if (delivered) return;
+    if (delivered) return true;
     // Loud in the log too: without a Telegram adapter the attention item cannot be raised either.
     console.warn('[reap-notify] a notice about interrupted work had NO destination, it was not delivered to anyone.');
     try {
@@ -243,21 +263,24 @@ export class ReapNotifier {
         + 'and no reachable fallback channel, so such notices are being dropped.',
       );
     } catch { /* @silent-fallback-ok: reporting the gap must never throw into the flush */ }
+    return false;
   }
 
   private nextNoticeId(topicId: number | null): string {
     return buildInterruptedWorkNoticeId(this.now(), this.noticeSeq++, topicId);
   }
 
-  /** `about`: the one conversation the notice is about, null for several. The drain asks about it again before sending. */
-  private async deliver(topicId: number, body: string, about: number | null = topicId): Promise<void> {
+  /** `about`: the one conversation the notice is about, null for several. The drain asks about it again before sending.
+   *  Returns whether the notice was put in line or sent. */
+  private async deliver(topicId: number, body: string, about: number | null = topicId): Promise<boolean> {
     if (!this.opts.drainEnabled || !this.deps.enqueueNotice) {
       try {
         await this.deps.send(topicId, body);
+        return true;
       } catch {
         // @silent-fallback-ok — the stated rollback lever: a direct send without the durable record.
+        return false;
       }
-      return;
     }
     const noticeId = this.nextNoticeId(about);
     // Never wakes the person: inside quiet hours the notice waits for their end.
@@ -279,12 +302,14 @@ export class ReapNotifier {
     }
     if (enqueued) {
       this.deps.recordNotify?.({ noticeId, topicId, outcome: 'enqueued', detail: `release ${releaseAtIso}` });
-      return;
+      return true;
     }
     let sendResult = 'sent-direct';
+    let sent = true;
     try {
       await this.deps.send(topicId, body);
     } catch (err) {
+      sent = false;
       sendResult = `direct-send-failed: ${err instanceof Error ? err.message : String(err)}`;
     }
     this.deps.recordNotify?.({
@@ -301,5 +326,6 @@ export class ReapNotifier {
     } catch {
       // @silent-fallback-ok — reporting the degradation is best-effort; the outcome is recorded above.
     }
+    return sent;
   }
 }

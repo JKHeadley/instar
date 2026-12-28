@@ -73,8 +73,15 @@ export function allAccountsFullNotice(when: string | null): string {
 export const LIMIT_MAY_STILL_HOLD_NOTICE =
   `I got your message, but I haven't started on it. My last session here ended at a usage limit, and I can't tell whether it still holds. Send me any message and I'll try.`;
 
-/** The replacement session is up and no message was waiting (e.g. a stuck session was
- *  replaced). With a message waiting nothing is sent: the reply is the confirmation. */
+/** An autonomous run is still open, but its session ended and no restart brought it back. Told once per stop. */
+export const RUN_STOPPED_NOTICE =
+  `My work here has stopped: the session doing it ended and did not come back, so nothing is being done on it right now. Write anything here and I'll pick it up again.`;
+
+/** The same for a run whose move to another computer was not completed. */
+export const RUN_MOVE_UNFINISHED_NOTICE =
+  `My work here is on hold: moving it to another computer did not finish, so nothing is being done on it right now. Write anything here and I'll pick it up again.`;
+
+/** No longer sent: the answer itself shows that a restarted session is back. Kept to recognise it in older history. */
 export const SESSION_BACK_NOTICE = `I've restarted my session for this conversation and I'm ready.`;
 
 /** The session came up inside the Telegram conversation's privacy boundary. */
@@ -183,6 +190,8 @@ export function unreadableKind(msg: object): keyof typeof UNREADABLE_KIND_NOTICE
 export const LIFECYCLE_NOTICE_EXACT: ReadonlySet<string> = new Set([
   DOCUMENT_TOO_LARGE,
   ...Object.values(UNREADABLE_KIND_NOTICES),
+  RUN_STOPPED_NOTICE,
+  RUN_MOVE_UNFINISHED_NOTICE,
   SESSION_BACK_NOTICE,
   SESSION_LIMITED_ACCESS_NOTICE,
   INBOUND_RECEIVED_NOTICE,
@@ -206,7 +215,8 @@ export const USER_NOTICE_CATALOG: ReadonlyArray<{ id: string; render: () => stri
   { id: 'moved-machines-resuming', render: () => movedMachinesResumingNotice('Mac Studio') },
   { id: 'moved-machines-resuming:unnamed', render: () => movedMachinesResumingNotice(null) },
   { id: 'session-restarting', render: () => SESSION_RESTARTING_NOTICE },
-  { id: 'session-back', render: () => SESSION_BACK_NOTICE },
+  { id: 'run-stopped', render: () => RUN_STOPPED_NOTICE },
+  { id: 'run-move-unfinished', render: () => RUN_MOVE_UNFINISHED_NOTICE },
   { id: 'all-accounts-full', render: () => allAccountsFullNotice('Tue 3:40 PM PST') },
   { id: 'all-accounts-full:unknown', render: () => allAccountsFullNotice(null) },
   { id: 'limit-may-still-hold', render: () => LIMIT_MAY_STILL_HOLD_NOTICE },
