@@ -21856,6 +21856,16 @@ export async function startServer(options: StartOptions): Promise<void> {
           await respawnSessionForTopic(sessionManager, nsTelegram, tmux, topicId, text, topicMemory);
           return true;
         },
+        // An unreadable stop record, or no start function yet, reads as "do not start".
+        startAgain: {
+          may: (topicId, sinceIso) => {
+            const reg = _standDownRegistryRef();
+            return !!_threadlineTopicRespawn && !_threadlineTopicSpawning?.(topicId)
+              && !(_sharedOperatorStopSince ? _sharedOperatorStopSince(topicId, sinceIso) : true)
+              && !(reg && reg.isEnforcing(reg.getByTopic(topicId)));
+          },
+          run: async (topicId, text) => (_threadlineTopicRespawn ? (await _threadlineTopicRespawn({ topicId, text })).delivered : false),
+        },
         readJevKey: () => {
           try { const v = new NsSecretStore({ stateDir: config.stateDir, forceFileKey: config.secrets?.forceFileKey }).get('typesafe_api_key'); return typeof v === 'string' && v ? v : null; }
           catch { return null; } // @silent-fallback-ok — no key ⇒ the referee alone

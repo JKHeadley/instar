@@ -114,6 +114,14 @@ export interface NeverSilentDeps {
   inPlaceRefreshPossible?: (tmuxSession: string, accountId: string | null) => boolean;
   swap: (session: SessionFacts) => Promise<{ swapped: boolean; reason?: string }>;
   /**
+   * Start a conversation that nothing runs for, with its waiting messages. `may` is false when the
+   * person stopped it since `sinceMs`, another machine has it, or a start is under way. Absent ⇒ never.
+   */
+  startAgain?: {
+    may: (platform: ConversationPlatform, key: string, sinceMs: number) => boolean;
+    run: (platform: ConversationPlatform, key: string, text: string) => Promise<boolean>;
+  };
+  /**
    * Move the conversation to `target` and restart its session there carrying the waiting
    * messages (`redriveText`), the same path as the /route switch. Returns the engine it left.
    */
@@ -288,6 +296,7 @@ export class NeverSilentWatcher {
         recentlyRestored: (() => { const at = this.d.store.lastRestoreAt(platform, key); return at !== null && this.now() - at < RESTORE_FLAP_WINDOW_MS; })(),
         loginProbe,
         inPlaceRefreshPossible: !!session && this.safe(() => this.d.inPlaceRefreshPossible?.(session.tmuxSession, session.accountId ?? null) ?? false, false),
+        startPossible: !session?.alive && this.mayStartAgain(platform, key, incident),
         staleHoldExpired: incident.staleLoginWaitStartedAt !== undefined && this.now() - incident.staleLoginWaitStartedAt >= STALE_LOGIN_HOLD_MS,
       });
     }
@@ -309,7 +318,13 @@ export class NeverSilentWatcher {
     let askReason: 'pinned' | 'replay' | undefined;
     const current = this.d.store.getIncident(incident.id) ?? incident;
     const alreadyActed = current.action === decision.action && current.outcome !== null && current.actedRevision === revision;
-    if (!alreadyActed && session) {
+    if (decision.action === 'start-again') {
+      outcome = await this.startAgain(platform, key, incident);
+    } else if (cls === 'crashed' && decision.action === 'tell' && current.action === 'start-again' && current.outcome === 'refused') {
+      // The start did not work and nothing runs yet: what was told still stands.
+      decision = { action: 'start-again', reason: 'the one start did not work' };
+      outcome = 'refused';
+    } else if (!alreadyActed && session) {
       if (decision.action === 'swap') {
         const r = await this.safeAsync(() => this.d.swap(session), { swapped: false, reason: 'swap threw' });
         outcome = r.swapped ? 'succeeded' : 'refused';
@@ -334,6 +349,24 @@ export class NeverSilentWatcher {
     await this.sendStatus(platform, key, incident, open, {
       silenceClass: cls, action: decision.action, outcome, target: decision.target ?? null, askReason,
     });
+  }
+
+  /** Only for messages a person wrote, and once per incident. */
+  private mayStartAgain(platform: ConversationPlatform, key: string, incident: Incident): boolean {
+    const start = this.d.startAgain;
+    if (!start || incident.startedAgainAt !== undefined) return false;
+    const open = this.d.store.openFor(platform, key);
+    if (!open.some((o) => o.text) || open.some((o) => o.signedByAgent)) return false;
+    return this.safe(() => start.may(platform, key, Math.min(...open.map((o) => o.acceptedAt))), false);
+  }
+
+  private async startAgain(platform: ConversationPlatform, key: string, incident: Incident): Promise<'succeeded' | 'refused'> {
+    const open = this.d.store.openFor(platform, key);
+    this.d.store.updateIncident(incident.id, { startedAgainAt: this.now() });
+    const started = await this.safeAsync(() => this.d.startAgain!.run(platform, key, this.buildRedriveText(incident, null, open)), false);
+    if (started) for (const o of open) this.d.store.markRedriven(o.id, this.now(), this.d.config().noticeAfterMs);
+    this.log({ event: 'started-again', incident: incident.id, started });
+    return started ? 'succeeded' : 'refused';
   }
 
   private async judgeSafely(incident: Incident, session: SessionFacts | null, open: Obligation[], cfg: NeverSilentConfig): Promise<{ verdict: SilenceVerdict; revision: string }> {
@@ -413,8 +446,8 @@ export class NeverSilentWatcher {
     this.log({ event: 'verdict', incident: incident.id, class: v.silenceClass, confidence: v.confidence, route: v.route, truncated: v.truncated, actions: v.actionsSinceMessage, calls: v.calls });
   }
 
-  /** The waiting messages, re-delivered into the moved conversation with the "why it is late" instruction. */
-  buildRedriveText(incident: Incident, target: string, open: Obligation[]): string {
+  /** The waiting messages, re-delivered into the moved or newly started conversation with the "why it is late" instruction. */
+  buildRedriveText(incident: Incident, target: string | null, open: Obligation[]): string {
     const { header, bodies } = this.redriveParts(incident, target, open);
     return [header, '', ...bodies].join('\n');
   }
@@ -440,14 +473,14 @@ export class NeverSilentWatcher {
     };
   }
 
-  private redriveParts(incident: Incident, target: string, open: Obligation[]): { header: string; bodies: string[] } {
+  private redriveParts(incident: Incident, target: string | null, open: Obligation[]): { header: string; bodies: string[] } {
     const why = incident.silenceClass === 'engine-login'
       ? `the ${engineName(incident.framework)} sign-in ran out`
       : incident.silenceClass === 'usage-or-subscription-wall'
         ? `the ${engineName(incident.framework)} account hit its usage limit`
         : 'the previous session stopped';
     const header = `[Instar: ${open.length > 1 ? 'these messages' : 'this message'} waited without an answer because ${why}. `
-      + `This conversation now runs on ${engineName(target)}. Begin your reply with one short line saying why it is late, then answer. `
+      + `${target === null ? 'The work may already have been begun: look before you repeat a step.' : `This conversation now runs on ${engineName(target)}.`} Begin your reply with one short line saying why it is late, then answer. `
       + 'If something here was already answered in this conversation, say so in one line instead of answering it again.]';
     const bodies = open.filter((o) => o.text).map((o) => (open.length > 1 && o.senderName ? `${o.senderName}: ${o.text}` : o.text!));
     return { header, bodies };

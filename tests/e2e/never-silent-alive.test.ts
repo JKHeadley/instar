@@ -117,6 +117,7 @@ describe('never-silent conversations — production wiring', () => {
     expect(src).toContain("neverSilent.observeLogged('telegram'");
     expect(src).toContain("neverSilent.observeLogged('slack'");
     expect(src).toContain('neverSilent.start()');
+    expect(src).toMatch(/startAgain: \{\s*may: \(topicId, sinceIso\) =>[\s\S]{0,400}_sharedOperatorStopSince\(topicId, sinceIso\) : true\)/); // an unreadable stop is a stop
   });
 
   it('stays silent when a later text is stopped long after a question was answered', async () => {
@@ -270,6 +271,25 @@ describe('never-silent conversations — production wiring', () => {
     await w.ns.watcher.settle();
     expect(w.profiles.get(6649)).toEqual({ framework: 'claude-code', updatedBy: 'telegram:justin' });
     expect(w.sent.at(-1)!.text).toMatch(/couldn't move this conversation to Codex/);
+  });
+
+  it.each([['6651', 1], ['-6652', 0]] as const)('with no session for conversation %s, it is started %i times through the real wiring', async (key, times) => {
+    const { server, stateDir } = await boot();
+    const asked: Array<[number, string]> = [];
+    const started: Array<{ topicId: number; text: string }> = [];
+    const w = wiring(stateDir, { sessionForTelegramTopic: () => null, startAgain: {
+      may: (topicId, sinceIso) => { asked.push([topicId, sinceIso]); return true; },
+      run: async (topicId, text) => { started.push({ topicId, text }); return true; },
+    } });
+    setNeverSilentInstance({ store: w.ns.store, enabled: () => true });
+    w.ns.observeLogged('telegram', key, { messageId: '1', text: 'hello?', fromUser: true });
+    w.advance(121_000);
+    await w.ns.watcher.tick();
+    expect(started).toHaveLength(times);
+    if (times) expect([started[0]!.topicId, asked[0]]).toEqual([6651, [6651, new Date(10_000_000).toISOString()]]);
+    const res = await request(server.getApp()).get('/never-silent/incidents?open=1');
+    expect(res.body.incidents[0]).toMatchObject({ silenceClass: 'crashed', action: times ? 'start-again' : 'tell' });
+    setNeverSilentInstance(null);
   });
 
   it('the move back restores an operator pin under the restored-pin label, and it still counts as a pin', async () => {
