@@ -1,3 +1,5 @@
+import { AttributionRuntime } from '../../../src/core/attribution/attributionRuntime.js';
+import type { IntelligenceProvider } from '../../../src/core/types.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +19,76 @@ describe('find', () => {
   const write = (rows: unknown[]) => fs.writeFileSync(path.join(dir, 'telegram-messages.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
   const judge = (reply: string) => new AttributionJudge({ evaluate: async () => reply });
   const deps = (reply: string, extra = {}) => ({ readers: new ChannelReaders({ stateDir: dir }), identity, machine: 'studio', judge: judge(reply), ...extra });
+
+  function lookup(evaluate: IntelligenceProvider['evaluate'], singleSubscription = true) {
+    fs.mkdirSync(path.join(dir, 'state'));
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ threadline: { ownerName: 'Mira' } }));
+    return new AttributionRuntime({
+      stateDir: dir, projectDir: dir, machineId: 'test', machineName: 'desk',
+      config: () => ({ mode: 'record' }), isEnabled: () => true, configuredOwnerUid: () => 42,
+      intelligence: { singleSubscription, evaluate },
+    });
+  }
+
+  it('keeps the live message at the cutoff and excludes a better match one second later', async () => {
+    const before = '2026-10-08T07:03:59Z';
+    write([{ ...row, text: 'garden', timestamp: before },
+      { ...row, messageId: 6, text: 'garden greenhouse seedlings', timestamp: '2026-10-08T07:04:00Z' }]);
+    const runtime = lookup(vi.fn(), false);
+    const input = { person: 'Mira', claim: 'garden greenhouse seedlings' };
+    expect((await runtime.find({ ...input, before })).suggestions.map(s => s.ref.message)).toEqual(['5']);
+    expect((await runtime.find(input)).suggestions).toHaveLength(2);
+  });
+
+  it('ranks the entire log before asking for three suggestions and sends only forty candidates', async () => {
+    write([...Array.from({ length: 215 }, (_, i) => ({ ...row, messageId: i + 1, text: 'garden path ' + i })),
+      { ...row, messageId: 300, text: 'garden greenhouse seedlings' }]);
+    const evaluate = vi.fn().mockResolvedValueOnce('{"phrases":["greenhouse seedlings"]}').mockResolvedValueOnce('{"ranked":[0,1,2,3]}');
+    const result = await lookup(evaluate).find({ person: 'Mira', claim: 'garden' });
+    expect(result.suggestions).toHaveLength(3);
+    expect(result.suggestions[0].ref.message).toBe('300');
+    expect(evaluate).toHaveBeenCalledTimes(2);
+    expect(evaluate.mock.calls[0][0]).toContain('Today is ' + new Date().toISOString().slice(0, 10));
+    expect(evaluate.mock.calls.every(call => call[1].singleSubscription === true)).toBe(true);
+    expect(evaluate.mock.calls[1][0].match(/garden path /g)).toHaveLength(39);
+  });
+
+  it('uses a day of slack and reports widening when no matching day exists', async () => {
+    write([{ ...row, text: 'garden' }, { ...row, messageId: 8, text: 'garden', timestamp: '2026-10-12T00:00:00Z' }]);
+    const evaluate = vi.fn().mockResolvedValueOnce('{"phrases":["garden"],"date":"2026-10-09"}').mockResolvedValueOnce('{"ranked":[0,1]}');
+    const runtime = lookup(evaluate);
+    const query = { person: 'Mira', claim: 'garden on October 9th' };
+    const nearby = await runtime.find(query);
+    expect(nearby.suggestions.map(s => s.ref.message)).toEqual(['5']);
+    expect(nearby.warnings).toContain('Searched within one day of 2026-10-09 only.');
+    const all = await runtime.find({ ...query, around: { date: '2026-09-01' } });
+    expect(all.warnings).toContain('No matches near the requested date. Searched all dates.');
+    expect(all.suggestions).toHaveLength(2);
+  });
+
+  it('ignores a model date when its day is absent from the claim', async () => {
+    write([{ ...row, text: 'garden' }, { ...row, messageId: 8, text: 'garden', timestamp: '2026-10-12T00:00:00Z' }]);
+    const evaluate = vi.fn().mockResolvedValueOnce('{"phrases":["garden"],"date":"2026-10-10"}').mockResolvedValueOnce('{"ranked":[0,1]}');
+    const result = await lookup(evaluate).find({ person: 'Mira', claim: 'garden limit of 100' });
+    expect(result.warnings).toEqual([]);
+    expect(result.suggestions).toHaveLength(2);
+  });
+
+  it('explains literal fallback after a provider failure and keeps claims out of warnings', async () => {
+    write([{ ...row, text: 'garden' }]);
+    const result = await lookup(async () => { throw new Error('garden'); }).find({ person: 'Mira', claim: 'garden' });
+    expect(result.suggestions[0]?.notice).toBe('Suggestion only.');
+    expect(result.warnings?.join(' ')).toMatch(/own words/);
+    expect(JSON.stringify(result.warnings)).not.toContain('garden');
+  });
+
+  it('does not ask a provider that cannot rule out metered fallback', async () => {
+    write([{ ...row, text: 'garden' }]);
+    const evaluate = vi.fn(async () => '{"ranked":[0]}');
+    const result = await lookup(evaluate, false).find({ person: 'Mira', claim: 'garden' });
+    expect(evaluate).not.toHaveBeenCalled();
+    expect(result.suggestions).toHaveLength(1);
+  });
 
   it('picks distinctive words', () => {
     expect(searchWords('Justin said never spawn on the laptop', 'Justin')).toEqual(['spawn', 'laptop']);

@@ -882,6 +882,18 @@ export class TopicMemory {
     return row ? mapRow(row) : null;
   }
 
+  /** Stream eligible import candidates without a recent-first limit. Identity is checked by the reader. */
+  *importedMessages(): IterableIterator<TopicMessage> {
+    if (!this.db) return;
+    const rows = this.db.prepare(`
+      SELECT message_id AS messageId, topic_id AS topicId, text, from_user AS fromUser,
+             timestamp, telegram_user_id AS telegramUserId, forwarded, origin, NULL AS sessionName
+      FROM messages WHERE origin = 'imported' AND from_user = 1 AND telegram_user_id IS NOT NULL
+        AND (forwarded IS NULL OR forwarded = 0) AND (privacy_scope IS NULL OR privacy_scope = 'private') AND user_id IS NULL
+    `).iterate();
+    for (const row of rows) yield mapRow(row);
+  }
+
   /** One row by its message number in the conversation (the unique index answers; also for rows from before the channel id was kept). */
   getMessageByNumber(topicId: number, messageId: number): TopicMessage | null {
     if (!this.db) return null;

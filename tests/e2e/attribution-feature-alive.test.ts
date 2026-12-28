@@ -136,6 +136,15 @@ describe('attribution paper trail: feature alive, dark on the fleet', () => {
   const memory = (agent: Booted) => path.join(agent.stateDir, 'MEMORY.md');
   const writeNote = (agent: Booted, content: string) => runHook(agent, { tool_name: 'Write', tool_input: { file_path: memory(agent), content } });
 
+  it('reports literal search on the running server when subscription routing is unavailable', async () => {
+    const reply = await request(dev.server.getApp()).get('/attribution/find').query({ person: 'Mira', claim: 'greenhouse' }).set(auth);
+    const invalid = await request(dev.server.getApp()).get('/attribution/find').query({ person: 'Mira', claim: 'greenhouse', before: 'yesterday' }).set(auth);
+    expect(invalid.status).toBe(400);
+    expect(reply.status).toBe(200);
+    expect(reply.body).toMatchObject({ note: 'no-literal-match', suggestions: [], warnings: [expect.stringContaining('own words')] });
+    expect((await request(dev.server.getApp()).get('/attribution/find')).status).toBe(401);
+  });
+
   it('is alive on a development agent in record mode (200, not 503)', async () => {
     const res = await request(dev.server.getApp()).get('/attribution/status').set(auth);
     expect(res.status).toBe(200);

@@ -4,6 +4,7 @@
  * Only the IntelligenceProvider and the other machines are stand-ins: the routes, the runtime, the
  * resolver, the tone gate, the disposition map and the 422 plumbing are real.
  */
+import { TopicMemory } from '../../src/memory/TopicMemory.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import fs from 'node:fs';
@@ -33,6 +34,67 @@ afterEach(async () => {
   for (const stop of stops.splice(0)) await stop();
   vi.restoreAllMocks();
   for (const dir of dirs.splice(0)) SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/attribution-routes.test.ts:cleanup' });
+});
+
+describe('imported source suggestions', () => {
+  async function fixture(remote: boolean, later = false) {
+    const agent = makeAgent();
+    const host = remote ? makeAgent() : agent;
+    for (const a of [host, agent]) fs.writeFileSync(path.join(a.stateDir, 'config.json'), JSON.stringify({ threadline: { ownerName: 'Mira' } }));
+    const memory = new TopicMemory(host.stateDir);
+    await memory.open();
+    stops.push(async () => { memory.close(); });
+    const base = { topicId: 7, text: 'greenhouse seedlings', fromUser: true, timestamp: '2026-04-03T12:00:00Z',
+      sessionName: null, origin: 'imported' as const, telegramUserId: AUTH_OWNER };
+    memory.insertMessage({ ...base, messageId: 11 });
+    if (later) memory.insertMessage({ ...base, messageId: 17, text: 'greenhouse seedlings garden', timestamp: '2026-04-03T12:00:01Z' });
+    memory.insertMessage({ ...base, messageId: 12, origin: undefined });
+    memory.insertMessage({ ...base, messageId: 13, forwarded: true });
+    memory.insertMessage({ ...base, messageId: 14, telegramUserId: 91 });
+    memory.insertMessage({ ...base, messageId: 15, fromUser: false });
+    memory.insertMessage({ ...base, messageId: 16, origin: 'relay' });
+    const extra: Partial<AttributionRuntimeDeps> = { topicMemory: () => memory };
+    if (remote) {
+      const peer = await serve(host, { attribution: runtimeFor(host, async () => '', extra) });
+      extra.topicMemory = () => null;
+      extra.peers = () => [{ machineId: 'mini', url: peer.url, kind: 'lan' }];
+    }
+    const runtime = runtimeFor(agent, async () => claims([credit({ person: 'Mira', span: 'Mira said', markerIndex: 0 })]), extra);
+    return serve(agent, { attribution: runtime });
+  }
+
+  it('applies the inclusive cutoff to imported messages across peers and refuses invalid times', async () => {
+    const { url } = await fixture(true, true);
+    const path = url + '/attribution/find?person=Mira&claim=greenhouse%20seedlings%20garden';
+    const result = await getJson(path + '&before=2026-04-03T12:00:00Z');
+    expect(result.body.suggestions).toMatchObject([{ strength: 'imported', ref: { message: '11' } }]);
+    expect((await getJson(path)).body.suggestions).toHaveLength(2);
+    for (const invalid of ['', 'bad', '2026-02-30T00:00:00Z', '2026-04-03T12:00:00', '2026-04-03T12:00:00Z&before=bad']) {
+      expect((await getJson(path + '&before=' + invalid)).status).toBe(400);
+    }
+  });
+
+  it('finds only mapped imported senders and never confirms their marks', async () => {
+    const { url } = await fixture(false);
+    const result = await getJson(url + '/attribution/find?person=Mira&claim=seedlings');
+    expect(result.body.suggestions).toMatchObject([{ strength: 'imported', notice: expect.stringContaining('not proven'), ref: { message: '11' } }]);
+    const marker = result.body.suggestions[0].marker;
+    const checked = await postJson(url + '/attribution/check', { text: 'Mira said greenhouse seedlings ' + marker });
+    expect(checked.body).toMatchObject({ verdict: 'unchecked', findings: [{ strength: 'imported', relation: 'unconfirmed' }] });
+    for (const id of [12, 13, 14, 15, 16]) {
+      const reply = await getJson(url + '/attribution/resolve?channel=telegram&conversation=7&message=' + id + '&date=2026-04-03');
+      expect(reply.body.row).toBeUndefined();
+    }
+  });
+
+  it('keeps the imported warning across peer search and resolution', async () => {
+    const { url } = await fixture(true);
+    const result = await getJson(url + '/attribution/find?person=Mira&claim=greenhouse');
+    expect(result.body.suggestions).toMatchObject([{ strength: 'imported', ref: { message: '11' } }]);
+    const resolved = await getJson(url + '/attribution/resolve?marker=' + encodeURIComponent(result.body.suggestions[0].marker));
+    expect(resolved.body).toMatchObject({ outcome: 'found', strength: 'imported', notice: expect.stringContaining('not proven') });
+    expect(resolved.body.row.provenance).toBeUndefined();
+  });
 });
 
 function makeAgent() {
