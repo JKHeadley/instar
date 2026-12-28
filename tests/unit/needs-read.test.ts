@@ -635,3 +635,86 @@ it('counts an agent-owned Health incident without exposing it as an owner action
   expect(result).toMatchObject({ count: 0, items: [], divertedCount: 1 });
   expect(result.sources.find(source => source.id === 'health')?.state).toBe('ok');
 });
+
+describe('automatic repair during partial reads', () => {
+  it('never lets an older response restore an automatic decision cleared by a later read', async () => {
+    const id = 'm1';
+    const account = { id: 'a1', nickname: 'Example', framework: 'claude-code', status: 'active',
+      loginCheck: 'missing', machineId: id, machineNickname: 'Station', identityDrifted: true,
+      identityDrift: { actualAccountId: 'missing-local-login', repairState: 'owner-relogin-required', detectedAt: iso(-5) } };
+    const pool = '/subscription-pool?scope=pool';
+    const full = { status: 200, body: { enabled: true, accounts: [account] } };
+    const reads: Record<string, NeedsSelfRead> = {
+      [pool]: full,
+      '/attention?scope=pool&status=OPEN': attention([{ id: 'r', category: 'subscription-relogin', title: 'Repair',
+        status: 'OPEN', priority: 'HIGH', machineId: id, updatedAt: iso(-1) }]),
+      '/subscription-relogin?scope=pool': { status: 200, body: { episodes: [], blockers: [],
+        pool: { failed: [], configs: [{ machineId: id, mode: 'unattended' }] } } },
+    };
+    let release!: () => void;
+    let entered!: () => void;
+    const waiting = new Promise<void>(resolve => { entered = resolve; });
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    let block = false;
+    const read = reader(reads);
+    const list = createNeedsComposer({ consoleDir: CONSOLE, now: () => NOW, machineId: () => 'self', agentName: () => 'Example',
+      ownerCardCandidate: () => null, read: async path => {
+        const answer = await read(path);
+        if (block && path === pool) { block = false; entered(); await hold; }
+        return answer;
+      } });
+    const visible = async () => (await list.owner(undefined, 'v2')).items.some(row => row.title === 'Repair');
+    expect(await visible()).toBe(false);
+    reads[pool] = { status: 500, body: {} };
+    expect(await visible()).toBe(false);
+    reads[pool] = full;
+    block = true;
+    const older = visible();
+    await waiting;
+    reads[pool] = { status: 200, body: { enabled: true, accounts: [] } };
+    try { expect(await visible()).toBe(true); } finally { release(); }
+    await older;
+    reads[pool] = { status: 500, body: {} };
+    expect(await visible()).toBe(true);
+  });
+});
+
+describe('independent owner reads', () => {
+  it('counts a disabled sign-in feature as read when the accounts answered', async () => {
+    const reads = {
+      '/attention?scope=pool&status=OPEN': attention([]),
+      '/commitments?scope=mesh': { status: 200, body: { commitments: [] } },
+      '/subscription-pool?scope=pool': { status: 200, body: { enabled: true, accounts: [] } },
+      '/subscription-relogin?scope=pool': { status: 200, body: { episodes: [], blockers: [],
+        pool: { unavailable: ['m1'], configsMissing: ['m2'], configs: [{ machineId: 'm1', mode: 'off' }] } } },
+    };
+    const list = createNeedsComposer({ read: reader(reads), consoleDir: CONSOLE, agentName: () => 'Example',
+      machineId: () => 'self', now: () => NOW, ownerCardCandidate: () => null });
+    const result = await list.owner(undefined, 'v1');
+    expect(result.sources).toContainEqual(expect.objectContaining({ id: 'accounts', state: 'ok' }));
+    expect(result.complete).toBe(true);
+  });
+
+  it('keeps the first format’s good rows when the second format reads at the same time', async () => {
+    const reads: Record<string, NeedsSelfRead> = {
+      '/work-board': { status: 200, body: board([{ id: 'wc_0011223344556677', title: 'Choose a date' }]) },
+    };
+    let release!: () => void;
+    let entered!: () => void;
+    const waiting = new Promise<void>(resolve => { entered = resolve; });
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    let first = true;
+    const read = reader(reads);
+    const list = createNeedsComposer({ consoleDir: CONSOLE, now: () => NOW, machineId: () => 'self', agentName: () => 'Example',
+      ownerCardCandidate: () => null, read: async path => {
+        if (first && path === '/work-board') { first = false; entered(); await hold; }
+        return read(path);
+      } });
+    const earlier = list.owner(undefined, 'v1');
+    await waiting;
+    try { await list.owner(undefined, 'v2'); } finally { release(); }
+    expect((await earlier).items.some(row => row.title === 'Choose a date')).toBe(true);
+    reads['/work-board'] = { status: 500, body: {} };
+    expect((await list.owner(undefined, 'v1')).items.some(row => row.title === 'Choose a date')).toBe(true);
+  });
+});

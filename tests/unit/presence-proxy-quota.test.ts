@@ -171,12 +171,12 @@ describe('PresenceProxy source — quota integration', () => {
       'utf-8'
     );
 
-    // The quota check should appear BEFORE the LLM call in fireTier1
-    const tier1Start = source.indexOf('private async fireTier1');
-    const tier1End = source.indexOf('private async fireTier2');
-    const tier1Section = source.slice(tier1Start, tier1End);
-    const quotaIdx = tier1Section.indexOf('quotaWallMessage');
-    const llmIdx = tier1Section.indexOf('callLlm');
+    // The quota check should appear BEFORE the LLM call in fireTier2 (fireTier1 asks no model)
+    const tier2Start = source.indexOf('private async fireTier2');
+    const tier2End = source.indexOf('private async fireTier3');
+    const tier2Section = source.slice(tier2Start, tier2End);
+    const quotaIdx = tier2Section.indexOf('quotaWallMessage');
+    const llmIdx = tier2Section.indexOf('callLlm');
     expect(quotaIdx).toBeGreaterThan(0);
     expect(quotaIdx).toBeLessThan(llmIdx);
   });

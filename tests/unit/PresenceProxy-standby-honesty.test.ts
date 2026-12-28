@@ -140,18 +140,17 @@ describe('PresenceProxy standby honesty (Finding b) — Tier 1', () => {
     expect(schedSpy).toHaveBeenCalledWith(201, 2, expect.any(Number));
   });
 
-  it('flag ON, NOT stuck (normal working pane): falls through to the UNCHANGED fallback copy', async () => {
+  it('flag ON, NOT stuck (normal working pane): falls through to the ordinary first line', async () => {
     const { proxy, sent, stateDir } = mkProxy({ captureSessionOutput: () => WORKING_PANE });
     cleanup.push(stateDir);
     const state = seedState(proxy, 202);
     await (proxy as any).fireTier1(202, state);
 
     expect(sent).toHaveLength(1);
-    // LLM is null → catch → the EXACT pre-change Tier-1 fallback string.
-    expect(sent[0].text).toContain('is actively working on something');
+    expect(sent[0].text).toContain('Your message is here.');
   });
 
-  it('flag OFF (fleet default): a wedge pane STILL produces the byte-identical "actively working" copy', async () => {
+  it('flag OFF (fleet default): a wedge pane STILL produces the ordinary first line', async () => {
     const { proxy, sent, stateDir } = mkProxy({
       captureSessionOutput: () => POLICY_WEDGE,
       standbyHonestyTiers: false,
@@ -161,7 +160,7 @@ describe('PresenceProxy standby honesty (Finding b) — Tier 1', () => {
     await (proxy as any).fireTier1(203, state);
 
     expect(sent).toHaveLength(1);
-    expect(sent[0].text).toContain('is actively working on something');
+    expect(sent[0].text).toContain('Your message is here.');
     expect(sent[0].text).not.toMatch(/content-policy/i);
   });
 

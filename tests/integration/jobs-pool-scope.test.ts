@@ -104,7 +104,7 @@ describe('GET /jobs — pool-wide aggregation (WS4.3)', () => {
     return `http://127.0.0.1:${addr.port}`;
   }
 
-  async function actionFixture() {
+  async function actionFixture(endpointOnly = false) {
     const calls: string[] = [];
     let silent = false;
     let refuse = false;
@@ -131,7 +131,8 @@ describe('GET /jobs — pool-wide aggregation (WS4.3)', () => {
     await new Promise<void>(resolve => { peerServer!.once('listening', resolve); });
     const url = `http://127.0.0.1:${(peerServer.address() as { port: number }).port}`;
     const ctx = buildCtx(tmpDir, { meshSelfId: 'here', peers: [{ machineId: 'there', url }] });
-    ctx.listPoolMachines = () => [{ machineId: 'there', lastKnownUrl: url }];
+    ctx.listPoolMachines = () => [{ machineId: 'there', lastKnownUrl: endpointOnly ? null : url }];
+    if (endpointOnly) ctx.resolvePeerUrls = () => [{ machineId: 'there', url, kind: 'lan' }];
     ctx.poolPollCache = new PoolPollCache({ ttlMs: 60000 });
     const app = express();
     app.use(express.json(), createRoutes(ctx));
@@ -139,6 +140,14 @@ describe('GET /jobs — pool-wide aggregation (WS4.3)', () => {
     const act = (action: string, machineId = 'there') => request(app).post('/jobs/sample/remote-action').set(auth()).send({ machineId, action });
     return { app, calls, read, act, hang: () => { silent = true; }, refuse: () => { refuse = true; } };
   }
+
+  it('requires owner approval before a job action on an endpoint-only machine', async () => {
+    const f = await actionFixture(true);
+    await request(f.app).post('/jobs/sample/remote-action').send({ machineId: 'there', action: 'disable' }).expect(403);
+    expect(f.calls).toEqual([]);
+    expect((await f.act('disable')).body).toMatchObject({ enabled: false });
+    expect(f.calls).toEqual(['false']);
+  });
 
   it('drops both job caches on a delivered switch before the machine goes silent', async () => {
     const f = await actionFixture();

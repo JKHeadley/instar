@@ -13,7 +13,7 @@
  *   - the route sits behind Bearer auth (no token → 401/403);
  *   - flag OFF: the route returns the FEATURE-disabled 503 (gate present).
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -78,7 +78,12 @@ async function startServer(
     telegram: createAttentionAdapter() as any,
     meshSelfId: 'm_self_e2e',
     // An owner that is permanently unreachable → the ack queues durably.
-    listPoolMachines: () => [{ machineId: 'm_owner', nickname: 'Mac Mini', lastKnownUrl: 'http://127.0.0.1:1' }],
+    listPoolMachines: () => [{ machineId: 'm_owner' }, { machineId: 'endpoint' }],
+    resolvePeerUrls: () => [
+      { machineId: 'm_owner', url: 'http://127.0.0.1:1', kind: 'lan' },
+      { machineId: 'endpoint', url: 'http://127.0.0.1:2', kind: 'lan',
+        ropes: [{ url: 'https://localhost:3', kind: 'tailscale' }] },
+    ],
   });
   await server.start();
   return server;
@@ -115,6 +120,17 @@ describe('E2E: WS4.1 durable remote-ack routes are ALIVE through the real AgentS
     const pending = await request(app).get('/attention/_remote-ack/pending').set(auth()).expect(200);
     expect(pending.body.count).toBe(1);
     expect(pending.body.pending[0]).toMatchObject({ itemId: 'att-alive', targetMachineId: 'm_owner', status: 'DONE' });
+  });
+
+  it('sends an endpoint-only acknowledgement once when the response is lost', async () => {
+    const dial = vi.spyOn(globalThis, 'fetch').mockRejectedValue(Object.assign(new TypeError('lost response'), { cause: { code: 'ECONNRESET' } }));
+    try {
+      const { body } = await request(app).post('/attention/one-answer/remote-ack').set(auth())
+        .send({ machineId: 'endpoint', status: 'DONE' }).expect(200);
+      expect(body.queued).toBe(true);
+      expect(dial).toHaveBeenCalledTimes(1);
+      expect(dial).toHaveBeenCalledWith('http://127.0.0.1:2/attention/one-answer', expect.objectContaining({ method: 'PATCH' }));
+    } finally { dial.mockRestore(); }
   });
 
   it('the remote-ack route sits behind Bearer auth (no token → 401/403)', async () => {

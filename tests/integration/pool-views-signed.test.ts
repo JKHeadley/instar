@@ -301,7 +301,9 @@ describe('pool views between machines with different tokens', () => {
   it('server.ts hands the verified sender on, and the passkey state is asked signed before any read with the token', () => {
     const read = (f: string) => fs.readFileSync(new URL(`../../src/${f}`, import.meta.url), 'utf8');
     expect(read('commands/server.ts')).toContain("'pool-route-get': (cmd, sender) => _servePoolReads().routeGet((cmd as { path?: unknown }).path, sender)");
-    expect(read('server/routes.ts')).toContain("(await signedPoolRouteGet(peer.machineId, '/passkeys/pool-state', signal)) ?? await fetch(");
+    const signedFirst = "(await signedPoolRouteGet(peer.machineId, '/passkeys/pool-state', signal)) ?? await ";
+    expect(read('server/routes.ts')).toContain(signedFirst + "requestPeer(target, '/passkeys/pool-state', {");
+    expect(read('commands/server.ts')).toContain(signedFirst + "fetchPoolAddress(_recordRopeResult, target, '/passkeys/pool-state', {");
   });
 
   it('the muzzle check in server.ts reads the other machine signed, before any read with its own token', () => {

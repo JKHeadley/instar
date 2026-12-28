@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-28T11:42:26.779Z",
+  "slug": "group-first-line-is-plain-computers-answer-list-is-calm",
+  "headCommit": "e670111ebd7e4617e6d3ed82af84c13d3840c2ff",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 460,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/monitoring/PresenceProxy.ts",
+      "src/server/needsRoutes.ts",
+      "src/server/poolAddresses.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 268,
+    "deletedLines": 192
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "eb99d290d78a2bac1e7636f8f38adc037693810589e74bd75b7b8254e6a83506",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three fixed sentences instead of a model, one choice of an address that exists already, and one time remembered for each computer.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T11-41-57-758Z-group-first-line-is-plain-computers-answer-list-is-calm-d62da1a4.json",
+      "hash": "a62d17d7686f837c474779512bbde637b4be1c0e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-first-line-is-plain-computers-answer-list-is-calm.md",
+      "hash": "5a238bed15208ede7498580a51d4bd33a13ec4cf",
+      "stagedHash": "5a238bed15208ede7498580a51d4bd33a13ec4cf"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 68
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 18,
+        "deleted": 8,
+        "baseBlob": "b46d5fbbc2764055c6d587457c5e58583ebb299c",
+        "stagedBlob": "c89bf2e97d1ca1bb6225d4149cbfe44dc195e59e"
+      },
+      {
+        "path": "src/monitoring/PresenceProxy.ts",
+        "added": 62,
+        "deleted": 112,
+        "baseBlob": "9580be4f806788c9dbc761108c2f6cc1f7e1d292",
+        "stagedBlob": "a52cae254aec7a306f0068b8bf00a04d1d675954"
+      },
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 103,
+        "deleted": 31,
+        "baseBlob": "199679ba97cc5aefec0120f8475a212d3a52b091",
+        "stagedBlob": "963128db4f6a00ee9994dea200155535b5b379bd"
+      },
+      {
+        "path": "src/server/poolAddresses.ts",
+        "added": 47,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "57b98b1ad7cd3c7e1456463978c3c60ea6b9f94c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 38,
+        "deleted": 41,
+        "baseBlob": "b1a903b39608947770c8d904c5a90d7ea9f10d1e",
+        "stagedBlob": "45ae06eee46ae867ab49278399f41cd35cfbcc5c"
+      }
+    ]
+  }
+}

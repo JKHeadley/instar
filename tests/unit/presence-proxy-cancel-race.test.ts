@@ -72,7 +72,7 @@ describe('PresenceProxy tier cancellation', () => {
 
     // Tier 1 should have fired (fallback message since no LLM)
     expect(sentMessages.length).toBe(1);
-    expect(sentMessages[0].text).toContain('test-agent');
+    expect(sentMessages[0].text).toContain('Your message is here');
 
     // Now simulate agent responding (non-system, non-proxy message)
     proxy.onMessageLogged({
