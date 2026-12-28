@@ -180,6 +180,27 @@ describe('SessionManager pending-inject wiring (finding 8d300555)', () => {
     }, { timeout: 5000 });
   });
 
+  it('a refused answer at startup is not sent again on server boot', async () => {
+    vi.spyOn(manager as unknown as { waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean> }, 'waitForClaudeReadyWithRetry')
+      .mockResolvedValue(true);
+    const inject = vi.spyOn(manager, 'injectMessage').mockReturnValue(false);
+    await expect(manager.spawnInteractiveSession('choose blue', 'tap-refused', {
+      telegramTopicId: 2271, awaitInitialInjection: true, answerTap: true,
+    })).rejects.toThrow('Initial message injection refused');
+    expect(pendingFiles()).toHaveLength(0);
+    expect((await manager.recoverPendingInjects()).redelivered).toEqual([]);
+    expect(inject).toHaveBeenCalledOnce();
+  });
+
+  it('a session dying before its first tap fails without leaving boot recovery', async () => {
+    vi.spyOn(manager as unknown as { waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean> }, 'waitForClaudeReadyWithRetry')
+      .mockImplementation(async () => { mockTmuxSessions.clear(); return false; });
+    await expect(manager.spawnInteractiveSession('choose blue', 'tap-dead', {
+      telegramTopicId: 2271, awaitInitialInjection: true, answerTap: true,
+    })).rejects.toThrow('Session exited before the tapped answer was delivered');
+    expect(pendingFiles()).toHaveLength(0);
+  });
+
   it('retains bootstrap custody when the injection authority refuses', async () => {
     vi.spyOn(manager as unknown as { waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean> }, 'waitForClaudeReadyWithRetry')
       .mockResolvedValue(true);

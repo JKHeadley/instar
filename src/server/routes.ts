@@ -998,7 +998,7 @@ import { detectRawFilePath } from '../core/raw-file-path.js';
 import { detectParkedOnUser } from '../core/parked-on-user.js';
 import { detectSurfaceReferral } from '../core/operatorSurfaceReferral.js';
 import { telegramMessageLink, slackMessageLink, appConversationLink, workCardLink, classifyAskLinks } from '../core/messageLinks.js';
-import { ANSWER_TAP_PREFIX, answersFromSection, hasAskSection, namedAnswers, type AnswerTapOutcome } from '../messaging/answerButtons.js';
+import { acceptedTap, ANSWER_HINT, ANSWER_TAP_PREFIX, answersFromSection, hasAskSection, namedAnswers, type AnswerTapOutcome } from '../messaging/answerButtons.js';
 import { answerWorkCardTap, namedTasksOffer, workCardButtonLine, workCardButtons, WORK_CARD_TAP_PREFIX } from './workCardTelegramTap.js';
 import type { WaitingAskContext, AskLinkability, AskLinkedCard } from '../core/MessagingToneGate.js';
 import { callerHasDocumentHome, detectOldViewLink } from '../documents/readablePages.js';
@@ -25647,6 +25647,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const cardButtons = isProxy || isSystemTemplate || isInboundStatus || gateSkippedForRelay ? null : workCardButtonsFor(text, topicId);
       // The question's possible answers as buttons: the ones the sender named, else the ones its "What I need from you" section names beyond doubt.
       const answers = cardButtons || isProxy || isSystemTemplate || isInboundStatus ? null : senderAnswers ? (senderAnswers.length ? senderAnswers : null) : answersFromSection(text);
+      const questionText = answers?.length && !text.trimEnd().endsWith(ANSWER_HINT) ? text + '\n\n' + ANSWER_HINT : text;
       const sendOptions = {
         envelope: conversationNotice ?? (originProducer?.producerKind !== 'server-automation' && !(originProducer?.sessionId && ctx.state.getSession(originProducer.sessionId)?.jobSlug) && !isProxy && !isSystemTemplate && !isInboundStatus && !notificationJobSession && !metadataJobSlug && senderClass !== 'script'
           && (messageKind === undefined || messageKind === 'reply')
@@ -25685,7 +25686,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       };
       let sendResult: Awaited<ReturnType<typeof ctx.telegram.sendToTopic>>;
       try {
-        sendResult = await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topicId, cardButtons ? text + cardButtons.line : text, { ...sendOptions, gateSkippedForRelay }));
+        sendResult = await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topicId, cardButtons ? text + cardButtons.line : questionText, { ...sendOptions, gateSkippedForRelay }));
       } catch (err) {
         if (!(err instanceof OriginForwardSettledLocallyError) || !gateSkippedForRelay) throw err;
         // The lease settled on THIS machine after the local gate was skipped for
@@ -25694,7 +25695,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           if (!originOwnsContent && !allowDuplicate) outboundContentDedup.releaseReservation(topicId, text);
           return;
         }
-        sendResult = await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topicId, text, { ...sendOptions, gateSkippedForRelay: false }));
+        sendResult = await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topicId, questionText, { ...sendOptions, gateSkippedForRelay: false }));
       }
       if (sendResult.recorded) {
         if (!originOwnsContent && !allowDuplicate) outboundContentDedup.releaseReservation(topicId, text);
@@ -35533,7 +35534,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // The lifeline route passes no trust (unchanged behavior); an app message passes
   // `{ kind: 'mobile-device' }` and the steps that differ are named where they branch.
   const forwardHandover = new HandoverMemory();
-  const telegramForwardHandler = async (req: any, res: any, trust?: MobileInboundTrust): Promise<void> => {
+  const telegramForwardHandler = async (req: any, res: any, trust?: MobileInboundTrust, tap = false): Promise<void> => {
     const { topicId, messageId, lifelineVersion } = req.body;
     // native-conversation-base §3c: rewritten once below, after validation, into the path-free form.
     let text = req.body.text;
@@ -36512,6 +36513,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         let refused = false;
         try { refused = ctx.telegram.isInboundRefused?.(Number(topicId), typeof fromUserId === 'number' && Number.isSafeInteger(fromUserId) && fromUserId > 0 ? fromUserId : 0) === true; } catch { /* @silent-fallback-ok: an unreadable verdict leaves the reply as before; the gate itself still decides */ refused = false; }
         if (possibleStop) deliverMaybeStop(message);
+        if (tap) {
+          const outcome = await ctx.telegram.onTopicMessage(message, true);
+          res.json({ ok: true, forwarded: true, outcome, refused });
+          return;
+        }
         const delivered = ctx.telegram.onTopicMessage(message) as unknown;
         if (trust) await delivered;
         if (credMask?.removed && credMask.team && !refused) {
@@ -37092,7 +37098,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       try {
         const tap = await ctx.telegram.handleAnswerTap({ callbackQueryId, data, fromUserId, fromIsBot, chatId, topicId, messageId, message: tappedCard(req.body.card),
           verified: callbackDecision.verified === true && req.headers[LIFELINE_INGRESS_CALLER_HEADER] !== LIFELINE_INGRESS_CALLER_SERVER_SELF }, async (a) => {
-          const answer: { statusCode: number; body: { ok?: unknown; refused?: unknown } } = { statusCode: 200, body: {} };
+          const answer: { statusCode: number; body: { outcome?: unknown; refused?: unknown } } = { statusCode: 200, body: {} };
           const ownRes = {
             get statusCode() { return answer.statusCode; }, app: res.app,
             status(code: number) { answer.statusCode = code; return ownRes; },
@@ -37101,14 +37107,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           };
           await telegramForwardHandler({ headers: req.headers, body: { topicId: a.topicId, text: a.text, messageId: a.messageId, timestamp: new Date().toISOString(),
             fromUserId, fromUsername: req.body.fromUsername, fromFirstName: a.senderName, senderIsBot: false, forwarded: false,
-            sourceChatId: Number(chatId), sourceChatType: chatType, replyToMessageId: a.questionId, ...(a.quote ? { replyToText: a.quote } : {}) } }, ownRes);
-          return answer.body.refused === true ? 'refused' : answer.statusCode < 400 && answer.body.ok !== false ? 'delivered' : 'failed';
+            sourceChatId: Number(chatId), sourceChatType: chatType, replyToMessageId: a.questionId, ...(a.quote ? { replyToText: a.quote } : {}) } }, ownRes, undefined, true);
+          if (answer.body.refused === true) return 'refused';
+          const outcome = answer.body.outcome;
+          return answer.statusCode < 400 && acceptedTap(outcome) ? outcome : 'failed';
         });
         const mark = (outcome: AnswerTapOutcome): void => { if (outcome === 'failed') claimStore.markFailed(callbackQueryId); else claimStore.markDone(callbackQueryId); };
         // Still under way: the claim stays open until the delivery ends.
         if (tap.now === 'pending') void tap.end.then(mark, () => mark('failed')); else mark(tap.now);
         // HTTP 200 also when it did not count: the person has been told why, and the lifeline would only add "please try again".
-        res.json({ ok: tap.now === 'delivered' || tap.now === 'pending', answerTap: tap.now });
+        res.json({ ok: acceptedTap(tap.now) || tap.now === 'pending', answerTap: tap.now });
       } catch (err) { // @silent-fallback-ok — not silent: the tap is answered 500 and its claim marked failed
         claimStore.markFailed(callbackQueryId);
         res.status(500).json({ ok: false, error: operatorError(err, res.app?.locals?.stateDir) });
