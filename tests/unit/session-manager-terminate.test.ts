@@ -1190,4 +1190,40 @@ describe('SessionManager.terminateSession (single-writer CAS)', () => {
     await maintenanceTick();
     expect(state.getSession(s.id)!.status).toBe('running');
   });
+
+  // ── The session of a project that is still going (S1879) ───────────────────
+  const projectGuard = () => guardWith({
+    hasActiveProcesses: () => false,
+    isStandingSession: (t) => manager.isListedStandingSession(t),
+    isActiveProjectSession: (t) => manager.isActiveProjectSession(t),
+  });
+
+  it('project: kept by every ordinary end; only the reaper short of memory lifts it, never for a listed session', async () => {
+    let going = new Set([73]);
+    manager.setReapGuard(projectGuard());
+    manager.setStandingTopicResolver((t) => (t.includes('proj') ? 73 : t.includes('elsewhere') ? 74 : null));
+    manager.setActiveProjectTopics((topic) => going.has(topic));
+    const a = await spawn('proj-a');
+    const other = await spawn('elsewhere');
+    expect(manager.isStandingSession(a.tmuxSession)).toBe(true);
+    expect(await manager.terminateSession(a.id, 'age-limit')).toEqual({ terminated: false, skipped: 'active-project' });
+    expect((await manager.terminateSession(other.id, 'reaped-idle')).terminated).toBe(true); // no project: no new protection
+    setStanding([a.tmuxSession]);
+    expect(await terminateAuthority(a.id, 'reaped-idle', { bypassActiveProjectKeep: true })).toEqual({ terminated: false, skipped: 'standing-session' });
+    setStanding([]);
+    expect((await terminateAuthority(a.id, 'reaped-idle', { bypassActiveProjectKeep: true })).terminated).toBe(true);
+    // The pause between the judgment and the end wins: the authority asks again.
+    const b = await spawn('proj-b');
+    expect(await manager.terminateSession(b.id, 'reaped-idle')).toEqual({ terminated: false, skipped: 'active-project' });
+    going = new Set();
+    expect((await manager.terminateSession(b.id, 'reaped-idle')).terminated).toBe(true);
+  });
+
+  it('project: a topic that moved to another machine still closes the leftover copy here', async () => {
+    manager.setReapGuard(projectGuard());
+    manager.setStandingTopicResolver(() => 73);
+    manager.setActiveProjectTopics(() => true);
+    const s = await spawn('proj-moved');
+    expect((await terminateAuthority(s.id, 'topic moved', { localPostTransferCloseout: true })).terminated).toBe(true);
+  });
 });

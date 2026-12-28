@@ -801,6 +801,8 @@ export interface SessionTerminateAuthorityOptions {
   knownDead?: boolean;
   bypassRecoveryFlag?: boolean;
   bypassActiveProcessKeep?: boolean;
+  /** Lifts ONLY `active-project`: the SessionReaper while memory is critically short. */
+  bypassActiveProjectKeep?: boolean;
   bypassRecentUserMessageForConfirmedMove?: boolean;
   /**
    * The DRAINED close of a duplicate-session stand-down
@@ -3956,6 +3958,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
     this.standingTopicResolver = fn;
   }
 
+  /** Whether a topic belongs to a project that is still going. Wired by server.ts; null ⇒ no project is known. */
+  private activeProjectTopic: ((topicId: number) => boolean) | null = null;
+
+  setActiveProjectTopics(fn: ((topicId: number) => boolean) | null): void {
+    this.activeProjectTopic = fn;
+  }
+
   /** Signal sink for "this session showed Claude Code's Login expired frame under this config
    *  home". Wired by server.ts to the QuotaPoller, which alone decides pool status. */
   private loginExpiredSink: ((input: { configHome: string; session: string; messageLed?: boolean; onlyIfRefused?: boolean }) => void) | null = null;
@@ -4039,16 +4048,33 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * `protectedSessions`, which made the 2.0 desk unrestartable on 2026-10-05).
    * Matches by tmux name or by bound topic (`topic:<id>`). Never throws: an
    * unresolvable topic falls back to the name match only.
+   * The session of a project that is still going counts too, for as long as the
+   * project registry says so.
    */
   isStandingSession(tmuxSession: string): boolean {
+    return this.isListedStandingSession(tmuxSession) || this.isActiveProjectSession(tmuxSession);
+  }
+
+  /** Named by hand in `sessions.standingSessions`: kept without any exception. */
+  isListedStandingSession(tmuxSession: string): boolean {
     const entries = this.config.standingSessions;
     if (!entries || entries.length === 0) return false;
     if (entries.includes(tmuxSession)) return true;
     if (!entries.some(e => e.startsWith('topic:'))) return false;
-    let topicId: number | null = null;
-    try { topicId = this.standingTopicResolver?.(tmuxSession) ?? null; }
-    catch { topicId = null; /* @silent-fallback-ok: name match already checked above; an unresolvable binding cannot widen or narrow beyond it */ }
+    const topicId = this.standingTopic(tmuxSession);
     return topicId != null && entries.includes(`topic:${topicId}`);
+  }
+
+  /** Bound to the topic of a project that is still going. */
+  isActiveProjectSession(tmuxSession: string): boolean {
+    if (!this.activeProjectTopic) return false;
+    const topicId = this.standingTopic(tmuxSession);
+    return topicId != null && this.activeProjectTopic(topicId);
+  }
+
+  private standingTopic(tmuxSession: string): number | null {
+    try { return this.standingTopicResolver?.(tmuxSession) ?? null; }
+    catch { return null; /* @silent-fallback-ok: a name match needs no binding, and an unresolvable one names no topic and no project */ }
   }
 
   /** Mark a session as being reaped (two-phase reap window). The idle-kill path
@@ -4384,6 +4410,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
       knownDead?: boolean;
       bypassRecoveryFlag?: boolean;
       bypassActiveProcessKeep?: boolean;
+      /** Lifts ONLY `active-project`. The SessionReaper sets it while memory is critically short;
+       *  the age, completion and login rules never do. */
+      bypassActiveProjectKeep?: boolean;
       /**
        * Post-transfer closeout correctness (F1, Part E): a NARROW keep-reason
        * bypass that lifts ONLY the `recent-user-message` keep-reason (mirroring
@@ -4541,6 +4570,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         const bypassedReasons: string[] = [];
         if (opts?.bypassRecoveryFlag) bypassedReasons.push('recovery-in-flight');
         if (opts?.bypassActiveProcessKeep) bypassedReasons.push('active-process');
+        if (opts?.bypassActiveProjectKeep) bypassedReasons.push('active-project');
         // A rerouted one-shot is an interactive REPL, so a live child process can
         // remain after its hard deadline. The monitor's private capability and
         // this second expiry check let the hard cap bypass only process-activity
@@ -4569,14 +4599,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // topic that moved away — keeping it would leave the coordinator live on
         // two machines), a verified drained stand-down close (same), and the
         // recovery engine's kill-to-respawn (a restart, which standing sessions
-        // must keep). Only the `standing-session` reason is lifted; every other
+        // must keep). Only `standing-session` and `active-project` (the same keep,
+        // named by the project registry) are lifted; every other
         // KEEP-guard is still re-checked. Public callers cannot supply any of
         // these: `bypassRecoveryFlag` and the closeout flags are authority-only.
         if (opts?.localPostTransferCloseout === true
             || opts?.topicTransferClose === true
             || (opts?.disposition === 'recovery-bounce' && opts?.bypassRecoveryFlag === true)
             || (opts?.standDownDrainedClose && this.standDownDrainProbe?.(session.tmuxSession) === true)) {
-          bypassedReasons.push('standing-session');
+          bypassedReasons.push('standing-session', 'active-project');
         }
         // C2/R4-2: the idle-zombie branch precomputes the guard verdict (no bypass
         // flags) and threads it here so the guard is evaluated ONCE this tick.

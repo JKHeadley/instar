@@ -49,6 +49,12 @@ export interface ReapGuardDeps {
    * kill-to-respawn still works.
    */
   isStandingSession?: (tmuxSession: string) => boolean;
+  /**
+   * The session's topic belongs to a project that is still going — KEEP, with its
+   * own reason, so that the SessionReaper can lift exactly this one while memory
+   * is critically short. Optional; absent ⇒ no project is known.
+   */
+  isActiveProjectSession?: (tmuxSession: string) => boolean;
   isRecoveryActive: (session: Session) => boolean;
   hasPendingInjection: (tmuxSession: string) => boolean;
   isRelayLeaseActive: (sessionId: string) => boolean;
@@ -157,6 +163,11 @@ export class ReapGuard {
     //     duplicate-removing close (topic moved / drained stand-down).
     if (this.deps.isStandingSession?.(session.tmuxSession) === true) {
       const k = keep('standing-session');
+      if (k) return k;
+    }
+    // A3. The project this session works for is still going (not paused, not finished).
+    if (this.deps.isActiveProjectSession?.(session.tmuxSession) === true) {
+      const k = keep('active-project');
       if (k) return k;
     }
     // M. Spawn grace — a freshly-spawned session that hasn't had time to produce

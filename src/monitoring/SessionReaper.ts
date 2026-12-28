@@ -337,6 +337,8 @@ export interface SessionReaperDeps {
    *  `cpuAwareActiveProcessKeep` tightening. Absent ⇒ tightening disabled (the
    *  active-process veto is never relaxed — the conservative default). */
   descendantCpuSeconds?: (tmuxSession: string) => number;
+  /** The session's project is still going: the guard keeps it, and only critically short memory may end it. */
+  isActiveProjectSession?: (tmuxSession: string) => boolean;
   frameworkForSession: (tmuxSession: string) => 'claude-code' | 'codex-cli' | undefined;
   /** Resolve+stat the session's transcript. Defaults to {@link probeTranscript}. */
   probeTranscript?: (session: Session) => TranscriptProbe;
@@ -482,6 +484,8 @@ export interface SessionReaperDeps {
     reason: string,
     opts?: {
       bypassActiveProcessKeep?: boolean;
+      /** Lifts ONLY `active-project`, and only while memory is critically short. */
+      bypassActiveProjectKeep?: boolean;
       /** Post-transfer closeout correctness (F1, Part E): lifts ONLY the
        *  `recent-user-message` keep-reason (every other guard re-checked), passed
        *  ONLY on a liveness-CONFIRMED genuine move so a duplicate leftover with a
@@ -629,6 +633,11 @@ function frozenCopyNotice(topicId: number, name: string | null, ownerMachine: st
     summary: machine ? `It runs on ${machine}. ${frozen}` : frozen,
     description: `A second session for ${conversation}${where} did not finish its work in time and is now frozen. ${frozen} It can still count toward the session limit.${close}`,
   };
+}
+
+/** How short MEMORY is. A reading that names no memory tier counts by its overall tier. */
+function memoryTier(pressure: PressureReading): PressureTier {
+  return (pressure.inputs?.memTier as PressureTier | undefined) ?? pressure.tier;
 }
 
 export class SessionReaper extends EventEmitter {
@@ -787,7 +796,8 @@ export class SessionReaper extends EventEmitter {
   /**
    * Stateless per-tick evaluation. Returns KEEP unless EVERY gate clears with
    * high confidence. Order: cheap protect-gates first (short-circuit), then the
-   * positive-idle + activeness checks.
+   * positive-idle + activeness checks. `opts.tier` is the MEMORY tier (`memoryTier`):
+   * a busy processor alone never ends waiting work.
    */
   evaluate(session: Session, opts?: { cpuFlat?: boolean; tier?: PressureTier }): SessionEvaluation {
     const framework = session.framework ?? this.#deps.frameworkForSession(session.tmuxSession);
@@ -814,7 +824,9 @@ export class SessionReaper extends EventEmitter {
     //    active-subagent, structural-long-work, active-process, main-process.
     //    Extracted to the shared ReapGuard so terminateSession() enforces the
     //    identical chain. Order + reasons preserved exactly. ──
-    const blocked = this.guard.blockedReason(session);
+    // Only critically short memory may end the idle session of a project that is still going.
+    const critical = opts?.tier === 'critical';
+    const blocked = this.guard.blockedReason(session, critical ? ['active-project'] : undefined);
     if (blocked) {
       // Host-load-gated tightening of the `active-process` existence-veto.
       // `opts.cpuFlat===true` (computed by tick() from the descendant CPU-seconds
@@ -828,19 +840,19 @@ export class SessionReaper extends EventEmitter {
       // loops wait on builders in other sessions) is quiet, not abandoned: its
       // shells are neither the idle MCP children the stale-idle relax targets nor
       // the wedged child the cpu-flat relax targets (a watch loop is CPU-flat by
-      // nature). Neither relax applies to it below `critical` pressure. At
-      // `critical` both existing relaxes stay available whatever the shell
+      // nature). Neither relax applies to it unless MEMORY is critically short: ending
+      // a waiting shell frees memory, never processor time. Then both relaxes stay
+      // available whatever the shell
       // signal reads (live OR unknown), independent of the CPU feature flag —
       // the emergency reclaim path; the reap then carries `background-shell`
       // evidence when the shell was observed, making the session eligible for
       // revival subject to the resume queue's gates and cap. (2026-09-28: a 2.0
       // coordinating session was reaped three times in one day.) Probed lazily
       // and at most once: only a session held by active-process with a relax
-      // pending below critical pays the fork.
+      // pending while memory is not critically short pays the fork.
       let liveShell: boolean | undefined;
       const hasShell = (): boolean => (liveShell ??= this.hasLiveToolShell(session));
       const heldByProcess = blocked.reason === 'active-process';
-      const critical = opts?.tier === 'critical';
       const cpuRelax = heldByProcess && opts?.cpuFlat === true && (critical || !hasShell());
       const staleRelax = heldByProcess && staleIdle && (critical || !hasShell());
       if (cpuRelax || staleRelax) {
@@ -893,7 +905,7 @@ export class SessionReaper extends EventEmitter {
 
   /** `hasLiveToolShell` dep, fail-safe for the KEEP decision: a throwing probe
    *  (unreadable tree) reads as "shell alive" — never relax a veto below
-   *  critical on a tree we could not inspect. Absent dep ⇒ false. */
+   *  critical memory on a tree we could not inspect. Absent dep ⇒ false. */
   private hasLiveToolShell(session: Session): boolean {
     if (!this.#deps.hasLiveToolShell) return false;
     try { return this.#deps.hasLiveToolShell(session.tmuxSession); }
@@ -1897,7 +1909,7 @@ export class SessionReaper extends EventEmitter {
         const cpuFlat = this.cpuProgressFlat(session, pressure.tier);
         let evaln: SessionEvaluation;
         try {
-          evaln = this.evaluate(session, { cpuFlat, tier: pressure.tier });
+          evaln = this.evaluate(session, { cpuFlat, tier: memoryTier(pressure) });
         } catch {
           // A protect-signal threw — we cannot reason about this session, so
           // KEEP it (abort any reap-pending) and reset candidacy. Never reap on
@@ -2034,6 +2046,12 @@ export class SessionReaper extends EventEmitter {
       return;
     }
     try {
+      const memoryShort = memoryTier(pressure) === 'critical';
+      // The shell may have started after this pass judged the session: look once more, right before the end.
+      if (relaxedActiveProcess && !memoryShort && this.hasLiveToolShell(session)) {
+        this.audit('reap-skipped', session, { ...detail, skipped: 'background-shell' });
+        return;
+      }
       // bypassActiveProcessKeep: carry the reaper's already-applied active-process
       // relaxation to the authority so it doesn't re-veto on the un-relaxed shared
       // guard (the 1,532× skipped:active-process stalemate). Scoped to active-process
@@ -2057,7 +2075,7 @@ export class SessionReaper extends EventEmitter {
         catch { featureEvidence.record('monitoring.yieldSafety', { kind: 'error', reason: 'dirty-check-threw', context: { sessionName: session.tmuxSession } }); /* @silent-fallback-ok: SPEC-MANDATED fail-open — evidence collection NEVER endangers the kill path; a dirty-check failure just omits the signal (the kill proceeds with the evidence gathered so far). */ }
       }
       // A session reaped while its own tool shell still runs (reachable only via
-      // a relax at critical pressure) was mid-work: tag it so it is eligible for
+      // a relax while memory is critically short) was mid-work: tag it so it is eligible for
       // revival, subject to the resume queue's existing gates and cap. A probe
       // that throws (unreadable tree) omits the signal — unknown is not evidence.
       if (this.#deps.hasLiveToolShell) {
@@ -2066,6 +2084,7 @@ export class SessionReaper extends EventEmitter {
       }
       const r = await this.#deps.terminate(session.id, 'reaped-idle', {
         bypassActiveProcessKeep: relaxedActiveProcess,
+        ...(memoryShort && this.#deps.isActiveProjectSession?.(session.tmuxSession) ? { bypassActiveProjectKeep: true } : {}),
         // Pre-relaxation verdict as killer-supplied evidence (reap-notify R2.1):
         // an idle-reap means this reaper PROVED no active work — assert that set
         // authoritatively (now possibly carrying uncommitted-worktree-work) so

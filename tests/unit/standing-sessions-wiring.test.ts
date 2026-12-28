@@ -27,7 +27,12 @@ describe('normalizeStandingSessions', () => {
 
 describe('server.ts wiring', () => {
   it('feeds the shared ReapGuard a real standing-session predicate', () => {
-    expect(serverSrc()).toContain('isStandingSession: (s) => sessionManager.isStandingSession(s),');
+    expect(serverSrc()).toContain('isStandingSession: (s) => sessionManager.isListedStandingSession(s),');
+  });
+  it('feeds it the project registry, and lets the reaper lift that one keep', () => {
+    expect(serverSrc()).toContain('new ActiveProjectTopics(initiativeTracker)');
+    expect(serverSrc()).toContain('isActiveProjectSession: (s) => sessionManager.isActiveProjectSession(s),');
+    expect(serverSrc()).toContain('bypassActiveProjectKeep: opts?.bypassActiveProjectKeep,');
   });
   it('wires the topic resolver so topic:<id> entries can match', () => {
     expect(serverSrc()).toContain('sessionManager.setStandingTopicResolver(_resolveTopic);');

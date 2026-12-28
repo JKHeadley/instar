@@ -27636,9 +27636,13 @@ export async function startServer(options: StartOptions): Promise<void> {
     // `topic:<id>` entries in sessions.standingSessions resolve through the same
     // topic binding the guard uses.
     sessionManager.setStandingTopicResolver(_resolveTopic);
+    const { ActiveProjectTopics } = await import('../core/activeProjectTopics.js');
+    const activeProjectTopics = new ActiveProjectTopics(initiativeTracker);
+    sessionManager.setActiveProjectTopics((topicId) => activeProjectTopics.has(topicId));
     const reapGuardDeps: import('../core/ReapGuard.js').ReapGuardDeps = {
       protectedSessions: () => sessionManager.getProtectedSessions(),
-      isStandingSession: (s) => sessionManager.isStandingSession(s),
+      isStandingSession: (s) => sessionManager.isListedStandingSession(s),
+      isActiveProjectSession: (s) => sessionManager.isActiveProjectSession(s),
       isRecoveryActive: (session) => composedRecoveryActive(session),
       hasPendingInjection: (s) => sessionManager.getPendingInjection(s) != null,
       isRelayLeaseActive: (id) => sessionManager.isRelayLeaseActive(id),
@@ -27951,6 +27955,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         terminate: (id, reason, opts) =>
           terminateWithAuthority(id, reason, {
             bypassActiveProcessKeep: opts?.bypassActiveProcessKeep,
+            bypassActiveProjectKeep: opts?.bypassActiveProjectKeep,
             bypassRecentUserMessageForConfirmedMove: opts?.bypassRecentUserMessageForConfirmedMove,
             localPostTransferCloseout: opts?.localPostTransferCloseout,
             workEvidence: opts?.workEvidence,
