@@ -110,12 +110,12 @@ describe('standby honesty flag wiring-integrity (Finding b)', () => {
     expect(sent[0]).not.toMatch(/actively working/i);
   });
 
-  it('resolved-FALSE flag is a strict no-op — Tier 1 copy byte-identical to today', async () => {
+  it('resolved-FALSE flag is a strict no-op — the ordinary first line', async () => {
     expect(resolveFlagLikeServer(buildAgentConfig(false))).toBe(false);
     const { proxy, sent } = mkProxyWithFlag(false);
     await (proxy as any).fireTier1(801, seed(proxy, 801));
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toContain('is actively working on something');
+    expect(sent[0]).toContain('Your message is here.');
     expect(sent[0]).not.toMatch(/content-policy/i);
   });
 });

@@ -294,9 +294,8 @@ describe.concurrent('PresenceProxy E2E', () => {
       expect(deps.sentMessages[0].metadata?.tier).toBe(1);
     });
 
-    it('uses LLM to generate status summary', async ({ expect, onTestFinished }) => {
+    it('says a fixed sentence and asks no model', async ({ expect, onTestFinished }) => {
       const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
-      deps.llmResponses = ['TestAgent is currently refactoring the authentication module.'];
       const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
@@ -304,42 +303,8 @@ describe.concurrent('PresenceProxy E2E', () => {
 
       await waitFor(() => deps.sentMessages.length > 0, { timeoutMs: 3000 });
 
-      expect(deps.llmCallCount).toBe(1);
-      expect(deps.sentMessages[0].text).toContain('refactoring the authentication module');
-    });
-
-    it('uses templated fallback when LLM fails', async ({ expect, onTestFinished }) => {
-      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
-      const failingConfig = createMockConfig(tmpDir, deps, {
-        intelligence: {
-          evaluate: async () => { throw new Error('LLM unavailable'); },
-        },
-      });
-      const proxy = newProxy(failingConfig);
-      proxy.start();
-
-      proxy.onMessageLogged(makeUserMessage(100, 'test'));
-
-      await waitFor(() => deps.sentMessages.length > 0, { timeoutMs: 3000 });
-
-      expect(deps.sentMessages[0].text).toMatch(/^🔭 /);
-      expect(deps.sentMessages[0].text).toContain('actively working');
-    });
-
-    it('filters unsafe LLM output and uses fallback', async ({ expect, onTestFinished }) => {
-      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
-      deps.llmResponses = ['Check https://malicious.com for the latest update'];
-      const proxy = newProxy(createMockConfig(tmpDir, deps));
-      proxy.start();
-
-      proxy.onMessageLogged(makeUserMessage(100, 'test'));
-
-      await waitFor(() => deps.sentMessages.length > 0, { timeoutMs: 3000 });
-
-      // Should NOT contain the URL
-      expect(deps.sentMessages[0].text).not.toContain('https://');
-      // Should contain safe fallback
-      expect(deps.sentMessages[0].text).toContain('actively working');
+      expect(deps.llmCallCount).toBe(0);
+      expect(deps.sentMessages[0].text).toBe("🔭 Your message is here. I'm checking on it.");
     });
 
     it('does not fire for lifeline topic (topic 2)', async ({ expect, onTestFinished }) => {
@@ -447,7 +412,6 @@ describe.concurrent('PresenceProxy E2E', () => {
     it('fires after Tier 1 with progress comparison', async ({ expect, onTestFinished }) => {
       const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = [
-        'Reading through files.',        // Tier 1
         'Made progress — now writing code compared to earlier file reading.', // Tier 2
       ];
       const proxy = newProxy(createMockConfig(tmpDir, deps));
@@ -463,11 +427,26 @@ describe.concurrent('PresenceProxy E2E', () => {
       expect(deps.sentMessages[1].text).toContain('2-minute update');
     });
 
-    it('still fires Tier 2 and Tier 3 when Tier 1 finishes after both marks (a late, busy check)', async ({ expect, onTestFinished }) => {
+    for (const [what, evaluate] of [
+      ['fails', async () => { throw new Error('LLM unavailable'); }],
+      ['answers with a link', async () => 'Check https://malicious.com for the latest update'],
+    ] as const) {
+      it(`uses the fixed text when the model ${what}`, async ({ expect, onTestFinished }) => {
+        const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
+        const proxy = newProxy(createMockConfig(tmpDir, deps, { intelligence: { evaluate } }));
+        proxy.start();
+        proxy.onMessageLogged(makeUserMessage(100, 'test'));
+        await waitFor(() => deps.sentMessages.length >= 2, { timeoutMs: 5000 });
+        expect(deps.sentMessages[1].text).not.toContain('https://');
+        expect(deps.sentMessages[1].text).toContain('TestAgent is still working');
+      });
+    }
+
+    it('still fires Tier 3 when Tier 2 finishes after its mark (a late, busy check)', async ({ expect, onTestFinished }) => {
       const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
-      // Tier 1's summary takes longer than the Tier 3 mark (proxyScaled(3000) at 0.01), as on a
+      // Tier 2's summary takes longer than the Tier 3 mark (proxyScaled(3000) at 0.01), as on a
       // loaded or just-woken machine. Before the fix the next tier was scheduled only
-      // when its mark was still ahead, so the watch ended silently after Tier 1.
+      // when its mark was still ahead, so the watch ended silently.
       deps.llmResponses = ['Reading.', 'Progress.'];
       const config = createMockConfig(tmpDir, deps);
       const evaluate = config.intelligence.evaluate.bind(config.intelligence);
@@ -528,7 +507,7 @@ describe.concurrent('PresenceProxy E2E', () => {
 
     it('describes a stall without asking the user to unstick it, and getState exposes tier3FiredAt for StallTriageNurse coordination', async ({ expect, onTestFinished }) => {
       const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
-      deps.llmResponses = ['Reading.', 'Progress.', 'stalled\nNo output change for several minutes.'];
+      deps.llmResponses = ['Progress.', 'stalled\nNo output change for several minutes.'];
       deps.processes = []; // No child processes
       const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
@@ -549,7 +528,7 @@ describe.concurrent('PresenceProxy E2E', () => {
 
     it('does not let a tier-3 model override a fresh deterministic Codex live signal', async ({ expect, onTestFinished }) => {
       const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
-      deps.llmResponses = ['Reading.', 'Progress.', 'stalled\nNo child process was visible.'];
+      deps.llmResponses = ['Progress.', 'stalled\nNo child process was visible.'];
       deps.processes = [];
       let captures = 0;
       const proxy = newProxy(createMockConfig(tmpDir, deps, {
@@ -565,13 +544,13 @@ describe.concurrent('PresenceProxy E2E', () => {
       const tier3Msg = deps.sentMessages.find(m => m.metadata?.tier === 3);
       expect(tier3Msg?.text).toContain('still actively working');
       expect(tier3Msg?.text).not.toContain('unstick');
-      expect(deps.llmCallCount).toBe(2); // Tier 1 + Tier 2 only; tier 3 trusts the live signal.
+      expect(deps.llmCallCount).toBe(1); // Tier 2 only; tier 1 asks no model and tier 3 trusts the live signal.
     });
 
     it('still assesses an unchanged live-looking pane as potentially stalled', async ({ expect, onTestFinished }) => {
       const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.capturedOutput = '• Working (2m 17s • esc to interrupt)';
-      deps.llmResponses = ['Reading.', 'Progress.', 'stalled\nThe pane has not changed.'];
+      deps.llmResponses = ['Progress.', 'stalled\nThe pane has not changed.'];
       deps.processes = [];
       const proxy = newProxy(createMockConfig(tmpDir, deps, { agentFramework: 'codex-cli' }));
       proxy.start();
@@ -581,7 +560,7 @@ describe.concurrent('PresenceProxy E2E', () => {
 
       const tier3Msg = deps.sentMessages.find(m => m.metadata?.tier === 3);
       expect(tier3Msg?.text).not.toContain('unstick');
-      expect(deps.llmCallCount).toBe(3);
+      expect(deps.llmCallCount).toBe(2);
     });
   });
 
@@ -777,7 +756,7 @@ describe.concurrent('PresenceProxy E2E', () => {
   describe('Message formatting', () => {
     it('all proxy messages use 🔭 [Standby] prefix', async ({ expect, onTestFinished }) => {
       const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
-      deps.llmResponses = ['Working.', 'Progress.', 'working\nStill going.'];
+      deps.llmResponses = ['Progress.', 'working\nStill going.'];
       const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 

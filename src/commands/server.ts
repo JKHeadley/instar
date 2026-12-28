@@ -20630,6 +20630,10 @@ export async function startServer(options: StartOptions): Promise<void> {
           },
           confirmSessionUsageLimit: (name) => sessionManager.confirmSessionUsageLimit(name),
           captureSessionOutput: (name, lines) => sessionManager.captureOutput(name, lines),
+          standsInInput: (name, beginning) => {
+            const pane = sessionManager.captureOutput(name, 30);
+            return pane ? sessionManager.isMarkerStuckAtPrompt(pane, beginning, sessionManager.frameworkForSession(name)) : null;
+          },
           getSessionForTopic: (topicId) => {
             // Check if this is a Slack synthetic ID
             const slackChId = slackProxyChannelMap.get(topicId);
@@ -21388,6 +21392,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         }
 
         presenceProxy.start();
+        sessionManager.on('telegramMessageDelivered', (e: { topicId: number; messageId: number }) => presenceProxy?.noteHandedOver(e.topicId, e.messageId));
 
         // ── PromiseBeacon ────────────────────────────────────────────────
         // Watches beacon-enabled commitments and emits ⏳ heartbeats so the
