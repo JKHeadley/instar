@@ -593,7 +593,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     // precedent). Claiming '/pool/failover-gap' trips capabilities-discoverability:
     // that test extracts TOP-LEVEL prefixes, so 'pool/failover-gap' is a dead entry.
     prefixes: [],
-    description: 'Single-machine failover-gap detector — status snapshot for the "no failover target for active autonomous work" guard (single-machine WHILE active autonomous runs → ONE deduped HIGH attention item). Dev-gated dark on the fleet (503 when off); signal-only.',
+    description: 'Can another machine take over? Read on the leading machine: every other machine with ready yes / no / unknown and the reason (it may not lead, has no Telegram key, no record of the owner, no usable AI account, is offline). No ready one for fifteen minutes → ONE line to the owner, closed by itself. Dev-gated dark on the fleet (503 when off); signal-only.',
     build: ({ ctx }) => ({
       configured: !!(ctx.getSingleMachineFailoverGap?.() ?? null),
       endpoints: ['GET /pool/failover-gap'],
