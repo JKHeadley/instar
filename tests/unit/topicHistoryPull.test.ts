@@ -1,5 +1,9 @@
 /** Moved-conversation history: the serve-side caps and the signed-then-bearer order. */
 import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import {
   createTopicHistoryPullHandler,
   pullMovedTopicHistory,
@@ -97,6 +101,24 @@ describe('topic-history-pull, shape: pool', () => {
     expect(seen).toEqual([{ topic: 5, limit: TOPIC_HISTORY_POOL_MAX_MESSAGES, before: 1_700_000_000_000, beforeMessageId: 9 }]);
     expect(await h({ topic: 5, beforeMessageId: 9 })).toEqual({ ok: false, reason: 'malformed', shape: 'pool' });
     expect(await createTopicHistoryPoolHandler({ clean, readPool: null })({ topic: 5 })).toEqual({ ok: false, reason: 'no-telegram', shape: 'pool' });
+  });
+
+  it('without Telegram it says whether old messages may still be here', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-telegram-'));
+    try {
+      const old = path.join(dir, 'old.jsonl');
+      const empty = path.join(dir, 'empty.jsonl');
+      fs.writeFileSync(old, '{}\n');
+      fs.writeFileSync(empty, '');
+      const say = (messageFile: string) => createTopicHistoryPoolHandler({ clean, readPool: null, messageFile })({ topic: 5 });
+      expect(await say(path.join(dir, 'never.jsonl'))).toEqual({ ok: false, reason: 'no-telegram', shape: 'pool', files: 0 });
+      expect(await say(empty)).toEqual({ ok: false, reason: 'no-telegram', shape: 'pool', files: 0 });
+      expect(await say(old)).toEqual({ ok: false, reason: 'telegram-off', shape: 'pool' });
+      // A place that cannot be looked at is not called empty.
+      expect(await say(path.join(old, 'inside.jsonl'))).toEqual({ ok: false, reason: 'telegram-off', shape: 'pool' });
+    } finally {
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/topicHistoryPull.test.ts' });
+    }
   });
 
   it('a capped answer keeps the newest rows and returns truncated with the oldest cursor', async () => {

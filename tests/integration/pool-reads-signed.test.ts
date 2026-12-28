@@ -282,6 +282,49 @@ describe('signed pool reads between machines with different tokens', () => {
     expect(status.body.bearerFallbackNeededBy).toEqual([{ machineId: SERVER, kinds: ['transcript', 'list'] }]);
   });
 
+  describe('a machine without Telegram', () => {
+    type Pool = { failed: Array<{ machineId: string; error: string }>; waiting?: unknown; readAgainMs?: number };
+    const withoutTelegram = (messageFile?: string) => createTopicHistoryPoolHandler({ clean: (t) => t, readPool: null, messageFile });
+    async function pair(first: ReturnType<typeof createTopicHistoryPoolHandler>) {
+      const dir = fs.mkdtempSync(path.join(base(), 'prs-n-'));
+      const at = { serve: first, dir };
+      const app = express();
+      app.use(express.json());
+      app.use(createRoutes({ config: { authToken: 'server-token-secret-value', stateDir: dir, port: 0 }, stateDir: dir,
+        meshRpcDispatcher: dispatcherFor(SERVER, [ASKER], { 'topic-history-pull': (c) => at.serve(c as never) }) } as never));
+      const a = await askingMachine({ server: await listen(app, dir), peerVersion: '1.3.1700' });
+      const chat = async (q = '') => (await a.get(`/telegram/topics/${TOPIC}/messages?scope=pool&limit=50&waiting=1${q}`)).body as { messages: Array<{ eventId?: string }>; pool: Pool };
+      return { at, chat };
+    }
+
+    it('is not called missing when it holds no messages, and what it gave before is gone', async () => {
+      const { at, chat } = await pair(createTopicHistoryPoolHandler({ clean: (t) => t, readPool: async () => historyRows }));
+      expect((await chat()).messages.map((m) => m.eventId)).toEqual(['ev-5']);
+      at.serve = withoutTelegram(path.join(at.dir, 'telegram-messages.jsonl'));
+      for (const page of [await chat(), await chat('&before=1800000000000')]) {
+        expect(page.pool.failed).toEqual([]);
+        expect(page.pool).not.toHaveProperty('waiting');
+        expect(page.messages).toEqual([]);
+      }
+    });
+
+    it('stays named while its old message file is there', async () => {
+      const { at, chat } = await pair(withoutTelegram());
+      const file = path.join(at.dir, 'telegram-messages.jsonl');
+      fs.writeFileSync(file, '{}\n');
+      at.serve = withoutTelegram(file);
+      expect((await chat()).pool.failed).toEqual([{ machineId: SERVER, error: 'telegram-off' }]);
+      expect((await chat('&before=1800000000000')).pool.failed).toEqual([{ machineId: SERVER, error: 'telegram-off' }]);
+    });
+
+    it('stays named when an older version cannot say whether it holds messages, and nobody is asked to read again for it', async () => {
+      const { chat } = await pair(withoutTelegram());
+      const { pool } = await chat();
+      expect(pool.failed).toEqual([{ machineId: SERVER, error: 'no-telegram' }]);
+      expect(pool).not.toHaveProperty('readAgainMs');
+    });
+  });
+
   it('returns local history with a named deadline even when signed transport never settles', async () => {
     const server = await servingMachine({ verbs: 'new' });
     const asker = await askingMachine({ server, localHistory: historyRows, meshSignedRead: () => new Promise(() => {}) });

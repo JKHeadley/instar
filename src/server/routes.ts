@@ -303,7 +303,7 @@ import fs from 'node:fs';
 import { findSessionTranscriptFile, sessionConversations, readTranscriptAnswer, parseTranscriptQuery, SESSION_TRANSCRIPT_PULL_MAX_BYTES, SESSION_TRANSCRIPT_PULL_TIMEOUT_MS } from '../core/sessionTranscriptPull.js';
 import { resolveTranscriptAudience, TRANSCRIPT_AUDIENCE_SENTENCES, type TranscriptAudienceVerdict } from '../core/transcriptAudience.js';
 import { SignedReadCapability, signedThenBearer, BearerReadRefused, PeerVersionFloor, versionAtLeast } from '../core/poolSignedReads.js';
-import { TOPIC_HISTORY_POOL_MAX_MESSAGES, TOPIC_HISTORY_POOL_TIMEOUT_MS, poolRowId } from '../core/topicHistoryPull.js';
+import { TOPIC_HISTORY_POOL_MAX_MESSAGES, TOPIC_HISTORY_POOL_TIMEOUT_MS, poolRowId, saysItHoldsNone } from '../core/topicHistoryPull.js';
 import { resolveFrameworkTranscriptPath } from '../core/FrameworkSessionStore.js';
 import { boundedHead, BOUNDED_INPUT_MIN_CHARS } from '../core/boundedInput.js';
 import { SESSION_HISTORY_MESSAGE_CHARS } from '../memory/TopicMemory.js';
@@ -26133,6 +26133,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         signed: ctx.meshSignedRead ? () => ctx.meshSignedRead!(p.machineId, command, remainingMs()) : null,
         accept: (result) => {
           const b = result as Record<string, unknown> | null;
+          if (b && saysItHoldsNone(b)) return { messages: [] };
           if (!b || b.ok !== true) return String(b?.reason ?? 'refused');
           return { messages: b.messages, truncated: b.truncated, oldest: b.oldest, rowTruncated: b.rowTruncated };
         },
