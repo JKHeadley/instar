@@ -85,6 +85,7 @@ export class MessageFormatter {
       lines.push(`Reply: Use the threadline_send MCP tool with the sender's agentId and threadId to reply.`);
     }
     lines.push(`Message ID: ${message.id}`);
+    lines.push('Whole letter: GET /messages/ + its first 8 characters');
     lines.push(DELIMITER);
 
     return lines.join('\n');

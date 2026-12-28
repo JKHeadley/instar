@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "slug": "group-short-numbers-subfolders-computer-and-last-text",
+  "sessionId": "1d70348d-301c-4813-ab3e-4c238d4c0cd3",
+  "timestamp": "2026-12-28T20:41:30.830Z",
+  "artifactPath": "upgrades/side-effects/group-short-numbers-subfolders-computer-and-last-text.md",
+  "artifactSha256": "d15804efa963048fcf884045ff36be199ff8702fa7ed4fc97c7f1981c5fce661",
+  "coveredFiles": [
+    ".claude/skills/autonomous/hooks/autonomous-stop-hook.sh",
+    "dashboard/console/machines.js",
+    "dashboard/console/notifications.js",
+    "src/core/PostUpdateMigrator.ts",
+    "src/data/awareness/autonomous-stop-text.md",
+    "src/localVerify/PlannedGapStore.ts",
+    "src/messaging/MessageFormatter.ts",
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/MessageStore.ts",
+    "src/messaging/types.ts",
+    "src/server/purposeReviewServiceRuntime.ts",
+    "src/server/routes.ts",
+    "tests/e2e/messaging-lifecycle.test.ts",
+    "tests/e2e/purpose-review-alive.test.ts",
+    "tests/integration/messaging-routes.test.ts",
+    "tests/unit/autonomous-stop-hook-notify.test.ts",
+    "tests/unit/console-machine-parts.test.ts",
+    "tests/unit/console-notifications-partial.test.ts",
+    "tests/unit/console-notifications-tiles.test.ts",
+    "tests/unit/localVerify/PlannedGapStore.test.ts",
+    "tests/unit/message-formatter.test.ts",
+    "tests/unit/message-store.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing address that accepts a shorter form of a number, one store that moves old read files by a single rename, one link on a page, and one line in a local log.",
+  "eli16Path": "upgrades/side-effects/short-numbers-subfolders-computer-and-last-text.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-short-numbers-subfolders-computer-and-last-text.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "76796f5c28c88b06a7728ba84ced60d41e0d3665e32cfbe1e50babf149f1ed5b",
+    "excludedPaths": [],
+    "withheldPathCount": 13,
+    "checkedAt": "2026-12-28T20:41:32.444Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The pass that runs today moves read messages that are older than two days into subfolders, at most 300 in a pass, and deletes nothing."
+  }
+}

@@ -9361,6 +9361,11 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       'skills/autonomous/hooks/autonomous-stop-hook.sh (one message for a stuck run, naming one need)',
       ['d7b6eea54c16629ee8a2b23b64a4b3cf56cc5c70034da138550108e3d046bd1d'],
     );
+    upgradeStockStopHook(
+      'STOP_TEXT_RESULT',
+      'skills/autonomous/hooks/autonomous-stop-hook.sh (whether the last text of a run arrived stands in a log)',
+      ['24423c2901f0a06cb4b240141cc2cb7a9ac599bddd9809840166898e9f04869b'],
+    );
     // setup-autonomous.sh marker bumped through `W32_PREPARING_LIVENESS`: the bundled
     // setup now ALSO auto-delegates to native /goal for CODEX agents (the prior native /goal
     // wiring was gated on `claude --version >= 2.1.139`, which is empty for a codex agent, so

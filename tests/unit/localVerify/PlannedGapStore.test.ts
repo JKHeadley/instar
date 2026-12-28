@@ -531,7 +531,7 @@ describe('Daily alarm: reported, never refused', () => {
 });
 
 describe('messageStoreApprovalResolver', () => {
-  function writeMessage(stateDir: string, sub: 'store' | 'archive', id: string, phase: string, from: { session: string; machine: string }, body: string) {
+  function writeMessage(stateDir: string, sub: 'store' | 'store/ab' | 'archive', id: string, phase: string, from: { session: string; machine: string }, body: string) {
     const dir = path.join(stateDir, 'messages', sub);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({
@@ -552,6 +552,20 @@ describe('messageStoreApprovalResolver', () => {
     expect(r('m-3')).toMatchObject({ delivered: false });
     expect(r('missing')).toBeNull();
     expect(r('../etc/passwd')).toBeNull();
+  });
+
+  it('reads a message that moved to its subfolder with the same checks as before', () => {
+    const stateDir = tmpState();
+    const booking = bodyFor('PG-g1', M1, START, END);
+    writeMessage(stateDir, 'store/ab', 'ab-1', 'read', { session: BOOKER, machine: BOOKER_MACHINE }, booking);
+    writeMessage(stateDir, 'store/ab', 'ab-2', 'read', { session: BOOKER, machine: BOOKER_MACHINE }, 'Not approved.');
+    writeMessage(stateDir, 'store/ab', 'ab-3', 'read', { session: 'someone-else', machine: BOOKER_MACHINE }, booking);
+    const r = messageStoreApprovalResolver(stateDir);
+    const verdict = (approvalMessageId: string) => validateGap({ ...gap(), approvalMessageId }, r, { bookerSession: BOOKER });
+    expect(verdict('ab-1')).toEqual({ binding: true });
+    expect(verdict('ab-2')).toEqual({ binding: false, reason: 'approval-body-mismatch' });
+    expect(verdict('ab-3').binding).toBe(false);
+    expect(r('ab')).toBeNull();
   });
 });
 

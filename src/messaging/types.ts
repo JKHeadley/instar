@@ -591,6 +591,9 @@ export interface IMessageStore {
    */
   markManyUndelivered(messageIds: string[], chunkSize?: number): Promise<number>;
 
+  /** Ids of the newest messages that begin with these characters; null when no index can say. */
+  findIdsByStart?(start: string): Promise<string[] | null>;
+
   /** Query inbox messages with filters */
   queryInbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]>;
 
@@ -717,6 +720,9 @@ export interface IMessageRouter {
 
   /** Get a single message by ID */
   getMessage(messageId: string): Promise<MessageEnvelope | null>;
+
+  /** Ids of the newest messages that begin with these characters; null when no index can say. */
+  findMessageIds?(start: string): Promise<string[] | null>;
 
   /** Query inbox messages for an agent */
   getInbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]>;
