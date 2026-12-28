@@ -1309,7 +1309,7 @@ export const PR_LINK_REVIEW_SECTION_BODY = `When a reply I send (Telegram, Slack
  * a paragraph opening with the ASK_LINKS_CLAUDEMD_MARKER phrase is replaced).
  */
 export const ASK_LINKS_CLAUDEMD_MARKER = '**Every ask carries its links.**';
-export const ASK_LINKS_CLAUDEMD_SECTION = `**Every ask carries its links.** When a message needs the operator to review, approve or decide, end it with a short *What I need from you* section: one line per ask in plain words, a working link to each item (check it opens first; a private view for private content), and the exact reply that settles it. An authority grant links to its Approve/Decline page instead of a reply.`;
+export const ASK_LINKS_CLAUDEMD_SECTION = `**Every ask carries its links.** When a message needs the operator to review, approve or decide, end it with a short *What I need from you* section: one line per ask in plain words, a working link to each item (check it opens first; a private view for private content), and the exact reply that settles it. An authority grant links to its Approve/Decline page instead of a reply. **One question per message, with its answers as buttons:** in Telegram, a section that ends with *Reply "yes, order it" or "no"* gets those answers as buttons under the message by itself, and a tap reaches me as that typed answer. Or I name 1 to 4 answers with \`--answer\` before the topic id; for a step at a device: \`--answer Done --answer "Not now"\`. A question that needs the owner's own words, such as a time or a name, gets no buttons. A tap is a typed yes and no more: what needs Face ID or the PIN still does.`;
 export const SURFACE_REFERRAL_CLAUDEMD_SECTION = `**Sending the operator to a page: link, words, and look first.** A message that sends the operator to a dashboard, console or app page carries a direct link and the exact words they will see there in quotes, and I load that link at their screen size (1280x728 and 390x844) and read the first screen before sending. The outbound gate nudges (\`B22_SURFACE_REFERRAL\`) until that holds: after loading the page, resend with \`--tone-complied B22_SURFACE_REFERRAL\` (its flags go before the topic id). If it cannot be loaded from here, override with \`--tone-ack\` and the reason. Anything that needs the operator also belongs on the first screen of its page and in the Needs-you list, through \`dashboard/console/needs-model.js\`.`;
 /** The sentence the section used before the Needs-you list replaced Home (work-front-doors.md §7 stage 1); migrated in place. */
 export const SURFACE_REFERRAL_OLD_NEEDS_WORDING = 'belongs on the first screen of its page and in Home\'s count, through';
@@ -28710,6 +28710,8 @@ main().catch(function () {
     '7c17a77dfca9154ad640d9bf15b7bf8f9ec5ab13e7917eddb7f17459aa68cd02',
     // Shipped before the relay could prove a cut request reached only the boot beacon.
     '86cb7afb0f31d9440d4d6bb96fe6f7a4ee2e828b8cd33a7669fcaf6390d58623',
+    // Shipped before a question could name its possible answers as buttons (--answer).
+    'b65db0692ab2cb7e87943f02f6f2d97ee2330ef92bc46960532df7661a4a4d1c',
   ]);
 
   /**

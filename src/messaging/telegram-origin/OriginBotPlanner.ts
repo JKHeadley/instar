@@ -126,8 +126,10 @@ export function planBotOrigin(input: { method: string; accountId: string; params
   if (chunks.length > 1 && input.method !== 'sendMessage') throw new TelegramOriginHoldError('revision-or-caption-too-long');
   if (chunks.length > (input.maxChildren ?? 100)) throw new TelegramOriginHoldError('child-capacity');
   let offset = 0;
-  const children = chunks.map(chunk => {
+  const children = chunks.map((chunk, part) => {
     const childParams: BotParameters = { ...params, [field]: chunk + (footer ? `\n\n${renderedFooter}` : '') };
+    // Buttons belong to the whole message, so they stand once, under its last part.
+    if (part < chunks.length - 1) delete childParams.reply_markup;
     const entityKey = field === 'caption' ? 'caption_entities' : 'entities';
     if (Array.isArray(params[entityKey]) && chunks.length > 1) {
       childParams[entityKey] = params[entityKey].flatMap(e => {
