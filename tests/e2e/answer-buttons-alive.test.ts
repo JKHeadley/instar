@@ -16,7 +16,18 @@ import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER, LIFELINE_INGRESS_CALLER_HEADER, LIFELINE_INGRESS_CALLER_SERVER_SELF } from '../../src/core/LifelineIngressSecret.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
+import * as agyWiring from '../../src/commands/antigravityWiring.js';
+import { wireTelegramRouting } from '../../src/commands/server.js';
 import type { Message } from '../../src/core/types.js';
+
+vi.mock('../../src/core/IdentityRenderer.js', async (original) => ({
+  ...await original<typeof import('../../src/core/IdentityRenderer.js')>(),
+  ensureFrameworkIdentityFile: () => null,
+}));
+vi.mock('../../src/messaging/shared/telegramInboundFiles.js', async (original) => ({
+  ...await original<typeof import('../../src/messaging/shared/telegramInboundFiles.js')>(),
+  getTelegramInboundDir: () => stateDir,
+}));
 
 const OWNER = 555001, GROUP = -1001234567890, TOPIC = 42, AUTH = 'answers-token';
 let tmp: string; let stateDir: string; let app: express.Express; let n: number;
@@ -25,7 +36,7 @@ let calls: Array<{ m: string; p: Record<string, any> }>; let heard: Message[]; l
 function boot(): void {
   tg = new TelegramAdapter({ token: '99:test', chatId: String(GROUP), ownerUserId: OWNER, authorizedUserIds: [OWNER] } as never, stateDir);
   (tg as unknown as { apiCall: unknown }).apiCall = async (m: string, p: Record<string, unknown>) => { calls.push({ m, p }); if (refused.includes(m)) throw new Error('(400) refused'); return { message_id: m === 'sendMessage' ? 700 + n++ : 1 }; };
-  tg.onTopicMessage = (m) => { if (broken) throw new Error('no way through'); heard.push(m); };
+  tg.onTopicMessage = async (m) => { if (broken) return 'failed' as const; heard.push(m); return 'delivered' as const; };
   app = express(); app.use(express.json());
   app.use('/', createRoutes({
     config: { projectName: 'answers', projectDir: tmp, stateDir, port: 0, authToken: AUTH, messaging: [{ type: 'telegram', config: { chatId: String(GROUP) } }], sessions: {}, scheduler: {} },
@@ -39,12 +50,12 @@ beforeEach(() => {
   ProcessIntegrity.reset(); ProcessIntegrity.initialize('1.3.500', null);
   n = 0; calls = []; heard = []; broken = false; refused = []; boot();
 });
-afterEach(() => { ProcessIntegrity.reset(); SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/e2e/answer-buttons-alive.test.ts' }); });
+afterEach(() => { vi.restoreAllMocks(); ProcessIntegrity.reset(); SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/e2e/answer-buttons-alive.test.ts' }); });
 
 async function ask(text: string, metadata?: Record<string, unknown>) {
   const r = await request(app).post(`/telegram/reply/${TOPIC}`).set('Authorization', `Bearer ${AUTH}`).send({ text, ...(metadata ? { metadata } : {}) });
   const sent = calls.filter((c) => c.m === 'sendMessage').at(-1)?.p;
-  return { r, id: r.body.messageId as number, text, rows: sent?.reply_markup?.inline_keyboard as Array<Array<{ text: string; callback_data: string }>> | undefined };
+  return { r, id: r.body.messageId as number, text: String(sent?.text ?? text), rows: sent?.reply_markup?.inline_keyboard as Array<Array<{ text: string; callback_data: string }>> | undefined };
 }
 type Asked = Awaited<ReturnType<typeof ask>>;
 function tap(q: Asked, word: string, over: Record<string, unknown> = {}, self = false) {
@@ -59,10 +70,164 @@ const toast = () => calls.filter((c) => c.m === 'answerCallbackQuery').at(-1)?.p
 const CLOSED = 'This question was already answered, so nothing changed. You can still type.';
 const LAMP = 'The old lamp broke.\n\nWhat I need from you\nBuy a new lamp? Reply "yes, buy it" or "no".';
 
+function routeToSession(live: boolean, injectTelegramMessage = vi.fn(() => true)) {
+  vi.spyOn(tg, 'getSessionForTopic').mockReturnValue(live ? 'test-session' : null);
+  vi.spyOn(tg, 'getTopicName').mockReturnValue('Garden');
+  vi.spyOn(tg, 'trackMessageInjection').mockImplementation(() => {});
+  const spawnInteractiveSession = vi.fn(async (_input: string, _name: string, _options: unknown) => { throw new Error('Session limit (3) reached'); });
+  wireTelegramRouting(tg, {
+    isSessionAlive: () => live, requiresCodexGenerationRespawn: () => false,
+    registerMemoryInboundFile: (key: string, file: string) => {
+      expect(key).toBe(`telegram:${TOPIC}`);
+      expect(path.dirname(file)).toBe(stateDir);
+      expect(fs.statSync(file).size).toBeGreaterThan(500);
+    },
+    injectTelegramMessage, spawnInteractiveSession,
+  } as never);
+  return { injectTelegramMessage, spawnInteractiveSession };
+}
+
 describe('answers as buttons', () => {
+  it('a refused paste keeps the question open across restart and another tap reaches the session once', async () => {
+    const q = await ask(LAMP);
+    const failed = routeToSession(true, vi.fn(() => false));
+    expect((await tap(q, 'no')).body.answerTap).toBe('failed');
+    expect(failed.injectTelegramMessage).toHaveBeenCalledOnce();
+    expect(failed.injectTelegramMessage.mock.calls[0].at(-1)).toMatchObject({ answerTap: true });
+    expect(toast()).toBe("Your tap didn't arrive. Please write your answer.");
+    expect(calls.filter(c => c.m === 'sendMessage')).toHaveLength(1);
+    expect(calls.some(c => c.m.startsWith('editMessage'))).toBe(false);
+    boot();
+    const next = routeToSession(true);
+    const same = { callbackQueryId: 'one-tap' };
+    expect((await tap(q, 'no', same)).body.answerTap).toBe('delivered');
+    expect((await tap(q, 'no', same)).body.deduped).toBe(true);
+    expect(next.injectTelegramMessage).toHaveBeenCalledOnce();
+    expect(toast()).toBe('You answered: no');
+  });
+
+  it('a typed message through polling still reaches the live session once', async () => {
+    const { injectTelegramMessage } = routeToSession(true);
+    const poll = tg as unknown as { processUpdate(update: unknown): Promise<void> };
+    await poll.processUpdate({ update_id: 23, message: { message_id: 120, from: { id: OWNER, is_bot: false, first_name: 'Robin' },
+      chat: { id: GROUP, type: 'supergroup' }, message_thread_id: TOPIC, date: Math.floor(Date.now() / 1000), text: 'The gate is open' } });
+    expect(injectTelegramMessage).toHaveBeenCalledOnce();
+  });
+
+  it('a held start is queued for the account reset', async () => {
+    const q = await ask(LAMP);
+    const held = vi.spyOn(agyWiring, 'agyHeldInCapacityWait').mockResolvedValue(true);
+    const { spawnInteractiveSession } = routeToSession(false);
+    expect((await tap(q, 'no')).body.answerTap).toBe('queued');
+    expect(spawnInteractiveSession).toHaveBeenCalledOnce();
+    expect(held).toHaveBeenCalledOnce();
+    expect(toast()).toBe("Got your answer. I'll read it soon.");
+  });
+
+  it('a remote receipt says only that the answer is on its way', async () => {
+    const q = await ask(LAMP);
+    tg.onTopicMessage = async () => 'forwarded' as const;
+    expect((await tap(q, 'no')).body.answerTap).toBe('forwarded');
+    expect(toast()).toBe('Your answer is on its way.');
+    expect(calls.at(-1)?.p.text).toBe(LAMP + '\n\nYour answer is on its way.');
+    const source = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf8');
+    const remote = source.split('if (isRemotelyHandled(outcome, _meshSelfId)) {')[1].split('\n        }')[0];
+    expect(remote).toContain("return tap ? 'forwarded' : undefined;");
+  });
+
+  it('a command already handled before injection is complete', async () => {
+    const { injectTelegramMessage } = routeToSession(true);
+    vi.spyOn(tg, 'handleCommand').mockResolvedValue(true);
+    const handle = tg.onTopicMessage as unknown as (m: Message, tap: boolean) => Promise<unknown>;
+    const result = await handle({ id: 'tg-11', userId: String(OWNER), content: '/status',
+      channel: { type: 'telegram', identifier: String(TOPIC) }, receivedAt: new Date().toISOString(),
+      metadata: { messageThreadId: TOPIC, telegramUserId: OWNER, firstName: 'Robin' } } as Message, true);
+    expect(result).toBe('handled');
+    expect(injectTelegramMessage).not.toHaveBeenCalled();
+  });
+
+  it('a polled tap also waits for the real paste result', async () => {
+    const q = await ask(LAMP);
+    const { injectTelegramMessage } = routeToSession(true, vi.fn(() => false));
+    const poll = tg as unknown as { processUpdate(update: unknown): Promise<void> };
+    await poll.processUpdate({ update_id: 22, callback_query: {
+      id: 'polled', data: 'qa:1', from: { id: OWNER, is_bot: false, first_name: 'Robin' },
+      message: { message_id: q.id, message_thread_id: TOPIC, chat: { id: GROUP, type: 'supergroup' },
+        text: q.text, entities: [], reply_markup: { inline_keyboard: q.rows } },
+    } });
+    expect(injectTelegramMessage).toHaveBeenCalledOnce();
+    expect(toast()).toBe("Your tap didn't arrive. Please write your answer.");
+    expect(calls.some(c => c.m.startsWith('editMessage'))).toBe(false);
+  });
+
+  it('a failed session start returns one failure and leaves both buttons', async () => {
+    const q = await ask(LAMP);
+    const { spawnInteractiveSession } = routeToSession(false);
+    expect((await tap(q, 'no')).body.answerTap).toBe('failed');
+    expect(spawnInteractiveSession).toHaveBeenCalledOnce();
+    expect(spawnInteractiveSession.mock.calls[0][2]).toMatchObject({ awaitInitialInjection: true, answerTap: true });
+    expect(toast()).toBe("Your tap didn't arrive. Please write your answer.");
+    expect(calls.some(c => c.m.startsWith('editMessage'))).toBe(false);
+  });
+
+  it('a second tap while the first is in flight cannot deliver again and custody is not an answer', async () => {
+    const q = await ask(LAMP);
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const accept = vi.fn(async () => { await pending; return 'queued' as const; });
+    tg.onTopicMessage = accept;
+    const first = tap(q, 'no').then(r => r.body.answerTap);
+    await vi.waitFor(() => expect(accept).toHaveBeenCalledOnce());
+    const second = await tap(q, 'yes, buy it');
+    finish();
+    expect(await first).toBe('queued');
+    expect(second.body.answerTap).toBe('refused');
+    expect(accept).toHaveBeenCalledOnce();
+    expect(toast()).toBe("Got your answer. I'll read it soon.");
+    expect(calls.at(-1)?.p.text).toContain("Got your answer. I'll read it as soon as I'm back.");
+    expect(calls.some(c => c.p.text?.includes('You answered:'))).toBe(false);
+  });
+
+  it('a minute without a result warns once and late success closes the question across restart', async () => {
+    const q = await ask(LAMP);
+    const notice = vi.spyOn(tg, 'sendToTopic').mockResolvedValue({ messageId: 101, topicId: TOPIC } as never);
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const deliver = vi.fn(async (a: { messageId: number; text: string }) => {
+      tg.logInboundMessage({ messageId: a.messageId, topicId: TOPIC, text: a.text, telegramUserId: OWNER,
+        timestamp: new Date().toISOString(), replyToMessageId: q.id });
+      await wait;
+      return 'delivered' as const;
+    });
+    vi.useFakeTimers();
+    try {
+      const start = tg.handleAnswerTap({ callbackQueryId: 'minute', data: 'qa:1', fromUserId: OWNER,
+        fromIsBot: false, chatId: GROUP, topicId: TOPIC, messageId: q.id, verified: true,
+        message: { text: q.text, reply_markup: { inline_keyboard: q.rows! } } }, deliver);
+      await vi.advanceTimersByTimeAsync(59_999);
+      const { end } = await start;
+      expect(notice).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(calls.some(c => c.m.startsWith('editMessage'))).toBe(false);
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(notice).toHaveBeenCalledOnce();
+      expect(notice.mock.calls[0][1]).toBe("I'm not sure yet that your tap arrived. If I don't reply in a few minutes, please write your answer.");
+      expect(await end).toBe('failed');
+      expect(deliver).toHaveBeenCalledOnce();
+      expect(calls.at(-1)?.p.text).toBe(LAMP + '\n\nYou answered: no');
+      expect(calls.at(-1)?.p.reply_markup).toEqual({ inline_keyboard: [] });
+    } finally { vi.useRealTimers(); }
+    expect((await tap(q, 'no')).body.answerTap).toBe('refused');
+    boot();
+    expect((await tap(q, 'no')).body.answerTap).toBe('refused');
+    expect(heard).toEqual([]);
+  });
+
   it('the tap arrives as the typed answer to that question, and the message shows it', async () => {
     const q = await ask(LAMP);
     expect(q.rows).toEqual([[{ text: 'yes, buy it', callback_data: 'qa:0' }], [{ text: 'no', callback_data: 'qa:1' }]]);
+    expect(q.text).toBe(LAMP + '\n\nTap an answer, or just write it.');
     expect(q.r.body.answers).toEqual(['yes, buy it', 'no']);
     expect((await tap(q, 'yes, buy it')).body).toEqual({ ok: true, answerTap: 'delivered' });
     expect(heard.map((m) => [m.content, m.metadata?.telegramUserId, m.metadata?.replyToMessageId, m.metadata?.forwarded])).toEqual([['yes, buy it', OWNER, q.id, false]]);
@@ -93,7 +258,7 @@ describe('answers as buttons', () => {
     const q = await ask(LAMP);
     broken = true;
     expect((await tap(q, 'no')).body).toEqual({ ok: false, answerTap: 'failed' });
-    expect(toast()).toBe('Your answer did not get through. Please type it, or tap again.');
+    expect(toast()).toBe("Your tap didn't arrive. Please write your answer.");
     expect(calls.filter((c) => c.m.startsWith('editMessage'))).toEqual([]);
     broken = false;
     expect((await tap(q, 'no')).body).toEqual({ ok: true, answerTap: 'delivered' });
