@@ -1,6 +1,6 @@
 import { deliverMaybeStop, maybeStop, type MaybeStop } from '../core/maybeStop.js';
 import { settleCard, tappedCard, type CardButton, type TapAnswer } from './settledCard.js';
-import { ANSWER_HISTORY_ROWS, ANSWER_TAP_PREFIX, ANSWER_TAP_TEXT, ANSWER_TAP_WAIT_MS, answerMarkup, answeredQuestions, tappedAnswer, type AnswerTapOutcome } from './answerButtons.js';
+import { acceptedTap, ANSWER_HINT, ANSWER_HISTORY_ROWS, ANSWER_TAP_PREFIX, ANSWER_TAP_TEXT, ANSWER_TAP_WAIT_MS, answerMarkup, answeredQuestions, tappedAnswer, type AnswerTapOutcome } from './answerButtons.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 import { UNREADABLE_KIND_NOTICES, isTelegramInboundStatusNotice, oversizedDocumentNotice, unreadableKind } from './userNotices.js';
 import { categoryForAttention } from './notificationCategories.js';
@@ -856,7 +856,7 @@ export class TelegramAdapter implements MessagingAdapter {
   private pendingPromises: Map<number, PendingPromise> = new Map(); // key = topicId
 
   // Topic message callback — fires on every incoming topic message
-  public onTopicMessage: ((message: Message) => void | Promise<void>) | null = null;
+  public onTopicMessage: ((message: Message, tap?: boolean) => void | Promise<void | AnswerTapOutcome>) | null = null;
 
   // Inbound media copy (docs/specs/mobile-native-chat-media.md §4.9): wired by the server only
   // when native app media is on. Called after a successful download with the local file; the
@@ -1237,8 +1237,8 @@ export class TelegramAdapter implements MessagingAdapter {
 
   /** Questions whose tap is being handed over right now: a second tap in that moment changes nothing. */
   private readonly answeringNow = new Set<string>();
-  /** Tapped answers that were written to the history but did not arrive: they answer nothing, so the buttons still work. */
-  private readonly lostTaps = new Set<number>();
+  /** Only accepted taps belong in the durable history that closes questions after a restart. */
+  private readonly pendingTapHistory = new Map<number, LogEntry | undefined>();
 
   /**
    * A tap on an answer under a question (`qa:`, answerButtons.ts). The owner's answer reaches the conversation as his typed
@@ -1260,36 +1260,72 @@ export class TelegramAdapter implements MessagingAdapter {
     const key = `${topicId}:${questionId}`;
     if (this.answeringNow.has(key)) return refuse(ANSWER_TAP_TEXT.onItsWay);
     const query = { id: String(t.callbackQueryId), from: { id: owner, first_name: '' }, message: { message_id: questionId, chat: { id: Number(t.chatId) }, ...t.message } } as NonNullable<TelegramUpdate['callback_query']>;
-    const history = this.getTopicHistory(topicId, ANSWER_HISTORY_ROWS).filter((r) => !this.lostTaps.has(r.messageId));
+    const suffix = '\n\n' + ANSWER_HINT;
+    if (query.message?.text?.endsWith(suffix)) query.message.text = query.message.text.slice(0, -suffix.length);
+    const history = this.getTopicHistory(topicId, ANSWER_HISTORY_ROWS);
     if (answeredQuestions(history, owner).has(questionId)) {
       const refused = await refuse(ANSWER_TAP_TEXT.closed);
       await this.settleTappedCard(query, { closed: ANSWER_TAP_TEXT.closedLine });
       return refused;
     }
     this.answeringNow.add(key);
-    const flat = t.message.text.replace(/\s+/g, ' ').trim();
+    const flat = (query.message?.text ?? t.message.text).replace(/\s+/g, ' ').trim();
     // The question stands at the end of a message, so the quote the session sees keeps the end.
     const quote = flat.length > REPLY_QUOTE_MAX_CHARS ? `…${flat.slice(1 - REPLY_QUOTE_MAX_CHARS)}` : flat;
     // A number no Telegram message has, minted as for an app message.
     const messageId = 2 ** 52 + randomInt(0, 2 ** 47);
     // A forwarded tap names no first name: the one his typed messages carry.
     const senderName = history.filter((r) => r.fromUser && Number(r.telegramUserId) === owner && r.senderName).at(-1)?.senderName;
+    // Bind the verified tap before either delivery path can throw, even in a busy topic.
+    this.selectivity?.observeInbound(topicId, messageId);
     let late = false;
+    let expired = false;
     const end = (async (): Promise<AnswerTapOutcome> => {
       try {
-        const outcome = await deliver({ text, topicId, messageId, questionId, quote, senderName })
+        this.pendingTapHistory.set(messageId, undefined);
+        let deadline: NodeJS.Timeout | undefined;
+        const delivery = Promise.resolve().then(() => deliver({ text, topicId, messageId, questionId, quote, senderName }))
           .catch((err: unknown) => { console.error(`[telegram] a tapped answer was not delivered: ${err instanceof Error ? err.message : String(err)}`); return 'failed' as const; });
-        if (outcome === 'delivered') {
-          if (!late) await say(`You answered: ${text}`);
-          await this.settleTappedCard(query, { line: `You answered: ${text}` });
+        // Bound the wait for feedback, not the delivery itself. Keep the question
+        // claimed until the one attempt settles, even after the timeout notice.
+        const lines = {
+          queued: ANSWER_TAP_TEXT.queuedLine,
+          forwarded: ANSWER_TAP_TEXT.onItsWay,
+          handled: 'Done.',
+          delivered: `You answered: ${text}`,
+        };
+        const settled = delivery.then(async outcome => {
+          const entry = this.pendingTapHistory.get(messageId);
+          this.pendingTapHistory.delete(messageId);
+          if (acceptedTap(outcome)) {
+            if (entry) this.appendToLog(entry);
+            if (expired) await this.settleTappedCard(query, { line: lines[outcome] });
+          }
+          return outcome;
+        }).finally(() => { if (expired) this.answeringNow.delete(key); });
+        const outcome = await Promise.race([settled, new Promise<'failed'>((resolve) => {
+          deadline = setTimeout(() => { expired = true; resolve('failed'); }, 5 * 60_000);
+        })]).finally(() => clearTimeout(deadline));
+        if (acceptedTap(outcome)) {
+          const line = lines[outcome];
+          if (!late) await say(outcome === 'queued' ? ANSWER_TAP_TEXT.queued : line);
+          await this.settleTappedCard(query, { line });
         } else {
-          this.lostTaps.add(messageId);
-          if (late) await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(topicId, ANSWER_TAP_TEXT.failed))
-            .catch((err: unknown) => { console.error(`[telegram] the owner was not told that his answer did not arrive: ${err instanceof Error ? err.message : String(err)}`); });
-          else await say(ANSWER_TAP_TEXT.failed);
+          if (!late) await say(ANSWER_TAP_TEXT.failed);
+          else if (!answeredQuestions(this.getTopicHistory(topicId, ANSWER_HISTORY_ROWS), owner).has(questionId)) {
+            const notice = expired ? ANSWER_TAP_TEXT.uncertain : ANSWER_TAP_TEXT.failed;
+            try {
+              const sent = await withNotificationEnvelope({
+                origin: 'automated', category: 'message-loss-notice', sourceContext: 'answer-tap', inboundMessageId: String(messageId),
+              }, () => this.sendToTopic(topicId, notice));
+              if (sent.messageId === undefined) console.error('[telegram] The answer tap notice was recorded without delivery.');
+            } catch {
+              console.error('[telegram] The answer tap notice could not be sent.');
+            }
+          }
         }
         return outcome;
-      } finally { this.answeringNow.delete(key); }
+      } finally { if (!expired) this.answeringNow.delete(key); }
     })();
     let timer: NodeJS.Timeout | undefined;
     const now = await Promise.race([end, new Promise<'pending'>((r) => { timer = setTimeout(() => { late = true; r('pending'); }, ANSWER_TAP_WAIT_MS); })]).finally(() => clearTimeout(timer));
@@ -5756,6 +5792,10 @@ export class TelegramAdapter implements MessagingAdapter {
   }
 
   private appendToLog(entry: LogEntry): void {
+    if (entry.fromUser && this.pendingTapHistory.has(entry.messageId)) {
+      this.pendingTapHistory.set(entry.messageId, entry);
+      return;
+    }
     this.seedMessageLogDedupe();
     const dedupeKey = this.messageLogDedupeKey(entry);
     if (this.loggedMessageKeys.has(dedupeKey)) return;
@@ -7407,7 +7447,7 @@ export class TelegramAdapter implements MessagingAdapter {
   }
 
   private readonly anonymousReplies = new Map<number, number>();
-  private async processUpdate(update: TelegramUpdate): Promise<void> {
+  private async processUpdate(update: TelegramUpdate, tap = false): Promise<void | AnswerTapOutcome> {
     const msg = update.message;
     const anonymous = anonymousAdminTopic(msg, this.config, this.anonymousReplies);
     if (anonymous === 'silent') return;
@@ -7422,11 +7462,11 @@ export class TelegramAdapter implements MessagingAdapter {
       const topicId = inboundTopicId(String(msg.chat.id), msg.message_thread_id ?? 1, this.topicSpace()) ?? 1;
       this.selectivity.observeInbound(topicId, msg.message_id, msg.from.id === this.getOwnerUserId() && !('forward_origin' in msg || 'forward_from' in msg || 'forward_date' in msg), msg.date * 1000);
       return notificationContext.run({ origin: 'automated', category: 'command-response',
-        sourceContext: 'telegram-inbound', inboundMessageId: String(msg.message_id) }, () => this.processUpdateDelivered(update));
+        sourceContext: 'telegram-inbound', inboundMessageId: String(msg.message_id) }, () => this.processUpdateDelivered(update, tap));
     }
-    return this.processUpdateDelivered(update);
+    return this.processUpdateDelivered(update, tap);
   }
-  private async processUpdateDelivered(update: TelegramUpdate): Promise<void> {
+  private async processUpdateDelivered(update: TelegramUpdate, tap = false): Promise<void | AnswerTapOutcome> {
     // Handle callback queries from inline keyboard buttons (Prompt Gate)
     if (update.callback_query) {
       await this.processCallbackQuery(update.callback_query);
@@ -7575,7 +7615,7 @@ export class TelegramAdapter implements MessagingAdapter {
     if (text.startsWith('/')) {
       const handled = await this.handleCommand(text, numericTopicId, msg.from.id,
         msg.chat.type === 'private' ? { privateChatId: msg.chat.id } : undefined);
-      if (handled) return;
+      if (handled) return tap ? 'handled' : undefined;
     }
 
     const replyToText = ownMessageReplyQuote(msg.reply_to_message, this.config.token);
@@ -7928,6 +7968,7 @@ export class TelegramAdapter implements MessagingAdapter {
         // routing acknowledgment so restart redrive cannot race an unsettled
         // single-agent cross-machine forward.
         if (possibleStop) deliverMaybeStop(message);
+        if (tap) return await this.onTopicMessage(message, true);
         await this.onTopicMessage(message);
       } catch (err) {
         console.error(`[telegram] Topic message handler error: ${err}`);
@@ -8474,9 +8515,9 @@ export class TelegramAdapter implements MessagingAdapter {
       const m = query.message;
       await this.handleAnswerTap({ callbackQueryId: query.id, data: query.data, fromUserId: query.from.id, fromIsBot: query.from.is_bot, chatId: m?.chat?.id,
         topicId: m?.message_thread_id, messageId: m?.message_id, verified: true, message: tappedCard({ text: m?.text, entities: m?.entities, rows: m?.reply_markup?.inline_keyboard }) }, async (a) => {
-        await this.processUpdate({ update_id: a.messageId, message: { message_id: a.messageId, from: query.from, chat: m!.chat, message_thread_id: m!.message_thread_id, date: Math.floor(Date.now() / 1000), text: a.text,
-          reply_to_message: { message_id: a.questionId, text: a.quote, from: { id: Number(String(this.config.token).split(':', 1)[0]), is_bot: true } } } } as unknown as TelegramUpdate);
-        return 'delivered';
+        const outcome = await this.processUpdate({ update_id: a.messageId, message: { message_id: a.messageId, from: query.from, chat: m!.chat, message_thread_id: m!.message_thread_id, date: Math.floor(Date.now() / 1000), text: a.text,
+          reply_to_message: { message_id: a.questionId, text: a.quote, from: { id: Number(String(this.config.token).split(':', 1)[0]), is_bot: true } } } } as unknown as TelegramUpdate, true);
+        return acceptedTap(outcome) ? outcome : 'failed';
       });
       return;
     }
