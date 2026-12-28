@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-push-check-start-in-a-small-folder",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T05:25:22.453Z",
+  "artifactPath": "upgrades/side-effects/group-push-check-start-in-a-small-folder.md",
+  "artifactSha256": "d83336f14439812a9921b09035a0c34686c6845c18197d9783d874149dd8a8d2",
+  "coveredFiles": [
+    "tests/unit/pre-push-gate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One case of one test file is replaced; no program file changes.",
+  "eli16Path": "upgrades/side-effects/push-check-start-in-a-small-folder.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-push-check-start-in-a-small-folder.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fba81e28c9da6362432f0d67ba640414167d279e35618c53f05221a9e1fa5fd9",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T05:25:22.590Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only a test changes; no action is added."
+  }
+}

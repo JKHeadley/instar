@@ -23,22 +23,6 @@ describe('Pre-push gate script', () => {
     expect(fs.existsSync(gatePath)).toBe(true);
   });
 
-  it('parses without crashing when invoked against the live repo state', () => {
-    // The gate's job is to surface errors as exit code 1 with messages, not
-    // to always pass against an arbitrary repo state. This test only asserts
-    // the script can be invoked end-to-end without a parse/import error —
-    // any exit code is acceptable. Detailed validation is covered by the
-    // integration tests in the second describe block.
-    const result = spawnSync('node', [gatePath], {
-      cwd: ROOT,
-      encoding: 'utf-8',
-    });
-    expect(result.status === 0 || result.status === 1).toBe(true);
-    // No stack trace = no syntax error / import error
-    const combined = `${result.stdout}\n${result.stderr}`;
-    expect(combined).not.toMatch(/SyntaxError|Cannot find module|TypeError/);
-  });
-
   it('delegates section + content validation to upgrade-guide-validator.mjs', () => {
     const content = fs.readFileSync(gatePath, 'utf-8');
     // The gate now imports validateGuideContent — the shared single source of
@@ -217,6 +201,15 @@ describe('Pre-push gate integration — malformed NEXT.md', () => {
     git('commit', '-m', 'feature branch');
     git('merge', '--no-edit', 'origin/main');
   }
+
+  // In the small folder, not on the live repository: there the script's two scans of the whole source took 47 s of every
+  // full run, and `npm run lint` runs both anyway. A parse or import error would end it before its last words.
+  it('runs to its end and says what is missing', () => {
+    const result = runGate();
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('No upgrade guide found');
+    expect(result.stdout).toContain('Fix these before pushing');
+  });
 
   it('ignores an inherited internal fragment when a fresh alias tracks the same main', () => {
     mergeMainWithStaleAlias();
