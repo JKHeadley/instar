@@ -1099,6 +1099,7 @@ export function projectChatTree(rows, data, hierarchy, chiefKey, sort, source) {
   const index = new Map(hierarchy);
   const effortRoots = new Map();
   const links = new Map();
+  const chiefChildren = new Map();
   const cards = new Map();
   for (const p of data?.projects || []) {
     const id = p?.conversationKey || p?.key;
@@ -1109,6 +1110,11 @@ export function projectChatTree(rows, data, hierarchy, chiefKey, sort, source) {
       cards.set(c.id, cards.has(c.id) ? null : root);
       const key = UUID.test(c.conversationKey) ? 'app:' + c.conversationKey : c.conversationKey;
       const row = byKey.get(key);
+      // Chief is a real parent but is never a project. Keep the parent for navigation.
+      if (chiefKey && row?.parent === chiefKey && key !== chiefKey && !projects.has(key)) {
+        const prior = chiefChildren.get(key);
+        chiefChildren.set(key, prior === undefined || prior === root ? root : null);
+      }
       if (row && key !== root && !row.parent && !projects.has(key)) byKey.set(key, { ...row, parent: root });
     }
   }
@@ -1138,7 +1144,8 @@ export function projectChatTree(rows, data, hierarchy, chiefKey, sort, source) {
       if (projects.has(root.key)) break;
     }
     const effort = hierarchy?.get(row.key) || hierarchy?.get(root.key);
-    const group = projects.has(root.key) ? index.get(root.key) : effortRoots.get(effort?.key) || effort;
+    const projectKey = projects.has(root.key) ? root.key : chiefChildren.get(root.key);
+    const group = projectKey ? index.get(projectKey) : effortRoots.get(effort?.key) || effort;
     if (group) index.set(row.key, group);
     else if (root !== row && !visited.has(root.key)) {
       const family = { key: 'family/' + root.key, title: root.title };

@@ -768,6 +768,38 @@ describe('conversation inbox', () => {
 });
 
 describe('Projects in Chats', () => {
+  it('places a Chief child and its replies once under the unique project named by its cards', () => {
+    const chief = 'telegram:10';
+    const key = 'app:' + UUID;
+    const rows = m.listRows({ conversations: [
+      { platform: 'telegram', id: 10, title: 'Chief' },
+      { platform: 'app', id: UUID, title: 'Plans', parentConversationKey: chief },
+      { platform: 'telegram', id: 31, title: 'Notes', parentConversationKey: key },
+      { platform: 'telegram', id: 32, title: 'Plans', parentConversationKey: chief },
+      { platform: 'telegram', id: 33, title: 'Other', parentConversationKey: 'telegram:21' },
+      { platform: 'telegram', id: 34, title: 'Unknown', parentConversationKey: 'telegram:99' },
+    ] });
+    const cards = [UUID, UUID, 'telegram:33', 'telegram:34', 'telegram:35'].map((conversationKey, i) => ({ id: 'wc_' + i, conversationKey }));
+    const first = { conversationKey: 'telegram:20', cards };
+    const second = { conversationKey: 'telegram:21', cards: [] };
+    const tree = m.projectChatTree(rows, { projects: [first, second] }, null, chief, 'recent', '');
+    expect(tree.index.get(key)?.key).toBe('project/telegram:20');
+    expect(tree.index.get('telegram:31')?.key).toBe('project/telegram:20');
+    expect(tree.visible.filter(r => r.key === key).length).toBe(1);
+    expect(tree.byKey.get(key)?.parent).toBe(chief);
+    expect(tree.index.has(chief)).toBe(false);
+    expect(tree.index.has('telegram:32')).toBe(false);
+    expect(tree.index.get('telegram:33')?.key).toBe('project/telegram:21');
+    expect(tree.index.has('telegram:34')).toBe(false);
+    expect(tree.byKey.has('telegram:35')).toBe(false);
+    const href = '#/work/chats?c=' + encodeURIComponent(key);
+    expect(m.projectRequest(tree, href, href)?.group).toBe('project/telegram:20');
+    const other = { ...second, cards: [{ id: 'wc_other', conversationKey: key }] };
+    for (const projects of [[first, other], [other, first]]) {
+      const ambiguous = m.projectChatTree(rows, { projects }, null, chief, 'recent', '');
+      expect(ambiguous.index.get(key)?.key).toBe('family/' + key);
+    }
+  });
   it('a chat with no verified name shows the unnamed label instead of its project title', () => {
     const projects = [{ conversationKey: 'telegram:99', title: 'Library project', conversationName: 'topic-99' }];
     const tree = m.projectChatTree([], { projects }, null, null, 'recent', '');
