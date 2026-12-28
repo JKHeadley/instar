@@ -21,10 +21,11 @@ function seed(root: string, text = beforeSkill) {
   return dir;
 }
 function migrator() { return new PostUpdateMigrator({ projectDir: home, stateDir: path.join(home, '.instar'), port: 4042, hasTelegram: false, projectName: 'experience-test' }); }
-function update() {
+function update(firstStep = false) {
   const m = migrator();
   // Exercise the real public ordering, isolating unrelated migrations (some inspect host services).
   for (const name of Object.getOwnPropertyNames(PostUpdateMigrator.prototype)) {
+    if (firstStep && name === 'migrateFirstStepReview') continue;
     if (name.startsWith('migrate') && !['migrate', 'migrateFeatureMaturationGate', 'migrateSpecExperienceReview'].includes(name)) vi.spyOn(m as any, name).mockImplementation(() => {});
   }
   return m.migrate();
@@ -174,5 +175,33 @@ describe('the required reviewer receives the substantive lens', () => {
     expect(text).toContain('Do not invent');
     expect(fs.readFileSync(path.join(source, 'SKILL.md'), 'utf8')).toContain(MARKER);
     expect(fs.readFileSync(path.join(source, 'templates/report.md'), 'utf8')).toContain('## Experience fit');
+  });
+});
+
+describe('first step inside the simplest route review', () => {
+  const sentence = 'Before committing to a design, name the smallest useful result, what an existing route cannot do, and what can still proceed if a step is held.';
+  const pilot = "Pilot (Chief of Staff 9845b503, 2026-11-30; on the next five specs, with permanence decided after the fifth): before implementation is committed, answer three questions in the spec's `## Related work` section beside the reuse, extend or set-aside decisions. What is the smallest useful result? Which existing route or simpler approach can answer the first question, and what concrete requirement would it fail? If one step is held, what useful work is still authorized now? Name the concrete requirement each rejected option fails. Record in the convergence report whether these answers changed the decision or the first step. This adds no review stage and no gate.";
+  const bundled = fs.readFileSync(path.join(source, 'SKILL.md'), 'utf8');
+  const previous = bundled.replace(sentence + '\n\n', '').replace('<!-- /INSTAR:SPEC_RELATED_WORK -->', pilot + '\n<!-- /INSTAR:SPEC_RELATED_WORK -->');
+  it.each([true, false])('updates the three copies once with an existing heading %s', heading => {
+    const start = heading ? previous : previous.replace(/^## Simplest robust route[\s\S]*?(?=^## Left behind$)/m, '');
+    const files = roots.map(root => path.join(seed(root, start + '\nMy closing note.\n'), 'SKILL.md'));
+    update(true);
+    const read = () => files.map(file => fs.readFileSync(file, 'utf8'));
+    const once = read();
+    for (const text of once) {
+      expect(text).toContain('## Simplest robust route\n\n' + sentence);
+      expect(text.split(sentence)).toHaveLength(2);
+      expect(text).not.toContain('9845b503');
+      expect(text).toContain('My closing note.');
+    }
+    update(true);
+    expect(read()).toEqual(once);
+  });
+  it('leaves a locally edited pilot alone', () => {
+    const local = previous.replace(pilot, pilot + ' Keep this local question.');
+    const file = path.join(seed('.instar', local), 'SKILL.md');
+    update(true);
+    expect(fs.readFileSync(file, 'utf8')).toBe(local);
   });
 });
