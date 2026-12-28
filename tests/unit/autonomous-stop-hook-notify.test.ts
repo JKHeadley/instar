@@ -19,6 +19,7 @@ import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { findPlainNoticeProblems } from '../../src/messaging/plainNoticeCheck.js';
 
 const rmrf = (p: string) => {
   try {
@@ -74,7 +75,19 @@ describe('Layer A — notify_terminal_stop wiring in the bundled hook', () => {
     // Each terminal-exit message is plain-English and references the run.
     for (const c of calls) {
       expect(c).toMatch(/autonomous run/i);
+      const goal = 'Repair the made-up report so that it is short enough for one page and everybody can read it on a phone';
+      const text = execFileSync('bash', ['-c', `${extractNotifyFns(src)}\nHB_NEEDED="the date of the made-up fair"\nnotify_terminal_stop() { printf %s "$1"; }\n${c}`], { encoding: 'utf8', env: { ...process.env, RUN_GOAL: goal } });
+      expect(text).toContain('Repair the made-up report so that it is short enough for one page and everybody…'); // cut at a word
+      expect(findPlainNoticeProblems(text)).toEqual([]);
     }
+  });
+
+  it('what the person is asked for keeps its link whole, also with a small limit for the other fields', () => {
+    const src = readHook();
+    const ask = (text: string) => execFileSync('bash', ['-c', `${src.slice(src.indexOf('hb_sanitize() {'), src.indexOf('# Inline credential leak scan'))}\nCD_MARKER_MAX_CHARS=500\nhb_needed "$ASK"`], { encoding: 'utf8', env: { ...process.env, ASK: text } });
+    const link = `http://127.0.0.1/${'made-up/'.repeat(12)}page`;
+    expect(ask(`${'word '.repeat(95)}${link}`)).toContain(link);
+    expect(ask(`${'word '.repeat(290)}${link}`)).toBe('word '.repeat(290).trim());
   });
 
   it('places a notify call before each terminal rm -f "$STATE_FILE"; exit pattern', () => {
@@ -122,6 +135,28 @@ describe('Layer A — notify_terminal_stop functional delivery (real extracted f
     const out = fs.readFileSync(recorded, 'utf8');
     expect(out).toContain('TOPIC=13481');
     expect(out).toContain('✅ done');
+  });
+
+  // The words are those of the reply script itself; its other lines can quote the message and must not be kept.
+  it.each([
+    ['arrived', '', 'echo "Sent 42 chars to topic $1"'],
+    ['not-sent', 'B28_ANSWERED_BEFORE', 'echo "ADVISORY — not sent yet, and the decision is YOURS" >&2; echo "  Rule: B28_ANSWERED_BEFORE" >&2; echo "  Issue: the made-up fair" >&2; exit 1'],
+    ['not-sent', 'HTTP 400', 'echo "Failed (HTTP 400): the made-up fair" >&2; exit 1'],
+    ['not-sent', 'duplicate', 'echo "NOT SENT — suppressed duplicate for topic $1; an identical message was already delivered"; exit 1'],
+    ['uncertain', 'HTTP 500', 'echo "Failed (HTTP 500): the made-up fair" >&2; exit 1'],
+    ['uncertain', 'HTTP 409', 'echo "Failed (HTTP 409): the made-up fair" >&2; exit 1'],
+    ['uncertain', 'HTTP 403', 'echo "Failed (HTTP 403): the made-up fair" >&2; echo "  (also: recovery queue persistence could not be verified; message was NOT reported as queued)" >&2; exit 1'],
+    ['uncertain', 'HTTP 408', 'echo "AMBIGUOUS (HTTP 408): server timed out" >&2'],
+    ['uncertain', '', 'echo "HELD — not delivered yet." >&2; exit 1'],
+    ['uncertain', '', 'exit 1'],
+  ])('the last text that is %s (%s) leaves one line without its words, and is sent once (case %#)', (result, reason, answer) => {
+    fs.writeFileSync(path.join(tmp, '.instar', 'scripts', 'telegram-reply.sh'), `#!/bin/bash\necho sent >> "${recorded}"; cat >/dev/null\n${answer}\n`);
+    runHelper({ REPORT_TOPIC: '1348', REPORT_CHANNEL: 'telegram', RUN_GOAL: 'x', RUN_ID: 'run-made-up' }, 'the made-up fair is planned');
+    const log = path.join(tmp, 'logs', 'autonomous-stop-text.jsonl');
+    const lines = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
+    expect(lines.map((l) => JSON.parse(l))).toEqual([{ ts: expect.any(String), topic: '1348', runId: 'run-made-up', result, reason }]);
+    expect(lines.join()).not.toContain('fair');
+    expect(fs.readFileSync(recorded, 'utf8')).toBe('sent\n');
   });
 
   it('is a no-op (no delivery) when there is no report topic', () => {

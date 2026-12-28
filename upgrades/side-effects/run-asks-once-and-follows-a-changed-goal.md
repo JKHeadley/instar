@@ -1,0 +1,41 @@
+# A run asks for one clear thing, sends no lists of files, and follows a changed goal: side effects
+
+**Change class:** correction — corrects: observed: read in the conversations of running agents on 27 December 2026, an autonomous run that could not finish sent the person a long list of file names, most of them not made by this run, and a run whose goal the person had changed was still judged by the old goal — surface: the messages of an autonomous run and the decision whether it is finished
+
+Tier 1. Runtime file: .claude/skills/autonomous/SKILL.md, .claude/skills/autonomous/hooks/autonomous-stop-hook.sh, src/commands/server.ts, src/core/AutonomousRunStore.ts, src/core/AutonomousSessions.ts, src/core/CompletionEvaluator.ts, src/core/PostUpdateMigrator.ts, src/core/ScopeAccretionRatifier.ts, src/core/ScopeAccretionSweep.ts, src/core/WriteDomainRegistry.ts, src/data/awareness/autonomous-goal-change.md, src/messaging/TelegramAdapter.ts, src/messaging/userNotices.ts, src/monitoring/AutonomousProgressHeartbeat.ts, src/scaffold/templates.ts, src/server/routes.ts. Test file: tests/unit/scope-accretion-sweep.test.ts, tests/unit/AutonomousProgressHeartbeat.test.ts, tests/unit/autonomous-stop-hook-notify.test.ts, tests/unit/autonomous-stop-hook-completion-discipline.test.ts, tests/unit/autonomous-stop-hook-scope-accretion.test.ts, tests/unit/autonomous-skill-checkbox-task-list.test.ts, tests/unit/CompletionEvaluator-completion-discipline.test.ts, tests/unit/write-domain-registry.test.ts, tests/integration/scope-accretion-routes.test.ts, tests/e2e/scope-accretion-lifecycle.test.ts, tests/e2e/autonomous-completion-discipline-lifecycle.test.ts.
+
+- **Harm removed.** Before an autonomous run may end, the server looks for documents the run made and did not finish. When it found some, the person got a list of file names and was asked to approve them. Nobody can answer that without knowing the work, and many of the files were older than the run. When a run was stuck, the person got two messages for it, full of words from inside the work. And when the person changed the goal in the conversation, the run went on being judged by the goal it had begun with, so it could not end.
+- **Smallest change.** Lists of files go to the log and to the session itself, never to the person. A file counts only when it changed since the run began. A run that is stuck sends one message, and that message names the one decision or the one missing thing, with a link if there is something to open. A run that ends with work of its own still open says so once: how many pieces, no names, and that the person can ask or have it go on. The goal of a running run can be changed, but only on a message of the person that the server itself has received. A run that works by day and has written nothing for three hours is asked, in its own session, to write a sentence or two itself.
+- **Left out on purpose.** The time at which a run ends, a stop, a pause and the check for unfinished documents stay. A run still cannot make its own goal easier. The approval with the PIN and the approval in the person's own words stay as they are. The question that the approval in words asks still names its documents; that is not part of this change.
+- **Over-block and under-block.** A list of files is still written into the log and given to the session, so nothing is lost for whoever repairs the work. An owner who wants to approve a list with the PIN still can.
+- **Failure.** If the server does not answer within eight seconds at the end of a run, the usual last line is sent and the open work stands only in the log. If the age of a file cannot be read, it is counted as before. If the run's file cannot be written, the new goal still counts on the server and the answer says that the file holds the old one. If the framework's own goal loop does not take the new goal, the answer says so and how to send it again.
+- **Does the server wait?** No. The new route reads and writes one small record. Looking at the age of a file is one short read for each changed file.
+- **Layer and authority.** Only the person's own message opens the way to a new goal. An agent's report that the person said so is not enough. The change never makes a run longer and never gives it more rights. The message with the list of files, which the approved design of this check asked for, becomes one sentence with a number; the session and the log have the list, and the text of that design is changed separately. See docs/signal-vs-authority.md.
+- **Multi-machine posture.** The goal can be changed on the machine that runs the work and has itself received the person's message. Where another machine receives the messages of the conversation, the change is refused with that reason and the refusal is written into the log.
+- **External surfaces.** No page is changed. Two messages for a stuck run become one, the list of files is gone from the conversation, and a run that leaves work open ends with one sentence about it.
+- **Rollback.** Reverting brings the lists and the two messages back and removes the route. A goal changed until then stays in its record; nothing has to be repaired.
+- LIVE: on with the installation
+
+## Seen before
+
+- **Searched:** every message that the stop of a run, the check for unfinished documents and the judge of a finished run send to a person, and every place that reads the registered goal.
+- **Who calls it:** the stop hook of a session, the route that judges a finished run, the route for the approval in words and the check every minute.
+- **Reused:** the record of the run, the way the server already takes the person's own messages for an approval, the existing judge, and the notice into a session. One route is new, no store and no timer.
+
+## Constitution check
+
+The check was run on this record on 27 December 2026, against 113 standards. The run named nine points; all are answered here.
+
+- **The state, not its symbol.** Kept as a limit. The age of a file proves only that it did not change before the run began. A file that somebody else changed meanwhile is still counted, as before this change. It costs the session a look and no longer reaches a person.
+- **Coherence between machines.** Right as a limit, and written here. On a machine that has not itself received the person's message the goal is not changed, and the reason is said. Taking another machine's word for it would open the way this check closes. Each refusal is in the log and is counted for fourteen days; one is enough to build the missing part.
+- **Intelligence infers.** Kept. The server decides nothing about the meaning. It asks only who wrote, where and when, and the judge reads every step of the goal with the words before the run may end.
+- **Work stops on its exit test.** Kept. The end time of a run is not touched by this change, with or without a changed goal.
+- **One need for a stuck run.** Kept. Two decisions that belong together are one question. If there are really two, the first answer starts the work again and the second question follows. A list of needs is what nobody could answer before.
+- **A report on a cadence.** Kept. The agent's own rhythm of reports stays. The reminder is only for a run by day that has written nothing for three hours, and it goes to the session, not to the person.
+- **One or two sentences.** Kept. The reminder asks for little so that it is written at once. A session that has more to say writes more.
+- **Never cut data silently.** Kept. The last twenty messages of the person since the run began are kept so that a goal can be changed on them. An older one is refused with a reason, and saying it again is enough. The words of every change that was made stay in full.
+- **No deferrals.** Kept. What the approved design wanted, that no run leaves work open in silence, stays: the person hears it in one sentence. Only the list and the second entry go. The text of the design is changed as one separate change with its own owner and a day, because a stamped design is not edited inside a change of code.
+
+## Framework generality
+
+The stop hook runs where a framework has one. For a run that is driven by the framework's own goal loop, the new goal is sent into that loop too, and the answer says so if that failed.

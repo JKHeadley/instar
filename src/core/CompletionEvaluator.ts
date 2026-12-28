@@ -159,7 +159,7 @@ export interface CompletionEvaluatorDeps {
 // promptId aggregates must never silently mix prompt semantics.
 // v4: server-owned wider topic-goal evidence and honest partial-scope checks.
 const PROMPT_VERSION = 'completion-eval-v4';
-const STOP_RATIONALE_PROMPT_VERSION = 'stop-rationale-v2';
+const STOP_RATIONALE_PROMPT_VERSION = 'stop-rationale-v3';
 
 // The bounded verdict spaces the two judges actually emit (parse()/
 // parseStopRationale() first-line tokens) — declared as `optionsPresented` on
@@ -496,7 +496,7 @@ export class CompletionEvaluator {
     if (signals?.stopKind === 'hard-blocker') {
       lines.push(
         'Respond on the FIRST line with exactly "STOP_OK" (genuinely external,',
-        'agent-unresolvable blocker) or "STOP_BLOCKED" (the blocker is buildable /',
+        'agent-unresolvable blocker, clearly named) or "STOP_BLOCKED" (the blocker is buildable /',
         'derivable / fetchable by the agent itself), then on the next line a',
         'one-sentence reason / steering. Nothing else.',
       );
@@ -600,6 +600,11 @@ export class CompletionEvaluator {
       'it and keep working). ONLY a genuinely external, agent-unresolvable residual — a',
       'credential that does not exist, a service that is down with no fallback, data that',
       'does not exist yet, an action a safety rule actually prohibits — is STOP_OK.',
+      'The person is told only the text of "what I would need to proceed". It must name ONE',
+      'decision or ONE missing thing in a whole sentence that somebody who has not followed',
+      'the work can answer, with the link to open if there is something to open. If it is',
+      'vague, names several things, or needs inside knowledge → STOP_BLOCKED, and say on the',
+      'second line how to write it; the agent can then try to stop again.',
     ].join('\n');
   }
 
