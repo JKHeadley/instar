@@ -60,6 +60,8 @@ describe('iMessage injection into tmux sessions', () => {
     const file = saved![2];
     expect(file.startsWith(path.join(projectDir, '.instar', 'telegram-inbound'))).toBe(true);
     expect(fs.readFileSync(file, 'utf-8')).toBe(`${tag} ${fits}A`);
+    // What the next session gets when this one ends without a reply.
+    expect(pendingInjections.get(SESSION)!.text).toBe(`${fits}A`);
   });
 
   it('tracks each sender under its own stable positive number', () => {
