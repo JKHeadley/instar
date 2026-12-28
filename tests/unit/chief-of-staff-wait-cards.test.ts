@@ -90,6 +90,18 @@ describe('exact wait identity from coordinator records', () => {
   });
 });
 
+describe('a check that could not be made', () => {
+  it('does not take back what waits for the owner', () => {
+    const t = rig();
+    const identity = () => resolveOwnerNeedsWaitIdentity(t.cos, CK, { revision: 'd1', action: 'approve' });
+    t.check('waiting-on-user', 'Please approve.');
+    const original = identity();
+    expect(original).not.toBeNull();
+    t.add(buildCheckEvent({ conversationKey: CK, verdict: 'unknown', evidenceHash: '0'.repeat(64), evidenceIds: [], progressSeen: false, machine: 'm_a', at: new Date(t.now() + 60_000).toISOString(), note: 'gather-failed' }));
+    expect(identity()).toEqual(original);
+  });
+});
+
 describe('Chief of Staff wait cards — open', () => {
   it('opens one owner-carried card for a recorded wait, with recommendation, why-you, project link and no Approve step', () => {
     const t = rig();

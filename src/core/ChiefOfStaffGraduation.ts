@@ -3,7 +3,7 @@
  * Pure: counts from the store's records and decides `incomplete` or `fail`. It never decides `pass`: who started a
  * run and what the owner found wrong are kept nowhere, and what is not known may not pass.
  */
-import { latestPerKey, OWNER_WORD_EVENTS, type UnionEntry } from './ChiefOfStaffStore.js';
+import { isUnreadCheck, latestPerKey, OWNER_WORD_EVENTS, type UnionEntry } from './ChiefOfStaffStore.js';
 
 const DAY_MS = 86_400_000;
 export const GRADUATION_AFTER_DAYS = 14;
@@ -57,7 +57,7 @@ export function measureGraduation(entries: UnionEntry[], now: number): Graduatio
     else if (d.recordType === 'binding-lifecycle') {
       const event = String(d.event);
       lifecycle.push({ key, at: ms(d.at), event: (OWNER_WORD_EVENTS as Record<string, string>)[event] ?? event, by: String(d.by) });
-    } else if (d.recordType === 'check-event') {
+    } else if (d.recordType === 'check-event' && !isUnreadCheck(d)) {
       checks.set(key, [...(checks.get(key) ?? []), { at: ms(d.at), progress: d.progressSeen === true }]);
       const repeat = d.note === 'no new evidence';
       if (repeat) ordinary.repeats++; else ordinary.fresh++;

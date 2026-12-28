@@ -28,7 +28,7 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/work-door-project-rows-alive.test.ts' });
 });
 
-function loopWithOneProject(carried?: { lastMessageAt: string }): ChiefOfStaffLoop {
+function loopWithOneProject(carried?: { lastMessageAt: string }, unreadable = false): ChiefOfStaffLoop {
   const entries: UnionEntry[] = []; let clock = 1; let seq = 0;
   const emit = (recordKey: string, build: (hlc: HlcTimestamp, origin: string) => Record<string, unknown> | null) => {
     const hlc: HlcTimestamp = { physical: ++clock, logical: 0, node: 'm_e2e' };
@@ -42,7 +42,7 @@ function loopWithOneProject(carried?: { lastMessageAt: string }): ChiefOfStaffLo
     ...(carried ? { lastMessageAt: () => carried.lastMessageAt } : {}), now: () => Date.now(), machineId: 'm_e2e', enabled: () => true, holdsLease: () => true, config: () => cfg,
     journal: { emit, loadUnion: () => entries.slice(), awaitDurable: async () => {} },
     verifyRenewal: () => true,
-    gather: async () => ({ conversationKey: CK, items: [{ id: 'run', source: 'run', ageMs: 1000, value: 'x', unknown: false }], netDiffLines: 0, mergedPrsSinceLastCheck: 0, doneItems: { pr: 'fail' }, liveSession: false, conversationTail: [], lastOwnerMessageAt: null, lastAgentMessageAt: null, overdueCommitments: 0 }),
+    gather: async () => unreadable ? Promise.reject(new Error('cannot read')) : ({ conversationKey: CK, items: [{ id: 'run', source: 'run', ageMs: 1000, value: 'x', unknown: false }], netDiffLines: 0, mergedPrsSinceLastCheck: 0, doneItems: { pr: 'fail' }, liveSession: false, conversationTail: [], lastOwnerMessageAt: null, lastAgentMessageAt: null, overdueCommitments: 0 }),
     judge: async () => ({ verdict: 'moving', citedIds: ['run'], reason: 'The PR is in review.' }),
     protocol: { claim: async () => ({ outcome: 'started', runId: 'r' }), standDown: () => null, settleOpenIntent: async () => 'lost', operatorLeaseLive: () => true } as unknown as ChiefOfStaffLoopDeps['protocol'],
     mirrorInitiativeStatus: () => {}, sendNote: async () => {}, sendImmediate: async () => {}, statusUrl: () => null, localHour: () => 3,
@@ -117,6 +117,14 @@ describe('project rows — production wiring', () => {
     const paused = await request(await boot(loopWithOneProject({ lastMessageAt }), '2026-01-10T18:00:00Z')).get('/work/projects').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'wdpr-e2e');
     expect(paused.status).toBe(200);
     expect(paused.body.projects.map((p: { key: string; state: string; stateWords: string }) => [p.key, p.state, p.stateWords])).toEqual([[CK, 'paused', 'Paused since Jan 10']]);
+  });
+  it('a check that could not read the evidence is on record, and the page says so', async () => {
+    const loop = loopWithOneProject(undefined, true);
+    const app = await boot(loop);
+    await loop.tick();
+    const r = await request(app).get('/work/projects').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'wdpr-e2e');
+    expect(r.status).toBe(200);
+    expect(r.body.projects[0]).toMatchObject({ state: 'unknown', stateWords: "Couldn't check: the last check could not read the project's evidence", latestReport: { confirmed: false } });
   });
   it('without a Chief of Staff the check route answers chief-of-staff-off, not 404', async () => {
     const app = await boot(null);

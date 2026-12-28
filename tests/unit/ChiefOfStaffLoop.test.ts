@@ -271,6 +271,37 @@ describe('pure pieces', () => {
   });
 });
 
+describe('ChiefOfStaffLoop — a check that could not read the evidence', () => {
+  it('is on record, is never the last check, and is tried again after 30 minutes', async () => {
+    const w = world(); bind(w); renew(w, T0 - H); w.judge = { verdict: 'moving', citedIds: ['run'], reason: 'The first part is in review.' };
+    let broken = false; let tries = 0;
+    const l = loop(w, {}, { gather: async () => { tries++; if (broken) throw new Error('cannot read'); return bundle(w); } });
+    await l.tick();
+    broken = true; w.now += 27 * H; await l.tick();
+    expect(checks(w)).toEqual(['moving', 'unknown']);
+    expect(l.projectsSummary()[0]).toMatchObject({ lastVerdict: 'moving', lastCheckAt: new Date(T0).toISOString() });
+    expect(l.projectsOverview()![0]).toMatchObject({ lastCheckUnreadable: true, lastNote: 'gather-failed' });
+    w.now += 29 * 60_000; await l.tick();
+    expect(tries).toBe(2);
+    for (const expected of [3, 4]) { w.now += 30 * 60_000; await l.tick(); expect(tries).toBe(expected); }
+    expect(checks(w)).toEqual(['moving', 'unknown', 'unknown']); // the third try in a row stores nothing more today
+    broken = false; w.now += 30 * 60_000; await l.tick();
+    expect(checks(w).at(-1)).toBe('moving');
+    expect(l.projectsOverview()![0]).toMatchObject({ lastCheckUnreadable: false, lastNote: 'The first part is in review.' });
+    broken = true; w.now += H;
+    expect(await l.checkNow(CK, 'chief-of-staff', { now: true })).toEqual({ ok: false, reason: 'unreadable' });
+    expect(w.claims).toEqual([]);
+  });
+  it('landing while a verified project closes does not take it off the finished list', async () => {
+    const w = world({ bundle: { doneItems: { pr: 'pass' } } }); bind(w); renew(w, T0 - H);
+    const l = loop(w); await l.tick();
+    expect(l.verifiedClosings().map((c) => c.key)).toEqual([CK]);
+    const verified = w.j.entries.find((e) => e.data.verdict === 'done-verified')!.data;
+    w.j.entries.push({ origin: 'm_b', data: { ...verified, recordKey: 'check:late', verdict: 'unknown', note: 'gather-failed', evidenceHash: '0'.repeat(64), hlc: { ...(verified.hlc as HlcTimestamp), logical: 1 } } });
+    expect(l.verifiedClosings().map((c) => c.key)).toEqual([CK]);
+  });
+});
+
 describe('ChiefOfStaffLoop — gates', () => {
   it('does nothing when disabled or not the lease holder', async () => {
     const w = world({ enabled: false }); bind(w); const l = loop(w); await l.tick(); expect(checks(w)).toEqual([]);

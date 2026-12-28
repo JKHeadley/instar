@@ -163,6 +163,7 @@ export const PROJECT_WHY_MAX = 160;
 /** A check note cut to one short line at a word boundary. */
 export function shortNote(note: string): string {
   const one = note.replace(/\s+/g, ' ').trim();
+  if (REPORT_CODE_WORDS[one]) return REPORT_CODE_WORDS[one];
   // A bare internal code (e.g. "judge-unavailable") is not words a person can use.
   if (/^[a-z0-9]+(-[a-z0-9]+)+$/.test(one)) return "The tracker's last check could not run.";
   if (one.length <= PROJECT_WHY_MAX) return one;
@@ -173,6 +174,8 @@ export function shortNote(note: string): string {
 /** Reason codes the loop writes as a check note, in words (§3.1.1). */
 const REPORT_CODE_WORDS: Record<string, string> = {
   'gather-failed': "The last check could not read the project's evidence.",
+  'Momentum evidence is unknown here': "The last check could not read the project's evidence.",
+  'Momentum enrollment could not be checked': "The last check could not read the project's settings.",
   'owner-confirmed': 'You confirmed it is done.',
   'every deterministic done item passes': 'Every automatic check passes.',
   'every deterministic done item passes; judgment items pending': 'Every automatic check passes; the items only you can judge are waiting for you.',
@@ -248,13 +251,15 @@ export function settleState(r: CosProjectRow, base: ProjectState, items: Project
   // A `moving` that was only carried forward (the newest check found nothing new) is settled like an unknown one.
   const measuring = items.some((i) => i.measured?.moved);
   const carried = base === 'moving' && !measuring && !!r.lastEvidenceChangeAt && !!r.lastCheckAt && !!happened && happened < r.lastCheckAt;
-  if (base === 'moving' && !carried) return { state: base, stateWords: PROJECT_STATE_WORDS.moving, stateSince: null, active: true };
-  if (base !== 'unknown' && !carried) return { state: base, stateWords: PROJECT_STATE_WORDS[base], stateSince: null };
+  // Checks have failed for a day: what the last readable one saw no longer shows that it moves.
+  const blind = base === 'moving' && !measuring && !!r.lastCheckUnreadable && !!r.lastCheckAt && ctx.now - Date.parse(r.lastCheckAt) >= MOVING_MS;
+  if (base === 'moving' && !carried && !blind) return { state: base, stateWords: PROJECT_STATE_WORDS.moving, stateSince: null, active: true };
+  if (base !== 'unknown' && base !== 'moving') return { state: base, stateWords: PROJECT_STATE_WORDS[base], stateSince: null };
   // An older loop does not send what settles it: keep the old words rather than guess.
   if (r.lastEvidenceChangeAt === undefined) return { state: 'unknown', stateWords: PROJECT_STATE_WORDS.unknown, stateSince: null };
+  if (r.lastCheckUnreadable && (base !== 'moving' || blind)) return { state: 'unknown', stateWords: "Couldn't check: the last check could not read the project's evidence", stateSince: null };
   if (!r.lastCheckAt) return { state: 'unknown', stateWords: 'Not checked yet: the first check runs on the next round', stateSince: null };
-  if (r.lastCheckUnreadable) return { state: 'unknown', stateWords: "Couldn't check: the last check could not read the project's evidence", stateSince: null };
-  // Checks stopped landing (a gather that fails writes no check record): what the old checks read is no longer news.
+  // Checks stopped landing: what the old checks read is no longer news.
   const lastCheck = Date.parse(r.lastCheckAt);
   if (Number.isFinite(lastCheck) && ctx.now - lastCheck >= stalledAfterMs(r.cadenceHours)) return { state: 'unknown', stateWords: `Couldn't check: no check has run since ${dayWords(r.lastCheckAt, ctx.now, ctx.timeZone)}`, stateSince: null };
   if (!since || !happened) return { state: 'unknown', stateWords: "Couldn't check: no check has been able to read the project's evidence", stateSince: null };
@@ -565,6 +570,7 @@ export const PROJECT_REFUSALS: Record<string, { status: number; words: string }>
   'checks-fail': { status: 409, words: 'Not every automatic check passes, so nothing closed.' },
   'gather-failed': { status: 503, words: "I could not read the project's checks just now, so nothing closed. Try again in a minute." },
   'chief-of-staff-paused': { status: 503, words: 'Your check-in could not be recorded, so nothing closed. Try again in a moment.' },
+  unreadable: { status: 503, words: "The check could not read the project's evidence just now. It is tried again by itself in about half an hour." },
   'not-recorded': { status: 503, words: "That couldn't be saved. Try again in a minute." },
   'write-failed': { status: 503, words: "That couldn't be saved. Try again in a minute." },
 };
