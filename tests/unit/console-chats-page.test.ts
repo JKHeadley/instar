@@ -1278,6 +1278,9 @@ describe('Conversations page', () => {
       ] } };
     }, '#/work/chats', idb);
     await vi.waitFor(() => expect(doc.querySelector('.chat-question-link')?.getAttribute('href')).toBe(href));
+    expect(doc.querySelector('.chat-project-row')?.getAttribute('aria-expanded')).toBe('true');
+    doc.querySelector<HTMLButtonElement>('.chat-project-row')!.click();
+    expect(doc.querySelector('.chat-question-link')?.getAttribute('href')).toBe(href);
     expect(doc.querySelector('.chat-project-row')?.getAttribute('aria-expanded')).toBe('false');
     expect(doc.querySelector('.chat-project-row .chat-row-title')?.textContent).toBe('Loose');
     expect(doc.querySelector('.chat-project-chat .chat-row-title')?.textContent).toBe('📚 Books');
@@ -1395,11 +1398,36 @@ describe('Conversations page', () => {
     expect(folder.classList.contains('chat-project-row')).toBe(false);
     expect(folder.querySelector('.chat-project-status, .chat-group-icon-project')).toBeNull();
     expect(folder.getAttribute('aria-label')).toBe('Group Misc, 1 conversation');
-    expect(doc.querySelector('a.chat-open-project')).toBeNull();
+    expect(proj.getAttribute('aria-expanded')).toBe('true');
     proj.click();
+    expect(doc.querySelector('a.chat-open-project')).toBeNull();
+    doc.querySelector<HTMLButtonElement>('.chat-project-row')!.click();
     const open = doc.querySelector('a.chat-open-project') as HTMLAnchorElement;
     expect(open.textContent).toBe('Open project');
     expect(open.getAttribute('href')).toBe('#/work/board?project=telegram%3A9');
+  });
+
+  it('opens projects by default and remembers a nested choice across a project fold', async () => {
+    const { idb } = await seeded();
+    const child = worker(4);
+    child.primaryPath.push({ ref: { kind: 'effort', id: 'sub' }, title: 'Beds' });
+    const { doc } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: LIST() };
+      if (c.url.startsWith('/mobile/conversation-graph/roots?view=all')) return { status: 200, body: { ...GRAPH, items: [worker(2), child] } };
+      if (c.url === '/work/projects') return { status: 200, body: { projects: [{ key: 'telegram:2', title: 'Garden' }] } };
+    }, '#/work/chats', idb);
+    const nested = () => doc.querySelector<HTMLButtonElement>('.chat-nested');
+    const project = () => doc.querySelector<HTMLButtonElement>('.chat-project-row')!;
+    await vi.waitFor(() => expect(nested()?.textContent || '').toContain('Beds'));
+    expect(nested()?.getAttribute('aria-expanded')).toBe('false');
+    nested()!.click();
+    project().click();
+    expect(nested()).toBeNull();
+    project().click();
+    expect(nested()?.getAttribute('aria-expanded')).toBe('true');
+    expect(doc.querySelectorAll('.chat-subgroup a.chat-row')).toHaveLength(1);
+    expect(JSON.parse(localStorage.getItem('instar_chat_group_folds')!)).toHaveLength(2);
   });
 
   it('a single-chat project is shown as the chat itself and the Projects section remembers collapse', async () => {

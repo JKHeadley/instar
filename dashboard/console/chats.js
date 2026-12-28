@@ -32,6 +32,7 @@ import {
   listPinnedRows, listPinRefOf, splitPinned, listPinOutcomeWords, messageTime, messagePieces,
   LIST_VIEW_KEY, listViewFrom, inboxActivity, inboxSections, projectChatTree, projectRequest, HIERARCHY_MAX_PAGES, hierarchyIndex, groupRows, groupCountWords,
   effortMembers, trackedProjects, projectHref, projectsForGroups, groupSections, rebuildQuickPage,
+  nestedMembers, groupExpanded,
 } from './chats-model.js';
 
 /**
@@ -142,7 +143,13 @@ class ChatsPage {
     this.groupProjects = new Map(); // effort key → the tracked project it is (Chief of Staff projects); empty → plain groups
     this.groupMemberCounts = new Map(); // complete hierarchy membership, including rows beyond the loaded page
     this.listView = (() => { try { return listViewFrom(localStorage.getItem(LIST_VIEW_KEY)); } catch { return 'grouped'; } })();
-    this.openGroups = new Set();
+    this.groupChoices = new Map();
+    try {
+      const entries = JSON.parse(localStorage.getItem('instar_chat_group_folds') || '[]');
+      if (Array.isArray(entries)) for (const pair of entries) {
+        if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'boolean') this.groupChoices.set(pair[0], pair[1]);
+      }
+    } catch { /* blocked or unreadable: use the default view */ }
     this.inboxOpen = new Set();
     this.inboxProjects = null;
     this.activitySample = null;
@@ -880,8 +887,10 @@ class ChatsPage {
     try { localStorage.setItem(LIST_VIEW_KEY, this.listView); } catch { /* blocked: the choice lasts for this page */ }
     this.paintList();
   }
-  toggleGroup(key) {
-    if (this.openGroups.has(key)) this.openGroups.delete(key); else this.openGroups.add(key);
+  toggleGroup(key, expanded) {
+    this.groupChoices.set(key, !expanded);
+    try { localStorage.setItem('instar_chat_group_folds', JSON.stringify([...this.groupChoices])); }
+    catch { /* blocked: remember the choice for this page */ }
     this.paintList();
   }
   toggleSection(section) {
@@ -1084,7 +1093,7 @@ class ChatsPage {
         }
         const singleton = (g) => tree ? g.count === 1 && (this.groupMemberCounts.get(g.key) || 1) === 1 : this.groupMemberCounts.has(g.key) && this.groupMemberCounts.get(g.key) === 1;
         const groupEl = (g) => {
-          const expanded = this.openGroups.has(g.key) || g.rows.some((r) => r.key === open);
+          const expanded = groupExpanded(this.groupChoices, g.key, !!g.project, g.rows.some((r) => r.key === open));
           const project = g.project;
           const label = [project ? `Project ${g.displayTitle}` : `Group ${g.displayTitle}`, project && project.status ? project.status.label : null, groupCountWords(g.count), g.unread > 0 ? `${g.unread} unread` : null].filter(Boolean).join(', ');
           const head = el('button', { class: `chat-effort-row${project ? ' chat-project-row' : ''}${expanded ? ' expanded' : ''}`, type: 'button', 'aria-expanded': expanded ? 'true' : 'false', 'aria-label': label },
@@ -1094,12 +1103,25 @@ class ChatsPage {
               el('span', { class: 'chat-row-preview', text: groupCountWords(g.count) })),
             el('span', { class: 'chat-row-side' }, g.lastActivity ? el('span', { class: 'chat-row-time', text: shortTime(g.lastActivity) }) : null, g.unread > 0 ? el('span', { class: 'chat-unread', text: String(g.unread), 'aria-label': `${g.unread} unread` }) : null),
             el('span', { class: 'chat-effort-chev', 'aria-hidden': 'true', text: '›' }));
-          head.addEventListener('click', () => this.toggleGroup(g.key));
+          head.addEventListener('click', () => this.toggleGroup(g.key, expanded));
           kids.push(head);
           if (questions.has(g.key)) kids.push(cue(g));
           if (expanded) {
             if (project) kids.push(el('a', { class: 'link-btn chat-open-project', href: project.href, text: 'Open project' }));
-            const members = (tree ? orderWithTree(g.rows) : g.rows).map(r => rowEl(r, pinKeys.has(r.key)));
+            const renderMember = node => {
+              if (node.row) return rowEl(node.row, pinKeys.has(node.row.key));
+              const key = JSON.stringify([g.key, node.key]);
+              const shown = groupExpanded(this.groupChoices, key, false, !!node.current);
+              const button = el('button', { class: 'chat-effort-row chat-nested' + (shown ? ' expanded' : ''), type: 'button', 'aria-expanded': String(shown),
+                onclick: () => this.toggleGroup(key, shown) },
+                el('span', { class: 'chat-row-main' },
+                  el('span', { class: 'chat-row-title', text: node.title }),
+                  el('span', { class: 'chat-row-preview', text: groupCountWords(node.count) })),
+                node.unread ? el('span', { class: 'chat-unread', text: String(node.unread), 'aria-label': node.unread + ' unread' }) : null,
+                el('span', { class: 'chat-effort-chev', 'aria-hidden': 'true', text: '›' }));
+              return el('div', { class: 'chat-subgroup' }, button, ...(shown ? node.children.map(renderMember) : []));
+            };
+            const members = nestedMembers(tree ? orderWithTree(g.rows) : g.rows, this.hierarchy, open).map(renderMember);
             if (tree) kids.push(el('div', { class: 'chat-group-children' }, ...members));
             else kids.push(...members);
           }
