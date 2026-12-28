@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-requests-in-projects-and-new-topic-names",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T07:39:27.136Z",
+  "artifactPath": "upgrades/side-effects/group-requests-in-projects-and-new-topic-names.md",
+  "artifactSha256": "adbf41c1ade88c9ad2acbf1e246d871dc0adcc89c8a4b7c85132e6e991823fb3",
+  "coveredFiles": [
+    "site/src/content/docs/reference/api.md",
+    "src/core/WriteDomainRegistry.ts",
+    "src/data/awareness/project-topic-creation.md",
+    "src/intentAlignment/IntentJudges.ts",
+    "src/intentAlignment/IntentReview.ts",
+    "src/intentAlignment/runtime.ts",
+    "src/server/routes.ts",
+    "tests/e2e/intent-alignment-alive.test.ts",
+    "tests/e2e/verified-topic-names-lifecycle.test.ts",
+    "tests/integration/telegram-issue-topics-route.test.ts",
+    "tests/unit/intent-alignment-judges.test.ts",
+    "tests/unit/intent-alignment-review.test.ts",
+    "tests/unit/intent-alignment-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One question that is asked anyway carries a list, and one route calls a function that exists.",
+  "eli16Path": "upgrades/side-effects/requests-in-projects-and-new-topic-names.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-requests-in-projects-and-new-topic-names.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5ba6d3d5ac1a4996342b2279bb44cf33b281ed23a609a4f3bae921b930bbc271",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T07:39:27.995Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
