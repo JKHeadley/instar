@@ -615,6 +615,7 @@ import { execFile as execFileCb } from 'node:child_process';
 import { promisify } from 'node:util';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 import { isInstarSourceTree } from '../core/SourceTreeGuard.js';
+import { legacyDashboardDays, validLegacyDays, combinedLegacyDays } from './legacyDashboardDays.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { readProfileRequest } from '../core/citedProfileRequest.js';
 import { claimModelOrder } from '../core/ownerModelOrder.js';
@@ -14693,7 +14694,15 @@ export function createRoutes(ctx: RouteContext): Router {
 
   /** How long each machine is waited for in the list over all machines. No row is kept: other parts of the server decide by this list. */
   const sessionWaits = new ConversationPeerPages<{ via: 'signed' | 'bearer'; list: Record<string, unknown>[] }>({ maxPages: 0, maxBytes: 0, waitMs: 5000 });
+  const legacyDays = ctx.config.stateDir ? legacyDashboardDays(ctx.config.stateDir) : null;
   router.get('/sessions', async (req, res) => {
+    // The page's first visible poll carries a marker. A general agent token alone
+    // cannot identify an owner. Nothing from the request enters the daily record.
+    const legacyOpen = req.method === 'GET' && req.query.scope === 'pool' &&
+      req.get('X-Instar-Legacy-Open') === '1' && [undefined, 'same-origin'].includes(req.get('Sec-Fetch-Site'));
+    const verifiedOpen = legacyOpen && (dashboardOwnerReads(req) ||
+      ctx.verifyDashboardOperatorSession?.(req.get('X-Instar-Operator-Session')) === true);
+    res.once('finish', () => legacyDays?.observe(verifiedOpen && res.statusCode >= 200 && res.statusCode < 300));
     const status = req.query.status as string | undefined;
     const validStatuses = ['starting', 'running', 'completed', 'failed', 'killed'];
     // Session-listing hygiene (CMT-1936): the DEFAULT listing is ACTIVE
@@ -29958,8 +29967,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     install:async()=>{const setup=recoverySetup();if(!setup)throw new Error('recovery-machine-pairing-required');return setup.install();},
   }));
 
-  router.get('/pool', (_req, res) => {
-    res.json(poolView());
+  router.get('/pool', async (req, res) => {
+    if (req.query.legacyDays !== '1') { res.json(poolView()); return; }
+    res.set('Cache-Control', 'no-store');
+    if (!ctx.config.authToken || !bearerMatches(req, ctx.config.authToken)) { res.sendStatus(403); return; }
+    const local = legacyDays?.completed() ?? null;
+    if (req.query.scope !== 'pool') { res.json({ days: local }); return; }
+    const { peers, failed } = await readReaperPoolPeers('/pool?legacyDays=1', b => validLegacyDays(b.days));
+    const missing = failed.map(f => f.machineId);
+    if (!local) missing.push(ctx.meshSelfId ?? 'local');
+    const days = missing.length || !local ? null : combinedLegacyDays([local, ...peers.map(p => p.body.days)]);
+    res.json({ days, missing });
   });
 
   // Native "is everything up" reads for the iPhone app (docs/specs/mobile-native-ops-screens.md):
