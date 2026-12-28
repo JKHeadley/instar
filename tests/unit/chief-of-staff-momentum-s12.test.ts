@@ -52,18 +52,23 @@ function loop(w: World, extra: Partial<ChiefOfStaffLoopDeps> = {}): ChiefOfStaff
     ...extra,
   });
 }
-function bind(w: World) {
-  w.j.emit('m_a')(`binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: 'Ship the thing', checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: iso(T0 - H) } as never));
+function bind(w: World, on = 'm_a') {
+  w.j.emit(on)(`binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: 'Ship the thing', checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: iso(T0 - H) } as never));
   w.j.emit('m_a')(`renewal:${T0}`, buildRenewal({ renewedAt: iso(T0 - H), renewedVia: 'telegram', principal: 'owner:1', machine: 'm_a', machineSignature: 'sig:good' }));
 }
-function attempt(w: World, seq: number, at: number): string {
+function attempt(w: World, seq: number, at: number, on?: string): string {
   const k = deriveIntentKey(CK, 1, seq)!;
-  w.j.emit('m_a')(k, buildIntent({ conversationKey: CK, action: 'restart-inject', leaseEpoch: 1, sequence: seq, claimedAt: iso(at), machine: 'm_a', holderSignature: 's' }));
+  w.j.emit(on ?? 'm_a')(k, buildIntent({ conversationKey: CK, action: 'restart-inject', leaseEpoch: 1, sequence: seq, claimedAt: iso(at), machine: 'm_a', holderSignature: 's' }));
   const bindingHlc = foldBindingState(w.j.entries).get(CK)?.bindingHlc;
-  w.j.emit('m_b')(`${k}:outcome:executing`, buildOutcome({ intentKey: k, transition: 'executing', ...(bindingHlc ? { bindingHlc } : {}), writer: 'ownership-machine', machine: 'm_b', at: iso(at) }));
-  w.j.emit('m_b')(`${k}:outcome:started`, buildOutcome({ intentKey: k, transition: 'started', writer: 'ownership-machine', machine: 'm_b', at: iso(at), runId: `r${seq}` }));
+  w.j.emit(on ?? 'm_b')(`${k}:outcome:executing`, buildOutcome({ intentKey: k, transition: 'executing', ...(bindingHlc ? { bindingHlc } : {}), writer: 'ownership-machine', machine: 'm_b', at: iso(at) }));
+  w.j.emit(on ?? 'm_b')(`${k}:outcome:started`, buildOutcome({ intentKey: k, transition: 'started', writer: 'ownership-machine', machine: 'm_b', at: iso(at), runId: `r${seq}` }));
   return k;
 }
+/** The project's owner is m_a; what m_b wrote is known here only through the joined view. */
+const twoMachines = (w: World, joined: () => UnionEntry[] | null = () => w.j.entries.slice()): Partial<ChiefOfStaffLoopDeps> => ({
+  momentumPacing: () => ({}),
+  journal: { emit: w.j.emit('m_a'), loadUnion: () => w.j.entries.slice(), loadUnionComplete: joined, loadMomentumEvidence: () => w.j.entries.filter((e) => e.origin === 'm_a') },
+});
 const checkEvents = (w: World) => w.j.entries.filter((e) => e.data.recordType === 'check-event').map((e) => e.data);
 
 describe('S12 pacing config keys (§7, F1)', () => {
@@ -223,6 +228,43 @@ describe('ChiefOfStaffLoop.recordLinkedProgress (§7)', () => {
     const w = world(); bind(w);
     loop(w).recordLinkedProgress(CK, change(2, T0 - 5 * H));
     expect(w.j.entries.find((e) => e.data.event === 'linked-progress')!.data.attemptKey).toBeNull();
+  });
+});
+
+describe('ChiefOfStaffLoop: a project confirmed on another machine', () => {
+  it('its binding comes from the joined view, its attempts and progress from the machine that owns it', () => {
+    const w = world(); bind(w, 'm_b');
+    const own = attempt(w, 1, T0 - 2 * H, 'm_a'); attempt(w, 2, T0 - H, 'm_b');
+    const l = loop(w, twoMachines(w));
+    const scope = l.linkedProgressAttempt(CK);
+    expect(scope?.attemptKey).toBe(own);
+    expect(l.recordLinkedProgress(CK, { changeKey: 'e'.repeat(64), firstObservedAt: iso(T0 - H), attemptKey: own }, scope!.key)).toEqual({ outcome: 'emitted' });
+    expect(l.actionGate(CK).nextActionAllowedAt).toBe(iso(T0 - H)); // the floor, no longer the whole cadence
+  });
+  it('the daily check judges it', async () => {
+    const w = world(); bind(w, 'm_b');
+    await loop(w, twoMachines(w)).tick();
+    expect(checkEvents(w).map((c) => c.verdict)).toEqual(['stalled']);
+  });
+  it('a check that could not be made keeps its reason; a project that another machine owns leaves no record here', async () => {
+    const notes = async (extra: Partial<ChiefOfStaffLoopDeps>) => { const w = world(); bind(w); await loop(w, { ...twoMachines(w, () => null), ...extra }).tick(); return checkEvents(w).map((c) => c.note); };
+    expect(await notes({})).toEqual(['Momentum evidence is unknown here']);
+    expect(await notes({ momentumOwnedLocally: undefined })).toEqual(['Momentum evidence is unknown here']); // nobody is known to own it
+    expect(await notes({ momentumPacing: () => 'unknown' })).toEqual(['Momentum enrollment could not be checked']);
+    expect(await notes({ momentumOwnedLocally: () => false })).toEqual([]);
+  });
+  it('a project edited on the other machine: the newest binding counts, as on the project page', () => {
+    const w = world(); bind(w);
+    const l = loop(w, twoMachines(w));
+    const before = l.linkedProgressAttempt(CK)!;
+    bind(w, 'm_b');
+    expect(l.linkedProgressAttempt(CK)!.key).not.toBe(before.key);
+  });
+  it('one machine that cannot be read: could not check, even with a binding here', () => {
+    const w = world(); bind(w);
+    const l = loop(w, twoMachines(w, () => null));
+    expect(l.linkedProgressAttempt(CK)).toBeNull();
+    expect(l.recordLinkedProgress(CK, { changeKey: 'e'.repeat(64), firstObservedAt: iso(T0), attemptKey: null })).toEqual({ outcome: 'scope-changed' });
   });
 });
 

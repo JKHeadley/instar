@@ -557,6 +557,20 @@ describe('Agent awareness + migration parity', () => {
     expect(lines.slice(tp, tpEnd).some(l => l.trim() === '-')).toBe(false);
   });
 
+  it('an existing agent no longer reads that topics made in Telegram never get the default', () => {
+    const projectDir = path.join(tmpDir, 'agent-old-words');
+    fs.mkdirSync(projectDir);
+    const file = path.join(projectDir, 'CLAUDE.md');
+    const now = generateClaudeMd('test', 'TestAgent', 4042, false);
+    const words = /the "Default for topics you create" row sets [^\n]*?per-machine in v1\)/;
+    expect(now).toMatch(words);
+    fs.writeFileSync(file, now.replace(words, 'the "Default for dashboard-created topics" row sets the starting door/model for topics created FROM THE DASHBOARD only (Telegram-created and existing topics are never changed; per-machine in v1)'));
+    runClaudeMd(projectDir);
+    const after = fs.readFileSync(file, 'utf-8');
+    expect(after.match(words)?.[0]).toBe(now.match(words)![0]);
+    expect(after).not.toContain('Telegram-created and existing topics are never changed');
+  });
+
   it('a template-generated CLAUDE.md is not modified by this migration', () => {
     const projectDir = path.join(tmpDir, 'fresh');
     fs.mkdirSync(projectDir);

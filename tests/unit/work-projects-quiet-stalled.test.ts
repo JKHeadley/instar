@@ -5,7 +5,7 @@
  * ChiefOfStaffLoop.projectsOverview over an in-memory journal feeding the real composeProjects.
  */
 import { describe, it, expect } from 'vitest';
-import { composeProjects, settleState, dayWords, stalledAfterMs, PROJECT_STATE_WORDS, type CosProjectRow, type ProjectsContext } from '../../src/server/workProjectsRoutes.js';
+import { composeProjects, projectRefusal, settleState, dayWords, stalledAfterMs, PROJECT_STATE_WORDS, type CosProjectRow, type ProjectsContext } from '../../src/server/workProjectsRoutes.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, evidenceChange, type ChiefOfStaffLoopDeps } from '../../src/core/ChiefOfStaffLoop.js';
 import { chiefOfStaffRecordStoreSchema, buildBindingPut, buildCheckEvent, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
@@ -86,6 +86,22 @@ describe('settleState: a verdict the judge could not call', () => {
     expect(row(proj({ lastCheckAt: iso(47 * H) })).state).toBe('stalled');
     expect(row(proj({ lastCheckAt: iso(48 * H) }))).toMatchObject({ state: 'unknown', stateWords: "Couldn't check: no check has run since Nov 17" });
     expect(row(proj({ lastEvidenceChangeAt: null }))).toMatchObject({ state: 'unknown', stateWords: "Couldn't check: no check has been able to read the project's evidence" });
+  });
+  it('says so when the very first check could not read, with a reason a person can use', () => {
+    const first = row(proj({ lastCheckAt: null, lastCheckUnreadable: true, lastNote: 'Momentum evidence is unknown here' }));
+    expect(first).toMatchObject({ stateWords: "Couldn't check: the last check could not read the project's evidence", why: "The last check could not read the project's evidence." });
+    expect(row(proj({ lastCheckUnreadable: true, lastNote: 'Momentum enrollment could not be checked' })).why).toBe("The last check could not read the project's settings.");
+  });
+  it('stops saying Moving once checks have failed for a day; one failed check does not', () => {
+    const failing = (read: number) => row(proj({ lastVerdict: 'moving', lastCheckAt: iso(read), lastProgressAt: iso(read), lastEvidenceChangeAt: iso(read), lastCheckUnreadable: true }));
+    expect(failing(2 * H).state).toBe('moving');
+    expect(failing(24 * H - 1).state).toBe('moving');
+    expect(failing(3 * 24 * H)).toMatchObject({ state: 'unknown', stateWords: "Couldn't check: the last check could not read the project's evidence" });
+    // Read as moving, but with nothing new: one failed check leaves it Quiet as well.
+    expect(row(proj({ lastVerdict: 'moving', lastCheckAt: iso(2 * H), lastEvidenceChangeAt: iso(30 * H), lastCheckUnreadable: true })).state).toBe('quiet');
+    // A stall that was read stays on the page until a check reads something else.
+    expect(row(proj({ lastVerdict: 'stalled', lastCheckAt: iso(3 * 24 * H), lastCheckUnreadable: true })).state).toBe('stalled');
+    expect(projectRefusal('unreadable').body.detail).toMatch(/tried again by itself/);
   });
   it('an older loop that sends none of the new facts keeps the old words', () => {
     const old = proj(); delete old.lastEvidenceChangeAt; delete old.lastProgressAt; delete old.lastCheckUnreadable; delete old.cadenceHours;

@@ -36,7 +36,8 @@ function harness(over: Partial<ProjectAppsRuntimeDeps> = {}) {
     publicBase: () => BASE,
     platformFor: () => ({ platform: 'telegram', ops: platform }),
     builtinSummary: () => ({ state: 'ok', headline: '275 features: 89 live, 80 stalled, regressed or blind', counts: [], asOf: '2026-11-17T01:00:00.000Z' }),
-    builtinAvailable: () => true,
+    // The metrics page is on every project by default; cases about it switch it on (`WITH_METRICS`).
+    builtinAvailable: (id) => id !== 'project-metrics',
     ...over,
   };
   const rt = new ProjectAppsRuntime(deps);
@@ -233,5 +234,71 @@ describe('the maturation summary', () => {
     expect(p.get().state).toBe('ok');
     const off = new MaturationSummaryProvider({ enabled: () => false, fetch: async () => ({ status: 200, body: null }) });
     expect(off.get()).toMatchObject({ state: 'unreadable', action: expect.objectContaining({ label: 'Turn it on' }) });
+  });
+});
+
+describe('apps a project has without an owner tap', () => {
+  const METRICS = 'builtin:project-metrics';
+  const C = 'custom:pa_0123456789abcdef';
+  const custom = (runState: CustomAppRunState, conversationKey = CK) => ({ appId: 'pa_0123456789abcdef', title: 'Pull requests', conversationKey, specOk: true, runState });
+  const WITH_METRICS = { builtinAvailable: () => true };
+  const refs = (h: ReturnType<typeof harness>, ck = CK) => h.rt.view(ck).apps.map((a) => a.appRef);
+
+  it('every project has its metrics page, with its own address and its own summary', () => {
+    const asked: string[] = [];
+    const h = harness({ ...WITH_METRICS, builtinSummary: (id, ck) => { asked.push(`${id} ${ck}`); return { state: 'pending' }; } });
+    expect(h.rt.view(CK).apps).toEqual([expect.objectContaining({ appRef: METRICS, title: 'Metrics', openHref: '#/work/metrics?project=telegram%3A128732', summaryState: 'pending' })]);
+    expect(h.rt.view('telegram:130715').apps[0].openHref).toBe('#/work/metrics?project=telegram%3A130715');
+    expect(asked).toEqual([`project-metrics ${CK}`, 'project-metrics telegram:130715']);
+    expect(h.rt.offer(CK, METRICS, 'x')).toMatchObject({ error: 'already-attached' });
+  });
+  it('is neither shown nor addable while the page is not available', () => {
+    const h = harness();
+    expect(refs(h)).toEqual([]);
+    expect(h.rt.view(CK).addable.map((a) => a.appRef)).toEqual([REF]);
+  });
+  it('the owner removes it and it stays away, on that project only; a tap brings it back', () => {
+    const h = harness(WITH_METRICS);
+    expect(h.rt.answer(CK, METRICS, 'detach', OWNER)).toMatchObject({ ok: true, changed: true });
+    expect(refs(h)).toEqual([]);
+    expect(refs(h, 'telegram:130715')).toEqual([METRICS]);
+    h.rt.answer(CK, METRICS, 'attach', OWNER);
+    expect(refs(h)).toEqual([METRICS]);
+  });
+  it('a custom app approved on the phone shows on its own project; any other state does not', () => {
+    let app = custom('not-approved');
+    const h = harness({ builtinAvailable: () => false, customApp: () => app, customAppsOf: (ck) => (ck === app.conversationKey ? [C] : []) });
+    for (const st of ['not-approved', 'copying', 'off'] as const) { app = custom(st); expect(refs(h)).toEqual([]); }
+    // The approval arrives in another record kind: seen without a commit of this one.
+    app = custom('served');
+    expect(refs(h)).toEqual([C]);
+    expect(refs(h, 'telegram:1')).toEqual([]);
+    h.rt.answer(CK, C, 'detach', OWNER);
+    expect(refs(h)).toEqual([]);
+  });
+  it('a wanted pin stays while this machine cannot tell whether the app is there; a stop or a removal takes it off', async () => {
+    let app = custom('served'); let metrics = true;
+    const h = harness({ builtinAvailable: () => metrics, customApp: () => app, customAppsOf: () => [C] });
+    for (const ref of [C, METRICS]) { expect(h.rt.requestPinAct(CK, ref, 'retry')).toEqual({ ok: true }); await h.settle(); }
+    const pinned = [['100', true], ['101', true]];
+    expect(h.ops.pinned).toEqual(pinned);
+    app = custom('copying'); metrics = false;
+    await h.settle();
+    expect(h.ops.pinned).toEqual(pinned);
+    app = custom('off'); metrics = true;
+    await h.settle();
+    expect(h.ops.pinned).toEqual([...pinned, ['100', false]]);
+    h.rt.answer(CK, METRICS, 'detach', OWNER);
+    await h.settle();
+    expect(h.ops.pinned).toEqual([...pinned, ['100', false], ['101', false]]);
+  });
+  it('sends nothing by itself; a requested pin posts this project\'s own address', async () => {
+    const h = harness(WITH_METRICS);
+    await h.settle();
+    expect(h.ops.sent).toEqual([]);
+    expect(h.rt.requestPinAct(CK, METRICS, 'retry')).toEqual({ ok: true });
+    await h.settle();
+    expect(h.ops.sent).toEqual([`📌 Metrics: ${BASE}/dashboard/console/#/work/metrics?project=telegram%3A128732`]);
+    expect(h.ops.pinned).toEqual([['100', true]]);
   });
 });

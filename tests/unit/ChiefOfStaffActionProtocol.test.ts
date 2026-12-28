@@ -8,7 +8,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
-import { chiefOfStaffRecordStoreSchema, buildBindingPut, foldIntentState, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import { chiefOfStaffRecordStoreSchema, buildBindingPut, foldBindingState, foldIntentState, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import {
   ChiefOfStaffActionProtocol, decideStandDown, arbitrateClaims, canonicalCommand,
   type CosProtocolDeps, type CosActionCommand, type StandDownInputs,
@@ -20,6 +20,7 @@ const ctx = () => ({ countDroppedField: () => {}, countJailReject: () => {} });
 
 /** A shared in-memory "journal": every machine's emits land here, validated, with per-kind seq. */
 class FakeJournal {
+  joinedUnreadable = false;
   entries: UnionEntry[] = [];
   seq = 0;
   durable = 0;
@@ -46,6 +47,7 @@ class FakeJournal {
       awaitDurable: async (seq: number) => { if (this.failDurability) throw new Error('fsync failed'); if (seq > this.durable) throw new Error('timeout'); if (this.entries[seq - 1]?.data.transition === 'executing') await this.onAwaitExecuting?.(); },
       flush: () => { if (!this.holdDurability) this.durable = this.seq; },
       loadUnion: () => (opts.partial ? opts.partial(this.entries) : this.entries).slice(),
+      loadUnionComplete: () => this.joinedUnreadable ? null : this.entries.slice(),
       loadMomentumEvidence: () => this.entries.filter((entry) => entry.origin === origin),
     };
   }
@@ -72,11 +74,18 @@ interface World {
   now: number;
 }
 
+function bindOn(w: World, origin: string): void {
+  w.journal.emitFor(origin)(`binding:${CK}`, buildBindingPut({
+    conversationKey: CK, goal: 'Keep the work moving', doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }], checkCadenceHours: 24,
+    confirmedBy: 'owner', confirmedAt: new Date(T0).toISOString(), linked: {},
+  }));
+}
+
 function world(): World {
   return {
     journal: new FakeJournal(), holder: 'm_a', owner: { [CK]: 'm_a' }, runState: { [CK]: 'none' }, registry: new Map(),
     reconciler: { [CK]: 'healthy' }, queueHolds: new Set(), moving: new Set(), stopped: new Set(), operatorLeaseLive: true,
-    gate: { [CK]: { nextActionAllowedAt: null, newestCheckAgeMs: 1000 } }, started: [], routed: [], stopped_runs: [], fresh: true, enabled: true, executorThrows: false, now: T0,
+    gate: { [CK]: { nextActionAllowedAt: null, newestCheckAgeMs: 1000, paused: false } }, started: [], routed: [], stopped_runs: [], fresh: true, enabled: true, executorThrows: false, now: T0,
   };
 }
 
@@ -130,10 +139,7 @@ describe('decideStandDown + arbitrateClaims (pure)', () => {
 
   it.each(['pause', 'lease', 'unreadable pause authority'] as const)('refuses a guarded wake when %s changes during the executing durability wait', async (change) => {
     const w = world();
-    w.journal.emitFor('m_a')(`binding:${CK}`, buildBindingPut({
-      conversationKey: CK, goal: 'Keep the work moving', doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }], checkCadenceHours: 24,
-      confirmedBy: 'owner', confirmedAt: new Date(T0).toISOString(), linked: {},
-    }));
+    bindOn(w, 'm_a');
     const A = machine(w, 'm_a');
     let signalAwait!: () => void;
     let releaseAwait!: () => void;
@@ -148,6 +154,21 @@ describe('decideStandDown + arbitrateClaims (pure)', () => {
     expect(await result).toMatchObject({ outcome: 'rejected', reason: 'momentum-observation-changed' });
     expect(w.started).toEqual([]);
     expect(states(w)).toContain('restart-inject:aborted');
+  });
+
+  it('a guarded wake goes out for a project confirmed on another machine, and its record names that binding', async () => {
+    const w = world(); bindOn(w, 'm_b');
+    const r = await machine(w, 'm_a').claim({ conversationKey: CK, action: 'restart-inject', payload: {}, beforeEffect: () => true });
+    expect(r.outcome).toBe('started');
+    const [intent] = foldIntentState(w.journal.entries).values();
+    expect(intent.bindingHlc).toEqual(foldBindingState(w.journal.entries).get(CK)!.bindingHlc);
+  });
+
+  it('refuses a guarded wake while the records of one machine cannot be read', async () => {
+    const w = world(); bindOn(w, 'm_a'); w.journal.joinedUnreadable = true;
+    expect(await machine(w, 'm_a').claim({ conversationKey: CK, action: 'restart-inject', payload: {}, beforeEffect: () => true }))
+      .toMatchObject({ outcome: 'rejected', reason: 'momentum-observation-changed' });
+    expect(w.started).toEqual([]);
   });
 
   it('null when nothing owns the slot; history records do not block', () => {

@@ -10,6 +10,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { REAPER_BACKGROUND_WORK_MARKER, REAPER_BACKGROUND_WORK_BULLET } from '../../src/scaffold/templates.js';
+import * as templates from '../../src/scaffold/templates.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 type MigrationResult = { upgraded: string[]; skipped: string[]; errors: string[] };
@@ -66,5 +67,19 @@ describe('PostUpdateMigrator — SessionReaper background-work bullet', () => {
     const r2 = run(projectDir);
     expect(fs.readFileSync(claudeMd, 'utf8')).toBe(once);
     expect(r2.skipped).toContain('CLAUDE.md: SessionReaper background-work bullet already present');
+  });
+
+  it('replaces the text shipped before projects were named, in place and once', () => {
+    const old = (templates as unknown as { REAPER_BACKGROUND_WORK_BULLET_V1?: string }).REAPER_BACKGROUND_WORK_BULLET_V1;
+    expect(old).toBeTypeOf('string');
+    expect(old).toContain('At critical pressure the reaper can still reclaim it');
+    fs.writeFileSync(claudeMd, `# CLAUDE.md\n- before\n${old}\n- after\n`);
+    run(projectDir);
+    const once = fs.readFileSync(claudeMd, 'utf8');
+    expect(once).toContain(`- before\n${REAPER_BACKGROUND_WORK_BULLET}\n`);
+    expect(once).not.toContain('At critical pressure the reaper');
+    expect(REAPER_BACKGROUND_WORK_BULLET).toContain('active-project');
+    run(projectDir);
+    expect(fs.readFileSync(claudeMd, 'utf8')).toBe(once);
   });
 });

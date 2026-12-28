@@ -6,19 +6,21 @@
  * with no time; a coarse beat erased the load; re-reading a relayed record made
  * it look fresh. Each of those is pinned here.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MachinePoolRegistry } from '../../src/core/MachinePoolRegistry.js';
-import { MachineEvidenceStore, EVIDENCE_PERSIST_INTERVAL_MS } from '../../src/core/MachineEvidenceStore.js';
+import { MachineEvidenceStore, EVIDENCE_PERSIST_INTERVAL_MS, EVIDENCE_RETENTION_MS } from '../../src/core/MachineEvidenceStore.js';
 import { clampLoadReport } from '../../src/core/machineLoadReport.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { MachineIdentityManager, generateSigningKeyPair } from '../../src/core/MachineIdentity.js';
+import type { CoherenceAdvert } from '../../src/core/machineCoherenceAdvert.js';
 
 const T0 = 1_800_000_000_000;
 const THRESH = 15 * 60_000;
 
-function makeRegistry(opts: { now: () => number; evidenceStore?: MachineEvidenceStore | null; self?: string }) {
+function makeRegistry(opts: { now: () => number; evidenceStore?: MachineEvidenceStore | null; self?: string; pairingOf?: (id: string) => string | null }) {
   return new MachinePoolRegistry({
     listMachines: () => [
       { machineId: 'm_self', nickname: 'Studio' },
@@ -30,6 +32,7 @@ function makeRegistry(opts: { now: () => number; evidenceStore?: MachineEvidence
     now: opts.now,
     monoNow: opts.now,
     evidenceStore: opts.evidenceStore ?? null,
+    pairingOf: opts.pairingOf ?? (() => 'pairing-1'),
     selfMachineId: () => opts.self ?? 'm_self',
   });
 }
@@ -148,6 +151,86 @@ describe('MachineEvidenceStore (A3) — a restart shows stale with the saved age
     fs.writeFileSync(path.join(tmp, 'state', 'machine-direct-evidence.json'), '{not json');
     const store = new MachineEvidenceStore(tmp, () => T0);
     expect(store.get('m_pc')).toBeNull();
+  });
+});
+
+describe('the version of the last direct contact, for the question whether every machine can read an answer', () => {
+  let now = T0; let pairing: string | null = 'pairing-1';
+  const file = () => path.join(tmp, 'state', 'machine-direct-evidence.json');
+  /** A start of this server: nothing in memory, the file as it is. */
+  const start = () => makeRegistry({ now: () => now, evidenceStore: new MachineEvidenceStore(tmp, () => now), pairingOf: () => pairing });
+  const report = (reg: MachinePoolRegistry, version?: string) => reg.recordHeartbeat({
+    machineId: 'm_pc', selfReportedLastSeen: new Date(now).toISOString(),
+    ...(version ? { coherenceAdvert: { instarVersion: version } as CoherenceAdvert } : {}),
+  });
+  beforeEach(() => { now = T0; pairing = 'pairing-1'; });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('a sleeping machine keeps it over a restart, also a lower one written within the same minute', () => {
+    const reg = start();
+    expect(reg.lastReportedVersion('m_pc')).toBeNull(); // never seen
+    report(reg, '1.3.2810'); now += 1000; report(reg, '1.3.2170');
+    expect(reg.lastReportedVersion('m_pc')).toBe('1.3.2170');
+    expect(start().lastReportedVersion('m_pc')).toBe('1.3.2170');
+    report(reg, '1.3.2160'); // two contacts at the very same time: the later one counts
+    expect(start().lastReportedVersion('m_pc')).toBe('1.3.2160');
+    now += 8 * 3600_000;
+    expect(start().lastReportedVersion('m_pc')).toBe('1.3.2160');
+    expect(start().lastReportedVersion('m_mini')).toBeNull();
+  });
+
+  it('a newer contact without a version takes the old one away, before and after a restart', () => {
+    const reg = start();
+    report(reg, '1.3.2810'); now += 1000; report(reg);
+    expect(reg.lastReportedVersion('m_pc')).toBeNull();
+    expect(start().lastReportedVersion('m_pc')).toBeNull();
+  });
+
+  it('only a whole version counts, live and saved, a development build included', () => {
+    for (const [given, counts] of [['9..9', null], ['1.3', null], ['unknown', null], ['1.3.2816-dev.28123001.0123456789ab', true]] as const) {
+      now += 1000; const reg = start(); report(reg, given);
+      const want = counts ? given : null;
+      expect(reg.lastReportedVersion('m_pc'), `live ${given}`).toBe(want);
+      expect(start().lastReportedVersion('m_pc'), `saved ${given}`).toBe(want);
+    }
+  });
+
+  it('another pairing, an unknown one, a time to come and a row past its age give none', () => {
+    const reg = start(); report(reg, '1.3.2810');
+    for (const other of ['pairing-2', null]) {
+      pairing = other;
+      expect(reg.lastReportedVersion('m_pc'), `live ${other}`).toBeNull();
+      expect(start().lastReportedVersion('m_pc'), `saved ${other}`).toBeNull();
+    }
+    pairing = 'pairing-1';
+    const kept = start(); // loaded in time, asked too late
+    now = T0 - 1; expect(kept.lastReportedVersion('m_pc')).toBeNull();
+    now = T0 + EVIDENCE_RETENTION_MS; expect(kept.lastReportedVersion('m_pc')).toBe('1.3.2810');
+    now += 1; expect(kept.lastReportedVersion('m_pc')).toBeNull();
+  });
+
+  it('when the lower version cannot be written, a restart finds none instead of the higher one', () => {
+    const reg = start(); report(reg, '1.3.2810');
+    fs.mkdirSync(`${file()}.tmp`); // the write goes through this name and now fails
+    now += 1000; report(reg, '1.3.2170');
+    expect(reg.lastReportedVersion('m_pc')).toBe('1.3.2170');
+    expect(start().lastReportedVersion('m_pc')).toBeNull();
+    fs.rmdirSync(`${file()}.tmp`); now += 1000; report(reg, '1.3.2170'); // the next contact writes it
+    expect(start().lastReportedVersion('m_pc')).toBe('1.3.2170');
+  });
+
+  it('the mark of a pairing changes when the same machine is paired again, and is gone when it is revoked', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: T0 });
+    const ids = new MachineIdentityManager(tmp);
+    const said = { machineId: 'm_' + 'a'.repeat(32), name: 'garden', platform: 'darwin', signingPublicKey: generateSigningKeyPair().publicKey, encryptionPublicKey: 'x', createdAt: new Date(T0).toISOString(), capabilities: [] };
+    expect(ids.pairingMark(said.machineId)).toBeNull();
+    ids.storeRemoteIdentity(said as never); ids.registerMachine(said as never);
+    const first = ids.pairingMark(said.machineId);
+    expect(first).toContain(said.signingPublicKey);
+    vi.setSystemTime(T0 + 1); ids.registerMachine(said as never);
+    expect(ids.pairingMark(said.machineId)).not.toBe(first);
+    ids.revokeMachine(said.machineId, 'm_self', 'sold');
+    expect(ids.pairingMark(said.machineId)).toBeNull();
   });
 });
 

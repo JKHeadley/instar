@@ -57,6 +57,16 @@ describe('attributeEarlierSessionCloseout', () => {
     expect(await recordEarlierSessionCloseout(s, close())).toBe(false);
   });
 
+  it('tells the sender of a letter it closes, once, and nobody about a letter that is not ours', async () => {
+    const told: string[] = [];
+    const tellSender = (e: MessageEnvelope, reason: string) => { told.push(`${e.message.from.session}: ${reason}`); };
+    const s = { ...store(env('delivered')), tellSender };
+    await attributeEarlierSessionCloseout(s, close());
+    expect(s.read()!.delivery.noticePending).toBe(true); // kept for a server that stops before it could tell
+    await attributeEarlierSessionCloseout(s, close());
+    await attributeEarlierSessionCloseout({ ...store(env('read')), tellSender }, close());
+    expect(told).toEqual(['s: closed, never typed: it was queued for an earlier session of codex-x, which has been replaced; resend it if it is still needed']);
+  });
   it('refuses an id that is not the message queued for that session (quoted id, typed, read, other session)', async () => {
     expect(await attributeEarlierSessionCloseout(store(env('delivered', 'another-session')), close())).toBe('not-ours');
     for (const phase of ['read', 'queued'] as DeliveryPhase[]) {

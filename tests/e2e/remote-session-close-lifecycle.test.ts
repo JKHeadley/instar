@@ -60,6 +60,7 @@ describe('POST /sessions/:name/remote-close — E2E lifecycle', () => {
       startTime: new Date(),
       meshSelfId: 'm-relay',
       listPoolMachines: () => machines,
+      resolvePeerUrls: () => machines.map(m => ({ machineId: m.machineId, url: m.lastKnownUrl, kind: 'last-known-url' })),
     } as unknown as RouteContext;
     const app = express();
     app.use(express.json());
@@ -67,6 +68,22 @@ describe('POST /sessions/:name/remote-close — E2E lifecycle', () => {
     app.use('/', createRoutes(ctx));
     return app;
   }
+
+  it('the dashboard reaches the named job scheduler through the authenticated server', async () => {
+    const peer = express();
+    peer.post('/jobs/sample/run', (req, res) => {
+      if (req.headers.authorization !== `Bearer ${AUTH}`) { res.sendStatus(403); return; }
+      res.status(202).json({ status: 'accepted', result: 'triggered' });
+    });
+    peerServer = await listen(peer);
+    relayServer = await listen(buildRelay([{ machineId: 'other', lastKnownUrl: peerServer.url }]));
+    const response = await fetch(`${relayServer.url}/jobs/sample/remote-action`, {
+      method: 'POST', headers: { Authorization: `Bearer ${AUTH}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ machineId: 'other', action: 'run' }),
+    });
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({ machineId: 'other', result: 'triggered' });
+  });
 
   it('FEATURE IS ALIVE: the route answers 404 for an unknown machineId — never 503/route-missing', async () => {
     relayServer = await listen(buildRelay([]));

@@ -432,3 +432,10 @@ describe('needs-you rows say each thing once', () => {
     expect(byTitle['Approve the schedule change']).toBe('Laptop');
   });
 });
+
+it('keeps every machine id when a repair notice is folded twice', () => {
+  const notice = { category: 'subscription-relogin', title: 'Repair', priority: 'HIGH', status: 'OPEN', updatedAt: new Date(NOW).toISOString() };
+  const result = buildNeeds(ok({ items: [{ ...notice, machineId: 'm1', coalescedFrom: ['m1', 'm2'] }, { ...notice, machineId: 'm3' }] }), NOW);
+  expect(result.all).toHaveLength(1);
+  expect(result.all[0].repairOrigins).toEqual(expect.arrayContaining(['m1', 'm2', 'm3']));
+});
