@@ -61,6 +61,21 @@ describe('parseLadderRegistry', () => {
     expect(guardRan.ok).toBe(true);
   });
 
+  it('takes an open condition with its source, and refuses one that is not complete', () => {
+    const open = { kind: 'evidence-missing', reason: 'Someone has to read the invented report first.', source: 'docs/specs/invented.md:12' };
+    const withIt = (c: unknown) => parse(raw({ rungs: { fleet: { ...rung, openCondition: c } } }));
+    expect(entry({ rungs: { fleet: { ...rung, openCondition: open } } }).rungs.fleet!.openCondition).toEqual(open);
+    const why = (c: unknown) => { const r = withIt(c); return r.ok ? 'taken' : r.reason; };
+    expect(why({ ...open, kind: 'blocked' })).toContain('openCondition.kind');
+    expect(why({ ...open, reason: ' ' })).toContain('openCondition.reason');
+    expect(why({ ...open, source: undefined })).toContain('openCondition.source');
+    expect(why({ ...open, source: 'docs/specs/invented.md' })).toContain('openCondition.source');
+    expect(why(null)).toContain('openCondition');
+    // Nobody may say that something waits for the operator without the words of the design.
+    expect(why({ ...open, kind: 'waits-for-operator' })).toContain('openCondition.quote');
+    expect(why({ ...open, kind: 'waits-for-operator', quote: 'after the operator has read it' })).toBe('taken');
+  });
+
   it('requires a full preference record for a preference final', () => {
     const bare = parse(raw({ final: 'default-off-by-preference', rungs: { 'dev-agent-live': rung } }));
     expect(bare.ok === false && bare.reason).toContain('preference');
@@ -233,6 +248,21 @@ describe('computeLadderState', () => {
   it('ready-to-advance only after the soak', () => {
     expect(computeLadderState(base).state).toBe('ready-to-advance');
     expect(computeLadderState({ ...base, evaluations: ready(2) }).state).toBe('soaking');
+  });
+  it('an open condition of the design is not ready, with the same numbers and days', () => {
+    const open = { kind: 'evidence-missing' as const, reason: 'Someone has to read the invented report first.', source: 'docs/specs/invented.md:12' };
+    const conditional = entry({ rungs: { fleet: { ...rung, openCondition: open } } });
+    const plain = computeLadderState(base);
+    expect(computeLadderState({ ...base, entry: conditional })).toEqual({ ...plain, state: 'condition-open', because: open.reason });
+    expect(contractForRung(conditional.rungs.fleet!)).toEqual(contractForRung(base.entry.rungs.fleet!));
+    // The numbers, a hold of the operator and a harm still speak first.
+    expect(computeLadderState({ ...base, entry: conditional, evaluations: ready(2) }).state).toBe('soaking');
+    expect(computeLadderState({ ...base, entry: conditional, readings: [read(ranMetric, 10, 10), read(harmMetric, 0.5, 10)] }).state).toBe('hold');
+    expect(computeLadderState({ ...base, entry: conditional, heldReason: 'no' }).state).toBe('held');
+    expect(computeLadderState({ ...base, entry: conditional, lastMoveAt: now - DAY, afterMove: [read(harmMetric, 0.5, 10)] }).state).toBe('harmed');
+    // The condition belongs to one step: the step before it is judged as ever.
+    const earlier = entry({ rungs: { 'dev-agent-live': rung, fleet: { ...rung, openCondition: open } } });
+    expect(computeLadderState({ ...base, entry: earlier, rung: 'dry-run', target: 'dev-agent-live' }).state).toBe('ready-to-advance');
   });
   it('collecting until D7 agrees under this contract', () => {
     expect(computeLadderState({ ...base, evaluations: [] }).state).toBe('collecting');
