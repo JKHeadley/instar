@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ProjectAppsRuntime, foldRowCounts, customAppRunState, ROW_COUNTS_SHOWN, type ProjectAppsRuntimeDeps, type PinPlatformOps, type CustomAppRunState } from '../../src/server/ProjectAppsRuntime.js';
 import { projectAppRecordStoreSchema, type UnionEntry } from '../../src/core/ProjectAppStore.js';
 import { maturationSummaryFrom, MaturationSummaryProvider } from '../../src/server/projectAppSummaries.js';
@@ -36,7 +36,8 @@ function harness(over: Partial<ProjectAppsRuntimeDeps> = {}) {
     publicBase: () => BASE,
     platformFor: () => ({ platform: 'telegram', ops: platform }),
     builtinSummary: () => ({ state: 'ok', headline: '275 features: 89 live, 80 stalled, regressed or blind', counts: [], asOf: '2026-11-17T01:00:00.000Z' }),
-    builtinAvailable: () => true,
+    // The metrics page is on every project by default; cases about it switch it on (`WITH_METRICS`).
+    builtinAvailable: (id) => id !== 'project-metrics',
     ...over,
   };
   const rt = new ProjectAppsRuntime(deps);
@@ -165,6 +166,58 @@ describe('answers', () => {
 describe('pin steps on the acting machine', () => {
   let h: ReturnType<typeof harness>;
   beforeEach(() => { h = harness(); });
+  it('changes the address by editing the same pinned message', async () => {
+    let base = BASE;
+    h = harness({ publicBase: () => base });
+    h.rt.answer(CK, REF, 'attach', OWNER);
+    await h.settle();
+    base = 'https://new.example.invalid';
+    await h.settle();
+    expect(h.ops.sent).toHaveLength(1);
+    expect(h.ops.edited).toEqual(['100']);
+    expect(h.ops.pinned).toEqual([['100', true]]);
+  });
+  it('records the first measured dashboard only once on the lease holder', () => {
+    // Supply the default pair and summary from the metrics producer, keeping the journal real.
+    const ref = 'builtin:project-metrics';
+    const pair = vi.spyOn(h.rt as any, 'pair').mockReturnValue({ state: 'attached' });
+    const row = { appRef: ref, summaryState: 'pending', summary: null } as any;
+    vi.spyOn(h.rt, 'view').mockReturnValue({ apps: [row], answers: [], addable: [], offers: [] });
+    h.setActing(false);
+    expect(h.rt.ensureMetricsPin(CK)).toBe(false);
+    row.summaryState = 'ok';
+    row.summary = { headline: 'One minute', asOf: new Date().toISOString(), counts: [] };
+    h.setLease(false);
+    expect(h.rt.ensureMetricsPin(CK)).toBe(false);
+    h.setLease(true);
+    expect(h.rt.ensureMetricsPin('telegram:55')).toBe(false);
+    pair.mockReturnValueOnce({ state: 'detached' });
+    expect(h.rt.ensureMetricsPin(CK)).toBe(false);
+    expect(h.rt.ensureMetricsPin(CK)).toBe(true);
+    expect(h.rt.ensureMetricsPin(CK)).toBe(false);
+    expect(h.union.filter(e => e.data.state === 'act')).toHaveLength(1);
+  });
+  it('retries an expired act or held send after a day but never an uncertain one', () => {
+    const ref = 'builtin:project-metrics';
+    for (const state of ['act', 'failed', 'pending'] as const) {
+      let clock = 1_700_000_000_000;
+      const trial = harness({ now: () => clock });
+      trial.setActing(false);
+      vi.spyOn(trial.rt as any, 'pair').mockReturnValue({ state: 'attached' });
+      vi.spyOn(trial.rt, 'view').mockReturnValue({ apps: [{ appRef: ref, summaryState: 'ok', summary: { headline: 'Five', asOf: new Date(clock).toISOString(), counts: [] } } as any], answers: [], addable: [], offers: [] });
+      expect(trial.rt.ensureMetricsPin(CK)).toBe(true);
+      const act = trial.union[0].data;
+      if (state !== 'act') {
+        trial.union.push({ origin: 'm_a', data: { ...act, state, act: undefined, reason: 'The link message was held instead of sent.', recordKey: 'apppin-step:test', hlc: { physical: clock, logical: 1, node: 'm_a' } } });
+        trial.rt.onCommitted();
+      }
+      clock += 86_399_999;
+      expect(trial.rt.ensureMetricsPin(CK)).toBe(false);
+      clock++;
+      expect(trial.rt.ensureMetricsPin(CK)).toBe(state !== 'pending');
+      expect(trial.rt.ensureMetricsPin(CK)).toBe(false);
+    }
+  });
   it('attach posts once and pins it; detach unpins', async () => {
     h.rt.answer(CK, REF, 'attach', OWNER);
     await h.settle();
@@ -233,5 +286,71 @@ describe('the maturation summary', () => {
     expect(p.get().state).toBe('ok');
     const off = new MaturationSummaryProvider({ enabled: () => false, fetch: async () => ({ status: 200, body: null }) });
     expect(off.get()).toMatchObject({ state: 'unreadable', action: expect.objectContaining({ label: 'Turn it on' }) });
+  });
+});
+
+describe('apps a project has without an owner tap', () => {
+  const METRICS = 'builtin:project-metrics';
+  const C = 'custom:pa_0123456789abcdef';
+  const custom = (runState: CustomAppRunState, conversationKey = CK) => ({ appId: 'pa_0123456789abcdef', title: 'Pull requests', conversationKey, specOk: true, runState });
+  const WITH_METRICS = { builtinAvailable: () => true };
+  const refs = (h: ReturnType<typeof harness>, ck = CK) => h.rt.view(ck).apps.map((a) => a.appRef);
+
+  it('every project has its metrics page, with its own address and its own summary', () => {
+    const asked: string[] = [];
+    const h = harness({ ...WITH_METRICS, builtinSummary: (id, ck) => { asked.push(`${id} ${ck}`); return { state: 'pending' }; } });
+    expect(h.rt.view(CK).apps).toEqual([expect.objectContaining({ appRef: METRICS, title: 'Metrics', openHref: '#/work/metrics?project=telegram%3A128732', summaryState: 'pending' })]);
+    expect(h.rt.view('telegram:130715').apps[0].openHref).toBe('#/work/metrics?project=telegram%3A130715');
+    expect(asked).toEqual([`project-metrics ${CK}`, 'project-metrics telegram:130715']);
+    expect(h.rt.offer(CK, METRICS, 'x')).toMatchObject({ error: 'already-attached' });
+  });
+  it('is neither shown nor addable while the page is not available', () => {
+    const h = harness();
+    expect(refs(h)).toEqual([]);
+    expect(h.rt.view(CK).addable.map((a) => a.appRef)).toEqual([REF]);
+  });
+  it('the owner removes it and it stays away, on that project only; a tap brings it back', () => {
+    const h = harness(WITH_METRICS);
+    expect(h.rt.answer(CK, METRICS, 'detach', OWNER)).toMatchObject({ ok: true, changed: true });
+    expect(refs(h)).toEqual([]);
+    expect(refs(h, 'telegram:130715')).toEqual([METRICS]);
+    h.rt.answer(CK, METRICS, 'attach', OWNER);
+    expect(refs(h)).toEqual([METRICS]);
+  });
+  it('a custom app approved on the phone shows on its own project; any other state does not', () => {
+    let app = custom('not-approved');
+    const h = harness({ builtinAvailable: () => false, customApp: () => app, customAppsOf: (ck) => (ck === app.conversationKey ? [C] : []) });
+    for (const st of ['not-approved', 'copying', 'off'] as const) { app = custom(st); expect(refs(h)).toEqual([]); }
+    // The approval arrives in another record kind: seen without a commit of this one.
+    app = custom('served');
+    expect(refs(h)).toEqual([C]);
+    expect(refs(h, 'telegram:1')).toEqual([]);
+    h.rt.answer(CK, C, 'detach', OWNER);
+    expect(refs(h)).toEqual([]);
+  });
+  it('a wanted pin stays while this machine cannot tell whether the app is there; a stop or a removal takes it off', async () => {
+    let app = custom('served'); let metrics = true;
+    const h = harness({ builtinAvailable: () => metrics, customApp: () => app, customAppsOf: () => [C] });
+    for (const ref of [C, METRICS]) { expect(h.rt.requestPinAct(CK, ref, 'retry')).toEqual({ ok: true }); await h.settle(); }
+    const pinned = [['100', true], ['101', true]];
+    expect(h.ops.pinned).toEqual(pinned);
+    app = custom('copying'); metrics = false;
+    await h.settle();
+    expect(h.ops.pinned).toEqual(pinned);
+    app = custom('off'); metrics = true;
+    await h.settle();
+    expect(h.ops.pinned).toEqual([...pinned, ['100', false]]);
+    h.rt.answer(CK, METRICS, 'detach', OWNER);
+    await h.settle();
+    expect(h.ops.pinned).toEqual([...pinned, ['100', false], ['101', false]]);
+  });
+  it('sends nothing by itself; a requested pin posts this project\'s own address', async () => {
+    const h = harness(WITH_METRICS);
+    await h.settle();
+    expect(h.ops.sent).toEqual([]);
+    expect(h.rt.requestPinAct(CK, METRICS, 'retry')).toEqual({ ok: true });
+    await h.settle();
+    expect(h.ops.sent).toEqual([`📌 Metrics: ${BASE}/dashboard/console/#/work/metrics?project=telegram%3A128732`]);
+    expect(h.ops.pinned).toEqual([['100', true]]);
   });
 });
