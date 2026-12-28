@@ -31,6 +31,8 @@ export interface FoldedNode extends Omit<MilestoneNodeRevision, 'status'> {
   checkAccepted: boolean;
   /** When that acceptance was recorded (HLC physical ms), or null. */
   checkAcceptedAt: number | null;
+  /** When the judge first ruled the node done as it stands now (its acceptance hash). Null while open, only provisionally done, or without a recorded time. */
+  completedAt: string | null;
   /** Done only by the project's own verdict under a recorded outage (§5.3): it frees this project's dependents but not the root or other projects, until the judge reviews it. */
   doneProvisional: boolean;
   /** True when every dependsOn target in this tree is done (cross-project edges are evaluated later, as waits). */
@@ -201,6 +203,7 @@ export function foldProjectMomentum(conversationKey: string, entries: ReadonlyAr
   const outages = recordedOutageIds(entries);
   const accepted = new Map<string, number>();
   const doneFor = new Set<string>();
+  const doneAt = new Map<string, number>();
   const provisionalFor = new Set<string>();
   const judgedNotDone = new Set<string>();
   for (const e of typed(entries, 'done-judgment', conversationKey)) {
@@ -208,7 +211,12 @@ export function foldProjectMomentum(conversationKey: string, entries: ReadonlyAr
     if (!b || typeof b.nodeId !== 'string' || typeof b.acceptanceHash !== 'string') continue;
     if (b.kind === 'accept-check' && b.verdict === 'accepted' && e.data.writerRole === 'judge') { const k = `${b.nodeId}\u0000${b.acceptanceHash}`; const at = Number((e.data.hlc as { physical?: number } | undefined)?.physical ?? 0); accepted.set(k, Math.min(accepted.get(k) ?? Infinity, at)); }
     if (b.kind === 'done' && b.verdict === 'not-done' && e.data.writerRole === 'judge') judgedNotDone.add(`${b.nodeId}\u0000${b.acceptanceHash}`);
-    if (b.kind === 'done' && b.verdict === 'done' && e.data.writerRole === 'judge') doneFor.add(`${b.nodeId}\u0000${b.acceptanceHash}`);
+    if (b.kind === 'done' && b.verdict === 'done' && e.data.writerRole === 'judge') {
+      const k = `${b.nodeId}\u0000${b.acceptanceHash}`; const at = Number((e.data.hlc as { physical?: number } | undefined)?.physical ?? 0);
+      doneFor.add(k);
+      // The earliest ruling: a repeated one doesn't move the day the milestone was reached.
+      if (Number.isFinite(at) && at > 0) doneAt.set(k, Math.min(doneAt.get(k) ?? Infinity, at));
+    }
     // A self-judged done counts only with the server-recorded outage it was allowed under.
     if (b.kind === 'done' && b.verdict === 'done' && e.data.writerRole === 'project-session' && typeof b.outageId === 'number' && outages.has(b.outageId)) provisionalFor.add(`${b.nodeId}\u0000${b.acceptanceHash}`);
   }
@@ -346,6 +354,7 @@ export function foldProjectMomentum(conversationKey: string, entries: ReadonlyAr
         revisionHlc: hlc,
         acceptanceHash: hash,
         checkAccepted: accepted.has(`${id}\u0000${hash}`),
+        completedAt: st === 'done' && doneAt.has(`${id}\u0000${hash}`) ? new Date(doneAt.get(`${id}\u0000${hash}`)!).toISOString() : null,
         checkAcceptedAt: accepted.get(`${id}\u0000${hash}`) ?? null,
         doneProvisional: provisionalIds.has(id),
         dependenciesMet,
