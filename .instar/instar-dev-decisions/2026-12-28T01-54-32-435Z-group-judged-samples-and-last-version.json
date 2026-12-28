@@ -1,0 +1,169 @@
+{
+  "ts": "2026-12-28T01:54:32.435Z",
+  "slug": "group-judged-samples-and-last-version",
+  "headCommit": "adf247917279c25648c2694668f6abc5c002722b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 11,
+  "loc": 332,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/DecisionQualityRecorderImpl.ts",
+      "src/core/MachineEvidenceStore.ts",
+      "src/core/MachineIdentity.ts",
+      "src/core/MachinePoolRegistry.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/WriteDomainRegistry.ts",
+      "src/data/state-coherence-registry.json",
+      "src/monitoring/FeatureMetricsLedger.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 316,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a91922a7e0de2e73835390559a7ba1e897670e930a58db673b3629666b3056fe",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One route with a small table of its own and two more fields in a file that exists; no new setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T01-54-02-914Z-group-judged-samples-and-last-version-6f30948f.json",
+      "hash": "e73c8cfc85af0f6564d05345dfcfa142525f4d69",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-judged-samples-and-last-version.md",
+      "hash": "545142d15b4e493f3de22a2122249430c31f3dfe",
+      "stagedHash": "545142d15b4e493f3de22a2122249430c31f3dfe"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 115
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "0340992bddd9e7075490e9a3a36d76e00232e904",
+        "stagedBlob": "85a1a369ad16e984dc904d6130ee5a0f33d0b551"
+      },
+      {
+        "path": "src/core/DecisionQualityRecorderImpl.ts",
+        "added": 41,
+        "deleted": 1,
+        "baseBlob": "383a4221b14b8caf4544362a14bd805db5a76715",
+        "stagedBlob": "116efdc208fae63d581767c38825807f5aee023b"
+      },
+      {
+        "path": "src/core/MachineEvidenceStore.ts",
+        "added": 32,
+        "deleted": 5,
+        "baseBlob": "26713d6f375b6f60d99d558bb6009cd443b71982",
+        "stagedBlob": "17733b96a0a88784535a1a1dff8838b3a53af71f"
+      },
+      {
+        "path": "src/core/MachineIdentity.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "5d275a974977c7e3afe7320b1d4fdc45a31992b2",
+        "stagedBlob": "8d1192b916e6e3ac0acd25170a0279d9c3ba2e6c"
+      },
+      {
+        "path": "src/core/MachinePoolRegistry.ts",
+        "added": 35,
+        "deleted": 4,
+        "baseBlob": "2c1017189fb74438b3515533ca7546dcf717579d",
+        "stagedBlob": "a249a6738cbe8d7bca9bc1e192aed96571a6da54"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "c81b5e959cd8810950f8599cb8fca59558c9b06e",
+        "stagedBlob": "9240620ac049957a02b153228e90ed3ed12ee6ed"
+      },
+      {
+        "path": "src/core/WriteDomainRegistry.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "a43150dc5db8df7e434fde4ff868090c90542db3",
+        "stagedBlob": "81ea8329d01cb0ee8ce7fb790074f78bd0391818"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "53aa6c4b010eb82e7d89e21b3af4f5403bea83f6",
+        "stagedBlob": "7ca0ad615043cf2ccd5494f68c61cc9c824ddd71"
+      },
+      {
+        "path": "src/monitoring/FeatureMetricsLedger.ts",
+        "added": 133,
+        "deleted": 0,
+        "baseBlob": "392e9803496aad874b3a81ce8ae7fce63a37b2f8",
+        "stagedBlob": "0cfcf883e30a887204543ba00e114228a9dc10c5"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b18c90fd98b9a816b736f14c189a9f9dc1c07af9",
+        "stagedBlob": "24ff305be91b31538a79097f5560d30f37910e1b"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 34,
+        "deleted": 3,
+        "baseBlob": "8302ac77aeec7db6e3471ba9af9ab86c1e42aea9",
+        "stagedBlob": "e75cebd821645bc3f7487ba05ff5aed934527515"
+      }
+    ]
+  }
+}

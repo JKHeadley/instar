@@ -252,6 +252,15 @@ describe('Decision-Quality E2E lifecycle (feature is alive)', () => {
     expect(fs.existsSync(path.join(stateDir, 'server-data', 'feature-metrics.db'))).toBe(true);
   });
 
+  it('POST /decision-quality/judged is alive (403 without a calling session, not 404 or 503) and the read carries both counts', async () => {
+    const res = await request(app).post('/decision-quality/judged').set(auth())
+      .send({ rule: 'sample-reading-v1', verdicts: [{ id: 'd-1', verdict: 'right', certain: true, own: false }] });
+    expect(res.status).toBe(403);
+    const none = { right: 0, wrong: 0, unknown: 0, disputed: 0, doubtful: 0, judges: 0 };
+    const read = await request(app).get('/decision-quality').set(auth());
+    expect(read.body.points[0].judgedSample).toEqual({ shown: none, stated: none });
+  });
+
   it('run-end realcheck binding produces a non-zero graded count on the live read surface', async () => {
     const topicId = '99117';
     const registered = await request(app).post('/autonomous/register').set(auth()).send({

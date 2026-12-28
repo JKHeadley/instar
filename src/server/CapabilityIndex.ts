@@ -325,7 +325,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     build: ({ ctx }) => ({
       configured: resolveDevAgentGate(ctx.config.provenance?.uniformSeam?.enabled, ctx.config),
       dryRun: ctx.config.provenance?.uniformSeam?.dryRun !== false,
-      endpoints: ['GET /decision-quality', 'POST /decision-quality/grade-pass'],
+      endpoints: ['GET /decision-quality', 'POST /decision-quality/grade-pass', 'POST /decision-quality/judged'],
     }),
   },
   {
