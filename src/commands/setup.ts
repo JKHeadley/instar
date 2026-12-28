@@ -48,7 +48,8 @@ export { WIZARD_CODEX_MODEL };
 import { detectClaudePath, detectCodexPath, detectGeminiPath, detectGhPath, checkFrameworkPrerequisite, detectAgyPath } from '../core/Config.js';
 import { AGY_ONLY_SETUP_LINE, antigravityOnlyFromCensus } from '../providers/adapters/antigravity-cli/internalProviderRoutes.js';
 import { takeEngineCensus } from './setup-wizard/engineCensus.js';
-import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK, GROK_BUILD_FRAMEWORK, PI_CLI_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
+import { getProcessSignal } from '../monitoring/frameworkProcessSignals.js';
 import { ensurePrerequisites } from '../core/Prerequisites.js';
 import { allocatePort, findFreePortFallback } from '../core/AgentRegistry.js';
 import type { SecretBackend } from '../core/SecretManager.js';
@@ -137,6 +138,11 @@ async function promptForFramework(
 }
 
 export async function runSetup(opts?: { framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework }): Promise<void> {
+  if (opts?.framework === GROK_BUILD_FRAMEWORK || opts?.framework === PI_CLI_FRAMEWORK) {
+    console.error(`Guided setup isn't available for ${getProcessSignal(opts.framework)!.displayName} yet.`);
+    process.exit(1);
+  }
+
   // Check and install prerequisites (tmux + the chosen framework's CLI)
   console.log();
   const prereqs = await ensurePrerequisites();

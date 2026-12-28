@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-27T21:36:46.888Z",
+  "slug": "group-guided-setup-says-what-it-cannot-do",
+  "headCommit": "ae61861386efb2ddb0ab33c47ec753af04683905",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 8,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/setup.ts"
+    ],
+    "addedLines": 7,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "01d3b0b8c435cd4759d7a2f9c0f9af930d0fea4aaa6dc82adce8fb6e4e17e660",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A few lines at the start of one command. A session that did not write them reads who calls it and what stays the same.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T21-36-18-882Z-group-guided-setup-says-what-it-cannot-do-975ba213.json",
+      "hash": "50aa91c9f089b8ed86914bff0043a226769a1ab9",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-guided-setup-says-what-it-cannot-do.md",
+      "hash": "6d08d0bd459cf249645a5d29fdef4d6e43cab9d2",
+      "stagedHash": "6d08d0bd459cf249645a5d29fdef4d6e43cab9d2"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 78
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 129
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 87
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 67
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 57
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 84
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 42
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 309
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/setup.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "09e4035ba53bc2e1b7c8711b395e2dfee08bb710",
+        "stagedBlob": "3c4aabad635b93e792cf979e2a1185795611055a"
+      }
+    ]
+  }
+}

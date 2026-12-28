@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-guided-setup-says-what-it-cannot-do",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T21:36:18.882Z",
+  "artifactPath": "upgrades/side-effects/group-guided-setup-says-what-it-cannot-do.md",
+  "artifactSha256": "61910f1ddcdf751099faf279232894f37c963f11d85c3837cd8760c79534aedd",
+  "coveredFiles": [
+    "src/commands/setup.ts",
+    "tests/unit/guided-setup-unavailable.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A few lines at the start of one command. A session that did not write them reads who calls it and what stays the same.",
+  "eli16Path": "upgrades/side-effects/guided-setup-says-what-it-cannot-do.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-guided-setup-says-what-it-cannot-do.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "01d3b0b8c435cd4759d7a2f9c0f9af930d0fea4aaa6dc82adce8fb6e4e17e660",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T21:36:19.084Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
