@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { fixtureOriginContentDedup } from '../helpers/originContentDedup.js';
 import { bootTelegramOrigin } from '../../src/messaging/telegram-origin/TelegramOriginBoot.js';
 import { telegramFetch } from '../../src/messaging/telegram-egress.js';
-import { postOriginAutomationReply } from '../../src/messaging/telegram-origin/OriginAutomationReply.js';
+import { automationReplyOutcome, postOriginAutomationReply } from '../../src/messaging/telegram-origin/OriginAutomationReply.js';
 import { NotificationSelectivityGate } from '../../src/messaging/NotificationSelectivityGate.js';
 import { RUN_STOPPED_NOTICE } from '../../src/messaging/userNotices.js';
 import { deterministicAutomationAuthor, OriginAuthorCall } from '../../src/messaging/telegram-origin/OriginAutomationAuthor.js';
@@ -209,6 +209,7 @@ describe('Telegram origin production bootstrap', () => {
     app.use((req, res, next) => { if (req.get('Authorization') !== 'Bearer fixture-auth') { res.sendStatus(401); return; } next(); });
     app.use(createRoutes({ state: { getSession: () => undefined }, config, telegramOrigin: boot.runtime, sessionManager: { clearInjectionTracker: () => undefined },
       telegram: { sendToTopic: async (topicId: number, text: string) => {
+        if (text === 'Garden notice kept quiet') return { delivered: false, recorded: true, quietId: 'garden', topicId };
         const response = await telegramFetch('https://api.telegram.org/bot123:fixture/sendMessage', { method: 'POST',
           headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: '-100123', message_thread_id: topicId, text }) });
         return { messageId: ((await response.json()) as any).result.message_id, timestamp: new Date().toISOString() };
@@ -306,6 +307,14 @@ describe('Telegram origin production bootstrap', () => {
       authToken: 'fixture-auth', producerId: 'autonomous-heartbeat', topicId: 77, author: deterministicAutomationAuthor(),
       body: { text: RUN_STOPPED_NOTICE, metadata: { source: 'autonomous-heartbeat', isProxy: true, tier: 1 } } });
     expect(await stopped.json()).toMatchObject({ ok: true, messageId: 45 });
+    // The fixture adapter returns a quiet receipt through the production route.
+    const beforeQuiet = wire.mock.calls.length;
+    const filed = await postOriginAutomationReply({ service: boot.runtime.service, port: (server.address() as AddressInfo).port,
+      authToken: 'fixture-auth', producerId: 'silence-sentinel', topicId: 77, author: deterministicAutomationAuthor(),
+      body: { text: 'Garden notice kept quiet', metadata: { provenance: 'automation' } } });
+    expect(wire.mock.calls).toHaveLength(beforeQuiet);
+    expect(typeof automationReplyOutcome).toBe('function');
+    expect(await automationReplyOutcome(filed, 'silence-sentinel')).toEqual({ outcome: 'recorded', reason: 'other' });
     await lifecycle!.revoke('native-session'); expect(boot.runtime.sessions.verify(sessionToken).ok).toBe(false);
     // The real five-second enrollment tick already ran retention. Advance the
     // explicit maintenance clock beyond its minute brake for this new fixture.

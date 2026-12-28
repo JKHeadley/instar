@@ -730,6 +730,45 @@ describe('ChiefOfStaffLoop — durable note state (CMT-1416)', () => {
   const ASK = 'is waiting on you';
   const asking = () => { const w = world({ hour: 8 }); bind(w); renew(w, T0 - H); w.judge = { verdict: 'waiting-on-user', citedIds: ['run'], reason: 'needs a decision' }; return w; };
   const day = async (w: World, over: Partial<ChiefOfStaffLoopDeps> = {}) => { await loop(w, {}, over).tick(); w.now += DAY; renew(w, w.now - H); };
+  it('consumes a quiet note once without confirming the lines to the owner', async () => {
+    const w = asking();
+    let calls = 0;
+    const quiet = { sendNote: async () => { calls++; return 'recorded' as const; } };
+    await loop(w, {}, quiet).tick();
+    for (let i = 0; i < 2; i++) { w.now += 15 * 60_000; await loop(w, {}, quiet).tick(); }
+    expect(calls).toBe(1);
+    const notes = w.j.entries.filter((row) => row.data.recordType === 'note');
+    expect(notes.length).toBeGreaterThan(0);
+    expect(notes.every((row) => row.data.delivered === false)).toBe(true);
+  });
+
+  it('retires a quiet ask without buttons after two days without claiming delivery', async () => {
+    const w = asking();
+    const asks: string[] = [];
+    const quiet = { ownerResolvable: () => false, sendNote: async (words: string) => {
+      if (words.includes(ASK)) asks.push(words);
+      return 'recorded' as const;
+    } };
+    for (const count of [1, 2, 2]) {
+      await day(w, quiet);
+      expect(asks).toHaveLength(count);
+    }
+    const records = w.j.entries.filter((e) => e.data.recordType === 'note' && e.data.textHash);
+    expect(records.length).toBeGreaterThan(0);
+    expect(records.every((e) => e.data.delivered === false)).toBe(true);
+  });
+
+  it('keeps the immediate allowance across restarts without claiming quiet lines were heard', async () => {
+    const w = asking();
+    let calls = 0;
+    const quiet = { sendImmediate: async () => { calls++; return 'recorded' as const; } };
+    const run = () => loop(w, { immediateMessagesPerDay: 1 }, quiet).immediate('A test notice');
+    expect(await run()).toBe(false);
+    await run(); await run();
+    expect(calls).toBe(1);
+    expect(w.j.entries.some((row) => row.data.kind === 'immediate' && row.data.delivered === false)).toBe(true);
+  });
+
   it('2026-12-23: a send that reports failure is not submitted again that day, also not by a fresh instance', async () => {
     const w = asking(); let submitted = 0;
     const held = { sendNote: async () => { submitted++; throw new Error('note-with-buttons-failed'); } };

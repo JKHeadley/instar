@@ -433,6 +433,19 @@ describe('buildActiveWorkSilenceDeps — wiring integrity', () => {
     expect(calls).toEqual([{ name: 'agent-1', text: 'went quiet' }]);
   });
 
+  it('a quiet topic receipt never takes the louder escalation path', async () => {
+    const sessions = makeSurface();
+    let attempts = 0;
+    const deps = buildActiveWorkSilenceDeps({
+      tracker: new OutputActivityTracker(sessions), sessions,
+      escalate: async () => { throw new Error('unexpected escalation'); },
+      getTopicForSession: () => 82,
+      deliverToTopic: async () => { attempts++; return 'recorded' as const; },
+    });
+    await deps.notifyFn('test-session', 'Checking the session');
+    expect(attempts).toBe(1);
+  });
+
   it('notifyFn routes to the stalled session\'s OWN topic when it resolves (not the escalate feed)', async () => {
     const escalateCalls: Array<{ name: string; text: string }> = [];
     const delivered: Array<{ topicId: number; text: string }> = [];

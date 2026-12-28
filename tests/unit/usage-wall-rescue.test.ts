@@ -595,6 +595,21 @@ describe('UsageWallRescue.describeWall', () => {
     expect(full.rescue.describeWall('s1')).toBe(WALL_NOTICE_MOVING);
   });
 
+  it('a recorded wall notice keeps the standby and the next two checks quiet', async () => {
+    let attempts = 0;
+    const full = makeRescue({
+      swap: async () => ({ swapped: false, toAccountId: null, reason: 'no-eligible-alternate' }),
+      notifyUser: async () => { attempts++; return 'recorded' as const; },
+    });
+    await full.rescue.refreshDefaultAccount();
+    for (let i = 0; i < 3; i++) {
+      await full.rescue.onUsageWall('s1');
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(full.rescue.describeWall('s1')).toBe(QUOTA_WALL_ALREADY_TOLD);
+    }
+    expect(attempts).toBe(1);
+  });
+
   it('a direct notice that was not delivered never silences the standby', async () => {
     const failing = makeRescue({
       swap: async () => ({ swapped: false, toAccountId: null, reason: 'no-eligible-alternate' }),
