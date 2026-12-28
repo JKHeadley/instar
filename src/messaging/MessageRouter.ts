@@ -174,6 +174,8 @@ export interface HolderRefusalAuditRow {
 interface WaitingReport { envelope: MessageEnvelope; claim: DeliveryAttemptClaim }
 /** A held report is typed this long before its own time limit ends: the retry pass looks every two minutes. */
 const HELD_REPORT_MARGIN_MS = 5 * 60_000;
+/** How long before a start of the server a letter may have been saved and still be handed over by it. */
+const CAUGHT_BY_START_MS = 60 * 60_000;
 /** Waiting reports beyond this many characters go into a text of their own, typed directly before. */
 const WAITING_TEXT_MAX_CHARS = 32_000;
 type TypedResult = Awaited<ReturnType<MessageDelivery['deliverToSession']>>;
@@ -216,6 +218,7 @@ export class MessageRouter implements IMessageRouter {
   private refusalAuditTail: Promise<void> = Promise.resolve();
   private refusalAuditReady: Promise<void> | null = null;
   private refusalAuditWarned = false;
+  private readonly startedAt = Date.now();
   private readonly generationLanes = new Map<string, Promise<void>>();
   /** Ids of held reports, read from the store once; each is read again before it is typed. */
   private readonly heldReports = new Set<string>();
@@ -263,6 +266,21 @@ export class MessageRouter implements IMessageRouter {
   /** §D.5: the per-machine relay queue (null without cross-machine deps). */
   private relayQueue: CrossMachineRelayQueue | null = null;
 
+  /** What the last stop left open, as far as the index names it: there at once. `notNamed` has the rest. */
+  private async namedByIndex(): Promise<MessageEnvelope[]> {
+    try { return await this.store.queryUnfinishedFromIndex?.(this.config.localAgent) ?? []; } catch (err) {
+      // @silent-fallback-ok: said here, and the read of every stored letter finds them all
+      console.warn(`[message-router] the index of letters cannot be read; the start waits for the read of every stored letter: ${err instanceof Error ? err.message : err}`);
+      return [];
+    }
+  }
+
+  /** The rest, from the read of every stored letter: that takes minutes in a large store. */
+  private async notNamed(named: MessageEnvelope[]): Promise<MessageEnvelope[]> {
+    const ids = new Set(named.map((e) => e.message.id));
+    return (await this.unfinishedInbox()).filter((e) => !ids.has(e.message.id));
+  }
+
   private unfinishedInbox(): Promise<MessageEnvelope[]> {
     return this.store.queryUnfinishedInbox?.(this.config.localAgent) ?? this.store.queryInbox(this.config.localAgent);
   }
@@ -271,14 +289,20 @@ export class MessageRouter implements IMessageRouter {
   async startRelayQueue(): Promise<void> {
     if (!this.relayQueue) return;
     this.relayQueue.start();
-    try {
-      const all = await this.unfinishedInbox();
-      for (const env of all) {
-        if (env.delivery.phase === 'relaying' && env.message.from.machine === this.config.localMachine) this.relayQueue.enqueue(env);
+    const queue = this.relayQueue;
+    const relay = (letters: MessageEnvelope[]) => {
+      for (const env of letters) {
+        // One saved since the start is already in the queue: its own send put it there.
+        if (env.delivery.phase === 'relaying' && env.message.from.machine === this.config.localMachine
+          && Date.parse(env.message.createdAt) <= this.startedAt) queue.enqueue(env);
       }
-    } catch (err) {
+    };
+    const named = await this.namedByIndex();
+    relay(named);
+    // Not awaited: what comes after this step in a start does not wait for the whole store.
+    void this.notNamed(named).then(relay).catch((err) => {
       console.warn(`[message-router] relay queue boot sweep failed: ${err instanceof Error ? err.message : err}`);
-    }
+    });
   }
 
   private async setPhase(env: MessageEnvelope, to: MessageEnvelope['delivery']['phase'], reason: string, extra: Partial<MessageEnvelope['delivery']> = {}): Promise<void> {
@@ -414,10 +438,40 @@ export class MessageRouter implements IMessageRouter {
     await this.deliverSameAgentLocal(envelope, undefined, true);
   }
 
+  /**
+   * A letter to one of our own sessions here that the last run of the server saved shortly before this start and
+   * did not hand over. Older ones stay as they are: by then the sender has asked again or another way was found.
+   * It was never typed: the mark that it is being typed is saved first. A younger one belongs to its own send().
+   */
+  private caughtByTheStart(env: MessageEnvelope): boolean {
+    const { from, to, createdAt } = env.message;
+    const before = this.startedAt - Date.parse(createdAt);
+    return env.delivery.phase === 'sent' && before > 0 && before <= CAUGHT_BY_START_MS && Date.now() < this.expiryOf(env)
+      && from.agent === this.config.localAgent && to.agent === this.config.localAgent
+      && (to.machine === 'local' || to.machine === this.config.localMachine) && to.session !== '*' && to.session !== 'best';
+  }
+
   /** Recover persisted unfinished attempts; the exclusive wrapper rereads state. */
   async recoverPendingRelayed(): Promise<void> {
-    let all: MessageEnvelope[] = [];
-    try { all = await this.unfinishedInbox(); } catch { return; } // @silent-fallback-ok: unreadable persisted state grants no delivery authority
+    const words = new Set<string>();
+    const named = await this.namedByIndex();
+    await this.finishLeftOpen(named, words);
+    let rest: MessageEnvelope[];
+    try { rest = await this.notNamed(named); } catch { return; } // @silent-fallback-ok: unreadable persisted state grants no delivery authority
+    await this.finishLeftOpen(rest, words);
+  }
+
+  /** `words`: what has been handed over in this start, so that equal words go once. */
+  private async finishLeftOpen(all: MessageEnvelope[], words: Set<string>): Promise<void> {
+    const caught = all.filter((env) => this.caughtByTheStart(env)).sort((a, b) => Date.parse(a.message.createdAt) - Date.parse(b.message.createdAt));
+    for (const env of caught) {
+      const { from, to, subject, body } = env.message;
+      const same = JSON.stringify([from.session, to.session, subject, body]);
+      // A sender who saw an error and wrote again is heard once. No notice: the same words are handed over.
+      if (words.has(same)) await this.setPhase(env, 'failed', 'an equal letter from the same sender is handed over instead');
+      else { words.add(same); await this.deliverRelayed(env); }
+    }
+    if (caught.length) console.log(`[message-router] ${caught.length} letter(s) that the last stop had caught are handed over, ${Math.round((Date.now() - this.startedAt) / 1000)} s after the start`);
     for (const env of all) {
       if (!env.delivery.deliveryPending) continue;
       if (['delivered', 'read', 'failed', 'expired', 'dead-lettered'].includes(env.delivery.phase)) continue;
@@ -830,6 +884,21 @@ export class MessageRouter implements IMessageRouter {
     return this.store.queryOutbox(agentName, filter);
   }
 
+  /**
+   * One page of a list, as the routes answer it. A page that is not full says `since` when it reaches;
+   * older messages are read by their number. null: the list knows no message; it does not mean that none is stored.
+   */
+  async listPage(list: 'inbox' | 'outbox', agentName: string, filter: MessageFilter, pageLimit: number):
+    Promise<{ messages: MessageEnvelope[]; count: number; truncated: boolean; since?: string | null }> {
+    let stoppedAt = null as string | null;
+    const asked = { ...filter, limit: pageLimit + 1, lookedBackTo: (createdAt: string) => { stoppedAt = createdAt; } };
+    const found = await (list === 'inbox' ? this.getInbox(agentName, asked) : this.getOutbox(agentName, asked));
+    const full = found.length > pageLimit;
+    const messages = found.slice(0, pageLimit);
+    return { messages, count: messages.length, truncated: full || stoppedAt !== null,
+      ...(full ? {} : { since: stoppedAt ?? await this.store.indexedSince() }) };
+  }
+
   async getDeadLetters(filter?: MessageFilter): Promise<MessageEnvelope[]> {
     return this.store.queryDeadLetters(filter);
   }
@@ -1127,8 +1196,9 @@ export class MessageRouter implements IMessageRouter {
    * no letter waits for it, because it opens every stored letter. Until then such a report comes at its own time.
    */
   private heldReportIds(): Set<string> {
-    this.heldReportsRead ??= this.unfinishedInbox()
-      .then((all) => { for (const e of all) if (e.delivery.heldUntil !== undefined) this.heldReports.add(e.message.id); })
+    const note = (letters: MessageEnvelope[]) => { for (const e of letters) if (e.delivery.heldUntil !== undefined) this.heldReports.add(e.message.id); };
+    this.heldReportsRead ??= this.namedByIndex()
+      .then((named) => { note(named); return this.notNamed(named); }).then(note)
       .catch((err) => {
         // @silent-fallback-ok: the next letter reads again, and each report still comes at its own time
         this.heldReportsRead = null;

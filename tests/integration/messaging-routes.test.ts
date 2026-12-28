@@ -932,6 +932,7 @@ describe('Inter-Agent Messaging API routes', () => {
           delivery: { phase: 'read', transitions: [], attempts: 1 },
         }));
         fs.utimesSync(file(id), createdAt, createdAt);
+        fs.appendFileSync(path.join(project.stateDir, 'messages', 'index', 'inbox.jsonl'), JSON.stringify({ id, from: at.agent, to: at.agent, type: 'info', priority: 'low', phase: 'read', createdAt: createdAt.toISOString() }) + '\n');
       });
     });
 
@@ -949,12 +950,13 @@ describe('Inter-Agent Messaging API routes', () => {
     it('inbox: the offset reaches the rest, and it says that this is all', async () => {
       const rest = await get('/messages/inbox?threadId=page-thread&offset=200');
       expect([idsOf(rest), rest.truncated]).toEqual([['page-0'], false]);
+      expect(Date.parse(rest.since)).toBeLessThan(Date.now());
       const exactly200 = await get('/messages/inbox?threadId=page-thread&offset=1');
       expect([exactly200.count, exactly200.truncated]).toEqual([200, false]);
     });
 
-    it('a limit that is no positive number counts as none', async () => {
-      const body = await get('/messages/inbox?threadId=page-thread&limit=-3');
+    it('a limit or an offset below zero counts as none', async () => {
+      const body = await get('/messages/inbox?threadId=page-thread&limit=-3&offset=-3');
       expect([body.count, body.truncated]).toEqual([200, true]);
     });
 

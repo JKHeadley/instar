@@ -511,10 +511,14 @@ export interface MessageFilter {
   limit?: number;
   /** Offset for pagination */
   offset?: number;
+  /** Called when a page ends early because too many messages did not fit; with the date it reached. */
+  lookedBackTo?: (createdAt: string) => void;
 }
 
 /** Summary statistics for the messaging system */
 export interface MessagingStats {
+  /** The date of the oldest message that the totals count. null: the list knows no message; it does not mean that none is stored. */
+  since: string | null;
   volume: {
     sent: { total: number; last5min: number; last1hr: number };
     received: { total: number; last5min: number; last1hr: number };
@@ -592,6 +596,9 @@ export interface IMessageStore {
 
   /** Read retry metadata without reopening unchanged envelopes when supported. Read messages are final and left out. */
   queryRetryInbox?(agentName: string): Promise<RetryInboxEntry[]>;
+
+  /** The part of `queryUnfinishedInbox` that the index names and that is within its lifetime: opens a few letters, not all. */
+  queryUnfinishedFromIndex?(agentName: string): Promise<MessageEnvelope[]>;
 
   /** Envelopes with a relay, delivery or notice that a start of the server has to finish. */
   queryUnfinishedInbox?(agentName: string): Promise<MessageEnvelope[]>;

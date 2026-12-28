@@ -7,8 +7,8 @@
  * Storage layout:
  *   {basePath}/
  *     store/{messageId}.json        — source of truth per message
- *     index/inbox.jsonl             — derived, rebuilt on startup
- *     index/outbox.jsonl            — derived, rebuilt on startup
+ *     index/inbox.jsonl             — one line per stored message, newest last; the older half goes at 5 MB
+ *     index/outbox.jsonl            — the same lines
  *     dead-letter/{messageId}.json  — expired/failed messages
  *     pending/{messageId}.json      — symlinks to store/ for delivery queue
  *     threads/{threadId}.json       — thread metadata
@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import { timedSync } from '../monitoring/timedSync.js';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { getLastDeliveredAt } from './types.js';
+import { DEFAULT_TTL, getLastDeliveredAt } from './types.js';
 import type {
   IMessageStore,
   MessageEnvelope,
@@ -32,6 +32,7 @@ import type {
   MessageFilter,
   RetryInboxEntry,
   MessagingStats,
+  MessageType,
 } from './types.js';
 import { maybeRotateJsonl } from '../utils/jsonl-rotation.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
@@ -41,15 +42,28 @@ import { isSafeFileId, MAX_FILE_ID_BYTES } from '../core/safeFileId.js';
 const DIRS = ['store', 'index', 'dead-letter', 'pending', 'threads', 'threads/archive', 'drop', 'outbound'];
 
 const MESSAGE_SCAN_BATCH = 16;
-/** Stat calls are cheap, so a limited inbox read times files in larger batches. */
-const INBOX_STAT_BATCH = 256;
-/** How far a sender's clock may run ahead of a file's write time (60 min). */
-const INBOX_CLOCK_SKEW_MS = 60 * 60 * 1000;
+/** So many messages that do not fit are opened for one page; then it ends and says how far back it looked. */
+const MOST_OPENED_IN_VAIN = 1_000;
 
 /** A message's createdAt in ms; a date that does not parse ranks oldest (0). */
 function createdAtMs(e: MessageEnvelope): number {
-  const t = new Date(e.message.createdAt).getTime();
+  return dateMs(e.message.createdAt);
+}
+
+function dateMs(date: string): number {
+  const t = new Date(date).getTime();
   return Number.isFinite(t) ? t : 0;
+}
+
+/** One line of the index: what a letter said when it was stored. Its state now is in its own file. */
+interface IndexLine {
+  id: string;
+  from: string;
+  to: string;
+  type: string;
+  priority: string;
+  phase: string;
+  createdAt: string;
 }
 
 interface CachedRetryEntry {
@@ -82,6 +96,8 @@ export class MessageStore implements IMessageStore {
   /** Files whose message was read. No transition leads out of 'read', so they are not looked at again. */
   private readMessageFiles = new Set<string>();
 
+  /** The look through the index that runs now, shared the same way as the pass below. */
+  private indexLook: Promise<string[]> | null = null;
   /** The pass over the store that runs now; callers that arrive meanwhile share it. */
   private retryScan: { agentName: string; pass: Promise<RetryInboxEntry[]> } | null = null;
 
@@ -383,15 +399,15 @@ export class MessageStore implements IMessageStore {
   }
 
   async queryInbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]> {
-    // A limited query reads the store newest file first and stops once no
-    // unread file can still rank in the page; an unlimited one reads it all.
-    // Only a plain positive limit and non-negative offset are bounded; anything
-    // else (a negative value slices from the end) reads the whole store as before.
+    // A limited query goes through the index and opens only the messages its page
+    // needs; an unlimited one reads the whole store. Only a plain positive limit
+    // and non-negative offset are bounded; anything else (a negative value slices
+    // from the end) reads the whole store as before.
     const limit = filter?.limit, offset = filter?.offset ?? 0;
     const wanted = Number.isInteger(limit) && (limit as number) > 0 && Number.isInteger(offset) && offset >= 0
       ? offset + (limit as number) : 0;
     const envelopes = wanted > 0
-      ? await this.readNewestInboxEnvelopes(e => this.matchesInbox(e, agentName, filter), wanted)
+      ? await this.readNewestFromIndex(line => line.to === agentName || line.to === '*', filter, wanted)
       : await this.readInboxEnvelopes();
 
     let results = envelopes.filter(e => {
@@ -457,6 +473,36 @@ export class MessageStore implements IMessageStore {
     return envelopes.filter((envelope): envelope is MessageEnvelope => envelope !== null);
   }
 
+  /**
+   * The unfinished envelopes that a start can have at once: the index names them, and only those still within the
+   * lifetime of their type are opened. It leaves out what the index does not reach or name, and what is older
+   * (a notice to a sender can be): `queryUnfinishedInbox` has those too.
+   */
+  async queryUnfinishedFromIndex(agentName: string): Promise<MessageEnvelope[]> {
+    // Callers at the same time share the look; each gets its own copy of the letters.
+    const look = this.indexLook ??= this.findUnfinishedFromIndex(agentName).finally(() => { this.indexLook = null; });
+    const letters = await Promise.all((await look).map(id => this.get(id)));
+    return letters.filter((letter): letter is MessageEnvelope => letter !== null);
+  }
+
+  private async findUnfinishedFromIndex(agentName: string): Promise<string[]> {
+    const now = Date.now();
+    const ids = (await this.readIndex()).filter(line => (line.to === agentName || line.to === '*')
+      && this.messageFilePath(line.id) !== null
+      && dateMs(line.createdAt) + (DEFAULT_TTL[line.type as MessageType] ?? Infinity) * 60_000 > now).map(line => line.id);
+    const found: string[] = [];
+    for (let offset = 0; offset < ids.length; offset += MESSAGE_SCAN_BATCH) {
+      const batch = ids.slice(offset, offset + MESSAGE_SCAN_BATCH);
+      const entries = await Promise.all(batch.map(id => this.readRetryEntry(path.join(this.basePath, 'store'), `${id}.json`)));
+      for (const [index, cached] of entries.entries()) {
+        if (!cached || cached.entry.delivery.phase === 'read') continue;
+        this.retryInboxCache.set(`${batch[index]}.json`, cached); // the retry pass does not open it again
+        if (cached.unfinished) found.push(batch[index]);
+      }
+    }
+    return found;
+  }
+
   private async scanRetryInbox(agentName: string): Promise<RetryInboxEntry[]> {
     const storeDir = path.join(this.basePath, 'store');
     let files: string[];
@@ -508,7 +554,7 @@ export class MessageStore implements IMessageStore {
       return {
         revision,
         recipient: message.to.agent,
-        unfinished: delivery.phase === 'relaying' || !!delivery.deliveryPending || (!!delivery.noticePending && !delivery.noticeSentAt)
+        unfinished: delivery.phase === 'relaying' || delivery.phase === 'sent' || !!delivery.deliveryPending || (!!delivery.noticePending && !delivery.noticeSentAt)
           || (delivery.phase === 'received' && delivery.heldUntil !== undefined),
         entry: {
           message: { id: message.id, createdAt: message.createdAt, ttlMinutes: message.ttlMinutes, type: message.type },
@@ -534,7 +580,7 @@ export class MessageStore implements IMessageStore {
     let envelopes: MessageEnvelope[];
     try {
       envelopes = wanted > 0
-        ? await this.readNewestInboxEnvelopes(e => this.matchesOutbox(e, agentName, filter), wanted)
+        ? await this.readNewestFromIndex(line => line.from === agentName, { type: filter?.type, priority: filter?.priority, lookedBackTo: filter?.lookedBackTo }, wanted)
         : await this.readInboxEnvelopes();
       studioTraceEnd(span, 'ok');
     } catch (error) {
@@ -719,22 +765,18 @@ export class MessageStore implements IMessageStore {
   }
 
   async listThreads(status?: ThreadStatus): Promise<MessageThread[]> {
-    const threadsDir = path.join(this.basePath, 'threads');
-    if (!fs.existsSync(threadsDir)) return [];
-
-    const files = fs.readdirSync(threadsDir).filter(f => f.endsWith('.json'));
+    const files = await this.jsonFilesIn('threads');
     const threads: MessageThread[] = [];
 
-    for (const file of files) {
-      try {
-        const data = fs.readFileSync(path.join(threadsDir, file), 'utf-8');
-        const thread = JSON.parse(data) as MessageThread;
-        if (!status || thread.status === status) {
-          threads.push(thread);
+    for (let offset = 0; offset < files.length; offset += MESSAGE_SCAN_BATCH) {
+      const batch = await Promise.all(files.slice(offset, offset + MESSAGE_SCAN_BATCH).map(async file => {
+        try {
+          return JSON.parse(await fs.promises.readFile(path.join(this.basePath, 'threads', file), 'utf-8')) as MessageThread;
+        } catch {
+          return null; // @silent-fallback-ok — skip corrupt thread files
         }
-      } catch {
-        // @silent-fallback-ok — skip corrupt thread files
-      }
+      }));
+      for (const thread of batch) if (thread && (!status || thread.status === status)) threads.push(thread);
     }
 
     // Sort by most recent activity first
@@ -785,32 +827,29 @@ export class MessageStore implements IMessageStore {
   }
 
   private async collectStats(): Promise<MessagingStats> {
-    const envelopes = await this.readInboxEnvelopes();
+    const lines = await this.readIndex();
     const now = Date.now();
     const fiveMinAgo = now - 5 * 60_000;
     const oneHrAgo = now - 60 * 60_000;
 
-    const sent = envelopes.filter(e =>
-      e.delivery.transitions.some(t => t.to === 'sent'),
-    );
-    const received = envelopes.filter(e =>
-      e.delivery.transitions.some(t => t.to === 'received'),
-    );
+    // Every message is stored either as sent here or as received from another machine or agent.
+    const received = lines.filter(line => line.phase === 'received');
+    const sent = lines.filter(line => line.phase !== 'received');
 
-    const dlDir = path.join(this.basePath, 'dead-letter');
-    const dlCount = fs.existsSync(dlDir) ? fs.readdirSync(dlDir).filter(f => f.endsWith('.json')).length : 0;
+    const dlCount = (await this.jsonFilesIn('dead-letter')).length;
 
     return {
+      since: lines[0]?.createdAt ?? null,
       volume: {
         sent: {
           total: sent.length,
-          last5min: sent.filter(e => new Date(e.message.createdAt).getTime() > fiveMinAgo).length,
-          last1hr: sent.filter(e => new Date(e.message.createdAt).getTime() > oneHrAgo).length,
+          last5min: sent.filter(line => dateMs(line.createdAt) > fiveMinAgo).length,
+          last1hr: sent.filter(line => dateMs(line.createdAt) > oneHrAgo).length,
         },
         received: {
           total: received.length,
-          last5min: received.filter(e => new Date(e.message.createdAt).getTime() > fiveMinAgo).length,
-          last1hr: received.filter(e => new Date(e.message.createdAt).getTime() > oneHrAgo).length,
+          last5min: received.filter(line => dateMs(line.createdAt) > fiveMinAgo).length,
+          last1hr: received.filter(line => dateMs(line.createdAt) > oneHrAgo).length,
         },
         deadLettered: {
           total: dlCount,
@@ -905,95 +944,70 @@ export class MessageStore implements IMessageStore {
     return { active, resolved, stale };
   }
 
-  /** The same tests queryInbox applies, as one predicate for the bounded scan. */
-  private matchesInbox(e: MessageEnvelope, agentName: string, filter?: MessageFilter): boolean {
-    const toAgent = e.message?.to?.agent;
-    if (toAgent !== agentName && toAgent !== '*') return false;
-    if (filter?.type && e.message.type !== filter.type) return false;
-    if (filter?.priority && e.message.priority !== filter.priority) return false;
-    if (filter?.unread && e.delivery?.phase === 'read') return false;
-    if (filter?.fromAgent && e.message.from?.agent !== filter.fromAgent) return false;
-    if (filter?.threadId && e.message.threadId !== filter.threadId) return false;
-    return true;
-  }
-
-  /** The same three questions queryOutbox asks without a limit, so both give the same messages. */
-  private matchesOutbox(e: MessageEnvelope, agentName: string, filter?: MessageFilter): boolean {
-    if (e.message?.from?.agent !== agentName) return false;
-    if (filter?.type && e.message.type !== filter.type) return false;
-    if (filter?.priority && e.message.priority !== filter.priority) return false;
-    return true;
+  /** The index, oldest first, each message once. Only a missing file reads as empty. */
+  private async readIndex(): Promise<IndexLine[]> {
+    let all: string;
+    try {
+      all = await fs.promises.readFile(path.join(this.basePath, 'index', 'inbox.jsonl'), 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }
+    const lines = new Map<string, IndexLine>();
+    for (const text of all.split('\n')) {
+      if (!text) continue;
+      try { const line = JSON.parse(text) as IndexLine; lines.set(line.id, line); } catch { /* @silent-fallback-ok: a line cut by a crash names no message */ }
+    }
+    return [...lines.values()];
   }
 
   /**
-   * Read only as much of the store as a page of `wanted` newest matches needs.
-   *
-   * Files are read newest modification time first. A file is written when its
-   * message is created and rewritten on each delivery update, so its time is
-   * never earlier than the message's createdAt (allowing INBOX_CLOCK_SKEW_MS
-   * for a sender's clock). Once `wanted` matches are held and the oldest of
-   * them is newer than the next unread file's time plus that allowance, no
-   * unread file can rank in the page, so the scan stops. The page is the same
-   * one a full read gives; only the number of files read changes. One known
-   * difference: a message whose sender's clock ran more than the allowance
-   * ahead shows on an unlimited query but can be left off a limited one once
-   * an hour of newer files exists. An unreadable createdAt ranks oldest, as in
-   * the full read's sort.
+   * The newest `wanted` messages that fit, for a page of a list. The index says who wrote to
+   * whom and when, so only the messages of the page are opened and never the whole store.
+   * The page reaches back as far as the index does: `indexedSince` says how far that is.
    */
-  private async readNewestInboxEnvelopes(
-    match: (e: MessageEnvelope) => boolean,
+  private async readNewestFromIndex(
+    addressed: (line: IndexLine) => boolean,
+    filter: MessageFilter | undefined,
     wanted: number,
   ): Promise<MessageEnvelope[]> {
-    const storeDir = path.join(this.basePath, 'store');
-    let files: string[];
-    try {
-      files = await fs.promises.readdir(storeDir);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        this.lastInboxSkipCount = 0;
-        return [];
+    const lines = (await this.readIndex())
+      .filter(line => addressed(line)
+        && (!filter?.type || line.type === filter.type)
+        && (!filter?.priority || line.priority === filter.priority)
+        && (!filter?.fromAgent || line.from === filter.fromAgent))
+      .map(({ id, createdAt }) => ({ id, createdAt, at: dateMs(createdAt) }))
+      .sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const found: MessageEnvelope[] = [];
+    for (let offset = 0; offset < lines.length && found.length < wanted; offset += MESSAGE_SCAN_BATCH) {
+      if (offset - found.length + MESSAGE_SCAN_BATCH > MOST_OPENED_IN_VAIN) {
+        filter?.lookedBackTo?.(lines[offset - 1].createdAt);
+        break;
       }
+      const letters = await Promise.all(lines.slice(offset, offset + MESSAGE_SCAN_BATCH).map(line => this.get(line.id)));
+      for (const letter of letters) {
+        if (!letter) continue;
+        if (filter?.unread && letter.delivery.phase === 'read') continue;
+        if (filter?.threadId && letter.message.threadId !== filter.threadId) continue;
+        found.push(letter);
+      }
+    }
+    return found;
+  }
+
+  /** The names of the JSON files in one folder of the store; a folder that is not there holds none. */
+  private async jsonFilesIn(folder: string): Promise<string[]> {
+    try {
+      return (await fs.promises.readdir(path.join(this.basePath, folder))).filter(file => file.endsWith('.json'));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw error;
     }
+  }
 
-    const names = files.filter(file => file.endsWith('.json'));
-    const timed: Array<{ name: string; mtimeMs: number }> = [];
-    for (let offset = 0; offset < names.length; offset += INBOX_STAT_BATCH) {
-      const batch = names.slice(offset, offset + INBOX_STAT_BATCH);
-      const stats = await Promise.all(batch.map(async name => {
-        try {
-          return { name, mtimeMs: (await fs.promises.stat(path.join(storeDir, name))).mtimeMs };
-        } catch { // @silent-fallback-ok: a file removed between list and stat is no longer in the store
-          return null;
-        }
-      }));
-      for (const s of stats) if (s) timed.push(s);
-    }
-    timed.sort((a, b) => b.mtimeMs - a.mtimeMs);
-
-    const matches: MessageEnvelope[] = [];
-    let skippedEnvelopes = 0;
-    for (let offset = 0; offset < timed.length; offset += MESSAGE_SCAN_BATCH) {
-      const batch = timed.slice(offset, offset + MESSAGE_SCAN_BATCH);
-      const results = await Promise.all(batch.map(async ({ name }) => {
-        try {
-          const data = await fs.promises.readFile(path.join(storeDir, name), 'utf8');
-          return JSON.parse(data) as MessageEnvelope;
-        } catch { // @silent-fallback-ok: counted here and reported as one count-only warning below
-          skippedEnvelopes++;
-          return null;
-        }
-      }));
-      for (const envelope of results) {
-        if (envelope && match(envelope)) matches.push(envelope);
-      }
-      const next = timed[offset + MESSAGE_SCAN_BATCH];
-      if (!next || matches.length < wanted) continue;
-      const created = matches.map(createdAtMs).sort((a, b) => b - a);
-      if (created[wanted - 1] > next.mtimeMs + INBOX_CLOCK_SKEW_MS) break;
-    }
-    this.noteInboxSkips(skippedEnvelopes);
-    return matches;
+  /** When the oldest message was stored that a page of a list can show. */
+  async indexedSince(): Promise<string | null> {
+    return (await this.readIndex())[0]?.createdAt ?? null;
   }
 
   private noteInboxSkips(skippedEnvelopes: number): void {

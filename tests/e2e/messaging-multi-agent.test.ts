@@ -1013,18 +1013,18 @@ describe('E2E: Multi-Agent Messaging (same machine)', () => {
 
     it('answers health and reports the route while the inbox is waiting on disk', async () => {
       const authorization = `Bearer ${agentB.authToken}`;
-      const storeDir = path.join(agentB.stateDir, 'messages', 'store');
-      const readdir = fs.promises.readdir.bind(fs.promises);
+      const index = path.join(agentB.stateDir, 'messages', 'index', 'inbox.jsonl');
+      const readFile = fs.promises.readFile.bind(fs.promises);
       let scanStarted!: () => void;
       let releaseScan!: () => void;
       const scanning = new Promise<void>(resolve => { scanStarted = resolve; });
       const diskReady = new Promise<void>(resolve => { releaseScan = resolve; });
-      const directoryRead = vi.spyOn(fs.promises, 'readdir').mockImplementation(async (...args) => {
-        if (args[0] === storeDir) {
+      const indexRead = vi.spyOn(fs.promises, 'readFile').mockImplementation(async (...args) => {
+        if (args[0] === index) {
           scanStarted();
           await diskReady;
         }
-        return readdir(...args);
+        return readFile(...args);
       });
       const inbox = request(agentB.app).get('/messages/inbox?fromAgent=private-marker')
         .set('Authorization', authorization).timeout(2000).then(response => response);
@@ -1045,7 +1045,7 @@ describe('E2E: Multi-Agent Messaging (same machine)', () => {
         expect(publicHealth.body.requestStarts).toBeUndefined();
       } finally {
         releaseScan();
-        directoryRead.mockRestore();
+        indexRead.mockRestore();
         expect((await inbox).status).toBe(200);
       }
     });

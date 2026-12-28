@@ -61,7 +61,7 @@ describe('a message starts a conversation that was not closed on purpose', () =>
   const running = (topic: number | undefined, tmuxSession: string, startedAt = clock) => sessions.push({
     id: `id-${tmuxSession}`, name: tmuxSession, tmuxSession, telegramTopicId: topic, status: 'running', startedAt: iso(startedAt),
   });
-  const send = (session: string, over: { from?: string; report?: boolean; type?: 'handoff' | 'delivery-notice' | 'alert' | 'response'; priority?: 'medium' | 'critical'; text?: string } = {}) => router.send(
+  const send = (session: string, over: { from?: string; report?: boolean; type?: 'handoff' | 'delivery-notice' | 'alert' | 'response' | 'wellness'; priority?: 'medium' | 'critical'; text?: string } = {}) => router.send(
     { agent: 'demo', session: over.from ?? 'demo-sender', machine: 'here' }, { agent: 'demo', session, machine: 'local' },
     over.type ?? 'handoff', over.priority ?? 'medium', 'A made-up question', over.text ?? `Made-up text for ${session}`, over.report ? { report: true } : undefined);
 
@@ -204,6 +204,7 @@ describe('a message starts a conversation that was not closed on purpose', () =>
       const goOn = new Promise<void>((done) => { readAll = done; });
       const unfinished = store.queryUnfinishedInbox.bind(store);
       store.queryUnfinishedInbox = async (agent) => { reads++; await goOn; return unfinished(agent); };
+      store.queryUnfinishedFromIndex = async () => []; // as with an index that is gone
       expect((await send(TO, { text: 'A made-up task.' })).phase).toBe('delivered');
       const second = await send(TO, { report: true, text: 'Made-up report two.' });
       expect(await phase(second.messageId)).toBe('received');
@@ -272,6 +273,86 @@ describe('a message starts a conversation that was not closed on purpose', () =>
       expect(typed[1].text).not.toContain('Made-up report two.');
       expect(await phase(other.messageId)).toBe('failed');
       expect(failed.sort()).toEqual([other.messageId, letter.messageId].sort());
+    });
+  });
+
+  describe('letters that the end of the server caught before they were typed', () => {
+    const TO = 'demo-part-611';
+    const later = (minutes: number) => { vi.setSystemTime(Date.now() + minutes * MINUTE); clock = Date.now(); };
+    /** Saved, and the server ends before the mark that it is being typed. */
+    const caught = async (to: string, over: Parameters<typeof send>[1] = {}) => {
+      const pin = vi.spyOn(store, 'updateDelivery').mockRejectedValueOnce(new Error('the server ended here'));
+      const sent = await send(to, over);
+      pin.mockRestore();
+      expect(sent.phase).toBe('sent');
+      return sent.messageId;
+    };
+    const serverAgain = async () => {
+      await store.destroy();
+      store = new MessageStore(path.join(dir, 'messages')); await store.initialize();
+      router = new MessageRouter(store, (router as any).delivery, (router as any).config);
+    };
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); running(611, TO, clock - HOUR); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('are typed once by the next start, the oldest first, and equal words once', async () => {
+      const first = await caught(TO, { text: 'Made-up task one.' });
+      later(1);
+      const second = await caught(TO, { text: 'Made-up task two.' });
+      later(1);
+      const again = await caught(TO, { text: 'Made-up task one.' });
+      later(57); // the first is 59 minutes old
+      await serverAgain();
+      await router.recoverPendingRelayed();
+      await router.recoverPendingRelayed();
+      expect(typed.map((x) => x.text.match(/Made-up task \w+/)?.[0])).toEqual(['Made-up task one', 'Made-up task two']);
+      for (const id of [first, second]) expect((await store.get(id))?.delivery.phase).toBe('delivered');
+      expect((await store.get(again))?.delivery.phase).toBe('failed');
+    });
+
+    it.each(['whole', 'broken'])('with a %s index: what it names does not wait for the read of all stored letters, and that read brings the rest', async (index) => {
+      const file = path.join(dir, 'messages', 'index', 'inbox.jsonl');
+      await caught(TO, { text: 'Made-up task one.' });
+      later(1);
+      await caught(TO, { text: 'Made-up task two.' });
+      const named = fs.readFileSync(file, 'utf8');
+      later(1);
+      await caught(TO, { text: 'Made-up task three.' });
+      later(1);
+      await caught(TO, { text: 'Made-up task two.' });
+      fs.writeFileSync(file, named); // the last two have no line
+      later(1);
+      await serverAgain();
+      if (index === 'broken') store.queryUnfinishedFromIndex = async () => { throw new Error('made-up fault'); };
+      const said = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      let readAll!: () => void;
+      const goOn = new Promise<void>((done) => { readAll = done; });
+      const all = store.queryUnfinishedInbox.bind(store);
+      const waits = new Promise<void>((reached) => { store.queryUnfinishedInbox = async (agent) => { reached(); await goOn; return all(agent); }; });
+      const texts = () => typed.map((x) => x.text.match(/Made-up task \w+/)?.[0]);
+      const start = router.recoverPendingRelayed();
+      await waits;
+      expect(texts()).toEqual(index === 'whole' ? ['Made-up task one', 'Made-up task two'] : []);
+      readAll();
+      await start;
+      expect(texts()).toEqual(['Made-up task one', 'Made-up task two', 'Made-up task three']);
+      expect(said.mock.calls.flat().join(' ').includes('the index of letters cannot be read')).toBe(index === 'broken');
+      said.mockRestore();
+    });
+
+    it('are left alone when they are older than an hour, out of time, for all, or saved by this run of the server', async () => {
+      const old = await caught(TO);
+      later(52); // 61 minutes old at the start
+      const ended = await caught(TO, { type: 'wellness' });
+      later(6);
+      const all = (await send('*')).messageId;
+      later(3);
+      await serverAgain();
+      later(1);
+      const own = await caught(TO);
+      await router.recoverPendingRelayed();
+      expect(typed).toEqual([]);
+      for (const id of [old, ended, all, own]) expect((await store.get(id))?.delivery.phase).toBe('sent');
     });
   });
 

@@ -1,9 +1,9 @@
 /**
  * A limited inbox query must not read the whole message store. GET /messages/inbox
  * read and parsed every envelope (about 20,000 files on a busy agent) before it
- * filtered and paged, so it timed out at 30 s. A limited query now reads files
- * newest first and stops once no unread file can rank in the page. The page it
- * returns must be the same one a full read gives.
+ * filtered and paged, so it timed out at 30 s. A limited query now goes through the
+ * index and opens the messages of its page only. The page it returns must be the
+ * same one a full read gives, as far back as the index reaches.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -47,8 +47,11 @@ describe('MessageStore bounded inbox read', () => {
 
   function put(env: MessageEnvelope, mtimeMs: number): void {
     const file = path.join(tmpDir, 'store', `${env.message.id}.json`);
+    const isNew = !fs.existsSync(file);
     fs.writeFileSync(file, JSON.stringify(env));
     fs.utimesSync(file, mtimeMs / 1000, mtimeMs / 1000);
+    const { id, from, to, type, priority, createdAt } = env.message;
+    if (isNew) fs.appendFileSync(path.join(tmpDir, 'index', 'inbox.jsonl'), JSON.stringify({ id, from: from.agent, to: to.agent, type, priority, phase: 'sent', createdAt }) + '\n');
   }
 
   /** 400 messages one minute apart; every fourth to another agent, every tenth a broadcast. */
@@ -90,12 +93,19 @@ describe('MessageStore bounded inbox read', () => {
     expect(bounded).toEqual(await fullPage(filter));
   });
 
-  it('reads an hour of files, not the whole store, for a small page', async () => {
+  it('opens the messages of the page and never lists the store, for both lists and the numbers', async () => {
     fillStore();
-    const readFile = vi.spyOn(fs.promises, 'readFile');
+    fs.writeFileSync(path.join(tmpDir, 'threads', 'one.json'), JSON.stringify({ id: 'one', status: 'active', lastMessageAt: '' }));
+    const readFile = vi.spyOn(fs.promises, 'readFile'), listed = vi.spyOn(fs.promises, 'readdir');
+    const blocking = [vi.spyOn(fs, 'readdirSync'), vi.spyOn(fs, 'readFileSync')];
     const page = await store.queryInbox('my-agent', { limit: 10 });
     expect(page.map(e => e.message.id)[0]).toBe('m-398');
-    expect(readFile.mock.calls.length).toBeLessThan(120);
+    expect(await store.queryOutbox('odd', { limit: 10 })).toHaveLength(10);
+    const stats = await store.getStats();
+    expect([stats.volume.sent.total, stats.threads.active]).toEqual([400, 1]);
+    expect(readFile.mock.calls.length).toBeLessThan(40);
+    expect(listed.mock.calls.map(([folder]) => path.basename(String(folder)))).toEqual(['dead-letter', 'threads']);
+    for (const call of blocking) expect(call).not.toHaveBeenCalled();
   });
 
   it('still places an old message whose file was rewritten recently by its createdAt', async () => {
@@ -108,12 +118,10 @@ describe('MessageStore bounded inbox read', () => {
     expect(bounded).toEqual(await fullPage(filter));
   });
 
-  it('keeps a message whose sender clock ran ahead of its file time, within the allowance', async () => {
+  it('keeps a message whose sender clock ran ahead of its file time', async () => {
     // A sparse store: 40 messages to my-agent ten minutes apart, file time equal to createdAt.
     for (let i = 0; i < 40; i++) put(makeEnvelope(`s-${String(i).padStart(2, '0')}`, 'my-agent', BASE + i * 10 * MIN), BASE + i * 10 * MIN);
     // Written at minute 226 but stamped 59 minutes later by a fast sender clock.
-    // After the first batch (files 39-24) the page's oldest is minute 280 and the
-    // next file is at 230; a scan with no allowance would stop there and miss it.
     put(makeEnvelope('ahead', 'my-agent', BASE + 285 * MIN), BASE + 226 * MIN);
     const page = (await store.queryInbox('my-agent', { limit: 12 })).map(e => e.message.id);
     expect(page).toContain('ahead');
@@ -156,6 +164,30 @@ describe('MessageStore bounded inbox read', () => {
     if (filter.offset) expected = expected.slice(filter.offset);
     if (filter.limit) expected = expected.slice(0, filter.limit);
     expect(page).toEqual(expected.map(e => e.message.id));
+  });
+
+  it('ends where the index ends, says since when it reaches, and passes over a broken line', async () => {
+    fillStore();
+    const file = path.join(tmpDir, 'index', 'inbox.jsonl');
+    fs.writeFileSync(file, ['{"id":"m-3', ...fs.readFileSync(file, 'utf8').split('\n').slice(380)].join('\n'));
+    const since = new Date(BASE + 380 * MIN).toISOString();
+    expect([await store.indexedSince(), (await store.getStats()).since]).toEqual([since, since]);
+    const page = (await store.queryInbox('my-agent', { limit: 50 })).map(e => e.message.id);
+    expect([page.length, page[0], page.at(-1)]).toEqual([15, 'm-398', 'm-380']);
+  });
+
+  it('opens at most a thousand messages that do not fit, and says how far back it looked', async () => {
+    for (let i = 0; i < 1100; i++) put(makeEnvelope(`m-${String(i).padStart(4, '0')}`, 'my-agent', BASE + i * MIN, { read: true }), BASE + i * MIN);
+    const readFile = vi.spyOn(fs.promises, 'readFile'), lookedBackTo = vi.fn();
+    expect(await store.queryInbox('my-agent', { limit: 10, unread: true, lookedBackTo })).toEqual([]);
+    const opened = readFile.mock.calls.length - 1;
+    expect(opened).toBeLessThanOrEqual(1000);
+    expect(lookedBackTo.mock.calls).toEqual([[new Date(BASE + (1100 - opened) * MIN).toISOString()]]);
+  });
+
+  it('a file of the index that cannot be read is an error, not an empty list', async () => {
+    fs.mkdirSync(path.join(tmpDir, 'index', 'inbox.jsonl'));
+    await expect(store.queryInbox('my-agent', { limit: 10 })).rejects.toThrow('EISDIR');
   });
 
   it('returns an empty page for an empty or missing store', async () => {
