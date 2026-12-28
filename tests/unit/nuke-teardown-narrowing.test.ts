@@ -442,6 +442,18 @@ describe('session rule (spec §1)', () => {
     expect(fs.existsSync(H)).toBe(false);
   });
 
+  it('a single-session agent finishes when the tmux server stays up without a session', async () => {
+    const H = makeHome(agentsDir(), 'zz-echo');
+    addSession('zz-echo-server', H);
+    h.tmuxOverride = (args) => {
+      if (h.sessions.length > 0) return { handled: false };
+      if (args[0] === 'list-sessions') return { handled: true, value: '' };
+      throw tmuxErr('no current target');
+    };
+    expect(await nuke('zz-echo')).toBe(0);
+    expect(fs.existsSync(H)).toBe(false);
+  });
+
   it('a new in-home worker in the second list is stopped by its second-list id', async () => {
     const H = makeHome(agentsDir(), 'zz-echo');
     addSession('zz-echo-server', H);

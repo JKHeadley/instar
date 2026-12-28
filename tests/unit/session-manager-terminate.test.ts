@@ -945,6 +945,18 @@ describe('SessionManager.terminateSession (single-writer CAS)', () => {
     expect(reaped).toBe(0);
   });
 
+  it.each([
+    ['no current target', { terminated: true }, 'killed'],
+    ['error connecting to /tmp/fixture/default (No such file or directory)', { terminated: true }, 'killed'],
+    ['error connecting to /tmp/fixture/default (Permission denied)', { terminated: false, skipped: 'tmux-kill-failed' }, 'running'],
+  ])('a kill that tmux answers with %j leaves the session as tmux says it is', async (stderr, expected, status) => {
+    const s = await spawn('operator-kill-already-gone');
+    mockChildProcessControl.killError = Object.assign(new Error(`Command failed: tmux kill-session\n${stderr}\n`), { status: 1, stderr: `${stderr}\n` });
+    const r = await terminateAuthority(s.id, 'operator-kill', { origin: 'operator', finalStatus: 'killed' });
+    expect(r).toEqual(expected);
+    expect(state.getSession(s.id)!.status).toBe(status);
+  });
+
   it('the synchronous tmux kill timeout is enforced with SIGKILL', async () => {
     const s = await spawn('bounded-sync-kill');
     const r = await terminateAuthority(s.id, 'operator-kill', {

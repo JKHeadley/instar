@@ -454,6 +454,8 @@ describe('tmuxHasSession (three-state)', () => {
     expect(tmuxHasSession('s', fake({ status: 0 }))).toBe(true);
     expect(tmuxHasSession('s', fake({ status: 1, stderr: "can't find session: s" }))).toBe(false);
     expect(tmuxHasSession('s', fake({ status: 1, stderr: 'no server running on /tmp/tmux-1000/default' }))).toBe(false);
+    expect(tmuxHasSession('s', fake({ status: 1, stderr: 'no current target\n' }))).toBe(false);
+    expect(tmuxHasSession('s', fake({ status: 1, stderr: 'warning: no current target\n' }))).toBe('unknown');
     expect(tmuxHasSession('s', fake({ error: new Error('ETIMEDOUT') }))).toBe('unknown');
     expect(tmuxHasSession('s', fake({ status: 1, stderr: 'something else' }))).toBe('unknown');
     expect(tmuxHasSession('s', fake({ status: null }))).toBe('unknown');

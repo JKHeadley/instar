@@ -37,6 +37,7 @@ import { agentRegistryPath } from '../core/AgentRegistryPaths.js';
 import { SecretManager } from '../core/SecretManager.js';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 import { SafeFsExecutor, isSingleComponentName } from '../core/SafeFsExecutor.js';
+import { tmuxSaysSessionGone } from '../core/tmuxCleanServer.js';
 
 interface NukeOptions {
   skipConfirm?: boolean;
@@ -326,13 +327,13 @@ export function listTmuxSessions(): TmuxSession[] {
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
-/** Confirm a stop: 'gone' only on tmux's "can't find session" or "no server running". */
+/** Confirm a stop: 'gone' only when tmux itself says so. */
 export function sessionState(id: string): 'alive' | 'gone' | 'unknown' {
   try {
     execFileSync('tmux', ['has-session', '-t', id], { stdio: 'pipe' });
     return 'alive';
   } catch (err) {
-    if (isNoServerError(err) || /can't find session/i.test(errText(err))) return 'gone';
+    if (tmuxSaysSessionGone(err)) return 'gone';
     return 'unknown';
   }
 }
