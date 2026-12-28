@@ -38,7 +38,7 @@ afterAll(() => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/mobile-native-conversations.test.ts' });
 });
 
-interface Opts { lease?: { held: boolean }; holdsLease?: () => boolean; recording?: { on: boolean }; dispatchThrows?: boolean; nativeOff?: boolean; dispatchDelayMs?: number }
+interface Opts { lease?: { held: boolean }; holdsLease?: () => boolean; recording?: { on: boolean }; dispatchThrows?: boolean; nativeOff?: boolean; dispatchDelayMs?: number; catchUp?: { ready: boolean } }
 
 function setup(opts: Opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mnative-'));
@@ -86,7 +86,7 @@ function setup(opts: Opts = {}) {
   app.use(express.json({ verify: (req, _res, buf) => { (req as unknown as { rawBody: Buffer }).rawBody = buf; } }));
   app.use(authMiddleware(() => 'tok-1', 'echo', undefined, deviceAuthenticator(pairing)));
   app.use(createRoutes(ctx));
-  app.use(createMobileConversationRouter({ config: config as never, pairing, service: svc, machineId: () => 'm1', now: () => Date.now() }));
+  app.use(createMobileConversationRouter({ config: config as never, pairing, service: svc, machineId: () => 'm1', now: () => Date.now(), ...(opts.catchUp ? { catchUp: () => opts.catchUp!.ready } : {}) }));
   app.use(createMobilePairingRouter(pairing, deps, ctx));
   const dev = makeDevice();
   const c = pairing.devices.createPending({ deviceName: 'iPhone', label: null, publicKey: dev.publicKey, host: HOST });
@@ -133,6 +133,15 @@ describe('native app conversations — routes', () => {
     expect(del.body).toEqual({ conversationKey: key, deleted: true });
     expect((await signed(e, 'GET', '/mobile/conversations')).body.conversations).toHaveLength(0);
     expect((await signed(e, 'POST', `/mobile/chat/app/${key}`, { text: 'hi', requestId: rid() })).status).toBe(404);
+  });
+
+  it('says on both lists whether a "Catch me up" tap can be answered now', async () => {
+    const catchUp = { ready: true };
+    const e = setup({ catchUp });
+    const lists = async () => [(await signed(e, 'GET', '/mobile/conversations')).body.catchUp, (await signed(e, 'GET', '/mobile/conversations?scope=pool')).body.catchUp];
+    expect(await lists()).toEqual([true, true]);
+    catchUp.ready = false;
+    expect(await lists()).toEqual([undefined, undefined]);
   });
 
   it('enforces the device allowlist (strict UUID) and keeps writes device-only', async () => {

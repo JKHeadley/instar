@@ -1616,6 +1616,7 @@ export class AgentServer {
     /** Context budget layer store + archive (§9.7); absent when `contextBudget.enabled` is off. */
     contextLayers?: import('../monitoring/contextLayers/contextLayersBoot.js').ContextLayers;
     chunkBuilder?: import('../monitoring/contextLayers/chunkBuilder.js').ChunkBuilder;
+    inboxCatchUp?: import('../monitoring/contextLayers/inboxCatchUp.js').InboxCatchUp;
     h3Builder?: import('../monitoring/contextLayers/h3Builder.js').H3Builder;
     standDownAudit?: import('../core/StandDownAudit.js').StandDownAudit;
     subscriptionPool?: import('../core/SubscriptionPool.js').SubscriptionPool;
@@ -7320,6 +7321,7 @@ export class AgentServer {
       contextBudgetSentinel: options.contextBudgetSentinel ?? null,
       contextLayers: options.contextLayers ?? null,
       chunkBuilder: options.chunkBuilder ?? null,
+      inboxCatchUp: options.inboxCatchUp ?? null,
       h3Builder: options.h3Builder ?? null,
       standDownAudit: options.standDownAudit ?? null,
       subscriptionPool: options.subscriptionPool ?? null,
@@ -8808,6 +8810,7 @@ export class AgentServer {
       this.historyAcquisitionWorker?.startPolling(notice => historyAcquisition.publish(notice), !connection);
       const conversationFlatDeps: import('./mobileConversationRoutes.js').MobileConversationRouteDeps = {
         historyAcquisition,
+        catchUp: () => options.inboxCatchUp?.available() === true,
         unread: this.conversationUnread,
         // Conversation-list pins: server.ts builds it replicated; a server built without it keeps pins on this machine only.
         listPins: options.conversationListPins !== undefined ? options.conversationListPins : (this.appConversations ? new ConversationListPinStore({ stateDir: options.config.stateDir }) : null),

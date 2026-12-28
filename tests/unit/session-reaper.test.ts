@@ -309,6 +309,73 @@ describe('SessionReaper — a session waiting on its own background shells is no
     }
     expect(h.terminate).toHaveBeenCalledWith('s1', 'reaped-idle', { bypassActiveProcessKeep: true, workEvidence: ['background-shell'] });
   });
+
+  // The processor and the memory are two readings (S1879): ending a waiting shell frees memory, never processor time.
+  const busyProcessor = (memTier: PressureTier) => ({ tier: 'critical' as const, inputs: { cpuTier: 'critical', memTier } });
+
+  it.each(['normal', 'moderate'] as const)('a critically busy processor with %s memory never ends a session that waits on its own shell', async (memTier) => {
+    const h = harness({
+      cfg: { cpuAwareActiveProcessKeep: true, cpuActiveMinRatePerSec: 0.02 },
+      deps: { ...staleIdleDeps, hasLiveToolShell: () => true, descendantCpuSeconds: () => 5, pressure: () => busyProcessor(memTier) },
+    });
+    await tickUntilReap(h);
+    expect(h.terminate).not.toHaveBeenCalled();
+  });
+
+  it('critically short memory still reclaims it, also with a quiet processor', async () => {
+    const h = harness({
+      deps: { ...staleIdleDeps, hasLiveToolShell: () => true, pressure: () => ({ tier: 'critical', inputs: { cpuTier: 'normal', memTier: 'critical' } }) },
+    });
+    await tickUntilReap(h);
+    expect(h.terminate).toHaveBeenCalledWith('s1', 'reaped-idle', { bypassActiveProcessKeep: true, workEvidence: ['background-shell'] });
+  });
+
+  it('a shell that starts right before the end stops it', async () => {
+    let looks = 0;
+    const h = harness({ deps: { ...staleIdleDeps, pressure: () => busyProcessor('normal'), hasLiveToolShell: () => ++looks > 3 } });
+    // Every pass asks once; the third pass would end the session and then asks again.
+    await tickUntilReap(h);
+    expect(h.terminate).not.toHaveBeenCalled();
+    expect(h.audits.some((a) => a.event === 'reap-skipped' && a.skipped === 'background-shell')).toBe(true);
+  });
+});
+
+describe('SessionReaper — the session of a project that is still going', () => {
+  const project = (memTier: PressureTier, going: () => boolean = () => true, tier: PressureTier = 'critical') => harness({
+    deps: { isActiveProjectSession: () => going(), pressure: () => ({ tier, inputs: { cpuTier: tier, memTier } }) },
+  });
+  const run = async (h: Harness) => {
+    for (let i = 0; i < 6 && h.terminate.mock.calls.length === 0; i++) { h.setNow(1_000_000 + i * 120_000); await h.reaper.tick(); }
+  };
+
+  it('is kept when only the processor is critical, and named so', async () => {
+    const h = project('moderate');
+    await run(h);
+    expect(h.terminate).not.toHaveBeenCalled();
+    expect(h.reaper.evaluate(mkSession(), { tier: 'moderate' }).keptBy).toBe('active-project');
+  });
+
+  it('is ended when memory is critically short, and says so to the authority', async () => {
+    const h = project('critical');
+    await run(h);
+    expect(h.terminate).toHaveBeenCalledWith('s1', 'reaped-idle', { bypassActiveProcessKeep: false, bypassActiveProjectKeep: true, workEvidence: [] });
+  });
+
+  it('loses the hold as soon as the project is paused', async () => {
+    let going = true;
+    const h = project('moderate', () => going);
+    await run(h);
+    expect(h.terminate).not.toHaveBeenCalled();
+    going = false;
+    for (let i = 6; i < 12 && h.terminate.mock.calls.length === 0; i++) { h.setNow(1_000_000 + i * 120_000); await h.reaper.tick(); }
+    expect(h.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it('a listed standing session is kept even when memory is critically short', async () => {
+    const h = harness({ deps: { isStandingSession: () => true, isActiveProjectSession: () => true, pressure: () => ({ tier: 'critical', inputs: { memTier: 'critical' } }) } });
+    await run(h);
+    expect(h.terminate).not.toHaveBeenCalled();
+  });
 });
 
 describe('SessionReaper — critical pressure keeps its stale-idle escape for a live/unknown shell (CPU flag OFF)', () => {
