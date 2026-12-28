@@ -13,6 +13,7 @@ import type { ProxyCoordinator } from './ProxyCoordinator.js';
 import { reportableAutonomousJobs } from '../core/AutonomousSessions.js';
 import { resolveLocalTopicSessions, type LocalTopicSessionRecord } from './localTopicSessions.js';
 import { MAX_SEPARATE_NOTICES, STOPPED_EARLY_TEXT } from './ReapNotifier.js';
+import { helperReportsTo } from '../messaging/shared/telegramRelayPrompt.js';
 import { RUN_MOVE_UNFINISHED_NOTICE, RUN_STOPPED_NOTICE } from '../messaging/userNotices.js';
 import type {
   AutonomousHeartbeatRunState,
@@ -30,6 +31,8 @@ export interface AutonomousHeartbeatConfig {
   silenceThresholdMinutes?: number;
   /** Tick cadence, ms. Default 60_000, at least 30_000. */
   tickIntervalMs?: number;
+  /** Conversations of helper sessions: topic number -> the session that hears what is finished. No default. */
+  helperTopics?: Record<string, string>;
 }
 
 /** A topic with a live autonomous run, surfaced for the per-topic predicate. */
@@ -113,6 +116,10 @@ export interface AutonomousHeartbeatDeps {
     text: string,
     metadata: { source: 'autonomous-heartbeat'; isProxy: true; tier: number },
   ) => Promise<void>;
+  /** Hand a notice to the run's own session. Never a message to the person. */
+  remindSession?: (sessionName: string, text: string) => boolean;
+  /** The hour of the day where the agent lives (0-23). */
+  localHour?: (atMs: number) => number;
   /** Override Date.now for tests. */
   now?: () => number;
   /** Override timer setters for tests. */
@@ -145,6 +152,12 @@ const DEFAULTS = {
 const DOWN_BEFORE_TELLING_MS = 10 * 60_000;
 const DOWN_WHILE_RESTARTING_MS = 40 * 60_000;
 
+/** By day, a working run whose person has heard nothing for this long is asked, in its session, to write to them. */
+const QUIET_BEFORE_REMINDING_MS = 3 * 60 * 60_000;
+const DAY_FROM_HOUR = 8;
+const DAY_TO_HOUR = 21;
+export const QUIET_RUN_REMINDER = 'Your person has heard nothing from this conversation for 3 hours. Send them one or two plain sentences now: what is done, what comes next. Then go on with your work.';
+
 type RunState = AutonomousHeartbeatRunState;
 
 /** A stop that is to be told now. */
@@ -156,6 +169,7 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
     dryRun: boolean;
     silenceThresholdMs: number;
     tickIntervalMs: number;
+    helperTopics: unknown;
   };
   /** Since when each stopped run is seen without a session. */
   private readonly downSince = new Map<string, number>();
@@ -196,6 +210,7 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
       enabled: raw.enabled !== false,
       dryRun: raw.dryRun === true,
       silenceThresholdMs: silenceMin * 60_000,
+      helperTopics: raw.helperTopics,
       tickIntervalMs: tickMs,
     };
   }
@@ -343,7 +358,7 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
       this.downSince.delete(markers.runId);
       // Alive again: a later stop is a new one.
       if (state.count > 0) this.commitRunState({ ...state, count: 0 }, topicId, now);
-      this.recordSuppressed(topicId, now, 'running');
+      this.recordSuppressed(topicId, now, this.remindQuietRun(run, markers, state, now) ? 'session-reminded' : 'running');
       return null;
     }
     if (state.count > 0) {
@@ -412,6 +427,19 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
         this.emit('send-error', { topicId, err });
       }
     }
+  }
+
+  /** Three quiet hours by day: the session is asked to write one real sentence. At most once in three hours. */
+  private remindQuietRun(run: ActiveAutonomousRun, markers: RunMarkers, state: RunState, now: number): boolean {
+    if (!this.deps.remindSession || !this.deps.localHour || this.cfg.dryRun || !run.sessionName) return false;
+    if (helperReportsTo(this.cfg.helperTopics, run.topicId)) return false; // nobody reads along in a helper's conversation
+    const hour = this.deps.localHour(now);
+    if (!(hour >= DAY_FROM_HOUR && hour < DAY_TO_HOUR)) return false;
+    const heardAt = Math.max(this.mostRecentOutbound(run.topicId)?.at ?? 0, markers.startedAtMs ?? 0, state.lastHeartbeatAt);
+    if (heardAt === 0 || now - heardAt < QUIET_BEFORE_REMINDING_MS) return false;
+    // Written down first, so that neither a failed notice nor a start of the server repeats it at once.
+    return this.commitRunState({ ...state, count: 0, lastHeartbeatAt: now }, run.topicId, now)
+      && this.deps.remindSession(run.sessionName, QUIET_RUN_REMINDER);
   }
 
   // ─── Internals ──────────────────────────────────────────────────────────────

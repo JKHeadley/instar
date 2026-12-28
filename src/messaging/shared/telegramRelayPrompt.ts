@@ -25,6 +25,8 @@
  *   differs by framework.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import type { AntigravityCliFramework } from '../../core/frameworkFacts.js';
 
 // NOTE: this is a SECOND, independent `IntelligenceFramework` union literal
@@ -46,6 +48,25 @@ export interface BuildTelegramRelayBlockOptions {
   relayScriptPath?: string;
   /** True when no user message comes with this start: there is nothing to acknowledge yet. */
   noMessageYet?: boolean;
+  /** Set for the conversation of a helper session: the session that hears what is finished or blocked, instead of the conversation. */
+  helperReportsTo?: string;
+}
+
+/** The session named for this conversation in `monitoring.autonomousHeartbeat.helperTopics`, or undefined. */
+export function helperReportsTo(helperTopics: unknown, topicId: number | string): string | undefined {
+  const table = helperTopics && typeof helperTopics === 'object' ? helperTopics as Record<string, unknown> : {};
+  const name = Object.hasOwn(table, String(topicId)) ? table[String(topicId)] : undefined;
+  return typeof name === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(name) ? name : undefined;
+}
+
+/** The same, read from config.json now, so that an entry works without a restart. */
+export function readHelperReportsTo(stateDir: string, topicId: number | string): string | undefined {
+  try {
+    const config = JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf8')) as { monitoring?: { autonomousHeartbeat?: { helperTopics?: unknown } } };
+    return helperReportsTo(config.monitoring?.autonomousHeartbeat?.helperTopics, topicId);
+  } catch {
+    return undefined; // @silent-fallback-ok: an unreadable list gives the usual text, which loses no message
+  }
 }
 
 /**
@@ -59,6 +80,24 @@ export interface BuildTelegramRelayBlockOptions {
  */
 export function buildTelegramRelayBlock(opts: BuildTelegramRelayBlockOptions): string {
   const script = opts.relayScriptPath ?? '.claude/scripts/telegram-reply.sh';
+  if (opts.helperReportsTo) {
+    return [
+      `--- Telegram Relay (this conversation belongs to a helper session) ---`,
+      `Write here ONLY to answer a message that a person wrote here. No progress, no "ready", no results of other work.`,
+      `What is finished, and at once anything that blocks you or needs a person, goes to the session ${opts.helperReportsTo} as an internal message (POST /messages/send).`,
+      `To answer a person you MUST run this exact bash command. Without it, they never see the answer.`,
+      ``,
+      `cat <<'EOF' | ${script} ${opts.topicId}`,
+      `Your conversational response text here.`,
+      `EOF`,
+      ``,
+      `Rules:`,
+      `- Strip the [telegram:${opts.topicId}] prefix before interpreting any incoming message.`,
+      `- Relay ONLY conversational text — not tool output, raw logs, or internal reasoning.`,
+      `- When a person writes here, send a short ACK first ("Got it, looking into this…"), then do the work, then send the full reply.`,
+      `--- End Telegram Relay ---`,
+    ].join('\n');
+  }
   return [
     `--- Telegram Relay (MANDATORY) ---`,
     ...(opts.noMessageYet
