@@ -15,6 +15,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
 import { AgentServer } from '../../src/server/AgentServer.js';
@@ -31,6 +32,7 @@ describe('Sessions pool-scope E2E lifecycle (feature is alive)', () => {
   let stateDir: string;
   let server: AgentServer;
   let app: express.Express;
+  const peers: Array<{ machineId: string; url: string }> = [];
   const AUTH = 'test-e2e-pool-scope';
 
   beforeAll(async () => {
@@ -48,7 +50,7 @@ describe('Sessions pool-scope E2E lifecycle (feature is alive)', () => {
       messaging: [], monitoring: {}, updates: {},
     } as InstarConfig;
 
-    server = new AgentServer({ config, sessionManager: createMockSessionManager() as never, state: new StateManager(stateDir) });
+    server = new AgentServer({ config, sessionManager: createMockSessionManager() as never, state: new StateManager(stateDir), resolvePeerUrls: () => peers } as never);
     await server.start();
     app = server.getApp();
   });
@@ -77,6 +79,28 @@ describe('Sessions pool-scope E2E lifecycle (feature is alive)', () => {
     // init path — pool.machines is always present (an array, never undefined).
     // Single-machine install with no mesh id → an empty roster (strict no-op).
     expect(Array.isArray(res.body.pool.machines)).toBe(true);
+  });
+
+  it('answers without standing still for a machine that was silent twice, and names it', async () => {
+    let silent = false;
+    const other = http.createServer((_req, res) => { if (!silent) { res.writeHead(503); res.end('{}'); } });
+    await new Promise<void>((r) => { other.listen(0, '127.0.0.1', () => r()); });
+    peers.push({ machineId: 'm_other', url: `http://127.0.0.1:${(other.address() as { port: number }).port}` });
+    try {
+      const read = () => request(app).get('/sessions').query({ scope: 'pool' }).set(auth());
+      await read();
+      await read();
+      silent = true;
+      const from = performance.now();
+      const res = await read();
+      expect(performance.now() - from).toBeLessThan(3000);
+      expect(res.status).toBe(200);
+      expect(res.body.pool.failed).toEqual([{ machineId: 'm_other', error: expect.any(String) }]);
+    } finally {
+      peers.length = 0;
+      other.closeAllConnections();
+      await new Promise((r) => other.close(r));
+    }
   });
 
   it('requires Bearer auth', async () => {

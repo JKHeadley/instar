@@ -1,3 +1,4 @@
+import { poolList, ListFailure } from './poolListRead.js';
 import { hostname } from 'node:os';
 import { tappedCard } from '../messaging/settledCard.js';
 import { unixSocketPath } from '../core/unixSocketPath.js';
@@ -26,6 +27,7 @@ import { normalizeCreationParentRef, type AppCreationContext } from '../core/App
 //   *Live-User-Channel Proof Before Done*
 
 import { CONVERSATION_PEER_DEADLINE_MS, withConversationPeerDeadline } from './conversationPeerDeadline.js';
+import { ConversationPeerPages, waitingFields, type PeerAnswer, type PeerPart } from './conversationPeerPages.js';
 import { parseMarker } from '../messaging/AgentTelegramComms.js';
 import { signedInPinSource } from './ownerPinSource.js';
 import { OrgPackStore } from '../core/OrgPackStore.js';
@@ -3388,6 +3390,9 @@ let internalGeminiTierSource: { verify: (trigger: 'repair') => Promise<unknown>;
 export function setInternalGeminiTierSource(src: typeof internalGeminiTierSource): void {
   internalGeminiTierSource = src;
 }
+
+/** Another machine's rows of one chat, as it sent them. */
+interface TopicPeerRows { messages: unknown; truncated?: unknown; oldest?: unknown; rowTruncated?: unknown }
 
 export function createRoutes(ctx: RouteContext): Router {
   const creationProvenance = new TopicCreationProvenanceStore(ctx.config.stateDir);
@@ -13477,10 +13482,13 @@ export function createRoutes(ctx: RouteContext): Router {
     return { ok: true, text: Buffer.concat(chunks, bytes).toString('utf8') };
   }
 
+  const healthPages = poolList<Record<string, unknown>>(REAPER_POOL_TIMEOUT_MS);
   async function readReaperPoolPeers(
     peerPath: string,
     validate: (body: Record<string, unknown>) => boolean,
+    healthWaiting?: boolean,
   ): Promise<{
+    waiting?: ReturnType<typeof waitingFields>;
     peers: ReaperPoolPeer[];
     failed: ReaperPoolFailure[];
     peersQueried: number;
@@ -13502,6 +13510,7 @@ export function createRoutes(ctx: RouteContext): Router {
 
     const peers: ReaperPoolPeer[] = [];
     const failed: ReaperPoolFailure[] = [];
+    const health = healthWaiting === undefined ? null : healthPages([...roster.values()], healthWaiting);
     let peersQueried = 0;
     const extraAllowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
 
@@ -13521,50 +13530,55 @@ export function createRoutes(ctx: RouteContext): Router {
       }
       if (!poolRouteGoesSigned(peerPath) && !isPeerUrlAllowedForCredentials({ url, kind: 'last-known-url' }, extraAllowlist).ok) {
         // Credentials are never attached to a rejected URL.
+        health?.forget(machine.machineId);
         failed.push({ machineId: machine.machineId, error: 'url-rejected' });
         return;
       }
 
       peersQueried++;
       try {
-        const signal = AbortSignal.timeout(REAPER_POOL_TIMEOUT_MS);
-        const response = (await signedPoolRouteGet(machine.machineId, peerPath, signal)) ?? await fetch(`${url}${peerPath}`, {
-          headers: {
-            Authorization: `Bearer ${ctx.config.authToken}`,
-            'X-Instar-AgentId': ctx.config.projectName,
-          },
-          signal,
-        });
-        if (response.status === 404) {
-          failed.push({ machineId: machine.machineId, error: 'route-missing' });
-          return;
-        }
-        if (response.status === 401 || response.status === 403) {
-          failed.push({ machineId: machine.machineId, error: 'unauthorized' });
-          return;
-        }
-        if (!response.ok) {
-          failed.push({ machineId: machine.machineId, error: 'error' });
-          return;
-        }
-        const bounded = await readReaperPeerText(response);
-        if (!bounded.ok) {
-          failed.push({ machineId: machine.machineId, error: bounded.error });
-          return;
-        }
-        let body: unknown;
-        try {
-          body = JSON.parse(bounded.text) as unknown;
-        } catch {
-          failed.push({ machineId: machine.machineId, error: 'invalid-body' });
-          return;
-        }
-        if (!body || typeof body !== 'object' || Array.isArray(body)
-          || !reaperPeerJsonDepthAllowed(body)
-          || !validate(body as Record<string, unknown>)) {
-          failed.push({ machineId: machine.machineId, error: 'invalid-body' });
-          return;
-        }
+        const load = async () => {
+          const signal = AbortSignal.timeout(REAPER_POOL_TIMEOUT_MS);
+          const response = (await signedPoolRouteGet(machine.machineId, peerPath, signal)) ?? await fetch(`${url}${peerPath}`, {
+            headers: {
+              Authorization: `Bearer ${ctx.config.authToken}`,
+              'X-Instar-AgentId': ctx.config.projectName,
+            },
+            signal,
+          });
+          if (response.status === 404) {
+            throw new ListFailure('route-missing');
+          }
+          if (response.status === 401 || response.status === 403) {
+            throw new ListFailure('unauthorized');
+          }
+          if (!response.ok) {
+            throw new ListFailure('error', response.status >= 500);
+          }
+          const bounded = await readReaperPeerText(response);
+          if (!bounded.ok) {
+            throw new ListFailure(bounded.error);
+          }
+          let body: unknown;
+          try {
+            body = JSON.parse(bounded.text) as unknown;
+          } catch {
+            throw new ListFailure('invalid-body');
+          }
+          if (!body || typeof body !== 'object' || Array.isArray(body)
+            || !reaperPeerJsonDepthAllowed(body)
+            || !validate(body as Record<string, unknown>)) {
+            throw new ListFailure('invalid-body');
+          }
+          return body as Record<string, unknown>;
+        };
+        const body = health ? await health.read(machine.machineId, peerPath, async () => {
+          try { return await load(); } catch (err) {
+            if (signedReadUnauthorized(err)) throw new ListFailure('unauthorized');
+            throw err;
+          }
+        }, error => failed.push({ machineId: machine.machineId, error }), true) : await load();
+        if (!body) return;
         peers.push({
           machineId: machine.machineId,
           nickname: capacity?.nickname ?? machine.nickname ?? null,
@@ -13574,14 +13588,14 @@ export function createRoutes(ctx: RouteContext): Router {
         const name = err instanceof Error ? err.name : '';
         failed.push({
           machineId: machine.machineId,
-          error: name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : signedReadUnauthorized(err) ? 'unauthorized' : 'unreachable',
+          error: err instanceof ListFailure ? err.message : name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : signedReadUnauthorized(err) ? 'unauthorized' : 'unreachable',
         });
       }
     }));
 
     peers.sort((a, b) => a.machineId.localeCompare(b.machineId));
     failed.sort((a, b) => a.machineId.localeCompare(b.machineId));
-    return { peers, failed, peersQueried };
+    return { peers, failed, peersQueried, waiting: health?.fields(failed) };
   }
 
   const isReaperSnapshot = (body: Record<string, unknown>): boolean =>
@@ -14167,6 +14181,7 @@ export function createRoutes(ctx: RouteContext): Router {
   // guard-visibility surface would itself be an invisible disabled guard
   // (always-on read-only observability; reap-log/TokenLedger precedent).
   const guardsPoolLimiter = rateLimiter(60_000, 6);
+  const guardPages = poolList<Record<string, unknown>>(5000);
   router.get('/guards', async (req, res) => {
     const stateDir = ctx.config.stateDir;
     const projectDir = path.dirname(stateDir);
@@ -14210,6 +14225,7 @@ export function createRoutes(ctx: RouteContext): Router {
     // rate-limited (anti-amplification, spec §3(d)).
     guardsPoolLimiter(req, res, async () => {
       const known = (ctx.listPoolMachines?.() ?? []).filter((m) => m.machineId !== selfMachineId);
+      const read = guardPages(known, req.query.waiting === '1');
       if (known.length === 0) {
         res.json({ ...body, pool: { enabled: false, peersQueried: 0, knownMachines: 0, machines: [], failed: [] } });
         return;
@@ -14235,30 +14251,22 @@ export function createRoutes(ctx: RouteContext): Router {
         const verdict = isPeerUrlAllowedForCredentials({ url: m.lastKnownUrl, kind: 'last-known-url' }, extraAllowlist);
         if (!verdict.ok) {
           // The Bearer token was NEVER attached (spec §3(c)) — visible, named.
+          read.forget(m.machineId);
           failed.push({ machineId: m.machineId, reason: 'url-rejected' });
           return;
         }
         peersQueried++;
         try {
-          const r = await fetch(`${m.lastKnownUrl}/guards`, {
-            headers: { Authorization: `Bearer ${ctx.config.authToken}` },
-            signal: AbortSignal.timeout(5000),
-          });
-          if (r.status === 404) {
-            // Pre-/guards peer version: "needs update to report", not a
-            // phantom outage (rollout-skew honesty, spec §2.3).
-            failed.push({ machineId: m.machineId, reason: 'route-missing', ...(peerVersion ? { version: peerVersion } : {}) });
-            return;
-          }
-          if (r.status === 401 || r.status === 403) {
-            failed.push({ machineId: m.machineId, reason: 'unauthorized' });
-            return;
-          }
-          if (!r.ok) {
-            failed.push({ machineId: m.machineId, reason: 'error' });
-            return;
-          }
-          const peerBody = (await r.json()) as Record<string, unknown>;
+          const peerBody = await read.read(m.machineId, '/guards', async () => {
+            const r = await fetch(`${m.lastKnownUrl}/guards`, {
+              headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(5000),
+            });
+            if (!r.ok) throw new ListFailure(r.status === 404 ? 'route-missing' : r.status === 401 || r.status === 403 ? 'unauthorized' : 'error', r.status >= 500);
+            const body = await r.json() as Record<string, unknown>;
+            if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ListFailure('error');
+            return body;
+          }, reason => failed.push({ machineId: m.machineId, reason, ...(reason === 'route-missing' && peerVersion ? { version: peerVersion } : {}) }));
+          if (!peerBody) return;
           machines.push({
             // Merge identity: the row is keyed on the REGISTRY's machine
             // identity; the body's self-reported machineId is data and a
@@ -14287,6 +14295,7 @@ export function createRoutes(ctx: RouteContext): Router {
         pool: {
           enabled: !!ctx.machinePoolRegistry,
           knownMachines: known.length,
+          ...read.fields(failed),
           peersQueried,
           machines,
           failed,
@@ -14575,6 +14584,8 @@ export function createRoutes(ctx: RouteContext): Router {
     return null;
   };
 
+  /** How long each machine is waited for in the list over all machines. No row is kept: other parts of the server decide by this list. */
+  const sessionWaits = new ConversationPeerPages<{ via: 'signed' | 'bearer'; list: Record<string, unknown>[] }>({ maxPages: 0, maxBytes: 0, waitMs: 5000 });
   router.get('/sessions', async (req, res) => {
     const status = req.query.status as string | undefined;
     const validStatuses = ['starting', 'running', 'completed', 'failed', 'killed'];
@@ -14693,14 +14704,16 @@ export function createRoutes(ctx: RouteContext): Router {
       const peerQuery = includeAll ? '?include=all' : explicitStatus ? `?status=${explicitStatus}` : '';
       const listVia: Record<string, 'signed' | 'bearer'> = {};
       const listAsleep: Array<Record<string, unknown>> = [];
+      const sessionParts: PeerPart<unknown>[] = [];
+      sessionWaits.retain(peers.map(p => p.machineId));
       await Promise.all(peers.map(async (p) => {
-        try {
+        const part = await sessionWaits.read(p.machineId, peerQuery, async (limitMs): Promise<PeerAnswer<{ via: 'signed' | 'bearer'; list: Record<string, unknown>[] }>> => {
           // native-conversation-any-machine-access §3d: the peer's own list over the signed mesh
           // first; the bearer hop only on a definite "cannot serve", never after a timeout.
           const listCommand = { type: 'session-transcript-pull' as const, mode: 'list' as const, ...(includeAll ? { include: 'all' as const } : explicitStatus ? { status: explicitStatus } : {}) };
           const outcome = await signedThenBearer<Record<string, unknown>[] | { httpStatus: number }>({
             machineId: p.machineId, kind: 'list', peerVersion: peerVersionOf(p.machineId), capability: signedReads, versionFloor: versionFloorOf(p.machineId), onFallbackRefused: onSignedReadFallbackRefused(p.machineId, 'list'),
-            signed: ctx.meshSignedRead ? () => ctx.meshSignedRead!(p.machineId, listCommand, 5000) : null,
+            signed: ctx.meshSignedRead ? () => ctx.meshSignedRead!(p.machineId, listCommand, limitMs) : null,
             accept: (result) => {
               const b = result as { ok?: unknown; sessions?: unknown; reason?: unknown } | null;
               return b && b.ok === true && Array.isArray(b.sessions) ? b.sessions as Record<string, unknown>[] : String(b?.reason ?? 'refused');
@@ -14708,27 +14721,29 @@ export function createRoutes(ctx: RouteContext): Router {
             bearer: async () => {
               const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/sessions${peerQuery}`, {
                 headers: { Authorization: `Bearer ${ctx.config.authToken}` },
-                signal: AbortSignal.timeout(5000),
+                signal: AbortSignal.timeout(limitMs),
               });
               if (!r.ok) return { httpStatus: r.status };
               return (await r.json()) as Record<string, unknown>[];
             },
           });
-          if (outcome.via === null) {
-            failed.push({ machineId: p.machineId, error: outcome.error });
-            peerFetchReason.set(p.machineId, 'error');
-            const a = asleepEntry(p.machineId, outcome.error, outcome.unreachable).machine;
-            if (a) listAsleep.push(a as Record<string, unknown>);
-            return;
-          }
-          if (!Array.isArray(outcome.value)) {
-            const status = outcome.value.httpStatus;
-            failed.push({ machineId: p.machineId, error: `HTTP ${status}` });
-            peerFetchReason.set(p.machineId, status === 401 || status === 403 ? 'unauthorized' : 'error');
-            return;
-          }
-          listVia[p.machineId] = outcome.via;
-          const list = outcome.value;
+          if (outcome.via === null) return { kind: 'failed', reason: outcome.error, silent: outcome.unreachable, unreachable: outcome.unreachable };
+          if (!Array.isArray(outcome.value)) return { kind: 'failed', reason: `HTTP ${outcome.value.httpStatus}`, silent: outcome.value.httpStatus >= 500, httpStatus: outcome.value.httpStatus, unreachable: false };
+          return { kind: 'page', value: { via: outcome.via, list: outcome.value }, bytes: 0 };
+        });
+        if (!('fresh' in part)) {
+          failed.push({ machineId: p.machineId, error: part.reason });
+          sessionParts.push(part);
+          const status = part.failure?.httpStatus;
+          peerFetchReason.set(p.machineId, status === 401 || status === 403 ? 'unauthorized' : part.reason === 'deadline' ? 'timeout' : 'error');
+          const a = asleepEntry(p.machineId, part.reason, part.failure?.unreachable ?? true).machine;
+          if (a) listAsleep.push(a as Record<string, unknown>);
+          return;
+        }
+        if (part.fresh.kind !== 'page') return;
+        try {
+          const { via, list } = part.fresh.value;
+          listVia[p.machineId] = via;
           peerFetchReason.set(p.machineId, null);
           const nickname = ctx.machinePoolRegistry?.getCapacity(p.machineId)?.nickname ?? null;
           for (const s of list) {
@@ -14917,6 +14932,7 @@ export function createRoutes(ctx: RouteContext): Router {
           failed,
           // native-conversation-any-machine-access §3d item 5: how each machine was read, and any
           // machine that did not answer, named with its last-seen time.
+          ...(req.query.waiting === '1' ? waitingFields(sessionParts) : {}),
           via: listVia,
           asleepOrUnreachable: listAsleep,
           // WS4.2: every registered machine with its session count and, when
@@ -15846,12 +15862,13 @@ export function createRoutes(ctx: RouteContext): Router {
 
   // Who can reach this agent and what they can see (team-roles-and-access §3.10). Agent token only:
   // a phone or a scoped session has no route here. Read-only.
+  const peoplePages = poolList<{ people?: unknown; observedKeys?: unknown; hold?: unknown }>(5000, false);
   router.get('/team/people', async (req, res) => {
     const people = ctx.reachablePeople;
     if (!people) { res.status(503).json({ error: 'team-people-unavailable' }); return; }
     const { readTeamPeople } = await import('./teamPeople.js');
     const answer = await readTeamPeople({
-      people, selfMachineId: ctx.meshSelfId ?? null, authToken: () => ctx.config.authToken,
+      people, pages: peoplePages, waiting: req.query.waiting === '1', selfMachineId: ctx.meshSelfId ?? null, authToken: () => ctx.config.authToken,
       peers: () => ctx.resolvePeerUrls?.() ?? [],
       peerUrlAllowlist: () => (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist,
     }, req.query.scope === 'pool' ? 'pool' : 'local');
@@ -22995,10 +23012,93 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   // Pool-scope job aggregation (WS4.3, MULTI-MACHINE-SEAMLESSNESS-SPEC §WS4.3 —
   // READ-SIDE only). Mirrors the proven sessions?scope=pool / attention?scope=pool
-  // fan-out shape: a short-TTL cache so dashboard polls don't re-fan-out, a
+  // fan-out shape: simultaneous reads share one request per machine, a
   // known-offline-peer skip, a per-peer timeout → failed marker (never a 500).
-  const jobsPoolCache = new Map<string, { at: number; payload: unknown }>();
-  const JOBS_POOL_CACHE_TTL_MS = 3_000;
+  type JobsPage = { jobs?: Array<Record<string, unknown>>; rejectedJobs?: RejectedJob[] | null };
+  const jobPages = poolList<JobsPage>(5000);
+
+  // One owner request to a registered peer, with the same credential boundary as remote close.
+  // The caller supplies identifiers, never a URL, method, or destination path.
+  function dashboardPeer(req: ExpressRequest, res: ExpressResponse, machineId: unknown): string | null {
+    if (!ctx.config.authToken || !bearerMatches(req, ctx.config.authToken)) {
+      res.status(403).json({ error: 'Owner access is required.' });
+      return null;
+    }
+    if (typeof machineId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(machineId) || machineId === ctx.meshSelfId) {
+      res.status(400).json({ error: 'Choose another machine.' });
+      return null;
+    }
+    const machine = ctx.listPoolMachines?.().find(m => m.machineId === machineId);
+    if (!machine?.lastKnownUrl || !ctx.resolvePeerUrls?.().some(p => p.machineId === machineId)) {
+      res.status(404).json({ error: 'The machine is no longer available.' });
+      return null;
+    }
+    const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
+    if (!isPeerUrlAllowedForCredentials({ url: machine.lastKnownUrl, kind: 'last-known-url' }, allow).ok) {
+      res.status(502).json({ error: 'This machine cannot be reached at its registered address.' });
+      return null;
+    }
+    return machine.lastKnownUrl;
+  }
+
+  const remoteJobLimiter = rateLimiter(60_000, 10);
+  router.post('/jobs/:slug/remote-action', remoteJobLimiter, async (req, res) => {
+    const { machineId, action } = req.body ?? {};
+    const { slug } = req.params;
+    if (!/^[a-z0-9-]{1,100}$/.test(slug) || !['run', 'enable', 'disable'].includes(action)
+        || Object.keys(req.body ?? {}).some(k => k !== 'machineId' && k !== 'action')) {
+      res.status(400).json({ error: 'Choose a job and a supported action.' });
+      return;
+    }
+    const url = dashboardPeer(req, res, machineId);
+    if (!url) return;
+    const run = action === 'run';
+    const enabled = action === 'enable';
+    const forget = () => {
+      jobPages.forget(machineId);
+      ctx.poolPollCache?.invalidate(machineId, '/jobs');
+    };
+    try {
+      const reply = await fetch(`${url}/jobs/${encodeURIComponent(slug)}${run ? '/run' : ''}`, {
+        method: run ? 'POST' : 'PATCH', redirect: 'error',
+        headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(run ? {} : { enabled }), signal: AbortSignal.timeout(5000),
+      });
+      if (!reply.ok) {
+        if (reply.status === 401 || reply.status === 403) {
+          res.status(502).json({ machineId, error: 'The machine does not accept this request.' });
+          return;
+        }
+        if (run && reply.status >= 400 && reply.status < 500) {
+          const refusal = await reply.json() as Record<string, unknown>;
+          res.status(reply.status).json({
+            machineId,
+            error: typeof refusal?.error === 'string' ? refusal.error.slice(0, 200) : 'The machine declined this run.',
+            ...(refusal?.result === 'skipped' ? { result: 'skipped' } : {}),
+            ...(typeof refusal?.retryAfterSeconds === 'number' && Number.isFinite(refusal.retryAfterSeconds) ? { retryAfterSeconds: refusal.retryAfterSeconds } : {}),
+          });
+          return;
+        }
+        if (reply.status >= 500) forget(); // a disk write may have succeeded before a refresh failed
+        res.status(reply.status).json({ error: reply.status >= 500 ? 'The machine could not confirm the change.' : 'The machine refused the request. The previous setting is still shown.', machineId });
+        return;
+      }
+      const body = await reply.json() as Record<string, unknown>;
+      forget();
+      if (run && reply.status === 202 && body?.status === 'accepted' && (body.result === 'triggered' || body.result === 'queued')) {
+        res.status(202).json({ status: 'accepted', result: body.result, machineId, slug });
+        return;
+      }
+      if (!run && body?.slug === slug && body.enabled === enabled) {
+        res.json({ machineId, slug, enabled });
+        return;
+      }
+    } catch {
+      // @silent-fallback-ok — report uncertain delivery below and never repeat a write automatically
+      forget();
+    }
+    res.status(502).json({ machineId, error: run ? 'No start was confirmed. Check the job before trying again.' : 'The machine did not confirm its new setting. Check it before trying again.' });
+  });
   const JOBS_PEER_TIMEOUT_MS = 5_000;
 
   function jobRunner(sched: JobScheduler, job: JobDefinition) {
@@ -23220,13 +23320,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     catch { res.status(503).json({ error: 'catalog-unavailable' }); }
   });
 
-  async function jobsPoolMerge(localJobs: Array<Record<string, unknown>>): Promise<Record<string, unknown>> {
-    const cacheKey = 'jobs';
-    const cached = jobsPoolCache.get(cacheKey);
-    if (cached && Date.now() - cached.at < JOBS_POOL_CACHE_TTL_MS) {
-      return cached.payload as Record<string, unknown>;
-    }
-
+  async function jobsPoolMerge(localJobs: Array<Record<string, unknown>>, waiting = false): Promise<Record<string, unknown>> {
     const selfMachineId = ctx.meshSelfId ?? null;
     const selfNickname = selfMachineId
       ? ctx.machinePoolRegistry?.getCapacity(selfMachineId)?.nickname ?? null
@@ -23244,6 +23338,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const perMachine: Array<{ machineId: string; nickname?: string | null; jobs: Array<Record<string, unknown>> }> = [
       { machineId: selfMachineId ?? '(self)', nickname: selfNickname, jobs: localJobs },
     ];
+    const read = jobPages(peers, waiting);
     await Promise.all(
       peers.map(async (p) => {
         // Offline, failed and older peers cannot confirm an empty list.
@@ -23257,28 +23352,22 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
         try {
           // The actual peer fetch — called WITHOUT scope=pool (no recursion).
-          const fetchPeerJobs = async () => {
-            const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/jobs`, {
-              headers: { Authorization: `Bearer ${ctx.config.authToken}` },
-              signal: AbortSignal.timeout(JOBS_PEER_TIMEOUT_MS),
-            });
-            if (!r.ok) throw new Error(`HTTP ${r.status}`);
-            return (await r.json()) as { jobs?: Array<Record<string, unknown>>; rejectedJobs?: RejectedJob[] | null };
-          };
-          // WS4.4(f): when the shared pool-cache is wired (dark flag on), route
-          // the per-peer fetch through it so two pool-scope surfaces hitting the
-          // SAME peer in the same poll window share ONE fan-out, and a CPU
-          // load-shed serves last-cached (stale-tagged) instead of re-fanning.
-          // When null (flag dark / single-machine), call the fetcher directly —
-          // byte-for-byte today's behavior.
-          let body: { jobs?: Array<Record<string, unknown>>; rejectedJobs?: RejectedJob[] | null };
-          if (ctx.poolPollCache) {
-            const res = await ctx.poolPollCache.fetchPeer(p.machineId, '/jobs', fetchPeerJobs);
-            body = res.body;
-            if (res.stale) poolStale = true;
-          } else {
-            body = await fetchPeerJobs();
-          }
+          const body = await read.read(p.machineId, '/jobs', async () => {
+            const load = async () => {
+              const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/jobs', {
+                headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(JOBS_PEER_TIMEOUT_MS),
+              });
+              if (!r.ok) throw new ListFailure(`HTTP ${r.status}`, r.status >= 500);
+              const page = await r.json() as JobsPage;
+              if (!Array.isArray(page?.jobs)) throw new ListFailure('invalid-body');
+              return page;
+            };
+            if (!ctx.poolPollCache) return load();
+            const result = await ctx.poolPollCache.fetchPeer(p.machineId, '/jobs', load);
+            if (result.stale) throw new ListFailure('stale', true);
+            return result.body;
+          }, error => { failed.push({ machineId: p.machineId, error }); if (error === 'stale') poolStale = true; });
+          if (!body) return;
           const nickname = cap?.nickname ?? null;
           const peerJobs = body.jobs ?? [];
           const rows = body.rejectedJobs;
@@ -23290,14 +23379,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
               && candidate.reason === 'invalid-job-file';
             return indexed || indexlessJobFile;
           });
-          if (rowsAreSafe) {
+          if (rowsAreSafe && !failed.some(f => f.machineId === p.machineId)) {
             rejections.set(p.machineId, rows.map(r => rejectedJob(r.index, r.slug, r.reason)));
           }
-          perMachine.push({ machineId: p.machineId, nickname, jobs: peerJobs });
+          if (!failed.some(f => f.machineId === p.machineId)) perMachine.push({ machineId: p.machineId, nickname, jobs: peerJobs });
           for (const j of peerJobs) {
             remote.push({
               ...j,
-              machineId: j.machineId ?? p.machineId,
+              machineId: p.machineId,
               machineNickname: nickname ?? j.machineNickname ?? undefined, // registry here first (see sessions)
               remote: true,
             });
@@ -23327,6 +23416,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         peersQueried: peers.length,
         peersOk: peers.length - failed.length,
         failed,
+        ...read.fields(failed),
         divergences: detectJobDivergences(perMachine),
         ...(jobCoverage ? { coverage: jobCoverage.view() } : {}),
         // WS4.4(f): honestly labeled when the shared pool-cache served any peer
@@ -23335,7 +23425,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         ...(poolStale ? { stale: true } : {}),
       },
     };
-    jobsPoolCache.set(cacheKey, { at: Date.now(), payload });
     return payload;
   }
 
@@ -23344,7 +23433,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // scope=pool from a scheduler-less self still answers a coherent pool
       // view (local-only empty) so the dashboard never 500s on a single role.
       if (req.query.scope === 'pool') {
-        res.json(await jobsPoolMerge([]));
+        res.json(await jobsPoolMerge([], req.query.waiting === '1'));
         return;
       }
       res.json({ jobs: [], scheduler: null, rejectedJobs: null });
@@ -23360,7 +23449,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // cached so dashboard polling doesn't re-fan-out per request. Plain GET
     // stays a back-compatible { jobs, queue } object.
     if (req.query.scope === 'pool') {
-      res.json(await jobsPoolMerge(jobs));
+      res.json(await jobsPoolMerge(jobs, req.query.waiting === '1'));
       return;
     }
 
@@ -24579,6 +24668,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   // ── Telegram ────────────────────────────────────────────────────
 
+  /** The last topic list of each other machine, and whether that machine served Telegram then. */
+  const peerTopics = new ConversationPeerPages<{ topics: unknown; serving: boolean }>({ maxPages: 16, maxBytes: 4 * 1024 * 1024 });
   router.get('/telegram/topics', async (req, res) => {
     if (req.query.scope !== undefined && req.query.scope !== 'pool') {
       res.status(400).json({ error: 'invalid-topic-scope' });
@@ -24608,24 +24699,38 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
     };
     absorb(local);
-    const failed: Array<{ machineId: string; error: string }> = [];
-    const servingCandidates: unknown[][] = [];
     const peers = ctx.resolvePeerUrls?.() ?? [];
-    await Promise.all(peers.map(async p => {
-      try {
-        const allowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
-        if (!peerReadAllowed(p, '/telegram/topics', allowlist)) { failed.push({ machineId: p.machineId, error: 'peer URL refused' }); return; }
-        const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/telegram/topics', {
-          headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(CONVERSATION_PEER_DEADLINE_MS), redirect: 'manual',
-        });
-        if (!r.ok) { failed.push({ machineId: p.machineId, error: `HTTP ${r.status}` }); return; }
-        const body = await r.json() as { topics?: unknown; serving?: boolean };
-        if (body.serving === true && Array.isArray(body.topics)) servingCandidates.push(body.topics);
-        else absorb(body.topics);
-      } catch (error) {
-        failed.push({ machineId: p.machineId, error: error instanceof Error && error.name === 'TimeoutError' ? 'deadline' : operatorError(error, ctx.config.stateDir) });
+    peerTopics.retain(peers.map(p => p.machineId));
+    const parts = await Promise.all(peers.map(async (p): Promise<PeerPart<{ topics: unknown; serving: boolean }>> => {
+      const allowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
+      if (!peerReadAllowed(p, '/telegram/topics', allowlist)) {
+        peerTopics.forget(p.machineId);
+        return { machineId: p.machineId, state: 'failed', reason: 'peer URL refused', page: null };
       }
+      return peerTopics.read(p.machineId, 'topics', async (limitMs) => {
+        try {
+          const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/telegram/topics', {
+            headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(limitMs), redirect: 'manual',
+          });
+          if (!r.ok) return { kind: 'failed', reason: `HTTP ${r.status}`, silent: r.status >= 500 };
+          const text = await r.text();
+          const body = JSON.parse(text) as { topics?: unknown; serving?: boolean };
+          return { kind: 'page', value: { topics: body.topics, serving: body.serving === true && Array.isArray(body.topics) }, bytes: Buffer.byteLength(text) };
+        } catch (error) { // @silent-fallback-ok — the machine is named in pool.failed
+          return { kind: 'failed', reason: error instanceof Error && error.name === 'TimeoutError' ? 'deadline' : operatorError(error, ctx.config.stateDir), silent: true };
+        }
+      });
     }));
+    const fresh = parts.flatMap(p => 'fresh' in p && p.fresh.kind === 'page' ? [p.fresh.value] : []);
+    const remembered = parts.flatMap(p => 'fresh' in p || !p.page ? [] : [p.page.value]);
+    // Rows that are missing must be named: an app takes an empty list as "every machine is in this answer".
+    const failed = parts.flatMap(p => 'fresh' in p || (p.state === 'answering' && p.page) ? [] : [{ machineId: p.machineId, error: p.reason }]);
+    // A page from the time when a machine served Telegram speaks for it only while no machine is known to serve now.
+    const servingNow = ctx.telegramOrigin?.options.holdsLease?.() === true || fresh.some(v => v.serving);
+    const speaks = (v: { serving: boolean }) => v.serving && (fresh.includes(v as (typeof fresh)[number]) || !servingNow);
+    const pages = [...fresh, ...remembered]; // what a machine says now goes before what one said last
+    for (const v of pages) if (!speaks(v)) absorb(v.topics);
+    const servingCandidates = pages.filter(speaks).map(v => v.topics as unknown[]);
     // A rename is observed by the Telegram lease holder first. Its verified
     // title wins over a stale standby copy, regardless of response order.
     for (const rows of servingCandidates) {
@@ -24640,7 +24745,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const unresolved = [...knownIds].filter(id => !named.has(id)).sort((a, b) => a - b);
     res.json({
       topics: filterTopicsForTeam(ctx.mobilePairingService, req, [...named.values()].sort((a, b) => a.topicId - b.topicId), (t) => t.topicId),
-      pool: { failed, unresolved },
+      pool: { failed, ...(req.query.waiting === '1' ? waitingFields(parts) : {}), unresolved },
     });
   });
 
@@ -25901,6 +26006,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     } catch { return res.status(503).json({ error: 'pool-history-unavailable' }); }
   });
 
+  /** The newest page of the chats read last, as each other machine gave it: 32 pages, so eight chats over four machines.
+   *  A machine that answered last time is waited for as long as ever, so that its newest message does not come one read late. */
+  const peerMessages = new ConversationPeerPages<{ via: 'signed' | 'bearer'; page: TopicPeerRows }>({ maxPages: 32, maxBytes: 4 * 1024 * 1024, pageWaitMs: CONVERSATION_PEER_DEADLINE_MS });
+  /** Machines whose last answer to such a read was a refusal: they are awake. */
+  const refusedMessages = new Set<string>();
   router.get('/telegram/topics/:topicId/messages', async (req, res) => {
     if (!ctx.telegram) {
       res.status(503).json({ error: 'Telegram not configured' });
@@ -26031,12 +26141,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         rows.push(row);
       }
     };
-    await Promise.all(peers.map(async p => {
+    const readPeer = (p: (typeof peers)[number], limitMs?: number) => {
       const command = {
         type: 'topic-history-pull' as const, topic: topicId, limit, shape: 'pool' as const,
         ...(beforeMs === null ? {} : { before: beforeMs }), ...(beforeMessageId === null ? {} : { beforeMessageId }),
       };
-      const outcome = await withConversationPeerDeadline((signal, remainingMs) => signedThenBearer<{ messages: unknown; truncated?: unknown; oldest?: unknown; rowTruncated?: unknown }>({
+      return withConversationPeerDeadline((signal, remainingMs) => signedThenBearer<TopicPeerRows>({
         machineId: p.machineId, kind: 'historyPool', peerVersion: peerVersionOf(p.machineId), capability: signedReads, versionFloor: versionFloorOf(p.machineId), onFallbackRefused: onSignedReadFallbackRefused(p.machineId, 'historyPool'),
         signed: ctx.meshSignedRead ? () => ctx.meshSignedRead!(p.machineId, command, remainingMs()) : null,
         accept: (result) => {
@@ -26058,21 +26168,48 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           if (beforeMessageId !== null && body.historyCursorVersion !== 2) throw new BearerReadRefused('history-cursor-upgrade-needed');
           return { messages: body.messages };
         },
-      })).catch((error: unknown) => ({
+      }), limitMs).catch((error: unknown) => ({
         via: null, unreachable: true,
         error: error instanceof Error && error.name === 'TimeoutError' ? 'deadline' : operatorError(error, ctx.config.stateDir),
       }) as const);
-      if (outcome.via === null) {
-        failed.push({ machineId: p.machineId, error: outcome.error });
-        const a = asleepEntry(p.machineId, outcome.error, outcome.unreachable).machine;
-        if (a) asleepOrUnreachable.push(a as Record<string, unknown>);
-        return;
+    };
+    const notFresh = (machineId: string, error: string, unreachable: boolean): void => {
+      failed.push({ machineId, error });
+      const a = asleepEntry(machineId, error, unreachable).machine;
+      if (a) asleepOrUnreachable.push(a as Record<string, unknown>);
+    };
+    const takePage = (machineId: string, how: 'signed' | 'bearer', v: TopicPeerRows): void => {
+      via[machineId] = how;
+      if (v.truncated === true || v.rowTruncated) truncatedBy.push({ machineId, ...(v.oldest ? { oldest: v.oldest } : {}), ...(v.rowTruncated ? { rowTruncated: v.rowTruncated } : {}) });
+      takeRows(machineId, v.messages, v.rowTruncated && typeof v.rowTruncated === 'object' ? v.rowTruncated as { row?: unknown } : undefined);
+    };
+    let waiting: ReturnType<typeof waitingFields> = {};
+    if (beforeMs !== null) {
+      // Scrolling back waits for every machine: a row left out here would not come again.
+      await Promise.all(peers.map(async p => {
+        const outcome = await readPeer(p);
+        if (outcome.via === null) notFresh(p.machineId, outcome.error, outcome.unreachable);
+        else takePage(p.machineId, outcome.via, outcome.value);
+      }));
+    } else {
+      peerMessages.retain(peers.map(p => p.machineId));
+      const parts = await Promise.all(peers.map(p => peerMessages.read(p.machineId, `${topicId} ${limit} ${withOrigin}`, async (limitMs): Promise<PeerAnswer<{ via: 'signed' | 'bearer'; page: TopicPeerRows }>> => {
+        const outcome = await readPeer(p, limitMs);
+        if (outcome.via !== null || outcome.unreachable) refusedMessages.delete(p.machineId); else refusedMessages.add(p.machineId);
+        if (outcome.via !== null) return { kind: 'page', value: { via: outcome.via, page: outcome.value }, bytes: Buffer.byteLength(JSON.stringify(outcome.value)) };
+        // Only silence leaves the last page in use; a machine that says no is taken at its word.
+        return { kind: 'failed', reason: outcome.error, silent: outcome.unreachable || /^HTTP 5\d\d$/.test(outcome.error) };
+      })));
+      // What a machine says now goes before a remembered copy of the same message.
+      for (const p of parts) if ('fresh' in p && p.fresh.kind === 'page') takePage(p.machineId, p.fresh.value.via, p.fresh.value.page);
+      for (const p of parts) {
+        if ('fresh' in p) continue;
+        // Named also when its remembered rows are here: an app replaces its screen by an answer that names nobody.
+        notFresh(p.machineId, p.reason, (p.state === 'failed' || !p.page) && !refusedMessages.has(p.machineId)); // a machine that is only late is not asleep
+        if (p.page) takePage(p.machineId, p.page.value.via, p.page.value.page);
       }
-      via[p.machineId] = outcome.via;
-      const v = outcome.value;
-      if (v.truncated === true || v.rowTruncated) truncatedBy.push({ machineId: p.machineId, ...(v.oldest ? { oldest: v.oldest } : {}), ...(v.rowTruncated ? { rowTruncated: v.rowTruncated } : {}) });
-      takeRows(p.machineId, v.messages, v.rowTruncated && typeof v.rowTruncated === 'object' ? v.rowTruncated as { row?: unknown } : undefined);
-    }));
+      if (req.query.waiting === '1') waiting = waitingFields(parts);
+    }
     const keyOf = (m: Record<string, unknown>) => typeof m.eventId === 'string' && m.eventId ? `e:${m.eventId}` : `m:${m.fromUser ? 'in' : 'out'}:${m.messageId}`;
     if (withOrigin) {
       // Own rows join here; a peer row's origin is re-checked (its display bits replaced by this
@@ -26112,7 +26249,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       .slice(-limit);
     // After the merge, own-row-wins dedupe and the device join, never before (same reason as above).
     const joinedPool = joinForDevice(merged, cutoff);
-    res.json({ topicId, ...filterKnownRows(isDevice ? stripViewSignatures(joinedPool) : joinedPool, knownRows), historyCursorVersion: 2, pool: { failed, queried: peers.map(p => p.machineId), via, asleepOrUnreachable, ...(truncatedBy.length ? { truncated: truncatedBy } : {}) }, ...readUpToField(), ...pinsField() });
+    res.json({ topicId, ...filterKnownRows(isDevice ? stripViewSignatures(joinedPool) : joinedPool, knownRows), historyCursorVersion: 2, pool: { failed, ...waiting, queried: peers.map(p => p.machineId), via, asleepOrUnreachable, ...(truncatedBy.length ? { truncated: truncatedBy } : {}) }, ...readUpToField(), ...pinsField() });
   });
 
   // ── Message Log Search ──────────────────────────────────────────
@@ -26373,14 +26510,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     if (!poolScopeAuthorized(req, res)) return;
-    res.json(await peersHealthPoolView(localBody, staleAfterMs));
+    res.json(await peersHealthPoolView(localBody, staleAfterMs, req.query.waiting === '1'));
   });
 
   // The ?scope=pool delivery-health merge, shared with the phone's GET /mobile/agents
   // (docs/specs/mobile-native-plans-people.md).
-  async function peersHealthPoolView(localBody: { peers: unknown[]; instarVersion?: unknown } | null, staleAfterMs: number | undefined): Promise<Record<string, unknown>> {
+  async function peersHealthPoolView(localBody: { peers: unknown[]; instarVersion?: unknown } | null, staleAfterMs: number | undefined, waiting = false): Promise<Record<string, unknown>> {
     const qs = staleAfterMs !== undefined ? `?staleAfterMs=${staleAfterMs}` : '';
-    const { peers: pool, failed, peersQueried } = await readReaperPoolPeers(`/threadline/peers/health${qs}`, isPeerHealthBody);
+    const { peers: pool, failed, peersQueried, waiting: fields } = await readReaperPoolPeers(`/threadline/peers/health${qs}`, isPeerHealthBody, waiting);
     const selfId = ctx.meshSelfId ?? 'local';
     const { rows, mixedVersion } = poolPeerRows(pool, (b) => b.peers as unknown[]);
     const localRows = (localBody?.peers ?? []).map((p) => ({ ...(p as Record<string, unknown>), machineId: selfId, machineNickname: null, instarVersion: localBody?.instarVersion ?? null }));
@@ -26393,7 +26530,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       staleCount: all.filter((p) => (p as { stale?: boolean }).stale).length,
       darkCount: all.filter((p) => (p as { dark?: boolean }).dark === true).length,
       mixedVersion,
-      pool: { selfMachineId: selfId, peersQueried, peersOk: pool.length, failed },
+      pool: { selfMachineId: selfId, peersQueried, peersOk: pool.length - failed.filter(f => pool.some(p => p.machineId === f.machineId)).length, failed, ...fields },
     };
   }
   // This machine's own delivery-health body, or null when the tracker is not initialized.
@@ -28078,10 +28215,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   });
 
   // ── WS4.1 pool-scope merge helpers ───────────────────────────────────
-  // Short-TTL cache keyed by status, so repeated dashboard polls within the
-  // window reuse one fan-out instead of re-querying every peer per request.
-  const attentionPoolCache = new Map<string, { at: number; payload: unknown }>();
-  const ATTENTION_POOL_CACHE_TTL_MS = 3_000;
+  const attentionPages = poolList<{ items?: Array<Record<string, unknown>> }>(5000);
   const ATTENTION_PEER_TIMEOUT_MS = 5_000;
 
   // WS4.1 follow-up (CMT-1416): durable operator-bound /ack across machines.
@@ -28097,6 +28231,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       ctx.config,
     );
   const remoteAckStore = new RemoteAckStore(ctx.config.stateDir);
+  // A pool read can still be waiting on a different peer when the operator finishes an item.
+  // Forget prevents cache refill. Each in-flight merge also drops that item from its own answer.
+  const activeAttentionReads = new Set<Set<string>>();
+  const ackKey = (machine: string, item: string) => JSON.stringify([machine, item]);
+  function forgetAttention(machine: string, item: string) {
+    attentionPages.forget(machine);
+    for (const read of activeAttentionReads) read.add(ackKey(machine, item));
+  }
   const remoteAckLimiter = rateLimiter(60_000, 30);
   const REMOTE_ACK_GIVE_UP_ATTEMPTS = 50;
 
@@ -28122,7 +28264,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         body: JSON.stringify({ status: intent.status }),
         signal: AbortSignal.timeout(ATTENTION_PEER_TIMEOUT_MS),
       });
-      if (r.ok) return 'delivered';
+      if (r.ok) {
+        forgetAttention(intent.targetMachineId, intent.itemId);
+        return 'delivered';
+      }
       // 425 = the owner's precedence guard rejected a stale resolve (item since
       // escalated). 404 = item already gone on the owner. Both are TERMINAL —
       // drop the intent; retrying can never succeed.
@@ -28176,16 +28321,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   async function attentionPoolMerge(
     localItems: Array<Record<string, unknown>>,
     status: string | undefined,
+    waiting = false, full = false,
   ): Promise<Record<string, unknown>> {
-    const cacheKey = status ?? '*';
-    const cached = attentionPoolCache.get(cacheKey);
-    if (cached && Date.now() - cached.at < ATTENTION_POOL_CACHE_TTL_MS) {
-      return cached.payload as Record<string, unknown>;
-    }
-
     const peers = ctx.resolvePeerUrls?.() ?? [];
     const failed: Array<{ machineId: string; error: string }> = [];
     const remote: Array<Record<string, unknown>> = [];
+    const read = (full ? poolList<{ items?: Array<Record<string, unknown>> }>(5000, false) : attentionPages)(peers, waiting);
+    const acknowledged = new Set<string>();
+    activeAttentionReads.add(acknowledged);
     await Promise.all(
       peers.map(async (p) => {
         // Skip a peer the registry knows to be offline — saves the timeout
@@ -28197,12 +28340,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
         try {
           const qs = status ? `?status=${encodeURIComponent(status)}` : '';
-          const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/attention${qs}`, {
-            headers: { Authorization: `Bearer ${ctx.config.authToken}` },
-            signal: AbortSignal.timeout(ATTENTION_PEER_TIMEOUT_MS),
-          });
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          const body = (await r.json()) as { items?: Array<Record<string, unknown>> };
+          const body = await read.read(p.machineId, qs, async () => {
+            const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/attention${qs}`, {
+              headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(ATTENTION_PEER_TIMEOUT_MS),
+            });
+            if (!r.ok) throw new ListFailure(`HTTP ${r.status}`, r.status >= 500);
+            const page = await r.json() as { items?: Array<Record<string, unknown>> };
+            if (!Array.isArray(page?.items)) throw new ListFailure('invalid-body');
+            return page;
+          }, error => failed.push({ machineId: p.machineId, error }));
+          if (!body) return;
           const nickname = cap?.nickname ?? null;
           for (const it of body.items ?? []) {
             // Registry here names the machine first (see sessions). A title the peer prefixed
@@ -28224,7 +28371,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           failed.push({ machineId: p.machineId, error: err instanceof Error ? err.message : String(err) });
         }
       }),
-    );
+    ).finally(() => { activeAttentionReads.delete(acknowledged); });
+    if (ws41DurableAckEnabled() && remoteAckStore.size > 0) {
+      for (const intent of remoteAckStore.list()) acknowledged.add(ackKey(intent.targetMachineId, intent.itemId));
+    }
+    const visible = remote.filter(it => !acknowledged.has(ackKey(String(it.machineId), String(it.id))));
 
     // P17 merge-point coalesce: collapse same-key items across machines into
     // ONE row carrying the contributing machine list. Local items win the
@@ -28233,7 +28384,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // stays individually visible — same rule as the write-side flood guard).
     const byKey = new Map<string, Record<string, unknown>>();
     const out: Array<Record<string, unknown>> = [];
-    for (const it of [...localItems, ...remote]) {
+    for (const it of [...localItems, ...visible]) {
       const priority = String(it.priority ?? 'NORMAL');
       if (priority === 'HIGH' || priority === 'URGENT') {
         out.push(it);
@@ -28259,9 +28410,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         peersQueried: peers.length,
         peersOk: peers.length - failed.length,
         failed,
+        ...read.fields(failed),
       },
     };
-    attentionPoolCache.set(cacheKey, { at: Date.now(), payload });
     return payload;
   }
 
@@ -28302,8 +28453,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // scope=pool (WS4.1, MULTI-MACHINE-SEAMLESSNESS-SPEC §WS4.1): merge every
     // ONLINE peer's attention items so the dashboard shows one queue across the
     // whole pool. Tolerant by design (per-peer timeout → a `failed` marker,
-    // never a 500), short-TTL cached so dashboard polling doesn't re-fan-out
-    // per request, and P17-coalesced at the merge point: N machines raising the
+    // never a 500), shared across simultaneous dashboard requests, and P17-coalesced at the merge point: N machines raising the
     // SAME episode (same coalesce key) present as ONE row (the read-side bound;
     // per-machine budgets remain the write-side bound). Plain GET stays a
     // back-compatible object.
@@ -28316,7 +28466,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           /* @silent-fallback-ok — drain is best-effort; failures keep intents durable */
         });
       }
-      const merged = await attentionPoolMerge(localItems, status);
+      const merged = await attentionPoolMerge(localItems, status, req.query.waiting === '1', (limit ?? 0) > 50 || req.query.before !== undefined || req.query.cursor !== undefined);
       const shown = filterAttentionForPhone(ctx.mobilePairingService, req, merged.items as Array<Record<string, unknown>>);
       if (limit === undefined) {
         res.json({ ...merged, items: shown, count: shown.length });
@@ -28540,6 +28690,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     // Owner unreachable: persist the intent durably and report it queued.
     remoteAckStore.enqueue(intent);
+    forgetAttention(machineId, intent.itemId);
     res.json({ ok: true, queued: true, itemId: req.params.id, machineId, reason: 'owner unreachable — ack persisted and will be delivered when it returns', pending: remoteAckStore.size });
   });
 
@@ -46146,7 +46297,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   // The /subscription-pool?scope=pool view, shared with the phone's GET /mobile/accounts
   // (docs/specs/mobile-native-capacity-screens.md).
-  async function subscriptionPoolScopeView(): Promise<Record<string, unknown>> {
+  // Account status feeds repair decisions. Only a live reply counts.
+  const accountPages = poolList<Record<string, unknown>>(5000, false);
+  async function subscriptionPoolScopeView(waiting = false): Promise<Record<string, unknown>> {
     // WS5.1 — pool-scope read: "how much quota is left across ALL my machines /
     // accounts?" in ONE view. Mirrors GET /sessions?scope=pool exactly: fan out
     // to every ONLINE-registered peer's PLAIN /subscription-pool (NEVER
@@ -46196,41 +46349,44 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       state: 'running' | 'degraded' | 'complete';
       unresolvedCount: number;
     }> = [];
+    const read = accountPages(peers, waiting);
     await Promise.all(peers.map(async (p) => {
       try {
         // pool-account-view-signed-read: the peer's own account list over the signed mesh
         // first (machine tokens are not shared, so a bearer-only read is refused by every
         // peer); the bearer hop only on a definite "cannot serve", never after a timeout.
-        const outcome = await signedThenBearer<Record<string, unknown> | { httpStatus: number }>({
-          machineId: p.machineId, kind: 'accounts', peerVersion: peerVersionOf(p.machineId), capability: signedReads, versionFloor: versionFloorOf(p.machineId), onFallbackRefused: onSignedReadFallbackRefused(p.machineId, 'accounts'),
-          signed: ctx.meshSignedRead ? () => ctx.meshSignedRead!(p.machineId, { type: 'subscription-pool-pull' }, 5000) : null,
-          accept: (result) => {
-            const b = result as { ok?: unknown; pool?: unknown; reason?: unknown } | null;
-            return b && b.ok === true && b.pool && typeof b.pool === 'object' ? b.pool as Record<string, unknown> : String(b?.reason ?? 'refused');
-          },
-          bearer: async () => {
-            const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/subscription-pool`, {
-              headers: { Authorization: `Bearer ${ctx.config.authToken}` },
-              signal: AbortSignal.timeout(5000),
-            });
-            if (!r.ok) return { httpStatus: r.status };
-            return (await r.json()) as Record<string, unknown>;
-          },
-        });
-        if (outcome.via === null) {
-          // Normalized reason — NEVER the peer URL or a raw error (no leak).
-          const e = outcome.error;
-          // A peer that has no handler for the verb and may not get the token (SEC-114 floor)
-          // needs an update to be read: name that, not a bare error.
-          failed.push({ machineId: p.machineId, error: /unauthori[sz]ed/i.test(e) ? 'unauthorized' : /timed out|timeout|abort/i.test(e) ? 'timeout' : /no-handler|bearer-fallback-refused/.test(e) ? 'peer-needs-update' : outcome.unreachable ? 'unreachable' : 'error' });
-          return;
-        }
-        const status = (outcome.value as { httpStatus?: unknown }).httpStatus;
-        if (typeof status === 'number' && !('accounts' in outcome.value)) {
-          failed.push({ machineId: p.machineId, error: status === 401 || status === 403 ? 'unauthorized' : 'error' });
-          return;
-        }
-        const body = outcome.value as {
+        const accountPage = await read.read(p.machineId, '/subscription-pool', async () => {
+          const outcome = await signedThenBearer<Record<string, unknown> | { httpStatus: number }>({
+            machineId: p.machineId, kind: 'accounts', peerVersion: peerVersionOf(p.machineId), capability: signedReads, versionFloor: versionFloorOf(p.machineId), onFallbackRefused: onSignedReadFallbackRefused(p.machineId, 'accounts'),
+            signed: ctx.meshSignedRead ? () => ctx.meshSignedRead!(p.machineId, { type: 'subscription-pool-pull' }, 5000) : null,
+            accept: (result) => {
+              const b = result as { ok?: unknown; pool?: unknown; reason?: unknown } | null;
+              return b && b.ok === true && b.pool && typeof b.pool === 'object' ? b.pool as Record<string, unknown> : String(b?.reason ?? 'refused');
+            },
+            bearer: async () => {
+              const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/subscription-pool`, {
+                headers: { Authorization: `Bearer ${ctx.config.authToken}` },
+                signal: AbortSignal.timeout(5000),
+              });
+              if (!r.ok) return { httpStatus: r.status };
+              return (await r.json()) as Record<string, unknown>;
+            },
+          });
+          if (outcome.via === null) {
+            // Normalized reason — NEVER the peer URL or a raw error (no leak).
+            const e = outcome.error;
+            // A peer that has no handler for the verb and may not get the token (SEC-114 floor)
+            // needs an update to be read: name that, not a bare error.
+            throw new ListFailure(/unauthori[sz]ed/i.test(e) ? 'unauthorized' : /timed out|timeout|abort/i.test(e) ? 'timeout' : /no-handler|bearer-fallback-refused/.test(e) ? 'peer-needs-update' : outcome.unreachable ? 'unreachable' : 'error', outcome.unreachable);
+          }
+          const status = (outcome.value as { httpStatus?: unknown }).httpStatus;
+          if (typeof status === 'number' && !('accounts' in outcome.value)) {
+            throw new ListFailure(status === 401 || status === 403 ? 'unauthorized' : 'error', status >= 500);
+          }
+          return outcome.value;
+        }, error => failed.push({ machineId: p.machineId, error }));
+        if (!accountPage) return;
+        const body = accountPage as {
           accounts?: Record<string, unknown>[];
           emailGaps?: Record<string, unknown>[];
           emailReconciliation?: {
@@ -46304,6 +46460,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         selfMachineNickname,
         peersQueried: peers.length,
         peersOk: peers.length - failed.length,
+        ...read.fields(failed.filter(f => f.machineId !== (selfMachineId ?? 'self'))),
         answeredMachines: answeredMachines.sort((a, b) => a.machineId.localeCompare(b.machineId)),
         failed,
       },
@@ -46339,7 +46496,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // reader can tell a stale URL that now reaches a different machine (identity check).
     const answeringMachine = ctx.meshSelfId ? { machineId: ctx.meshSelfId } : {};
     if (req.query.scope === 'pool') {
-      const view = await subscriptionPoolScopeView();
+      const view = await subscriptionPoolScopeView(req.query.waiting === '1');
       if (siblingHoldings) {
         // The agent's one lookup: per machine ages/failures for every reader; account and
         // browser identities ONLY for the agent's own bearer (never a dashboard session).
@@ -46724,6 +46881,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
   }
 
+  type LoginPage = { response: { ok: boolean; status: number }; body: { enabled?: boolean; episodes?: Array<Record<string, unknown>>; blockers?: Array<Record<string, unknown>>; config?: unknown } | null };
+  const loginPages = poolList<LoginPage>(5000, false);
   router.get('/subscription-relogin', async (req, res) => {
     if (!ctx.subscriptionRelogin && req.query.scope !== 'pool') {
       const config = localReloginConfig();
@@ -46773,7 +46932,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (accountId) query.set('accountId', accountId);
       if (limit !== undefined) query.set('limit', String(limit));
       const suffix = query.size > 0 ? `?${query.toString()}` : '';
-      await Promise.all((ctx.resolvePeerUrls?.() ?? []).map(async (peer) => {
+      const loginPeers = ctx.resolvePeerUrls?.() ?? [];
+      const read = loginPages(loginPeers, req.query.waiting === '1');
+      await Promise.all(loginPeers.map(async (peer) => {
         try {
           const readPeer = async (deadlineMs: number) => {
             const signal = AbortSignal.timeout(deadlineMs);
@@ -46792,10 +46953,19 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
               throw error;
             }
           };
-          const { response, body } = await readPeer(5_000).catch(error => {
-            if (req.query.retryTimeout === '1' && isReloginPeerTimeout(error)) return readPeer(8_000);
-            throw error;
-          });
+          // The Accounts screen explicitly requests its own longer retry. Preserve it.
+          const page = req.query.retryTimeout === '1' || (limit ?? 0) > 50
+            ? await readPeer(5_000).catch(error => {
+              if (req.query.retryTimeout === '1' && isReloginPeerTimeout(error)) return readPeer(8_000);
+              throw error;
+            })
+            : await read.read(peer.machineId, suffix, async () => {
+              const result = await readPeer(5_000);
+              if (result.response.status >= 500 && result.response.status !== 503) throw new ListFailure('error', true);
+              return result;
+            }, error => failed.push({ machineId: peer.machineId, error }));
+          if (!page) return;
+          const { response, body } = page;
           const takeConfig = (body: { config?: unknown } | null) => {
             const c = body?.config;
             if (c && typeof c === 'object' && !Array.isArray(c)) {
@@ -46835,6 +47005,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
       }));
       res.json({ enabled: true, episodes, blockers, scope: 'pool', pool: { failed, unavailable, blockersUnknown, episodesUnknown, configs, configsMissing,
+        ...read.fields([...failed, ...unavailable].filter(f => f.machineId !== selfMachineId)),
         ...(req.query.retryTimeout === '1' ? { expectedMachines: [
           { machineId: selfMachineId, nickname: selfMachineNickname },
           ...(ctx.listPoolMachines?.() ?? []).map(({ machineId, nickname }) => ({ machineId, nickname })),

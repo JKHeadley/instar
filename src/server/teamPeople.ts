@@ -1,3 +1,4 @@
+import { poolList, ListFailure } from './poolListRead.js';
 /**
  * The People read and the second-person notice (docs/specs/team-roles-and-access.md §3.10).
  *
@@ -13,6 +14,8 @@ import type { PersonRow, ReachablePeople, ReachNotice } from '../users/Reachable
 export interface PeerTarget { machineId: string; url: string; kind: PeerEndpointKind }
 
 export interface TeamPeopleReadDeps {
+  pages?: ReturnType<typeof poolList<{ people?: unknown; observedKeys?: unknown; hold?: unknown }>>;
+  waiting?: boolean;
   people: ReachablePeople;
   selfMachineId: string | null;
   authToken: () => string | undefined;
@@ -80,13 +83,14 @@ function localAnswer(deps: TeamPeopleReadDeps, peerKeys: readonly string[] = [])
   };
 }
 
-async function askPeers(deps: TeamPeopleReadDeps): Promise<{ rows: PersonRow[]; keys: string[]; holds: Array<Record<string, unknown>>; failed: Array<{ machineId: string; reason: string }> }> {
+async function askPeers(deps: TeamPeopleReadDeps) {
   const rows: PersonRow[] = [];
   const holds: Array<Record<string, unknown>> = [];
   const keys: string[] = [];
   const failed: Array<{ machineId: string; reason: string }> = [];
   const doFetch = deps.fetchImpl ?? fetch;
   const all = deps.peers().filter((p) => p.machineId !== deps.selfMachineId);
+  const read = (deps.pages ?? poolList<{ people?: unknown; observedKeys?: unknown; hold?: unknown }>(PEER_TIMEOUT_MS, false))(all, deps.waiting);
   for (const p of all.slice(MAX_PEERS)) failed.push({ machineId: p.machineId, reason: 'omitted-cap' });
   await Promise.all(all.slice(0, MAX_PEERS).map(async (p) => {
     if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, deps.peerUrlAllowlist?.()).ok) {
@@ -94,12 +98,14 @@ async function askPeers(deps: TeamPeopleReadDeps): Promise<{ rows: PersonRow[]; 
       return;
     }
     try {
-      const r = await doFetch(`${p.url}/team/people`, {
-        headers: { Authorization: `Bearer ${deps.authToken() ?? ''}` }, signal: AbortSignal.timeout(PEER_TIMEOUT_MS),
-      });
-      if (r.status === 404) { failed.push({ machineId: p.machineId, reason: 'route-missing' }); return; }
-      if (!r.ok) { failed.push({ machineId: p.machineId, reason: `http-${r.status}` }); return; }
-      const body = (await r.json()) as { people?: unknown; observedKeys?: unknown; hold?: unknown };
+      const body = await read.read(p.machineId, '/team/people', async () => {
+        const r = await doFetch(`${p.url}/team/people`, {
+          headers: { Authorization: `Bearer ${deps.authToken() ?? ''}` }, signal: AbortSignal.timeout(PEER_TIMEOUT_MS),
+        });
+        if (!r.ok) throw new ListFailure(r.status === 404 ? 'route-missing' : `http-${r.status}`, r.status >= 500);
+        return await r.json() as { people?: unknown; observedKeys?: unknown; hold?: unknown };
+      }, reason => failed.push({ machineId: p.machineId, reason: reason === 'timeout' ? 'deadline' : reason }));
+      if (!body) return;
       if (body.hold && typeof body.hold === 'object') holds.push(body.hold as Record<string, unknown>);
       for (const raw of Array.isArray(body.people) ? body.people.slice(0, MAX_ROWS) : []) {
         const row = sanitizePeerRow(raw);
@@ -113,7 +119,7 @@ async function askPeers(deps: TeamPeopleReadDeps): Promise<{ rows: PersonRow[]; 
       failed.push({ machineId: p.machineId, reason: err instanceof Error && err.name === 'TimeoutError' ? 'deadline' : 'unreachable' });
     }
   }));
-  return { rows, keys, holds, failed };
+  return { rows, keys, holds, failed, waiting: read.fields(failed) };
 }
 
 export async function readTeamPeople(deps: TeamPeopleReadDeps, scope: 'local' | 'pool'): Promise<TeamPeopleAnswer> {
@@ -124,7 +130,7 @@ export async function readTeamPeople(deps: TeamPeopleReadDeps, scope: 'local' | 
     ...local,
     people: mergeRows([...local.people, ...peer.rows]),
     observedKeys: [...new Set([...local.observedKeys, ...peer.keys])],
-    pool: { complete: peer.failed.length === 0, failed: peer.failed },
+    pool: { complete: peer.failed.length === 0, failed: peer.failed, ...peer.waiting },
   };
 }
 

@@ -706,7 +706,7 @@ export function headline(allCards) {
   // Never a confident all-clear while part of "what needs you" could not be read
   // (another machine's queue, or the promises waiting on the operator).
   if (cards.needs && (cards.needs.state === 'partial' || cards.needs.coverage)) {
-    return { text: 'Nothing needs you that I can see.', tone: 'muted',
+    return { text: cards.needs.unanswered ? 'Some machines haven’t answered yet.' : 'Nothing needs you that I can see.', tone: 'muted',
       sub: 'Part of the list could not be checked. Checking again automatically.', href: CHECK_DESTINATION.needs, linkLabel: 'Check again' };
   }
   if (bad || otherAttn || blind) return { text: 'Nothing needs you.', tone: 'ok', sub: 'I’m handling the rest. It’s under “See agent status”.' };

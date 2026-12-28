@@ -939,7 +939,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
   {
     key: 'scheduler',
     prefixes: ['/jobs'],
-    description: 'Cron-based job scheduler',
+    description: 'Cron-based job scheduler. On Schedule the owner can run, enable or disable a job on a paired machine with POST /jobs/:slug/remote-action (machineId and action).',
     build: ({ ctx }) => {
       let jobCount = 0;
       let jobSlugs: string[] = [];

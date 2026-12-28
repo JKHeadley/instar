@@ -556,3 +556,25 @@ describe('schedule page in a DOM', () => {
     expect([...doc.querySelectorAll('.sheet .more-actions button')].map((b) => b.textContent)).toEqual(['Edit']);
   });
 });
+
+it('sends only the three job controls to the selected peer and identifies a kept page', async () => {
+  const model = await import('../../dashboard/console/schedule-model.js');
+  expect(model.jobRequest).toBeTypeOf('function');
+  const remote = job({ slug: 'sample', remote: true, machineId: 'm2' });
+  const e = entry(remote, { remote: true, machineId: 'm2' });
+  for (const action of ['run', 'enable', 'disable']) {
+    expect(model.jobRequest(e, action)).toEqual(['POST', '/jobs/sample/remote-action', { machineId: 'm2', action }]);
+  }
+  expect(model.jobRequest(e, 'edit')).toBeNull();
+  expect(model.jobRequest({ ...e, machineId: null }, 'run')).toBeNull();
+  expect(model.jobRequest(entry(remote), 'disable')).toEqual(['PATCH', '/jobs/sample', { enabled: false }]);
+  const p = buildSchedulePage(res([], { pool: pool([remote], { failed: [{ machineId: 'm2', error: 'timeout' }] }) }), NOW, { names: NAMES });
+  expect(p.notes.join(' ')).toContain('Its last known jobs are shown.');
+});
+
+it('names the machine in the switch question and result for one copy of a job', async () => {
+  const model = await import('../../dashboard/console/schedule-model.js');
+  expect(model.toggleConfirm({ name: 'Check', priority: 'high' }, false, 'Station')).toContain('Switch off Check on Station?');
+  expect(model.switchWords(false, 'Station')).toBe('Off on Station.');
+  expect(model.switchWords(true, 'Station')).toBe('Enabled on Station.');
+});
