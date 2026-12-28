@@ -2,6 +2,7 @@
  * The fixer with `source: own-faults` over the real stores (docs/specs/feedback-triage-and-execution.md §4): a fault the
  * server's own code reported is worked on from recorded facts alone, and only while its frozen evidence holds.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -42,12 +43,12 @@ describe('a fault of our own code as work for the fixer', () => {
     h.store.setMeta(key, JSON.stringify({ ...kept, body: kept.body.replace(FN, 'noteSomethingElse') }));
   };
   /** The independent review runs in the tick that opens the pull request; a missing reviewer is asked again a day later. */
-  const toPrOpen = async (reviewers: ReviewerOutcome[] | null, passed = reviewers !== null) => {
+  const toPrOpen = async (reviewers: ReviewerOutcome[] | null) => {
     h.review.outcomes = reviewers;
     twice();
     h.fixWith({ 'src/thing.ts': 'export const thing = 2;\n', 'tests/fix.test.ts': "import { it } from 'vitest';\nit('fixes it', () => {});\n" }, { notes: `${FOREIGN} in a note` });
     await h.exec.tick(); finishSessions(h); h.now.value += 60_000; await h.exec.tick();
-    expect(attempt().state).toBe(passed ? 'merge-armed' : 'pr-open');
+    expect(attempt().state).toBe('pr-open');
   };
 
   beforeEach(async () => {
@@ -73,12 +74,13 @@ describe('a fault of our own code as work for the fixer', () => {
     expect(h.review.calls[0]).toContain(FN);
     const pr = h.repo.createdBodies[0];
     expect(pr).toContain(`\`${FN}\` in \`${FILE}\``);
-    expect(pr).toContain('merges only after the repository owner approves this exact version or the independent reviewers pass it');
+    expect(pr).toContain('It is a draft: the executor never merges it, it lands like every other change.');
+    expect(pr).not.toContain('owner approves');
     expect(pr).not.toContain(NAME); expect(pr).not.toContain('1.2.3'); expect(pr).not.toContain('Session notes');
     expect(h.pushes[0].message).toMatch(new RegExp(`^fix\\(feedback\\): fault reported by ${FN} in `));
     const seen = new Date(item()!.firstSeenAt).toISOString().slice(0, 13);
     for (const text of [build.prompt, h.review.calls[0], pr, h.pushes[0].message]) { expect(text).not.toContain(FOREIGN); expect(text).not.toContain(seen); expect(text).not.toContain(String(item()!.firstSeenAt)); }
-    expect(h.merges).toEqual([{ pr: 100, sha: HEAD_SHA }]);
+    expect(h.merges).toEqual([]);
     // The sorter was not asked, and neither its queue nor its figures know the item.
     expect(h.calls).toHaveLength(sorted);
     expect(h.service.queue().map((i) => i.clusterId)).toEqual(['c1']);
@@ -147,7 +149,7 @@ describe('a fault of our own code as work for the fixer', () => {
     for (let i = 0; i < 3; i++) { h.now.value += 9 * HOUR; reportedByRealCode(); }
     h.review.outcomes = PASS();
     await h.exec.tick();
-    expect(attempt()).toMatchObject({ attempt: 1, state: 'merge-armed', reviewVerdict: 'pass' });
+    expect(attempt()).toMatchObject({ attempt: 1, state: 'pr-open', reviewVerdict: 'pass' });
     expect(h.store.meta(`exec:own-fault:${attempt().attemptId}`)).toBe(kept);
     expect(h.store.all().filter((row) => row.clusterId.startsWith('own-fault-'))).toHaveLength(1);
   });
@@ -160,7 +162,6 @@ describe('a fault of our own code as work for the fixer', () => {
     h.now.value += 25 * HOUR;
     await h.exec.tick();
     expect([h.review.calls.length, h.merges]).toEqual([asked, []]);
-    expect(h.disarmed).toContain(100);
     expect(attempt()).toMatchObject({ state: 'stopped', reason: 'origin-unproven' });
     expect(item()).toMatchObject({ state: 'hold', reason: 'origin-unproven' });
     twice();
@@ -170,6 +171,8 @@ describe('a fault of our own code as work for the fixer', () => {
 
   it.each(['the owner approves', 'the reviewers have passed it', 'it is altered while the reviewers read', 'the merge is ordered already'])('altered evidence never merges: %s', async (when) => {
     await toPrOpen(when === 'the merge is ordered already' ? PASS() : null);
+    // An older version could order the merge itself.
+    if (when === 'the merge is ordered already') h.execStore.patch(h.ownerEpoch.value, attempt().attemptId, { state: 'merge-armed', approvedSha: HEAD_SHA, mergeDeadlineAt: h.now.value + DAY });
     const before = h.merges.length;
     if (when !== 'the merge is ordered already') h.now.value += 25 * HOUR;
     if (when === 'the owner approves') h.reviews.set(100, [{ login: 'Owner', state: 'APPROVED', commitId: HEAD_SHA, submittedAt: '2026-10-07T01:00:00Z' }]);
@@ -177,13 +180,13 @@ describe('a fault of our own code as work for the fixer', () => {
     if (when === 'it is altered while the reviewers read') { h.review.outcomes = PASS(); h.review.during = alter; } else alter();
     await h.exec.tick();
     expect(h.merges).toHaveLength(before);
-    expect(h.disarmed).toContain(100);
+    expect(h.disarmed).toEqual(when === 'the merge is ordered already' ? [100] : []);
     expect(attempt()).toMatchObject({ state: 'stopped', reason: 'origin-unproven' });
     expect(item()).toMatchObject({ state: 'hold', reason: 'origin-unproven' });
   });
 
   it('a failed review leaves a fixed comment without a word of the reviewers', async () => {
-    await toPrOpen([{ ...PASS()[0], verdict: 'SERIOUS ISSUES', body: `${NAME} ${FOREIGN} in the test\nVerdict: SERIOUS ISSUES` }, PASS()[1]], false);
+    await toPrOpen([{ ...PASS()[0], verdict: 'SERIOUS ISSUES', body: `${NAME} ${FOREIGN} in the test\nVerdict: SERIOUS ISSUES` }, PASS()[1]]);
     expect(h.comments).toHaveLength(1);
     expect(h.comments[0].body).toMatch(/^The independent review did not pass\./);
     for (const word of [NAME, FOREIGN, 'codex-cli', 'serious']) expect(h.comments[0].body).not.toContain(word);
@@ -260,7 +263,6 @@ describe('a fault of our own code as work for the fixer', () => {
   it('seen again by a version that holds the repair: held for a person, never sorted; released, it may start again', async () => {
     await toPrOpen(null);
     h.prs.get(100)!.mergedAt = new Date(h.now.value).toISOString(); h.prs.get(100)!.mergeCommit = 'd'.repeat(40);
-    h.reviews.set(100, [{ login: 'Owner', state: 'APPROVED', commitId: HEAD_SHA, submittedAt: '2026-10-07T01:00:00Z' }]);
     await h.exec.tick(); await h.exec.tick();
     h.release.value = { tag: 'v1.3.0', taggedAt: h.now.value };
     h.now.value += 2 * HOUR; reportedByRealCode(); // still the old version
@@ -280,5 +282,98 @@ describe('a fault of our own code as work for the fixer', () => {
     h.sessions.behavior.fn = () => {};
     await h.exec.tick();
     expect(attempt()).toMatchObject({ attempt: 2, state: 'running' });
+  });
+
+  it('opens a draft, asks the owner nothing at any stage and never merges; landed by others, it goes on to its release', async () => {
+    const asked = () => [h.exec.actionItems(), h.attentionExec];
+    await toPrOpen(PASS());
+    expect(h.prs.get(100)).toMatchObject({ draft: true, labels: [] });
+    h.reviews.set(100, [{ login: 'Owner', state: 'APPROVED', commitId: HEAD_SHA, submittedAt: '2026-10-07T01:00:00Z' }]);
+    h.now.value += 25 * HOUR;
+    await h.exec.tick();
+    expect([attempt().state, h.merges, ...asked()]).toEqual(['pr-open', [], [], []]);
+    h.reviews.delete(100);
+    Object.assign(h.prs.get(100)!, { mergedAt: new Date(h.now.value).toISOString(), mergeCommit: 'd'.repeat(40), headRefOid: 'e'.repeat(40) });
+    await h.exec.tick(); await h.exec.tick();
+    expect(attempt()).toMatchObject({ state: 'merged', mergedElsewhere: false, verifyState: 'pending-release' });
+    expect(asked()).toEqual([[], []]);
+  });
+
+  it('the next fault starts once the draft is reviewed, not before; the open draft holds nothing up', async () => {
+    await toPrOpen(null);
+    h.now.value -= HOUR; elsewhere(); h.now.value += HOUR; elsewhere();
+    h.fileOnMain.fn = () => ({ text: `${FN} load`, unchanged: true });
+    await h.exec.tick();
+    expect(h.execStore.all()).toHaveLength(1);
+    h.review.outcomes = PASS();
+    h.now.value += 25 * HOUR;
+    elsewhere(); h.now.value += HOUR; elsewhere();
+    await h.exec.tick(); await h.exec.tick();
+    expect(h.execStore.all().map((row) => row.state).sort()).toEqual(['pr-open', 'running']);
+  });
+
+  it('a closed draft whose test is on main has landed with that commit, and waits for its release', async () => {
+    await toPrOpen(PASS());
+    h.prs.get(100)!.state = 'CLOSED';
+    h.broughtBy.fn = () => { throw new Error('git is away'); };
+    await h.exec.tick();
+    expect(attempt().state).toBe('pr-open'); // not known is not "refused": asked again
+    const asked: unknown[] = [];
+    h.broughtBy.fn = (files) => { asked.push(files); return 'd'.repeat(40); };
+    await h.exec.tick(); await h.exec.tick();
+    const text = "import { it } from 'vitest';\nit('fixes it', () => {});\n";
+    expect(asked).toEqual([[{ path: 'tests/fix.test.ts', blob: createHash('sha1').update(`blob ${text.length}\0${text}`).digest('hex') }]]);
+    expect(attempt()).toMatchObject({ state: 'merged', mergeCommit: 'd'.repeat(40), mergedElsewhere: false, verifyState: 'pending-release' });
+    expect(item()).toMatchObject({ state: 'work' });
+    expect([h.exec.actionItems(), h.attentionExec]).toEqual([[], []]);
+  });
+
+  it('a closed draft that is not on main has ended: nothing for a person, and the fault is offered again after a week', async () => {
+    await toPrOpen(PASS());
+    h.prs.get(100)!.state = 'CLOSED';
+    await h.exec.tick();
+    expect(attempt()).toMatchObject({ attempt: 1, state: 'stopped', reason: 'pr-closed' });
+    expect(item()).toMatchObject({ state: 'work' });
+    expect([h.exec.actionItems(), h.attentionExec]).toEqual([[], []]);
+    twice();
+    await h.exec.tick();
+    expect(status().why).toBe('1 on record: 1 waiting a week, as the draft was closed without landing.');
+    expect(attempt().attempt).toBe(1);
+    h.now.value += 7 * DAY; twice();
+    await h.exec.tick();
+    expect(attempt()).toMatchObject({ attempt: 2, state: 'running' });
+  });
+
+  it('an unknown publication and a stop send no notice: the status and the log have them', async () => {
+    h.disarmWorks.value = false;
+    await toPrOpen(null);
+    alter();
+    await h.exec.tick();
+    expect(attempt()).toMatchObject({ state: 'stopped', reason: 'origin-unproven' });
+    expect([h.disarmed, h.attentionExec]).toEqual([[], []]);
+    h.exec.release(item()!.initiativeId);
+    h.now.value += HOUR; twice();
+    await h.exec.tick(); finishSessions(h);
+    h.onPush.fn = () => { throw new Error('connection lost'); };
+    h.now.value += 60_000;
+    await h.exec.tick();
+    expect(attempt()).toMatchObject({ attempt: 2, state: 'held', reason: 'publish-outcome-unknown' });
+    expect([h.exec.actionItems(), h.attentionExec]).toEqual([[], []]);
+  });
+
+  it('a failed attempt at a fault of our own is not laid before the owner', async () => {
+    twice();
+    await h.exec.tick();
+    h.execStore.patch(h.ownerEpoch.value, attempt().attemptId, { state: 'held', reason: 'needs-review-tooling', leaseExpiresAt: null });
+    h.store.executorHold(h.ownerEpoch.value, item()!.initiativeId, 'execution-failed', 1);
+    expect(h.exec.actionItems()).toEqual([]);
+  });
+
+  it('starts nothing from reports while nobody asks for their senders\' permission, and says so', async () => {
+    h.cleanup();
+    h = await createExecHarness({ reportsChecked: false });
+    await h.workItem('c1');
+    expect(await h.exec.tick()).toMatchObject({ reason: 'reports-without-permission-check' });
+    expect([builds(), h.execStore.all()]).toEqual([[], []]);
   });
 });

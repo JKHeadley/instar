@@ -10,6 +10,7 @@
  * GitHub remote URL.
  */
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,6 +31,16 @@ export const HARDENED_GIT_CONFIG = [
   '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', '-c', 'core.attributesFile=/dev/null', '-c', 'protocol.file.allow=never',
   '-c', 'submodule.recurse=false', '-c', 'core.sshCommand=false', '-c', 'core.protectHFS=true', '-c', 'core.protectNTFS=true',
 ] as const;
+
+/** A file of a draft and the git object id of its content. */
+export interface DraftFile { path: string; blob: string }
+
+/** What proves later that a draft landed: its tests, or every file it writes when it has none. */
+export function draftFiles(entries: ReadonlyArray<{ path: string; bytes?: Buffer }>): DraftFile[] {
+  const written = entries.flatMap(({ path: file, bytes }) => (bytes ? [{ path: file, blob: createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex') }] : []));
+  const tests = written.filter((f) => f.path.startsWith('tests/'));
+  return tests.length > 0 ? tests : written;
+}
 
 export interface AttemptGit {
   /** Fetch origin/main in the trusted source checkout and return its SHA. */
@@ -53,6 +64,8 @@ export interface AttemptGit {
   commitInBase?(sourceRepoPath: string, commit: string, baseSha: string): Promise<{ sha: string; committedAt: number } | null>;
   /** The file's text at `baseSha`, and whether it is byte for byte the file of release `version`; null when either cannot be read. */
   fileAgainstRelease?(sourceRepoPath: string, baseSha: string, file: string, version: string): Promise<{ text: string; unchanged: boolean } | null>;
+  /** The commit on main after `sinceSha` that gave ALL these files exactly this content, or null when there is none. Throws when git cannot say. */
+  commitThatBrought?(sourceRepoPath: string, sinceSha: string, baseSha: string, files: readonly DraftFile[]): Promise<string | null>;
 }
 
 export interface GitHubGateway {
@@ -60,7 +73,7 @@ export interface GitHubGateway {
   viewerLogin(): Promise<string | null>;
   /** Every github.com account `gh` holds a login for (active or not); null when any is unreadable. */
   authAccounts(): Promise<string[] | null>;
-  createPr(input: { slug: string; head: string; base: string; title: string; body: string; label: string }): Promise<{ number: number } | null>;
+  createPr(input: { slug: string; head: string; base: string; title: string; body: string; label?: string; draft?: boolean }): Promise<{ number: number } | null>;
   prState(slug: string, pr: number): Promise<{ state: string; mergedAt: string | null; headRefOid: string; mergeCommit: string | null; author: string | null; headRefName: string } | null>;
   reviews(slug: string, pr: number): Promise<PrReview[] | null>;
   removeLabel(slug: string, pr: number, label: string): Promise<boolean>;
@@ -237,6 +250,20 @@ export class SafeAttemptGit implements AttemptGit {
     } catch { return null; } // @silent-fallback-ok: what cannot be compared is counted as such in the status and waits
   }
 
+  async commitThatBrought(sourceRepoPath: string, sinceSha: string, baseSha: string, files: readonly DraftFile[]): Promise<string | null> {
+    if (![sinceSha, baseSha].every((sha) => /^[0-9a-f]{40}$/.test(sha)) || files.length === 0) return null;
+    const listed = await readGitWithoutBlocking(['log', '--first-parent', '-m', '--raw', '--no-abbrev', '--no-renames', '-z', '--format=commit %H', `${sinceSha}..${baseSha}`, '--', ...files.map((f) => `:(literal)${f.path}`)],
+      { cwd: sourceRepoPath, operation: 'feedback-execute landed draft', sourceTreeReadOk: true, timeout: 60_000 });
+    let found: string | null = null;
+    // Newest first, so the last match is the commit that brought them.
+    for (const part of listed.split(/(?=commit [0-9a-f]{40}\0)/)) {
+      const fields = part.split('\0');
+      const has = (f: DraftFile) => fields.some((field, i) => new RegExp(`:\\d+ \\d+ [0-9a-f]+ ${f.blob} [A-Z]$`).test(field) && fields[i + 1] === f.path);
+      if (files.every(has)) found = fields[0].slice('commit '.length);
+    }
+    return found;
+  }
+
   async commitInBase(sourceRepoPath: string, commit: string, baseSha: string): Promise<{ sha: string; committedAt: number } | null> {
     if (!/^[0-9a-f]{7,40}$/.test(commit) || !/^[0-9a-f]{40}$/.test(baseSha)) return null;
     const read = (args: string[], operation: string) => SafeGitExecutor.readSync(args, { cwd: sourceRepoPath, operation, sourceTreeReadOk: true, timeout: 60_000 });
@@ -339,11 +366,12 @@ export class GhGateway implements GitHubGateway {
     } catch { return null; } // @silent-fallback-ok: unreadable accounts count as NOT independent
   }
 
-  async createPr(input: { slug: string; head: string; base: string; title: string; body: string; label: string }): Promise<{ number: number } | null> {
+  async createPr(input: { slug: string; head: string; base: string; title: string; body: string; label?: string; draft?: boolean }): Promise<{ number: number } | null> {
     const bodyFile = path.join(os.tmpdir(), `feedback-pr-body-${process.pid}-${Date.now()}.md`);
     fs.writeFileSync(bodyFile, input.body, { mode: 0o600, flag: 'wx' });
     try {
-      const out = await this.gh(['pr', 'create', '--repo', input.slug, '--head', input.head, '--base', input.base, '--title', input.title, '--body-file', bodyFile, '--label', input.label], 60_000);
+      const out = await this.gh(['pr', 'create', '--repo', input.slug, '--head', input.head, '--base', input.base, '--title', input.title, '--body-file', bodyFile,
+        ...(input.label ? ['--label', input.label] : []), ...(input.draft ? ['--draft'] : [])], 60_000);
       const m = /\/pull\/(\d+)/.exec(out);
       return m ? { number: Number(m[1]) } : null;
     } finally {

@@ -333,6 +333,17 @@ describe('headless-spawn reroute', () => {
   });
 
   // ── V4: A2A continuity — resumeSessionId path ──
+  it('chooses a fresh thread before a rerouted interactive start when resume is refused', async () => {
+    const { manager } = makeManager({ mode: 'force' }, tmpDir);
+    const sessionId = 'bb8d10b1-b3e8-48e4-945d-f75330ec534d';
+    const freshThread = vi.fn(async () => ({ sessionId, prompt: 'fixture-history' }));
+    await manager.spawnSession({ name: 'fallback', prompt: 'fixture', resumeSessionId: 'invalid-id', freshThread });
+    const launch = launchArgvFrom(lastNewSessionArgv(), CLAUDE);
+    expect(launch).not.toContain('--resume');
+    expect(launch[launch.indexOf('--session-id') + 1]).toBe(sessionId);
+    expect(freshThread).toHaveBeenCalledTimes(1);
+  });
+
   it('V4: rerouted spawn with resumeSessionId pins --resume (continuity)', async () => {
     const { manager } = makeManager({ mode: 'force' }, tmpDir);
     await manager.spawnSession({ name: 'job-resume', prompt: 'p', resumeSessionId: 'resume-uuid-9' });
@@ -343,6 +354,15 @@ describe('headless-spawn reroute', () => {
   });
 
   // ── V5: non-claude frameworks untouched under force ──
+  it('leaves the Codex thread launch outside Claude placement', async () => {
+    const { manager } = makeManager({ mode: 'force', framework: 'codex-cli' }, tmpDir);
+    const freshThread = vi.fn();
+    await manager.spawnSession({ name: 'mapped-codex', prompt: 'fixture', resumeSessionId: 'other', freshThread });
+    expect(freshThread).not.toHaveBeenCalled();
+    expect(lastNewSessionArgv()).not.toContain('--resume');
+    expect(promptFileOf(lastNewSessionArgv())).toBe('fixture');
+  });
+
   it('V5: codex-cli under force → headless argv untouched (no reroute)', async () => {
     const CODEX = '/usr/local/bin/codex';
     const { manager, state } = makeManager({ mode: 'force', framework: 'codex-cli' }, tmpDir);
@@ -469,7 +489,7 @@ describe('headless-spawn reroute', () => {
     for (let i = 0; i < 3; i++) {
       const tmuxSession = `proj-conversation-${i}`;
       state.saveSession({ id: `conversation-${i}`, name: `conversation-${i}`, status: 'running',
-        tmuxSession, startedAt: new Date().toISOString(), framework: 'claude-code', launchLane: 'interactive' });
+        tmuxSession, startedAt: new Date().toISOString(), framework: 'claude-code' });
       mockTmuxSessions.add(tmuxSession);
     }
     // The feedback executor does not carry scheduler provenance, so it cannot

@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { GitStateConfig, GitLogEntry, GitStatus } from './types.js';
 import { mergeDefaults } from './mergeDefaults.js';
+import { takeStagedKeysOut } from './keysLeftOutOfSave.js';
 
 const ALLOWED_REMOTE_SCHEMES = [
   /^https:\/\//,
@@ -176,6 +177,7 @@ export class GitStateManager {
     // Initial commit
     this.git('add', '-A');
     this.refuseLocalOnlyFiles();
+    takeStagedKeysOut(this.stateDir, this.stateDir);
     this.git('commit', '-m', '[instar] init: initialized git state tracking');
   }
 
@@ -237,6 +239,7 @@ export class GitStateManager {
     }
 
     this.refuseLocalOnlyFiles();
+    if (takeStagedKeysOut(this.stateDir, this.stateDir) && !this.git('diff', '--cached', '--name-only', '-z')) return;
 
     // Check if there's anything to commit
     const status = this.git('status', '--porcelain');

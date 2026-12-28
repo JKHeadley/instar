@@ -18,6 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { findClaudeThreadFile } from '../core/claudeResumeTranscript.js';
 import { spawnSync } from 'node:child_process';
 import { findRolloutFileSync } from '../providers/adapters/openai-codex/observability/sessionPaths.js';
 import { findGeminiSessionFileSync } from '../providers/adapters/gemini-cli/observability/sessionPaths.js';
@@ -203,6 +204,7 @@ export type ThreadFrameworkResolver = (sessionName: string) => string | undefine
 export interface ThreadPlace { owner: string | null; ownerless: boolean; peer: string | null; topicId: number | null }
 
 export class ThreadResumeMap {
+  private readonly claudeFiles = new Map<string, string>();
   private store: ConversationStore;
   private legacyPath: string;
   private projectDir: string;
@@ -597,16 +599,12 @@ export class ThreadResumeMap {
     // resume probe for those frameworks is a separate addition.)
     if (framework && !known) return false;
     if (!known || framework === 'claude-code') {
-      // Claude: flat ~/.claude/projects/<encoded-cwd>/<uuid>.jsonl.
-      const claudeProjectsDir = path.join(os.homedir(), '.claude', 'projects');
-      if (fs.existsSync(claudeProjectsDir)) {
-        try {
-          for (const dir of fs.readdirSync(claudeProjectsDir)) {
-            if (fs.existsSync(path.join(claudeProjectsDir, dir, `${uuid}.jsonl`))) return true;
-          }
-        } catch {
-          // Can't check the Claude layout — fall through to the codex layout.
-        }
+      const file = findClaudeThreadFile(uuid, this.claudeFiles.get(uuid));
+      this.claudeFiles.delete(uuid);
+      if (file) {
+        if (this.claudeFiles.size >= 512) this.claudeFiles.delete(this.claudeFiles.keys().next().value!);
+        this.claudeFiles.set(uuid, file);
+        return true;
       }
       // A thread known to run on Claude never enters the Codex or Gemini
       // discovery (2026-10-13 server-loop freeze: a missing Claude id walked

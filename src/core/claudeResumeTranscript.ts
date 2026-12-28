@@ -20,13 +20,15 @@
  *   - target has a divergent copy   → rename it aside to `<uuid>.jsonl.forked-<ts>`,
  *                                     then copy in       ('forked')
  * An internal one-shot `claude -p` transcript (entrypoint `sdk-cli`) is never a
- * topic conversation and is refused ('one-shot').
+ * topic conversation and is refused ('one-shot'). A mapped thread worker can
+ * itself be a headless session, so that path accepts either entrypoint.
  */
 
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { defaultClaudeConfigHome } from './AgentOwnedMemory.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 
 export type PlacementOutcome =
@@ -95,12 +97,32 @@ function isRegularFile(p: string): boolean {
   try {
     return fs.lstatSync(p).isFile();
   } catch {
+    // @silent-fallback-ok — A missing or inaccessible candidate is a miss. Keep searching the other folders.
     return false;
   }
 }
 
+// Explicit login directories may be links or live outside the pool naming convention.
+function threadHomes(homeDir: string): Set<string> {
+  const homes = new Set([path.join(homeDir, '.claude')]);
+  if (homeDir === os.homedir()) homes.add(path.resolve(expandHome(defaultClaudeConfigHome(), homeDir)));
+  for (const home of claudeConfigHomes(homeDir)) homes.add(path.resolve(home));
+  return homes;
+}
+
+/** Positive hints only. A moved file is rediscovered and a miss is never cached. */
+export function findClaudeThreadFile(id: string, previous?: string): string | undefined {
+  if (!isSafeSessionRef(id)) return undefined;
+  if (previous && isRegularFile(previous)) return previous;
+  for (const home of threadHomes(os.homedir())) {
+    const found = locateInHome(home, id, true)[0];
+    if (found) return found.file;
+  }
+  return undefined;
+}
+
 /** Every copy of `<uuid>.jsonl` under any project folder of `home`. */
-function locateInHome(home: string, uuid: string): Array<{ slug: string; file: string }> {
+function locateInHome(home: string, uuid: string, firstOnly = false): Array<{ slug: string; file: string }> {
   const projects = path.join(home, 'projects');
   let slugs: string[] = [];
   try {
@@ -112,7 +134,10 @@ function locateInHome(home: string, uuid: string): Array<{ slug: string; file: s
   const out: Array<{ slug: string; file: string }> = [];
   for (const slug of slugs) {
     const file = path.join(projects, slug, `${uuid}.jsonl`);
-    if (isRegularFile(file)) out.push({ slug, file });
+    if (isRegularFile(file)) {
+      out.push({ slug, file });
+      if (firstOnly) break;
+    }
   }
   return out;
 }
@@ -291,11 +316,12 @@ export async function placeResumeTranscript(
   uuid: string,
   targetConfigHome: string,
   homeDir: string = os.homedir(),
+  purpose: 'topic' | 'thread' = 'topic',
 ): Promise<PlacementOutcome> {
   if (!isCanonicalUuid(uuid)) return 'not-found';
   try {
     const target = path.resolve(expandHome(targetConfigHome, homeDir));
-    const homes = new Set(claudeConfigHomes(homeDir).map((h) => path.resolve(h)));
+    const homes = purpose === 'thread' ? threadHomes(homeDir) : new Set(claudeConfigHomes(homeDir).map(h => path.resolve(h)));
     homes.add(target);
 
     const copies: Copy[] = [];
@@ -308,8 +334,16 @@ export async function placeResumeTranscript(
     }
     if (copies.length === 0) return 'not-found';
     copies.sort(freshestFirst);
-    const chosen = copies[0];
-    if (firstCwdRecordEntrypoint(chosen.file) === 'sdk-cli') return 'one-shot';
+    let chosen = copies[0];
+    // A thread worker itself uses -p --session-id. Topic sessions still reject one-shot calls.
+    if (purpose === 'thread') {
+      if (chosen.size === 0 || copies.some(c => c.home === target && c.size > chosen.size)) return 'error';
+      // A linked default folder and a pool login may name the same physical file.
+      // Prefer the destination alias so it is never moved aside or copied onto itself.
+      const local = copies.find(c => c.home === target && c.slug === chosen.slug);
+      if (local && local !== chosen && fs.realpathSync(local.file) === fs.realpathSync(chosen.file)) chosen = local;
+    }
+    if (purpose !== 'thread' && firstCwdRecordEntrypoint(chosen.file) === 'sdk-cli') return 'one-shot';
 
     const dst = path.join(target, 'projects', chosen.slug, `${uuid}.jsonl`);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');

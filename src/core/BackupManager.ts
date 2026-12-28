@@ -413,6 +413,12 @@ const DEFAULT_CONFIG: BackupConfig = {
     'state/intent-alignment/ledger.jsonl',
     'users.json',
     'relationships/',
+    // Projects, promises, tasks and open notices. The side file of the promises stays out: restoreSnapshot writes
+    // one that gives the store a new identity, so other machines read it anew.
+    'initiatives.json',
+    'state/commitments.json',
+    'state/evolution/action-queue.json',
+    'state/attention-items.json',
     // A person's choices, so a no survives restoring a lone machine.
     'state/recommended-services/',
     'state/offer-prerequisites/',
@@ -1258,6 +1264,10 @@ export class BackupManager {
       }
       fs.copyFileSync(src, dest);
       jobFilesBack ||= inJobFolder(file);
+      // Promises that come back older than they were: with this number the next start takes a new identity
+      // (CommitmentTracker, rewind detection). In an empty home no side file would say so, and the other machines
+      // would never ask for what is promised next. The first save writes the real number.
+      if (stagedKey(file) === 'state/commitments.json') fs.writeFileSync(`${dest}.meta.json`, JSON.stringify({ highWaterSeq: Number.MAX_SAFE_INTEGER })); /* state-registry: commitments */
     }
 
     // Built-in job files and scripts came back as old as the snapshot. The next start renews them only when it

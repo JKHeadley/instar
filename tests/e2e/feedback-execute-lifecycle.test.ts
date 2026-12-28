@@ -245,7 +245,7 @@ describe('feedback executor — production lifecycle (live on a development agen
     server = new AgentServer({
       config, state: new StateManager(stateDir), initiativeTracker: tracker, intelligence, sessionManager: noSessions,
       feedbackTriageDeps: { quotaUsedPercent: async () => 5, listMergedPrs: async () => [], secondOpinion: () => null, clock: () => clock.now },
-      feedbackExecuteDeps: edge.deps as never,
+      feedbackExecuteDeps: { ...edge.deps, reportsChecked: true } as never,
     });
     await server.start();
     const app = server.getApp();

@@ -330,12 +330,13 @@ describe('CommitmentTracker.verify() batches store saves (wedge fix)', () => {
       expect(open().get(second.id)).toBeNull();
     });
 
-    it('a backup that holds the store holds its lines too', () => {
+    it('every backup holds the store and its lines, also one that does not name them', () => {
       const { tracker } = large();
       tracker.record(promise('second'));
       const files = (includeFiles: string[]) => new BackupManager(stateDir, { includeFiles }).createSnapshot('manual').files;
-      expect(files(['state/commitments.json'])).toEqual(['state/commitments.json.changes.jsonl', 'state/commitments.json']);
-      expect(files(['config-notes.md'])).toEqual([]);
+      const both = ['state/commitments.json.changes.jsonl', 'state/commitments.json'];
+      expect(files(['state/commitments.json'])).toEqual(both);
+      expect(files(['config-notes.md'])).toEqual(both);
     });
   });
 });

@@ -103,6 +103,8 @@ export interface SpawnRequest {
    * `spawnSession` callback options.
    */
   resumeSessionId?: string;
+  /** Local only. Rebuild the same request with bounded history before launching. */
+  freshThread?: () => Promise<{ sessionId: string; context: string }>;
   /**
    * Warm-session A2A (a.k.a. keepAlive): when true, the spawnSession callback
    * routes to an INTERACTIVE persistent worker (REPL that stays alive between
@@ -291,6 +293,7 @@ export interface SpawnRequestManagerConfig {
     /** Threadline A2A continuity: forwarded to `--resume` (reload the prior
      *  transcript captured by an earlier sessionId spawn). */
     resumeSessionId?: string;
+    freshThread?: () => Promise<{ sessionId: string; prompt: string }>;
     /** Warm-session A2A: when true, spawn an INTERACTIVE persistent worker
      *  (keep-alive REPL) instead of headless `claude -p`. The prompt becomes
      *  the worker's first turn. Absent on every non-warm spawn. */
@@ -1216,7 +1219,14 @@ export class SpawnRequestManager {
       // it and a later drain delivers it through the preservation funnel.
       queuedSnapshot = this.#isDrainGiveUpLatched(agent) ? [] : this.#snapshotQueue(agent);
       const prompt = this.#buildSpawnPrompt(request, queuedSnapshot);
+      const fallback = request.freshThread;
       const spawned = await this.#config.spawnSession(prompt, {
+        ...(fallback ? { freshThread: async () => {
+          const { sessionId, context } = await fallback();
+          // Extra history must never crowd out the already admitted message.
+          const bounded = Buffer.byteLength(context, 'utf8') <= maxBytes ? context : request.context;
+          return { sessionId, prompt: this.#buildSpawnPrompt({ ...request, context: bounded, reason: 'Continue thread' }, queuedSnapshot) };
+        } } : {}),
         model: request.suggestedModel,
         maxDurationMinutes: request.suggestedMaxDuration,
         // §4.5: forward provenance tag (defaults to 'spawn-request' on inline path).

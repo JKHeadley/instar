@@ -1,0 +1,223 @@
+{
+  "ts": "2026-12-28T20:48:21.776Z",
+  "slug": "group-own-repairs-saves-conversations-and-backups",
+  "headCommit": "b1de7ccfac3d028d9c8a17c7e902cfc65213a1be",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 18,
+  "loc": 458,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/backup.ts",
+      "src/commands/server.ts",
+      "src/core/BackupManager.ts",
+      "src/core/GitStateManager.ts",
+      "src/core/GitSync.ts",
+      "src/core/SessionManager.ts",
+      "src/core/claudeResumeTranscript.ts",
+      "src/core/keysLeftOutOfSave.ts",
+      "src/core/types.ts",
+      "src/feedback-factory/execute/FeedbackExecutorService.ts",
+      "src/feedback-factory/execute/buildFeedbackExecutor.ts",
+      "src/feedback-factory/execute/executePolicy.ts",
+      "src/feedback-factory/execute/executorPorts.ts",
+      "src/feedback-factory/execute/ownFaults.ts",
+      "src/messaging/SpawnRequestManager.ts",
+      "src/server/routes.ts",
+      "src/threadline/ThreadResumeMap.ts",
+      "src/threadline/ThreadlineRouter.ts"
+    ],
+    "addedLines": 379,
+    "deletedLines": 79
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "39c2ee5072ec49a895ceb534cec586948aa945b5113a50075cc07882e4478d19",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One early return in the feedback fixer with a look at main, one shared look at the content of a save, one lookup before a worker starts, and four names in the list of the backup.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T20-47-49-082Z-group-own-repairs-saves-conversations-and-backups-3bc4ee9e.json",
+      "hash": "949be16443871ef2c4c50d5d771557746bc7f1ab",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-own-repairs-saves-conversations-and-backups.md",
+      "hash": "e44c7b9df4c7fd17e96de27598013b27d84fb437",
+      "stagedHash": "e44c7b9df4c7fd17e96de27598013b27d84fb437"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 182
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/backup.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "7ef03443a3c283506261bb499c0e59fd156b104b",
+        "stagedBlob": "6cfb4bbf9eb163e63d72c7cb32db1d5cd2d129f3"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "cb0c70b12fc3681ba44f005745060b5109582cf5",
+        "stagedBlob": "5676d3c5b5aeb3f5fbb06d3b1612a6a86883ca92"
+      },
+      {
+        "path": "src/core/BackupManager.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "df1620376a268497d527144f6bb2cd8d62341833",
+        "stagedBlob": "5df0f67dcb91d1d95dfdecce37e2e8ddb21ab65e"
+      },
+      {
+        "path": "src/core/GitStateManager.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "03edd6b604f37959e9d4b172011045789701dc46",
+        "stagedBlob": "5130de453b1e0a48df2f2be6d25400ecde83efa4"
+      },
+      {
+        "path": "src/core/GitSync.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "1cea89efeeb1407f24d50726d7ce79e64ebfb540",
+        "stagedBlob": "29b425634ced226c44d25c46f43c7354a74dcc65"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 52,
+        "deleted": 34,
+        "baseBlob": "38cfdd3c876852e9cf0c71a1654dc40bfa734392",
+        "stagedBlob": "55ffe9368daf06bcf1eae18d2dee68b3fd41f7d9"
+      },
+      {
+        "path": "src/core/claudeResumeTranscript.ts",
+        "added": 40,
+        "deleted": 6,
+        "baseBlob": "ad2d14b55efd49e2ce013dca18ed2558556216c9",
+        "stagedBlob": "83e2b7389121260d900d474a7f24b4645069da63"
+      },
+      {
+        "path": "src/core/keysLeftOutOfSave.ts",
+        "added": 118,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "bb2d5112d53a49c28ba8db42af7e4db185bb144e"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "c6b1c38d3c0392cb23ca431fed13e5139587c8f3",
+        "stagedBlob": "1e70e63d52a2f20a4ff7dbdcefa7622ff2b7af4d"
+      },
+      {
+        "path": "src/feedback-factory/execute/FeedbackExecutorService.ts",
+        "added": 57,
+        "deleted": 10,
+        "baseBlob": "09f99762f4f5246311efb9c012031321fd245af1",
+        "stagedBlob": "31cd13b1748cae27c0c8bd7ad11f316bad79b40b"
+      },
+      {
+        "path": "src/feedback-factory/execute/buildFeedbackExecutor.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "847878ddfe72d45ef1218b3d1e1ba3cd6ac796f5",
+        "stagedBlob": "ee5aab05799379b4ef5c8f271cabc7f17617462f"
+      },
+      {
+        "path": "src/feedback-factory/execute/executePolicy.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "1f008efb47d0b370b92fd37f9b62ee458631bafa",
+        "stagedBlob": "f74a0555631efa0d04fbb1e19a26d8687682f2d5"
+      },
+      {
+        "path": "src/feedback-factory/execute/executorPorts.ts",
+        "added": 31,
+        "deleted": 3,
+        "baseBlob": "2fba7685065f14080295cde2e8bbf2f866606a48",
+        "stagedBlob": "37c804a0c52f3554eedbbc3d8254958ee16123bd"
+      },
+      {
+        "path": "src/feedback-factory/execute/ownFaults.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "aa29e206051c35886a0db317b5c8a3e9082b259a",
+        "stagedBlob": "89ad4549be8c997f188b60daaeef8d3203875ea9"
+      },
+      {
+        "path": "src/messaging/SpawnRequestManager.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "21f9f5f29f674e546ee29ad4fae9ebacaeb3c089",
+        "stagedBlob": "9b58a462ca4c16294b48238c0e6f2bb1628fbf70"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "79ac1b5f084457b7819fcbc915aee9dff791feac",
+        "stagedBlob": "b12a9c2988f5e88ed128c4eaa49104fddcc45c28"
+      },
+      {
+        "path": "src/threadline/ThreadResumeMap.ts",
+        "added": 8,
+        "deleted": 10,
+        "baseBlob": "e649359fcd3b8d788d230954071dc1596a2faea5",
+        "stagedBlob": "354d103da95faba9570c4da4119355bad1596925"
+      },
+      {
+        "path": "src/threadline/ThreadlineRouter.ts",
+        "added": 21,
+        "deleted": 7,
+        "baseBlob": "a7672ad11baf8da8a17584f3a6f7c8bfb2c2e32e",
+        "stagedBlob": "5f0bdf1444072b516962f2bb0e7704fa5dc01d4e"
+      }
+    ]
+  }
+}

@@ -1637,8 +1637,7 @@ export class ThreadlineRouter {
   ): Promise<CompleteThreadlineHandleResult> {
     const { message } = envelope;
 
-    // Threadline A2A continuity: this thread already has a claude-code
-    // transcript (created with `--session-id entry.uuid` by spawnNewThread).
+    // The saved thread id may still have a transcript in a different account.
     // We resume it via `--resume entry.uuid`, which reloads the FULL prior
     // conversation from disk. So the prompt must carry ONLY the new message +
     // the relay grounding preamble — NOT buildHistoryContext, which would
@@ -1658,7 +1657,19 @@ export class ThreadlineRouter {
       place !== null,
     );
 
-    // Spawn with resume UUID — `--resume entry.uuid` reloads the transcript.
+    // Decide once, before launch. Only an unavailable transcript needs history.
+    // Private peer places have their own interactive launch and history boundary.
+    let freshId: string | undefined;
+    const freshThread = async () => {
+      const limit = relayContext ? RELAY_HISTORY_LIMITS[relayContext.trustLevel] : this.config.maxHistoryMessages;
+      const history = await this.buildHistoryContext(threadId, limit, undefined, message.id);
+      freshId = crypto.randomUUID();
+      return {
+        sessionId: freshId,
+        context: this.buildPrompt(message, threadId, entry.subject, entry.messageCount, entry.remoteAgent,
+          history, relayContext, undefined, notice, false),
+      };
+    };
     const spawnResult = await this.spawnManager.evaluate({
       requester: message.from,
       target: { agent: this.config.localAgent, machine: this.config.localMachine },
@@ -1667,6 +1678,7 @@ export class ThreadlineRouter {
       priority: message.priority === 'critical' ? 'critical' : 'medium',
       pendingMessages: [message.id],
       resumeSessionId: entry.uuid,
+      ...(!place ? { freshThread } : {}),
       ...(place ? { memoryPeer: place.fp, interactive: true } : {}),
       ...(relayContext?.requiredAck ? { receipt: relayContext.requiredAck.receipt } : {}),
       ...(keptByCaller ? { keptByCaller } : {}),
@@ -1697,6 +1709,7 @@ export class ThreadlineRouter {
     // Update the resume map entry
     this.threadResumeMap.save(threadId, {
       ...entry,
+      uuid: freshId ?? entry.uuid,
       state: 'active',
       lastAccessedAt: new Date().toISOString(),
       messageCount: entry.messageCount + 1,
@@ -1709,7 +1722,7 @@ export class ThreadlineRouter {
       accepted: true,
       delivered: true,
       threadId,
-      resumed: true,
+      ...(freshId ? { spawned: true, resumed: false } : { resumed: true }),
       sessionName: spawnResult.tmuxSession || entry.sessionName,
       path: 'cold',
     };
@@ -2154,7 +2167,7 @@ export class ThreadlineRouter {
 
   // ── Private: Build thread history context ───────────────────
 
-  private async buildHistoryContext(threadId: string, maxMessages?: number, sinceIso?: string): Promise<string> {
+  private async buildHistoryContext(threadId: string, maxMessages?: number, sinceIso?: string, excludeId?: string): Promise<string> {
     try {
       const limit = maxMessages ?? this.config.maxHistoryMessages;
       if (limit <= 0) return '';
@@ -2172,9 +2185,10 @@ export class ThreadlineRouter {
       // buildBoundedHistorySection walks newest-first and drops/truncates older
       // content to fit — see MAX_HISTORY_BYTES.
       const sinceMs = sinceIso ? Date.parse(sinceIso) : NaN;
+      const prior = excludeId ? threadData.messages.filter(env => env.message.id !== excludeId) : threadData.messages;
       const eligible = Number.isFinite(sinceMs)
-        ? threadData.messages.filter((env) => Date.parse(env.message.createdAt) >= sinceMs)
-        : threadData.messages;
+        ? prior.filter((env) => Date.parse(env.message.createdAt) >= sinceMs)
+        : prior;
       if (eligible.length === 0) return '';
       const recent = eligible.slice(-limit).map((env) => ({
         agent: env.message.from.agent,

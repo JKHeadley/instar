@@ -8,7 +8,8 @@
  * the bounded lookups. The same framework-blind path TopicResumeMap had.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { placeResumeTranscript } from '../../../src/core/claudeResumeTranscript.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ThreadResumeMap, type ThreadResumeEntry } from '../../../src/threadline/ThreadResumeMap.js';
@@ -76,6 +77,42 @@ describe('ThreadResumeMap — framework-scoped transcript check', () => {
       },
     });
   }
+
+  it('finds and resumes a transcript through a linked default login', async () => {
+    const map = makeMap();
+    const uuid = uuidV4Like(32);
+    const physical = path.join(home, 'dotfiles');
+    const login = path.join(home, '.claude');
+    const dir = path.join(physical, 'projects', '-workspace');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.symlinkSync(physical, login, 'dir');
+    fs.writeFileSync(path.join(dir, uuid + '.jsonl'), '{}\n');
+    map.save('linked', entry(uuid, 'sess-claude'));
+    expect(map.get('linked')?.uuid).toBe(uuid);
+    expect(await placeResumeTranscript(uuid, login, home, 'thread')).toBe('present');
+  });
+
+  it('finds the mapped transcript in another local account without touching the Codex archive', () => {
+    const map = makeMap();
+    const uuid = uuidV4Like(31);
+    const folder = path.join(home, '.claude-secondary', 'projects', '-workspace');
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, uuid + '.jsonl'), '{}\n');
+    map.save('mapped', entry(uuid, 'sess-claude'));
+    expect(map.get('mapped')?.uuid).toBe(uuid);
+    const reads = vi.spyOn(fs, 'readdirSync');
+    try {
+      expect(map.get('mapped')?.uuid).toBe(uuid);
+      expect(reads.mock.calls.some(([dir]) => path.basename(String(dir)) === 'projects')).toBe(false);
+    } finally {
+      reads.mockRestore();
+    }
+    const moved = path.join(home, '.claude-third', 'projects', '-workspace');
+    fs.mkdirSync(moved, { recursive: true });
+    fs.renameSync(path.join(folder, uuid + '.jsonl'), path.join(moved, uuid + '.jsonl'));
+    expect(map.get('mapped')?.uuid).toBe(uuid);
+    expect(archiveReads()).toBe(0);
+  });
 
   it('a thread on claude-code with a missing transcript is null — and the Codex archive is never read', () => {
     const map = makeMap();

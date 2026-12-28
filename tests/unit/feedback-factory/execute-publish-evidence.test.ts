@@ -129,6 +129,24 @@ describe('GhGateway.removeLabel against a gh that answers like GitHub', () => {
   });
 });
 
+describe('GhGateway.createPr asks gh for what the caller wants', () => {
+  it('a draft without a label, or an ordinary pull request with one', async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-gh-'));
+    const bin = path.join(tmp, 'gh');
+    const seen = path.join(tmp, 'args');
+    fs.writeFileSync(bin, `#!/bin/sh\nprintf '%s ' "$@" >> '${seen}'\nprintf '\\n' >> '${seen}'\necho https://github.com/owner/repo/pull/7\n`, { mode: 0o755 });
+    const gw = new GhGateway({ cwd: tmp, safeMergeScript: '/nonexistent', resolveRuntime: () => ({ executable: bin, env: { PATH: process.env.PATH ?? '' } }) as never });
+    const pr = { slug: 'owner/repo', head: 'me:branch', base: 'main', title: 't', body: 'b' };
+    expect(await gw.createPr({ ...pr, draft: true })).toEqual({ number: 7 });
+    expect(await gw.createPr({ ...pr, label: 'hold' })).toEqual({ number: 7 });
+    const [draft, ordinary] = fs.readFileSync(seen, 'utf8').split('\n');
+    expect(draft).toContain('--draft');
+    expect(draft).not.toContain('--label');
+    expect(ordinary).toContain('--label hold');
+    expect(ordinary).not.toContain('--draft');
+  });
+});
+
 describe('publisher evidence is not part of the reviewed change (only when byte-identical)', () => {
   const branch = 'feedback/feedback-c522b934-971f-4-fc89e873-a2';
   const owner = { branch, attemptId: 'feedback-c522b934:a2', initiativeId: 'feedback-c522b934-971f-47c2-a3d0-9f6702b1f10e', kind: 'fix' as const };

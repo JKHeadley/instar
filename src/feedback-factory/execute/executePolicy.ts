@@ -167,6 +167,7 @@ export interface ExecuteLiveConfig {
   /**
    * Where new work comes from. `reports` (the default): the sorted feedback reports. `own-faults`: only faults this
    * server's own code reported, proven by the server's own record (ownFaults.ts); then no report is started.
+   * Work from `reports` is refused (`reports-without-permission-check`) until the executor asks whether their senders agreed.
    */
   source: 'reports' | 'own-faults';
   sourceRepoPath: string | null;

@@ -133,7 +133,7 @@ instar job list
 ## Backup and Restore
 
 ```bash
-instar backup create            # Snapshot identity, jobs, relationships
+instar backup create            # Snapshot identity, jobs, relationships, projects, promises
 instar backup list              # List available snapshots
 instar backup restore [id]      # Restore a snapshot
 ```

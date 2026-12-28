@@ -6383,6 +6383,18 @@ rm()  { "${shimRunner}" rm  "$@"; }
       && !running.some(s => s.jobSlug);
   }
 
+  /** Resolve the thread before building either launch. A refused placement
+   * changes this one prompt and id. Never retry after a worker has started. */
+  private async prepareThreadStart(options: Parameters<SessionManager['spawnSession']>[0], home: string) {
+    if (options.sessionId || !options.freshThread) return options;
+    const result = options.resumeSessionId
+      ? await placeResumeTranscript(options.resumeSessionId, home, os.homedir(), 'thread')
+      : 'not-found';
+    if (result === 'present' || result === 'copied' || result === 'replaced' || result === 'forked') return options;
+    const fresh = await options.freshThread();
+    return { ...options, ...fresh, resumeSessionId: undefined };
+  }
+
   private async spawnSessionInternal(options: {
     name: string;
     prompt: string;
@@ -6444,10 +6456,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
      *  reloads the full prior transcript captured by an earlier `sessionId`
      *  spawn. This is what makes A2A follow-ups land in a warm session with
      *  full context instead of cold-spawning memoryless. Mutually exclusive
-     *  with `sessionId` (sessionId wins when both are present). A stale uuid is
-     *  covered by the existing resume-crash fallback. No effect on non-claude
-     *  frameworks or interactive spawns. */
+     *  with `sessionId` (sessionId wins when both are present). */
     resumeSessionId?: string;
+    /** Only for a thread with a verified sender, never for topic or job spawns. */
+    freshThread?: () => Promise<{ sessionId: string; prompt: string }>;
     /** Claude Code only: opt this spawned turn into xhigh effort + dynamic
      * workflow orchestration via Claude's supported prompt keyword. */
     ultracode?: boolean;
@@ -6961,6 +6973,26 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // headless build below.
     }
 
+    const usesClaudePool = headlessFramework === 'claude-code';
+    const codexPlacementContext = {
+      model: resolveModelForFramework(headlessFramework, launchModel ?? 'balanced'),
+      routine: !options.jobSlug && !options.sessionId && !options.resumeSessionId && !options.codexAllowMcpTools,
+    };
+    const pinnedAccount = options.accountPin
+      ? options.accountPin
+      : usesClaudePool
+        ? (this.poolAccountForSpawn({
+            model: launchModel ?? null,
+            modelSource: options.model ? 'explicit' : requestedModel ? 'config-default' : 'unknown',
+            sessionName: tmuxSession,
+          }) ?? null)
+        : headlessFramework === 'codex-cli' && !options.codexLocalProvider
+          ? this.codexHeadlessPlacement(codexPlacementContext)
+          : null;
+    const pinnedHome = pinnedAccount ? this.resolvePinnedSpawnHome(pinnedAccount) : undefined;
+    if (usesClaudePool && options.freshThread) {
+      options = await this.prepareThreadStart(options, pinnedHome ?? defaultClaudeConfigHome());
+    }
     let headlessThreadline = this.planHeadlessThreadlineMcp(headlessFramework, headlessBinaryPath, options); // threadline-mcp-local-http D2/D3
     const headlessSpec = buildHeadlessLaunch(headlessFramework, {
       binaryPath: headlessBinaryPath,
@@ -7092,24 +7124,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // claude-code session under a chosen pool account's config home and tag it,
     // so auto-swap can move it when that account walls. No-op unless the resolver
     // is wired (pinSessionsToPool enabled) and returns an account.
-    const codexPlacementContext = {
-      model: resolveModelForFramework(headlessFramework, launchModel ?? 'balanced'),
-      routine: !options.jobSlug && !options.sessionId && !options.resumeSessionId && !options.codexAllowMcpTools,
-    };
-    const pinnedAccount = options.accountPin
-      ? options.accountPin
-      : headlessFramework === 'claude-code'
-        ? (this.poolAccountForSpawn({
-            model: launchModel ?? null,
-            modelSource: options.model ? 'explicit' : requestedModel ? 'config-default' : 'unknown',
-            sessionName: tmuxSession,
-          }) ?? null)
-        : headlessFramework === 'codex-cli' && !options.codexLocalProvider
-          ? this.codexHeadlessPlacement(codexPlacementContext)
-          : null;
-    if (pinnedAccount) {
-      // Census #6: pin to the account's CURRENT slot per the ledger gate, not its enrollment home.
-      const pinnedHome = this.resolvePinnedSpawnHome(pinnedAccount);
+    if (pinnedAccount && pinnedHome !== undefined) {
       if (headlessFramework === 'codex-cli') {
         headlessSpec.envOverrides.CODEX_HOME = pinnedHome;
         if ('validUntil' in pinnedAccount) {
@@ -7539,7 +7554,21 @@ rm()  { "${shimRunner}" rm  "$@"; }
     jobModeSkip: string | null;
     jobModeLaunch: { agentHome: string; text: string; sessionId: string } | undefined;
   }): Promise<Session> {
-    const { sessionId, tmuxSession, options, binaryPath, launchModel, resolvedCwd, workTreeFencingToken, shimDir } = args;
+    const { sessionId, tmuxSession, binaryPath, launchModel, resolvedCwd, workTreeFencingToken, shimDir } = args;
+    let options = args.options;
+    // Subscription-pool pinning (Subscription & Auth Standard): this lane is
+    // always claude-code, so launch under the chosen pool account's config home
+    // and tag the session. No-op unless the resolver is wired + returns an account.
+    // An explicit account pin (spec skill-driven-signin-repair) always wins over the resolver.
+    const pinnedAccount = options.accountPin ?? this.poolAccountForSpawn({
+      model: launchModel ?? null,
+      modelSource: options.model ? 'explicit' : launchModel ? 'config-default' : 'unknown',
+      sessionName: tmuxSession,
+    }) ?? null;
+    const pinnedHome = pinnedAccount ? this.resolvePinnedSpawnHome(pinnedAccount) : undefined;
+    if (options.freshThread) {
+      options = await this.prepareThreadStart(options, pinnedHome ?? defaultClaudeConfigHome());
+    }
     // A caller-pinned or resumed Claude session id already owns --session-id; job-mode is skipped then.
     const jobModeSkip = args.jobModeLaunch && (options.sessionId || options.resumeSessionId) ? 'session-id-pinned' : args.jobModeSkip;
     const jobModeLaunch = jobModeSkip ? undefined : args.jobModeLaunch;
@@ -7638,18 +7667,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const inheritedPath = process.env.PATH ?? '';
     const shimmedPath = shimDir ? `${shimDir}:${inheritedPath}` : inheritedPath;
 
-    // Subscription-pool pinning (Subscription & Auth Standard): this lane is
-    // always claude-code, so launch under the chosen pool account's config home
-    // and tag the session. No-op unless the resolver is wired + returns an account.
-    // An explicit account pin (spec skill-driven-signin-repair) always wins over the resolver.
-    const pinnedAccount = options.accountPin ?? this.poolAccountForSpawn({
-      model: launchModel ?? null,
-      modelSource: options.model ? 'explicit' : launchModel ? 'config-default' : 'unknown',
-      sessionName: tmuxSession,
-    }) ?? null;
-    if (pinnedAccount) {
-      // Census #6: pin to the account's CURRENT slot per the ledger gate, not its enrollment home.
-      const pinnedHome = this.resolvePinnedSpawnHome(pinnedAccount);
+    if (pinnedHome !== undefined) {
       launchSpec.envOverrides.CLAUDE_CONFIG_DIR = pinnedHome;
       this.ensurePinnedHomeInteractiveReady(pinnedHome, 'interactive-reroute pin', codeModeOn);
     } else if (codeModeOn && !process.env.VITEST) {

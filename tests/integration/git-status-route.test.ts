@@ -8,6 +8,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
 import { authMiddleware } from '../../src/server/middleware.js';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
+import { GitSyncManager, type GitSyncConfig } from '../../src/core/GitSync.js';
 
 const AUTH = 'git-status-route-test-token';
 const dirs: string[] = [];
@@ -90,5 +91,26 @@ describe('GET /git/status backup warning (real router)', () => {
       initialized: false,
       backupWarning: "the built-in backup does not run here: this agent's folder is a source checkout",
     });
+  });
+});
+
+describe('GET /git/status and a file that the save leaves out', () => {
+  it('names the file and the kind of key until the key is out of it', async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'git-status-key-')));
+    dirs.push(root);
+    const stateDir = path.join(root, '.instar');
+    fs.mkdirSync(stateDir);
+    const git = (...args: string[]) => SafeGitExecutor.run(args, { cwd: root, operation: 'git-status-route.test.ts:git' });
+    git('init', '-b', 'main');
+    git('config', 'user.name', 'Test');
+    git('config', 'user.email', 'fixture@example.invalid');
+    git('config', 'commit.gpgsign', 'false');
+    // Invented, and put together here so that the line itself does not look like a key.
+    fs.writeFileSync(path.join(stateDir, 'notes.md'), '1234567' + ':' + 'EXAMPLE'.repeat(5));
+    new GitSyncManager({ projectDir: root, stateDir, machineId: 'fixture', autoPush: false, identityManager: {}, securityLog: {} } as GitSyncConfig).commitAndPush('save');
+    const status = async () => (await request(appFor(stateDir, root)).get('/git/status').set('Authorization', `Bearer ${AUTH}`).expect(200)).body;
+    expect((await status()).leftOutBecauseOfAKey).toEqual([{ file: '.instar/notes.md', kinds: ['telegram-bot-token'] }]);
+    fs.writeFileSync(path.join(stateDir, 'notes.md'), 'clean');
+    expect((await status()).leftOutBecauseOfAKey).toBeUndefined();
   });
 });
