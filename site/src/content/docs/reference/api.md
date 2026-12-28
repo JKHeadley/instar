@@ -86,6 +86,57 @@ On installations with project metrics, the owner and agent can read measurements
 | `GET /internal-gemini/tier` | Read the last recorded tier. A null result means no reading is available. |
 | `GET /internal-gemini/day-count` | Read the daily count. If the source cannot be read, the server returns 503. |
 
+## Looking up a session or a report
+
+| Request | What to check |
+| --- | --- |
+| `GET /sessions/:name/transcript` | Read a session transcript as the owner. Device requests receive 403. Use `limit` to request a page and `before` to read earlier entries. |
+| `GET /feedback/:id` | Look up a receipt by report number. A 404 means this machine did not find it. A 503 can mean the server could not read incoming reports. |
+| `GET /team/people` | List reachable people locally. Add `?scope=pool` to include results from other machines. |
+| `GET /permissions/users` | Find users with a Slack ID and see their names and organizational roles. Users without a Slack ID are omitted. |
+| `GET /browser/state` | Check what browser support is available on this installation. |
+| `GET /doorways` | Read the registry of entry points and model knowledge. A 503 distinguishes a missing source manifest from one the server cannot parse. |
+| `GET /mentor/status` | Check the mentor runner. If no runner is available, the server returns 503. |
+| `GET /insights/status` | Check whether dashboard insights are enabled, whether a model is available and how many pages have cached results. |
+| `GET /insights/:page` | Request the insight for one dashboard page. An unknown page returns 404. An unavailable insight engine returns 503. |
+
+## Checking machines after an update
+
+Start with the version that the running process reports. If machines disagree about a session, check readiness and identity before investigating replicated data.
+
+| Request | What to check |
+| --- | --- |
+| `GET /updates/running-version` | Read the local process version, which can be `null`. Supply `machineId` to ask a peer. An unknown or refused peer returns 404. |
+| `GET /mobile/machine-care` | From an owner phone, inspect maintenance status across the pool, including restart activity where available. |
+| `GET /machines/ssh-health` | Check mutual SSH health and server recovery status. If mutual SSH is disabled, the 503 response still includes `serverDownRecovery`. |
+| `GET /session-pool/readiness` | Check whether the pool is ready. A server without active pool readiness data returns its single-machine defaults. |
+| `POST /session-pool/rebalance-proof` | **Starts a real move.** Supply an approved test topic number in `topic` and the destination in `to`. A 202 response gives a `runId` to track. A 409 indicates a refusal, for example when this machine does not own the topic. A 503 means the feature is unavailable. |
+| `GET /session-pool/rebalance-proof/:runId` | Look up a rebalance run on the machine that recorded it. A 404 means this machine has no such run. |
+| `GET /pool/poller-count` | Compare the polling verdict with each machine’s `online` and `pollingActive` flags. Check `enabled` before interpreting an empty list. |
+| `GET /pool/machine-coherence` | Inspect the machine coherence monitor. A 503 means the monitor is unavailable. |
+| `GET /pool/failover-gap` | Check the detector for a pool that depends on a single machine. A disabled detector returns 503. |
+| `GET /pool/missing-login` | Inspect the monitor for missing login sessions. A disabled monitor returns 503. |
+| `GET /identity-changes` | Read local machine identity changes. Add `?scope=pool` for peer reports. The peer list can be empty if the read fails. |
+| `GET /agent-identity/audit` | Read the agent identity audit locally or use `?scope=pool`. Filter by `since`. The default limit is 200 entries and the maximum is 2,000. |
+| `GET /state/reconcile` | Read the status of replicated data reconciliation. This request does not start a reconciliation. |
+| `GET /state/conflicts` | Inspect open conflicts and the conflict store’s loss counter. |
+| `GET /state/quarantine` | Check which origins were dropped, the health of that list and the conflict loss counter. A missing origin registry can yield an empty list with `droppedOriginsHealth` set to `null`. |
+
+## Reviewing past decisions and failures
+
+| Request | What to check |
+| --- | --- |
+| `GET /completion-claim/stats` | Check how many turns the local verifier classified. The response includes `classified-completion-claims`. |
+| `GET /completion-claim/failures` | Inspect local failure records, daily totals and whether the verifier only observes. The default limit is 100 records and the maximum is 500. |
+| `GET /corrections` | List corrections locally or use `?scope=pool`. Filter by `since` and `before`. The default limit is 100 and the maximum is 1,000. |
+| `GET /corrections/:id` | Read a correction by ID. Access to the record alone does not grant access to the original messages. |
+| `POST /corrections` | **Records a correction from the agent.** Send the `X-Instar-Request: 1` header, a nonempty `learning` and a `kind` of `infra-gap`, `user-preference` or `noise`. A successful write returns 201. |
+| `GET /corrections/:id/failure-episodes` | Read up to three failures for one correction. To request older episodes, pass a non-null `nextBeforeVersion` back as `beforeVersion`. |
+| `GET /evolution/retention` | Review retention across machines and check `complete` for missing replies. Use `?scope=local` to read only this machine. |
+| `GET /evolution/archive` | Page through archived records with `offset` and `limit` (1–50). Filter by `kind` using `proposals`, `learnings`, `gaps` or `actions`. |
+| `GET /evolution/actions/archive` | Read the list of archived actions and its count in one response. |
+| `GET /gemini/capacity` | Check whether the monitor for prolonged Gemini capacity limits is enabled and inspect its current status. |
+
 ## Machine Maintenance (Development Agent)
 
 These authenticated reads are watch-only when machine maintenance is enabled on a development agent. They return 503 while the feature is dark; reading them cannot restart the machine, stop work, or close a browser.

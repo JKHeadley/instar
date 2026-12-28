@@ -444,7 +444,7 @@ describe('the page', () => {
   });
 
   it('the conversation is a chat read with the page\'s own sign-in, with a link to reply in full', async () => {
-    const messages = ok({ messages: [
+    const messages = ok({ conversationKey: card().conversationKey, messages: [
       { messageId: 'm2', role: 'operator', senderName: 'Justin', text: 'What does it cost?', at: '2026-11-19T01:00:00Z' },
       { messageId: 'm1', role: 'agent', text: 'Three experiments are ready.', at: '2026-11-19T00:12:00Z' },
     ] });
@@ -457,14 +457,30 @@ describe('the page', () => {
     expect(chat.querySelector('.wc-chat-reply').getAttribute('href')).toContain('a58fc369-178e-4974-9676-c24b0df685b8');
   });
 
-  it('an empty or unreadable conversation says so in words', async () => {
-    const { main } = await render(card(), ok({ messages: [] }));
+  it('an empty chat is available but a refused read reveals no conversation', async () => {
+    const { main } = await render(card(), ok({ conversationKey: card().conversationKey, messages: [] }));
     main.querySelector('.work-open').click();
     for (let i = 0; i < 4; i++) await tick();
     expect(document.querySelector('.wc-chat').textContent).toContain('No messages yet.');
-    const again = await render(card());
+    const again = await render(card(), { ok: false, status: 403 });
     again.main.querySelector('.work-open').click();
     for (let i = 0; i < 4; i++) await tick();
+    expect(document.querySelector('.wc-chat')).toBeNull();
+  });
+
+  it('keeps the conversation link during a temporary failure', async () => {
+    const { main } = await render(card(), { ok: false, status: 503 });
+    main.querySelector('.work-open').click();
+    await tick();
     expect(document.querySelector('.wc-chat').textContent).toContain('could not be read here');
+    expect(document.querySelector('.wc-chat-open').getAttribute('href')).toBe('#/work/chats?c=app%3A' + card().conversationKey);
+  });
+
+  it('never links or displays history returned for another conversation', async () => {
+    const { main } = await render(card(), ok({ conversationKey: 'other', messages: [{ text: 'wrong history' }] }));
+    main.querySelector('.work-open').click();
+    await tick();
+    expect(document.querySelector('.wc-chat')).toBeNull();
+    expect(document.body.textContent).not.toContain('wrong history');
   });
 });

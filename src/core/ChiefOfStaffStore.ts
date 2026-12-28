@@ -531,7 +531,7 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
         // §3 / CMT-1416: a sent note or immediate message, so the cadence and the daily cap fold from records on every machine.
         if (!isMachine(raw.machine)) return null;
         if (!isIso(raw.at)) return null;
-        if (raw.kind !== 'note' && raw.kind !== 'immediate') return null;
+        if (raw.kind !== 'note' && raw.kind !== 'immediate' && raw.kind !== 'stall') return null;
         if (!Array.isArray(raw.itemKeys) || raw.itemKeys.length > 64 || !raw.itemKeys.every((x) => isShortText(x, 160))) return null;
         if (raw.delivered !== undefined && typeof raw.delivered !== 'boolean') return null;
         if (raw.textHash !== undefined && !(typeof raw.textHash === 'string' && SHA256_HEX_RE.test(raw.textHash))) return null;
@@ -835,8 +835,8 @@ export function buildGraduation(date: string, metrics: Record<string, unknown>, 
 }
 
 /** One record per send; `nonce` makes two sends in the same millisecond two records (the caller passes the same key to the emitter). */
-export function noteRecordKey(n: { machine: string; at: string; kind: 'note' | 'immediate'; nonce: string }): string { return `note:${n.kind}:${n.at}:${n.machine}:${n.nonce}`; }
-export function buildNoteSent(n: { machine: string; at: string; kind: 'note' | 'immediate'; itemKeys: string[]; nonce: string; delivered?: boolean; textHash?: string; receipt?: number }): Build {
+export function noteRecordKey(n: { machine: string; at: string; kind: 'note' | 'immediate' | 'stall'; nonce: string }): string { return `note:${n.kind}:${n.at}:${n.machine}:${n.nonce}`; }
+export function buildNoteSent(n: { machine: string; at: string; kind: 'note' | 'immediate' | 'stall'; itemKeys: string[]; nonce: string; delivered?: boolean; textHash?: string; receipt?: number }): Build {
   const { nonce, ...rec } = n;
   return (hlc, origin, observed) => isMachine(n.machine) ? envelope(noteRecordKey({ ...n, nonce }), hlc, origin, observed, 'put', { ...rec, recordType: 'note' }) : null;
 }
@@ -1311,6 +1311,9 @@ export interface CheckStateConfig {
   checkCadenceHours: number;
   maxRestartsWithoutProgress: number;
   breakerRestartsPerWeek: number;
+  /** The loop leaves ineligible projects on normal check cadence even if they use Momentum. */
+  stalledRetries?: boolean;
+  momentumObservation?: { at: number; state: 'stalled' | 'waiting' | 'other'; reason: string };
   /** Deterministic jitter seed (0..1) applied as ±10% to the cadence. */
   jitter?: number;
   /**
@@ -1340,6 +1343,8 @@ export interface ProjectCheckState {
   restartsWithoutProgress: number;
   /** Attempts in the rolling 7-day window ending at `now`, regardless of progress. */
   restartsInWindow: number;
+  /** Only for a stalled Momentum project. The third delivered intent identifies this run across ticks and holders. */
+  stalledRetry?: { due: string; thirdIntent?: string; reason: string };
   parked: boolean;
   breakerTripped: boolean;
   nextCheckAt: string | null;
@@ -1437,7 +1442,8 @@ export function projectCheckFolds(entries: UnionEntry[]): { intents: Map<string,
 }
 
 /**
- * §2.3/§2.7 derived check state for one conversation. An "attempt" is an intent for a
+ * §2.3/§2.7 derived check state for one conversation. A stalled Momentum project instead
+ * counts delivered wakes and schedules checks at its retry deadlines. Elsewhere an "attempt" is an intent for a
  * restart or redirect whose derived state is `started` or `lost`. A progress check-event
  * resets `restartsWithoutProgress`; activity never does. A park (attempts without progress
  * ≥ max) is cleared by progress or an owner unpark; the breaker (attempts in a rolling 7 days
@@ -1503,15 +1509,40 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
   const nowMs = now.getTime();
   // A progress-followed attempt never counts toward the weekly breaker (s12 §7, amending parent §2.7).
   const inWindow = attempts.filter((a, i) => nowMs - Date.parse(a.at) <= WEEK_MS && (!unparkAt || a.at > unparkAt) && !followed(i) && !bgLive.has(a.intentKey));
-  const restartsWithoutProgress = sinceProgress.length;
-  const breakerTripped = inWindow.length > cfg.breakerRestartsPerWeek;
-  const parked = breakerTripped || restartsWithoutProgress >= cfg.maxRestartsWithoutProgress;
+  // Only an enrolled stalled project retries. A redirect belongs to a different action path.
+  // A legacy receiver may acknowledge a dropped injection as started, with its reason after the exact intent key.
+  const startedRecord = (a: IntentState) => claims.get(deriveOutcomeKey(a.intentKey, 'started'))?.data;
+  const delivered = (a: IntentState) => {
+    if (a.state !== 'started') return false;
+    if (a.bindingHlc && bindingState?.bindingHlc && compareHlc(a.bindingHlc, bindingState.bindingHlc) !== 0) return false;
+    // A registry recovery proves registration, not that the session received the brief.
+    if (String(startedRecord(a)?.reason ?? '').startsWith('settled-from-registry')) return false;
+    return !['duplicate-wake', 'episode-recently-woken', 'turn-running'].some(reason => a.injectId?.endsWith(':' + a.intentKey + ':' + reason));
+  };
+  const eligible = !!cfg.momentum && cfg.stalledRetries !== false;
+  const observation = cfg.momentumObservation;
+  const boundary = Math.max(...[lastProgressAt, unparkAt, lastCredited >= 0 ? attempts[lastCredited].at : null]
+    .map(at => at ? Date.parse(at) : -Infinity));
+  // Eligibility is about the run, not just the latest verdict. A later check can change
+  // the verdict without establishing progress. Redirects do not advance the wake counter.
+  const hadStall = checks.some(c => c.verdict === 'stalled' && Date.parse(c.at as string) >= boundary);
+  const liveStall = observation?.state === 'stalled' && observation.at >= boundary;
+  const active = observation ? liveStall : last?.verdict === 'stalled';
+  const blocked = bindingState?.pausedBy || bindingState?.closed || last?.verdict === 'waiting-on-user' ||
+    last?.waitFacet || observation?.state === 'waiting';
+  const letters = eligible ? sinceProgress.filter(delivered) : [];
+  const wakes = letters.filter(a => a.action !== 'redirect');
+  const retrying = eligible && (liveStall || hadStall || (!!observation && wakes.length > 0)) &&
+    (wakes.length > 0 || !sinceProgress.some(a => a.action === 'redirect'));
+  const restartsWithoutProgress = retrying ? wakes.length : sinceProgress.length;
+  const breakerTripped = !retrying && inWindow.length > cfg.breakerRestartsPerWeek;
+  const parked = breakerTripped || (!retrying && restartsWithoutProgress >= cfg.maxRestartsWithoutProgress);
 
   const cadenceMs = cfg.checkCadenceHours * 3_600_000;
   const jitter = cfg.jitter === undefined ? 0 : (Math.min(1, Math.max(0, cfg.jitter)) - 0.5) * 0.2; // ±10%
-  const nextCheckAt = last ? new Date(Date.parse(last.at as string) + cadenceMs * (1 + jitter)).toISOString() : null;
+  let nextCheckAt = last ? new Date(Date.parse(last.at as string) + cadenceMs * (1 + jitter)).toISOString() : null;
   const lastAttempt = attempts.length ? attempts[attempts.length - 1] : null;
-  let backoffMs = lastAttempt ? cadenceMs * Math.pow(2, Math.max(0, restartsWithoutProgress - 1)) : 0;
+  let backoffMs = lastAttempt ? cadenceMs * (retrying ? 1 : Math.pow(2, Math.max(0, restartsWithoutProgress - 1))) : 0;
   // The floor (s12 §7): when the interval since the last attempt holds a linked change, the next attempt is allowed
   // floorHours after it. A floor-shortened attempt is one taken inside the full cadence after a progress-followed
   // attempt; past floorWakesPerWeek of those in 7 days the floor is off (the full cadence, never a park).
@@ -1545,7 +1576,31 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
     } else allowedBy = !lastAttempt ? 'none' : floorApplied ? 'floor' : 'backoff';
   }
 
+  // Schedule the check as well as opening the action gate. A failed delivery neither advances the
+  // interval nor moves a delivered wake's deadline. A credited attempt retains its floor or chain.
+  let stalledRetry: ProjectCheckState['stalledRetry'];
+  if (retrying && !blocked && !floorApplied && allowedBy !== 'chain' && (!lastAttempt || !followed(attempts.length - 1))) {
+    const deliveryTime = (a: (typeof attempts)[number]) => {
+      const at = startedRecord(a)?.at;
+      return Date.parse(isIso(at) ? at as string : a.at);
+    };
+    const lastWake = wakes.reduce((t, a) => Math.max(t, deliveryTime(a)), -Infinity);
+    const latest = letters.reduce((t, a) => Math.max(t, deliveryTime(a)), lastWake);
+    // Consecutive corrections back off independently. A wake starts the correction
+    // sequence over. Corrections never increase the wake count or trigger a notice.
+    const corrections = letters.filter(a => a.action === 'redirect' && deliveryTime(a) > lastWake).length;
+    const delay = 30 * 60_000 * 2 ** Math.min(3, Math.max(0, wakes.length - 1, corrections));
+    nextActionAllowedAt = Number.isFinite(latest) ? new Date(latest + delay).toISOString() : null;
+    // When a due check could not deliver, avoid scheduling every subsequent tick in the past.
+    const checked = last ? Date.parse(last.at as string) : observation?.at ?? nowMs;
+    const due = nextActionAllowedAt && (!last || Date.parse(nextActionAllowedAt) > checked)
+      ? nextActionAllowedAt : new Date(checked + 30 * 60_000).toISOString();
+    const reason = observation?.reason || String(last?.note || 'The last check found no verified change in the work.');
+    stalledRetry = { due, reason, ...(active && wakes[2] ? { thirdIntent: wakes[2].intentKey } : {}) };
+    if (!nextCheckAt || due < nextCheckAt) nextCheckAt = due;
+  }
   return {
+    ...(stalledRetry ? { stalledRetry } : {}),
     conversationKey,
     lastCheckAt: last ? (last.at as string) : null,
     lastVerdict: last ? (last.verdict as CosVerdict) : null,

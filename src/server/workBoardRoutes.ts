@@ -273,6 +273,25 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
   };
   deps.exposeBoardRead?.(boardRead);
   const listBoard = (req: Request, res: Response) => {
+    // Resolve only the card's own chat. A source message or project membership is never a binding.
+    if (req.query.forConversation !== undefined) {
+      const svc = gate(res); if (!svc) return;
+      const c = deps.caller(req);
+      if (c.kind === 'session') { res.status(403).json({ error: 'scoped-session-reads-its-own-card-only' }); return; }
+      const viewer = viewerFor(c);
+      if (!viewer) { res.status(401).json({ error: 'unauthorized' }); return; }
+      const key = req.query.forConversation;
+      const cardId = typeof key === 'string' && Object.keys(req.query).length === 1 ? svc.cardIdForConversation(key) : null;
+      const v = cardId && svc.view(cardId);
+      if (!cardId || !v || !v.card.created || v.card.conversationKey !== key || v.card.redacted
+        || v.card.archives.length || isAgentInternalCard(v.card) || !visible(c, viewer, v)
+        || deps.conversationAvailable?.(cardId) !== true) {
+        res.json({});
+        return;
+      }
+      res.json({ cardId, conversationKey: key });
+      return;
+    }
     const source = sourceCardQuery(req.query);
     // Keep the shared Needs-you/Projects board reader independent of public query routing.
     if (source.kind !== 'board') {

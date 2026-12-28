@@ -426,10 +426,12 @@ describe('the page', () => {
   });
 
   it('shows the source link in the card sheet without changing its own conversation link', async () => {
+    reads[`/mobile/chat/app/${card().conversationKey}/messages?limit=30&scope=pool`] = ok({ conversationKey: card().conversationKey, messages: [] });
     reads['/work-board'] = ok(board([card({ source: { conversationKey: 'telegram:142440', messageId: '144556' } })]));
     const { renderWork } = await import(path.join(CONSOLE, 'work.js'));
     const main = mainNode(); await renderWork(main, ctx());
     main.querySelector('.work-open').click();
+    await new Promise(resolve => setTimeout(resolve, 0));
     const links = [...document.querySelectorAll('.sheet a')];
     expect(links.find(a => a.textContent === 'Original message')?.getAttribute('href')).toBe('#/work/chats?c=telegram%3A142440&m=144556');
     expect(links.find(a => a.textContent === 'Open full conversation')).toBeTruthy();
@@ -475,6 +477,7 @@ describe('the page', () => {
   });
 
   it('opening a card shows the fields, evidence, warnings, the proof behind taps and a link to its conversation', async () => {
+    reads[`/mobile/chat/app/${card().conversationKey}/messages?limit=30&scope=pool`] = ok({ conversationKey: card().conversationKey, messages: [] });
     const c = card({
       status: 'claims-done', mayHaveBeenHandedOver: true, mayHaveChangedOn: 'm-studio', mayHaveChangedOnName: 'Mac Studio',
       claim: { id: 'rc1', evidenceIds: ['re1'], needsConfirm: true, at: '2026-11-12T11:00:00Z' },
@@ -489,6 +492,7 @@ describe('the page', () => {
     (main.querySelector('.work-open') as any).click();
     const s = document.querySelector('.sheet').textContent;
     for (const t of ['This may already have been handed over', 'This card may have changed on Mac Studio', 'Paid, order 77', 'Replaced: asked the wrong thing', 'Justin, proved by the console PIN', 'One year is enough.', 'Approval covers this address, not what it serves later', 'Confirm done', 'Remove for good']) expect(s).toContain(t);
+    await new Promise(resolve => setTimeout(resolve, 0));
     const conv = [...document.querySelectorAll('.sheet a')].find((a) => a.textContent === 'Open full conversation');
     expect(conv.getAttribute('href')).toBe('#/work/chats?c=app%3A0b0c0d0e-0f10-5111-8213-141516171819');
   });

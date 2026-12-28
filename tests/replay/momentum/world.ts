@@ -122,9 +122,8 @@ export class ReplayWorld {
   /**
    * The Chief of Staff's journal as far as pacing reads it: an intent and its `executing` and `started` outcomes per
    * accepted wake. No progress check-events are invented: production writes those only from the Chief of Staff's own
-   * check, on its cadence, so the replay's pacing is never faster than production's. Pacing is the real `foldProjectCheckState` with the
-   * real default loop config: cadence-based restart backoff, doubled per attempt without progress, parked after the
-   * configured restarts (§5.3 "the existing restart backoff, park and weekly breaker stay as they are").
+   * check. No stalled verdict is invented either. Without that verdict the replay keeps the normal cadence,
+   * attempt limit and weekly breaker. The live loop tests exercise delivered wakes after a stalled verdict.
    */
   readonly cos: CosUnionEntry[] = [];
   private cosSeq = 0;

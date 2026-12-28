@@ -1,0 +1,53 @@
+{
+  "version": 2,
+  "slug": "group-card-opens-from-chat-stalled-projects-retry",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T10:10:56.701Z",
+  "artifactPath": "upgrades/side-effects/group-card-opens-from-chat-stalled-projects-retry.md",
+  "artifactSha256": "f1105a511ff71d05e05513eafc6d915786984b1d84bfe6d2ab6377d20efca4b6",
+  "coveredFiles": [
+    "dashboard/console/chats.js",
+    "dashboard/console/work.js",
+    "site/src/content/docs/reference/api.md",
+    "site/src/content/docs/reference/session-monitoring-secrets-components.md",
+    "src/commands/server.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/ChiefOfStaffStore.ts",
+    "src/core/MomentumCaptureService.ts",
+    "src/server/projectMomentumRuntime.ts",
+    "src/server/workBoardRoutes.ts",
+    "tests/e2e/chief-of-staff-store-lifecycle.test.ts",
+    "tests/e2e/work-board-alive.test.ts",
+    "tests/integration/chief-of-staff-loop.test.ts",
+    "tests/integration/work-board-routes.test.ts",
+    "tests/replay/momentum/world.ts",
+    "tests/unit/ChiefOfStaffLoop.test.ts",
+    "tests/unit/ChiefOfStaffStore.test.ts",
+    "tests/unit/MomentumCaptureService.test.ts",
+    "tests/unit/chief-of-staff-loop-wiring.test.ts",
+    "tests/unit/console-chats-page.test.ts",
+    "tests/unit/console-work-brief.test.ts",
+    "tests/unit/console-work-model.test.ts",
+    "tests/unit/project-momentum-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One link that reads what the board already knows, a shorter wait worked out from a journal that exists, and two reference pages.",
+  "eli16Path": "upgrades/side-effects/card-opens-from-chat-stalled-projects-retry.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-card-opens-from-chat-stalled-projects-retry.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0eecad7b6b20ad1e71bef44fa3ff7deb74034d5cc404b62f5ba4414bd52ef30d",
+    "excludedPaths": [],
+    "withheldPathCount": 6,
+    "checkedAt": "2026-12-28T10:10:58.262Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
