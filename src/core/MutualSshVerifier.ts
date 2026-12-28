@@ -80,7 +80,8 @@ export class MutualSshVerifier {
         });
         stream.end(`${JSON.stringify(challenge)}\n`);
       }));
-      client.once('error', error => reject(error.message === KEY_REFUSED ? new SshKeyRefusedError(error.message) : error));
+      // ssh2 may report connection loss after the handshake timeout.
+      client.on('error', error => reject(error.message === KEY_REFUSED ? new SshKeyRefusedError(error.message) : error));
       client.connect({
         host: target.host, port: target.port, username: 'instar', privateKey: fs.readFileSync(target.clientPrivateKeyPath),
         readyTimeout: 7_500, hostVerifier: (key: Buffer) => key.equals(expectedHost.getPublicSSH()),

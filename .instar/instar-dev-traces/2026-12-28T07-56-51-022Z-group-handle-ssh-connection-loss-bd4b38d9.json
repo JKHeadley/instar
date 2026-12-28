@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-handle-ssh-connection-loss",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T07:56:51.022Z",
+  "artifactPath": "upgrades/side-effects/group-handle-ssh-connection-loss.md",
+  "artifactSha256": "8fb01b4664aa746e69923dfd284db10dd858d1a184a9a1dbe1353ef806b6723b",
+  "coveredFiles": [
+    "src/core/MutualSshVerifier.ts",
+    "src/core/StandingSshVerifier.ts",
+    "src/recovery/RecoveryClient.ts",
+    "tests/fixtures/ssh-handshake-timeout.ts",
+    "tests/integration/ssh-handshake-timeout.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three isolated processes exercise the real clients and the real SSH library over loopback. No route or new service is introduced.",
+  "eli16Path": "upgrades/side-effects/handle-ssh-connection-loss.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-handle-ssh-connection-loss.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5367613880e94cead8fe12a74695c64aa255c5f4800ee0adc14941cc6670d13e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T07:56:51.413Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
