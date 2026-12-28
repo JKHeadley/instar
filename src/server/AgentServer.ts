@@ -8875,6 +8875,7 @@ export class AgentServer {
           });
           this.conversationEmbeddings = { index, feeder };
           searchDeps.meaning = () => ({ index, embedder, coverage: () => feeder.coverage() });
+          routeCtx.conversationMeaning = { index, embedder };
           feeder.start();
         } catch (err) {
           // @silent-fallback-ok — reported; meaning answers 503 meaning-unavailable and keyword search is unaffected

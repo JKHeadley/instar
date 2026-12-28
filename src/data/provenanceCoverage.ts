@@ -512,6 +512,14 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
       'Judges whether an agent-written Work Board card asks the owner to approve a spec or design without its constitution check result (rule B25). Low volume (agent card writes only); a hold returns the write to the agent with the way through, and every hold or judge outage is logged by name.',
   },
   {
+    decisionPoint: 'answered-before-judge',
+    component: 'AnsweredBeforeJudge',
+    status: 'pending:backlog:decision-quality-enrolment',
+    contentClass: 'content-bearing',
+    reason:
+      'Judges whether the owner has already answered what an outgoing reply asks. Its only outcome is a hint to the sending agent, which may send anyway with a reason; no verdict lets the message go out. Every hint and every override is on the tone-gate decision line under rule B28_ANSWERED_BEFORE.',
+  },
+  {
     decisionPoint: 'never-silent-conversation-judge',
     component: 'ConversationSilenceJudge',
     status: 'pending:backlog:decision-quality-enrolment',

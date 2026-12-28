@@ -47,6 +47,14 @@ export const SESSION_HISTORY_MESSAGE_CHARS = 4096 + BOUNDED_INPUT_MIN_CHARS;
 // Dynamic import for better-sqlite3
 type Database = import('better-sqlite3').Database;
 
+/** One message a person typed himself, with the row directly before it when that is one of the agent's. */
+export interface OwnerReplyRow {
+  messageId: number;
+  text: string;
+  timestamp: string;
+  previous: { messageId: number; text: string } | null;
+}
+
 export interface TopicMessage {
   messageId: number;
   topicId: number;
@@ -1114,6 +1122,28 @@ export class TopicMemory {
       ORDER BY id DESC
       LIMIT ?
     `).all(topicId, at.id, bounded) as unknown[]).reverse().map(mapRow);
+  }
+
+  /**
+   * What one person typed in a topic in a span of time, oldest first, each with the message directly
+   * before it. Forwarded, imported and mirrored rows are not his own words and are left out.
+   */
+  ownerReplies(topicId: number, ownerUid: string, sinceIso: string, beforeIso: string): OwnerReplyRow[] {
+    if (!this.db) return [];
+    const rows = this.db.prepare(`
+      SELECT h.message_id AS messageId, h.text, h.timestamp, q.message_id AS previousId, q.text AS previousText, q.from_user AS previousFromUser
+      FROM messages h
+      LEFT JOIN messages q ON q.id = (
+        SELECT p.id FROM messages p WHERE p.topic_id = h.topic_id AND p.timestamp <= h.timestamp AND p.id <> h.id
+        ORDER BY p.timestamp DESC, p.id DESC LIMIT 1)
+      WHERE h.topic_id = ? AND h.timestamp >= ? AND h.timestamp < ? AND h.from_user = 1
+        AND h.telegram_user_id = ? AND h.forwarded IS NOT 1 AND h.origin IS NULL
+      ORDER BY h.timestamp, h.id
+    `).all(topicId, sinceIso, beforeIso, Number(ownerUid)) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      messageId: Number(r.messageId), text: String(r.text ?? ''), timestamp: String(r.timestamp),
+      previous: r.previousId !== null && r.previousFromUser === 0 ? { messageId: Number(r.previousId), text: String(r.previousText ?? '') } : null,
+    }));
   }
 
   /**
