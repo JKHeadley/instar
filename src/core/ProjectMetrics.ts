@@ -7,6 +7,8 @@
  * There is no default colour. A case no rule covers is grey, and grey never counts as good.
  */
 
+import { checkRun, judgeRun, type RunRule } from './ProjectMetricRuns.js';
+
 export type MetricColour = 'green' | 'amber' | 'red' | 'grey';
 
 export interface ProjectMetric {
@@ -31,16 +33,22 @@ export interface ProjectMetric {
   minCases: number;
   /** The day (YYYY-MM-DD) on which the goal is set. While it stands here `target` is no goal yet, and the number is grey. */
   goalFrom?: string;
+  /** The day (YYYY-MM-DD) the first number is expected; shown only while there is none. One that is no day is not shown. */
+  firstOn?: string;
   /** Who counted by hand, for a number whose program reads a hand count. */
   countedBy?: string;
   /** What one case is called, singular and plural: ['gate opening', 'gate openings']. */
   caseName?: [string, string];
   /** One sentence in the project's own words about what the number does not show. */
   note?: string;
+  /** The goal counts only when held for this many days or weeks in a row (src/core/ProjectMetricRuns.ts). */
+  inARow?: RunRule;
   /** Stands beside the leading number at the top of the page. */
   first?: boolean;
   /** Momentum milestone id -> the value that reaches it. */
   steps?: Record<string, number>;
+  /** The day (YYYY-MM-DD) a step is due, for a step without a milestone of its own. A milestone's date always wins. */
+  stepDays?: Record<string, string>;
 }
 
 export interface MetricReading {
@@ -156,6 +164,11 @@ export function judgeProject(inputs: ReadonlyArray<MetricInput>, now: number): {
   if (counters.some((i) => metrics[i.metric.id].colour !== 'green')) {
     for (const i of inputs) if (i.metric.role !== 'counter' && metrics[i.metric.id].colour === 'green') metrics[i.metric.id] = { ...metrics[i.metric.id], colour: 'amber', why: 'counter-not-green' };
   }
+  // Past its due day a goal that must be held is not green before its row is complete.
+  for (const i of inputs) {
+    const v = metrics[i.metric.id];
+    if (i.metric.inARow && i.metric.role !== 'counter' && v.colour === 'green' && i.due !== null && i.due < now && !judgeRun(inputs, i.metric.id, i.metric.inARow, now)?.done) metrics[i.metric.id] = { ...v, colour: 'amber' };
+  }
   if (!results.length || !counters.length) return { colour: 'grey', decidedBy: null, metrics };
   const decidedBy = results.map((i) => i.metric.id).reduce((a, b) => (SEVERITY[metrics[b].colour] > SEVERITY[metrics[a].colour] ? b : a));
   return { colour: metrics[decidedBy].colour, decidedBy, metrics };
@@ -175,9 +188,11 @@ export function checkDefinitions(defs: ReadonlyArray<ProjectMetric>): string[] {
     if (d.caseName !== undefined && !(Array.isArray(d.caseName) && d.caseName.length === 2 && d.caseName.every((x) => typeof x === 'string' && x.trim()))) out.push(`${d.id}: caseName is one case and several, like ["walk", "walks"].`);
     if (d.note !== undefined && (typeof d.note !== 'string' || !d.note.trim() || d.note.length > 200)) out.push(`${d.id}: the note is one sentence, at most 200 characters.`);
     if (d.countedBy !== undefined && (typeof d.countedBy !== 'string' || !d.countedBy.trim())) out.push(`${d.id}: countedBy names who counted.`);
+    out.push(...checkRun(defs, d));
     if (!Number.isFinite(d.target)) out.push(`${d.id}: the target is not a number.`);
     if (!(d.freshForMinutes >= 15) || !Number.isFinite(d.freshForMinutes)) out.push(`${d.id}: a reading must count for at least 15 minutes.`);
     if (!(d.minCases >= 1) || !Number.isFinite(d.minCases)) out.push(`${d.id}: say how many cases a reading needs, at least one.`);
+    for (const [node, on] of Object.entries(d.stepDays ?? {})) if (!Object.hasOwn(d.steps ?? {}, node) || typeof on !== 'string' || new Date(Date.parse(on) || 0).toISOString().slice(0, 10) !== on) out.push(`${d.id}: stepDays names a day like 2026-01-31 for one of its steps (${node}).`);
     for (const [node, v] of Object.entries(d.steps ?? {})) if (!Number.isFinite(v)) out.push(`${d.id}: the step ${node} has no value.`);
   }
   return out.length ? out : provesColours(defs);

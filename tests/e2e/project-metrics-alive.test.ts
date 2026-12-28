@@ -102,6 +102,25 @@ describe('project metrics are alive', () => {
     expect((await page('telegram:101').expect(200)).body).toMatchObject({ state: 'ok', metrics: [{ id: 'boats', verdict: { value: 7 } }, { id: 'late' }] });
     await page('telegram:102').expect(404);
   });
+  it('a step with a day of its own shows on the page when it was reached', async () => {
+    const program = reader('pears.mjs', 'console.log(JSON.stringify({ value: Number(process.argv[2]), at: new Date().toISOString(), cases: 10 }));');
+    const metric = { id: 'pears', name: 'Pears in', role: 'result', kind: 'climb', unit: 'pears', better: 'up', target: 9, freshForMinutes: 120, minCases: 1, steps: { half: 5 }, stepDays: { half: '2026-12-31' }, reader: { program, args: ['7'] } };
+    fs.writeFileSync(path.join(stateDir, 'project-metrics/telegram-103.json'), JSON.stringify({ conversationKey: 'telegram:103', picture: 'stairs', metrics: [metric, { ...metric, id: 'bruised', name: 'Bruised pears', role: 'counter', kind: 'hold', better: 'down', target: 0, steps: {}, stepDays: undefined, reader: { program, args: ['0'] } }] }));
+    service = startProjectMetrics({ stateDir, projectDir: dir, port: 0, authToken: 'e2e-token', projects: () => [{ key: 'telegram:103', title: 'Pears' }], milestones: () => [] });
+    const page = async () => (await request(server.getApp()).get(`/work/projects/${encodeURIComponent('telegram:103')}/metrics`).set(AUTH).expect(200)).body.metrics;
+    expect((await page())[0].steps[0]).toMatchObject({ nodeId: 'half', reachedAt: null }); expect(await service.tick()).toBe(2);
+    // Reached with the later of the two: the value alone is not enough.
+    const [pears, bruised] = await page(); expect(pears.steps[0].reachedAt).toBe(new Date(Math.max(pears.verdict.measuredAt, bruised.verdict.measuredAt)).toISOString());
+  });
+  it('the days in a row that a program reports stand on the page', async () => {
+    const program = reader('plums.mjs', 'const day = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }; console.log(JSON.stringify({ value: 9, at: new Date().toISOString(), cases: 10, periods: [3, 2, 1].map((n) => ({ end: day(n), value: n === 3 ? 4 : 9, cases: 10 })) }));');
+    const metric = { id: 'plums', name: 'Plums in', role: 'result', kind: 'climb', unit: 'plums', better: 'up', target: 9, freshForMinutes: 120, minCases: 1, steps: {}, inARow: { count: 3, unit: 'day' }, reader: { program } };
+    fs.writeFileSync(path.join(stateDir, 'project-metrics/telegram-104.json'), JSON.stringify({ conversationKey: 'telegram:104', picture: 'stairs', metrics: [metric, { ...metric, id: 'bruised', name: 'Bruised plums', role: 'counter', kind: 'hold', target: 1, inARow: undefined }] }));
+    service = startProjectMetrics({ stateDir, projectDir: dir, port: 0, authToken: 'e2e-token', projects: () => [{ key: 'telegram:104', title: 'Plums' }], milestones: () => [] });
+    expect(await service.tick()).toBe(2);
+    const r = await request(server.getApp()).get(`/work/projects/${encodeURIComponent('telegram:104')}/metrics`).set(AUTH).expect(200);
+    expect(r.body.metrics[0].run).toMatchObject({ n: 2, count: 3, unit: 'day', done: null });
+  });
   it('a reader gets this server\'s key and nothing else of the environment, and a hung one is ended', async () => {
     process.env.PM_E2E_OTHER = 'x';
     const run = readerRunner({ cwd: dir, port: 1, authToken: 'e2e-token', limitMs: 20_000 });
