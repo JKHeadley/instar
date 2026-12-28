@@ -1441,6 +1441,51 @@ describe('Conversations page', () => {
     expect((doc.querySelector('.chat-open-project-in-chat') as HTMLAnchorElement).getAttribute('href')).toBe('#/work/board?project=telegram%3A2');
   });
 
+  it('a chat whose messages lie on a computer that is late keeps loading, then shows them by itself', async () => {
+    const { idb } = await seeded();
+    const row = (messageId: number, text: string) => ({ messageId, text, timestamp: new Date(Date.now() - (10 - messageId) * 60_000).toISOString(), fromUser: true });
+    const late = { failed: [{ machineId: 'm_12345678901234', error: 'deadline' }], readAgainMs: 1000 };
+    const answers = [{ messages: [], pool: late }, { messages: [row(2, 'mine')], pool: late }, { messages: [row(1, 'from the late one'), row(2, 'mine')], pool: { failed: [] } }];
+    const opened: string[] = [];
+    const { doc } = await boot((c) => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [{ id: 9, platform: 'telegram', title: 'Plans', lastActivity: at(), lastPreview: '' }], nextCursor: null } };
+      if (c.url.startsWith('/telegram/topics/9/messages') && c.url.includes('waiting=1')) { opened.push(c.url); return { status: 200, body: { topicId: 9, historyCursorVersion: 2, ...answers[Math.min(opened.length, answers.length) - 1] } }; }
+      return undefined;
+    }, `#/work/chats?c=${encodeURIComponent('telegram:9')}`, idb);
+    const shown = () => [...doc.querySelectorAll('.chat-bubble .chat-text')].map((n) => n.textContent);
+    await vi.waitFor(() => expect(opened).toHaveLength(1), { interval: 5 });
+    await flush();
+    expect(doc.body.textContent).toContain('Loading messages…');
+    expect(doc.body.textContent).not.toContain('Couldn’t check the whole conversation');
+    await vi.waitFor(() => expect(shown()).toEqual(['from the late one', 'mine']), { timeout: 10_000, interval: 50 });
+    expect(opened).toHaveLength(3); // and no more, once every computer has answered
+  }, 20_000);
+
+  it('a late computer neither stops the search for an old message nor leaves messages out', async () => {
+    const { idb } = await seeded();
+    // Every third message lies on the computer that is late. The one looked for is three pages back.
+    const rows = Array.from({ length: 300 }, (_, i) => ({ messageId: i + 1, text: `m${i + 1}`, timestamp: new Date(Date.UTC(2026, 0, 5, 9, i)).toISOString(), fromUser: true }));
+    const late = { failed: [{ machineId: 'm_12345678901234', error: 'deadline' }], readAgainMs: 1000 };
+    let opened = 0;
+    const { doc } = await boot((c) => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (!c.url.startsWith('/telegram/topics/9/messages')) return undefined;
+      const q = new URL(c.url, 'http://localhost').searchParams;
+      const before = Number(q.get('before')) || Infinity;
+      const first = q.get('waiting') === '1' && !opened++;
+      const some = rows.filter((r) => Date.parse(r.timestamp) < before && !(first && r.messageId % 3 === 0)).slice(-50);
+      return { status: 200, body: { topicId: 9, historyCursorVersion: 2, messages: some, pool: first ? late : { failed: [] } } };
+    }, `#/work/chats?c=${encodeURIComponent('telegram:9')}&m=140`, idb);
+    const shown = () => [...doc.querySelectorAll('.chat-bubble .chat-text')].map((n) => n.textContent);
+    await vi.waitFor(() => {
+      expect(opened).toBe(2);
+      expect(shown()).toContain('m140');
+      expect(shown()).toEqual(rows.slice(rows.findIndex((r) => r.text === shown()[0])).map((r) => r.text));
+    }, { timeout: 10_000, interval: 50 });
+    expect(doc.querySelector('.chat-source-target')?.textContent).toContain('Original message');
+  }, 20_000);
+
   it('a plain group with one hierarchy chat is shown as that chat', async () => {
     const { idb } = await seeded();
     const only = { ...worker(3), title: 'Solo group chat' };
