@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-guide-says-reports-could-hold-message-parts",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T22:49:01.808Z",
+  "artifactPath": "upgrades/side-effects/group-guide-says-reports-could-hold-message-parts.md",
+  "artifactSha256": "967dbca9823c5a826d7e15a02895082006b15a5cebbacbfc329627aa12471535",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/data/reportsGuideLines.ts",
+    "src/scaffold/templates.ts",
+    "tests/unit/reports-guides.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One sentence in a guide text and one more pair in an existing list, undone by a revert, with no new authority.",
+  "eli16Path": "upgrades/side-effects/guide-says-reports-could-hold-message-parts.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-guide-says-reports-could-hold-message-parts.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d2b09d9ec9648195020ad8ad9ccccb58d094e7f8568c8dce59d954ed866cb931",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T22:49:02.091Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

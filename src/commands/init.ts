@@ -1673,7 +1673,7 @@ curl -X POST http://localhost:\${INSTAR_PORT:-${port}}/feedback \\
 
 This keeps the report on this machine; it is not sent to the Instar maintainers. Valid types: \`bug\`, \`feature\`, \`improvement\`, \`question\`, \`hallucination\`.
 
-If the owner asks about the fault reports: they went to the people who build Instar. Agents sent them without asking. That has stopped, and the owner needs to do nothing. The newest reports are still in the list on this machine (\`GET /feedback\`; \`forwarded: true\` marks the ones that were sent).
+If the owner asks about the fault reports: they went to the people who build Instar. Agents sent them without asking. Some of them could contain parts of messages. That has stopped, and the owner needs to do nothing. The newest reports are still in the list on this machine (\`GET /feedback\`; \`forwarded: true\` marks the ones that were sent).
 
 **NEVER use \`gh issue\`, \`gh api\`, or GitHub CLI to file issues.** The feedback API is your channel.
 - View submitted feedback: \`curl http://localhost:\${INSTAR_PORT:-${port}}/feedback\`
