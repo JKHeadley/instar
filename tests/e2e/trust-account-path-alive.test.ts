@@ -26,6 +26,7 @@ import { createTrustJourneyRuntime, journalSink } from '../../src/core/trustJour
 import { TRUST_GRANT_KIND_REGISTRATION, TRUST_JOURNEY_STORE_KEY } from '../../src/core/trustJourney/TrustJourneyStore.js';
 import { acceptanceStatement } from '../../src/core/trustJourney/accountPath.js';
 import { trustJourneyBackupFiles } from '../../src/core/BackupManager.js';
+import { HookEventReceiver } from '../../src/monitoring/HookEventReceiver.js';
 
 // The invented files here carry no real signature: every machine answers as one that cannot read signatures.
 vi.mock('../../src/core/trustJourney/taskStep.js', async (original) => ({ ...(await original() as object), signerOf: async () => null }));
@@ -114,6 +115,58 @@ describe('Trust account path E2E (feature is alive)', () => {
           }
         } finally { await server.stop(); }
       }
+    } finally { rig.journal.close(); }
+  });
+
+  it('a conversation may pause the reminder it made, also after a restart, and nothing else', async () => {
+    const { config, stateDir } = mkConfig();
+    const rig = journalRig(stateDir);
+    const trust = new AdaptiveTrust({ stateDir });
+    const update = 'mcp__codex_apps__automations__update';
+    const session = (id: string, tmuxSession: string, subscriptionAccountId: string) => ({ id, name: tmuxSession, tmuxSession, status: 'running', subscriptionAccountId });
+    const notes = path.join(stateDir, 'state', 'own-reminders.json');
+    try {
+      for (const boot of [1, 2]) {
+        // The second start gives the same conversation a new session id, as a real restart does.
+        const sessions = [session(`garden-${boot}`, 'garden', 'account-a'), session(`kitchen-${boot}`, 'kitchen', 'account-a'), session(`moved-${boot}`, 'moved', 'account-b')];
+        const runtime = createTrustJourneyRuntime({
+          stateDir, configPath: path.join(stateDir, 'config.json'), runtimeConfig: config as never, installationId: 'reminder-e2e', sink: rig.sink, adaptiveTrust: trust,
+          autonomyManager: null, trustRecovery: null, telegram: null, slack: null, slackOwnerUserId: () => null, holdsLease: () => true,
+        });
+        const server = new AgentServer({ config, sessionManager: { listRunningSessions: () => sessions, getSession: () => null, getSessionById: (id: string) => sessions.find((s) => s.id === id), setClaudeSessionId: () => {} } as never,
+          state: new StateManager(stateDir), adaptiveTrust: trust, trustAccountPath: runtime, hookEventReceiver: new HookEventReceiver({ stateDir }),
+          operationGate: new ExternalOperationGate({ stateDir, autonomyDefaults: AUTONOMY_PROFILES.collaborative }) });
+        await server.start();
+        try {
+          const post = (route: string, body: object) => request(server.getApp()).post(route).set('Authorization', `Bearer ${AUTH}`).send(body);
+          const make = (who: string, thread: string) => post(`/hooks/events?instar_sid=${who}-${boot}`, { event: 'PostToolUse', session_id: thread, tool_name: 'mcp__codex_apps__automations__create', created_reminder_id: 'reminder-1' });
+          const ask = async (tool_input: object, o: { who?: string; thread?: string; tool?: string; more?: object } = {}) => (await post('/operations/evaluate', { service: 'codex_apps', mutability: 'modify', reversibility: 'reversible',
+            description: 'reminder fixture', tool_name: o.tool ?? update, tool_input, sessionId: `${o.who ?? 'garden'}-${boot}`, sessionName: o.who ?? 'garden', nativeSessionId: o.thread ?? 'conversation-1', ...o.more })).body as { action: string; trust?: { why?: string } };
+          const pause = { jawbone_id: 'reminder-1', is_enabled: false };
+          if (boot === 1) {
+            expect((await ask(pause)).action).toBe('block'); // nobody noted it yet
+            expect((await make('garden', 'conversation-1')).status).toBe(200);
+          }
+          expect((await make('kitchen', 'conversation-2')).status).toBe(200); // a later claim to the same id changes nothing
+          expect(await ask(pause)).toMatchObject({ action: 'proceed', trust: { why: 'own-schedule-pause' } });
+          const refused: Array<[string, Promise<{ action: string }>]> = [
+            ['a new text beside the pause', ask({ ...pause, prompt: 'Something else' })],
+            ['switching it on', ask({ ...pause, is_enabled: true })],
+            ['off as a word', ask({ ...pause, is_enabled: 'false' })],
+            ['an unknown reminder', ask({ ...pause, jawbone_id: 'reminder-2' })],
+            ['another conversation', ask(pause, { who: 'kitchen', thread: 'conversation-2' })],
+            ['the same conversation under another account', ask(pause, { who: 'moved' })],
+            ['deleting it', ask(pause, { tool: 'mcp__codex_apps__automations__delete' })],
+            ['only saying that it is its own', ask(pause, { thread: 'conversation-3', more: { ownReminderPause: true } })],
+          ];
+          for (const [name, answer] of refused) expect((await answer).action, name).toBe('block');
+        } finally { await server.stop(); }
+      }
+      const kept = fs.readFileSync(notes, 'utf-8');
+      expect(JSON.parse(kept)).toHaveLength(1);
+      fs.writeFileSync(notes, kept.slice(1));
+      const { isOwnReminder } = await import('../../src/core/trustJourney/ownReminders.js');
+      expect(isOwnReminder(stateDir, 'reminder-1', { thread: 'conversation-1', account: 'account-a' })).toBe(false); // an unreadable note asks as before
     } finally { rig.journal.close(); }
   });
 
