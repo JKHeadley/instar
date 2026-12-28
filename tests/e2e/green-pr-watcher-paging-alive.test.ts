@@ -11,7 +11,7 @@ import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
 import request from 'supertest'; import { afterEach, expect, it } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { OPEN_PR_LIST_PAGE_SIZE } from '../../src/monitoring/greenPrOpenPrList.js';
-import { AUTO_VERIFY_REQUESTS_PER_PASS, VERIFY_HEAD_STABLE_MS } from '../../src/monitoring/GreenPrAutoMerger.js';
+import { AUTO_VERIFY_REQUESTS_PER_PASS, VERIFY_HEAD_STABLE_MS, mainOnlyUnknown } from '../../src/monitoring/GreenPrAutoMerger.js';
 import { watcherPagingFixture } from '../helpers/watcher-paging-fixture.js';
 
 const clean: Array<() => void> = []; afterEach(() => { for (const fn of clean.splice(0)) fn(); });
@@ -61,4 +61,26 @@ it('started watcher lists past the first 100 open PRs and merges the 155th once'
   f.clock.t += 10 * 60_000;
   expect((await request(f.app).post('/green-pr-automerge/tick')).status).toBe(200);
   expect(f.clears.slice(beforeClear)).toEqual([f.alerts[0].id]);
+});
+
+it("the server's own line asks as if by hand only on a main that is unknown, and only for a head without a record", () => {
+  // The fixture above holds a copy of this line. This case runs the line that is really in server.ts.
+  const source = fs.readFileSync(path.resolve('src/commands/server.ts'), 'utf8');
+  const line = /^ +requestVerify: (\(pr, at\) => svc\.request\(.+\)),$/m.exec(source)?.[1];
+  expect(line).toBeDefined();
+  expect(source).toMatch(/^ +mainState: \(\) => svc\.mainHealth\(\),$/m);
+  const unknown = { state: 'main-suspect', redHead: null, reason: 'boot-unknown' };
+  const at = { head: 'a'.repeat(40), base: 'main' };
+  const explicit = (main: object, record: object | null, where?: typeof at) => {
+    let got: unknown;
+    const svc = { mainHealth: () => main, getRecord: (pr: number, head: string, base: string) => (pr === 7 && head === at.head && base === 'main' ? record : null),
+      request: (pr: number, o: { explicit: boolean }) => { got = [pr, o.explicit]; } };
+    (new Function('svc', 'mainOnlyUnknown', `return ${line}`)(svc, mainOnlyUnknown) as (pr: number, at?: object) => void)(7, where);
+    return got;
+  };
+  expect(explicit(unknown, null, at)).toEqual([7, true]);
+  expect(explicit(unknown, null)).toEqual([7, false]);
+  expect(explicit(unknown, { outcome: 'failure' }, at)).toEqual([7, false]);
+  expect(explicit({ ...unknown, redHead: 'f'.repeat(40) }, null, at)).toEqual([7, false]);
+  expect(explicit({ state: 'healthy', redHead: null, reason: 'green' }, null, at)).toEqual([7, false]);
 });

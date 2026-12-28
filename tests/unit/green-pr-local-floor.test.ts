@@ -16,6 +16,7 @@ import {
   VERIFY_CYCLE_MAX,
   nextVerifySlots,
   parseVerifyCycle,
+  mainOnlyUnknown,
   type GreenPrAutoMergerDeps,
   type GreenPrState,
   type LocalVerifyHook,
@@ -329,6 +330,138 @@ describe('verify requests (§2 "Who starts a verify")', () => {
   });
 });
 
+describe('a new leader asks for a test by itself (28 Dec 2026: the Mini led and never asked)', () => {
+  const unknown = { state: 'main-suspect', redHead: null, reason: 'boot-unknown' };
+
+  it('a suspect main asks only when no red head is named and its state has been read', async () => {
+    const asked = async (health: 'healthy' | 'main-suspect' | 'main-red' | null, mainState?: LocalVerifyHook['mainState'], over: Partial<PrSummary> = {}) => {
+      const h = harness([pr(over)]);
+      const w = new GreenPrAutoMerger(h.deps, cfg);
+      const k = hook({ health });
+      const calls: unknown[][] = [];
+      k.lv.mainState = mainState;
+      k.lv.requestVerify = async (...a) => { calls.push(a); return { ok: true, status: 'queued' }; };
+      w.attachLocalVerify(k.lv);
+      await w.tick();
+      h.clock.t += VERIFY_HEAD_STABLE_MS;
+      await w.tick();
+      return calls;
+    };
+    const withHead = [[100, { head: 'sha100', base: 'main' }]];
+    for (const reason of ['boot-unknown', 'watermark-other-machine', 'lease-foreign', 'lease-epoch-gap', 'unverified-too-long']) {
+      expect(await asked('main-suspect', () => ({ ...unknown, reason })), reason).toEqual(withHead);
+    }
+    expect(await asked('main-suspect', () => ({ ...unknown, reason: 'not-loaded' }))).toEqual([]);
+    expect(await asked('main-suspect', () => ({ ...unknown, redHead: 'f'.repeat(40) }))).toEqual([]);
+    expect(await asked('main-suspect', () => { throw new Error('unreadable'); })).toEqual([]);
+    expect(await asked('main-red', () => ({ state: 'main-red', redHead: 'f'.repeat(40), reason: 'rerun-failed' }))).toEqual([]);
+    expect(await asked(null, () => unknown)).toEqual([]);
+    expect(await asked('healthy', () => ({ state: 'healthy', redHead: null, reason: 'green' }))).toEqual([[100]]);
+    expect(mainOnlyUnknown({ state: 'main-red', redHead: null, reason: 'boot-unknown' })).toBe(false);
+    // Red under the leader before: not tested again only because this machine has no record of it.
+    const red = { failingChecks: [{ name: 'instar/local-verify', completedAt: 1 }] };
+    expect(await asked('main-suspect', () => unknown, red)).toEqual([]);
+    expect(await asked('main-suspect', () => unknown, { failingChecks: [{ name: 'unit', completedAt: 1 }] })).toEqual(withHead);
+  });
+
+  /** A machine that has just started: the clock runs, and nobody calls tick() by hand. */
+  async function started(over: Partial<PrSummary>, run: (x: { h: H; w: GreenPrAutoMerger; k: ReturnType<typeof hook>; prs: PrSummary[]; ticks: () => number }) => Promise<void>, prep?: (h: H) => void) {
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 28, 14, 54, 35) });
+    const prs = [pr(over)];
+    const h = harness(prs);
+    h.state.lastActingEpoch = 0;
+    h.deps.now = () => Date.now();
+    prep?.(h);
+    const w = new GreenPrAutoMerger(h.deps, cfg);
+    const k = hook({ health: 'main-suspect' });
+    k.lv.mainState = () => unknown;
+    const spy = vi.spyOn(w, 'tick');
+    try {
+      w.start();
+      w.attachLocalVerify(k.lv);
+      await run({ h, w, k, prs, ticks: () => spy.mock.calls.length });
+    } finally { w.stop(); vi.useRealTimers(); }
+  }
+  const ago = (min: number) => new Date(Date.UTC(2026, 11, 28, 14, 54, 35) - min * 60_000).toISOString();
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+  it('looks after 30 seconds, asks once a minute later, and leaves the rest to the interval', () => started({ updatedAt: ago(10) }, async ({ h, k, ticks }) => {
+    await pass(29_999);
+    expect(ticks()).toBe(0);
+    await pass(1);
+    expect(h.audits.some((a) => a.event === 'tick-warm-up')).toBe(true);
+    expect(k.requested).toEqual([]);
+    await pass(60_000);
+    expect(k.requested).toEqual([100]);
+    await pass(500_000);
+    expect(ticks()).toBe(2);
+  }));
+
+  it('a head changed three minutes ago is asked for when it is five minutes old', () => started({ updatedAt: ago(3) }, async ({ k }) => {
+    await pass(119_999);
+    expect(k.requested).toEqual([]);
+    await pass(1);
+    expect(k.requested).toEqual([100]);
+  }));
+
+  it.each([['missing', undefined], ['unreadable', 'soon'], ['in the future', ago(-60)]])('a time that is %s counts from the first acting look', (_n, updatedAt) => started({ updatedAt }, async ({ k }) => {
+    await pass(90_000 + VERIFY_HEAD_STABLE_MS - 1);
+    expect(k.requested).toEqual([]);
+    await pass(1);
+    expect(k.requested).toEqual([100]);
+  }));
+
+  it('a head that moved since this machine last led counts from now, even with an old time beside it', () => started({ updatedAt: ago(10) }, async ({ k }) => {
+    await pass(90_000 + VERIFY_HEAD_STABLE_MS - 1);
+    expect(k.requested).toEqual([]);
+  }, (h) => { h.state.headSeen = { 100: { head: 'before', firstSeenAt: 1 } }; }));
+
+  it('a standby asks for nothing, nor does a leader that loses the lead while it looks', async () => {
+    await started({ updatedAt: ago(10) }, async ({ k }) => { await pass(590_000); expect(k.requested).toEqual([]); }, (h) => { h.deps.holdsLease = () => false; });
+    await started({ updatedAt: ago(10) }, async ({ h, k }) => {
+      await pass(30_000);
+      let lead = true;
+      h.deps.holdsLease = () => lead;
+      h.deps.rulesetReviewPolicy = async () => { lead = false; return { reviewsRequired: false, lastPushApprovalRequired: false }; };
+      await pass(60_000);
+      expect(lead).toBe(false);
+      expect(k.requested).toEqual([]);
+    });
+  });
+
+  it('looks again a minute later when a landing is just under way', () => started({ updatedAt: ago(10) }, async ({ h, w, k, ticks }) => {
+    await pass(30_000);
+    const attempt = w as unknown as { inFlight: boolean };
+    attempt.inFlight = true;
+    await pass(240_000);
+    expect(k.requested).toEqual([]);
+    // No round meanwhile: each one would count toward the breaker that pauses every landing.
+    expect(ticks()).toBe(1);
+    expect(h.audits.some((a) => a.event === 'tick-skipped-busy')).toBe(false);
+    attempt.inFlight = false;
+    await pass(60_000);
+    expect(k.requested).toEqual([100]);
+  }));
+
+  it('waits while the floor is not read yet, and does nothing early without the test service', async () => {
+    await started({ updatedAt: ago(10) }, async ({ k, ticks }) => {
+      k.lv.effectiveFloor = () => null;
+      await pass(90_000);
+      expect(ticks()).toBe(0);
+      k.lv.effectiveFloor = () => 'local';
+      await pass(120_000);
+      expect(k.requested).toEqual([100]);
+    });
+    await started({ updatedAt: ago(10) }, async ({ w, ticks }) => {
+      w.stop();
+      w.attachLocalVerify(null);
+      w.start();
+      await pass(599_999);
+      expect(ticks()).toBe(0);
+    });
+  });
+});
+
 describe('mapPr carries baseRefName', () => {
   it('maps the base branch when present and omits it when absent', () => {
     expect(mapPr({ number: 1, headRefName: 'echo/x', headRefOid: 's', baseRefName: 'main' }).baseRefName).toBe('main');
@@ -421,7 +554,8 @@ describe('verify requests — review precheck and ready ordering', () => {
   });
 
   it('maps reviewDecision and createdAt from the list projection', () => {
-    const m = mapPr({ number: 1, headRefName: 'echo/a', headRefOid: 's', reviewDecision: 'APPROVED', createdAt: '2026-10-01T00:00:00Z' });
+    const m = mapPr({ number: 1, headRefName: 'echo/a', headRefOid: 's', reviewDecision: 'APPROVED', createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-02T00:00:00Z' });
+    expect(m.updatedAt).toBe('2026-10-02T00:00:00Z');
     expect(m.reviewDecision).toBe('APPROVED');
     expect(m.createdAt).toBe('2026-10-01T00:00:00Z');
   });
