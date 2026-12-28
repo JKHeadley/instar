@@ -26,7 +26,8 @@ export class StandingSshVerifier {
         error ? reject(error) : resolve();
       };
       const timer = setTimeout(() => finish(new Error('standing-ssh-timeout')), 8_000);
-      client.once('error', error => { clearTimeout(timer); finish(error); });
+      // ssh2 may report connection loss after the handshake timeout.
+      client.on('error', error => { clearTimeout(timer); finish(error); });
       client.once('ready', () => client.exec('printf instar-standing-key-ok', (error, stream) => {
         if (error) { clearTimeout(timer); finish(error); return; }
         let stdout = '';

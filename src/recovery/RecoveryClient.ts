@@ -218,7 +218,8 @@ export class RecoveryClient {
         if (error) reject(error); else resolve(result!);
       };
       const timer = setTimeout(()=>finish(new Error('recovery-ssh-timeout')),20_000);
-      client.once('error',error=>finish(error));
+      // ssh2 may report connection loss after the handshake timeout.
+      client.on('error',error=>finish(error));
       client.once('ready',()=>client.exec(command,(error,stream)=> {
         if (error) { finish(error); return; }
         let output='', refusal='';
