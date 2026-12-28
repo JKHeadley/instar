@@ -17,10 +17,10 @@ every machine that runs an agent server, standby machines included, looks after 
   transcripts over 2 GiB are cleared only when their own switch is on. The cleanup runs in a separate, deadline-supervised child process
   so it can never freeze the agent, and it skips while an npm install or an Xcode build is running.
 - **Then warns.** If space is still low after cleanup, it posts in the "Disk space (all machines)"
-  topic: which machine, how much is free, how fast it is shrinking, what was cleared, what is being
-  kept and why. Under 10% (or 60 GiB), or when the disk is on
-  track to fill within 3 days, it repeats more often. At the floor itself the warning always gets
-  through.
+  topic: which machine, how much is free, since when, what was cleared, what is being
+  kept and why. One shortage is told when it begins, once when it is serious (under 10% or 60 GiB),
+  once when the disk is full, and once when it has been over for a day. Cleaning rounds in between
+  are only recorded. At the floor itself the warning always gets through.
 - **One voice.** Only the machine holding the Telegram lease sends. It reads each machine's due
   post, writes the text from the numbers, and acknowledges it back, so a standby machine never posts
   on its own.

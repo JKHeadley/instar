@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {
-  thresholdsFor, forecast, stepLevel, healCleared, repeatDue, gapAllows, sendRetryDelay, nextRepeatBackoff, REPEAT_RESET_FRACTION,
+  thresholdsFor, forecast, stepLevel, healCleared, repeatDue, gapAllows, sendRetryDelay, nextRepeatBackoff, shortageStep, REPEAT_RESET_FRACTION,
   type Sample, type LevelState, type CadenceState, type Level, type DiskStewardThresholdConfig, type Forecast, type Thresholds,
 } from './diskSteward/levels.js';
 import type { PruneChildResult, WorktreePlan } from './diskStewardMain.js';
@@ -37,6 +37,8 @@ export interface DuePost {
   level: Level;
   critical: boolean;
   episodeStart: number;
+  /** When the shortage began that a person was told about; absent from an older machine. */
+  lowSince?: number;
   stage: number;
   createdAt: number;
   free: number;
@@ -110,6 +112,10 @@ interface PersistedState {
   breaker: number;
   due: DuePost | null;
   lastPost: { at: number; postId: string; level: Level; critical: boolean; free?: number } | null;
+  /** What a person was told about the shortage that is not over yet (§3.5); null = nothing. */
+  told?: { step: 1 | 2 | 3; since: number; betterSince?: number | null } | null;
+  /** Since when the disk is fine again, while the end is still to be told. */
+  okSince?: number | null;
   sizes?: { at: number; partial: boolean; folders: Array<{ name: string; bytes: number }> };
   worktrees?: WorktreePlan;
   wholeDisk?: WholeDiskResult;
@@ -205,7 +211,16 @@ export class DiskSteward {
     try {
       const raw = fs.readFileSync(this.deps.stateFile, 'utf8');
       const parsed = JSON.parse(raw) as PersistedState;
-      if (parsed && parsed.v === 1 && Array.isArray(parsed.samples) && parsed.level && parsed.cadence) return parsed;
+      if (parsed && parsed.v === 1 && Array.isArray(parsed.samples) && parsed.level && parsed.cadence) {
+        const { lastPost: last, samples } = parsed;
+        const total = samples.at(-1)?.total;
+        // A state from before `told`: the last notice counts if it is from this shortage or the day before it, so an update repeats nothing.
+        if (parsed.told === undefined) {
+          parsed.told = parsed.episodePosted && last && total && last.at >= (parsed.episodeStart ?? last.at) - DAY
+            ? { step: last.free === undefined ? 1 : shortageStep(last.free, total, this.deps.thresholds()), since: parsed.episodeStart ?? last.at } : null;
+        }
+        return parsed;
+      }
       this.deps.log({ event: 'state-replaced', reason: 'unrecognized shape' });
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') this.deps.log({ event: 'state-replaced', reason: e instanceof Error ? e.message : String(e) });
@@ -282,9 +297,13 @@ export class DiskSteward {
         this.state.cadence = { lastPostAt: this.state.cadence.lastPostAt, stage: 0, warnBackoff: 1 };
         this.state.breaker = 0;
         this.state.healedAt = null;
+        this.state.okSince = null; // low again within a day: the same shortage goes on
+        // The end was on its way and may have been read although no receipt came: what comes now is told anew.
+        if (this.state.due?.kind === 'recovery') { this.state.due = null; this.state.told = null; }
       }
       if (step.ended) {
         if (this.state.due?.kind === 'alert') this.state.due = null; // an unsent warning is out of date once the disk is fine again
+        this.state.okSince = now;
         this.state.episodeStart = null;
         this.state.episodePosted = false;
         this.state.criticalFirstDone = false;
@@ -293,9 +312,30 @@ export class DiskSteward {
         this.state.healedAt = null;
       }
 
+      // The end is told once the disk stayed fine for a day; ups and downs before that are one shortage (§3.5).
+      if (!episodeActive && this.state.told && !this.state.due && now - (this.state.okSince ??= now) >= DAY) this.state.due = this.basePost(now, 'recovery');
+
       // Before a cycle starts: its own child reads these times.
       this.markCleanup(now, th.warnBelow > m.free);
 
+      const nowStep = shortageStep(m.free, m.total, this.deps.thresholds());
+      // A day without a break better than what was told: if it gets as bad again, that is told again (§3.5).
+      const told = this.state.told;
+      if (told && nowStep >= told.step) told.betterSince = null;
+      else if (told && now - (told.betterSince ??= now) >= DAY) this.state.told = { ...told, step: nowStep, betterSince: null };
+      const waiting = this.state.due;
+      if (episodeActive && waiting) {
+        const toldStep = this.state.told?.step ?? 0;
+        if (nowStep > shortageStep(waiting.free, waiting.total, this.deps.thresholds()) && nowStep > toldStep) {
+          this.state.due = this.basePost(now, 'alert'); // a notice still waiting to be sent never holds back a worse one
+        } else if (waiting.kind === 'alert' && nowStep <= toldStep) {
+          this.state.due = null; // the disk got better before it was sent: nothing new is left to tell
+        } else {
+          // Still to be told: with the figures of this moment, and its own retry time.
+          const { postId, stage, createdAt, failures, nextAttemptAt } = waiting;
+          this.state.due = { ...this.basePost(now, waiting.kind), postId, stage, createdAt, failures, nextAttemptAt };
+        }
+      }
       if (episodeActive && !this.cycleRunning && !this.state.due) {
         const firstCritical = step.criticalEntered && !this.state.criticalFirstDone;
         const urgentRise = (step.rose && step.level === 'escalate') || firstCritical;
@@ -306,7 +346,10 @@ export class DiskSteward {
         const repeat = !rising && this.state.episodePosted && repeatDue(this.state.cadence, step.level, step.critical, now);
         // Healed without a post, but still in the episode once the cleanup interval has passed: try again.
         const unposted = !rising && !this.state.episodePosted && !!this.state.healedAt && now - this.state.healedAt >= this.deps.pruneMinIntervalMs();
-        if ((rising || repeat || unposted) && gapAllows(this.state.cadence, now, urgentRise)) {
+        // Worse than what a person was told. Nothing told yet (a restart during the first cleaning) counts too;
+        // after a healing or a notice dropped unsent the ordinary times hold until it is serious or full.
+        const worse = nowStep > (this.state.told?.step ?? (this.state.episodePosted ? 2 : this.state.healedAt ? 1 : 0));
+        if ((rising || repeat || unposted || worse) && gapAllows(this.state.cadence, now, urgentRise || (worse && nowStep === 3))) {
           if (firstCritical) this.state.criticalFirstDone = true;
           this.pendingCycle = this.cycle({ firstCritical, prevLevel }).catch((e) => this.deps.log({ event: 'cycle-failed', detail: e instanceof Error ? e.message : String(e) }));
         }
@@ -384,11 +427,18 @@ export class DiskSteward {
         this.queueAlert(now, opts.firstCritical);
         return { runId: null };
       }
-      const started = this.deps.runner.start({
-        trigger, dryRun, ...(opts.manual?.cachesOnly ? { cachesOnly: true } : {}),
-        measure: wantsMeasure || !!opts.manual,
-        wholeDisk: wantsWholeDisk, requestedBy: opts.manual?.requestedBy ?? null,
-      });
+      let started: ReturnType<DiskStewardDeps['runner']['start']> = null;
+      try {
+        started = this.deps.runner.start({
+          trigger, dryRun, ...(opts.manual?.cachesOnly ? { cachesOnly: true } : {}),
+          measure: wantsMeasure || !!opts.manual,
+          wholeDisk: wantsWholeDisk, requestedBy: opts.manual?.requestedBy ?? null,
+        });
+      } catch (e) {
+        // A full disk can refuse the run's own record: the notice still goes out below.
+        this.deps.evidence?.('error', 'prune run could not start');
+        this.deps.log({ event: 'prune-start-failed', detail: e instanceof Error ? e.message : String(e) });
+      }
       if (!started) { this.deps.log({ event: 'prune-busy' }); if (!opts.manual) this.queueAlert(now, opts.firstCritical); return { runId: null }; }
       if (!dryRun) this.state.realRunUnproven = true;
       this.deps.evidence?.('fired', `${trigger}${dryRun ? ' dry-run' : ''}`);
@@ -405,7 +455,7 @@ export class DiskSteward {
       const m = this.deps.statfs();
       const after = m ? m.free : free0;
       if (opts.manual) {
-        if (!opts.manual.dryRun || opts.manual.post) this.queueAlert(this.deps.now(), false, 'manual');
+        if (!opts.manual.dryRun || opts.manual.post) this.queueAlert(this.deps.now(), false, 'manual', after);
         return { runId: started.record.runId };
       }
       if (th && after !== null && healCleared(after, th, this.lastForecast?.daysToFloor ?? null)) {
@@ -413,7 +463,7 @@ export class DiskSteward {
         this.state.healedAt = this.deps.now();
         return { runId: started.record.runId };
       }
-      this.queueAlert(this.deps.now(), opts.firstCritical);
+      this.queueAlert(this.deps.now(), opts.firstCritical, 'alert', after);
       return { runId: started.record.runId };
     } finally {
       this.cycleRunning = false;
@@ -457,9 +507,10 @@ export class DiskSteward {
     if (r.categories.some((c) => c.error)) this.deps.evidence?.('error', 'a cleanup category failed');
   }
 
-  private basePost(now: number, kind: DuePost['kind']): DuePost {
+  /** `measured`: the free space read after this round's cleaning; otherwise the last sample. */
+  private basePost(now: number, kind: DuePost['kind'], measured: number | null = null): DuePost {
     const last = this.state.samples.at(-1);
-    const free = last?.free ?? 0;
+    const free = measured ?? last?.free ?? 0;
     const total = last?.total ?? 0;
     const lp = this.state.lastPrune;
     const cleared = lp && !lp.dryRun ? lp.categories.filter((c) => c.bytesFreed > 0).map((c) => ({ category: c.category, bytes: c.bytesFreed })) : [];
@@ -467,7 +518,8 @@ export class DiskSteward {
     return {
       postId: crypto.randomBytes(8).toString('hex'),
       machineId: this.deps.machineId, machineName: this.deps.machineName(),
-      kind, level: this.state.level.level, critical: this.state.level.critical,
+      kind, level: this.state.level.level, critical: kind !== 'recovery' && total > 0 && shortageStep(free, total, this.deps.thresholds()) === 3,
+      lowSince: this.state.told?.since ?? this.state.episodeStart ?? now,
       episodeStart: this.state.episodeStart ?? now, stage: this.state.cadence.stage, createdAt: now,
       free, total, change24h: this.change24h(now, free), daysToFloor: this.lastForecast?.daysToFloor ?? null,
       cleared, cacheReclaimableBytes,
@@ -481,26 +533,22 @@ export class DiskSteward {
     };
   }
 
-  private queueAlert(now: number, _firstCritical: boolean, kind: DuePost['kind'] = 'alert'): void {
-    const post = this.basePost(now, kind);
-    if (kind === 'alert' && this.state.lastPost) {
-      const last = this.state.lastPost;
-      const rank: Record<Level, number> = { ok: 0, warn: 1, escalate: 2 };
+  private queueAlert(now: number, _firstCritical: boolean, kind: DuePost['kind'] = 'alert', measured: number | null = null): void {
+    const post = this.basePost(now, kind, measured);
+    if (kind === 'alert') {
       if (this.state.episodePosted) {
         this.state.cadence.warnBackoff = nextRepeatBackoff(this.state.cadence.warnBackoff, {
           lastPostFree: this.state.cadence.lastPostFree, free: post.free, total: post.total, reclaimable: post.cacheReclaimableBytes,
         });
       }
-      const unchanged = now - last.at < 24 * HOUR
-        && rank[post.level] <= rank[last.level]
-        && (!post.critical || last.critical)
-        && (last.free === undefined || last.free - post.free < REPEAT_RESET_FRACTION * post.total);
-      if (unchanged) {
-        // Cleaning still ran, but no due post is created. Preserve the episode
-        // and advance the cadence so the next round does not restart it.
+      if (this.state.told && shortageStep(post.free, post.total, this.deps.thresholds()) <= this.state.told.step) {
+        // Already told (§3.5): the cleaning ran and the round is recorded, nobody is notified.
+        // The cadence goes on as after a post, so the cleaning keeps its times.
+        const before = this.state.cadence.lastPostFree;
         this.state.episodePosted = true;
         this.state.cadence.lastPostAt = now;
-        this.state.cadence.lastPostFree ??= last.free;
+        if (before == null || post.free > before || before - post.free >= REPEAT_RESET_FRACTION * post.total) this.state.cadence.lastPostFree = post.free;
+        this.deps.log({ event: 'repeat-recorded', level: post.level, free: post.free, total: post.total });
         this.state.due = null;
         return;
       }
@@ -517,8 +565,12 @@ export class DiskSteward {
     const now = this.deps.now();
     if (outcome === 'posted') {
       this.state.lastPost = { at: now, postId, level: due.level, critical: due.critical, free: due.free };
-      this.state.cadence.lastPostAt = now;
-      if (due.kind === 'alert') { this.state.episodePosted = true; this.state.cadence.stage += 1; this.state.cadence.lastPostFree = due.free; }
+      if (due.kind === 'recovery') this.state.told = null;
+      else this.state.cadence.lastPostAt = now;
+      if (due.kind === 'alert') {
+        this.state.told = { step: shortageStep(due.free, due.total, this.deps.thresholds()), since: this.state.told?.since ?? due.episodeStart };
+        this.state.episodePosted = true; this.state.cadence.stage += 1; this.state.cadence.lastPostFree = due.free;
+      }
       this.state.due = null;
       this.sendFailureReported = false;
     } else {
@@ -541,7 +593,8 @@ export class DiskSteward {
         this.deps.log({ event: 'post-dropped', postId, machineId: due.machineId, reason: 'unsent after 24 h' });
         // Counts as attempted, so the next cadence post (with current numbers) replaces it.
         if (due.kind === 'alert') this.state.episodePosted = true;
-        this.state.cadence.lastPostAt = now;
+        if (due.kind === 'recovery') this.state.told = null;
+        else this.state.cadence.lastPostAt = now;
         this.state.due = null;
       }
     }

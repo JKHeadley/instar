@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-28T16:14:50.560Z",
+  "slug": "group-told-once-and-with-a-time",
+  "headCommit": "656a024709f1485fbd138ed9129737243b63bc2e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 221,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/MomentumCheckService.ts",
+      "src/core/MomentumCommandRunner.ts",
+      "src/core/UsageWallRescue.ts",
+      "src/monitoring/DiskSteward.ts",
+      "src/monitoring/DiskStewardPoster.ts",
+      "src/monitoring/diskSteward/levels.ts"
+    ],
+    "addedLines": 151,
+    "deletedLines": 70
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a38680b4f6b872b4007593b281862719ea71cbade38ef4803080497be8cb5bbe",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two remembered fields, one sentence read from the free space, a shorter default wait and two lines in the log.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T16-14-20-333Z-group-told-once-and-with-a-time-7e0c3c7c.json",
+      "hash": "2c6e62a15da7cba82c64336174863ec09712ddec",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-told-once-and-with-a-time.md",
+      "hash": "cbbb0dffbc255562d23867c8a0b25ec3120d4095",
+      "stagedHash": "cbbb0dffbc255562d23867c8a0b25ec3120d4095"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 146
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/MomentumCheckService.ts",
+        "added": 15,
+        "deleted": 3,
+        "baseBlob": "6866441456ad6b3a4f0133221029213e5bc53f96",
+        "stagedBlob": "78d4cb10af6210ec03e94bd3675ce49d472e6d76"
+      },
+      {
+        "path": "src/core/MomentumCommandRunner.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "aeef528e878b16a9659965bfc76abd5c7954bb1f",
+        "stagedBlob": "563ebb0e0e9751129e26b9de0284d491d0fb12c9"
+      },
+      {
+        "path": "src/core/UsageWallRescue.ts",
+        "added": 24,
+        "deleted": 13,
+        "baseBlob": "fd69252a6fa6f32f8da40b031e33f0b634bf20a5",
+        "stagedBlob": "eaaff1d9bcb7c4c8b21f41fb77972b3c4f4f861b"
+      },
+      {
+        "path": "src/monitoring/DiskSteward.ts",
+        "added": 82,
+        "deleted": 29,
+        "baseBlob": "6553907130ab2db4197b075abbdf1c7d47fcbe7f",
+        "stagedBlob": "0ada177d85f41162da7cc1d7ee07c88ccc296aa0"
+      },
+      {
+        "path": "src/monitoring/DiskStewardPoster.ts",
+        "added": 17,
+        "deleted": 22,
+        "baseBlob": "0031b23140e0aeb90d67b4e0a44e13d048b1c8ef",
+        "stagedBlob": "da8b3ed343c3ade1951e6e1d6ae818fd4dcd6bc4"
+      },
+      {
+        "path": "src/monitoring/diskSteward/levels.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "1793a8eea582692ca1771e308d466647760af36f",
+        "stagedBlob": "a5a97544109ee5e0409a80ed7b0ec9d931335f7b"
+      }
+    ]
+  }
+}

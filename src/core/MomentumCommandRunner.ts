@@ -64,7 +64,7 @@ export interface CommandNode {
 
 export type RunOutcome =
   | { ran: true; passed: boolean; exitCode: number | null; artifactHash: string }
-  | { ran: false; couldNotCheck: string; countsTowardStreak: boolean }
+  | { ran: false; couldNotCheck: string; countsTowardStreak: boolean; recorded: boolean }
   | { ran: false; skipped: string };
 
 /** The spec of a `command` check is a JSON argv array, e.g. ["npx","vitest","run","tests/unit/a.test.ts"]. */
@@ -100,8 +100,8 @@ export class MomentumCommandRunner {
   }
 
   private couldNot(node: CommandNode, reason: string, countsTowardStreak = true): RunOutcome {
-    this.record(node, { outcome: 'couldnt-check', reason, countsTowardStreak });
-    return { ran: false, couldNotCheck: reason, countsTowardStreak };
+    const recorded = this.record(node, { outcome: 'couldnt-check', reason, countsTowardStreak });
+    return { ran: false, couldNotCheck: reason, countsTowardStreak, recorded };
   }
 
   private async runOnce(node: CommandNode, opts: { lastResultAt: number | null }): Promise<RunOutcome> {

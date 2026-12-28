@@ -213,6 +213,11 @@ export const WALL_RESCUE_LIMITS: RescueGateLimits = {
   maxMovesPerHour: DEFAULT_MAX_MOVES_PER_HOUR,
 };
 
+function failedMoveWaitMs(failures: number, limits: RescueGateLimits): number {
+  return failures >= limits.breakerThreshold ? limits.breakerHoldMs
+    : Math.min(limits.baseMs * 2 ** (failures - 1), limits.maxBackoffMs);
+}
+
 /**
  * The time gates, pure (the class's only gate, and the self-action ratchet's
  * subject). Failed MOVES drive the breaker and the doubling back-off; after the
@@ -230,11 +235,8 @@ export function decideRescueGate(input: {
 }): 'breaker-open' | 'cooling-down' | 'rate-capped' | null {
   const { failedMoves, lastFailedAtMs, lastCheckAtMs, moveTimesMs, nowMs, limits } = input;
   if (failedMoves > 0 && lastFailedAtMs !== undefined) {
-    if (failedMoves >= limits.breakerThreshold) {
-      if (nowMs - lastFailedAtMs < limits.breakerHoldMs) return 'breaker-open';
-    } else {
-      const backoff = Math.min(limits.baseMs * 2 ** (failedMoves - 1), limits.maxBackoffMs);
-      if (nowMs - lastFailedAtMs < backoff) return 'cooling-down';
+    if (nowMs - lastFailedAtMs < failedMoveWaitMs(failedMoves, limits)) {
+      return failedMoves >= limits.breakerThreshold ? 'breaker-open' : 'cooling-down';
     }
   }
   if (lastCheckAtMs !== undefined && nowMs - lastCheckAtMs < limits.baseMs) return 'cooling-down';
@@ -445,7 +447,12 @@ export class UsageWallRescue {
       const n = (this.consecutiveFailures.get(sessionName) ?? 0) + 1;
       this.consecutiveFailures.set(sessionName, n);
       this.lastFailedAt.set(sessionName, nowMs);
-      if (n === (this.deps.breakerThreshold ?? DEFAULT_BREAKER_THRESHOLD)) {
+      const limits = this.gateLimits();
+      const wait = failedMoveWaitMs(n, limits);
+      if (wait >= 30 * 60_000 && Number.isFinite(new Date(nowMs + wait).getTime())) {
+        this.deps.logger?.log(`[UsageWallRescue] The move for ${sessionName} failed. Automatic retry waits until ${new Date(nowMs + wait).toISOString()}.`);
+      }
+      if (n === limits.breakerThreshold) {
         this.tell(sessionName, WALL_NOTICE_GAVE_UP, nowMs, true);
       }
     } else if (outcome === 'no-room') {
@@ -474,6 +481,16 @@ export class UsageWallRescue {
       .finally(() => { this.noticePending.delete(sessionName); });
   }
 
+  private gateLimits(): RescueGateLimits {
+    return {
+      baseMs: this.deps.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS,
+      maxBackoffMs: this.deps.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS,
+      breakerThreshold: this.deps.breakerThreshold ?? DEFAULT_BREAKER_THRESHOLD,
+      breakerHoldMs: this.deps.breakerHoldMs ?? DEFAULT_BREAKER_HOLD_MS,
+      maxMovesPerHour: this.deps.maxMovesPerHour ?? DEFAULT_MAX_MOVES_PER_HOUR,
+    };
+  }
+
   /** The time-based gates (breaker, back-off, hourly cap) for a session, without side effects. */
   private gate(sessionName: string, nowMs: number): 'breaker-open' | 'cooling-down' | 'rate-capped' | null {
     return decideRescueGate({
@@ -482,13 +499,7 @@ export class UsageWallRescue {
       lastCheckAtMs: this.lastAttemptAt.get(sessionName),
       moveTimesMs: this.attemptTimes,
       nowMs,
-      limits: {
-        baseMs: this.deps.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS,
-        maxBackoffMs: this.deps.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS,
-        breakerThreshold: this.deps.breakerThreshold ?? DEFAULT_BREAKER_THRESHOLD,
-        breakerHoldMs: this.deps.breakerHoldMs ?? DEFAULT_BREAKER_HOLD_MS,
-        maxMovesPerHour: this.deps.maxMovesPerHour ?? DEFAULT_MAX_MOVES_PER_HOUR,
-      },
+      limits: this.gateLimits(),
     });
   }
 
