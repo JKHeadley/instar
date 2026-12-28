@@ -111,25 +111,35 @@ export function decodeFromKeychain(stored: string | null): string | null {
   return stored;
 }
 
+export class MacWorktreeKeyError extends Error {}
+
 function macReadItem(account: string): string | null {
   try {
     const raw = execFileSync('security', [
       'find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account, '-w',
     ], { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 5000 }).trim();
-    return decodeFromKeychain(raw);
-  } catch { return null; }
+    const decoded = decodeFromKeychain(raw);
+    if (!decoded) throw new Error('Empty keychain entry.');
+    return decoded;
+  } catch (error) {
+    // macOS errSecItemNotFound (-25300) exits with status 44. A timeout has no status.
+    if ((error as { status?: number } | null)?.status === 44) return null;
+    throw new MacWorktreeKeyError('Could not read the vault entry from the Mac keychain.');
+  }
 }
 
 function macWriteItem(account: string, value: string): void {
-  // Delete first if exists, then add (security tool doesn't have upsert)
   try {
-    execFileSync('security', ['delete-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account], {
-      stdio: 'pipe', timeout: 5000,
-    });
-  } catch { /* @silent-fallback-ok */ }
-  execFileSync('security', [
-    'add-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account, '-w', encodeForKeychain(value),
-  ], { stdio: 'pipe', timeout: 5000 });
+    execFileSync('security', [
+      'add-generic-password', '-U', '-s', KEYCHAIN_SERVICE, '-a', account, '-w', encodeForKeychain(value),
+    ], { stdio: 'pipe', timeout: 5000 });
+  } catch {
+    // The subprocess error can include its arguments.
+    throw new MacWorktreeKeyError('Could not save the vault entry in the Mac keychain.');
+  }
+  if (macReadItem(account) !== value) {
+    throw new MacWorktreeKeyError('Could not confirm the saved Mac keychain entry.');
+  }
 }
 
 function linuxReadItem(account: string): string | null {
@@ -305,6 +315,11 @@ export class WorktreeKeyVault {
     let keyVersionStr = read(KEYCHAIN_ITEM_KEY_VERSION);
 
     if (!hmacB64 || !signingPriv || !signingPub || !machineId) {
+      // Initial setup writes the version last. A complete legacy set without a
+      // version never enters this branch and retains its version 1 default.
+      if (macOs && keyVersionStr !== null) {
+        throw new MacWorktreeKeyError('The worktree keys in the Mac keychain are incomplete. No keys were replaced.');
+      }
       const fresh = generateFreshMaterial();
       write(KEYCHAIN_ITEM_HMAC, fresh.hmacB64);
       write(KEYCHAIN_ITEM_SIGNING_PRIV, fresh.signingPriv);
