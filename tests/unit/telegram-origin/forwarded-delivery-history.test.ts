@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { forwardedDeliveryHistoryTopic, forwardedDeliveryRow, originMessageHistoryText } from '../../../src/messaging/telegram-origin/ForwardedDeliveryHistory.js';
+import { followedMessageInLog, forwardedDeliveryHistoryTopic, forwardedDeliveryRow, originMessageHistoryText } from '../../../src/messaging/telegram-origin/ForwardedDeliveryHistory.js';
 import type { OriginPreparedBotOperation } from '../../../src/messaging/telegram-origin/TelegramOriginService.js';
 import { lateRecoveredReplyNotice } from '../../../src/messaging/telegram-origin/SessionDeliveryNotice.js';
 
@@ -22,6 +22,13 @@ describe('authored history text shared by direct and forwarded recovery', () => 
     const wire = `${line}\n\nThe earlier reply.`;
     expect(originMessageHistoryText({ body: JSON.stringify({ text: wire }) }, { firstPreparedAt, lateMarkedAt })).toBe(wire);
     expect(originMessageHistoryText({ policy: { text } }, { firstPreparedAt, lateMarkedAt: null })).toBe(text);
+  });
+  it('records the late line that was sent, with the message it names', () => {
+    const firstPreparedAt = 1_000, lateMarkedAt = firstPreparedAt + 7 * 60_000;
+    const line = lateRecoveredReplyNotice(firstPreparedAt, lateMarkedAt, { words: 'Please check the new page', at: 500 })!;
+    expect(line).toContain('It follows the message');
+    expect(originMessageHistoryText({ policy: { text: '**The answer.**' }, body: JSON.stringify({ text: `${line}\n\n<b>The answer.</b>`, parse_mode: 'HTML' }) },
+      { firstPreparedAt, lateMarkedAt })).toBe(`${line}\n\n**The answer.**`);
   });
   it('does not double an old sealed late line or strip a matching line from actual authored prose', () => {
     const firstPreparedAt = 1_000, lateMarkedAt = firstPreparedAt + 7 * 60_000;
@@ -81,7 +88,32 @@ describe('forwardedDeliveryHistoryTopic', () => {
   });
 });
 
+describe('followedMessageInLog', () => {
+  const at = Date.parse('2026-12-20T22:05:00.000Z');
+  const log = { getTopicHistory: (topicId: number) => [{ text: `Question in ${topicId}`, fromUser: true, provenance: 'user', authorship: 'human', forwarded: false, timestamp: new Date(at).toISOString() },
+    { text: 'Got it.', fromUser: false, provenance: 'agent', authorship: 'agent-outbound', timestamp: new Date(at + 5_000).toISOString() }] };
+  const chats = { mainChatId: '-100123', issuesChatId: '-100999' };
+  const find = (chatId: string | null, source: typeof log | null = log) => {
+    expect(typeof followedMessageInLog).toBe('function');
+    return followedMessageInLog(source, chats, { chatId, topicId: '42' }, at + 60_000);
+  };
+  it('reads only the conversation the reply goes to', () => {
+    expect(find('-100123')?.words).toBe('Question in 42');
+    expect(find('-100999')?.words).toBe('Question in 10000000042');
+    for (const chat of ['-100555', null]) expect(find(chat)).toBeNull();
+  });
+  it('names nothing without a log or with an unreadable one', () => {
+    expect(find('-100123', null)).toBeNull();
+    expect(find('-100123', { getTopicHistory: () => { throw new Error('unreadable'); } })).toBeNull();
+  });
+});
+
 describe('wiring', () => {
+  it('server boot gives the origin runtime the lookup of the message a late reply follows', () => {
+    const server = readFileSync(new URL('../../../src/commands/server.ts', import.meta.url), 'utf8');
+    expect(server).toMatch(/telegramOriginBoot\.runtime\.options\.followedMessage = \(destination, firstPreparedAt\) =>/);
+    expect(server).toMatch(/followedMessage: firstPreparedAt => runtime\.options\.followedMessage\?\.\(row\.destination, firstPreparedAt\)/);
+  });
   it('server boot assigns the holder history recorder to the origin runtime', () => {
     const server = readFileSync(new URL('../../../src/commands/server.ts', import.meta.url), 'utf8');
     expect(server).toMatch(/telegramOriginBoot\.runtime\.options\.onForwardedDelivered = row =>/);

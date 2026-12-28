@@ -126,6 +126,8 @@ export interface TelegramOriginRuntimeOptions {
   /** native-conversation-base §3a items 5, 7, 8 — type one line into the running session
    * bound to a reply on THIS machine. True only when the line was injected. */
   injectSessionLine?: (binding: OriginSessionBinding, text: string) => Promise<boolean> | boolean;
+  /** The person's message a late reply was written after, from this machine's own log; null when it is not certain. */
+  followedMessage?: (destination: { chatId?: string | null; topicId?: string | null }, firstPreparedAt: number) => import('./SessionDeliveryNotice.js').FollowedMessage | null;
   /** §3a item 8 — the hub-only attention item for a reply handed back to its author (once per operation). */
   raiseHandBackItem?: (row: HeldOperationRow) => Promise<void> | void;
   /** held-and-startup-parked-send-release §4 — the hub item for retired replies whose author
@@ -767,10 +769,13 @@ export class TelegramOriginRuntime {
       const footer = originFooter(record, record.display);
       const tail = footer ? `\n\n${escapeOriginFooter(footer, typeof params.parse_mode === 'string' ? params.parse_mode : undefined)}` : '';
       const authored = tail && params.text.endsWith(tail) ? params.text.slice(0, -tail.length) : params.text;
-      const text = `${lateLineForParseMode(line, params.parse_mode)}\n\n${authored}`;
-      const next = this.service.runAsRecordedProducer(record, () => this.service.prepareBot({ method: 'sendMessage', accountId: record.destination.accountId,
-        params: { ...params, text }, executionOwnerMachineId: this.options.identity.originMachineId,
+      const prepare = (lateLine: string) => this.service.runAsRecordedProducer(record, () => this.service.prepareBot({ method: 'sendMessage', accountId: record.destination.accountId,
+        params: { ...params, text: `${lateLineForParseMode(lateLine, params.parse_mode)}\n\n${authored}` }, executionOwnerMachineId: this.options.identity.originMachineId,
         policyInput: request.policy ?? originSendPolicyInput(authored), replacement: { firstPreparedAt: first, deadlineAt: op.deadlineAt } }));
+      const followed = this.options.followedMessage?.(record.destination, first) ?? null;
+      let next = prepare(lateRecoveredReplyNotice(first, now, followed) ?? line);
+      // The longer line must never cost the mark: a reply that then needs a second part takes the short one.
+      if (followed && next.admission.children.length !== 1) next = prepare(line);
       if (next.admission.children.length !== 1) throw new Error('late-mark-part-limit');
       this.service.authorizeSendPolicyDispatch(next.record);
       await this.service.recordIntent(next);
