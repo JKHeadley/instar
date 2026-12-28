@@ -105,7 +105,7 @@ describe('FD9 — 503/awareness text no longer claims the removed cause', () => 
       scripts: [],
       secretDrop: null as never,
     }) as { configured: boolean; dryRun: boolean; endpoints: string[] };
-    expect(built.endpoints).toEqual(['GET /decision-quality', 'POST /decision-quality/grade-pass']);
+    expect(built.endpoints).toEqual(['GET /decision-quality', 'POST /decision-quality/grade-pass', 'POST /decision-quality/judged']);
     expect(built.configured).toBe(true); // dev agent → gate resolves live
     expect(built.dryRun).toBe(true); // dryRun defaults TRUE even on dev
     // P10 routes have landed (GET /decision-quality + POST /decision-quality/grade-pass
