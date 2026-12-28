@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-28T00:33:53.098Z",
+  "slug": "group-home-keeps-its-place",
+  "headCommit": "ef17e8e77514cc1944db68f55d09d8c6575690a4",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 101,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/console.js",
+      "dashboard/console/home-model.js",
+      "dashboard/console/needs-strip.js"
+    ],
+    "addedLines": 79,
+    "deletedLines": 22
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "effde77d34556130087a6fe371beecc2817ea3d457dccef8e2b99d64d137676a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One layout rule and one row fewer on one page. No new part, route or setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T00-33-21-368Z-group-home-keeps-its-place-b925fc7c.json",
+      "hash": "e67938b6d0729b496b60faa9aecb1521db00d855",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-home-keeps-its-place.md",
+      "hash": "2d824778fef6ec7de65bbeded1eeb75afdb82b76",
+      "stagedHash": "2d824778fef6ec7de65bbeded1eeb75afdb82b76"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 78
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 209
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 78
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 20
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 137
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 114
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 94
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 64
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 276
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 4574
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2372
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "794a2d41823422ed58d22a388bebc8df7cb93a5d",
+        "stagedBlob": "6a85e76e9c55a7f937c1d16b1856b6cb21c149c4"
+      },
+      {
+        "path": "dashboard/console/console.js",
+        "added": 22,
+        "deleted": 7,
+        "baseBlob": "a1441241202b676528ddbdbba04cfb54d17cb1e7",
+        "stagedBlob": "cbc8e1e2d9e8c87627fccfbf456e2f7f90deaf34"
+      },
+      {
+        "path": "dashboard/console/home-model.js",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "b314266b5b82075ac9c78b285438abcf0d0a6976",
+        "stagedBlob": "e5fc3ff0a94f8c8cd0798409f89981a0efc25187"
+      },
+      {
+        "path": "dashboard/console/needs-strip.js",
+        "added": 38,
+        "deleted": 15,
+        "baseBlob": "14652f592dcbe6ec83232fa7878af91d0c0b6060",
+        "stagedBlob": "54da52ee62605566dad11633b8a39ef78d111bde"
+      }
+    ]
+  }
+}

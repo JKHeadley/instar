@@ -244,6 +244,24 @@ button { font: inherit; color: inherit; }
 .home-details > summary::-webkit-details-marker { display: none; }
 .home-details > summary::after { content: '⌄'; float: right; font-size: 18px; line-height: 15px; }
 .home-details[open] > summary::after { transform: rotate(180deg); }
+/* Home keeps the room of its headline, the first request and the sessions from the first drawing on:
+   late answers of other machines fill it and move nothing below. A long request shows as a preview; it opens with a tap. */
+.home-top { --hero-room: calc(3.18 * clamp(30px, 7.2vw, 46px) + 5.8rem); --hero-gap: var(--s-8); --strip-room: 14rem; display: flex; flex-direction: column; box-sizing: border-box; min-height: calc(var(--s-2) + var(--hero-room) + var(--hero-gap) + var(--strip-room)); }
+.home-top > .home-hero { position: relative; box-sizing: border-box; min-height: var(--hero-room); margin-bottom: var(--hero-gap); }
+.home-hero .hero-issue-link { margin-top: var(--s-2); }
+#homeNeedsStrip { display: flex; flex-direction: column; min-height: var(--strip-room); margin-top: 0; }
+#homeNeedsStrip > :last-child { flex: 1 0 auto; }
+#homeNeedsStrip > .needs-head:last-child { align-items: flex-start; }
+#homeNeedsStrip > .needs-rows .needs-title, #homeNeedsStrip > .needs-rows .needs-why:not(.needs-match) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+#homeNeedsStrip[data-cut] > .needs-rows .needs-instructions { display: none; }
+.home-top:has(> .needs-strip[data-state="ok"]) { justify-content: center; }
+.home-top:has(> #homeNeedsStrip[data-state="ok"]) > * { min-height: 0; margin-block: 0; }
+#homeNeedsStrip[data-state="ok"] > .needs-line { flex: none; border: 0; background: none; padding-inline: 0; }
+.home-details #card-doing { min-height: 26rem; }
+@media (min-width: 900px) {
+  .home-top { --hero-room: calc(2.12 * clamp(30px, 7.2vw, 46px) + 4.2rem); --hero-gap: var(--s-10); --strip-room: 11.75rem; }
+  #homeNeedsStrip > .needs-rows .needs-title { -webkit-line-clamp: 1; }
+}
 .home-status-note { margin: var(--s-4) 0 0; color: var(--text-muted); font-size: 14px; line-height: 1.5; }
 .home-details .home-cols { margin-top: var(--s-4); }
 .card[data-state="attn"] { border-color: var(--attn-line); background: linear-gradient(180deg, var(--attn-wash), transparent 70%), var(--surface); }
