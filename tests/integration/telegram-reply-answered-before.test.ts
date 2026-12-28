@@ -80,7 +80,7 @@ describe('a question the owner has already answered', () => {
   it('goes out with a sentence about what is different now, without a second look, and not without that sentence', async () => {
     const h = await start(); await h.reply(AGAIN); const bare = await h.reply(AGAIN, { toneAdvisoryAck: RULE });
     expect(bare.status).toBe(422); expect(bare.body.error).toBe('tone-gate-advisory-reason-required'); expect(h.sent).toEqual([]); expect(h.looks).toHaveLength(2);
-    const log: string[] = []; const spy = vi.spyOn(process.stderr, 'write').mockImplementation((line) => { log.push(String(line)); return true; }); ends.push(() => spy.mockRestore());
+    const log: string[] = []; const spy = vi.spyOn(console, 'warn').mockImplementation((...line) => { log.push(line.join(' ')); }); ends.push(() => spy.mockRestore());
     const asked = `${AGAIN} This is about the front garden.`;
     expect((await h.reply(asked, { toneAdvisoryAck: RULE, toneAdvisoryAckReason: 'This is about the front garden.' })).status).toBe(200);
     expect(h.sent).toEqual([asked]); expect(h.looks).toHaveLength(2);
