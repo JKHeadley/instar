@@ -1,0 +1,77 @@
+import { describe, it, expect } from 'vitest';
+// @ts-expect-error — a dashboard module without types
+import { alerts, amountText, beside, casesText, colourOf, confirmedText, facts, goalText, headline, inOrder, measuredValue, projectIn, sentence, trend, underText, verdictWords } from '../../dashboard/console/project-metrics-model.js';
+
+const NOW = Date.UTC(2026, 11, 28, 20); const DAY = 86_400_000;
+const m = (o: any = {}) => ({ id: 'a', name: 'Gate opening', role: 'result', kind: 'climb', unit: 'ms', better: 'down', target: 300, due: NOW + DAY, days: [], steps: [], ...o, verdict: { colour: 'amber', why: 'too-early', value: 2400, measuredAt: NOW, progress: 0, estimate: null, ...o.verdict } });
+
+describe('what the metrics page says', () => {
+  it('numbers and goals read without knowing the unit or the good direction', () => {
+    expect([amountText(2400, 'ms'), amountText(80, 'ms'), amountText(67, '%'), amountText(null, '%')]).toEqual(['2.4 s', '80 ms', '67%', '–']);
+    expect([goalText(m()), goalText(m({ unit: '%', target: 0 })), goalText(m({ better: 'up', unit: 'changes', target: 350 })), goalText(m({ better: 'up', unit: 'GB', target: 60 }))]).toEqual(['300 ms or less', '0%', '350 or more', '60 GB or more']);
+  });
+  it('rounding never moves a value onto or across its goal', () => {
+    const at = (value: number, o: any = {}) => measuredValue(m({ ...o, verdict: { value } }));
+    expect([at(250), at(299), at(300), at(301)]).toEqual(['250 ms', '299 ms', '300 ms', '301 ms']);
+    expect([at(1003, { target: 1000 }), at(98.96, { unit: '%', target: 99 }), at(99, { unit: '%', target: 99 })]).toEqual(['1003 ms', '98.96%', '99%']);
+  });
+  it('a number whose goal follows later says so and never shows its placeholder', () => {
+    const f = m({ goalFrom: '2026-12-30', target: 0, verdict: { colour: 'grey', why: 'goal-follows' } });
+    expect([verdictWords(f, NOW), facts(f)]).toEqual(['Goal will be set Dec 30', []]);
+    // The day itself still counts; from the next one on, the page says that the goal is overdue.
+    expect([verdictWords(f, new Date(2026, 11, 30, 23).getTime()), verdictWords(f, new Date(2026, 11, 31, 1).getTime())]).toEqual(['Goal will be set Dec 30', 'Goal was due Dec 30']);
+    expect(verdictWords(m({ goalFrom: '2026-12-30', verdict: { colour: 'grey', why: 'stale' } }), NOW)).toBe('Not measured since Dec 28');
+  });
+  it('says under the picture how many cases there were, and who counted by hand', () => {
+    expect(underText).toBeTypeOf('function');
+    expect(underText(m({ cases: 1, countedBy: 'Ada', confirmed: 'no', caseName: ['walk', 'walks'] }))).toBe('Ada counted this by hand on Dec 28 · 1 walk');
+    expect(underText(m({ cases: 1200, leftOut: 2, confirmed: 'no' }))).toMatch(/^Measured .* · 1,200 cases, 2 left out · measurement method awaits independent review$/);
+    expect(underText(m({ confirmed: 'yes' }))).toMatch(/^Measured [^·]*$/);
+  });
+  it('names the cases of a number, one and several, and says nothing when there are none', () => {
+    const c = (cases: any, o = {}) => casesText(m({ cases, caseName: ['walk', 'walks'], ...o }));
+    expect([c(1), c(33, { leftOut: 2 }), c(null)]).toEqual(['1 walk', '33 walks, 2 left out', null]);
+  });
+  it('puts the numbers marked for the top beside the leading one, never the leading one twice', () => {
+    expect(beside).toBeTypeOf('function');
+    const a = m({ first: true }); const b = m({ id: 'b', first: true }); expect(beside({ metrics: [a, b, m({ id: 'c' })] }, a)).toEqual([b]);
+  });
+  it('a check that fails or was not measured is said beside the result', () => {
+    const c = m({ role: 'counter', kind: 'hold', unit: '%', target: 0, name: 'Missed plants', sentence: '{value} of plants were missed', verdict: { value: 60, colour: 'red', why: 'missed-goal' } });
+    expect(alerts({ state: 'ok', metrics: [m(), c] })).toEqual([{ colour: 'red', text: '60% of plants were missed' }]);
+    expect(alerts({ state: 'ok', metrics: [{ ...c, verdict: { value: null, colour: 'grey', why: 'never-measured' } }] })[0].text).toBe('Missed plants: not measured yet');
+    expect(alerts({ state: 'ok', metrics: [{ ...c, verdict: { value: 0, colour: 'green', why: 'at-target' } }] })).toEqual([]);
+    expect(sentence(m())).toBe('Gate opening: 2.4 s');
+  });
+  it('an unknown colour is grey, and a number on the way never speaks for the project', () => {
+    expect([colourOf('green'), colourOf('blue'), colourOf(undefined)]).toEqual(['green', 'grey', 'grey']);
+    const none = m({ verdict: { value: null, why: 'never-measured', colour: 'grey' } }); const cause = m({ id: 'c', role: 'cause', verdict: { why: 'at-target', colour: 'green' } });
+const page = (colour: string, decidedBy: string | null, metrics: any[]) => ({ state: 'ok', colour, decidedBy, metrics });
+    expect(headline(page('grey', 'a', [none, cause]))).toEqual({ words: 'Gate opening: not measured yet', colour: 'grey', lead: cause });
+    expect(headline(page('amber', 'a', [cause, m()]))).toMatchObject({ words: 'Too early to say', colour: 'amber', lead: { role: 'result' } });
+    expect(headline({ state: 'definition-refused', colour: 'grey', decidedBy: null, metrics: [] })).toMatchObject({ words: 'Not measured yet', lead: null });
+    // Two results: the words belong to the one the colour comes from, on the page and in the overview.
+    const reached = m({ id: 'one', verdict: { value: 250, why: 'at-target', colour: 'green' } }); const worse = m({ id: 'two', verdict: { value: 4000, why: 'worse-than-start', colour: 'red' } });
+    expect(headline(page('red', 'two', [reached, worse]))).toEqual({ words: 'Getting worse', colour: 'red', lead: worse });
+    expect(headline(page('grey', 'a', [reached, none]))).toEqual({ words: 'Gate opening: not measured yet', colour: 'grey', lead: reached });
+    expect([{ confirmed: 'yes' }, { confirmed: 'changed' }, {}].map(confirmedText)).toEqual(['Confirmed by a second reader', 'Program changed, not confirmed again', 'Not confirmed yet']);
+  });
+  it('says stale, a failing check, a missing date and a late forecast', () => {
+    expect(verdictWords(m({ verdict: { why: 'stale' } }))).toMatch(/^Not measured since /);
+    expect(verdictWords(m({ verdict: { why: 'counter-not-green' } }))).toBe('Getting closer, but not proven yet');
+    expect(facts(m({ verdict: { value: 250, why: 'counter-not-green' } })).at(-1)).toEqual({ label: 'Now', value: 'Within target' });
+    const said = (colour: string) => headline({ state: 'ok', colour: 'amber', decidedBy: 'a', metrics: [m({ verdict: { value: 250, why: 'counter-not-green' } }), m({ id: 'c', role: 'counter', verdict: { colour } })] }).words;
+    expect([said('red'), said('grey')]).toEqual(['Goal met, but a check fails', 'Goal met, but not proven yet']);
+    expect(verdictWords(m({ kind: 'hold', verdict: { why: 'missed-goal' } }))).toBe('Above its limit');
+    expect(facts(m({ due: null })).map((f: any) => f.value)).toEqual(['300 ms or less', 'No date', 'Can’t tell yet']);
+    expect(facts(m({ verdict: { estimate: NOW + 3 * DAY } }))[2]).toMatchObject({ late: true });
+    expect(facts(m({ kind: 'hold', better: 'up', unit: '%', target: 99, days: [{ at: 0, value: 99.4 }, { at: DAY, value: 97.8 }] })).map((f: any) => f.value)).toEqual(['99% or more', '97.8%']);
+  });
+  it('a trend needs two days and holds the goal inside the picture; worst projects come first, unmeasured last', () => {
+    expect(trend(m({ days: [{ at: 0, value: 5 }] }), 320, 84)).toBe(null);
+    const t = trend(m({ days: [{ at: 0, value: 3000 }, { at: DAY, value: 900 }] }), 320, 84)!;
+    expect(t.points[0][1]).toBeLessThan(t.points[1][1]); expect(t.goalY).toBe(78);
+    expect(inOrder([{ title: 'a', colour: 'grey' }, { title: 'b', colour: 'green' }, { title: 'c', colour: 'red' }]).map((p: any) => p.title)).toEqual(['c', 'b', 'a']);
+    expect([projectIn('#/work/metrics?project=telegram%3A1234'), projectIn('#/work/metrics')]).toEqual(['telegram:1234', null]);
+  });
+});

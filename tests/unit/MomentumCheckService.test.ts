@@ -139,5 +139,52 @@ describe('review fixes', () => {
     await d.s.tick();
     expect(d.written).toEqual([]);
   });
-});
 
+  describe('metric-reached', () => {
+    const body = nodeBody({ type: 'metric-reached', spec: 'gate#0123456789abcdef' });
+    function setupMeasured() {
+      expect(() => validateNodeRevision(body)).not.toThrow();
+      const hash = acceptanceHash(validateNodeRevision(body));
+      const ready = [rec('milestone-node', body), accepted(body)];
+      const metric = (state: string, newestAt: number | null = null, ok = true) => ({ readMetric: { read: () => (ok ? { ok: true as const, state, fingerprint: 'reading-1' } : { ok: false as const, reason: state }), newestAt: () => newestAt } });
+      const couldNot = rec('check-result', { nodeId: 'n1', acceptanceHash: hash, outcome: 'couldnt-check', reason: 'metric-stale:gate' }, 'server');
+      const failedAt = Number((couldNot.data.hlc as { physical: number }).physical);
+      const run = async (over: Partial<CheckServiceDeps>, entries = ready) => { const x = svc(entries, over); await x.s.tick(); return x.written; };
+      return { hash, ready, metric, couldNot, failedAt, run };
+    }
+
+    it('writes one passed when reached, nothing while still on its way, and only on the lease holder', async () => {
+      const { metric, run } = setupMeasured();
+      const asked: unknown[] = [];
+      expect(await run({ readMetric: { read: (n) => { asked.push(n); return { ok: true, state: 'reached', fingerprint: 'reading-1' }; }, newestAt: () => null } })).toEqual([expect.objectContaining({ passed: true, outcome: 'passed', artifactHash: 'reading-1' })]);
+      expect(asked).toEqual([{ conversationKey: KEY, nodeId: 'n1', spec: 'gate#0123456789abcdef' }]);
+      expect(await run(metric('not-reached'))).toEqual([]);
+      expect(await run({ ...metric('reached'), holdsLease: () => false })).toEqual([]);
+    });
+    it('a pass nobody ruled on is written again for a newer reading, so an expired one doesn\'t hold the node; after a ruling it isn\'t', async () => {
+      const { hash, ready, metric, run } = setupMeasured();
+      const pass = rec('check-result', { nodeId: 'n1', acceptanceHash: hash, passed: true, outcome: 'passed', artifactHash: 'reading-0' }, 'server');
+      const at = Number((pass.data.hlc as { physical: number }).physical);
+      const soon = { now: () => at + 60_000 };
+      expect(await run({ ...metric('reached', at), ...soon }, [...ready, pass])).toEqual([]);
+      expect(await run({ ...metric('reached', at + 1), ...soon }, [...ready, pass])).toEqual([expect.objectContaining({ passed: true, artifactHash: 'reading-1' })]);
+      for (const [verdict, n] of [['not-done', 0], ['couldnt-check', 1]] as const) {
+        const ruling = rec('done-judgment', { kind: 'done', nodeId: 'n1', acceptanceHash: hash, verdict }, 'judge');
+        expect(await run({ ...metric('reached', at + 5), ...soon }, [...ready, pass, ruling])).toHaveLength(n);
+      }
+    });
+    it('what can\'t be told is couldn\'t-check with its reason, also without the metrics service', async () => {
+      const { metric, run } = setupMeasured();
+      expect((await run(metric('metric-stale:gate', null, false)))[0]).toMatchObject({ outcome: 'couldnt-check', reason: 'metric-stale:gate' });
+      expect((await run({}))[0]).toMatchObject({ outcome: 'couldnt-check', reason: 'no-reader:metric-reached' });
+    });
+    it('after couldn\'t-check a newer reading is tried once at once; the same old one waits', async () => {
+      const { hash, ready, metric, couldNot, failedAt, run } = setupMeasured();
+      const soon = { now: () => failedAt + 60_000 };
+      expect(await run({ ...metric('reached', failedAt - 1), ...soon }, [...ready, couldNot])).toEqual([]);
+      expect(await run({ ...metric('reached', failedAt + 1), ...soon }, [...ready, couldNot])).toHaveLength(1);
+      const again = rec('check-result', { nodeId: 'n1', acceptanceHash: hash, outcome: 'couldnt-check', reason: 'metric-stale:gate' }, 'server');
+      expect(await run({ ...metric('reached', failedAt), ...soon }, [...ready, couldNot, again])).toEqual([]);
+    });
+  });
+});

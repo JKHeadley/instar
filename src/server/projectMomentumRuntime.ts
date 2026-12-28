@@ -10,6 +10,8 @@ import type { LinkedProgressScope } from '../core/ChiefOfStaffStore.js';
 import type { InstarConfig, IntelligenceProvider } from '../core/types.js';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
 import { projectMomentumEnabled, s12GateOpen as s12GateOpenFor, s12bGateOpen as s12bGateOpenFor, s10GateOpen as s10GateOpenFor, PROJECT_MOMENTUM_S12_CAPABILITY, PROJECT_MOMENTUM_S12B_CAPABILITY, PROJECT_MOMENTUM_S10_CAPABILITY } from '../core/ProjectMomentumRecords.js';
+import { metricCheckGateOpen, PROJECT_MOMENTUM_METRIC_CHECK_CAPABILITY } from '../core/ProjectMomentumRecords.js';
+import { metricCheckReader, setMetricCheckGate } from './projectMomentumMetricCheck.js';
 import { PURPOSE_REVIEW_CAPABILITY } from '../core/PurposeReviewRecords.js';
 
 /** S11 §12: a purpose-review call's cost in cents from its reported tokens ($3 per million input, $15 per million output). */
@@ -270,6 +272,8 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     const judge = new MomentumJudgeService({
       purposeSuspended: (k) => _pmPurposeSuspended?.(k) ?? new Set<string>(),
       onNodeReleased: (k) => _pmReassess?.(k),
+      metricDefinition: metricCheckReader.definition,
+      metricEvidence: (n) => { const r = metricCheckReader.read(n); return r.ok && r.state === 'reached' ? r.fingerprint : null; },
       enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
       holdsLease: () => (d.holdsLease()),
       readUnion: union,
@@ -733,6 +737,7 @@ export async function startProjectMomentumForServer(args: () => {
     ? () => { const adv = pool.selfReceive(); return s10GateOpenFor(pool.machines(), { machineId: a.selfMachineId, advertises: adv[PROJECT_MOMENTUM_S12_CAPABILITY] === true && adv[PROJECT_MOMENTUM_S12B_CAPABILITY] === true && adv[PROJECT_MOMENTUM_S10_CAPABILITY] === true }); }
     : undefined);
   const s10Server = a.deps.s10Server ?? a.s10Server;
+  setMetricCheckGate(pool ? () => metricCheckGateOpen(pool.machines(), { machineId: a.selfMachineId, advertises: pool.selfReceive()[PROJECT_MOMENTUM_METRIC_CHECK_CAPABILITY] === true }) : null);
   const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen, localJudgmentUnion, purposeAdverts, s12bGateOpen, ...(s10GateOpen ? { s10GateOpen } : {}), ...(s10Server ? { s10Server } : {}), ...(s12b ? { s12b } : {}) });
   (await import('./projectMomentumS10Handle.js')).setProjectMomentumS10(rt.s10);
   a.onReady?.({ freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest, facet: rt.facet, pacing: rt.pacing, ownerWait: rt.ownerWait, ownerFix: rt.ownerFix });

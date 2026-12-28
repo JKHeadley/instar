@@ -83,6 +83,12 @@ describe('planSelfJudgment', () => {
     expect(parseSelfJudgmentRequest({ kind: 'wait', waitId: 'w1', verdict: 'maybe' })).toBeNull();
     expect(parseSelfJudgmentRequest({ kind: 'done', nodeId: '../x y' })).toBeNull();
   });
+  it('a measured milestone waits for the judge, whatever its stored result says', () => {
+    const plan = (type: string) => planSelfJudgment({ view: { waits: [], nodes: [{ nodeId: 'n1', parentId: 'root', checkAccepted: true, checkAcceptedAt: T0 - 60 * MIN, acceptanceHash: 'h1', check: { type } }] }, req: { kind: 'done', nodeId: 'n1' }, outage: openOutage(), now: T0 + MIN, waitCheckIntervalMs: 3 * MIN,
+      previous: () => ({ recheckAt: null, selfKeepExists: false }), checkResults: () => goodDone.checkResults, ownerConfirmsItem: () => false });
+    expect(plan('metric-reached')).toEqual({ ok: false, why: 'measured-only-through-judge' });
+    expect(plan('pr-merged').ok).toBe(true);
+  });
   it('without an outage, nothing is planned', () => {
     expect(base(new MomentumOutageRecorder(), { kind: 'wait', waitId: 'w1', verdict: 'end' })).toEqual({ ok: false, why: 'no-open-outage' });
   });
