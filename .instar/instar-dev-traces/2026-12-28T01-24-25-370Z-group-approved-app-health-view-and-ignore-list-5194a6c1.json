@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-approved-app-health-view-and-ignore-list",
+  "sessionId": "f874a42c-f152-4bd0-9aea-1d1a0243f811",
+  "timestamp": "2026-12-28T01:24:25.370Z",
+  "artifactPath": "upgrades/side-effects/group-approved-app-health-view-and-ignore-list.md",
+  "artifactSha256": "6fbeef10a386d7197cff9c318bf87e745f7ef035089794514116195f7bb4d0b5",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/FileClassifier.ts",
+    "src/core/MachineIdentity.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/ProjectAppStore.ts",
+    "src/data/awareness/project-apps.md",
+    "src/monitoring/probes/PlatformProbe.ts",
+    "src/monitoring/probes/UnlistedFilesProbe.ts",
+    "src/server/ProjectAppsRuntime.ts",
+    "tests/e2e/project-apps-alive.test.ts",
+    "tests/integration/project-app-custom-routes.test.ts",
+    "tests/unit/PlatformProbe.test.ts",
+    "tests/unit/PostUpdateMigrator-gitignore.test.ts",
+    "tests/unit/ProjectAppsRuntime.test.ts",
+    "tests/unit/project-app-custom-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One state read from an answer that was already given, one more check in the existing review, and four lines in the ignore list; no new route or setting.",
+  "eli16Path": "upgrades/side-effects/approved-app-health-view-and-ignore-list.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-approved-app-health-view-and-ignore-list.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ecaee819157b4b91b0c9d5a6d84e9c1afda277995cb633d46e9118eb7a01c3c3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T01:24:26.415Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

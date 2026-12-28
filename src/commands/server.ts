@@ -24604,6 +24604,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         }),
         ...createPlatformProbes({
           tmuxPath,
+          home: config.projectDir,
         }),
       ];
       systemReviewer.registerAll(probes);
@@ -34323,6 +34324,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 builtinAvailable: (appId) => appId === 'maturation-board' && isMaturationBoardEnabled(config),
                 // Part 2: a custom app by its ref (null when custom apps are off or there is no such app).
                 customApp: (appRef) => (_projectAppCustom ? customAppRow(_projectAppCustom, appRef) : null),
+                customAppsOf: (ck) => (_projectAppCustom?.apps() ?? []).filter((a) => a.conversationKey === ck).map((a) => `custom:${a.appId}`),
                 log: (entry) => {
                   projectAppsLog(config.stateDir, entry);
                   // The maturation ladder's evidence (src/data/feature-ladders.json → projectApps.builtin).

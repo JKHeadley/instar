@@ -10,6 +10,8 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createPlatformProbes } from '../../src/monitoring/probes/PlatformProbe.js';
+import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 // ── Platform-conditional suite ─────────────────────────────────────
 
@@ -63,6 +65,53 @@ describe('PlatformProbe', () => {
       for (const probe of probes) {
         expect(probe.prerequisites()).toBe(true);
       }
+    });
+  });
+
+  describe('files git goes through in the home', () => {
+    let home: string;
+    const git = (...args: string[]) => SafeGitExecutor.execSync(args, { cwd: home, operation: 'tests/unit/PlatformProbe.test.ts' });
+    const put = (file: string) => {
+      fs.mkdirSync(path.dirname(path.join(home, file)), { recursive: true });
+      fs.writeFileSync(path.join(home, file), 'x');
+    };
+    const count = async (limit: number) => {
+      const probe = createPlatformProbes({ tmuxPath: '/usr/bin/tmux', home, unlistedFilesLimit: limit }).find((p) => p.id === 'instar.platform.unlisted-files');
+      expect(probe, 'the health view counts the unlisted files').toBeDefined();
+      return probe!.run();
+    };
+
+    beforeEach(() => {
+      home = fs.mkdtempSync(path.join(os.tmpdir(), 'unlisted-files-'));
+      git('init', '-q');
+      fs.writeFileSync(path.join(home, '.gitignore'), 'kept-out/\n');
+      put('listed/one.txt');
+      git('add', '.gitignore', 'listed/one.txt');
+      for (const n of [1, 2, 3, 4]) put(`state/runs/deep/${n}.txt`);
+      for (const n of [1, 2]) put(`state/notes/${n}.txt`);
+      for (const n of [1, 2, 3, 4, 5]) put(`kept-out/${n}.txt`);
+    });
+    afterEach(() => SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'tests/unit/PlatformProbe.test.ts' }));
+
+    it('names the number and the fullest folders when there are too many, and writes to nobody', async () => {
+      const result = await count(5);
+      expect(result.passed).toBe(false);
+      expect(result.error).toContain("6 files in this agent's home are neither in git nor in .gitignore");
+      expect(result.description).toContain('state/runs (4), state/notes (2)');
+      expect(result.description).not.toContain('kept-out');
+      expect(`${result.error} ${result.remediation}`, 'a fault report carries no folder name').not.toContain('state/');
+      expect(result.tier).toBe(3); // only tiers 1 and 2 send a message
+    });
+
+    it('stays quiet at the limit', async () => {
+      const result = await count(6);
+      expect(result.passed).toBe(true);
+      expect(result.diagnostics).toMatchObject({ total: 6, finished: true });
+    });
+
+    it('is given the home by the server', () => {
+      const server = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf-8');
+      expect(server).toMatch(/createPlatformProbes\(\{[^}]*home: config\.projectDir/);
     });
   });
 
