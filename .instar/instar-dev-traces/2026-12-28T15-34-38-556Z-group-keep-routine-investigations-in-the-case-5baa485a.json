@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-keep-routine-investigations-in-the-case",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T15:34:38.556Z",
+  "artifactPath": "upgrades/side-effects/group-keep-routine-investigations-in-the-case.md",
+  "artifactSha256": "3cd91183bc7c9b9b37edb1c8f517118f96d7961f62429dcfdd6cc4b1768204d7",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/monitoring/CorrectionLoopDriver.ts",
+    "src/scaffold/templates/jobs/instar/correction-analyzer.md",
+    "src/scaffold/templates/jobs/instar/failure-callout-investigator.md",
+    "tests/e2e/failure-callout-process-lifecycle.test.ts",
+    "tests/unit/CorrectionLoopDriver.test.ts",
+    "tests/unit/PostUpdateMigrator-preferencesDashboardTab.test.ts",
+    "tests/unit/defaults-on-codex-continuation-and-corrections.test.ts",
+    "tests/unit/failure-callout-job.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Unit tests cover both routing settings, the instructions and repeated guide updates. Integration covers correction routes. The lifecycle test refreshes the managed job and checks a user copy.",
+  "eli16Path": "upgrades/side-effects/keep-routine-investigations-in-the-case.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-keep-routine-investigations-in-the-case.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1ac1c2007601c7a1b5387c11b7af867fa696bdde3c51be082925d66b6d924ea2",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T15:34:39.124Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

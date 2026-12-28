@@ -116,9 +116,17 @@ describe('default failure-callout production lifecycle', () => {
       expect(fs.readFileSync(job, 'utf8')).toContain('4199');
       const manifest = JSON.parse(fs.readFileSync(path.join(root, 'jobs', 'schedule', 'failure-callout-investigator.json'), 'utf8'));
       expect(manifest.enabled).toBe(true);
+      const fork = path.join(root, 'jobs', 'user', path.basename(job));
+      fs.mkdirSync(path.dirname(fork), { recursive: true });
+      const custom = fs.readFileSync(job, 'utf8') + '\nMy own instructions.';
+      fs.writeFileSync(fork, custom);
       fs.writeFileSync(job, 'stale built-in');
       installBuiltinJobs({ agentStateDir: root, packageRoot, port: 4199 });
-      expect(fs.readFileSync(job, 'utf8')).toContain('constitution-gap');
+      const refreshed = fs.readFileSync(job, 'utf8');
+      expect(refreshed).toContain('constitution-gap');
+      expect(refreshed).toContain('Record progress and results only in the case.');
+      expect(refreshed.split('tell the person ONCE')).toHaveLength(2);
+      expect(fs.readFileSync(fork, 'utf8')).toBe(custom);
     } finally { SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'failure-job-install-lifecycle' }); }
   });
 });

@@ -102,7 +102,10 @@ describe('two features that are on by default', () => {
   });
 
   it('a new agent gets the weekly job on, and its gate asks the route that answers 503 while learning is off', () => {
-    const job = fs.readFileSync(path.join(process.cwd(), 'src/scaffold/templates/jobs/instar/correction-analyzer.md'), 'utf-8').split('\n---\n')[0];
+    const fullJob = fs.readFileSync(path.join(process.cwd(), 'src/scaffold/templates/jobs/instar/correction-analyzer.md'), 'utf-8');
+    expect(fullJob.match(/a local finding that the agent follows up itself/g)).toHaveLength(2);
+    expect(fullJob).toContain('policy-relaxation → Attention for one-tap approval');
+    const job = fullJob.split('\n---\n')[0];
     expect(job).toMatch(/^enabled: true$/m);
     expect(job).toMatch(/^gate: .*curl -sf .*preferences.session-context >.dev.null 2>&1"$/m);
   });

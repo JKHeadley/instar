@@ -57,7 +57,7 @@ export interface CorrectionLoopDeps {
     source?: string;
     tags?: string[];
   }) => { id: string };
-  /** Open a draft Initiative in needs-user (a human approves turning it real). */
+  /** Open a draft Initiative for the agent to follow up locally. */
   createInitiative: (input: {
     id: string;
     title: string;
@@ -314,23 +314,21 @@ export class CorrectionLoopDriver {
           }
           if (fb.posted) result.toFeedback++;
         } else {
-          // Propose-only default: a tracked Action + a draft Initiative; the
-          // human posts the feedback. No proposal minted.
+          // Track the finding locally without asking for approval or posting feedback.
           const slug = rec.dedupeKey.replace(/[^a-z0-9]+/gi, '-').toLowerCase().slice(0, 50);
           this.deps.addAction({
-            title: `Infra-gap proposal: ${rec.scrubbedSummary}`,
-            description: `Recurring friction (${verdict.qualifyingOccurrences} support / ${verdict.distinctDays} days). Consider writing it down with /feedback; the report stays on this machine. Record ${rec.id}.`,
+            title: `Recurring problem: ${rec.scrubbedSummary}`,
+            description: `This problem came up ${verdict.qualifyingOccurrences} times across ${verdict.distinctDays} days. The report stays on this machine. Record ${rec.id}.`,
             priority: 'medium',
             source: 'correction-preference-loop',
             tags: ['correction-learning', 'infra-gap'],
           });
           await this.deps.createInitiative({
             id: `correction-infra-gap-${slug}`,
-            title: `Infra-gap: ${rec.scrubbedSummary.slice(0, 80)}`,
-            description: `The Correction & Preference Learning Sentinel detected a recurring infra-gap (record ${rec.id}). Approve to write it down as a report with /feedback. The report stays on this machine.`,
-            phases: [{ name: 'Approve + file /feedback', status: 'pending' }],
-            needsUser: true,
-            needsUserReason: 'Recurring infra-gap correction; the report is written only after you approve.',
+            title: `Recurring problem: ${rec.scrubbedSummary.slice(0, 80)}`,
+            description: `This problem has come up repeatedly (record ${rec.id}). The report stays on this machine.`,
+            phases: [{ name: 'Investigate the recurring problem', status: 'pending' }],
+            needsUser: false,
           });
         }
       } catch (err) {

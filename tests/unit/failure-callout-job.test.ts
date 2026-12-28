@@ -56,6 +56,20 @@ async function admit(records: unknown[], claimStatus = 200, checkStatus = 200, p
   }
 }
 const row = { id: 'failure-1', machineId: 'holder', severity: 'failure-callout', failureState: 'captured' };
+it('assigns the closing reply only to the new repair commitment and records progress in the case', () => {
+  const commitment = body.split('\n4. ')[1].split('\n5. ')[0];
+  const instruction = 'When the repair is installed and seen working, tell the person ONCE in the conversation where they pointed it out: cause and what is different now. After 14 days without a working repair: put it on your own work list with an owner and a day; write to the person only if you had promised a day and it has passed.';
+  expect(commitment).toContain('Only for a new commitment');
+  expect(commitment).toContain(instruction);
+  expect(body.split(instruction)).toHaveLength(2);
+  expect(body.split('\n1. ')[1].split('\n2. ')[0]).toContain('record the stall in the case');
+  expect(body).not.toMatch(/\bpost (?:one |a )?(?:concise |stalled )*(?:progress|report|update)/i);
+  const reporting = body.split('\n6. ')[1];
+  expect(reporting).toContain('Record progress and results only in the case.');
+  expect(reporting).toContain('If the person asks why, answer at once where they asked.');
+  expect(reporting).not.toContain('originating conversation');
+});
+
 describe('failure investigator zero-token admission gate', () => {
   it('does not admit empty queues or old servers ignoring the filter', async () => {
     expect((await admit([])).passed).toBe(false);

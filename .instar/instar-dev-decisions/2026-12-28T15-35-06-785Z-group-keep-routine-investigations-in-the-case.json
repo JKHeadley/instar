@@ -1,0 +1,128 @@
+{
+  "ts": "2026-12-28T15:35:06.785Z",
+  "slug": "group-keep-routine-investigations-in-the-case",
+  "headCommit": "716c29074a5c519d1ccbc78f2c75baf37aa468c3",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 38,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/monitoring/CorrectionLoopDriver.ts",
+      "src/scaffold/templates/jobs/instar/correction-analyzer.md",
+      "src/scaffold/templates/jobs/instar/failure-callout-investigator.md"
+    ],
+    "addedLines": 22,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1ac1c2007601c7a1b5387c11b7af867fa696bdde3c51be082925d66b6d924ea2",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Unit tests cover both routing settings, the instructions and repeated guide updates. Integration covers correction routes. The lifecycle test refreshes the managed job and checks a user copy.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T15-34-38-556Z-group-keep-routine-investigations-in-the-case-5baa485a.json",
+      "hash": "5c530ae3937c9ea26070e90a47a11458808e9d8e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-keep-routine-investigations-in-the-case.md",
+      "hash": "4bc0b564fef024c0c7602b27c208bcbd38b0662a",
+      "stagedHash": "4bc0b564fef024c0c7602b27c208bcbd38b0662a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 102
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 94
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 68
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 135
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 112
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 163
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 498
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "6e103dbc78f1d638b09068ebeda4f99a439d77d8",
+        "stagedBlob": "5670ca192ae9e296b63a1d13b01cb302a4eea08f"
+      },
+      {
+        "path": "src/monitoring/CorrectionLoopDriver.ts",
+        "added": 8,
+        "deleted": 10,
+        "baseBlob": "7c7f94e63dff0aef759d4501563752dc3cd98a31",
+        "stagedBlob": "18c753e7d2334edae396118ab4052250c7d2d58f"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/correction-analyzer.md",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "8fe461593915e364d4a1fdc52b93647f37c88df3",
+        "stagedBlob": "5e4cd049f5b36f023843cc49539073a3a4b44ca7"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/failure-callout-investigator.md",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "0af5f51f5144be45ecaaf433bdb44eb18c0dea6e",
+        "stagedBlob": "21ecfe799d1a7b754604ebb771e258759071485b"
+      }
+    ]
+  }
+}
