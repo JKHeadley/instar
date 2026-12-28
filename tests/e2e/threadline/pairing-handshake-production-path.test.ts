@@ -215,6 +215,52 @@ describe('pairing handshake — production path', () => {
     }
   }, 120_000);
 
+  it('the real server tries an unsent invitation button again with the same button, then tells the session that posted the invitation', async () => {
+    const project = createTempProject();
+    const auth = 'button-auth';
+    const boot = await bootstrapThreadline({
+      agentName: 'heron', ownerName: 'Robin', stateDir: project.stateDir, projectDir: project.dir, port: 4112, relayEnabled: true, relayUrl,
+      getVerifiedPairingConfig: () => ({ enabled: true, dryRun: true, credentialShareEnforced: false }),
+    });
+    const trust = createUnifiedTrustSystem(boot.trustManager!, { stateDir: project.stateDir });
+    const tries: Array<Array<{ text: string; data: string }>> = [];
+    const told: Array<{ session: string; text: string }> = [];
+    const telegram = {
+      onTopicMessage: () => {}, logInboundMessage: () => {}, dispatchAgentMessageHook: async () => false, isAuthorizedSender: () => true,
+      handleForwardedCallback: async () => {},
+      sendToTopic: async () => ({ messageId: 5 }),
+      sendPairingPrompt: async (_topicId: number, _text: string, buttons: Array<{ text: string; data: string }>) => { tries.push(buttons); return null; },
+      answerCallback: async () => {}, getOwnerUserId: () => OWNER, getChatId: () => '-100', getLifelineTopicId: () => 3,
+      getSessionForTopic: (topicId: number) => (topicId === 4343 ? 'poster' : null),
+    };
+    const sessionManager = Object.assign(createMockSessionManager(), {
+      isSessionAlive: (session: string) => session === 'poster',
+      clearInjectionTracker: () => {},
+      injectPasteNotification: (session: string, text: string) => { told.push({ session, text }); return text; },
+    });
+    const server = new AgentServer({
+      config: configFor(project, 'heron', auth), sessionManager: sessionManager as never, state: project.state,
+      handshakeManager: new HandshakeManager(project.stateDir, 'heron'), threadlineRelayClient: boot.relayClient!, unifiedTrust: trust, pairingInvites: boot.pairingInvites!,
+      telegram: telegram as never,
+    } as never);
+    await server.start();
+    try {
+      const post = (route: string, body: unknown) => fetch(`http://127.0.0.1:${portOf(server)}${route}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auth}` }, body: JSON.stringify(body),
+      });
+      const made = await (await post('/threadline/pairing/invites', {})).json() as { message: string };
+      const reply = await post('/telegram/reply/4343', { text: `Send this to the other agent: ${made.message}` });
+      expect(reply.status, await reply.text()).toBe(200);
+      const word = () => told.filter((t) => t.text.includes('[pairing]'));
+      await vi.waitFor(() => expect(word()).toHaveLength(1), { timeout: 70_000, interval: 250 }); // after 5 s and 30 s more
+      expect(word()[0].session).toBe('poster');
+      expect(tries).toHaveLength(3);
+      expect(new Set(tries.map((b) => b[0].data)).size).toBe(1);
+    } finally {
+      await server.stop(); trust.shutdown(); await boot.shutdown(); project.cleanup();
+    }
+  }, 120_000);
+
   it('a POLLING agent (no lifeline, like PP): the Finish tap read by the real TelegramAdapter completes the pairing', async () => {
     // Luna's read of PP, 2026-10-21 13:27 PDT: 1.3.1384, no lifeline, armedBy no-lifeline-ingress.
     // Pairing used to drop the buttons whenever the server polled Telegram itself.

@@ -5350,6 +5350,10 @@ export function createRoutes(ctx: RouteContext): Router {
         if (inboundMessageId) requireTelegramDelivery(receipt);
       },
       answer: (id, text) => ctx.telegram!.answerCallback(id, text),
+      tellSession: (topicId, text) => {
+        const session = ctx.telegram?.getSessionForTopic?.(topicId);
+        if (session && ctx.sessionManager.isSessionAlive(session)) ctx.sessionManager.injectPasteNotification(session, `<system-reminder>[pairing] ${text}</system-reminder>`);
+      },
       unpairPeer: (peerFp) => {
         const trustManager = ctx.unifiedTrust?.trustManager;
         if (!trustManager) return { ok: false as const, reason: 'unpair is unavailable on this agent' };
