@@ -12,7 +12,7 @@ import { PairCredit } from '../../../src/localVerify/pairCredit.js';
 import * as smallPeerMemory from '../../../src/localVerify/smallPeerMemory.js';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { LocalVerifyService, type LocalVerifyServiceSeams, type PrView } from '../../../src/localVerify/LocalVerifyService.js';
 import { computePolicyHash } from '../../../src/localVerify/policy.js';
@@ -734,7 +734,9 @@ describe('coordinator — a second lane beside the preferred peer', () => {
   });
 
   describe('tested on borrowed machines', () => {
-    const program = '/tools/outside.mjs';
+    const program = path.join(os.tmpdir(), `outside-${process.pid}.mjs`);
+    beforeEach(() => fs.writeFileSync(program, '')); // it is there while a server is
+    afterAll(() => fs.rmSync(program, { force: true }));
     const note = { run: 'run-7', files: 3, home: 2, again: 0 };
     const back = (reason: 'outside-red' | 'outside-incomplete'): VerifyRunResult => ({ kind: 'requeue', reason, overlaps: [] });
     /** The setting is on: one other waiting change is enough then. */
@@ -761,6 +763,43 @@ describe('coordinator — a second lane beside the preferred peer', () => {
         expect(c.events('merge-handoff-landing-apart').map((e) => [e.pr, e.survives])).toContainEqual([2, true]);
         // The two were never tested together, and an outside run does not count as the one that did.
         expect((c.svc as unknown as { trust(): { openSurvivors?: number[] } }).trust().openSurvivors).toEqual([2]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('without its program every change goes to the first machine at once, nothing is paused, and with it the lane works at the next look', async () => {
+      fs.rmSync(program);
+      const c = await outside({ prs: [1, 2, 3, 4] });
+      try {
+        expect([c.peerRuns(), c.local()]).toEqual([[1], []]);
+        await c.peerDone(0);
+        expect([c.peerRuns(), c.local(), c.landed]).toEqual([[1, 2], [], [1]]);
+        expect(c.events('second-lane-idle').at(-1)).toMatchObject({ reason: 'no-outside-program' });
+        fs.writeFileSync(program, '');
+        await c.settle();
+        expect(c.local()).toEqual([3]);
+        expect(c.events('outside-paused')).toEqual([]);
+        fs.rmSync(program); // taken away during a run: that run still counts
+        await c.localEnds({ outside: note });
+        await c.peerDone(1);
+        expect(c.landed).toEqual([1, 2, 3]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('a program left behind without its server costs two changes at most until it is put there anew', async () => {
+      const c = await outside({ prs: [1, 2, 3, 4, 5, 6, 7] });
+      const pauses = () => c.events('outside-paused').map((e) => Math.round((Number(e.untilMs) - Date.parse(String(e.ts))) / 3_600_000));
+      try {
+        await c.finish(0, back('outside-incomplete'));
+        await c.settle();
+        c.advance(61 * 60_000);
+        await c.settle();
+        expect(c.spawned).toHaveLength(2);
+        await c.finish(1, back('outside-incomplete'));
+        await c.settle();
+        expect(pauses()).toEqual([1, 24]);
+        fs.utimesSync(program, new Date(), new Date(Date.now() + 5_000)); // the next server
+        await c.settle();
+        expect(c.spawned).toHaveLength(3);
       } finally { c.svc.shutdown(); }
     });
 
@@ -3529,6 +3568,77 @@ describe('a main verify on whichever host is free', () => {
         ...(outcome === 'failure' ? { failures: [{ file: 'tests/unit/broken.test.ts', lane: 'unit', failed: 1, message: 'x' }] } : {}) } as unknown as VerifyRunResult);
     };
 
+    describe('main failed once and has moved on since: the failed files are asked about first, on the newest main', () => {
+      const NEXT = sha('7');
+      const FILE = 'tests/unit/broken.test.ts';
+      type Lane = ReturnType<typeof coordinator>;
+      const input = (c: Lane, i: number) => JSON.parse(fs.readFileSync(c.spawned[i]!.inputPath, 'utf-8')) as { headSha: string; mainFailureFiles?: string[] };
+      /** The complete check of HEAD ends red while `newest` is already on main; its checks by day are left to the clock. */
+      const failedOnce = async (o: { newest?: string; files?: string[]; reasons?: string[] } = {}) => {
+        const c = coordinator({ watermark: KNOWN_AGE });
+        c.svc.setMainCheckByClock(() => true);
+        (c.svc as unknown as { enqueueMain(sha: string, why: 'rerun'): void }).enqueueMain(HEAD, 'rerun');
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        expect(input(c, 0).headSha).toBe(HEAD);
+        const newest = o.newest ?? NEXT;
+        c.seams.baseHead = async () => newest;
+        c.svc.noteMainHead(newest);
+        const files = o.files ?? [FILE];
+        await c.finish(0, { kind: 'record', record: record({ pr: 0, kind: 'main', headSha: HEAD, baseSha: HEAD, machineId: 'coord', outcome: 'failure',
+          startedAt: new Date(c.now() - 10 * 60_000).toISOString(), finishedAt: new Date(c.now()).toISOString() }),
+          reasons: o.reasons ?? ['lane-failed:unit:1', ...files.map((f) => `file-failed:${f}:1`)], overlaps: [], keptWorktree: null,
+          failures: files.map((file) => ({ file, lane: 'unit', failed: 1, message: 'x' })) } as unknown as VerifyRunResult);
+        await c.svc.tick(); await c.runTimers(); await c.flush();
+        return c;
+      };
+      const answer = async (c: Lane, outcome: 'passed' | 'failed' | 'inconclusive', over: Record<string, unknown> = {}) => {
+        const { headSha, mainFailureFiles } = input(c, 1);
+        await c.finish(1, { kind: 'main-focus', headSha, files: mainFailureFiles, outcome, ...over } as unknown as VerifyRunResult);
+        await c.flush(); await c.svc.tick(); await c.runTimers(); await c.flush();
+      };
+
+      it('green there ends the doubt: no repeat of the whole check, and no head is called green by it', async () => {
+        const c = await failedOnce();
+        expect(c.svc.mainHealth()).toMatchObject({ state: 'main-suspect', redHead: HEAD, reason: 'first-failure' });
+        expect(input(c, 1)).toMatchObject({ headSha: NEXT, mainFailureFiles: [FILE] });
+        const before = c.svc.mainHealth().lastGreenHead;
+        await answer(c, 'passed');
+        expect(c.svc.mainHealth()).toMatchObject({ state: 'healthy', redHead: null, lastGreenHead: before });
+        expect(c.spawned).toHaveLength(2);
+        expect((c.svc as unknown as { health: { unverifiedAge(): { oldestUnverifiedAt: number | null } } }).health.unverifiedAge().oldestUnverifiedAt).not.toBeNull();
+        expect(auditsOf(c.stateDir).filter((e) => e.event === 'main-failed-files-result')).toMatchObject([{ failedHead: HEAD, headSha: NEXT, files: [FILE], outcome: 'passed', ended: true }]);
+        c.svc.shutdown();
+      });
+
+      it.each<[string, 'passed' | 'failed' | 'inconclusive', Record<string, unknown>]>([
+        ['red', 'failed', {}],
+        ['no clear answer', 'inconclusive', {}],
+        ['green for other files than asked', 'passed', { files: ['tests/unit/other.test.ts'] }],
+      ])('%s: the whole check is repeated on the old head, as before', async (_name, outcome, over) => {
+        const c = await failedOnce();
+        await answer(c, outcome, over);
+        expect(c.svc.mainHealth()).toMatchObject({ state: 'main-suspect', redHead: HEAD });
+        expect(input(c, 2).headSha).toBe(HEAD);
+        expect(input(c, 2)).not.toHaveProperty('mainFailureFiles');
+        await mainRun(c, 2, 'failure');
+        expect(c.svc.mainHealth()).toMatchObject({ state: 'main-red', redHead: HEAD });
+        c.svc.shutdown();
+      });
+
+      it.each<[string, Parameters<typeof failedOnce>[0]]>([
+        ['main has not moved on', { newest: HEAD }],
+        ['a file did not run at all', { reasons: ['lane-failed:unit:1', `file-failed:${FILE}:1`, 'file-not-run:tests/e2e/x.test.ts'] }],
+        ['another kind of test failed without naming a file', { reasons: ['lane-failed:unit:1', `file-failed:${FILE}:1`, 'lane-failed:e2e:1'] }],
+        ['more than five files failed', { files: Array.from({ length: 6 }, (_, i) => `tests/unit/broken${i}.test.ts`) }],
+      ])('is not asked when %s', async (_name, how) => {
+        const c = await failedOnce(how);
+        expect(input(c, 1).headSha).toBe(HEAD);
+        expect(input(c, 1)).not.toHaveProperty('mainFailureFiles');
+        c.svc.shutdown();
+      });
+    });
+
     async function localConfirmation(known = true) {
       const c = coordinator();
       c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: true }));
@@ -3687,6 +3797,118 @@ describe('a main verify on whichever host is free', () => {
       c.svc.shutdown();
     });
 
+    describe("mainOnPeers 'day': by day a full check of main belongs to the preferred machine", () => {
+      const UNKNOWN = { state: 'main-suspect', redHead: null, reason: 'unverified-too-long' };
+      const mains = (c: ReturnType<typeof coordinator>) => c.peer.runs().filter((r) => r.kind === 'main');
+      /** The peer's finished run of main, begun now by this test's clock. */
+      const ran = (c: ReturnType<typeof coordinator>, over: Partial<LocalVerifyRecord> = {}) => { const r = mainRecord(mains(c)[0]!, { startedAt: new Date(c.now()).toISOString(), finishedAt: new Date(c.now() + 30_000).toISOString(), ...over }); c.peer.setResult(() => ({ state: 'done', record: r })); };
+      const queued = (c: ReturnType<typeof coordinator>) => c.svc.snapshot().queue.filter((e) => e.kind === 'main').map((e) => !!e.remote);
+      /** The setting is 'day', this machine is free, and it is `hour` o'clock here. */
+      const at = async (hour: number, watermark?: Record<string, unknown>, setting: boolean | 'day' = 'day') => {
+        const c = coordinator({ watermark });
+        c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: true }));
+        c.svc.setPeerWiring({ mainOnPeers: () => setting });
+        c.svc.setMainCheckByClock(() => true);
+        const clock = async (h: number, minute = 0) => {
+          const next = new Date(c.now()); next.setHours(h, minute, 0, 0);
+          if (next.getTime() <= c.now()) next.setDate(next.getDate() + 1);
+          c.advance(next.getTime() - c.now());
+          await c.svc.tick(); await c.runTimers(); await c.flush();
+        };
+        await clock(hour);
+        return { c, clock };
+      };
+
+      it('main is only unknown: the peer gets it, this machine stays free, and its green ends the doubt', async () => {
+        const { c } = await at(10, UNKNOWN);
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        expect(mains(c).map((r) => r.headSha)).toEqual([HEAD]);
+        expect(c.spawned).toHaveLength(0);
+        ran(c);
+        c.advance(60_000); await c.svc.tick(); await c.flush();
+        expect(c.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: HEAD });
+        c.svc.shutdown();
+      });
+
+      it('its red makes main suspect, never red, and this machine repeats that head itself', async () => {
+        const { c } = await at(10, UNKNOWN);
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        ran(c, { outcome: 'failure' });
+        c.advance(60_000); await c.svc.tick(); await c.flush(); await c.runTimers();
+        expect(c.svc.mainHealth()).toMatchObject({ state: 'main-suspect', redHead: HEAD });
+        expect(mains(c)).toHaveLength(1);
+        expect(c.spawned).toHaveLength(1);
+        c.svc.shutdown();
+      });
+
+      it.each([
+        ['a head that failed', 10, { ...UNKNOWN, redHead: HEAD, reason: 'first-failure' }, 'day'],
+        ['the night', 22, UNKNOWN, 'day'],
+        ['the switch at true', 10, UNKNOWN, true],
+        ['the switch at false', 10, UNKNOWN, false],
+      ] as const)('%s keeps the check here, as before', async (_name, hour, watermark, setting) => {
+        const { c } = await at(hour, watermark, setting);
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        expect(mains(c)).toHaveLength(0);
+        expect(c.spawned).toHaveLength(1);
+        c.svc.shutdown();
+      });
+
+      it('that machine is away: the check waits, and starts here in the evening', async () => {
+        const { c, clock } = await at(10, UNKNOWN);
+        c.peer.setStatus(null);
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        await clock(20, 59);
+        expect(queued(c)).toEqual([false]);
+        expect(c.spawned).toHaveLength(0);
+        await clock(21, 1);
+        expect(c.spawned).toHaveLength(1);
+        c.svc.shutdown();
+      });
+
+      it('a run sent before nine in the evening still counts when it ends after nine', async () => {
+        const { c, clock } = await at(20, UNKNOWN);
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        ran(c);
+        await clock(21, 0);
+        expect(c.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: HEAD });
+        expect(c.spawned).toHaveLength(0);
+        c.svc.shutdown();
+      });
+
+      it('one green is enough for the day: later landings start no other check, and the nightly one stays here', async () => {
+        const { c, clock } = await at(9, UNKNOWN);
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        ran(c);
+        c.advance(60_000); await c.svc.tick(); await c.flush();
+        for (const hour of [12, 16, 20, 23]) { c.svc.noteMainHead(sha(String(hour % 9 + 1)), false); await clock(hour); }
+        expect(mains(c)).toHaveLength(1);
+        expect(c.spawned).toHaveLength(0);
+        await clock(2, 1);
+        expect(mains(c)).toHaveLength(1);
+        expect(c.spawned).toHaveLength(1);
+        c.svc.shutdown();
+      });
+
+      it('takes the place between two changes, when that machine is still busy from the last one', async () => {
+        const { c } = await at(10, UNKNOWN);
+        c.svc.setPeerWiring({
+          peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042', takesWorkWhenBusy: true }],
+          peerFit: () => ({ eligible: false, reason: 'machine-busy', score: 3 }),
+        });
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        expect(mains(c)).toHaveLength(1);
+        c.svc.shutdown();
+      });
+    });
+
     it('a coordinator with no local anchor (fresh lease holder) never sends main to a peer', async () => {
       const c = coordinator({ mainOnPeers: true, noAnchor: true });
       c.setForeignHolders([9001]);
@@ -3817,6 +4039,52 @@ describe('a main verify on whichever host is free', () => {
         expect(mainRuns()).toBe(atTen);
         await wait(10);
         expect(mainRuns()).toBe(1);
+      });
+
+      // 28 Dec 2026: the change behind the landing was green on a main that held it, but GitHub's answer came
+      // 1.3 seconds after this machine had begun to test the whole of main once more.
+      it.each([
+        ['is the proof when its main held the landing', { holds: true }, 0],
+        ['is none when its main did not hold it', { holds: false }, 1],
+        ['is none when it is red', { holds: true, outcome: 'failure' }, 1],
+        ['is none when GitHub cannot say what became of the landing', { holds: true, unread: true }, 1],
+        ['is none when GitHub does not answer for twenty minutes', { holds: true, silent: true }, 1],
+      ] as const)('a complete run that began after the landing and has ended %s', async (_what, run, runsOfMain) => {
+        const o: { holds: boolean; outcome?: 'failure'; unread?: boolean; silent?: boolean } = run;
+        const { c, trust, wait, mainRuns } = await landed();
+        let answer = (): void => {};
+        const asked = new Promise<void>((resolve) => { answer = resolve; });
+        c.seams.landingOf = async () => { await asked; return o.unread ? null : { state: 'merged', sha: HEAD }; };
+        await wait(1);
+        await c.svc.request(1);
+        await c.runTimers();
+        const sent = c.peer.runs().at(-1)!;
+        expect(sent).toMatchObject({ pr: 1 });
+        c.seams.mergedPrOnMain = async (pr, main) => o.holds && pr === 7 && main === sent.baseSha;
+        await wait(10);
+        expect(mainRuns()).toBe(0); // it is still under way
+        const lanes = LANES.filter((l) => l.gating).map((l) => ({ ...record().lanes[0]!, name: l.name }));
+        const at = (minutes: number) => new Date(c.now() + minutes * MIN).toISOString();
+        const done = record({
+          pr: sent.pr, headSha: sent.headSha, baseSha: sent.baseSha, lanes, startedAt: at(-9), finishedAt: at(0),
+          attempt: { id: sent.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 }, ...(o.outcome ? { outcome: o.outcome } : {}),
+        });
+        c.peer.setResult((id) => (id === sent.attemptId ? { state: 'done', record: done } : { state: 'running' }));
+        await wait(1);
+        await wait(1);
+        expect(c.svc.getRecord(1, sent.headSha, 'main')).toMatchObject({ outcome: o.outcome ?? 'success' });
+        expect(mainRuns()).toBe(o.outcome ? 1 : 0); // a green one: GitHub is asked first
+        if (!o.silent) answer();
+        await c.flush();
+        await wait(1);
+        if (o.silent) {
+          expect(mainRuns()).toBe(0);
+          await wait(6);
+        }
+        expect(mainRuns()).toBe(runsOfMain);
+        expect(trust.openSurvivors).toEqual(runsOfMain ? [7] : []);
+        await wait(60);
+        expect(mainRuns()).toBe(runsOfMain);
       });
 
       it('starts nothing while the landing\'s commit is not named or the list cannot be read, and writes the second down once', async () => {
