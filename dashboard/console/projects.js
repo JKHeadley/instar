@@ -7,7 +7,7 @@
 // SAFETY: every server value goes through textContent via el(); links are console hash routes only.
 
 import { el, askPin, operatorSession, operatorSessionRemainingMs, forgetOperatorSession } from './ui.js';
-import { projectsView, milestonesView, appPath, appNavigation, checkAnswerWords } from './projects-model.js';
+import { projectsView, milestonesView, milestoneCheck, appPath, appNavigation, checkAnswerWords } from './projects-model.js';
 import { sendPageAct, PAGE_SIGN_IN } from './owner-send.js';
 import { requestId } from './conversation-write-continuity.js';
 
@@ -77,6 +77,12 @@ function watchUnlock() {
 function milestonesBox(p) {
   const box = el('div', { class: 'project-milestones' });
   let turn = 0, byPin = false; // An answer counts only for the turn that asked; a lock or a closed row starts another.
+  const condition = (milestone) => {
+    const item = milestoneCheck(p, milestone);
+    if (!item) return null;
+    const label = item.mark === 'pass' ? 'Check passed' : 'Done when';
+    return el('div', { class: 'need-sub milestone-condition', text: `${label} · ${item.text}` });
+  };
   const draw = (v) => {
     if (!v) { box.replaceChildren(); return; }
     const note = v.note ? el('p', { class: 'need-sub', text: v.note }) : null;
@@ -94,7 +100,8 @@ function milestonesBox(p) {
       el('span', { text: m.title }),
       el('div', { class: 'project-dates' },
         el('span', { class: 'need-sub', text: m.target }),
-        m.text ? el('details', {}, el('summary', { class: 'link-btn', text: m.forecast }), el('p', { class: 'need-sub', text: m.text })) : el('span', { class: 'need-sub', text: m.forecast }))))), ...(note ? [note] : []));
+        m.text ? el('details', {}, el('summary', { class: 'link-btn', text: m.forecast }), el('p', { class: 'need-sub', text: m.text })) : el('span', { class: 'need-sub', text: m.forecast })),
+      condition(m)))), ...(note ? [note] : []));
   };
   /** True once the owner's view is drawn. */
   const load = async () => {

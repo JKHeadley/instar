@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-28T03:11:53.658Z",
+  "slug": "group-sign-in-notice-and-milestone-condition",
+  "headCommit": "0762dabf5b51f29b63e5860679b94c6f7c062e4d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 72,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/accounts.js",
+      "dashboard/console/home-model.js",
+      "dashboard/console/needs-model.js",
+      "dashboard/console/projects-model.js",
+      "dashboard/console/projects.js",
+      "src/server/needsRoutes.ts"
+    ],
+    "addedLines": 61,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "499adec257af323699006954a23d917003fb9b04cad06ad51f5bcfef3521b02b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One link and its words in the Needs you list and one line in an opened project; no new setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T03-11-28-429Z-group-sign-in-notice-and-milestone-condition-98112b63.json",
+      "hash": "b9e4ca67aab0f7e64e47dad0076251f7b70793ee",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-sign-in-notice-and-milestone-condition.md",
+      "hash": "7c0cbefc9ee6e2a81a80114f687a137c38780619",
+      "stagedHash": "7c0cbefc9ee6e2a81a80114f687a137c38780619"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 112
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 848
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1385
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/accounts.js",
+        "added": 13,
+        "deleted": 5,
+        "baseBlob": "9df85e15cf3a950f6dc1cd94f5f250aa19df97c9",
+        "stagedBlob": "29e59a90f45d9fc3542f1e79d1345ce97105042c"
+      },
+      {
+        "path": "dashboard/console/home-model.js",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "5bd9eaec38f69181f8659d2923f9b0664c57d8e5",
+        "stagedBlob": "3d0bc244c8302b83f97c9500aedcf983b3437221"
+      },
+      {
+        "path": "dashboard/console/needs-model.js",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": "c8dd61d90d0281dd30cbd5437c90958e1fe2c7d5",
+        "stagedBlob": "33f2b5b5b7b32c7e8145c291d69a1572a36ab185"
+      },
+      {
+        "path": "dashboard/console/projects-model.js",
+        "added": 14,
+        "deleted": 2,
+        "baseBlob": "1ace3a2b87e1bbeaf4ef8f0e2b87f12b76041bbc",
+        "stagedBlob": "b95a9d89be7f87b142f56779174322ace8dae912"
+      },
+      {
+        "path": "dashboard/console/projects.js",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "bad73f9ee5db444c5703df67b462766587c65e4e",
+        "stagedBlob": "02f427cacad80ac39421cae29b8d1d60e628ae4c"
+      },
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9bbd1839d8056aa2a38ccb85faab6572da6c4691",
+        "stagedBlob": "199679ba97cc5aefec0120f8475a212d3a52b091"
+      }
+    ]
+  }
+}

@@ -359,3 +359,15 @@ describe('Accounts action dialog ownership', () => {
     expect(main.textContent).not.toContain('Old Account');
   });
 });
+
+it('opens the addressed sign-in row for this account and machine only', async () => {
+  const row = account();
+  location.hash = '#/capacity/accounts?s=needs&account=' + row.id + '&machine=' + row.machineId;
+  await renderAccounts(main, { ...ctx, get: reads() });
+  const chosen = main.querySelectorAll('.acct-repair-row[aria-current="true"]');
+  expect(chosen).toHaveLength(1);
+  expect(chosen[0].closest('details').open).toBe(true);
+  location.hash = '#/capacity/accounts?s=needs&account=' + row.id + '&machine=other';
+  await renderAccounts(main, { ...ctx, get: reads() });
+  expect(main.querySelector('.acct-repair-row[aria-current="true"]')).toBeNull();
+});

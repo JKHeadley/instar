@@ -166,7 +166,7 @@ export function groupKey(i) {
   return `${String(i.category || '')}|${String(i.title || i.summary || '').trim().toLowerCase().replace(/\s+/g, ' ')}`;
 }
 
-export function buildNeeds(res, now = Date.now(), names = {}) {
+export function buildNeeds(res, now = Date.now(), names = {}, present = null) {
   if (!res.ok) return unknownCard(`Couldn't read the attention queue: ${res.reason}.`);
   const items = Array.isArray(res.data && res.data.items) ? res.data.items : null;
   if (!items) return unknownCard('The attention queue answered without a list.');
@@ -205,6 +205,7 @@ export function buildNeeds(res, now = Date.now(), names = {}) {
       detail: top.description || top.body || '',
       expandable: true,
       action: needAction(top),
+      ...(present ? present(top, g.items) : {}),
     };
   }).sort((a, b) => Number(a.stale) - Number(b.stale) || a.prio - b.prio || b.last - a.last);
   const current = all.filter((g) => !g.stale);
