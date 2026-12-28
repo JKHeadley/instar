@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-pairing-questions-arrive-names-stay-apart",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T11:53:34.444Z",
+  "artifactPath": "upgrades/side-effects/group-pairing-questions-arrive-names-stay-apart.md",
+  "artifactSha256": "4a709ff56a9d1eaa0b7f69f4d6327850c4b2af5d383831787fc6077f41daf394",
+  "coveredFiles": [
+    "site/src/content/docs/features/relationships.md",
+    "src/core/RelationshipManager.ts",
+    "src/core/types.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/telegram-origin/OriginBotEgress.ts",
+    "src/messaging/telegram-origin/OriginContentDedup.ts",
+    "src/server/routes.ts",
+    "src/threadline/PairingInviteTelegram.ts",
+    "tests/e2e/threadline/pairing-handshake-production-path.test.ts",
+    "tests/integration/dedup-held-not-delivered.test.ts",
+    "tests/integration/pairing-invite-telegram-routes.test.ts",
+    "tests/unit/RelationshipManager.test.ts",
+    "tests/unit/threadline/PairingInviteTelegram-notices.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One text of its own for each question, one state that the health page reads already, and one lookup less.",
+  "eli16Path": "upgrades/side-effects/pairing-questions-arrive-names-stay-apart.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-pairing-questions-arrive-names-stay-apart.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "06c5a84fd17311a6c5fe147b9171373079050a46d6353471b4e83890f7942150",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T11:53:35.304Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

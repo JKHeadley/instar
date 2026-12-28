@@ -204,8 +204,8 @@ export class RelationshipManager {
 
   /**
    * Find or create a relationship from an incoming interaction.
-   * Resolves cross-platform: if the same person messages from Telegram and email,
-   * this returns the same relationship.
+   * A person is known by channel and identifier, never by the name. Two channels of one
+   * person are joined only by an explicit linkChannel() or mergeRelationships().
    */
   findOrCreate(name: string, channel: UserChannel): RelationshipRecord {
     const channelKey = `${channel.type}:${channel.identifier}`;
@@ -219,78 +219,8 @@ export class RelationshipManager {
       this.channelIndex.delete(channelKey);
     }
 
-    // Try name resolution before creating (prevents ColonistOne-style duplicates)
-    const nameMatches = this.resolveByName(name);
-    if (nameMatches.length === 1) {
-      // Unambiguous name match — link the new channel and return
-      const match = nameMatches[0];
-      this.linkChannel(match.id, channel);
-      return match;
-    }
-
-    // Create new relationship (no match, or ambiguous name)
-    const now = new Date().toISOString();
-    const record: RelationshipRecord = {
-      id: randomUUID(),
-      name,
-      channels: [channel],
-      firstInteraction: now,
-      lastInteraction: now,
-      interactionCount: 0,
-      themes: [],
-      notes: '',
-      significance: 1,
-      recentInteractions: [],
-    };
-
-    this.relationships.set(record.id, record);
-    this.channelIndex.set(channelKey, record.id);
-    this.indexName(record.id, name);
-    this.save(record);
-    return record;
-  }
-
-  /**
-   * LLM-supervised version of findOrCreate.
-   * When an intelligence provider is configured:
-   * - Heuristics narrow candidates (channel match, name match)
-   * - LLM confirms ambiguous name matches before linking
-   * - LLM can detect matches that string heuristics miss
-   *
-   * Falls back to sync findOrCreate when no provider is available.
-   */
-  async findOrCreateAsync(name: string, channel: UserChannel): Promise<RelationshipRecord> {
-    const intelligence = this.config.intelligence;
-
-    // Channel match is always definitive — no LLM needed
-    const channelKey = `${channel.type}:${channel.identifier}`;
-    const existingId = this.channelIndex.get(channelKey);
-    if (existingId) {
-      const existing = this.relationships.get(existingId);
-      if (existing) return existing;
-      this.channelIndex.delete(channelKey);
-    }
-
-    // Name-based candidates (heuristic pre-filter)
-    const nameMatches = this.resolveByName(name);
-
-    if (nameMatches.length === 1 && !intelligence) {
-      // No LLM, unambiguous match — link directly (sync behavior)
-      const match = nameMatches[0];
-      this.linkChannel(match.id, channel);
-      return match;
-    }
-
-    if (nameMatches.length >= 1 && intelligence) {
-      // LLM confirms: is this new interaction from one of the existing people?
-      const confirmed = await this.askIdentityMatch(intelligence, name, channel, nameMatches);
-      if (confirmed) {
-        this.linkChannel(confirmed.id, channel);
-        return confirmed;
-      }
-    }
-
-    // Create new (no match, or LLM said no match)
+    // A name never decides who someone is: two people can share one. A record with the
+    // same name stays as it is, and findDuplicates() still lists the pair.
     const now = new Date().toISOString();
     const record: RelationshipRecord = {
       id: randomUUID(),
@@ -338,64 +268,6 @@ export class RelationshipManager {
   }
 
   // ── LLM Intelligence Prompts ────────────────────────────────────────
-
-  /**
-   * Ask the LLM whether a new name+channel belongs to one of the candidate records.
-   * Returns the matching record, or null if the LLM says it's a new person.
-   */
-  private async askIdentityMatch(
-    intelligence: IntelligenceProvider,
-    name: string,
-    channel: UserChannel,
-    candidates: RelationshipRecord[],
-  ): Promise<RelationshipRecord | null> {
-    const candidateDescriptions = candidates.map((r, i) => {
-      const channels = r.channels.map((c) => `${c.type}:${c.identifier}`).join(', ');
-      const themes = r.themes.slice(0, 5).join(', ') || 'none';
-      return `[${i}] "${r.name}" — channels: ${channels} — themes: ${themes} — interactions: ${r.interactionCount}`;
-    }).join('\n');
-
-    const prompt = `You are an identity resolution system. Determine if a new interaction belongs to an existing person.
-
-New interaction:
-- Name: "${name}"
-- Channel: ${channel.type}:${channel.identifier}
-
-Existing candidates:
-${candidateDescriptions}
-
-Does the new interaction belong to one of these existing people? Consider:
-- Name similarity (case, spacing, special characters, abbreviations)
-- Platform conventions (same person may use different handles across platforms)
-- When uncertain, prefer creating a new record over a false merge
-
-Respond with ONLY one of:
-- MATCH:N (where N is the candidate index, e.g., MATCH:0)
-- NEW (if this is a different person)`;
-
-    try {
-      const response = await intelligence.evaluate(prompt, { model: 'fast', maxTokens: 20, temperature: 0, attribution: { component: 'RelationshipManager' } }); // attribution for /metrics/features
-      const trimmed = response.trim().toUpperCase();
-
-      const matchResult = trimmed.match(/^MATCH:(\d+)/);
-      if (matchResult) {
-        const index = parseInt(matchResult[1], 10);
-        if (index >= 0 && index < candidates.length) {
-          return candidates[index];
-        }
-      }
-
-      // LLM explicitly said NEW — respect the decision
-      if (trimmed.startsWith('NEW')) {
-        return null;
-      }
-    } catch {
-      // @silent-fallback-ok — LLM fallback to heuristic
-    }
-
-    // Default to heuristic: single unambiguous match → link, else new
-    return candidates.length === 1 ? candidates[0] : null;
-  }
 
   /**
    * Ask the LLM to confirm whether a group of records are truly duplicates.

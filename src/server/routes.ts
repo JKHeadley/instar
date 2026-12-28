@@ -877,7 +877,7 @@ import { isAutoAckBody, autoAckBodyRecognition, dropRefusalNotice, looksLikeAuto
 import { parseKindedAck, sanitizeAckSummary, summaryProblem } from '../threadline/requiredAck.js';
 import { wireTypeOf } from '../threadline/PeerUserMeantJudge.js';
 import type { HandshakeManager } from '../threadline/HandshakeManager.js';
-import { createThreadlineRoutes } from '../threadline/ThreadlineEndpoints.js';
+import { createThreadlineRoutes, resolveRelayHealth } from '../threadline/ThreadlineEndpoints.js';
 import { mergeAgentChannel, resolveChannels, type ChannelReport } from '../core/channelRegistry.js';
 import { buildChannelDefinitions } from '../core/instarChannels.js';
 import { buildUserChannelDefinitions } from '../core/userChannels.js';
@@ -5329,6 +5329,18 @@ export function createRoutes(ctx: RouteContext): Router {
     // A snapshot: whatever was not ready in time stays omitted even if it lands later.
     return { facts: { ...out }, warmAfterReview };
   }
+  /** This machine's relay state, for /threadline/health and for the words of a failed pairing answer. */
+  const relayStatusNow = () => {
+    const rc = ctx.threadlineRelayClient;
+    if (!rc) return null;
+    return {
+      connectionState: rc.connectionState,
+      lastEvent: ctx.getLastRelayEvent?.() ?? null,
+      standby: ctx.a2aRelayForward?.relaySuppressedByStandby === true,
+      // Machine-local pairing policy: the client's cheap read of the policy tick's last result.
+      withheldByPolicy: rc.relayWithheldByPolicy === true,
+    };
+  };
   const pairingInviteTelegram = ctx.pairingInvites && ctx.telegram
     ? new PairingInviteTelegram({
       dashboardOrigin: pairingDashboardOrigin,
@@ -5363,6 +5375,11 @@ export function createRoutes(ctx: RouteContext): Router {
         if (inboundMessageId) requireTelegramDelivery(receipt);
       },
       answer: (id, text) => ctx.telegram!.answerCallback(id, text),
+      connectionTaken: () => resolveRelayHealth(relayStatusNow).report.state === 'displaced',
+      tellSession: (topicId, text) => {
+        const session = ctx.telegram?.getSessionForTopic?.(topicId);
+        if (session && ctx.sessionManager.isSessionAlive(session)) ctx.sessionManager.injectPasteNotification(session, `<system-reminder>[pairing] ${text}</system-reminder>`);
+      },
       unpairPeer: (peerFp) => {
         const trustManager = ctx.unifiedTrust?.trustManager;
         if (!trustManager) return { ok: false as const, reason: 'unpair is unavailable on this agent' };
@@ -51769,17 +51786,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // and needs a restart) or self-healing. Returns null when no relay client
         // exists here — relay disabled, or the listener daemon owns the connection
         // — which the handler reports as not-configured, never as a fault.
-        relayStatus: () => {
-          const rc = ctx.threadlineRelayClient;
-          if (!rc) return null;
-          return {
-            connectionState: rc.connectionState,
-            lastEvent: ctx.getLastRelayEvent?.() ?? null,
-            standby: ctx.a2aRelayForward?.relaySuppressedByStandby === true,
-            // Machine-local pairing policy: the client's cheap read of the policy tick's last result.
-            withheldByPolicy: rc.relayWithheldByPolicy === true,
-          };
-        },
+        relayStatus: relayStatusNow,
         agentRelayStatus: agentThreadlineStatus,
         agentRelayAuthToken: ctx.config.authToken,
         // Inbound-id ledger (late-bound; live flips handled by the controller).

@@ -352,10 +352,8 @@ describe('RelationshipManager', () => {
       manager.findOrCreate('Alice', { type: 'telegram', identifier: '111' });
       manager.findOrCreate('alice', { type: 'email', identifier: 'alice@test.com' });
 
-      // Since findOrCreate now resolves by name first, the second call
-      // should have linked to the first. Verify:
       const matches = manager.resolveByName('alice');
-      expect(matches).toHaveLength(1); // Merged via findOrCreate name resolution
+      expect(matches).toHaveLength(2);
     });
   });
 
@@ -369,35 +367,45 @@ describe('RelationshipManager', () => {
     });
 
     it('detects collapsed-name duplicates', () => {
-      // Bypass findOrCreate name resolution by creating via different channels
-      // and manually editing records to have similar-but-not-same normalized names
       const r1 = manager.findOrCreate('test user', { type: 'telegram', identifier: '111' });
       // "testuser" won't match "test user" in exact normalized form,
       // but will match in collapsed form
       const r2 = manager.findOrCreate('TestUser', { type: 'email', identifier: 'test@example.com' });
 
-      // Since findOrCreate resolves by name, r2 may have merged into r1
-      // Check if they're separate or merged
-      if (r1.id !== r2.id) {
-        const dupes = manager.findDuplicates();
-        expect(dupes.length).toBeGreaterThanOrEqual(1);
-        const group = dupes.find((d) => d.records.some((r) => r.id === r1.id));
-        expect(group).toBeTruthy();
-      }
+      const group = manager.findDuplicates().find((d) => d.records.some((r) => r.id === r1.id));
+      expect(group?.records.map((r) => r.id).sort()).toEqual([r1.id, r2.id].sort());
     });
   });
 
-  describe('findOrCreate with name resolution', () => {
-    it('links new channel to existing person when name matches', () => {
-      const ch1: UserChannel = { type: 'telegram', identifier: '111' };
-      const r1 = manager.findOrCreate('Alice', ch1);
+  describe('findOrCreate knows a person by channel and identifier, never by name', () => {
+    it('two people with the same name on one channel type keep their own records', () => {
+      const r1 = manager.findOrCreate('Alice', { type: 'telegram', identifier: '111' });
+      manager.updateNotes(r1.id, 'only about the first');
+      const r2 = manager.findOrCreate('Alice', { type: 'telegram', identifier: '222' });
 
-      const ch2: UserChannel = { type: 'email', identifier: 'alice@test.com' };
-      const r2 = manager.findOrCreate('Alice', ch2);
+      expect(r2.id).not.toBe(r1.id);
+      expect(r2.notes).toBe('');
+      expect(manager.get(r1.id)?.channels).toEqual([{ type: 'telegram', identifier: '111' }]);
+    });
 
-      // Should be same record — name resolution linked them
-      expect(r1.id).toBe(r2.id);
-      expect(r2.channels).toHaveLength(2);
+    it('the same name on another channel is not joined either, until someone links it', () => {
+      const r1 = manager.findOrCreate('Alice', { type: 'telegram', identifier: '111' });
+      const email: UserChannel = { type: 'email', identifier: 'alice@test.com' };
+      const r2 = manager.findOrCreate('Alice', email);
+      expect(r2.id).not.toBe(r1.id);
+
+      manager.linkChannel(r1.id, email);
+      expect(manager.resolveByChannel(email)?.id).toBe(r1.id);
+    });
+
+    it('a record that already holds two numbers stays whole and takes in no third by name', () => {
+      const r1 = manager.findOrCreate('Alice', { type: 'telegram', identifier: '111' });
+      manager.linkChannel(r1.id, { type: 'telegram', identifier: '222' });
+
+      const third = manager.findOrCreate('Alice', { type: 'telegram', identifier: '333' });
+      expect(third.id).not.toBe(r1.id);
+      expect(manager.get(r1.id)?.channels).toHaveLength(2);
+      expect(manager.findOrCreate('Alice', { type: 'telegram', identifier: '222' }).id).toBe(r1.id);
     });
 
     it('creates separate records for different names', () => {
@@ -405,14 +413,6 @@ describe('RelationshipManager', () => {
       const r2 = manager.findOrCreate('Bob', { type: 'telegram', identifier: '222' });
 
       expect(r1.id).not.toBe(r2.id);
-    });
-
-    it('resolves case-insensitive name across channels', () => {
-      const r1 = manager.findOrCreate('ColonistOne', { type: 'colony', identifier: 'colonist-one' });
-      const r2 = manager.findOrCreate('colonistone', { type: 'dirabook', identifier: 'colonistone' });
-
-      // Collapsed match should link them
-      expect(r1.id).toBe(r2.id);
     });
   });
 
@@ -554,20 +554,12 @@ describe('RelationshipManager with IntelligenceProvider', () => {
   let config: RelationshipManagerConfig;
   let manager: RelationshipManager;
   let mockIntelligence: IntelligenceProvider;
-  let lastPrompt: string;
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-rel-intel-test-'));
-    lastPrompt = '';
 
-    // Mock intelligence provider — records prompts and returns configurable responses
-    mockIntelligence = {
-      evaluate: async (prompt: string) => {
-        lastPrompt = prompt;
-        // Default: confirm match for index 0
-        return 'MATCH:0';
-      },
-    };
+    // Mock intelligence provider; each case sets its own answer.
+    mockIntelligence = { evaluate: async () => 'NO' };
 
     config = {
       relationshipsDir: path.join(tmpDir, 'relationships'),
@@ -581,76 +573,9 @@ describe('RelationshipManager with IntelligenceProvider', () => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/RelationshipManager.test.ts:582' });
   });
 
-  describe('findOrCreateAsync', () => {
-    it('resolves by channel without calling LLM', async () => {
-      let llmCalled = false;
-      mockIntelligence.evaluate = async (prompt) => {
-        llmCalled = true;
-        return 'NEW';
-      };
-
-      const ch: UserChannel = { type: 'telegram', identifier: '12345' };
-      const r1 = manager.findOrCreate('Alice', ch);
-      const r2 = await manager.findOrCreateAsync('Alice', ch);
-
-      expect(r1.id).toBe(r2.id);
-      expect(llmCalled).toBe(false); // Channel match is definitive
-    });
-
-    it('uses LLM to confirm name matches', async () => {
-      const ch1: UserChannel = { type: 'telegram', identifier: '111' };
-      manager.findOrCreate('sarah-chen', ch1);
-
-      // LLM confirms this is the same person
-      mockIntelligence.evaluate = async (prompt) => {
-        lastPrompt = prompt;
-        return 'MATCH:0';
-      };
-
-      // "SarahChen" matches "sarah chen" via collapsed name heuristic
-      const ch2: UserChannel = { type: 'colony', identifier: 'sarahchen' };
-      const result = await manager.findOrCreateAsync('SarahChen', ch2);
-
-      // The prompt should contain both names
-      expect(lastPrompt).toContain('SarahChen');
-      expect(lastPrompt).toContain('sarah-chen');
-      // Should have linked to existing (LLM said MATCH:0)
-      expect(result.channels).toHaveLength(2);
-    });
-
-    it('creates new record when LLM says NEW', async () => {
-      const ch1: UserChannel = { type: 'telegram', identifier: '111' };
-      const r1 = manager.findOrCreate('Sarah', ch1);
-
-      mockIntelligence.evaluate = async () => 'NEW';
-
-      const ch2: UserChannel = { type: 'email', identifier: 'sarah.different@test.com' };
-      const r2 = await manager.findOrCreateAsync('Sarah', ch2);
-
-      // LLM said NEW — should be a different record
-      // Note: sync findOrCreate would have merged these (same normalized name)
-      expect(r2.id).not.toBe(r1.id);
-    });
-
-    it('falls back to heuristic when LLM fails', async () => {
-      const ch1: UserChannel = { type: 'telegram', identifier: '111' };
-      const r1 = manager.findOrCreate('Alice', ch1);
-
-      mockIntelligence.evaluate = async () => {
-        throw new Error('LLM unavailable');
-      };
-
-      const ch2: UserChannel = { type: 'email', identifier: 'alice@test.com' };
-      const r2 = await manager.findOrCreateAsync('Alice', ch2);
-
-      // Should fall back to heuristic: single match → link
-      expect(r2.id).toBe(r1.id);
-    });
-  });
-
   describe('findDuplicatesAsync', () => {
     it('confirms duplicates via LLM', async () => {
-      // Create two records with different names but manually (bypass findOrCreate name resolution)
+      // Create two records with different names
       const ch1: UserChannel = { type: 'telegram', identifier: '111' };
       const ch2: UserChannel = { type: 'email', identifier: 'test@test.com' };
 
@@ -669,39 +594,15 @@ describe('RelationshipManager with IntelligenceProvider', () => {
     it('marks LLM-confirmed duplicates', async () => {
       mockIntelligence.evaluate = async () => 'YES';
 
-      // Create potential duplicates that heuristics catch
-      // Use channel-only creation to bypass name resolution
-      const ch1: UserChannel = { type: 'telegram', identifier: '111' };
-      const r1 = manager.findOrCreate('test user', ch1);
+      manager.findOrCreate('test user', { type: 'telegram', identifier: '111' });
+      manager.findOrCreate('test user', { type: 'email', identifier: 'test@example.com' });
 
-      // Manually create a second record to simulate a duplicate
-      // (findOrCreate would merge them, so we need to test with pre-existing data)
       const results = await manager.findDuplicatesAsync();
-      // Even if no heuristic dupes found, the method should work
-      expect(Array.isArray(results)).toBe(true);
+      expect(results.map((r) => r.confirmed)).toEqual([true]);
     });
   });
 
   describe('without intelligence provider', () => {
-    it('findOrCreateAsync falls back to sync behavior', async () => {
-      // Create manager without intelligence
-      const noIntelConfig: RelationshipManagerConfig = {
-        relationshipsDir: path.join(tmpDir, 'no-intel-relationships'),
-        maxRecentInteractions: 20,
-        // No intelligence provider
-      };
-      const noIntelManager = new RelationshipManager(noIntelConfig);
-
-      const ch1: UserChannel = { type: 'telegram', identifier: '111' };
-      const r1 = noIntelManager.findOrCreate('Alice', ch1);
-
-      const ch2: UserChannel = { type: 'email', identifier: 'alice@test.com' };
-      const r2 = await noIntelManager.findOrCreateAsync('Alice', ch2);
-
-      // Without LLM, should behave like sync: single name match → link
-      expect(r2.id).toBe(r1.id);
-    });
-
     it('findDuplicatesAsync returns unconfirmed results', async () => {
       const noIntelConfig: RelationshipManagerConfig = {
         relationshipsDir: path.join(tmpDir, 'no-intel-dup-relationships'),
