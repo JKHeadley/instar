@@ -1,7 +1,6 @@
 // Machine care page model (docs/specs/machine-self-maintenance.md, Part F surfaces, CMT-1203).
 // Pure: turns GET /machine-maintenance?scope=pool into one plain sentence per machine and the
-// controls that machine's row may show. Controls are offered only for THIS machine: a remote row
-// needs a signed relay, which is a later slice, so it says where its controls are instead.
+// available controls. A remote machine must advertise support for signed changes.
 
 const DAY = 24 * 3600 * 1000;
 
@@ -39,7 +38,7 @@ export function dayAndTime(ms) {
 }
 
 /** The plain sentence for one machine's state, and what its row may offer. */
-export function careRow(state, { self = false, name = 'This machine', now = Date.now() } = {}) {
+export function careRow(state, { self = false, machineId = null, name = 'This machine', now = Date.now() } = {}) {
   const s = state || {};
   const parts = [];
   const enrol = s.enrolment && typeof s.enrolment === 'object' ? s.enrolment : null;
@@ -71,10 +70,12 @@ export function careRow(state, { self = false, name = 'This machine', now = Date
   if (skipped && typeof s.controls.skipUntil === 'number') parts.push(`Skipped until ${dayAndTime(s.controls.skipUntil)}.`);
   if (s.restartNow && typeof s.restartNow === 'object') parts.push('A restart countdown is running now.');
 
-  const live = self && s.enabled !== false;
+  const remote = !self && hasControls && s.remoteControls === true && typeof machineId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(machineId);
+  const live = (self || remote) && s.enabled !== false;
   return {
     name,
     self,
+    machineId,
     sentence: parts.join(' '),
     // Whether it is signed up is known: where care is switched off nothing restarts, signed up or not.
     known: s.enabled === false || Boolean(enrol),
@@ -82,12 +83,12 @@ export function careRow(state, { self = false, name = 'This machine', now = Date
     ownWindow: Boolean(s.controls && s.controls.window),
     skipped,
     controls: live ? {
-      signUp: Boolean(enrol && !enrolled && enrol.offerable),
+      signUp: self && Boolean(enrol && !enrolled && enrol.offerable),
       skip: hasControls && !skipped,
       unskip: hasControls && skipped,
       window: hasControls,
-      restartNow: enrolled && hasRestartNow && !s.restartNow,
-      off: enrolled,
+      restartNow: self && enrolled && hasRestartNow && !s.restartNow,
+      off: self && enrolled,
     } : null,
   };
 }
@@ -103,7 +104,7 @@ export function buildMachineCarePage(res, { now = Date.now() } = {}) {
   if (Array.isArray(d.machines)) {
     for (const m of d.machines) {
       if (!m || !m.state) continue;
-      rows.push(careRow(m.state, { self: Boolean(m.self), name: m.machineNickname || 'A machine with no name yet', now }));
+      rows.push(careRow(m.state, { self: Boolean(m.self), machineId: m.machineId, name: m.machineNickname || m.machineId || 'A machine with no name yet', now }));
     }
   } else {
     rows.push(careRow(d, { self: true, name: 'This machine', now }));

@@ -432,7 +432,7 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
     note: 'writes ~/.instar/host-maintenance/controls.json for this physical machine (refuses any other machine id); outside the agent home, never git-synced',
   } });
   // Operator controls (Part F, CMT-1203): Skip once and Change window for THIS machine.
-  for (const control of ['/machine-maintenance/skip', '/machine-maintenance/unskip', '/machine-maintenance/window']) {
+  for (const control of ['/machine-maintenance/remote-control', '/machine-maintenance/skip', '/machine-maintenance/unskip', '/machine-maintenance/window']) {
     reg.add({ kind: 'route', method: 'POST', pathPrefix: control, domain: 'machine-local', story: {
       logical: 'per-machine-path',
       onSharedGitSyncedPath: false,

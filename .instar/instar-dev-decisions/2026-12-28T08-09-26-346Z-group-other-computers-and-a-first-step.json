@@ -1,0 +1,185 @@
+{
+  "ts": "2026-12-28T08:09:26.346Z",
+  "slug": "group-other-computers-and-a-first-step",
+  "headCommit": "eca0ca7b380eeb69324bda237527a4ab4c254daa",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 13,
+  "loc": 204,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/machine-care-model.js",
+      "dashboard/console/machine-care.js",
+      "skills/spec-converge/SKILL.md",
+      "src/commands/server.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/MeshRpcClient.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/WriteDomainRegistry.ts",
+      "src/core/meshVerbFenceClass.ts",
+      "src/monitoring/machineMaintenance/DrainRehearsal.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 175,
+    "deletedLines": 29
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f9cdd0208f361026b93f684173c32e41db1b05837464ace364e792579439ef79",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Controls that exist reach a second computer, one list keeps its last page, and one sentence joins a review text.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T08-08-57-203Z-group-other-computers-and-a-first-step-02a01aac.json",
+      "hash": "ea8b127a49a1287d6364d66d74ef1152759008a1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-other-computers-and-a-first-step.md",
+      "hash": "0fa89d5dfd2aed5e65c116729e4474884d495c44",
+      "stagedHash": "0fa89d5dfd2aed5e65c116729e4474884d495c44"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 165
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 490
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 758
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/machine-care-model.js",
+        "added": 9,
+        "deleted": 8,
+        "baseBlob": "fecce0063aac3244513bd4bc21eadb5ee081990b",
+        "stagedBlob": "27c61de7b0a8ed164c67701204502193f33c1160"
+      },
+      {
+        "path": "dashboard/console/machine-care.js",
+        "added": 17,
+        "deleted": 9,
+        "baseBlob": "651f7c3402617f4203c558b7dda8e455dba55a26",
+        "stagedBlob": "e32fca4fcc7ec4b4ad1922da050d668cc9683dfe"
+      },
+      {
+        "path": "skills/spec-converge/SKILL.md",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "60d8c043a5838a4a0a60def408bf41c4b9e45861",
+        "stagedBlob": "7ec26e529d48e2d366961e4222160464c352ef88"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "fd6e0132ec237af0900f42af4f6ce6828d15ea95",
+        "stagedBlob": "b8e9278b7bd163f3c0f053bd03e7e4aa8e0a3e0a"
+      },
+      {
+        "path": "src/core/MeshRpc.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "6a0d1e6ffed05941fa4f37fefa35902cb94d4436",
+        "stagedBlob": "b19b8ce1aa6a9ba5d33bbcf78c718db6567f521f"
+      },
+      {
+        "path": "src/core/MeshRpcClient.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "7fb7e9a81358f72d16a3f4d8818d7cb2cf9a1461",
+        "stagedBlob": "d9e6209e0c810c747feb5fb6116d525b63b1c35f"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 47,
+        "deleted": 2,
+        "baseBlob": "9fa2c1b8de2cf69ae1fadcd753962259dc1c6c25",
+        "stagedBlob": "fc6303cd50ae226fed00f770b4492bdcece749fa"
+      },
+      {
+        "path": "src/core/WriteDomainRegistry.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5e5ef44b8e65c1fb34538981fd161cd73c821c22",
+        "stagedBlob": "610f9dbfc201e349c842c4014dd00c79a4db3a6d"
+      },
+      {
+        "path": "src/core/meshVerbFenceClass.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "b6dd0c4623230a03ca8356e79d859d5e3d7754bd",
+        "stagedBlob": "1ffa1f6c876dd00d9d4ffd12cf3f5f81f4316e58"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/DrainRehearsal.ts",
+        "added": 22,
+        "deleted": 1,
+        "baseBlob": "26d82d0e9443a8bc456c45abdc6c17b18cfc1c71",
+        "stagedBlob": "e417a0565215e69f95548a249a8a16b82dc0e7ae"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "fafbb61eac4257f76452b7fbbae11795b605743c",
+        "stagedBlob": "e1df539a95a0b931dd5217d52af5f15bb13f0586"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "3176c6466bc120ff318466fd356c1088c8068fd1",
+        "stagedBlob": "0de898f037cb4db5d8f7380d8f3c652ace485fe6"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 62,
+        "deleted": 3,
+        "baseBlob": "215113731d0eebdaee53e226a59ac0cddce48a4d",
+        "stagedBlob": "fc6a76941f4b810d1b0301ba7826891cc9022a5c"
+      }
+    ]
+  }
+}

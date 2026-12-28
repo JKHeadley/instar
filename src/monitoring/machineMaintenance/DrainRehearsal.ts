@@ -539,8 +539,10 @@ export class DrainRehearsal {
     return this.change(by, 'window', (c) => ({ ...c, window: w }));
   }
 
+  controlsWritable(): boolean { return this.deps.controlsWritable?.() ?? true; }
+
   private change(by: string, action: OperatorControlAction, fn: (c: OperatorControls) => OperatorControls): ControlResult {
-    if (this.deps.controlsWritable && !this.deps.controlsWritable()) {
+    if (!this.controlsWritable()) {
       return { ok: false, error: 'controls-not-here', detail: 'machine care controls are changed from a development agent on this machine; this agent only watches' };
     }
     const next = this.deps.store.changeControls(by, action, fn);
@@ -649,4 +651,23 @@ export function readHostCensus(registryPath: string, now: number): string[] {
     // @silent-fallback-ok — no registry means no co-resident agents can be named.
     return [];
   }
+}
+
+
+/** Only the owning host may change its controls. The signed envelope identifies the peer. */
+export function applyRemoteCare(cmd: { type: string; action?: unknown; window?: unknown }, sender: string) {
+  if (cmd.type !== 'machine-care-control' || !sender) return { ok: false, error: 'invalid-request' };
+  const r = getActiveDrainRehearsal();
+  if (!r) return { ok: false, error: 'disabled' };
+  const by = 'dashboard:' + sender;
+  let out: ControlResult;
+  switch (cmd.action) {
+    case 'skip': out = r.skip(by); break;
+    case 'unskip': out = r.unskip(by); break;
+    case 'window': out = r.setWindow(by, cmd.window); break;
+    default: return { ok: false, error: 'invalid-request' };
+  }
+  if (!out.ok) return { ok: false, error: out.error };
+  return { ok: true, action: cmd.action, controls: { skipUntil: out.controls.skipUntil, window: out.controls.window },
+    effectiveWindow: out.effectiveWindow };
 }

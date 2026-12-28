@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-other-computers-and-a-first-step",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T08:08:57.203Z",
+  "artifactPath": "upgrades/side-effects/group-other-computers-and-a-first-step.md",
+  "artifactSha256": "10981fb72e1fe4c96d5f8b27230a742a05b2c27743c8806250c80b5d9231fb32",
+  "coveredFiles": [
+    "dashboard/console/machine-care-model.js",
+    "dashboard/console/machine-care.js",
+    "skills/spec-converge/SKILL.md",
+    "src/commands/server.ts",
+    "src/core/MeshRpc.ts",
+    "src/core/MeshRpcClient.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/WriteDomainRegistry.ts",
+    "src/core/meshVerbFenceClass.ts",
+    "src/monitoring/machineMaintenance/DrainRehearsal.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/machine-care-app-alive.test.ts",
+    "tests/integration/conversation-list-pins.test.ts",
+    "tests/integration/machine-maintenance-route.test.ts",
+    "tests/integration/pool-reads-signed.test.ts",
+    "tests/unit/PostUpdateMigrator-changeClassProducers.test.ts",
+    "tests/unit/console-machine-care.test.ts",
+    "tests/unit/spec-review-experience-migration.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Controls that exist reach a second computer, one list keeps its last page, and one sentence joins a review text.",
+  "eli16Path": "upgrades/side-effects/other-computers-and-a-first-step.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-other-computers-and-a-first-step.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f9cdd0208f361026b93f684173c32e41db1b05837464ace364e792579439ef79",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-28T08:08:58.832Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

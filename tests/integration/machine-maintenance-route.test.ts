@@ -297,6 +297,66 @@ describe('POST /machine-maintenance/skip, /unskip, /window (integration, Part F)
   beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-controls-route-')); setActiveDrainRehearsal(null); });
   afterEach(() => { setActiveDrainRehearsal(null); SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/machine-maintenance-route.test.ts' }); });
 
+  const remote = (send: RouteContext['meshSignedRead']) => {
+    const a = express();
+    const url = 'http://127.0.0.1:42601';
+    const deps = { ...ctx(), meshSelfId: 'here', meshSignedRead: send,
+      verifyDashboardOperatorSession: (s?: string) => s === SESSION,
+      listPoolMachines: () => [{ machineId: 'other', lastKnownUrl: url }],
+      resolvePeerUrls: () => [{ machineId: 'other', url }] };
+    a.use(express.json(), authMiddleware(() => AUTH, 'test'), createRoutes(deps as unknown as RouteContext));
+    return (body: object, proof = SESSION) => request(a).post('/machine-maintenance/remote-control')
+      .set('Authorization', 'Bearer ' + AUTH).set('X-Instar-Operator-Session', proof).send({ machineId: 'other', ...body });
+  };
+
+  it('saves skip, undo, window and reset only on the named test host through a signed call', async () => {
+    const store = wire();
+    const commands: unknown[] = [];
+    const post = remote(async (id, cmd, ms) => {
+      commands.push([id, cmd, ms]);
+      const receiver = await import('../../src/monitoring/machineMaintenance/DrainRehearsal.js');
+      return { status: 200, ok: true, result: receiver.applyRemoteCare(cmd, 'here') };
+    });
+    await post({ action: 'skip' }).expect(200);
+    expect(store.readControls()?.skipUntil).toBeGreaterThan(Date.now());
+    await post({ action: 'unskip' }).expect(200);
+    expect(store.readControls()?.skipUntil).toBeNull();
+    const window = { start: '23:00', end: '03:00' };
+    await post({ action: 'window', window }).expect(200);
+    expect(store.readControls()?.window).toEqual(window);
+    await post({ action: 'window', reset: true }).expect(200);
+    expect(store.readControls()?.window).toBeNull();
+    expect(store.readControls()?.history.at(-1)?.by).toBe('dashboard:here');
+    expect(commands).toEqual([{ action: 'skip' }, { action: 'unskip' }, { action: 'window', window }, { action: 'window', window: null }]
+      .map(c => ['other', { type: 'machine-care-control', ...c }, 5000]));
+  });
+
+  it('refuses unsigned, misdirected or unsupported care changes without a call', async () => {
+    let calls = 0;
+    const send = async () => { calls++; return { status: 500, ok: false }; };
+    const access = remote(send);
+    await access({ action: 'skip' }, 'wrong').expect(401);
+    await access({ action: 'skip', machineId: 'unknown' }).expect(404);
+    // Give validation its own router so the ten-request limit cannot mask a refusal.
+    const post = remote(send);
+    for (const body of [{ action: 'skip', machineId: 'here' }, { action: 'skip', url: 'http://example.invalid' },
+      { action: 'restart' }, { action: 'remove' }, { action: 'enrol' }, { action: 'by-itself' },
+      { action: 'window', window: null }, { action: 'window', window: { start: '09:00', end: '09:30' } },
+      { action: 'window', window: {}, reset: true }]) await post(body).expect(400);
+    expect(calls).toBe(0);
+  });
+
+  it('does not repeat a remote care change or claim success without a matching answer', async () => {
+    let calls = 0;
+    const post = remote(async () => {
+      if (++calls === 1) throw new Error('lost answer');
+      return { status: 200, ok: true, result: { ok: true, action: 'unskip', controls: { skipUntil: null } } };
+    });
+    await post({ action: 'skip' }).expect(502);
+    await post({ action: 'skip' }).expect(502);
+    expect(calls).toBe(2);
+  });
+
   it('refuses without a bearer, and without a recent PIN unlock, and changes nothing', async () => {
     const store = wire();
     expect((await request(appWith(true)).post('/machine-maintenance/skip')).status).toBe(401);

@@ -184,6 +184,7 @@ import { getActiveWorkAdmission } from '../core/workAdmission.js';
 import { getActiveOverloadShedPlanner } from '../core/OverloadShedPlanner.js';
 import { getActiveRebalanceProof, getActiveRebalanceProofStore } from '../core/rebalanceProof.js';
 import { seatNotMovedReason } from '../core/poolTransferReason.js';
+import { validWindow as validCareWindow } from '../monitoring/machineMaintenance/planner.js';
 import { getActiveDrainRehearsal, type ControlResult } from '../monitoring/machineMaintenance/DrainRehearsal.js';
 import { getActiveBrowserCare } from '../monitoring/machineMaintenance/BrowserCare.js';
 import { getActiveWedgeMonitor } from '../monitoring/machineMaintenance/WedgeMonitor.js';
@@ -18699,12 +18700,14 @@ export function createRoutes(ctx: RouteContext): Router {
   // sample, so a read runs no process. 503 when dark here.
   // `?scope=pool` (CMT-1199): every online machine's state, machine-tagged, dark/old/unreachable
   // peers listed under pool.failed with a normalized reason. Read-only (authority 'none').
+  let maintenanceVersion = 0;
   const maintenancePoolCache = new Map<MaintenancePoolPart, { at: number; view: MaintenancePoolView }>();
   const MAINTENANCE_POOL_CACHE_MS = 5_000;
   async function maintenancePoolView(
     part: MaintenancePoolPart,
     self: () => Promise<{ body: Record<string, unknown> } | { reason: MaintenancePoolFailureReason }>,
   ): Promise<MaintenancePoolView> {
+    const version = maintenanceVersion;
     const hit = maintenancePoolCache.get(part);
     if (hit && Date.now() - hit.at < MAINTENANCE_POOL_CACHE_MS) return hit.view;
     const getCapacity = (id: string) => ctx.machinePoolRegistry?.getCapacity(id) ?? null;
@@ -18724,7 +18727,7 @@ export function createRoutes(ctx: RouteContext): Router {
       self: selfAnswer, results: fan.results, failed: fan.failed, queried: fan.queried, stale: fan.stale,
       nicknameOf: (id) => getCapacity(id)?.nickname,
     });
-    maintenancePoolCache.set(part, { at: Date.now(), view });
+    if (version === maintenanceVersion) maintenancePoolCache.set(part, { at: Date.now(), view });
     return view;
   }
 
@@ -18797,6 +18800,61 @@ export function createRoutes(ctx: RouteContext): Router {
   router.post('/machine-maintenance/skip', machineControl((r) => r.skip('dashboard')));
   router.post('/machine-maintenance/unskip', machineControl((r) => r.unskip('dashboard')));
   router.post('/machine-maintenance/window', machineControl((r, body) => r.setWindow('dashboard', body.reset === true ? null : body.window)));
+
+  // A page sign-in stays on this server. Send one signed command, without a token or a PIN.
+  router.post('/machine-maintenance/remote-control', rateLimiter(60_000, 10), async (req, res) => {
+    if (!pageGate.signedIn(req, 'machine.care')) {
+      res.status(401).json({ error: 'recent dashboard sign-in required' });
+      return;
+    }
+    const body = req.body ?? {};
+    const { machineId, action } = body;
+    if (!dashboardPeer(req, res, machineId)) return;
+    const invalid = () => { res.status(400).json({ error: 'Choose Skip once, Undo skip or Change window.' }); };
+    const keys = Object.keys(body).filter(k => k !== 'machineId' && k !== 'action');
+    let command: import('../core/MeshRpc.js').MeshCommand;
+    if ((action === 'skip' || action === 'unskip') && !keys.length) {
+      command = { type: 'machine-care-control', action };
+    } else if (action === 'window' && keys.length === 1) {
+      if (keys[0] === 'reset' && body.reset === true) command = { type: 'machine-care-control', action, window: null };
+      else {
+        const window = validCareWindow(body.window);
+        if (!window || Object.keys(body.window).some(k => k !== 'start' && k !== 'end')) {
+          res.status(400).json({ error: 'window-invalid' }); return;
+        }
+        command = { type: 'machine-care-control', action, window };
+      }
+    } else { invalid(); return; }
+    if (!ctx.meshSignedRead) { res.status(503).json({ error: 'Remote machine care is unavailable.' }); return; }
+    const uncertain = () => { res.status(502).json({ error: 'No change was confirmed. Check the machine before trying again.' }); };
+    try {
+      const reply = await ctx.meshSignedRead(machineId, command, 5000);
+      const d = reply.result as { ok?: boolean; error?: string; action?: string; controls?: { skipUntil?: number | null; window?: unknown }; effectiveWindow?: unknown } | undefined;
+      if (!reply.ok || reply.status !== 200 || !d) { uncertain(); return; }
+      if (d.ok === false) {
+        res.status(409).json({ error: d.error === 'host-store-busy' ? d.error : 'That machine cannot change its settings right now.' }); return;
+      }
+      const until = d.controls?.skipUntil;
+      const window = validCareWindow(d.effectiveWindow);
+      const sameWindow = (w: unknown, expected: { start: string; end: string }) => {
+        const saved = validCareWindow(w);
+        return saved?.start === expected.start && saved.end === expected.end;
+      };
+      const confirmed = command.action === 'window'
+        ? command.window === null ? d.controls?.window === null && window
+          : sameWindow(d.controls?.window, command.window) && sameWindow(window, command.window)
+        : command.action === 'skip' ? typeof until === 'number' && Number.isFinite(until) && until > Date.now() : until === null;
+      if (!confirmed || d.action !== action || d.ok !== true) { uncertain(); return; }
+      res.json(command.action === 'window' ? { ok: true, effectiveWindow: window } : { ok: true, controls: { skipUntil: until } });
+    } catch (err) {
+      console.warn('[machine-care] No confirmation from the selected machine', machineId, err instanceof Error ? err.name : 'transport error');
+      uncertain();
+    } finally {
+      maintenanceVersion++;
+      maintenancePoolCache.delete('status');
+      ctx.poolPollCache?.invalidate(machineId, '/machine-maintenance');
+    }
+  });
 
   // Off (Part F, the card's Remove): this machine is no longer signed up. Safe direction only:
   // without the enrolment record every restart path refuses, a countdown included.
@@ -18886,7 +18944,7 @@ export function createRoutes(ctx: RouteContext): Router {
     }
     // Browser care (Part B) rides the same status, watch-only: null where it does not run (off macOS).
     // Wedge detection (Part E) rides it too, dry-run: null where the sampler is not wired, never a guessed value.
-    res.json({ ...r.status(), browserCare: getActiveBrowserCare()?.status() ?? null, wedge: getActiveWedgeMonitor()?.status() ?? null, restartProof: getActivePostRestartProof()?.status() ?? null, enrolment: await readEnrolmentStatus(), restartNow: getActiveRestartNowController()?.readActive() ?? null, byItself: getActiveAutomaticRestartRunner()?.status() ?? null });
+    res.json({ ...r.status(), remoteControls: Boolean(ctx.meshSignedRead) && r.controlsWritable(), browserCare: getActiveBrowserCare()?.status() ?? null, wedge: getActiveWedgeMonitor()?.status() ?? null, restartProof: getActivePostRestartProof()?.status() ?? null, enrolment: await readEnrolmentStatus(), restartNow: getActiveRestartNowController()?.readActive() ?? null, byItself: getActiveAutomaticRestartRunner()?.status() ?? null });
   });
 
   // Honest lock reading (Part A): the verdict from the spec's table with every input beside
@@ -26287,7 +26345,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         if (outcome.via !== null || outcome.unreachable) refusedMessages.delete(p.machineId); else refusedMessages.add(p.machineId);
         if (outcome.via !== null) return { kind: 'page', value: { via: outcome.via, page: outcome.value }, bytes: Buffer.byteLength(JSON.stringify(outcome.value)) };
         // Only silence leaves the last page in use; a machine that says no is taken at its word.
-        return { kind: 'failed', reason: outcome.error, silent: outcome.unreachable || /^HTTP 5\d\d$/.test(outcome.error) };
+        // 'read-failed' (it could not read its own messages) and 'refused' (an answer that names no reason) are no such word.
+        return { kind: 'failed', reason: outcome.error, silent: outcome.unreachable || /^(?:HTTP 5\d\d|read-failed|refused)$/.test(outcome.error) };
       })));
       // What a machine says now goes before a remembered copy of the same message.
       for (const p of parts) if ('fresh' in p && p.fresh.kind === 'page') takePage(p.machineId, p.fresh.value.via, p.fresh.value.page);

@@ -69,6 +69,21 @@ describe('buildMachineCarePage', () => {
     expect(buildMachineCarePage({ ok: false, reason: 'the server answered 500' })).toEqual({ ok: false, reason: 'the server answered 500' });
   });
 
+  it('offers only skip and window changes on a named peer that accepts signed controls', () => {
+    const state = { ...base, enrolment: enrolled, remoteControls: true };
+    const p = buildMachineCarePage({ ok: true, data: { machines: [
+      { machineId: 'other', machineNickname: 'Sample', self: false, state },
+      { machineId: 'older', self: false, state: base },
+      { self: false, state },
+    ] } }, { now: NOW });
+    expect(p.ok && p.rows[0]).toMatchObject({ machineId: 'other', controls: {
+      skip: true, unskip: false, window: true, off: false, signUp: false, restartNow: false,
+    } });
+    expect(p.ok && p.rows.slice(1).map((r) => r.controls)).toEqual([null, null]);
+    expect(careRow({ ...state, controls: { skipped: true } }, { machineId: 'other', now: NOW }).controls)
+      .toMatchObject({ skip: false, unskip: true });
+  });
+
   it('this machine first, others after, and unreachable ones named', () => {
     const p = buildMachineCarePage({ ok: true, data: { machines: [
       { machineId: 'b', machineNickname: 'Mac Mini', self: false, state: { ...base, enrolment: notEnrolled } },
