@@ -39,6 +39,8 @@ import { ConflictStore } from '../../src/core/ConflictStore.js';
 import { DroppedOriginRegistry } from '../../src/core/RollbackUnmerge.js';
 import { LEVEL1_ENDORSEMENT_KIND_REGISTRATION, LEVEL1_ENDORSEMENT_STORE_KEY, endorsementMessage } from '../../src/core/Level1EndorsementReplicatedStore.js';
 import { createEndorsementPort } from '../../src/server/level1EndorsementReader.js';
+import { MachinePoolRegistry } from '../../src/core/MachinePoolRegistry.js';
+import { MachineEvidenceStore } from '../../src/core/MachineEvidenceStore.js';
 import { deviceTapMessage } from '../../src/server/everydayPhoneTap.js';
 import { tapActionLine } from '../../src/core/WorkCardStore.js';
 
@@ -187,9 +189,14 @@ describe('Work cards from the owner phone E2E (feature is alive)', () => {
     const { config, stateDir } = mkConfig();
     const rig = mkRuntime(stateDir);
     rig.runtime.start();
-    let other: string | null = '1.3.2216';
-    const machines = () => [{ machineId: 'm1' }, { machineId: 'm2', ...(other ? { hardware: { instarVersion: other } } : {}) }];
-    const machinePoolRegistry = { getCapacities: machines, getCapacity: (id: string) => machines().find((m) => m.machineId === id) ?? null };
+    // The real machine list over the real file; `restart` is what a new start of the server finds.
+    const restart = () => new MachinePoolRegistry({
+      listMachines: () => [{ machineId: 'm1' }, { machineId: 'm2', hardware: { instarVersion: '9.9.9' } as never }], selfMachineId: () => 'm1', pairingOf: () => 'pairing-1',
+      clockSkewToleranceMs: 300_000, failoverThresholdMs: 900_000, evidenceStore: new MachineEvidenceStore(stateDir),
+    });
+    let pool = restart();
+    const report = (version: string | null) => pool.recordHeartbeat({ machineId: 'm2', selfReportedLastSeen: new Date().toISOString(), ...(version ? { coherenceAdvert: { instarVersion: version } as never } : {}) });
+    const machinePoolRegistry = { getCapacities: () => pool.getCapacities(), getCapacity: (id: string) => pool.getCapacity(id), lastReportedVersion: (id: string) => pool.lastReportedVersion(id) };
     const server = new AgentServer({
       config, sessionManager: sm(), state: new StateManager(stateDir), workBoard: () => rig.runtime, workBoardLate: { ledgerNote: null, ownerPersonKey: null, displayName: null },
       meshSelfId: 'm1', machinePoolRegistry: machinePoolRegistry as never,
@@ -239,10 +246,15 @@ describe('Work cards from the owner phone E2E (feature is alive)', () => {
       const tap = (c: { id: string; materialHash: string; titleHash: string }, proof: Record<string, unknown>) => send(app, owner, 'POST', `/mobile/work-board/cards/${c.id}/tap`, { action: 'approve', ...bind(c), ...proof });
       const approvedBy = (id: string) => rig.runtime.svc.view(id)!.card.approvedBy?.by ?? null;
 
-      // Before the owner confirmed this phone's key: one touch is not offered, and refused when it is tried.
+      // The machine list knows a version for the other machine, but it has never reported here: Face ID, and nothing to confirm yet.
       const first = await newCard();
+      const unheard = await offer(first);
+      expect(unheard.proof).toBe('presence'); expect(unheard.endorse).toBeUndefined();
+      report('1.3.2216');
+
+      // Before the owner confirmed this phone's key: one touch is not offered, and refused when it is tried.
       const asked = await offer(first);
-      expect(asked.proof).toBe('presence');
+      expect(asked.proof).toBe('presence'); expect(asked.endorse).toBeDefined();
       const early = await tap(first, oneTouch(asked));
       expect(early.status).toBe(409); expect(early.body.error).toBe('presence-required'); expect(approvedBy(first.id)).toBeNull();
 
@@ -257,6 +269,7 @@ describe('Work cards from the owner phone E2E (feature is alive)', () => {
       const second = await newCard();
       const offered = await offer(second);
       expect(offered.proof).toBe('device'); expect(offered.endorse).toBeUndefined();
+      pool = restart(); // the other machine sleeps on
       const touched = await tap(second, oneTouch(offered));
       expect(touched.status, JSON.stringify(touched.body)).toBe(200); expect(approvedBy(second.id)).toMatchObject({ kind: 'person', proof: 'device', isOwner: true });
 
@@ -268,15 +281,19 @@ describe('Work cards from the owner phone E2E (feature is alive)', () => {
 
       // Another machine that is too old, or says nothing: no offer, and no record even after an offer.
       const fourth = await newCard();
+      for (const version of ['1.3.2215', null]) {
+        report(version);
+        expect((await offer(fourth)).proof, String(version)).toBe('presence');
+        pool = restart();
+        expect((await offer(fourth)).proof, `${version}, after a restart`).toBe('presence');
+      }
+      report('1.3.2216');
       const before = await offer(fourth);
       expect(before.proof).toBe('device');
-      for (const version of ['1.3.2215', null]) {
-        other = version;
-        expect((await offer(fourth)).proof, String(version)).toBe('presence');
-      }
+      report('1.3.2215');
       const late = await tap(fourth, oneTouch(before));
       expect(late.status).toBe(409); expect(late.body.error).toBe('presence-required'); expect(approvedBy(fourth.id)).toBeNull();
-      other = '1.3.2216';
+      report('1.3.2216');
 
       // What leaves the team, and what stops or closes, keeps Face ID.
       expect((await offer(await newCard({ outward: true }))).proof).toBe('presence');
