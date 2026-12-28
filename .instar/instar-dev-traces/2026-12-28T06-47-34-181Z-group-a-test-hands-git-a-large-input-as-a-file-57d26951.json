@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-a-test-hands-git-a-large-input-as-a-file",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T06:47:34.181Z",
+  "artifactPath": "upgrades/side-effects/group-a-test-hands-git-a-large-input-as-a-file.md",
+  "artifactSha256": "9cf2cb34589e9f8a25f2dcc0fa9183520656b5722d194f37bed5c7ce98d33a70",
+  "coveredFiles": [
+    "tests/fixtures/designPolicyGitRepo.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two lines in the preparation of one test, no product code; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-test-hands-git-a-large-input-as-a-file.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-test-hands-git-a-large-input-as-a-file.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d6bbd02e8fbd89d028ddbc19970784575d6afe111d64a07beb0e37bd7595803f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T06:47:34.298Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  }
+}
