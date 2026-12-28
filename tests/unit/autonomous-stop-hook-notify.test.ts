@@ -19,6 +19,7 @@ import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { findPlainNoticeProblems } from '../../src/messaging/plainNoticeCheck.js';
 
 const rmrf = (p: string) => {
   try {
@@ -74,7 +75,19 @@ describe('Layer A — notify_terminal_stop wiring in the bundled hook', () => {
     // Each terminal-exit message is plain-English and references the run.
     for (const c of calls) {
       expect(c).toMatch(/autonomous run/i);
+      const goal = 'Repair the made-up report so that it is short enough for one page and everybody can read it on a phone';
+      const text = execFileSync('bash', ['-c', `${extractNotifyFns(src)}\nHB_NEEDED="the date of the made-up fair"\nnotify_terminal_stop() { printf %s "$1"; }\n${c}`], { encoding: 'utf8', env: { ...process.env, RUN_GOAL: goal } });
+      expect(text).toContain('Repair the made-up report so that it is short enough for one page and everybody…'); // cut at a word
+      expect(findPlainNoticeProblems(text)).toEqual([]);
     }
+  });
+
+  it('what the person is asked for keeps its link whole, also with a small limit for the other fields', () => {
+    const src = readHook();
+    const ask = (text: string) => execFileSync('bash', ['-c', `${src.slice(src.indexOf('hb_sanitize() {'), src.indexOf('# Inline credential leak scan'))}\nCD_MARKER_MAX_CHARS=500\nhb_needed "$ASK"`], { encoding: 'utf8', env: { ...process.env, ASK: text } });
+    const link = `http://127.0.0.1/${'made-up/'.repeat(12)}page`;
+    expect(ask(`${'word '.repeat(95)}${link}`)).toContain(link);
+    expect(ask(`${'word '.repeat(290)}${link}`)).toBe('word '.repeat(290).trim());
   });
 
   it('places a notify call before each terminal rm -f "$STATE_FILE"; exit pattern', () => {
