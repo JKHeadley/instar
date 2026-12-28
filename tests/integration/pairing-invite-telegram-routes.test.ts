@@ -53,6 +53,8 @@ interface Boot {
   receiveFails?: boolean;
   /** Telegram refuses every send (the reply itself fails). */
   sendThrows?: boolean;
+  /** Telegram shows no question with buttons; plain text still goes. */
+  buttonsFail?: boolean;
   /** No pairing engine on this agent (pairing by invite off): routes builds no handler. */
   noPairing?: boolean;
   /** This agent's own invites, as its invite store lists them. */
@@ -89,7 +91,7 @@ function makeContext(stateDir: string, fx: Effects, extra: Record<string, unknow
       isAuthorizedSender: () => true,
       handleForwardedCallback: async (q: { data: string }) => { fx.adapterCallbacks.push(q.data); },
       sendToTopic: async (topicId: number, text: string) => { if (b.sendThrows) throw new Error(`telegram down ${text}`); b.outcomes?.observe(topicId); fx.sent.push({ topicId, text }); return { messageId: 47 }; },
-      sendPairingPrompt: async (topicId: number, text: string, buttons: Array<{ text: string; data: string }>) => { if (b.sendThrows) throw new Error(`telegram down ${text}`); fx.sent.push({ topicId, text, buttons }); return 1; },
+      sendPairingPrompt: async (topicId: number, text: string, buttons: Array<{ text: string; data: string }>) => { if (b.sendThrows) throw new Error(`telegram down ${text}`); if (b.buttonsFail) return null; fx.sent.push({ topicId, text, buttons }); return 1; },
       answerCallback: async (_id: unknown, text: string) => { fx.answers.push(text); },
       getOwnerUserId: () => owner,
       getChatId: () => '-100',
@@ -168,6 +170,23 @@ describe('invite pairing — Telegram routes', () => {
         expect(seen[0]).toEqual({ topic: 4242, message: '71', decision: 'deliver' });
         expect(seen[1]).toMatchObject({ message: undefined, decision: 'record' });
       } finally { await gate.close(); }
+    });
+
+    it('when the Approve buttons fail for good, the last text answers the owner\'s own message, so quiet mode shows it', async () => {
+      const gate = new NotificationSelectivityGate(stateDir, 'test', () => ({ enabled: true, dryRun: false }));
+      const seen: Array<{ message?: string; decision: string }> = [];
+      const key = secret();
+      vi.useFakeTimers({ toFake: ['setTimeout'] });
+      try {
+        const app = boot(dev, { buttonsFail: true, outcomes: { events: new EventEmitter(), observe(topic) {
+          const envelope = notificationContext.getStore();
+          seen.push({ message: envelope?.inboundMessageId, decision: gate.decide(topic, envelope).decision });
+        } } });
+        await forward(app, INVITE, { secret: key, messageId: 71 });
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(fx.sent.map((m) => m.text)).toEqual([expect.stringContaining('could not show the buttons')]);
+        expect(seen).toEqual([{ message: '71', decision: 'deliver' }]);
+      } finally { vi.useRealTimers(); await gate.close(); }
     });
 
     it('after a restart the kept own-agent tap counts again and a waiting Finish question is asked again; its tap finishes', async () => {
