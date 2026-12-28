@@ -15,6 +15,7 @@ import {
 } from '../../src/core/IntelligenceRouter.js';
 import type { IntelligenceFramework } from '../../src/core/intelligenceProviderFactory.js';
 import type { IntelligenceProvider, IntelligenceOptions } from '../../src/core/types.js';
+import { CodexCliIntelligenceProvider } from '../../src/core/CodexCliIntelligenceProvider.js';
 import { categoryForComponent } from '../../src/core/componentCategories.js';
 
 function fakeProvider(label: string): IntelligenceProvider & { calls: string[] } {
@@ -57,6 +58,19 @@ describe('one subscription summary', () => {
     })).toBe('summary');
     expect(defaultProvider.calls).toHaveLength(0);
     expect(eligible.calls).toEqual(['InboxCatchUp']);
+  });
+
+  it('asks the signed-in agent engine when Codex is installed but signed out', async () => {
+    const codex = new CodexCliIntelligenceProvider({
+      codexPath: '/nonexistent/codex', resolveAccount: () => ({ accountId: 'made-up', configHome: '/nonexistent/codex-home' }),
+    });
+    const { router, defaultProvider } = makeRouter({ config: { categories: { reflector: 'codex-cli' } }, built: { 'codex-cli': codex } });
+    const before = router.singleSubscription; // neither can serve yet
+    Object.assign(defaultProvider, { singleSubscription: true });
+    const answer = await router.evaluate('Trail map', { singleSubscription: true, attribution: { component: 'InboxCatchUp' } }).catch(() => 'the signed-out engine was asked');
+    expect(answer).toBe('claude');
+    expect([before, router.singleSubscription]).toEqual([false, true]);
+    expect(defaultProvider.calls).toEqual(['InboxCatchUp']);
   });
 
   it('skips a provider without subscription guarantees and calls the eligible provider once', async () => {

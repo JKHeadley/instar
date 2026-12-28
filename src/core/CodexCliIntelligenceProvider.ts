@@ -21,7 +21,7 @@
 import { codexToolFreeArgs } from './codexToolFreeProfile.js';
 import { execFile } from 'node:child_process';
 import { mkdtempSync, existsSync, readFileSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { IntelligenceProvider, IntelligenceOptions } from './types.js';
 import {
@@ -400,7 +400,19 @@ function poolAccountWalled(cause: unknown): AccountUsageLimitedError {
 }
 
 export class CodexCliIntelligenceProvider implements IntelligenceProvider {
-  readonly singleSubscription = true;
+  /**
+   * Whether the login a call would use now has a stored subscription sign-in. Codex starts whenever
+   * its program is installed, so without this a signed-out Codex took a call that may run only once.
+   */
+  get singleSubscription(): boolean {
+    try {
+      const home = this.accountForCall()?.configHome || process.env.CODEX_HOME || join(homedir(), '.codex');
+      const auth = JSON.parse(readFileSync(join(home, 'auth.json'), 'utf8')) as { tokens?: { access_token?: unknown; refresh_token?: unknown } };
+      return [auth?.tokens?.access_token, auth?.tokens?.refresh_token].some((t) => typeof t === 'string' && t.length > 0);
+    } catch {
+      return false; // @silent-fallback-ok: no readable login, or every account is resting, means "cannot serve now"
+    }
+  }
   readonly frameworkId = 'codex-cli';
   private readonly codexPath: string;
   /** @see CodexCliIntelligenceProviderOptions.resolveAccount */

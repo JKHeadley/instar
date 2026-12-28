@@ -1001,7 +1001,8 @@ export interface NatureRoutePlan {
 }
 
 export class IntelligenceRouter implements IntelligenceProvider {
-  readonly singleSubscription = true;
+  /** Whether a call that may run only once has a signed-in subscription here. InboxCatchUp is its one caller. */
+  get singleSubscription(): boolean { return this.subscriptionProvider('InboxCatchUp') !== null; }
   private readonly cache = new Map<IntelligenceFramework, CachedFramework>();
 
   /** Unknown byFramework keys already warned about (warn ONCE per key, never per call). */
@@ -1127,6 +1128,21 @@ export class IntelligenceRouter implements IntelligenceProvider {
   /** Default framework → shared provider; else the cached per-framework provider (null if binary missing). */
   private resolveProvider(framework: IntelligenceFramework): IntelligenceProvider | null {
     return framework === this.opts.defaultFramework ? this.opts.defaultProvider : this.providerFor(framework);
+  }
+
+  /**
+   * The provider for a call that may run only once: the component's own engine, then the swap
+   * order, then the agent's own engine. One that is not signed in says so and is passed over
+   * before the call, because a failed call is not repeated.
+   */
+  private subscriptionProvider(component: string | undefined): IntelligenceProvider | null {
+    const cfg = this.opts.resolveConfig();
+    const first = this.resolveFramework(component, categoryForComponent(component), cfg);
+    for (const fw of new Set([first, ...(cfg?.failureSwap ?? []), this.opts.defaultFramework])) {
+      const provider = this.resolveProvider(fw);
+      if (provider?.singleSubscription) return provider;
+    }
+    return null;
   }
 
   /**
@@ -1362,14 +1378,9 @@ export class IntelligenceRouter implements IntelligenceProvider {
     // Select an eligible subscription before dispatch. No attempt on a key-backed
     // provider and no second dispatch after a timeout or refusal.
     if (options?.singleSubscription) {
-      const cfg = this.opts.resolveConfig();
-      const component = options.attribution?.component;
-      const first = this.resolveFramework(component, categoryForComponent(component), cfg);
       if (options.requiredRoute || options.pinnedFramework) throw new Error('Conflicting subscription constraints');
-      for (const fw of new Set([first, ...(cfg?.failureSwap ?? [])])) {
-        const provider = this.resolveProvider(fw);
-        if (provider?.singleSubscription) return this.runAttempt(provider, prompt, decision);
-      }
+      const provider = this.subscriptionProvider(options.attribution?.component);
+      if (provider) return this.runAttempt(provider, prompt, decision);
       throw new Error('No eligible subscription');
     }
     // A spend-fenced caller must never enter category/nature routing or a failure tail.
