@@ -1,0 +1,200 @@
+{
+  "ts": "2026-12-28T06:37:45.104Z",
+  "slug": "group-measured-numbers-and-confirmed-days",
+  "headCommit": "ce044864139b16a6b737d1d092454f168e17584c",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 15,
+  "loc": 844,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/console.js",
+      "dashboard/console/nav-model.js",
+      "dashboard/console/project-metrics-model.js",
+      "dashboard/console/project-metrics.js",
+      "src/commands/server.ts",
+      "src/core/ProjectMetrics.ts",
+      "src/core/ProjectMomentumFold.ts",
+      "src/data/awareness/project-metrics.md",
+      "src/server/CapabilityIndex.ts",
+      "src/server/ProjectMetricsService.ts",
+      "src/server/projectMetricsRoutes.ts",
+      "src/server/projectMetricsWiring.ts",
+      "src/server/projectMomentumRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 837,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a9fa6bffc3cc57ff10ae00ee9dee7f5bd6f4a51c7eddb879526adf847a708958",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The new runner starts one program at a time, ends each after 100 seconds and spaces its tries; a hung program or a failed reading leaves the number grey."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One page that only reads, with two read-only addresses and a small runner with fixed limits, and one date taken from records that exist.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T06-37-14-278Z-group-measured-numbers-and-confirmed-days-3d2cbd58.json",
+      "hash": "be2e2468e56e77afadd23f3d5aa7bf918f5e81ee",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-measured-numbers-and-confirmed-days.md",
+      "hash": "f7419188fded60c08ede1a7906b013f8ee144088",
+      "stagedHash": "f7419188fded60c08ede1a7906b013f8ee144088"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 153
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1054
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1057
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 51,
+        "deleted": 0,
+        "baseBlob": "3ec7353ace83e71942283ab2496322b5b4e0dc7b",
+        "stagedBlob": "34f01212fefa849ed32d2b93db2b9a10ee203f29"
+      },
+      {
+        "path": "dashboard/console/console.js",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "cbc8e1e2d9e8c87627fccfbf456e2f7f90deaf34",
+        "stagedBlob": "891d59535132c8566163a42060b25cd9b4bba6d5"
+      },
+      {
+        "path": "dashboard/console/nav-model.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "6e73fd0c2ca28daf7d2f53a486ecf9543b763e33",
+        "stagedBlob": "a1f1ded578c88d1612df2c48a4c69d053ba2f2b8"
+      },
+      {
+        "path": "dashboard/console/project-metrics-model.js",
+        "added": 115,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4f4f6d2190303511edec4431ba1d80e5d28b9b78"
+      },
+      {
+        "path": "dashboard/console/project-metrics.js",
+        "added": 122,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "48eae95b60bca7fb2d9a523c6f8472385f231634"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 14,
+        "deleted": 2,
+        "baseBlob": "0931da60ad55ed810b75220b302752ce0d1c2c99",
+        "stagedBlob": "c4aa857cb5d01220e4b9f928e6fab729729797e3"
+      },
+      {
+        "path": "src/core/ProjectMetrics.ts",
+        "added": 187,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6cafe60e30545ee9917bed414dab34f775898134"
+      },
+      {
+        "path": "src/core/ProjectMomentumFold.ts",
+        "added": 10,
+        "deleted": 1,
+        "baseBlob": "3013bb12fe9d80e8268e6a28c09918900d8a8652",
+        "stagedBlob": "bdeb9b93c0c587d351bdb95081f1b64406ad9e44"
+      },
+      {
+        "path": "src/data/awareness/project-metrics.md",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "aa7b5d6ec48fcdd199da15df82db8d90c2fd3870"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "8b830e6277ef5432502cb7ffb82c3208b961ffa6",
+        "stagedBlob": "9fa69bb93864f247412ec883991602f350908a29"
+      },
+      {
+        "path": "src/server/ProjectMetricsService.ts",
+        "added": 248,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a46ce1fa92ef2d2262d01235282f9ece3e9c24e0"
+      },
+      {
+        "path": "src/server/projectMetricsRoutes.ts",
+        "added": 29,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4e3947cd05c32518c9bb774bb9887553d7c42b00"
+      },
+      {
+        "path": "src/server/projectMetricsWiring.ts",
+        "added": 33,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e6b029e6b0555c823ef036f657936277416ab6db"
+      },
+      {
+        "path": "src/server/projectMomentumRoutes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "e33779c73429e38f136a178d46e244911c120ca9",
+        "stagedBlob": "e1499e7f0e635e9a0811ad60a544af7a1edbc5ed"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "19a06e71c20f4b9d35b44cde43db5ae1b0c708d5",
+        "stagedBlob": "e5a370e4e8468ea707664d4f22a04dbc693302a1"
+      }
+    ]
+  }
+}
