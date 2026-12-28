@@ -32781,6 +32781,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           _poolReadServers = {
             history: createTopicHistoryPoolHandler({
               clean,
+              messageFile: path.join(config.stateDir, 'telegram-messages.jsonl'),
               readPool: telegram ? async (q) => {
                 const qs = new URLSearchParams({ limit: String(q.limit), includeOrigin: '1' });
                 if (q.before !== undefined) qs.set('before', String(q.before));

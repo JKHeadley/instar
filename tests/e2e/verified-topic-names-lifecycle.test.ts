@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
+import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createRoutes } from '../../src/server/routes.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
@@ -52,6 +53,48 @@ describe('verified topic names on the live HTTP path', () => {
       await new Promise<void>(resolve => server.close(() => resolve()));
       await telegram.stop();
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/e2e/verified-topic-names-lifecycle.test.ts:cleanup' });
+    }
+  });
+
+  it('answers the topic list and opens a chat from what another machine said last, once that machine is silent', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-silent-machine-e2e-'));
+    const telegram = new TelegramAdapter({ token: 'test-token', chatId: '-100123' }, dir);
+    let silent = false;
+    const other = http.createServer((req, res) => {
+      if (silent) return; // takes the request and never answers
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(req.url === '/telegram/topics' ? { topics: [{ topicId: 1234, topicName: 'Garden' }], serving: true }
+        : { messages: [{ messageId: 7, text: 'water the plants', fromUser: true, timestamp: '2026-01-05T09:00:00.000Z' }], historyCursorVersion: 2 }));
+    });
+    const listen = (s: http.Server) => new Promise<string>((resolve) => { s.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${(s.address() as AddressInfo).port}`)); });
+    const otherUrl = await listen(other);
+    const app = express();
+    app.use(createRoutes({
+      config: { authToken: 'fixture-auth', stateDir: dir, port: 0, sessions: { maxSessions: 5 } },
+      telegram, meshSelfId: 'm_here', resolvePeerUrls: () => [{ machineId: 'm_other', url: otherUrl, kind: 'lan' }],
+      state: { listSessions: () => [] }, sessionManager: { getCachedRunningSessions: () => ({ sessions: [] }) },
+      messagingToneGate: null, outboundDedupGate: null, topicIntentArcCheck: null, topicMemory: null,
+    } as never));
+    const server = http.createServer(app);
+    const url = await listen(server);
+    const read = async (p: string) => {
+      const r = await fetch(`${url}${p}`, { headers: { Authorization: 'Bearer fixture-auth' } });
+      return { status: r.status, body: await r.json() as Record<string, any> };
+    };
+    const list = '/telegram/topics?scope=pool&waiting=1';
+    const chat = '/telegram/topics/1234/messages?scope=pool&waiting=1';
+    try {
+      for (const p of [list, chat]) expect((await read(p)).body.pool).not.toHaveProperty('waiting');
+      silent = true;
+      const waiting = [{ machineId: 'm_other', state: 'answering', rowsAt: expect.any(String) }];
+      const topics = await read(list);
+      expect(topics).toMatchObject({ status: 200, body: { topics: [{ topicId: 1234, topicName: 'Garden' }], pool: { waiting } } });
+      const messages = await read(chat);
+      expect(messages).toMatchObject({ status: 200, body: { messages: [{ text: 'water the plants' }], pool: { waiting } } });
+    } finally {
+      for (const s of [server, other]) { s.closeAllConnections(); await new Promise<void>((resolve) => s.close(() => resolve())); }
+      await telegram.stop();
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/e2e/verified-topic-names-lifecycle.test.ts:silent-machine' });
     }
   });
 });

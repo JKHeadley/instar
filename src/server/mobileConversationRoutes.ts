@@ -1,6 +1,6 @@
 import { readdirSync } from 'node:fs';
 import { CONVERSATION_PEER_DEADLINE_MS } from './conversationPeerDeadline.js';
-import { ConversationPeerPages, type PeerAnswer, type PeerPart } from './conversationPeerPages.js';
+import { ConversationPeerPages, READ_AGAIN_MS, type PeerAnswer, type PeerPart, type WaitingMachine } from './conversationPeerPages.js';
 import {DegradationReporter} from '../monitoring/DegradationReporter.js';
 /**
  * Native app conversations — the device routes (docs/specs/mobile-native-conversations.md,
@@ -316,11 +316,6 @@ async function fetchPeers<T>(
   }));
   return { results, failed, answered, allAnswered: known.every((p) => answered.has(p.machineId)) };
 }
-
-/** A machine whose rows are not fresh in an answer, for an app that asked with `waiting=1`. */
-interface WaitingMachine { machineId: string; state: 'answering' | 'failed'; rowsAt: string | null }
-/** An app may ask the same question again after this time, while a machine is still answering. */
-const READ_AGAIN_MS = 1000;
 
 /** The first page of every peer without standing still for a silent one: its last page stands in, see ConversationPeerPages. */
 async function firstPeerPages<T>(

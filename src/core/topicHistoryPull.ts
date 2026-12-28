@@ -8,6 +8,7 @@
  * token. The bearer call stays as the fallback for a holder that does not know the verb.
  */
 
+import fs from 'node:fs';
 import type { ForwardedHistoryMessage } from './ForwardedTopicContext.js';
 import { cutUtf8, newestWithinCap, ROW_ENVELOPE_BYTES } from './oversizedRow.js';
 
@@ -123,7 +124,19 @@ export type TopicHistoryPoolResponse =
       oldest?: { before: number; beforeMessageId?: number };
       rowTruncated?: PoolRowTruncated;
     }
-  | { ok: false; reason: string; shape: 'pool' };
+  /** `files: 0` with 'no-telegram': no Telegram here and no message file from earlier, so nothing is missing. */
+  | { ok: false; reason: string; shape: 'pool'; files?: 0 };
+
+/** Whether messages from an earlier time with Telegram may still be here. A file that cannot be looked at counts as yes. */
+function mayHoldMessages(file: string): boolean {
+  try { return fs.statSync(file).size > 0; }
+  catch (err) { return (err as NodeJS.ErrnoException).code !== 'ENOENT'; } // @silent-fallback-ok: the answer names the machine as missing then
+}
+
+/** A machine that has no Telegram and says it holds no messages: an empty page, not a missing one. */
+export function saysItHoldsNone(answer: Record<string, unknown>): boolean {
+  return answer.ok === false && answer.reason === 'no-telegram' && answer.files === 0;
+}
 
 /** A history row's identity for a continuation: its event id, else its Telegram message id. */
 export function poolRowId(m: Record<string, unknown>): string | number | null {
@@ -141,13 +154,18 @@ function cursorOf(m: Record<string, unknown>): { before: number; beforeMessageId
 export function createTopicHistoryPoolHandler(deps: {
   /** This machine's own rows for one topic page, oldest first (the plain local read with its origin join). */
   readPool: ((q: PoolHistoryQuery) => Promise<unknown[] | null>) | null;
+  /** This machine's message file, looked at only when it has no Telegram. */
+  messageFile?: string;
   /** Removes this machine's own API token and PIN from a text, before anything is cut. */
   clean: (text: string) => string;
   maxBytes?: number;
 }): (cmd: { topic?: unknown; limit?: unknown; before?: unknown; beforeMessageId?: unknown; row?: unknown; byteFrom?: unknown }) => Promise<TopicHistoryPoolResponse> {
   const maxBytes = deps.maxBytes ?? TOPIC_HISTORY_POOL_MAX_BYTES;
   return async (cmd) => {
-    if (!deps.readPool) return { ok: false, reason: 'no-telegram', shape: 'pool' };
+    if (!deps.readPool) {
+      if (!deps.messageFile) return { ok: false, reason: 'no-telegram', shape: 'pool' };
+      return mayHoldMessages(deps.messageFile) ? { ok: false, reason: 'telegram-off', shape: 'pool' } : { ok: false, reason: 'no-telegram', shape: 'pool', files: 0 };
+    }
     const topic = cmd.topic;
     if (typeof topic !== 'number' || !Number.isSafeInteger(topic)) return { ok: false, reason: 'malformed', shape: 'pool' };
     const asked = typeof cmd.limit === 'number' && Number.isFinite(cmd.limit) ? Math.floor(cmd.limit) : TOPIC_HISTORY_POOL_MAX_MESSAGES;
