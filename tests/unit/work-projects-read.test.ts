@@ -365,7 +365,7 @@ describe('topics with an active registry project that nobody tracks', () => {
   });
   it('a state that rests on the last message says so in the opened row; a tracked project does not', async () => {
     const { projectsView } = await import('../../dashboard/console/projects-model.js');
-    const why = "This status uses the last message in the conversation. It doesn't confirm that work was completed.";
+    const why = "This status uses the last message and the last work in the conversation. It doesn't confirm that work was completed.";
     const untracked = { key: 'telegram:101', title: '🌊 Harbour Lights', state: 'moving', stateWords: 'Moving', why };
     const rows = projectsView({ projects: [
       untracked, { ...untracked, key: 'telegram:102', state: 'quiet', stateWords: 'Quiet' }, { ...untracked, key: 'telegram:103', why: null },
@@ -422,13 +422,14 @@ describe('topics with an active registry project that nobody tracks', () => {
 
 describe('what a project last worked on', () => {
   const NOW = Date.parse('2026-11-19T16:00:00Z'); const MIN = 60_000;
-  const read = async (newestSummary: (topicId: number) => { data: Record<string, unknown> } | null, over: Partial<CosProjectRow> = {}) => {
+  type Summary = (topicId: number) => { data: Record<string, unknown>; asOf?: { at: number } } | null;
+  const read = async (newestSummary: Summary, over: Partial<CosProjectRow> = {}, currentWork?: Summary) => {
     const app = express(); const router = express.Router();
-    mountProjectsRoutes(router, { projects: () => [proj(over)], boardFor: () => board([]), bearerOk: () => true, now: () => NOW, newestSummary });
+    mountProjectsRoutes(router, { projects: () => [proj(over)], boardFor: () => board([]), bearerOk: () => true, now: () => NOW, newestSummary, currentWork });
     app.use(router);
     const r = await request(app).get('/work/projects');
     expect(r.status).toBe(200);
-    return r.body.projects[0] as { title: string; lastWork?: { text: string; at: string } };
+    return r.body.projects[0] as { title: string; state: string; stateWords: string; stateSince: string | null; lastWork?: { text: string; at: string } };
   };
   const said = (attempted: unknown, minutesAgo = 12) => () => ({ writtenAt: NOW, data: { attempted, entryRange: { lastTs: new Date(NOW - minutesAgo * MIN).toISOString() } } });
 
@@ -447,6 +448,22 @@ describe('what a project last worked on', () => {
     const text = (await read(said('kite '.repeat(100)))).lastWork!.text;
     expect(text).toMatch(/ kite…$/);
     expect(text.length).toBeLessThanOrEqual(201);
+  });
+  it('a current goal that the session\'s own work gave is shown when it is newer than the last finished stretch', async () => {
+    const goal = (origin: string, minutesAgo: number) => () => ({ data: { goal: 'Paint the  kite.', origin }, asOf: { at: NOW - minutesAgo * MIN } });
+    expect((await read(said('Mended the kite.'), {}, goal('tool', 5))).lastWork).toEqual({ text: 'Paint the kite.', at: new Date(NOW - 5 * MIN).toISOString() });
+    expect((await read(said('Mended the kite.'), {}, goal('tool', 30))).lastWork?.text).toBe('Mended the kite.');
+    expect((await read(said('Mended the kite.'), {}, goal('message', 5))).lastWork?.text).toBe('Mended the kite.');
+    expect(await read(() => null, {}, goal('message', 5))).not.toHaveProperty('lastWork');
+  });
+  it('a quiet project whose session worked within the last day reads Moving; an arrived message, older work and a pause change nothing', async () => {
+    const quiet = { lastVerdict: 'unknown', lastCheckAt: '2026-11-19T15:00:00Z', lastEvidenceChangeAt: '2026-11-18T10:00:00Z', lastProgressAt: null, lastMessageAt: '2026-11-18T10:00:00Z' } as Partial<CosProjectRow>;
+    const goal = (origin: string, hoursAgo: number) => () => ({ data: { goal: 'Paint the kite.', origin }, asOf: { at: NOW - hoursAgo * 60 * MIN } });
+    expect((await read(() => null, quiet)).state).toBe('quiet');
+    expect(await read(() => null, quiet, goal('tool', 23))).toMatchObject({ state: 'moving', stateWords: 'Moving', stateSince: null });
+    expect((await read(said('Mended the kite.', 60), quiet)).state).toBe('moving');
+    for (const still of [goal('tool', 25), goal('message', 1), () => { throw new Error('locked'); }]) expect((await read(() => null, quiet, still)).state).toBe('quiet');
+    expect((await read(() => null, { ...quiet, pausedBy: { who: 'owner', at: '2026-11-18T08:00:00Z', quote: 'Pause it', messageRef: 'telegram:101:1' } }, goal('tool', 1))).state).toBe('paused');
   });
   it('three hours is the limit; an empty or missing one, a failed read and a paused project show nothing', async () => {
     expect((await read(said('Mended the kite.', 180))).lastWork).toBeDefined();

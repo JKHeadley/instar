@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-28T00:46:47.571Z",
+  "slug": "group-moving-projects-and-release-list",
+  "headCommit": "c81e1fbe0c8c46580c773b24c8d76d7fc794221c",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 77,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/feedback-factory/execute/executorPorts.ts",
+      "src/server/routes.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 50,
+    "deletedLines": 27
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8c9dbfb4ea949fcf8c26665ce77006cb69918ae7a403be5209c5aa6b878316dc",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One time that was already read now also counts for a word on a page, and one read gets no sign-in any more; no new route or setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T00-46-25-790Z-group-moving-projects-and-release-list-a68f2992.json",
+      "hash": "898b2a3bf993ee6d1b3a489b239b4616fc5f86b0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-moving-projects-and-release-list.md",
+      "hash": "279a82b996495b6bca62e6ec05e7be18e47e5e29",
+      "stagedHash": "279a82b996495b6bca62e6ec05e7be18e47e5e29"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 114
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 162
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/feedback-factory/execute/executorPorts.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "a7fee5f2ac45019bf1f3f88499a889497186b974",
+        "stagedBlob": "2fba7685065f14080295cde2e8bbf2f866606a48"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "d58f5bdb8970de5d443058680ba8ed6113486572",
+        "stagedBlob": "2adc00f2b982d884ed5bbc0f478396b67a938b8f"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 42,
+        "deleted": 19,
+        "baseBlob": "d16d1b3c940b9c4685a21c19f86b14ca7ace6208",
+        "stagedBlob": "a4649ab052d2de0f7e35bbcc38990cc7f1a3e109"
+      }
+    ]
+  }
+}

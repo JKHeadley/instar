@@ -3820,6 +3820,8 @@ export function createRoutes(ctx: RouteContext): Router {
   });
   // Projects on the Work door (work-front-doors stage 2a): the Chief of Staff's projects with their cards.
   const projectTopicName = (id: number) => ctx.telegram?.getTopicName(id) ?? null;
+  /** The conversation summaries, or null for a conversation that belongs to another person or a shared place. */
+  const ownersLayers = (id: number) => (['place', 'person', 'none'].includes(ctx.sessionManager.memoryAudienceKind?.({ telegramTopicId: id }) ?? 'open') ? null : ctx.contextLayers?.store ?? null);
   const _projectsRoute = mountProjectsRoutes(router, {
     topicName: projectTopicName,
     inboxMarkers: ctx.inboxMarkers, inboxOwner,
@@ -3842,11 +3844,9 @@ export function createRoutes(ctx: RouteContext): Router {
         closedProjects: () => ctx.chiefOfStaffLoop?.closedProjectTimes() ?? new Map(),
       });
     },
-    // What each conversation last worked on; none from a conversation that belongs to another person or a shared place.
-    newestSummary: (id) => {
-      if (!ctx.contextLayers || ['place', 'person', 'none'].includes(ctx.sessionManager.memoryAudienceKind?.({ telegramTopicId: id }) ?? 'open')) return null;
-      return newestClosedChunk(ctx.contextLayers.store, String(id));
-    },
+    // What each conversation last worked on, and what it is on now.
+    newestSummary: (id) => { const store = ownersLayers(id); return store && newestClosedChunk(store, String(id)); },
+    currentWork: (id) => ownersLayers(id)?.read(String(id), 'h1', 'current') ?? null,
     // Every card, no lane cut: a card past the board page's cut must still appear under its project.
     boardFor: (req) => (workBoardReadAs ? workBoardReadAs(req, { full: true }) : { status: 503, body: { error: 'work-board-starting' } }),
     bearerOk: (req) => bearerMatches(req, ctx.config.authToken),

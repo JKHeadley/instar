@@ -133,6 +133,22 @@ describe('a file of ours compared with a release', () => {
     for (const name of ['src/../secret.ts', 'docs/x.md', '/src/a.ts', 'src/a.ts --output=x.ts']) expect(await ask('1.2.3', name)).toBeNull();
     expect(reads).not.toHaveBeenCalled();
   });
+
+  it('compares through the real git guard while a GitHub sign-in is set up, as on a server', async () => {
+    const f = fixture();
+    const source = path.join(f.root, 'source');
+    fs.mkdirSync(path.join(source, 'src/core'), { recursive: true });
+    fs.writeFileSync(path.join(source, file), 'made text');
+    const git = (...args: string[]) => SafeGitExecutor.execSync(args, { cwd: source, operation: 'feedback release comparison fixture' });
+    git('init', '--quiet', '-b', 'main');
+    git('add', '.');
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'made');
+    git('tag', 'v1.2.3');
+    git('remote', 'add', 'origin', source);
+    const head = SafeGitExecutor.readSync(['rev-parse', 'HEAD'], { cwd: source, operation: 'feedback release comparison fixture' }).trim();
+    const resolve = createAuthenticatedGitHubCliRuntimeResolver({ stateDir: f.stateDir, resolveExecutable: () => f.ghPath });
+    expect(await new SafeAttemptGit(resolve).fileAgainstRelease(source, head, file, '1.2.3')).toEqual({ text: 'made text', unchanged: true });
+  });
 });
 
 describe('feedback GitHub explicit runtime', () => {
@@ -190,7 +206,7 @@ describe('feedback GitHub explicit runtime', () => {
     } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
   });
 
-  it('authenticates trusted fetch, publication and release lookup without putting credentials in argv', async () => {
+  it('authenticates trusted fetch and publication without putting credentials in argv, and reads the release tags without any', async () => {
     const f = fixture();
     const resolve = createAuthenticatedGitHubCliRuntimeResolver({ stateDir: f.stateDir, resolveExecutable: () => f.ghPath });
     const git = new SafeAttemptGit(resolve);
@@ -210,8 +226,9 @@ describe('feedback GitHub explicit runtime', () => {
     expect(await git.fetchBase('/fixture-source')).toBe(sha);
     expect(await git.commitAndPush('/fixture-publish', { branch: 'feedback/item-a1', message: 'fixture', remoteUrl: 'https://github.com/fixture-owner/repo.git', authorName: 'Fixture', authorEmail: 'fixture@example.test', credentialHelper: '!wrong-seat' })).toBe(sha);
     expect(await git.firstReleaseContaining('/fixture-source', sha)).toMatchObject({ tag: 'v1.0.0' });
-    const network = [...writes.mock.calls, ...spawned.mock.calls, ...reads.mock.calls, ...listings.mock.calls].filter(([args]) => ['fetch', 'push', 'ls-remote'].some((verb) => args.includes(verb)));
-    expect(network).toHaveLength(3);
+    const network = [...writes.mock.calls, ...spawned.mock.calls, ...reads.mock.calls].filter(([args]) => ['fetch', 'push', 'ls-remote'].some((verb) => args.includes(verb)));
+    expect(network).toHaveLength(2);
+    expect(listings.mock.calls.map(([args, opts]) => [args, opts.env])).toEqual([[['ls-remote', '--tags', 'origin', 'refs/tags/v*'], { GIT_TERMINAL_PROMPT: '0' }]]);
     for (const [args, opts] of network) {
       expect(opts.env).toMatchObject({ GH_TOKEN: 'fixture-current-seat', GITHUB_TOKEN: 'fixture-current-seat', GIT_TERMINAL_PROMPT: '0' });
       expect(args).toContain('credential.helper=');
