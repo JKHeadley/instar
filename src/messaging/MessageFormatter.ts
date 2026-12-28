@@ -72,12 +72,12 @@ export class MessageFormatter {
       const machine = typeof message.from.machine === 'string' ? message.from.machine.trim() : '';
       const local = typeof this.localMachine === 'string' ? this.localMachine.trim() : '';
       if (machine && machine === local) {
-        lines.push(`Reply: POST /messages/send to session "${message.from.session}" with to.machine "local" (type handoff). Add "report": true if asking nothing. Never answer this in a user topic.`);
+        lines.push(`Reply: POST /messages/send to session "${message.from.session}" with to.machine "local" (type handoff). Add "report": true if it asks nothing and nobody waits for it. Never answer this in a user topic.`);
       } else {
         const destination = machine
           ? `with to.machine "${machine}" (type handoff).`
           : '(type handoff) and set to.machine to the sender’s machine ID. Use "local" only if the sender is on this machine.';
-        lines.push(`Reply: POST /messages/send to session "${message.from.session}" ${destination} Add "report": true when the reply asks nothing. Never answer an agent message in a user topic.`);
+        lines.push(`Reply: POST /messages/send to session "${message.from.session}" ${destination} Add "report": true if it asks nothing and nobody waits for it. Never answer an agent message in a user topic.`);
       }
     } else if (opts?.replyHint) {
       lines.push(`Reply: ${opts.replyHint}`);
@@ -87,6 +87,24 @@ export class MessageFormatter {
     lines.push(`Message ID: ${message.id}`);
     lines.push(DELIMITER);
 
+    return lines.join('\n');
+  }
+
+  /**
+   * Reports that waited for this session, oldest first: one head line and the full text each.
+   * The message typed after them brings the reply line, once for all.
+   */
+  formatWaiting(reports: AgentMessage[]): string {
+    const lines: string[] = [];
+    for (const m of reports) {
+      lines.push(
+        DELIMITER,
+        `[AGENT MESSAGE] report from: ${m.from.agent}/${m.from.session} | sent: ${m.createdAt} | id: ${m.id}`,
+        ...this.unverifiedSenderLine(m),
+        `Subject: ${this.sanitize(this.truncateSubject(m.subject))}`,
+        this.sanitize(m.body),
+      );
+    }
     return lines.join('\n');
   }
 

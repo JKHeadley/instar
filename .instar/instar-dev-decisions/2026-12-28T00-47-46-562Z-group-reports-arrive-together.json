@@ -1,0 +1,173 @@
+{
+  "ts": "2026-12-28T00:47:46.562Z",
+  "slug": "group-reports-arrive-together",
+  "headCommit": "adf247917279c25648c2694668f6abc5c002722b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 238,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/data/awareness/messages-reach-renamed-sessions.md",
+      "src/data/awareness/orders-come-back.md",
+      "src/messaging/DeliveryRetryManager.ts",
+      "src/messaging/MessageDelivery.ts",
+      "src/messaging/MessageFormatter.ts",
+      "src/messaging/MessageRouter.ts",
+      "src/messaging/MessageStore.ts",
+      "src/messaging/types.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 218,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "76846e931e99d48c2665157be7bfb0fd7ff6b2ac0126bda1c075b8d392d9db04",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It changes when a letter between sessions is typed, not whether, and it can be switched off by one setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T00-47-24-181Z-group-reports-arrive-together-6525ea43.json",
+      "hash": "88920d06912d7e73d4e3bed1f0eacb325a6388a8",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-reports-arrive-together.md",
+      "hash": "64865b4b143a85ad140771e119094b23b3efd2a8",
+      "stagedHash": "64865b4b143a85ad140771e119094b23b3efd2a8"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 70
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 64
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 171
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 223
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 96
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 127
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 144
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1405
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "0340992bddd9e7075490e9a3a36d76e00232e904",
+        "stagedBlob": "b0ba46ed7f1de3d1f429edbf52d342c792af320e"
+      },
+      {
+        "path": "src/data/awareness/messages-reach-renamed-sessions.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ed04095dee978db067c5f3961232ec9c2d83e41b",
+        "stagedBlob": "9f56773c5109b2afba2d2624d8a16b11e0db8626"
+      },
+      {
+        "path": "src/data/awareness/orders-come-back.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b95b41d00ff5a898a6f085a3c9b9c938f82f03d2",
+        "stagedBlob": "795767fcb325217e0dcfeea0d0fd622bdc95ef8c"
+      },
+      {
+        "path": "src/messaging/DeliveryRetryManager.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "8b7c4d8c6b41b9722434790be614d54f57072f16",
+        "stagedBlob": "6f8e22be259991642fc82761cb87a11419771e78"
+      },
+      {
+        "path": "src/messaging/MessageDelivery.ts",
+        "added": 14,
+        "deleted": 7,
+        "baseBlob": "7d61423df4e1be85ebcb53a04f9073342f86307f",
+        "stagedBlob": "dc050a8838f061f0cc9b0f87e0ff1a5a5f55cf6b"
+      },
+      {
+        "path": "src/messaging/MessageFormatter.ts",
+        "added": 20,
+        "deleted": 2,
+        "baseBlob": "6afa39046208665ba421e9fbdf9105a529c1feb8",
+        "stagedBlob": "350d80f11c3d3c4ad99b01df86cd2fa823dff222"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 159,
+        "deleted": 4,
+        "baseBlob": "77fcf951833be8339e7668938213c0a40f1fe9de",
+        "stagedBlob": "f6a3ee3bab07db6a78b71173821dba23f66c2348"
+      },
+      {
+        "path": "src/messaging/MessageStore.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "1f82e66684cebd05b0cd0c391f8919608230d59a",
+        "stagedBlob": "6bfbfe6a527d02b671919b5caccae542773ca778"
+      },
+      {
+        "path": "src/messaging/types.ts",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "b9415c85f8bdb7f183d644372b7a81f342c1ef9f",
+        "stagedBlob": "b1889e5eebcbe2a6375653311f63852a0e2dcb20"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "8302ac77aeec7db6e3471ba9af9ab86c1e42aea9",
+        "stagedBlob": "3ef29c92670a2f5ee968b666381234e805fdf5e9"
+      }
+    ]
+  }
+}

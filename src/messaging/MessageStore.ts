@@ -415,12 +415,14 @@ export class MessageStore implements IMessageStore {
       return {
         revision,
         recipient: message.to.agent,
-        unfinished: delivery.phase === 'relaying' || !!delivery.deliveryPending || (!!delivery.noticePending && !delivery.noticeSentAt),
+        unfinished: delivery.phase === 'relaying' || !!delivery.deliveryPending || (!!delivery.noticePending && !delivery.noticeSentAt)
+          || (delivery.phase === 'received' && delivery.heldUntil !== undefined),
         entry: {
           message: { id: message.id, createdAt: message.createdAt, ttlMinutes: message.ttlMinutes, type: message.type },
           delivery: {
             phase: delivery.phase,
             expiresAt: delivery.expiresAt,
+            heldUntil: delivery.heldUntil,
             lastDeliveredAt: delivery.phase === 'delivered' ? getLastDeliveredAt(delivery) : undefined,
           },
         },
