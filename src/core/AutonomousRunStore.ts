@@ -118,6 +118,10 @@ export interface AutonomousRunRecord {
   enumerations: EnumerationRecord[];
   /** Persisted defer-vocabulary trigger events from the live receive path (R45). */
   triggers: Array<{ at: string; messageId: number; phrase: string }>;
+  /** The operator's own latest messages in this conversation during the run, as received live. Newest last. */
+  operatorMessages?: Array<{ messageId: number; at: string; text: string }>;
+  /** Goals changed on the operator's own message; the newest is `condition`. */
+  conditionChanges?: Array<{ at: string; messageId: number; messageAt: string; words: string; from: string; to: string }>;
   breaker: ScopeAccretionBreakerState;
   /** The last sweep's unbuilt set — what enumeration/ratification binds against. */
   lastUnbuilt: UnbuiltArtifactEntry[];

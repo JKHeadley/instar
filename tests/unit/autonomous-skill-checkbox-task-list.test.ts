@@ -72,6 +72,18 @@ describe('autonomous SKILL.md task-list format', () => {
     expect(fs.readFileSync(dst, 'utf8')).toBe(upgraded);
   });
 
+  it('an update brings the one-message stop and the line about a changed goal, and keeps an own paragraph', () => {
+    const before = (rel: string) => execFileSync('git', ['show', `ce044864139b16a6b737d1d092454f168e17584c:${rel}`]).toString();
+    const { dir, dst } = deploy(`${before('.claude/skills/autonomous/SKILL.md')}\nMy own made-up paragraph.\n`);
+    const hook = path.join(dir, '.claude/skills/autonomous/hooks/autonomous-stop-hook.sh');
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, before('.claude/skills/autonomous/hooks/autonomous-stop-hook.sh'));
+    expect(run(dir).errors).toEqual([]);
+    expect(fs.readFileSync(hook, 'utf8')).toBe(fs.readFileSync(path.resolve('.claude/skills/autonomous/hooks/autonomous-stop-hook.sh'), 'utf8'));
+    expect(fs.readFileSync(dst, 'utf8')).toBe(`${bundled}\nMy own made-up paragraph.\n`);
+    expect(run(dir).upgraded).toEqual([]);
+  });
+
   it('leaves a customized skill untouched', () => {
     const custom = '# my own autonomous skill\n1. [ ] custom\n';
     const { dir, dst } = deploy(custom);

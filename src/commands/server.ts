@@ -2219,8 +2219,8 @@ export async function spawnSessionForTopic(
   // bias makes it the most salient part of the prompt.
   if (bootstrapMessage !== undefined) {
     try {
-      const { buildTelegramRelayBlock } = await import('../messaging/shared/telegramRelayPrompt.js');
-      const relayBlock = buildTelegramRelayBlock({ topicId, framework, noMessageYet: !hasLatestMessage });
+      const { buildTelegramRelayBlock, readHelperReportsTo } = await import('../messaging/shared/telegramRelayPrompt.js');
+      const relayBlock = buildTelegramRelayBlock({ topicId, framework, noMessageYet: !hasLatestMessage, helperReportsTo: readHelperReportsTo(path.join(_projectDir, '.instar'), topicId) });
       bootstrapMessage = `${bootstrapMessage}\n\n${relayBlock}`;
     } catch (err) {
       console.error('[spawnSessionForTopic] telegramRelayPrompt import failed (non-fatal):', err);
@@ -20469,6 +20469,8 @@ export async function startServer(options: StartOptions): Promise<void> {
               return !!restarter?.enabled && !restarter.dryRun && !!state
                 && ['orphaned-observing', 'debouncing', 'respawned', 'blocked-pressure', 'blocked-quota', 'blocked-queue-owns'].includes(state);
             },
+            remindSession: (name, text) => sessionManager.injectInternalMessage(name, text, 'autonomous-quiet-run'),
+            localHour: (ms) => { try { return Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: (config as { timezone?: string }).timezone || undefined }).format(new Date(ms))); } catch { /* @silent-fallback-ok: an invalid timezone falls back to the machine's local hour */ return new Date(ms).getHours(); } },
             tellTogether: (topicIds) => reapNotifier.tellTogether(topicIds),
             toldAt: (topicId) => reapNotifier.toldAt(topicId),
             proxyCoordinator,

@@ -50,6 +50,10 @@ export interface InboundReceiveEvent {
   replyToMessageId?: number;
   /** Message date (ms epoch). */
   at: number;
+  /** Somebody else's words, passed on: never a word of the sender's own. */
+  forwarded?: boolean;
+  /** Typed by the owner in the paired app (checked by the app route). */
+  fromOwnerApp?: boolean;
 }
 
 /**
@@ -186,7 +190,15 @@ export class ScopeAccretionRatifier {
     // Know Your Principal: only the VERIFIED operator of this topic participates
     // (TopicOperatorStore uid match on the authenticated sender id).
     const operatorUid = this.deps.getOperatorUid(evt.topicId);
-    if (!operatorUid || operatorUid !== String(evt.senderUid)) return;
+    const isOperator = !!operatorUid && operatorUid === String(evt.senderUid);
+    // What the operator said since the run began: the only thing its goal can be changed on.
+    if ((isOperator || evt.fromOwnerApp) && !evt.forwarded && evt.messageId > 0 && evt.at >= Date.parse(rec.startedAt)) {
+      this.deps.store.update(topicId, rec.runId, (r) => {
+        if (r.operatorMessages?.some((m) => m.messageId === evt.messageId)) return; // delivered twice: its first time counts
+        r.operatorMessages = [...(r.operatorMessages ?? []), { messageId: evt.messageId, at: new Date(evt.at).toISOString(), text: evt.text.slice(0, 2000) }].slice(-20);
+      });
+    }
+    if (!isOperator) return;
 
     // 1) Confirmation matching FIRST (an affirmative reply must not be re-read
     //    as a fresh trigger).
