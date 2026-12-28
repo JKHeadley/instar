@@ -29518,6 +29518,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           // Durable last DIRECT contact per peer (trustworthy-machine-load A3) —
           // a restart renders `stale, last direct contact <age> ago`, never `offline`.
           evidenceStore: (_machineEvidence = new MachineEvidenceStore(config.stateDir)),
+          pairingOf: (id) => poolIdMgr.pairingMark(id),
           selfMachineId: () => poolSelfId,
           listMachines: () =>
             poolIdMgr.getActiveMachines().map(({ machineId, entry }) => ({

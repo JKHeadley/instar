@@ -19,6 +19,7 @@
  */
 
 import os from 'node:os';
+import { EVIDENCE_RETENTION_MS, type StoredDirectEvidence } from './MachineEvidenceStore.js';
 import type { ClockSkewStatus, MachineCapacity, MachineHardware } from './types.js';
 import { isLoadReportFresh, loadReportAgeMs, type MachineLoadReport } from './machineLoadReport.js';
 import {
@@ -27,6 +28,9 @@ import {
   type DirectAttempt,
   type PullFailureShape,
 } from './machineLiveness.js';
+
+/** A whole version, a development build included: `9..9` would pass the comparison, which reads an empty part as 0. */
+const REPORTED_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 // ── Hardware capture (pure-ish: reads `os`, no other I/O) ────────────
 
@@ -197,11 +201,14 @@ export interface MachinePoolRegistryDeps {
     get: (machineId: string) => { posture: NonNullable<MachineCapacity['guardPosture']>; receivedAtMs: number } | null;
   } | null;
   /** Durable last DIRECT contact per peer (trustworthy-machine-load A3). Display
-   *  only: a saved record renders `stale` with its original age, never `live`. */
+   *  only: a saved record renders `stale` with its original age, never `live`.
+   *  Its version is read by `lastReportedVersion` alone. */
   evidenceStore?: {
-    record: (machineId: string, ev: { receivedAtMs: number; originAt?: string; loadAvg?: number }) => void;
-    get: (machineId: string) => { receivedAtMs: number; originAt?: string; loadAvg?: number } | null;
+    record: (machineId: string, ev: StoredDirectEvidence) => void;
+    get: (machineId: string) => StoredDirectEvidence | null;
   } | null;
+  /** What marks the present pairing with a machine, null when unknown (MachineIdentityManager.pairingMark). */
+  pairingOf: (machineId: string) => string | null;
   /** This machine's id (resolved lazily — the server learns it after construction). */
   selfMachineId?: () => string | null | undefined;
 }
@@ -249,7 +256,7 @@ export class MachinePoolRegistry {
    * ORIGINAL time, and the freshest other-machine sighting. Display only — the
    * `online` field above keeps its existing semantics (A2).
    */
-  private readonly directSuccess = new Map<string, { atMs: number; originAt?: string; loadAvg?: number; rttMs?: number }>();
+  private readonly directSuccess = new Map<string, { atMs: number; originAt?: string; loadAvg?: number; rttMs?: number; version?: string; pairing?: string }>();
   private readonly attempts = new Map<string, DirectAttempt[]>();
   private readonly relayedOriginMs = new Map<string, number>();
   private readonly sightings = new Map<string, { observerMachineId: string; ageMs: number; receivedAtMs: number }>();
@@ -379,8 +386,13 @@ export class MachinePoolRegistry {
       }
       return;
     }
+    // Every direct contact replaces the version of the one before, also when it brings none.
+    const version = obs.coherenceAdvert?.instarVersion;
+    const pairing = this.pairingNow(obs.machineId);
+    const claim = { ...(version ? { version } : {}), ...(pairing ? { pairing } : {}) };
     this.directSuccess.set(obs.machineId, {
       atMs: nowMs,
+      ...claim,
       ...(obs.selfReportedLastSeen ? { originAt: obs.selfReportedLastSeen } : {}),
       ...(typeof obs.loadAvg === 'number' ? { loadAvg: obs.loadAvg } : {}),
       ...(typeof obs.rttMs === 'number' ? { rttMs: obs.rttMs } : {}),
@@ -388,6 +400,7 @@ export class MachinePoolRegistry {
     this.attempts.set(obs.machineId, appendAttempt(this.attempts.get(obs.machineId) ?? [], { atMs: nowMs, ok: true }, nowMs));
     this.d.evidenceStore?.record(obs.machineId, {
       receivedAtMs: nowMs,
+      ...claim,
       ...(obs.selfReportedLastSeen ? { originAt: obs.selfReportedLastSeen } : {}),
       ...(typeof obs.loadAvg === 'number' ? { loadAvg: obs.loadAvg } : {}),
     });
@@ -395,6 +408,24 @@ export class MachinePoolRegistry {
 
   private selfId(): string | null | undefined {
     try { return this.d.selfMachineId?.(); } catch { return undefined; /* @silent-fallback-ok — unresolved self id: treat every machine as a peer (display only) */ }
+  }
+
+  private pairingNow(machineId: string): string | null {
+    try { return this.d.pairingOf(machineId); } catch { return null; } // @silent-fallback-ok — an unreadable pairing gives no version, so the caller keeps its stricter way
+  }
+
+  /**
+   * The version a machine gave in its last DIRECT contact, also across a restart of this server and also when it was
+   * lower than one before. Null when that contact brought none of the full form, came under another pairing, lies in
+   * the future or is older than the retention. The version floor (PeerVersionFloor) never answers this: it hides a downgrade.
+   */
+  lastReportedVersion(machineId: string): string | null {
+    const live = this.directSuccess.get(machineId);
+    const last = live ? { ...live, receivedAtMs: live.atMs } : this.d.evidenceStore?.get(machineId);
+    if (!last?.pairing || typeof last.version !== 'string' || !REPORTED_VERSION.test(last.version)) return null;
+    const age = this.now() - last.receivedAtMs;
+    if (age < 0 || age > EVIDENCE_RETENTION_MS) return null;
+    return last.pairing === this.pairingNow(machineId) ? last.version : null;
   }
 
   /** This process's recent direct attempts to a machine (a copy, oldest first), for callers that weigh failures. */
