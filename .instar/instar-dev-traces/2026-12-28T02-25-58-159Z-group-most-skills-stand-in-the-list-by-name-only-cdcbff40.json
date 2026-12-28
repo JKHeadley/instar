@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-most-skills-stand-in-the-list-by-name-only",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T02:25:58.159Z",
+  "artifactPath": "upgrades/side-effects/group-most-skills-stand-in-the-list-by-name-only.md",
+  "artifactSha256": "78e0db195b633eefe1aa4c9370e2ea525c72f853f008d14842da72f18030e04b",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/skillListNames.ts",
+    "tests/integration/install-agent-init.test.ts",
+    "tests/unit/skill-list-names.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One block of settings is written once; every skill stays installed and the block can be taken out.",
+  "eli16Path": "upgrades/side-effects/most-skills-stand-in-the-list-by-name-only.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-most-skills-stand-in-the-list-by-name-only.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4acb73403957023d971ff528c8832a2a42e1b1ef18fb640a4ee05035b28c2a0f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T02:25:58.524Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

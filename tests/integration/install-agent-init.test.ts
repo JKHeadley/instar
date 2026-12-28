@@ -33,6 +33,9 @@ describe('install: create the agent', () => {
     const options = { dir: project, name: 'scout', skipPrereqs: true, port: 45871 } as Parameters<typeof initProject>[0];
     await initProject(options);
     expect(isMigrationComplete(path.join(project, '.instar'))).toBe(true);
+    const skillsOf = (dir: string) => JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf-8')).skillOverrides;
+    expect(skillsOf(project)).toMatchObject({ learn: 'name-only' });
+    expect(skillsOf(project)).not.toHaveProperty('rollback-from-artifact');
 
     const existing = path.join(home, 'existing');
     fs.mkdirSync(path.join(existing, '.instar'), { recursive: true });
@@ -68,6 +71,11 @@ describe('install: create the agent', () => {
     expect(fs.readFileSync(path.join(dir, '.instar', 'AGENT.md'), 'utf-8')).toContain('keep my week organized');
 
     expect(config.tunnel.enabled).toBe(false);
+    // Most skills stand in the list by name only, from the first start.
+    const names = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf-8')).skillOverrides;
+    expect(names).toMatchObject({ learn: 'name-only' });
+    // Its description says that nobody starts it by hand, and that stays readable.
+    expect(names).not.toHaveProperty('rollback-from-artifact');
     expect(isMigrationComplete(path.join(dir, '.instar'))).toBe(true);
 
     // A crash can leave a config before init finished, so a retry sets it aside and starts clean.
