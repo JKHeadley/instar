@@ -12,6 +12,7 @@ import path from 'node:path';
 import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { createMockSessionManager } from '../helpers/setup.js';
+import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import type { InstarConfig } from '../../src/core/types.js';
@@ -121,6 +122,8 @@ describe('User Intent Alignment E2E', () => {
 
 describe('the owner without a team record, through the server start', () => {
   let tmp: string; let server: AgentServer; let logFile: string;
+  /** The runtime's own ten-minute step: it reads the server's lists, then the review looks at what is new. */
+  let tenMinutes: () => void;
   const sent: string[] = [];
   const telegram = { getOwnerUserId: () => 4242, getTopicHistory: () => [], getChatId: () => '-1001', getLogPath: () => logFile, onMessageLogged: null as ((e: unknown) => void) | null };
   const at = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString();
@@ -145,13 +148,21 @@ describe('the owner without a team record, through the server start', () => {
     // Every message is one new request, in its own words; every other question gets no usable answer.
     const intelligence = { evaluate: async (p: string) => { const m = /<<<MESSAGE\n([\s\S]*?)\n>>>MESSAGE/.exec(p); return m ? JSON.stringify({ asks: [{ kind: 'new-request', quotes: [m[1]], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] })
       : /<<<REPLY\nIt is in PR 4321/.test(p) ? JSON.stringify({ items: [{ id: /(ir-[0-9a-f]+)[^\n]*Show the phone model/.exec(p)?.[1], quote: 'It is in PR 4321', claim: true, statedTime: null }] })
+      : /<<<REQUEST\n[^\n]*tide table/.test(p) ? JSON.stringify({ state: 'open', cite: [], expectedHours: 24, reason: 'new', project: /^(\S+) \| Tide tables \| Every skipper/m.exec(p)?.[1] })
       : /release-pr4321 \[outcome\]/.test(p) ? '{"state":"done","cite":["release-pr4321"],"expectedHours":24,"reason":"live"}' : '{}'; } };
+    const tracker = new InitiativeTracker(stateDir);
+    await tracker.create({ id: 'tide-tables', title: 'Tide tables', description: 'Aim: Every skipper sees the tide in time.\nTarget: by spring', kind: 'project', phases: [{ id: 'p1', name: 'Build' }] });
     server = new AgentServer({
-      config, sessionManager: sessionManager as never, state: new StateManager(stateDir), intelligence: intelligence as never, telegram: telegram as never,
+      config, sessionManager: sessionManager as never, state: new StateManager(stateDir), intelligence: intelligence as never, telegram: telegram as never, initiativeTracker: tracker,
       messageRouter: { send: async (_from: unknown, to: { session: string }) => { sent.push(to.session); return { phase: 'delivered' }; } } as never,
       updateChecker: { getLastCheck: () => ({ latestVersion: '1.3.2216' }) } as never,
     });
+    const timers = vi.spyOn(globalThis, 'setInterval');
     await server.start();
+    config.port = server.boundPort!;
+    await waitFor(() => getIntentAlignmentRuntime());
+    tenMinutes = timers.mock.calls.find(([step, ms]) => ms === 600_000 && String(step).includes('review.tick'))![0] as () => void;
+    timers.mockRestore();
   });
   afterAll(async () => {
     await server.stop();
@@ -192,6 +203,17 @@ describe('the owner without a team record, through the server start', () => {
     expect((await rt.review.run('full')).ok).toBe(true);
     const asked = [...rt.store.fold(false).requests.values()].find((r) => r.sources.some((s) => s.sourceKey.endsWith(':6')))!;
     expect(asked.evidence.find((e) => e.readId === 'delivery')?.summary).toBe('linked in a reply here since the request, may belong to other work: "Tile sizes"');
+  });
+
+  it('a request that names no project gets the one the judge chose from the server\'s own list', async () => {
+    const rt = await waitFor(() => getIntentAlignmentRuntime());
+    telegram.onMessageLogged!(row(10, 'Show the tide table beside the map', { timestamp: at(0) }));
+    await waitFor(() => rt.store.fold(false).receipts.find((r) => r.nativeId === '10') ?? null);
+    await rt.intake.queue.drain();
+    tenMinutes();
+    await waitFor(() => [...rt.store.fold(false).requests.values()].find((r) => r.checkedAt && r.sources.some((s) => s.sourceKey.endsWith(':10'))) ?? null);
+    const listed = (await request(server.getApp()).get('/intent/requests?project=tide-tables').set({ Authorization: `Bearer ${AUTH}` })).body.requests as Array<{ sources: Array<{ nativeId: string }> }>;
+    expect(listed.map((r) => r.sources.map((s) => s.nativeId))).toEqual([['10']]);
   });
 
   // The review reads GitHub with the server's own reader, which runs the agent's own `gh`: here a small program in its place.

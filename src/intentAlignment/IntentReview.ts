@@ -15,7 +15,7 @@ import { oldRequests, wordsWithOurs, type IntentIntake } from './IntentIntake.js
 import { IntentReads, prNumbersIn, SURFACE_IDS, SURFACE_ALLOWLIST, type SurfaceId } from './IntentReads.js';
 import {
   statePrompt, checkState, rankPrompt, checkRank, mergePrompt, checkMerge, parseJsonObject, similarity, withoutTheirWords, REASON_WITHHELD,
-  type AskModel, type ReadResult,
+  type AskModel, type ReadResult, type ProjectChoice,
 } from './IntentJudges.js';
 import { isOpen, visibleTo, type LedgerFold } from './IntentLedger.js';
 import type { IntentRequest, RequestState, StateRecord, EpisodeRecord, EvidenceItem, PassRecord, SealedBlob } from './types.js';
@@ -36,7 +36,7 @@ export interface CommitmentView {
   evidenceRef?: { kind: string; ref: string };
 }
 
-export interface ProjectView { key: string; title: string; conversationKey: string | null; session: string | null; priority: number | null; active: boolean }
+export interface ProjectView { key: string; title: string; conversationKey: string | null; session: string | null; priority: number | null; active: boolean; /** What it is for, in one line; null when the project may not be shown to the judge. */ goal?: string | null }
 
 export interface ReviewSeams {
   store: IntentStore;
@@ -382,7 +382,7 @@ export class IntentReview {
     // While the hold stands, nothing he challenged has changed: the judge may not call it done (§6).
     if (holdStands) allowed = allowed.filter((s) => s !== 'done');
 
-    let state: RequestState; let cite: string[] = []; let expectedHours: number | null = null; let reason = ''; let fallback = false;
+    let state: RequestState; let cite: string[] = []; let expectedHours: number | null = null; let reason = ''; let fallback = false; let picked: string | null = null;
     if (allowed.length === 1) { state = allowed[0]; reason = state === 'withdrawn' ? 'withdrawn by the person' : 'confirmed done by the person'; cite = confirmed ? ['person-confirmed'] : []; }
     else {
       const facts = [
@@ -393,9 +393,10 @@ export class IntentReview {
         `agent replies about it:\n${words.replies.slice(0, 1500)}`,
       ].filter(Boolean);
       try {
-        const reply = await this.s.ask(statePrompt({ requestId: req.id, summary: words.quotes, facts, reads, allowed, nowIso: new Date(now).toISOString() }), 'frontier', 'intent-state');
-        const v = checkState(parseJsonObject(reply), { allowed, reads });
-        if (v.ok) { state = v.state; cite = v.cite; expectedHours = v.expectedHours; reason = withoutTheirWords(v.reason, `${words.quotes}\n${words.replies}\n${answered?.text ?? ''}`); this.stats.judged++; }
+        const projects = project || prev?.link.project ? [] : this.choicesFor(req);
+        const reply = await this.s.ask(statePrompt({ requestId: req.id, summary: words.quotes, facts, reads, allowed, projects, nowIso: new Date(now).toISOString() }), 'frontier', 'intent-state');
+        const v = checkState(parseJsonObject(reply), { allowed, reads, projects });
+        if (v.ok) { state = v.state; picked = v.project; cite = v.cite; expectedHours = v.expectedHours; reason = withoutTheirWords(v.reason, `${words.quotes}\n${words.replies}\n${answered?.text ?? ''}`); this.stats.judged++; }
         else throw new Error(`state-floor:${v.reason}`);
       } catch {
         // @silent-fallback-ok — the labelled fallback applies and the pass record counts it.
@@ -421,7 +422,7 @@ export class IntentReview {
     const ownerSession = this.ownerSessionFor(req, cardId);
     const rec: StateRecord = {
       t: 'state', requestId: req.id, state, evidence, checkedAt: new Date(now).toISOString(), lastOutcomeChangeAt, outcomeHash, inputHash,
-      link: { project: project?.key ?? prev?.link.project ?? null, card: cardId, commitment: commits[0] ? `${commits[0].originMachineId}/${commits[0].id}`.slice(0, 300) : (prev?.link.commitment ?? null) },
+      link: { project: project?.key ?? prev?.link.project ?? picked, card: cardId, commitment: commits[0] ? `${commits[0].originMachineId}/${commits[0].id}`.slice(0, 300) : (prev?.link.commitment ?? null) },
       ownerSession, expectedAt, rank: prev?.rank ?? null, rankReason: reason ? reason.slice(0, 400) : (prev?.rankReason ?? null), fallback, challengeHoldHash,
     };
     this.s.store.put(rec);
@@ -447,6 +448,16 @@ export class IntentReview {
   private projectOf(req: IntentRequest): ProjectView | undefined {
     const named = req.projectTag ? this.projectKeyFor(req.projectTag) : null;
     return this.s.projects().find((p) => (named ? p.key === named : p.conversationKey === req.conversationKey));
+  }
+
+  /**
+   * The projects the judge may choose from for a request that has none. Only for a request of the owner that is not
+   * confined to one place; never a project without a goal to show. The choice starts nothing and hands the request
+   * to nobody: the owner session stays as it is.
+   */
+  private choicesFor(req: IntentRequest): ProjectChoice[] {
+    if (req.role !== 'owner' || req.confined) return [];
+    return this.s.projects().flatMap((p) => (p.active && p.goal ? [{ key: p.key, title: p.title, goal: p.goal }] : []));
   }
 
   /** §8 owner session, in order: card carrier; project session; the session serving the chat; for an owner request with no project, the Chief of Staff. A member's request goes only to its own chat's session. */

@@ -359,6 +359,9 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
   // "Bring it back here" (app-conversations-in-the-pool §2.2): the lease holder's CAS, journaled to every
   // machine. Shared, as /pool/transfer is by default.
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/pool/bring-back', domain: 'cluster-shared' });
+  // Renaming a Telegram topic: the name row is replicated (TelegramTopicNameReplication) and Telegram takes it only
+  // from the leading machine; the route itself answers 409 with that machine elsewhere.
+  reg.add({ kind: 'route', method: 'PATCH', pathPrefix: '/telegram/topics/', domain: 'cluster-shared' });
   // Instar Documents (instar-document-viewer §5.1): machine-signed rows replicated by version-vector pull.
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/docs', domain: 'cluster-shared' });
   // The trust journey's account path (docs/specs/trust-journey.md decision 5): requests, acceptances and
