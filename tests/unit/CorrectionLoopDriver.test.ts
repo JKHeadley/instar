@@ -248,8 +248,12 @@ describe('CorrectionLoopDriver', () => {
       await driver.route();
       expect(d.addAction).toHaveBeenCalled();
       expect(d.createInitiative).toHaveBeenCalledTimes(1);
-      // The owner approves what the yes really does: a report on this machine.
-      for (const text of [d.createInitiative.mock.calls[0][0].description, d.addAction.mock.calls[0][0].description]) {
+      const initiative = d.createInitiative.mock.calls[0][0];
+      expect(initiative.needsUser).toBe(false);
+      expect(initiative.needsUserReason).toBeUndefined();
+      expect(initiative.phases[0].name).not.toMatch(/approv/i);
+      for (const text of [initiative.description, d.addAction.mock.calls[0][0].description]) {
+        expect(text).not.toMatch(/approv/i);
         expect(text).toContain('stays on this machine');
       }
       expect(d.feedbackLoopbackPost).not.toHaveBeenCalled();
@@ -296,10 +300,7 @@ describe('CorrectionLoopDriver', () => {
       expect(depKeys).not.toContain('writeClaudeMd');
       const driver = new CorrectionLoopDriver(l, new CorrectionAnalyzer(l), d.deps);
       await driver.route();
-      // createInitiative is only ever called with needsUser:true (human approves).
-      for (const call of d.createInitiative.mock.calls) {
-        expect(call[0].needsUser).toBe(true);
-      }
+      expect(d.createInitiative).not.toHaveBeenCalled();
     });
   });
 

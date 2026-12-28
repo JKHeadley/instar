@@ -66,12 +66,17 @@ describe('PostUpdateMigrator — Preferences dashboard tab CLAUDE.md backfill (S
   });
 
   it('is idempotent — a second run does not duplicate the line', () => {
-    fs.writeFileSync(claudeMdPath, SLICE1_CLAUDE_MD);
+    const routing = 'routes explicit preferences to the preferences file, infra-gaps to a human-approved /feedback proposal, policy-relaxation to Attention).';
+    const custom = routing.replace('human-approved', 'custom');
+    fs.writeFileSync(claudeMdPath, SLICE1_CLAUDE_MD + routing + '\n' + custom + '\n');
     runClaudeMdMigration(newMigrator());
     const after1 = fs.readFileSync(claudeMdPath, 'utf-8');
     const result2 = runClaudeMdMigration(newMigrator());
     const after2 = fs.readFileSync(claudeMdPath, 'utf-8');
     expect(after2).toBe(after1);
+    expect(after2).toContain('infra-gaps to local findings that the agent follows up itself by default, policy-relaxation to Attention).');
+    expect(after2).not.toContain(routing);
+    expect(after2).toContain(custom);
     const occurrences = after2.split('Preferences dashboard tab').length - 1;
     expect(occurrences).toBe(1);
     expect(result2.upgraded.some((u) => u.includes('Preferences dashboard tab'))).toBe(false);

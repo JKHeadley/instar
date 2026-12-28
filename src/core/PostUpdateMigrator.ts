@@ -17480,6 +17480,7 @@ Run different INTERNAL components on different agentic frameworks to spread LLM 
     // The Failure-Learning Loop only backfilled its sub-tab and left existing
     // agents unaware of the main capability — that gap is not repeated here.
     // Content-sniffed on a distinctive marker for idempotency.
+    const correctionRouting = 'routes explicit preferences to the preferences file, infra-gaps to local findings that the agent follows up itself by default, policy-relaxation to Attention).';
     if (!content.includes('Correction & Preference Learning Sentinel')) {
       const prefsSection = `
 ## Preferences I've learned about you (Correction & Preference Learning Sentinel)
@@ -17501,13 +17502,20 @@ That envelope is deliberate: learned preferences are **signals, not authoritativ
       // not the /corrections read surface. Content-sniffed on the route path for
       // idempotency (so it's appended exactly once).
       const correctionsLine = `
-- The Correction & Preference Learning Sentinel now also records distilled, scrubbed correction/preference patterns. See them: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/corrections\` (deduped, scrubbed — raw conversation is NEVER stored). The weekly \`correction-analyzer\` job (on for a new agent) drives \`POST /corrections/analyze\` (3-pronged recurrence gate + closed-loop tick; routes explicit preferences to the preferences file, infra-gaps to a human-approved /feedback proposal, policy-relaxation to Attention).
+- The Correction & Preference Learning Sentinel now also records distilled, scrubbed correction/preference patterns. See them: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/corrections\` (deduped, scrubbed — raw conversation is NEVER stored). The weekly \`correction-analyzer\` job (on for a new agent) drives \`POST /corrections/analyze\` (3-pronged recurrence gate + closed-loop tick; ${correctionRouting}
 `;
       content += '\n' + correctionsLine;
       patched = true;
       result.upgraded.push('CLAUDE.md: added /corrections read surface awareness (Correction & Preference Learning Slice 1b)');
     } else {
       result.skipped.push('CLAUDE.md: Preferences (Correction & Preference Learning) section already present');
+    }
+
+    const oldRouting = 'routes explicit preferences to the preferences file, infra-gaps to a human-approved /feedback proposal, policy-relaxation to Attention).';
+    if (content.includes(oldRouting)) {
+      content = content.split(oldRouting).join(correctionRouting);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: corrected the instructions for following up local findings');
     }
 
     // Slice 2 backfill — the Preferences dashboard tab is the human read surface.
