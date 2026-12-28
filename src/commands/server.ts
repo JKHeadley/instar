@@ -961,6 +961,7 @@ let _fixDeps: FixCommandDeps | null = null;
 // routing is wired, and the store must be the server's OWN instance.
 let _agentServerRef: import('../server/AgentServer.js').AgentServer | null = null;
 // docs/specs/backup-email-sending.md: set once the mesh client exists; handed to the AgentServer when it is built.
+let _taskStepForward: ((r: import('../core/trustJourney/taskStep.js').TaskStepRequest, conversation: string) => Promise<import('../core/trustJourney/taskStep.js').TaskStepAnswer>) | null = null;
 let _emailForwardToHolder: ((input: { id: string; kind: 'report' | 'one-off'; subject: string; text: string; topicText: string; fallbackTopicId: number | null; jobSlug?: string }) => Promise<{ ok: true; id: string } | { ok: false; reason: string }>) | null = null;
 
 // F7: late-bound ref to wireTelegramRouting's spawning-topics registry so the
@@ -33131,6 +33132,13 @@ export async function startServer(options: StartOptions): Promise<void> {
             'designation-echo': async (cmd, sender) => (_agentServerRef?.meteredLaneRuntime?.handleMesh(cmd as unknown as Record<string, unknown>, sender) ?? { error: 'lane-unavailable' }),
             'secret-names': async (cmd, sender) => (_agentServerRef?.meteredLaneRuntime?.handleMesh(cmd as unknown as Record<string, unknown>, sender) ?? { names: [] }),
             'gemini-payg-setup-render': async (cmd, sender) => (_agentServerRef?.meteredLaneRuntime?.handleMesh(cmd as unknown as Record<string, unknown>, sender) ?? { ok: false, reason: 'lane-unavailable' }),
+            'task-step': async (cmd, sender) => {
+              const c = cmd as import('../core/MeshRpc.js').MeshCommand & { type: 'task-step' };
+              const { parseTaskStepRequest } = await import('../core/trustJourney/taskStep.js');
+              const request = parseTaskStepRequest(c.request);
+              if (!_trustJourneyRuntime || !request || typeof c.conversation !== 'string' || !c.conversation) return { answer: 'refused', reason: 'not a task step' };
+              return _trustJourneyRuntime.taskStepFor(request, { machine: String(sender), conversation: c.conversation });
+            },
             'email-send-forward': async (cmd) => {
               const c = cmd as import('../core/MeshRpc.js').MeshCommand & { type: 'email-send-forward' };
               const svc = _agentServerRef?.emailService ?? null;
@@ -33593,15 +33601,17 @@ export async function startServer(options: StartOptions): Promise<void> {
             if (!holder || holder === meshSelfId) return { ok: false, reason: 'holder-unreachable' };
             const url = peerUrl(holder);
             if (!url) return { ok: false, reason: 'holder-unreachable' };
-            try {
-              const reply = await meshClient.send({ machineId: holder, url }, { type: 'email-send-forward', ...input }, 0, { timeoutMs: 15_000 }) as { ok?: unknown; id?: unknown; reason?: unknown } | null;
-              if (reply && reply.ok === true && typeof reply.id === 'string') return { ok: true, id: reply.id };
-              return { ok: false, reason: typeof reply?.reason === 'string' ? reply.reason : 'holder-refused' };
-            } catch {
-              return { ok: false, reason: 'holder-unreachable' }; // @silent-fallback-ok — the caller falls back or tells the person
-            }
+            const { readEmailForward } = await import('../email/emailCore.js');
+            return readEmailForward(input.id, () => meshClient.send({ machineId: holder!, url }, { type: 'email-send-forward', ...input }, 0, { timeoutMs: 15_000 }));
           };
           _agentServerRef?.setEmailForwarder(_emailForwardToHolder);
+          // One approved task step (taskStep.ts): the lease holder decides; a silent holder is a wait, never a question.
+          _taskStepForward = async (request, conversation) => {
+            const holder = coordinator.getSyncStatus().leaseHolder ?? null;
+            const url = holder && holder !== meshSelfId ? peerUrl(holder) : null;
+            const r = holder && url ? await meshClient.send({ machineId: holder, url }, { type: 'task-step', request, conversation }, 0, { timeoutMs: 15_000 }) : null;
+            return r?.ok ? r.result as import('../core/trustJourney/taskStep.js').TaskStepAnswer : { answer: 'wait', reason: 'the machine that decides approvals did not answer' };
+          };
           // Orders come back: order writes travel to the lease holder by the signed order-write verb.
           _ordersBridge.forward = async (machineId, payload) => {
             const url = peerUrl(machineId);
@@ -39280,6 +39290,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         if (slackAdapter) slackAdapter.onTrustAccountPathReceipt = (r) => tjr.ingest(r);
       });
       _trustJourneyRuntime = initializedTrust.runtime;
+      _trustJourneyRuntime.bindTaskStepForward(async (r, conversation) => (await _taskStepForward?.(r, conversation).catch(() => null)) ?? { answer: 'wait', reason: 'the machine that decides approvals did not answer' });
       // The description route spec, sections 4 and 6: the server reads back every description edit that went through a card, and
       // checks the route's readiness for the shell guard. Both act on the lease holder only.
       {

@@ -1,0 +1,191 @@
+{
+  "ts": "2026-12-28T11:09:23.162Z",
+  "slug": "group-one-approval-for-signing-counts-on-every-machine",
+  "headCommit": "e670111ebd7e4617e6d3ed82af84c13d3840c2ff",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 14,
+  "loc": 347,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "src/commands/server.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/WriteDomainRegistry.ts",
+      "src/core/meshVerbFenceClass.ts",
+      "src/core/trustJourney/TrustJourneyRuntime.ts",
+      "src/core/trustJourney/TrustJourneyStore.ts",
+      "src/core/trustJourney/taskStep.ts",
+      "src/data/awareness/task-step-approval.md",
+      "src/email/emailCore.ts",
+      "src/server/AgentServer.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/emailRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 330,
+    "deletedLines": 17
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4806170714bb7f1bf64d4d471d430a3e4028219d5d1ceee4c6f5ed3cb67572fb",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One question to the machine that already decides approvals, one answer read where it stands, and three lines of style.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T11-08-51-993Z-group-one-approval-for-signing-counts-on-every-machine-cc89a0f0.json",
+      "hash": "477e39d7b2f913a544bc796fa54d1fd4a0e04a81",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-approval-for-signing-counts-on-every-machine.md",
+      "hash": "6627f5e26c6aed23ccf7e29685448202eb6792b6",
+      "stagedHash": "6627f5e26c6aed23ccf7e29685448202eb6792b6"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 151
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 720
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 999
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "85f7f8737bca59f6403795a0a7d23ab4e3e89091",
+        "stagedBlob": "62a6ea810caf7c7bf77521e3de485e53e4b06f44"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 18,
+        "deleted": 7,
+        "baseBlob": "b46d5fbbc2764055c6d587457c5e58583ebb299c",
+        "stagedBlob": "d5b7d6329945a06188c121cedb354ffc00b3a21e"
+      },
+      {
+        "path": "src/core/MeshRpc.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "b19b8ce1aa6a9ba5d33bbcf78c718db6567f521f",
+        "stagedBlob": "a5e5f179f0de1a18bc012ad9efaa75f0620dfcf6"
+      },
+      {
+        "path": "src/core/WriteDomainRegistry.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "333efa01897301d89ee9da90b874ef07db53035d",
+        "stagedBlob": "3b4163103f9b9755f14f4576fd364639318893ac"
+      },
+      {
+        "path": "src/core/meshVerbFenceClass.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "1ffa1f6c876dd00d9d4ffd12cf3f5f81f4316e58",
+        "stagedBlob": "da0385bcc19d0c9bd2492bc652a2bd7cbae76808"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyRuntime.ts",
+        "added": 18,
+        "deleted": 1,
+        "baseBlob": "31842d32cea4652c142c7dd51e259baa8fc0658e",
+        "stagedBlob": "d33537cbc8a0296928b9f49ee05dac7d0b2ea6b7"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyStore.ts",
+        "added": 19,
+        "deleted": 3,
+        "baseBlob": "c613d7136aff4a999527cbff1fac5b5c9b1715bf",
+        "stagedBlob": "79abca6ba9b71bce733fbf3f2c397fd6a02241cc"
+      },
+      {
+        "path": "src/core/trustJourney/taskStep.ts",
+        "added": 184,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "59f381be801471fa7c14a5b06d22b030ea6fd987"
+      },
+      {
+        "path": "src/data/awareness/task-step-approval.md",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "01ef423bffb58fd074496e56bed790ccf39234a4"
+      },
+      {
+        "path": "src/email/emailCore.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "fd80352337858574d47713ac2651b5059a384a70",
+        "stagedBlob": "fe70088c944afd9f63325d6e28807cc560c77fae"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "9ec5ee12ef7f97de629422211f543a7213164301",
+        "stagedBlob": "2b3127cf12dc52385f3a6cc5bd85f6e2525468fe"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "df92dba28d69a7181caad4ea7bf6ac0fb613f9bd",
+        "stagedBlob": "8041e5b3350eb5bda28765d62178e0affb6a976a"
+      },
+      {
+        "path": "src/server/emailRoutes.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "a3d996c753cf9c48947da7dd4a79d78e7388a91d",
+        "stagedBlob": "5c502a976eb6ff14265a9e8498ea1a16e4a9fa05"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 34,
+        "deleted": 0,
+        "baseBlob": "b1a903b39608947770c8d904c5a90d7ea9f10d1e",
+        "stagedBlob": "a3010a9382bf5a649e88491bb2b91ff19cc63f7d"
+      }
+    ]
+  }
+}

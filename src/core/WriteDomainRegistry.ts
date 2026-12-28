@@ -369,6 +369,8 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/trust/requests', domain: 'cluster-shared' });
   // agent-work-cards-default §5: the agent withdraws an unanswered request it raised (the same replicated trust store).
   reg.add({ kind: 'route', method: 'DELETE', pathPrefix: '/trust/requests/', domain: 'cluster-shared' });
+  // One approved task step: the lease holder records the assignment and the result in the same replicated store.
+  reg.add({ kind: 'route', method: 'POST', pathPrefix: '/trust/task-step', domain: 'cluster-shared' });
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/trust/acceptance/', domain: 'cluster-shared' });
   // bound-board-policy-approval: the server-built card asking the owner to start exactly the waiting agent cards is a
   // request in the same replicated TrustJourneyStore, so it is shared like /trust/requests.

@@ -33,7 +33,10 @@ export const TRUST_JOURNEY_STORE_KEY = 'trustJourney';
  */
 export const TRUST_READER_VERSION = 4;
 
-export const TRUST_RECORD_TYPES = ['request', 'request-status', 'receipt', 'acceptance-sent', 'acceptance', 'acceptance-withdrawn', 'consumption', 'change', 'legacy-grant', 'action-approval', 'dispatch',
+export const TRUST_RECORD_TYPES = [
+  // An approved task step's one result (taskStep.ts). An older reader ignores the type; it permits nothing.
+  'task-step-done',
+  'request', 'request-status', 'receipt', 'acceptance-sent', 'acceptance', 'acceptance-withdrawn', 'consumption', 'change', 'legacy-grant', 'action-approval', 'dispatch',
   // Approving from the Instar app (docs/specs/app-trust-approval.md): a device's acceptance, its
   // withdrawal, an accepted device's approval of a new device, and the outcome of an applied raise.
   'device-acceptance', 'device-acceptance-withdrawn', 'device-approval', 'apply-outcome',
@@ -736,6 +739,8 @@ export class TrustJourneyStore {
   private usedDeviceApprovals = new Set<string>();
   private outcomes = new Map<string, ApplyOutcomeRecord>();
   private consumptionByRequest = new Map<string, ConsumptionRecord>();
+  private taskStepUses = new Map<string, { machine: string; conversation: string; at: string }>();
+  private taskStepResults = new Map<string, { approvalId: string; outputDigest: string; machine: string }>();
   private actionApprovals = new Map<string, Array<{ approvalId: string; consumptionId: string; expiresAt?: string }>>();
   private dispatchedApprovals = new Set<string>();
   /** Description approvals by action identity (the description route spec). */
@@ -915,7 +920,13 @@ export class TrustJourneyStore {
         this.actionApprovals.set(r.actionIdentity as string, list);
         break;
       }
-      case 'dispatch': this.dispatchedApprovals.add(r.approvalId as string); break;
+      case 'dispatch':
+        this.dispatchedApprovals.add(r.approvalId as string);
+        if (str(r.machine, 200) && str(r.caller, 200)) this.taskStepUses.set(r.approvalId as string, { machine: r.machine, conversation: r.caller, at: r.at });
+        break;
+      case 'task-step-done':
+        if (str(r.approvalId, 200) && str(r.bodySha, 64) && str(r.machine, 200) && !this.taskStepResults.has(r.approvalId)) this.taskStepResults.set(r.approvalId, { approvalId: r.approvalId, outputDigest: r.bodySha, machine: r.machine });
+        break;
       case 'pr-description-approval': {
         const a = r as unknown as PrDescriptionApprovalRecord;
         if (!str(a.approvalId) || !str(a.actionIdentity) || !str(a.oldBodySha, 64) || !str(a.newBodySha, 64) || !str(a.expiresAt, 40)) break;
@@ -1085,7 +1096,7 @@ export class TrustJourneyStore {
 
   /** Section 3, F1: a dispatch resolution or a baseline claim is accepted only under the current lease epoch. */
   private fenceRefuses(recordType: TrustRecordType, fields: Record<string, unknown>): boolean {
-    const fenced = recordType === 'pr-description-baseline' || (recordType === 'pr-description-resolution' && fields.outcome === 'dispatch');
+    const fenced = recordType === 'pr-description-baseline' || (recordType === 'dispatch' && 'leaseEpoch' in fields) || (recordType === 'pr-description-resolution' && fields.outcome === 'dispatch');
     if (!fenced) return false;
     if (!this.leaseEpoch || typeof fields.leaseEpoch !== 'number' || !Number.isSafeInteger(fields.leaseEpoch)) return true;
     let current: number | null = null;
@@ -1370,6 +1381,11 @@ export class TrustJourneyStore {
   /** Raw description edits the guard reported, oldest first (the most recent RAW_EDITS_KEPT). */
   rawEdits(): PrDescriptionRawEditRecord[] { return [...this.rawEditList]; }
   /** An approval for this exact action not yet used for a dispatch, if any. */
+  /** One approval by its id, used or not. */
+  actionApproval(actionIdentity: string, approvalId: string) { return (this.actionApprovals.get(actionIdentity) ?? []).find((a) => a.approvalId === approvalId) ?? null; }
+  /** Who a task step was assigned to, and its one result (taskStep.ts). */
+  taskStepUse(approvalId: string) { return this.taskStepUses.get(approvalId) ?? null; }
+  taskStepDone(approvalId: string) { return this.taskStepResults.get(approvalId) ?? null; }
   unusedActionApproval(actionIdentity: string, now: Date = this.now()) {
     return (this.actionApprovals.get(actionIdentity) ?? []).find((a) => !this.dispatchedApprovals.has(a.approvalId)
       && !this.pendingKeys.has(`tj:dispatch:${a.approvalId}`)

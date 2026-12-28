@@ -161,7 +161,7 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
   }, 60_000);
 
   /** Home as the app shows it, with its status opened: where the cards stand and what lies under the tap, before and after the late answers. */
-  const home = (width: number, height: number) => browser.runInPage<any>(`(async () => {
+  const home = (width: number, height: number, hide = false) => browser.runInPage<any>(`(async () => {
     localStorage.setItem('instar_token', 'made-up');
     document.body.replaceChildren();
     const f = document.createElement('iframe'); f.style.cssText = 'border:0;width:${width}px;height:${height}px';
@@ -169,6 +169,20 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
     const until = Date.now() + 15000, wait = async (what, ok) => { while (!ok()) { if (Date.now() > until) throw new Error('not seen: ' + what); await new Promise((r) => setTimeout(r, 20)); } };
     const doc = () => f.contentDocument, q = (s) => doc()?.querySelector(s);
     await wait('the Open link', () => q('#homeNeedsStrip .needs-heading') && q('#card-running .card-foot a'));
+    if (${hide}) {
+      await doc().fonts.ready;
+      const strip = q('#homeNeedsStrip');
+      const height = () => strip.getBoundingClientRect().height;
+      const status = () => q('.home-details').getBoundingClientRect().top;
+      const initial = status();
+      q('#homeNeedsStrip .needs-close').click();
+      const closed = status(), row = height();
+      const released = Number(await (await fetch('/release')).text());
+      await wait('closed request and sessions', () => q('#homeNeedsStrip .needs-compact')?.textContent.includes('Which paper') && /task-5|See all 5|5 sessions/.test(q('#card-doing').textContent));
+      const late = status(), lateRow = height(), sideways = doc().documentElement.scrollWidth > ${width};
+      q('#homeNeedsStrip .needs-compact').click();
+      return { initial, closed, row, released, late, lateRow, sideways, reopened: status(), text: strip.textContent };
+    }
     await doc().fonts.ready; q('.home-details').open = true;
     const open = q('#card-running .card-foot a'); open.scrollIntoView({ block: 'center' });
     const box = open.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
@@ -190,6 +204,20 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
     await wait('the tapped page', () => f.contentWindow.location.hash === new URL(wanted, f.contentWindow.location.href).hash);
     return { released, before, after, sideways, text, cut, hidden };
   })()`);
+
+  it('Home gives space back on Hide and keeps the closed row steady through a late answer', async () => {
+    for (const [width, height] of [[390, 844], [1280, 728]]) {
+      needs = { items: [ask('Which paper should we use?', 'The printer waits')], count: 1, complete: true, couldNotCheck: [] };
+      const m = await home(width, height, true);
+      expect(m.released).toBeGreaterThanOrEqual(2);
+      expect(m.row).toBeGreaterThanOrEqual(44);
+      expect(m.row).toBeLessThanOrEqual(64);
+      expect(m.initial - m.closed).toBeGreaterThan(100);
+      expect([m.late, m.lateRow, m.sideways]).toEqual([m.closed, m.row, false]);
+      expect(m.reopened).toBeGreaterThan(m.closed + 100);
+      expect(m.text).toContain('Which paper');
+    }
+  }, 60_000);
 
   it.each(HOME)('late answers on Home move nothing under the finger: %s', async (_name, answer, whole) => {
     for (const [width, height] of [[390, 844], [1280, 728]]) {

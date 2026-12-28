@@ -247,6 +247,9 @@ button { font: inherit; color: inherit; }
 /* Home keeps the room of its headline, the first request and the sessions from the first drawing on:
    late answers of other machines fill it and move nothing below. A long request shows as a preview; it opens with a tap. */
 .home-top { --hero-room: calc(3.18 * clamp(30px, 7.2vw, 46px) + 5.8rem); --hero-gap: var(--s-8); --strip-room: 14rem; display: flex; flex-direction: column; box-sizing: border-box; min-height: calc(var(--s-2) + var(--hero-room) + var(--hero-gap) + var(--strip-room)); }
+/* Home starts open. Only an explicit Hide releases the first request's space.
+   Keep the headline reservation so late answers cannot move the next control. */
+.home-top:has(> #homeNeedsStrip[data-open="0"]) { --strip-room: 44px; --hero-gap: var(--s-3); }
 .home-top > .home-hero { position: relative; box-sizing: border-box; min-height: var(--hero-room); margin-bottom: var(--hero-gap); }
 .home-hero .hero-issue-link { margin-top: var(--s-2); }
 #homeNeedsStrip { display: flex; flex-direction: column; min-height: var(--strip-room); margin-top: 0; }
