@@ -72,6 +72,10 @@ returns everything to today's behaviour. It never kills anything — the worst i
 make a duplicate go quiet, and even that self-reverses if the ownership records say it was
 wrong.
 
+While it only observes, it also notes each answer from a session that was left behind after a move: would that answer have been held
+back, and if not, why not. The answer itself goes out at once, as before, and the note holds no text. So the decision about switching
+from observing to enforcing can rest on real counts.
+
 ## What Justin needs to decide
 
 Nothing new — he chose this direction on 2026-08-17. Approving this spec means: build it as

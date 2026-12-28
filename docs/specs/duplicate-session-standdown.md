@@ -217,7 +217,7 @@ two answers. `/telegram/reply/:topicId` therefore asks one more question when no
 `409 standing-down` only when every point holds:
 
 1. The sender is a verified local session (its origin credential), it runs for exactly this conversation, and stand-down is on and
-   not in practice mode. Practice mode refuses nothing.
+   not in practice mode. Practice mode refuses nothing; see "In practice mode" below.
 2. The current ownership record names another machine as the active owner, the conversation is not pinned here, and a fresh report
    says that the owner's session runs.
 3. The owner's session has answered the person's last message. The order is Telegram's own message number, so clocks do not matter.
@@ -231,6 +231,13 @@ Anything unknown, failed or slower than 15 seconds lets the reply out: a second 
 says that it may also have been sent. Nothing is remembered between two replies, so a restart changes nothing, and when the
 conversation comes back the session speaks again. No other path is changed: server notices, relays without a credential and
 prepared sends behave as before.
+
+**In practice mode** the server makes the readings of points 1 to 3 beside the reply. The reply goes out at once and does not wait for
+them, and nothing is handed to the other machine. When the session was left behind and its reply went out, one row
+`leftover-practice` in `logs/standdown.jsonl` says the conversation number, the owner's machine id, whether the reply would have been
+held back (`yes`, `no`, `not-known`) and why not. It has no text and no name. `yes` means that points 1 to 3 hold; point 4, the arrival,
+is not tried. The row is also written on an agent where stand-down is off for lack of the development mark: it switches nothing on
+there, and an owner's written `enabled: false` ends it. A session that was not left behind costs no request and writes nothing.
 
 ### Inbound messages — nothing is silently swallowed
 
@@ -570,7 +577,8 @@ item, autonomous run → suspend-first); drained corroboration (block-echo turns
 idle-MCP-children shape; the alternate only-blocked-calls signal); owner-scoped dwell reset.
 
 Before the first entry (integration, `standdown-leftover-reply.test.ts`): each of the four points missing alone lets the reply out;
-all four present refuses it, with the text handed over once.
+all four present refuses it, with the text handed over once. In practice mode every reply goes out, one row says what would have been,
+and the reply does not wait for the reading.
 
 Integration: end-to-end busy duplicate → registered → tool blocked → send refused → drains →
 drained-close lands with reap-notify suppressed and resume-queue excluded; release resumes a

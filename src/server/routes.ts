@@ -532,6 +532,7 @@ import { GUARD_MANIFEST } from '../monitoring/guardManifest.js';
 import { GuardRegistry } from '../monitoring/GuardRegistry.js';
 import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from './peerUrlGuard.js';
 import { ownerAnsweredLastMessage } from '../core/ForwardedTopicContext.js';
+import { leftBehindOwner, type LeftoverAnswer, type LeftoverReads } from '../core/StandDownRegistry.js';
 import { isBriefAck } from '../monitoring/PresenceProxy.js';
 import { poolPeerFetch, PoolPeerAdmissionError, PoolPeerBootingError, isCloudflareEdgeFailure, poolRouteGoesSigned, signedAnswerResponse, signedPoolRouteGet, signedReadUnauthorized, peerReadAllowed } from './poolPeerFetch.js';
 import { TeamConfinement } from '../users/TeamConfinement.js';
@@ -1647,6 +1648,8 @@ export interface RouteContext {
   h3Builder?: import('../monitoring/contextLayers/h3Builder.js').H3Builder | null;
   /** The coalescing audit sink for stand-down transitions. */
   standDownAudit?: import('../core/StandDownAudit.js').StandDownAudit | null;
+  /** Writes down what a left-behind session's reply would have met, also where the stand-down is off. */
+  leftoverPractice?: { reads: LeftoverReads; audit: Pick<import('../core/StandDownAudit.js').StandDownAudit, 'transition'> } | null;
   /** SubscriptionPool (multi-account subscription registry, P1.1 of the
    *  Subscription & Auth Standard). Null until an operator opts in / enrolls. */
   subscriptionPool: import('../core/SubscriptionPool.js').SubscriptionPool | null;
@@ -5861,31 +5864,60 @@ export function createRoutes(ctx: RouteContext): Router {
 
   /** From the first read to the proof that the owner's session has the text; the reply waits this long at most. */
   const LEFTOVER_REPLY_BUDGET_MS = 15_000;
+  /** Has the owner's session answered the person's last message? Reads only; throws when the messages cannot be read in time. */
+  async function leftoverOwnerAnswered(topicId: number, owner: string, here: string | null | undefined, limit: AbortSignal): Promise<LeftoverAnswer> {
+    const name = ctx.machinePoolRegistry?.getCapacity(owner)?.nickname ?? null;
+    if (!name || name === here) return 'not-known';
+    // The lease holder passes every answer on and keeps it in its own log; any other machine has to ask the others too.
+    const holder = !ctx.coordinator?.enabled || ctx.coordinator.holdsLease();
+    const read = await fetch(`http://127.0.0.1:${ctx.config.port}/telegram/topics/${topicId}/messages?limit=100&includeOrigin=1${holder ? '' : '&scope=pool'}`, {
+      headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.any([limit, AbortSignal.timeout(3_000)]) });
+    const history = read.ok ? await read.json() as { messages?: Parameters<typeof ownerAnsweredLastMessage>[0]; pool?: { failed?: unknown[] } } : {};
+    if (!Array.isArray(history.messages) || (!holder && history.pool?.failed?.length !== 0)) return 'not-known';
+    return ownerAnsweredLastMessage(history.messages, { machineId: owner, name }, isBriefAck) ? 'yes' : 'no';
+  }
+
+  /**
+   * Practice mode: one row with what leftoverReplyRefusal would have found. It runs beside the reply: nothing waits for it, nothing
+   * is held back and no text is handed over. Whether the text would have arrived at the owner is not tried. The row has numbers and
+   * fixed words only. It needs no StandDownRegistry, so it also runs where the stand-down itself is off.
+   */
+  function noteLeftoverInPractice(res: import('express').Response, topicId: number, machine: string, machineName: string | null | undefined, sessionId: string): void {
+    const practice = ctx.leftoverPractice;
+    const owner = practice?.reads.config().practice ? leftBehindOwner(practice.reads, topicId, machine, sessionId) : null;
+    if (!practice || !owner) return;
+    const live = practice.reads.remoteLive(topicId, owner)?.state;
+    // A reply that another check turned away is written again by its session; only the one that went out counts.
+    const wentOut = new Promise<boolean>(resolve => { res.once('close', () => resolve(res.writableFinished && res.statusCode < 300)); });
+    const look = async (): Promise<[LeftoverAnswer, string | null]> => {
+      if (live !== true) return live === false ? ['no', 'owner-session-not-running'] : ['not-known', 'owner-session-not-known'];
+      if (!(ctx.resolvePeerUrls?.() ?? []).some(p => p.machineId === owner)) return ['no', 'owner-not-reachable'];
+      const answered = await leftoverOwnerAnswered(topicId, owner, machineName, AbortSignal.timeout(LEFTOVER_REPLY_BUDGET_MS));
+      return [answered, answered === 'yes' ? null : answered === 'no' ? 'owner-has-not-answered' : 'messages-not-known'];
+    };
+    const seen = look().catch((): [LeftoverAnswer, string] => ['not-known', 'messages-not-known']); // @silent-fallback-ok — the row says that the reading failed
+    void Promise.all([seen, wentOut])
+      .then(([[wouldHold, reason], out]) => { if (out) practice.audit.transition({ transition: 'leftover-practice', topicId, ownerMachineId: owner, wouldHold, reason }); });
+  }
+
   /**
    * A session left behind after its conversation moved, before the reaper has written a stand-down entry. Its reply is refused only
    * when the owner's session has answered the person's last message AND has received this text. Anything unknown, slow or failed
    * lets the reply out: a second answer is better than none. (docs/specs/duplicate-session-standdown.md)
    */
-  async function leftoverReplyRefusal(req: import('express').Request, topicId: number, text: string): Promise<OutboundEvaluation | null> {
+  async function leftoverReplyRefusal(req: import('express').Request, res: import('express').Response, topicId: number, text: string): Promise<OutboundEvaluation | null> {
     const registry = ctx.standDownRegistry, router = ctx.messageRouter;
     // Only the reply middleware verifies a local session credential. Never infer the sender from the destination or metadata.
-    if (!registry || !router || !req.get('X-Instar-Origin-Session') || !ctx.telegramOrigin?.service.hasProducerContext()) return null;
+    if (!(registry || ctx.leftoverPractice) || !req.get('X-Instar-Origin-Session') || !ctx.telegramOrigin?.service.hasProducerContext()) return null;
     try {
       const producer = ctx.telegramOrigin.service.currentProducer();
-      if (producer.producerKind !== 'session' || !producer.sessionId || registry.getByTopic(topicId)) return null;
-      const owner = registry.leftoverOwnerOf(topicId, producer.originMachineId, producer.sessionId);
+      if (producer.producerKind !== 'session' || !producer.sessionId || registry?.getByTopic(topicId)) return null;
+      const owner = registry?.leftoverOwnerOf(topicId, producer.originMachineId, producer.sessionId);
+      if (!owner) noteLeftoverInPractice(res, topicId, producer.originMachineId, producer.originMachineName, producer.sessionId);
       const peer = owner ? (ctx.resolvePeerUrls?.() ?? []).find(p => p.machineId === owner) : undefined;
-      if (!owner || !peer) return null;
+      if (!owner || !peer || !router) return null;
       const limit = AbortSignal.timeout(LEFTOVER_REPLY_BUDGET_MS);
-      const name = ctx.machinePoolRegistry?.getCapacity(owner)?.nickname ?? null;
-      if (name === producer.originMachineName) return null;
-      // The lease holder passes every answer on and keeps it in its own log; any other machine has to ask the others too.
-      const holder = !ctx.coordinator?.enabled || ctx.coordinator.holdsLease();
-      const read = await fetch(`http://127.0.0.1:${ctx.config.port}/telegram/topics/${topicId}/messages?limit=100&includeOrigin=1${holder ? '' : '&scope=pool'}`, {
-        headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.any([limit, AbortSignal.timeout(3_000)]) });
-      const history = read.ok ? await read.json() as { messages?: Parameters<typeof ownerAnsweredLastMessage>[0]; pool?: { failed?: unknown[] } } : {};
-      if (!Array.isArray(history.messages) || (!holder && history.pool?.failed?.length !== 0)
-        || !ownerAnsweredLastMessage(history.messages, { machineId: owner, name }, isBriefAck)) return null;
+      if (await leftoverOwnerAnswered(topicId, owner, producer.originMachineName, limit) !== 'yes') return null;
       const agent = ctx.config.projectName ?? 'self';
       const sent = await Promise.race([
         router.send(router.forceLocalSender({ agent, session: ctx.state.getSession(producer.sessionId)?.tmuxSession ?? 'left-behind', machine: 'local' }),
@@ -25321,7 +25353,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // traverse this route — exempt by construction, so genuine system notices and
     // this feature's own episode notice still deliver.
     const standDownHere = authorizeTelegramSessionSend(topicId);
-    const standDownDecision = standDownHere.ok ? await leftoverReplyRefusal(req, topicId, text) ?? standDownHere : standDownHere;
+    const standDownDecision = standDownHere.ok ? await leftoverReplyRefusal(req, res, topicId, text) ?? standDownHere : standDownHere;
     if (!standDownDecision.ok) {
       res.status(standDownDecision.status).json(standDownDecision.body);
       return;
