@@ -15,6 +15,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { SessionManager } from '../../src/core/SessionManager.js';
 import {
   PresenceProxy,
   isBriefAck,
@@ -268,6 +269,110 @@ describe('PresenceProxy brief-ack handling', () => {
     // Tier 2 should NOT fire (cancelled by the substantive reply) — stays at 0.
     await vi.advanceTimersByTimeAsync(250);
     expect(sentMessages.length).toBe(0);
+  });
+});
+
+describe('the first line while a person waits', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  const TOPIC = 4711;
+  const ARRIVED = '🔭 Your message arrived. My answer comes here.';
+  const NOT_YET = "🔭 Your message is here, but the conversation hasn't picked it up yet. I'm checking.";
+  const HERE = "🔭 Your message is here. I'm checking on it.";
+  const answered = '⏺ An earlier answer.\n\n❯ \n  ⏵⏵ bypass permissions on';
+  const typedOnly = `⏺ An earlier answer.\n\n❯ [telegram:${TOPIC} "Example" from A person] a made-up question\n  ⏵⏵ bypass permissions on`;
+
+  function waiting(over: Record<string, unknown> = {}) {
+    const seen = { pane: answered };
+    const evaluate = vi.fn(async () => 'A made-up progress sentence.');
+    const { proxy, sentMessages } = createTestProxy({
+      intelligence: { evaluate }, getProcessTree: () => [{ pid: 1, command: 'claude' }],
+      captureSessionOutput: () => seen.pane,
+      standsInInput: (_name: string, beginning: string) => SessionManager.prototype.isMarkerStuckAtPrompt.call({}, seen.pane, beginning, 'claude-code'),
+      tier2DelayMs: 2000, tier3DelayMs: 5000, ...over,
+    });
+    const say = (messageId: number, text: string, fromUser = true) =>
+      proxy.onMessageLogged({ messageId, channelId: String(TOPIC), text, fromUser, timestamp: new Date().toISOString() } as never);
+    // Optional on purpose: without the repair the case then fails on what a person reads, not on a missing function.
+    const handedOver = (messageId: number) => proxy.noteHandedOver?.(TOPIC, messageId);
+    return { proxy, say, handedOver, seen, evaluate, lines: () => sentMessages.map(m => m.text) };
+  }
+
+  it('says that the message arrived only once this very message was handed over and has left the input line, and asks no model', async () => {
+    const s = waiting();
+    s.say(7, 'a made-up question');
+    s.handedOver(7);
+    await vi.advanceTimersByTimeAsync(60);
+    expect(s.lines()).toEqual([ARRIVED]);
+    expect(s.evaluate).not.toHaveBeenCalled();
+  });
+
+  it('a message that stands typed in the input line and was never sent has not arrived', async () => {
+    const s = waiting();
+    s.say(7, 'a made-up question');
+    s.handedOver(7);
+    s.seen.pane = typedOnly;
+    await vi.advanceTimersByTimeAsync(60);
+    expect(s.lines()).toEqual([NOT_YET]);
+  });
+
+  it.each([
+    ['nothing was handed over', () => {}, {}],
+    ['only an earlier message was handed over', (handedOver: (id: number) => void) => handedOver(6), {}],
+    ['the input line cannot be read', (handedOver: (id: number) => void) => handedOver(7), { standsInInput: () => null }],
+    ['reading the input line fails', (handedOver: (id: number) => void) => handedOver(7), { standsInInput: () => { throw new Error('made-up'); } }],
+  ])('claims no more than that it is here when %s', async (_name, before, over) => {
+    const s = waiting(over);
+    s.say(7, 'a made-up question');
+    before(s.handedOver);
+    await vi.advanceTimersByTimeAsync(60);
+    expect(s.lines()).toEqual([HERE]);
+  });
+
+  it('they write again while waiting: no second line, unless the state changed', async () => {
+    const s = waiting();
+    s.say(7, 'a made-up question');
+    s.seen.pane = typedOnly;
+    await vi.advanceTimersByTimeAsync(60);
+    s.say(8, 'are you there?');
+    await vi.advanceTimersByTimeAsync(60);
+    expect(s.lines()).toEqual([NOT_YET]);
+    s.say(9, 'hello?');
+    s.handedOver(9);
+    s.seen.pane = answered;
+    await vi.advanceTimersByTimeAsync(60);
+    expect(s.lines()).toEqual([NOT_YET, ARRIVED]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(s.lines()).toHaveLength(3); // the check at two minutes stays
+  });
+
+  it('after our own first words a new question gets its first line again', async () => {
+    const s = waiting();
+    s.say(7, 'a made-up question');
+    s.handedOver(7);
+    await vi.advanceTimersByTimeAsync(60);
+    s.say(8, 'On it.', false);
+    s.say(9, 'another made-up question');
+    s.handedOver(9);
+    await vi.advanceTimersByTimeAsync(60);
+    expect(s.lines()).toEqual([ARRIVED, ARRIVED]);
+  });
+
+  it('never comes after our own first words, however slow the model is; the later check stays', async () => {
+    const s = waiting({ intelligence: { evaluate: () => new Promise(done => setTimeout(() => done('A late sentence.'), 100)) } });
+    s.say(7, 'a made-up question');
+    s.handedOver(7);
+    await vi.advanceTimersByTimeAsync(80);
+    s.say(8, 'On it.', false);
+    const before = s.lines().length;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(s.lines()).toHaveLength(before);
+    await vi.advanceTimersByTimeAsync(960); // the check at two minutes asks the model now
+    s.say(9, 'Still on it.', false);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(s.lines()).toHaveLength(before);
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(s.lines()).toHaveLength(before + 1);
   });
 });
 
