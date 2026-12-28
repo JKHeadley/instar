@@ -127,6 +127,8 @@ import { checkResultsFor, latestOutageRecord } from '../core/MomentumJudgeServic
 import { writeEnvAllowlist } from './projectMomentumChecksRuntime.js';
 import { mountProjectMomentumStopgapRoutes } from './projectMomentumStopgapRoutes.js';
 import { getProjectMomentumS10, getMomentumMeshSend } from './projectMomentumS10Handle.js';
+import { getProjectMetrics } from './projectMetricsWiring.js';
+import { mountProjectMetricsRoutes } from './projectMetricsRoutes.js';
 import { legacyStopgapExecute } from './projectMomentumS10Runtime.js';
 import { readPurposeReview } from '../core/MomentumPurposeReview.js';
 import { purposeReviewHub } from './purposeReviewRuntime.js';
@@ -154,7 +156,7 @@ import { customProjectAppsEnabled } from './ProjectAppSandbox.js';
 import { projectAppsEnabled } from '../core/ProjectAppStore.js';
 import { projectAppsLog, projectAppsOpens } from './projectAppsLog.js';
 import { createOwnerNeedsSourceProvider } from './ownerNeedsSources.js';
-import { mountNeedsRoutes, NeedsCanary, NEEDS_CONTRACT_V2, NEEDS_READ_TIMEOUT_MS, NEEDS_CANARY_INTERVAL_MS, NEEDS_CANARY_FIRST_DELAY_MS, NEEDS_CANARY_READ_TIMEOUT_MS } from './needsRoutes.js';
+import { mountNeedsRoutes, needsViewer, NeedsCanary, NEEDS_CONTRACT_V2, NEEDS_READ_TIMEOUT_MS, NEEDS_CANARY_INTERVAL_MS, NEEDS_CANARY_FIRST_DELAY_MS, NEEDS_CANARY_READ_TIMEOUT_MS } from './needsRoutes.js';
 import { workBoardEnabled, requestCardId as requestCardIdFor } from '../core/WorkCardStore.js';
 import { resolveWorkBoardSettings, agentArchivePeersFrom } from '../core/WorkBoardService.js';
 import { mountMobileSessionControlsRoutes, runSessionAction, type RouteAnswer } from './mobileSessionControlsRoutes.js';
@@ -3864,6 +3866,11 @@ export function createRoutes(ctx: RouteContext): Router {
     ...(ctx.chiefOfStaffLoop ? { checkNow: (key: string, by: 'owner-tap' | 'chief-of-staff') => ctx.chiefOfStaffLoop!.checkNow(key, by) } : {}),
   });
   ctx.projectAppsRuntime?.()?.setWorkInvalidator(_projectsRoute.invalidate);
+  // Project metrics (read only): `/work/projects/metrics` stands before every `:key` route. Same audience as the momentum view.
+  mountProjectMetricsRoutes(router, {
+    service: getProjectMetrics,
+    ownerOk: (req, res) => res.locals.dashboardScopedSession === true || needsViewer(req, (r) => !!ctx.config.authToken && bearerMatches(r, ctx.config.authToken)) === 'owner',
+  });
   // Project Momentum stopgap routes (§5.3, §7), mounted BEFORE the `:key` routes so `momentum` is never a project key.
   mountProjectMomentumStopgapRoutes(router, {
     enabled: () => projectMomentumEnabled(ctx.config),
