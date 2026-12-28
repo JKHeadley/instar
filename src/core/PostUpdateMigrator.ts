@@ -3812,6 +3812,7 @@ export class PostUpdateMigrator {
     this.migrateFixtureIdentityQuarantine(result);
     this.migrateStallGateInstallProvenance(result);
     this.migrateFeatureMaturationGate(result);
+    this.migrateFirstStepReview(result);
     this.migrateSpecExperienceReview(result);
     this.migrateSpecExperienceReview(result, true);
     this.migrateSpecConformanceNotChecked(result);
@@ -3822,6 +3823,32 @@ export class PostUpdateMigrator {
     this.migrateClaudeMdReferenceLayout(result);
 
     return result;
+  }
+
+  // Upgrade the shipped #4177 pilot before comparing the related-work block.
+  private migrateFirstStepReview(result: MigrationResult): void {
+    const title = 'spec-converge simplest robust route';
+    try {
+      const bundled = fs.readFileSync(path.join(__dirname, '..', '..', 'skills', 'spec-converge', 'SKILL.md'), 'utf8');
+      const heading = '## Simplest robust route';
+      const section = bundled.match(/^## Simplest robust route\n\n([^\n]+)\n[\s\S]*?(?=^## Left behind$)/m);
+      if (!section) throw new Error('Missing bundled simplest route section');
+      this.patchSpecReviewCopies(result, title, 'firstStepReview', current => {
+        const eol = current.includes('\r\n') ? '\r\n' : '\n';
+        const pilot = current.match(/^Pilot \(Chief of Staff 9845b503[^\r\n]*/gm);
+        if (pilot && (pilot.length !== 1 || crypto.createHash('sha256').update(pilot[0]).digest('hex') !==
+            'fa1596494fdfbcfdf7210fc77c16824ffdbfba6a0485f0405f68601748498ee9')) return null;
+        const text = pilot ? current.replace(pilot[0] + eol, '') : current;
+        if (text.includes(section[1])) return text;
+        const headings = text.match(/^## Simplest robust route$/gm);
+        if (headings?.length === 1) return text.replace(/^## Simplest robust route$/m, () => heading + eol + eol + section[1]);
+        if (headings || text.match(/^## Left behind$/gm)?.length !== 1) return null;
+        return text.replace(/^## Left behind$/m, () => section[0].replace(/\n/g, eol) + '## Left behind');
+      });
+    } catch (err) {
+      // @silent-fallback-ok: update failures are reported to the caller.
+      result.errors.push(`${title}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /** Deliver the promised experience-fit lens without replacing surrounding skill prose. */
@@ -5004,7 +5031,6 @@ export class PostUpdateMigrator {
       // Occam's Razor — Simplest Robust Route: the question both existing reviews must answer.
       { rel: ['skills', 'instar-dev', 'templates', 'side-effects-artifact.md'], marker: '## 1b. Simplest robust route', fingerprint: '## 6. External surfaces', label: 'instar-dev side-effects template (simplest robust route)' },
       { rel: ['skills', 'instar-dev', 'SKILL.md'], marker: '**1b. Simplest robust route**', fingerprint: '# /instar-dev', label: 'instar-dev SKILL (simplest robust route)' },
-      { rel: ['skills', 'spec-converge', 'SKILL.md'], marker: '## Simplest robust route', fingerprint: '# /spec-converge', label: 'spec-converge SKILL (simplest robust route)' },
     ];
     for (const f of files) {
       try {
