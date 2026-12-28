@@ -48,7 +48,7 @@ interface Spies {
 
 function buildContext(
   stateDir: string,
-  decideImpl: (msg: string, topicId?: number, messageKey?: string) => Promise<{ disposition: 'kill' | 'pause' | 'route-through'; category: SentinelCategory; reason?: string }>,
+  decideImpl: (msg: string, topicId?: number, messageKey?: string) => Promise<{ disposition: 'kill' | 'interrupt' | 'pause' | 'route-through'; category: SentinelCategory; reason?: string }>,
   spies: Spies,
   opts: { withSession: boolean; killOutcome?: boolean } = { withSession: true },
 ): RouteContext {
@@ -355,10 +355,22 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
     expect(spies.routed[0]).toContain(text);
   });
 
-  it('no order at all: a judged stop ends the session as before', async () => {
-    const own = withOrder({ kind: 'none' });
-    await forward(own.app, 'STOP, you are deleting the Garden Planner folder!');
-    expect([own.judge.mock.calls.length, spies.killed, spies.routed]).toEqual([1, [SESSION], []]);
+  it('a stop that a model reads in a longer message ends nothing: the session gets the message whole; a plain stop still ends it', async () => {
+    const text = 'Two walls of the shed are still wet. Please stop painting. Write a list of the other walls first';
+    const evaluate = vi.fn(async () => 'emergency-stop');
+    const sentinel = new MessageSentinel({ intelligence: { evaluate } as unknown as IntelligenceProvider });
+    const ctx = buildContext(stateDir, (m: string, t?: number, k?: string) => sentinel.decideInboundDisposition(m, t, k), spies);
+    const res = await forward(makeApp(ctx), text);
+    expect(res.body.sentinel).toBeUndefined();
+    expect([evaluate.mock.calls.length, spies.killed, spies.routed, spies.sent]).toEqual([1, [], [text], []]);
+    // No session is running here: the message goes on and starts one, as any other.
+    fs.mkdirSync(path.join(stateDir, 'none'), { recursive: true });
+    await forward(makeApp(buildContext(path.join(stateDir, 'none'), (m: string, t?: number, k?: string) => sentinel.decideInboundDisposition(m, t, k), spies, { withSession: false })), text);
+    expect([spies.killed, spies.routed, spies.sent]).toEqual([[], [text, text], []]);
+    const asked = evaluate.mock.calls.length;
+    fs.mkdirSync(path.join(stateDir, 'second'), { recursive: true });
+    await forward(makeApp(buildContext(path.join(stateDir, 'second'), (m: string, t?: number, k?: string) => sentinel.decideInboundDisposition(m, t, k), spies)), 'stop');
+    expect([evaluate.mock.calls.length, spies.killed]).toEqual([asked, [SESSION]]);
   });
 
   it('an exact stop, a forwarded order and another person\'s order never reach the pause', async () => {

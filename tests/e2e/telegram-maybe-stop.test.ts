@@ -9,6 +9,7 @@ import { MessageProcessingLedger } from '../../src/messaging/MessageProcessingLe
 import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
 import { buildEmergencyStopJudge } from '../../src/core/emergencyStopJudge.js';
 import { MessageSentinel } from '../../src/core/MessageSentinel.js';
+import { ownerOrderBeforeStop } from '../../src/core/ownerOrderBeforeStop.js';
 import type { IntelligenceOptions } from '../../src/core/types.js';
 import { wireTelegramRouting } from '../../src/commands/server.js';
 import type { SessionManager } from '../../src/core/SessionManager.js';
@@ -46,6 +47,10 @@ afterEach(async () => {
 
 describe.each(['poll', 'forward'])('%s possible stop', road => {
   it.each([
+    ['yes', 'no', 'working', 1, warned],
+    ['yes', 'no', 'idle', 1, warned],
+    ['missing', 'yes', 'working', 1, warned],
+    ['no-key', 'yes', 'working', 1, warned],
     ['missing', '', 'working', 1, warned],
     ['missing', 'unreachable', 'working', 1, warned],
     ['missing', 'unreachable', 'idle', 1, warned],
@@ -63,7 +68,7 @@ describe.each(['poll', 'forward'])('%s possible stop', road => {
     getKey.mockReturnValue(jev === 'no-key' ? null : 'test-key');
     const ask = vi.fn(async () => {
       if (jev === 'missing') throw new Error('synthetic transport failure');
-      return new Response(JSON.stringify({ model: 'jev-1.13.0', answers: { decision: { noul: 0.3 } } }));
+      return new Response(JSON.stringify({ model: 'jev-1.13.0', answers: { decision: { noul: jev === 'yes' ? 0.9 : 0.3 } } }));
     });
     vi.stubGlobal('fetch', ask);
     const engines: unknown[] = [];
@@ -73,7 +78,7 @@ describe.each(['poll', 'forward'])('%s possible stop', road => {
       return backup;
     });
     const sentinel = jev === 'off' ? undefined : new MessageSentinel({ judgeEmergencyStop: buildEmergencyStopJudge({
-      stateDir, luna: { evaluate }, pickAccount: () => jev === 'no-key' && !backup ? null : ({ accountId: 'a', configHome: '/unused' }), provenance: () => null,
+      stateDir, luna: { evaluate }, pickAccount: () => jev === 'no-key' && !backup ? null : ({ accountId: 'a', configHome: '/unused' }), provenance: () => (jev === 'yes' ? { recordDecisionFlushed: async () => 'decision-id' } : null) as never,
     }) });
     vi.unstubAllGlobals();
     telegram = new TelegramAdapter({ token: '', chatId: '-1001', ownerUserId: 1 } as never, stateDir, { suppressLifelineAutoCreate: true });
@@ -83,8 +88,10 @@ describe.each(['poll', 'forward'])('%s possible stop', road => {
     // Mirror the boot callback. Object.assign also loads on the pre-change adapter.
     if (sentinel) Object.assign(telegram, {
       onSentinelIntercept: async (value: string, topic: number, key: string) => {
-        const decision = await sentinel.decideInboundDisposition(value, topic, key, true);
-        return decision.degraded && decision.method !== 'default'
+        const { decision, possibleStop } = await ownerOrderBeforeStop(null, () => sentinel.decideInboundDisposition(value, topic, key, true));
+        if (possibleStop) return possibleStop;
+        if (decision?.disposition === 'kill') return { category: 'emergency-stop', action: { type: 'kill-session' }, reason: 'judged' };
+        return decision?.degraded && decision.method !== 'default'
           ? { category: 'maybe-stop', action: { type: 'deliver-now' }, reason: 'unavailable' } : null;
       },
     });
@@ -124,6 +131,6 @@ describe.each(['poll', 'forward'])('%s possible stop', road => {
     expect(ask).toHaveBeenCalledTimes(enabled && jev !== 'no-key' ? 1 : 0);
     // Codex first; Claude as well when Codex gave no yes or no and Jev can be asked at all.
     const noVerdict = backup === '' || backup === 'unreachable';
-    expect(engines).toEqual(!enabled || (jev === 'no-key' && noVerdict) ? [] : noVerdict ? ['codex-cli', 'claude-code'] : ['codex-cli']);
+    expect(engines).toEqual(!enabled || jev === 'yes' || (jev === 'no-key' && noVerdict) ? [] : noVerdict ? ['codex-cli', 'claude-code'] : ['codex-cli']);
   });
 });

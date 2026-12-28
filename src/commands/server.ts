@@ -13141,7 +13141,11 @@ export async function startServer(options: StartOptions): Promise<void> {
           if (sentinel) {
             try {
               const decision = await sentinel.decideInboundDisposition(message.content);
-              if (decision.disposition === 'kill') {
+              if (decision.disposition === 'interrupt') {
+                // Only suspected by a model: the running step stops, and the message is delivered below.
+                const live = slackAdapter!.getSessionForChannel(routingKey);
+                if (live) sessionManager.sendKey(live, 'Escape');
+              } else if (decision.disposition === 'kill') {
                 const { session, stopped } = stopSlackConversation(routingKey, {
                   stateDir: config.stateDir,
                   sessionFor: (key) => slackAdapter!.getSessionForChannel(key),
@@ -32183,7 +32187,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           storedEpoch: (rk) => ownReg.read(rk)?.ownershipEpoch ?? null,
           classify: sentinel ? async (text, alias, messageKey) => {
             const d = await sentinel.decideInboundDisposition(text, alias, messageKey);
-            return d.disposition === 'kill' || d.disposition === 'pause' ? d.disposition : 'deliver';
+            return d.disposition === 'route-through' ? 'deliver' : d.disposition;
           } : undefined,
           markInjected: (session, messageId) => _inboundQueue?.markRemoteInjected(session, messageId),
           report: (what, detail) => degradationReporter.report({ feature: what, primary: 'deliver a forwarded app message on the machine that runs its conversation', fallback: 'the message reads "unknown" in the app', reason: detail, impact: 'An app message may not have reached its session.' }),

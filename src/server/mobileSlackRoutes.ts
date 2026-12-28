@@ -528,6 +528,7 @@ export function createMobileSlackRouter(deps: MobileSlackRouteDeps): Router {
     if (deps.sentinel && classifiedText) {
       try {
         const d = await deps.sentinel.decideInboundDisposition(classifiedText, id, `app-slack:${id}:${messageId}`);
+        if (d.disposition === 'interrupt') bridge.pause(conv); // the running step only; the message is delivered below
         if (d.disposition === 'kill' || d.disposition === 'pause') {
           const out = d.disposition === 'kill' ? { outcome: 'sentinel-kill', stopped: bridge.emergencyStop(conv).stopped } : { outcome: 'sentinel-pause', paused: bridge.pause(conv) };
           delivery('intercepted');

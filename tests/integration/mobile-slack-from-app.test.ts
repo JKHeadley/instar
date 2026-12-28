@@ -90,16 +90,17 @@ async function setup(opts: { owner?: string | null; slack?: boolean; holdsLease?
   const dispatched: Message[] = [];
   const outcomes: Array<SlackDispatchOutcome | Error> = [];
   const stoppedKeys: string[] = [];
+  const escapes: string[] = [];
   const bridge = buildMobileSlackBridge({
     adapter, registry,
     dispatch: () => async (m) => { dispatched.push(m); const o = outcomes.shift(); if (o instanceof Error) throw o; return o ?? 'delivered'; },
-    stopConversation: (key) => { stoppedKeys.push(key); return true; }, sendEscape: () => undefined, holdsLease: () => opts.holdsLease ?? true,
+    stopConversation: (key) => { stoppedKeys.push(key); return true; }, sendEscape: (name) => { escapes.push(name); }, holdsLease: () => opts.holdsLease ?? true,
   });
   const app = express();
   const originDisplay = { enabled: true, machine: true, harness: true, model: true };
   app.use(express.json({ verify: (req, _res, buf) => { (req as unknown as { rawBody: Buffer }).rawBody = buf; } }));
   app.use(authMiddleware(() => 'tok-1', 'echo', undefined, deviceAuthenticator(pairing)));
-  app.use(createMobileSlackRouter({ config: config as never, pairing, service: svc, now: () => Date.now(), slack: opts.slack === false ? null : () => bridge, machineId: () => 'm1', originDisplay: () => originDisplay }));
+  app.use(createMobileSlackRouter({ sentinel: { decideInboundDisposition: async (t: string) => ({ disposition: t.startsWith('please stop') ? 'interrupt' : 'route-through' }) }, config: config as never, pairing, service: svc, now: () => Date.now(), slack: opts.slack === false ? null : () => bridge, machineId: () => 'm1', originDisplay: () => originDisplay }));
   app.use(createMobileConversationRouter({
     config: config as never, pairing, service: svc, machineId: () => 'm1',
     pool: { config: config as never, resolvePeerUrls: () => (opts.peerUrls ?? []).map((url, i) => ({ machineId: `m_peer${i}`, url, kind: 'lan' })) } as never,
@@ -111,7 +112,7 @@ async function setup(opts: { owner?: string | null; slack?: boolean; holdsLease?
   const c = pairing.devices.createPending({ deviceName: 'iPhone', label: null, publicKey: dev.publicKey, host: HOST });
   if (!c.ok) throw new Error('setup');
   const code = pairing.confirm.issue(c.device.id, Date.now() + 60_000);
-  const e = { app, dir, svc, config, dev, deviceId: c.device.id, dispatched, outcomes, posted, mirrorFailures, logPath, channelId, threadId, kills: () => stoppedKeys.length, stoppedKeys, registry, originDisplay };
+  const e = { app, dir, svc, config, dev, deviceId: c.device.id, dispatched, outcomes, posted, mirrorFailures, logPath, channelId, threadId, kills: () => stoppedKeys.length, stoppedKeys, escapes, registry, originDisplay };
   const confirmed = await signed(e, 'POST', '/mobile/device/confirm', { code });
   expect(confirmed.body.status).toBe('active');
   return e;
@@ -390,6 +391,13 @@ describe('Slack from the app — send', () => {
     const before = e.dispatched.length;
     expect((await signed(e, 'POST', `/mobile/chat/slack/${e.channelId}`, { machine: 'm1', text: 'third', requestId })).body.mirror).toBe('failed');
     expect(e.dispatched.length).toBe(before);
+  });
+
+  it('a stop that a model only suspects interrupts the session, which lives and gets the message', async () => {
+    const e = await setup();
+    const r = await signed(e, 'POST', `/mobile/chat/slack/${e.channelId}`, { machine: 'm1', text: 'please stop painting, write a list first', requestId: rid() });
+    expect(r.body).toMatchObject({ ok: true, deliveryState: 'delivered' });
+    expect([e.kills(), e.escapes, e.dispatched.length]).toEqual([0, ['sess-slack'], 1]);
   });
 
   it('an emergency stop gets through over the send rate limit and is recorded intercepted', async () => {
