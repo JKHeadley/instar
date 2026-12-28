@@ -17,12 +17,12 @@
  *      the convergence report exists → corroboration clears the spec → the
  *      judge runs → met:true → the record goes terminal.
  *
- *   Breaker lifecycle: K unchanged holds trip ONE loud labeled exit
- *   (attention + topic notice carrying the P13 classification), after which
+ *   Breaker lifecycle: K unchanged holds trip ONE labeled exit, written to the
+ *   server log with the P13 classification and not to the person, after which
  *   the gate disengages (no wedge) — R26/R39/R40.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import express from 'express';
 import type { Server } from 'node:http';
 import { execFileSync } from 'node:child_process';
@@ -42,6 +42,7 @@ let stateDir: string;
 let repo: string;
 let server: Server;
 let base: string;
+let heardFromOperator: (evt: object) => void;
 const sends: Array<{ topicId: number; text: string }> = [];
 const attention: Array<Record<string, unknown>> = [];
 
@@ -80,9 +81,7 @@ beforeAll(async () => {
   git(['add', '-A'], repo);
   git(['commit', '-qm', 'init'], repo);
 
-  const ctx = {
-    completionEvaluator: new CompletionEvaluator({ intelligence: stubJudge }),
-    telegram: {
+  const telegram = {
       onScopeAccretionInbound: null as unknown,
       async sendToTopic(topicId: number, text: string) {
         sends.push({ topicId, text });
@@ -92,8 +91,12 @@ beforeAll(async () => {
         attention.push(item);
         return item;
       },
-    },
-    topicOperatorStore: null,
+  };
+  heardFromOperator = (e) => (telegram.onScopeAccretionInbound as (evt: object) => void)(e);
+  const ctx = {
+    completionEvaluator: new CompletionEvaluator({ intelligence: stubJudge }),
+    telegram,
+    topicOperatorStore: { getOperator: () => ({ uid: '501' }) },
     featureMetricsLedger: null,
     config: {
       authToken: 'test',
@@ -200,8 +203,8 @@ describe('E2E: the incident shape is structurally impossible', () => {
   });
 });
 
-describe('E2E: breaker exit is LOUD, labeled, and non-wedging (R26/R39/R40)', () => {
-  it('K=2 unchanged holds → ONE labeled attention item + topic notice with the P13 classification, then the exit', async () => {
+describe('E2E: breaker exit is labeled in the log and non-wedging (R26/R39)', () => {
+  it('K=2 unchanged holds → ONE labeled log line with the P13 classification, nothing to the person, then the exit', async () => {
     const reg = await post('/autonomous/register', {
       topicId: '29900',
       condition: 'breaker lifecycle test condition',
@@ -217,23 +220,25 @@ describe('E2E: breaker exit is LOUD, labeled, and non-wedging (R26/R39/R40)', ()
       topicId: '29900',
       runId,
     });
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const h1 = await claim();
     expect(h1.body.met).toBe(false); // hold 1
     const h2 = await claim(); // hold 2 = K → trip → gate disengages → judge MET
     expect(h2.body.met).toBe(true);
+    const ended = await post('/autonomous/29900/run-end', { reason: 'met', runId });
+    expect(ended.body.openWorkNotice).toContain('one piece is still open'); // the one message; the hook says it
 
-    const trip = attention.find((a) => String(a.id) === `scope-accretion-breaker-29900-${runId}`);
-    expect(trip).toBeDefined();
-    expect(String(trip!.summary)).toContain('exiting via scope-accretion breaker');
-    expect(String(trip!.summary)).toContain('docs/specs/breaker-shape.md');
-    expect(String(trip!.summary)).toContain('P13 classification: buildable'); // the evasion shape is DISPLAYED
-    const notice = sends.find((s) => s.topicId === 29900 && s.text.includes('scope-accretion breaker'));
-    expect(notice).toBeDefined();
+    const logged = log.mock.calls.flat().join('\n');
+    log.mockRestore();
+    expect(logged).toContain('exiting via scope-accretion breaker');
+    expect(logged).toContain('docs/specs/breaker-shape.md');
+    expect(logged).toContain('P13 classification: buildable'); // the evasion shape is NAMED
+    expect([...sends, ...attention]).toEqual([]);
   });
 });
 
-describe('E2E: every exit is loud (R40/R44 run-end surface)', () => {
-  it('a duration-expiry run-end enumerates unbuilt accreted work in the end-of-run notice', async () => {
+describe('E2E: every exit names what is unbuilt in the log (R40/R44 run-end surface)', () => {
+  it('a duration-expiry run-end names unbuilt accreted work in the log, and sends the person no list', async () => {
     const reg = await post('/autonomous/register', {
       topicId: '29901',
       condition: 'clock-out lifecycle test',
@@ -241,11 +246,25 @@ describe('E2E: every exit is loud (R40/R44 run-end surface)', () => {
       startedAt: new Date(Date.now() - 60_000).toISOString(),
     });
     execFileSync('bash', ['-c', "cat > docs/specs/clockout-shape.md <<'EOF'\n# clockout\nEOF"], { cwd: repo });
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const res = await post('/autonomous/29901/run-end', { reason: 'duration-expiry', runId: String(reg.body.runId) });
     expect(res.status).toBe(200);
     expect(Number(res.body.unbuiltEnumerated)).toBeGreaterThan(0);
-    const notice = sends.find((s) => s.topicId === 29901 && s.text.includes('clockout-shape.md'));
-    expect(notice).toBeDefined();
-    expect(attention.some((a) => String(a.id).startsWith('scope-accretion-exit-29901-'))).toBe(true);
+    const logged = log.mock.calls.flat().join('\n');
+    log.mockRestore();
+    expect(logged).toContain('clockout-shape.md');
+    expect([...sends, ...attention]).toEqual([]);
+  });
+});
+
+describe('E2E: the goal of a running run', () => {
+  it('is changed over the live server on a message that the server itself received, and only on that', async () => {
+    await post('/autonomous/register', { topicId: '9902', condition: 'the first made-up goal', workDir: repo, startedAt: new Date(Date.now() - 60_000).toISOString() });
+    const change = () => post('/autonomous/9902/condition', { condition: 'the second made-up goal', messageId: 88 });
+    expect((await change()).status).toBe(403);
+    heardFromOperator({ topicId: 9902, text: 'Please do the second thing instead.', senderUid: '501', messageId: 88, at: Date.now() });
+    const changed = await change();
+    expect(changed.status).toBe(200);
+    expect(changed.body).toMatchObject({ previous: 'the first made-up goal', condition: 'the second made-up goal' });
   });
 });

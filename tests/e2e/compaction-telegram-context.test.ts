@@ -209,6 +209,38 @@ describe('Compaction & Telegram context recovery E2E', () => {
     });
   });
 
+  describe('The conversation of a helper session', () => {
+    it.each([
+      ['session-start', 'startup', 'MANDATORY: After EVERY response, relay conversational text back to Telegram:'],
+      ['compaction-recovery', 'compact', 'After EVERY response, relay your text back:'],
+    ] as const)('%s: answers a person only where the settings list the conversation, else the usual text', (name, source, usual) => {
+      const project = fs.mkdtempSync(path.join(os.tmpdir(), 'helper-topic-'));
+      try {
+        const dir = path.join(project, '.instar'); for (const sub of ['state', 'scripts']) fs.mkdirSync(path.join(dir, sub), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'scripts', 'telegram-reply.sh'), '');
+        const migrator = new PostUpdateMigrator({ projectDir: project, stateDir: dir, port: 1, hasTelegram: true, projectName: 'example' });
+        const hook = path.join(project, `${name}.sh`); fs.writeFileSync(hook, migrator.getHookContent(name), { mode: 0o755 });
+        const told = (config: string) => {
+          fs.writeFileSync(path.join(dir, 'config.json'), config);
+          const out = execFileSync('bash', [hook], { input: JSON.stringify({ source, session_id: 's1' }), encoding: 'utf-8', timeout: waitDeadlineMs(20_000),
+            env: { PATH: process.env.PATH ?? '', HOME: project, CLAUDE_PROJECT_DIR: project, INSTAR_FRAMEWORK: 'claude-code', INSTAR_TELEGRAM_TOPIC: '4711' } });
+          return out.slice(out.indexOf('--- TELEGRAM SESSION (topic 4711)'), out.indexOf('--- END TELEGRAM SESSION ---'));
+        };
+        const list = (helperTopics: unknown) => JSON.stringify({ port: 1, monitoring: { autonomousHeartbeat: { helperTopics } } });
+        const helper = told(list({ 4711: 'example-project' }));
+        expect(helper).toContain('Write here ONLY to answer a message that a person wrote here');
+        expect(helper).toContain('at once anything that blocks you or needs a person, goes to the session example-project');
+        expect(helper).not.toContain('After EVERY response');
+        expect(helper).toContain('telegram-reply.sh 4711');
+        const plain = told(JSON.stringify({ port: 1 }));
+        expect(plain).toContain(usual);
+        for (const other of [list({ 1: 'example-project' }), list({ 4711: 'x; echo RAN' }), '{ broken']) expect(told(other)).toBe(plain);
+      } finally {
+        SafeFsExecutor.safeRmSync(project, { recursive: true, force: true, operation: 'tests/e2e/compaction-telegram-context.test.ts:helper' });
+      }
+    });
+  });
+
   describe('Settings template and migration', () => {
     it('settings-template.json includes UserPromptSubmit hook', () => {
       const templatePath = path.join(__dirname, '../../src/templates/hooks/settings-template.json');
