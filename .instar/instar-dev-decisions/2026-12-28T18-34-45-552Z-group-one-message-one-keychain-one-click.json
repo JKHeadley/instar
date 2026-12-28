@@ -1,0 +1,143 @@
+{
+  "ts": "2026-12-28T18:34:45.552Z",
+  "slug": "group-one-message-one-keychain-one-click",
+  "headCommit": "b1de7ccfac3d028d9c8a17c7e902cfc65213a1be",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 8,
+  "loc": 162,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ChromeCdpReloginBrowser.ts",
+      "src/core/CredentialSwapExecutor.ts",
+      "src/core/OAuthRefresher.ts",
+      "src/install/accounts.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/monitoring/CredentialProvider.ts",
+      "src/server/routes.ts",
+      "src/threadline/PairingInviteTelegram.ts"
+    ],
+    "addedLines": 137,
+    "deletedLines": 25
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9c094a9083eeada8c7dcacde6d9529b140ce4929bdc75ea984a4b917850b2a8c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "An edit in place of new messages, a named keychain for three reads, and one look after a click. No setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T18-34-10-672Z-group-one-message-one-keychain-one-click-ad72f742.json",
+      "hash": "9f09acef0bae12a211e4da6de7ca07f10a00c628",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-message-one-keychain-one-click.md",
+      "hash": "da51d91744edc7bcd9d69abbeaa31d966dd679e1",
+      "stagedHash": "da51d91744edc7bcd9d69abbeaa31d966dd679e1"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 144
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ChromeCdpReloginBrowser.ts",
+        "added": 26,
+        "deleted": 2,
+        "baseBlob": "b6aabbc1cb701c2ce7895644c0eebd05c4474fd5",
+        "stagedBlob": "00f501858f4dfdfff9ed7c652dcf9d56ed9c4bde"
+      },
+      {
+        "path": "src/core/CredentialSwapExecutor.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f4d251b08416df1ff3ed01cc11e7b077e47a9a29",
+        "stagedBlob": "6d7db57fb25f766d864006fe446eb884afe4161c"
+      },
+      {
+        "path": "src/core/OAuthRefresher.ts",
+        "added": 25,
+        "deleted": 8,
+        "baseBlob": "417701e884610a9db57f4e1d1221393b97ec364e",
+        "stagedBlob": "2f4467011d7c9f746c69d305dd6e61bb5379342e"
+      },
+      {
+        "path": "src/install/accounts.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "5dd5763127b12879c4bf4bfcb7b8664f8c44c248",
+        "stagedBlob": "8dcb1522fb8f5ee08086d008ba8b4b4841c20b74"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 12,
+        "deleted": 4,
+        "baseBlob": "0555a4d2a4cd0c6c7c3b973304d6e624239059c3",
+        "stagedBlob": "0b4a7ade2c3347ff1555fb3f88f1b0fe6ef48c59"
+      },
+      {
+        "path": "src/monitoring/CredentialProvider.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "d114e3d04e65b899abc3666bb44022ec9ab2463c",
+        "stagedBlob": "958582f8e60070603d119523b6512458a3fd6a6f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "79ac1b5f084457b7819fcbc915aee9dff791feac",
+        "stagedBlob": "ea8493dbda29fc7a1fe3031b04c3e0562fd843ee"
+      },
+      {
+        "path": "src/threadline/PairingInviteTelegram.ts",
+        "added": 67,
+        "deleted": 7,
+        "baseBlob": "aee888b0c4902c8412fe9ed38e92048f47a26959",
+        "stagedBlob": "b3c9418b5fb1e81c11c2bb0e43209010a99f2a0f"
+      }
+    ]
+  }
+}

@@ -102,7 +102,7 @@ export const defaultKeychainExec: KeychainCredentialExec = {
     // Same item the Claude CLI reads (its keychain account first): a service can hold a stale
     // second item under another account attribute, and a bare `-s` read returns whichever is
     // listed first. Never throws; null = absent → the caller's CAS/precondition decides.
-    return readClaudeKeychainItem(service, SECURITY_CALL_TIMEOUT_MS);
+    return readClaudeKeychainItem(service, SECURITY_CALL_TIMEOUT_MS, 'before-write');
   },
   writeService(service: string, rawJson: string): Promise<void> {
     return new Promise((resolve, reject) => {

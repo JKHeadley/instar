@@ -50,7 +50,11 @@ export interface InviteTelegramDeps {
   /** 'event': the engine's InviteEvent. 'notice': a PairingNotice from the handshake (spec §11.7). */
   events: EventEmitter;
   /** Post to a topic, optionally with one row of buttons. */
-  send: (topicId: number, text: string, buttons?: Array<{ text: string; data: string }>, inboundMessageId?: string) => Promise<void>;
+  send: (topicId: number, text: string, buttons?: Array<{ text: string; data: string }>, inboundMessageId?: string) => Promise<SentMessage | void>;
+  /** Replace the text of a message `send` confirmed. False: it is gone. Without it every step is a new message. */
+  edit?: (message: SentMessage, text: string) => Promise<boolean>;
+  /** The chat a topic's messages go to now. */
+  chatOf?: (topicId: number) => string | undefined;
   /** Answer a button tap (the small toast). */
   answer: (callbackQueryId: string | number, text: string) => Promise<void>;
   /**
@@ -161,6 +165,16 @@ export interface InviteCallback {
   verified: boolean;
 }
 
+/** An own message Telegram confirmed. Message ids count per chat, so the id alone names nothing. */
+export interface SentMessage { chatId: string; messageId: number }
+interface Attempt { topicId: number | undefined; forward: number | undefined }
+
+/**
+ * The steps between the tap and the result: they share one message per invite, which is edited. "Finishing by
+ * myself" is not one of them: it carries the way to unpair, so it stays a message of its own.
+ */
+const isStep = (n: PairingNotice): boolean => ['approved', 'accept-sent', 'accept-received', 'finish-received'].includes(n.kind) || (n.kind === 'finishing' && !n.auto);
+
 /** A refused tap posts its dashboard link at most once per invite in this window (taps can repeat). */
 const TAP_LINK_REPOST_MS = 10 * 60_000;
 /**
@@ -236,15 +250,36 @@ export class PairingInviteTelegram {
   private readonly approvalPrompts = new Map<string, ApprovalPrompt>();
   /** Finish questions put since this start: their buttons live, so they are not asked again. */
   private readonly finishAsked = new Set<string>();
+  /** The step message of each running pairing. In memory only: after a restart the next step is a new message. */
+  private readonly stepMessages = new Map<string, { topicId: number; message: SentMessage }>();
+  /** How often each invite was forwarded anew. A step on its way when that happens belongs to the question before. */
+  private readonly forwards = new Map<string, number>();
+  /** Notices of one invite go out one after the other, so a step finds the message of the step before it. */
+  private readonly noticeTails = new Map<string, Promise<unknown>>();
 
   constructor(private readonly deps: InviteTelegramDeps) {
     this.now = deps.now ?? (() => Date.now());
     deps.events.on('event', (e: InviteEvent) => { void this.onEvent(e); });
-    deps.events.on('notice', (n: PairingNotice) => { void this.onNotice(n); });
+    deps.events.on('notice', (n: PairingNotice) => {
+      const at = this.attempt(n.iid); // now, not when its turn comes: the invite may be forwarded anew while it waits
+      void this.inOrder(n.iid, () => this.onNotice(n, at));
+    });
     if (deps.restartNotices) void this.deliverRestartNotices();
     // After the caller has finished wiring this object: before that a tap may not read as provable.
     if (deps.topics?.ownAgentTaps) this.later(() => this.restoreOwnAgentTaps(), 0);
     if (deps.waitingFinishes) this.later(() => { void this.askWaitingFinishesAgain(); }, RESTART_NOTICE_RETRY_MS);
+  }
+
+  /** Where an invite stands now: a message made for this attempt is out of date once it was forwarded anew. */
+  private attempt(iid: string): Attempt { return { topicId: this.topicFor(iid), forward: this.forwards.get(iid) }; }
+  private superseded(iid: string, at: Attempt): boolean { return this.forwards.get(iid) !== at.forward; }
+
+  private inOrder(iid: string, send: () => Promise<unknown>): Promise<unknown> {
+    const before = this.noticeTails.get(iid);
+    const tail: Promise<unknown> = (before ? before.then(send, send) : send()) // nothing before it: at once
+      .finally(() => { if (this.noticeTails.get(iid) === tail) this.noticeTails.delete(iid); });
+    this.noticeTails.set(iid, tail);
+    return tail;
   }
 
   private later(fn: () => void, ms: number): void {
@@ -467,6 +502,8 @@ export class PairingInviteTelegram {
     try { this.deps.topics?.set(String(r.iid), m.topicId, 'recipient', exp, m.messageId); } catch { /* @silent-fallback-ok — notices fall back to the Lifeline topic */ }
     const prompt: ApprovalPrompt = { iid: String(r.iid), agent, owner, checkCode: String(pending?.checkCode ?? r.checkCode), exp, topicId: m.topicId, inviterFp: String(pending?.inviterFp ?? ''), messageId: m.messageId };
     this.approvalPrompts.set(prompt.iid, prompt);
+    this.forwards.set(prompt.iid, (this.forwards.get(prompt.iid) ?? 0) + 1);
+    this.stepMessages.delete(prompt.iid); // its steps begin below the new question
     await this.sendApprovalPrompt(prompt);
     return { outcome: 'awaiting-approval', refused: false };
   }
@@ -530,6 +567,7 @@ export class PairingInviteTelegram {
       await this.deps.answer(c.callbackQueryId, `This button has expired or was already used. ${await this.tapLink(p.iid, 'See where this pairing stands')}`);
       return true;
     }
+    const at = this.attempt(p.iid);
     let r: Result;
     try {
       r = p.step === 'approve' ? this.deps.flow.approveAccept(p.iid)
@@ -562,7 +600,11 @@ export class PairingInviteTelegram {
     if (r.ok && p.step === 'own-agent' && !this.deps.topics?.keepOwnAgentTap?.(p.iid, Number(c.fromUserId))) done['own-agent'] += OWN_AGENT_NOT_KEPT;
     await this.deps.answer(c.callbackQueryId, r.ok ? done[p.step] : failure);
     if (r.ok && p.step === 'own-agent') await this.post(p.iid, done['own-agent'], 'own-agent confirmation');
-    if (!r.ok && (p.step === 'approve' || p.step === 'finish')) await this.post(p.iid, failure, `${p.step} failure`, undefined, true);
+    if (!r.ok && (p.step === 'approve' || p.step === 'finish')) await this.inOrder(p.iid, async () => {
+      if (this.superseded(p.iid, at)) return; // the tap itself was answered; the new question stands below
+      this.stepMessages.delete(p.iid); // a new try begins below this message
+      await this.post(p.iid, failure, `${p.step} failure`, undefined, true, undefined, undefined, at.topicId);
+    });
     // Asked again last, so the buttons stand below; looked at again, because the invite may have been posted anew meanwhile.
     if (unsent && askAgain) {
       if (!this.stillSameQuestion(unsent)) this.forgetPrompt(unsent);
@@ -584,21 +626,37 @@ export class PairingInviteTelegram {
    * Post a pairing message for `iid`. A message that cannot be delivered is reported, never dropped silently.
    * With `gaveUp` a question with buttons is also sent again on its own (sendButtonsLater).
    */
-  private async post(iid: string | undefined, text: string, what: string, buttons?: Array<{ text: string; data: string }>, outcome = false, gaveUp?: () => void): Promise<boolean> {
-    const topic = this.topicFor(iid);
+  private async post(iid: string | undefined, text: string, what: string, buttons?: Array<{ text: string; data: string }>, outcome = false, gaveUp?: () => void, sent?: (message: SentMessage) => void, topic = this.topicFor(iid)): Promise<boolean> {
     if (topic === undefined) {
       this.reportUndelivered(what, 'this invite has no topic and the agent has no Lifeline topic to fall back to');
       return false;
     }
     try {
       const anchor = outcome && iid ? this.deps.topics?.outcomeAnchor?.(iid, topic) : undefined;
-      await this.deps.send(topic, text, buttons, anchor);
+      const message = await this.deps.send(topic, text, buttons, anchor);
+      if (message) sent?.(message);
       return true;
     } catch (err) {
       this.reportUndelivered(what, `sending to ${topicRef(topic)} failed: ${err instanceof Error ? err.message : String(err)}`);
       if (buttons?.length && gaveUp) this.sendButtonsLater(topic, text, buttons, gaveUp);
       return false;
     }
+  }
+
+  /** One step of a running pairing: the text of its step message is replaced; when that is not possible, a new message. */
+  private async postStep(iid: string, text: string, what: string, at: Attempt): Promise<void> {
+    if (this.superseded(iid, at)) return; // asked anew meanwhile: an old step does not go below the new question
+    const topic = at.topicId;
+    const last = this.stepMessages.get(iid);
+    if (last && topic !== undefined && last.topicId === topic && this.deps.edit && this.deps.chatOf?.(topic) === last.message.chatId) {
+      try { if (await this.deps.edit(last.message, text)) return; } catch { /* @silent-fallback-ok — not silent: the step goes out as a new message below */ }
+      if (this.superseded(iid, at)) return;
+    }
+    if (this.stepMessages.get(iid) === last) this.stepMessages.delete(iid);
+    // Always the topic this step began in, never one the invite moved to meanwhile.
+    await this.post(iid, text, what, undefined, true, undefined, (message) => {
+      if (topic !== undefined && !this.superseded(iid, at)) this.stepMessages.set(iid, { topicId: topic, message });
+    }, topic);
   }
 
   private reportUndelivered(what: string, reason: string): void {
@@ -643,7 +701,9 @@ export class PairingInviteTelegram {
     }
   }
 
-  private async onNotice(n: PairingNotice): Promise<void> {
+  private async onNotice(n: PairingNotice, at: Attempt): Promise<void> {
+    if (isStep(n)) return this.postStep(n.iid, pairingNoticeText(n), `pairing notice ${n.kind}`, at);
+    if (n.kind !== 'finishing') this.stepMessages.delete(n.iid); // the pairing ended: a later word about it is a new message
     const autoBound = n.kind === 'finishing' && n.auto;
     const unpairLine = autoBound ? this.dashboardLine('unpair it', PAIRING_PAGE_ROUTE) : undefined;
     const buttons = autoBound && this.deps.enforcing()

@@ -195,11 +195,26 @@ export function claudeKeychainAccount(): string {
   catch { return 'claude-code-user'; } // @silent-fallback-ok: the CLI's own fallback name
 }
 
-/** `security` argv for reading a Claude credential item: the CLI's account first, then any item. */
-export function claudeKeychainReadArgv(service: string): string[][] {
+// Scope routine reads only. A swap or merge must still read from the same
+// search list as its unchanged writer, including temporary staging services.
+type KeychainReadScope = 'login' | 'before-write';
+
+export function loginKeychainPath(): string {
+  return path.join(os.homedir(), 'Library', 'Keychains', 'login.keychain-db');
+}
+
+let warnedLoginMiss = false;
+function noteMissingLoginItem(): void {
+  if (warnedLoginMiss) return;
+  warnedLoginMiss = true;
+  console.warn('Claude login entry unavailable. No other keychain was searched.');
+}
+
+export function claudeKeychainReadArgv(service: string, scope: KeychainReadScope = 'login'): string[][] {
+  const keys = scope === 'login' ? [loginKeychainPath()] : [];
   return [
-    ['find-generic-password', '-a', claudeKeychainAccount(), '-s', service, '-w'],
-    ['find-generic-password', '-s', service, '-w'],
+    ['find-generic-password', '-a', claudeKeychainAccount(), '-s', service, '-w', ...keys],
+    ['find-generic-password', '-s', service, '-w', ...keys],
   ];
 }
 
@@ -208,8 +223,8 @@ export function claudeKeychainReadArgv(service: string): string[][] {
  * falling back to any item under the service for entries written by older tools.
  * Async, never throws, null when absent/unreadable.
  */
-export async function readClaudeKeychainItem(service: string, timeoutMs = KEYCHAIN_TIMEOUT_MS): Promise<string | null> {
-  for (const argv of claudeKeychainReadArgv(service)) {
+export async function readClaudeKeychainItem(service: string, timeoutMs = KEYCHAIN_TIMEOUT_MS, scope: KeychainReadScope = 'login'): Promise<string | null> {
+  for (const argv of claudeKeychainReadArgv(service, scope)) {
     try {
       const { stdout } = await execFileAsync('security', argv, { encoding: 'utf-8', timeout: timeoutMs, maxBuffer: 1024 * 1024 });
       const raw = String(stdout ?? '').trim();
@@ -218,12 +233,13 @@ export async function readClaudeKeychainItem(service: string, timeoutMs = KEYCHA
       // @silent-fallback-ok: no item for this account (or timeout) → try the next form
     }
   }
+  if (scope === 'login') noteMissingLoginItem();
   return null;
 }
 
 /** Sync twin of {@link readClaudeKeychainItem} for the sync credential-store read. */
-export function readClaudeKeychainItemSync(service: string, timeoutMs = KEYCHAIN_TIMEOUT_MS): string | null {
-  for (const argv of claudeKeychainReadArgv(service)) {
+export function readClaudeKeychainItemSync(service: string, timeoutMs = KEYCHAIN_TIMEOUT_MS, scope: KeychainReadScope = 'login'): string | null {
+  for (const argv of claudeKeychainReadArgv(service, scope)) {
     try {
       const raw = withSyncOp(() => execFileSync('security', argv, { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], timeout: timeoutMs })).trim();
       if (raw) return raw;
@@ -231,6 +247,7 @@ export function readClaudeKeychainItemSync(service: string, timeoutMs = KEYCHAIN
       // @silent-fallback-ok: no item for this account (or timeout) → try the next form
     }
   }
+  if (scope === 'login') noteMissingLoginItem();
   return null;
 }
 

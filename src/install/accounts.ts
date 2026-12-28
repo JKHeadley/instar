@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { readAccountEmail } from '../core/QuotaPoller.js';
-import { claudeCredentialService, claudeKeychainAccount, claudeCredentialFilePath } from '../core/OAuthRefresher.js';
+import { claudeCredentialService, claudeKeychainAccount, loginKeychainPath, claudeCredentialFilePath } from '../core/OAuthRefresher.js';
 import { readCodexSlotIdentity } from '../providers/adapters/openai-codex/codexSlotIdentity.js';
 import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK, type ClaudeOrCodexEngine } from '../core/frameworkFacts.js';
 
@@ -41,7 +41,7 @@ export interface DiscoverOptions {
 /** Existence only: `security find-generic-password` without -w prints attributes, never the password. */
 export function keychainItemExists(service: string): boolean {
   if (process.platform !== 'darwin') return false;
-  const r = spawnSync('security', ['find-generic-password', '-a', claudeKeychainAccount(), '-s', service], { stdio: 'ignore', timeout: 5000 });
+  const r = spawnSync('security', ['find-generic-password', '-a', claudeKeychainAccount(), '-s', service, loginKeychainPath()], { stdio: 'ignore', timeout: 5000 });
   return r.status === 0;
 }
 

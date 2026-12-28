@@ -12,6 +12,8 @@
  * read path — i.e. the `async` is no longer a lie.
  */
 
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // Module mock: replace the keychain spawn primitives. execFile (async) invokes its callback with a
@@ -73,6 +75,7 @@ describe('KeychainCredentialProvider.readCredentials — async keychain spawn', 
       '-s',
       'Claude Code-credentials',
       '-w',
+      path.join(os.homedir(), 'Library', 'Keychains', 'login.keychain-db'),
     ]);
   });
 

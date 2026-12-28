@@ -127,7 +127,7 @@ export class KeychainCredentialProvider implements CredentialProvider {
     // Read existing data to preserve non-credential fields
     let existingData: Record<string, unknown> = {};
     try {
-      const result = readClaudeKeychainItemSync(KEYCHAIN_SERVICE, 10000);
+      const result = readClaudeKeychainItemSync(KEYCHAIN_SERVICE, 10000, 'before-write');
       if (result) existingData = JSON.parse(result.trim());
     } catch {
       // @silent-fallback-ok — no existing Keychain entry; start fresh

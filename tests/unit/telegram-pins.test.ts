@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { NO_READER_VISIBLE_FIELD_TELEGRAM_METHODS } from '../../src/messaging/invisible-payload.js';
+import { ISSUES_TOPIC_OFFSET } from '../../src/messaging/telegramTopicSpace.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 type Proc = { processUpdate(u: unknown): Promise<void>; apiCall: (m: string, p: Record<string, unknown>) => Promise<unknown> };
@@ -58,6 +59,22 @@ describe('the adapter and pins', () => {
       ['pinChatMessage', { chat_id: '-1001', message_id: 400, disable_notification: true }],
       ['unpinChatMessage', { chat_id: '-1001', message_id: 400 }],
     ]);
+  });
+
+  it('an edit names the chat the message was sent to, because message ids count per chat', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const issues = new TelegramAdapter({ token: '', chatId: '-1001', issuesChatId: '-1002', authorizedUserIds: [4242] } as never, dir);
+    (issues as unknown as Proc).apiCall = async (_m, p) => { calls.push(p); return {}; };
+    await issues.editTopicLinkMessage(400, 'step two', '-1002');
+    await issues.editTopicLinkMessage(401, 'a link');
+    expect(calls.map((p) => p.chat_id)).toEqual(['-1002', '-1001']);
+    expect([issues.chatOfTopic(ISSUES_TOPIC_OFFSET + 7), issues.chatOfTopic(77)]).toEqual(['-1002', '-1001']);
+    const send = async () => await issues.sendToTopic(ISSUES_TOPIC_OFFSET + 7, 'step one');
+    (issues as unknown as Proc).apiCall = async () => ({ message_id: 400, chat: { id: -1002 } });
+    expect(await send()).toMatchObject({ messageId: 400, chatId: '-1002' });
+    issues.outboundRelay = async () => ({ messageId: 400 }); // sent by a machine whose topics may live in another chat
+    expect((await send() as { chatId?: string }).chatId).toBeUndefined();
+    await issues.stop();
   });
 
   it('the egress door knows unpinChatMessage carries ids, not prose', () => {

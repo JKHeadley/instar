@@ -280,6 +280,8 @@ export interface SendResult {
   topicId?: number;
   /** The answers that really stand as buttons under it, also when another machine sent it. */
   answers?: string[];
+  /** The chat Telegram says the message is in. Absent when another machine sent it: message ids count per chat. */
+  chatId?: string;
 }
 
 export interface DashboardBroadcastResult {
@@ -2674,7 +2676,8 @@ export class TelegramAdapter implements MessagingAdapter {
       }
     }
 
-    return { messageId: result.message_id, topicId, ...(answers?.length ? { answers } : {}) };
+    const sentChat = (result as { chat?: { id?: string | number } }).chat?.id;
+    return { messageId: result.message_id, topicId, ...(answers?.length ? { answers } : {}), ...(sentChat === undefined ? {} : { chatId: String(sentChat) }) };
   }
 
   /**
@@ -3167,18 +3170,23 @@ export class TelegramAdapter implements MessagingAdapter {
    * the dashboard-link broadcast uses: `not-modified` is success, `message-missing` means the message
    * is gone (only that permits a replacement); any other failure throws and is recorded as failed.
    */
-  async editTopicLinkMessage(messageId: number, text: string): Promise<'edited' | 'not-modified' | 'missing'> {
+  async editTopicLinkMessage(messageId: number, text: string, chatId: string = this.config.chatId): Promise<'edited' | 'not-modified' | 'missing'> {
     try {
-      await this.apiCall('editMessageText', { chat_id: this.config.chatId, message_id: messageId, text });
+      await this.apiCall('editMessageText', { chat_id: chatId, message_id: messageId, text });
       return 'edited';
     } catch (err) {
       const rejection = takeTelegramEditRejection(err, { method: 'editMessageText',
         accountId: typeof this.config.token === 'string' ? this.config.token.split(':')[0] : '',
-        params: { chat_id: this.config.chatId, message_id: messageId } });
+        params: { chat_id: chatId, message_id: messageId } });
       if (rejection === 'not-modified') return 'not-modified';
       if (rejection === 'message-missing') return 'missing';
       throw err;
     }
+  }
+
+  /** The chat a topic lives in: the issues group for its topics, else the main one. */
+  chatOfTopic(topicId: number): string {
+    return String(toWireParams({ chat_id: this.config.chatId, message_thread_id: topicId }, this.topicSpace()).chat_id);
   }
 
   async setTopicMessagePin(topicId: number, messageId: number, pinned: boolean): Promise<void> {

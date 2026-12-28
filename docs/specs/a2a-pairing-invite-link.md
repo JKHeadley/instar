@@ -527,6 +527,14 @@ nothing rather than a false "couldn't get my approval".
   `catch {}`. The pairing state is never changed by a failed notice.
 - **The Approve tap** answers the button and, at once, posts "Approved — finishing the connection with
   "<peer>" and checking we can talk…" in the topic. The Finish tap does the same with its own line.
+- **One step message per pairing.** `approved`, `accept-sent`, `accept-received`, `finishing` (after a tap)
+  and `finish-received` share one message, which is edited; an end (`paired`, a refusal, a timeout, an
+  expiry) and every question with buttons stay new messages. `auto-finished` also stays its own message,
+  because it carries the way to unpair. The server edits only a message it sent itself, named by chat and
+  message id, while the invite still belongs to the same topic and chat. Otherwise, and when the edit fails,
+  after a restart, or after another machine sent the last step (its chat is not known here), the step is a
+  new message. A step or a failed tap that was on its way or waiting when the invite is forwarded anew is
+  not posted below the new question.
 - **Relay verdicts** on every invite control message sent (accept, received, refused, finish, ack,
   used, hello) are logged with the op, the peer's fingerprint prefix and the verdict, and fed to the
   engine for the accept.

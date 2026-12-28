@@ -1028,9 +1028,31 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
     })()`);
     if (!point) throw new Error('browser-element-not-found');
     const sid = this.activeSessionId() ?? undefined;
+    const target = this.tcpActiveTargetId;
     await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y }, sid);
     await this.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 }, sid);
-    await this.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 }, sid);
+    try {
+      await this.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 }, sid);
+    } catch (error) {
+      if (!(await this.popupClosedItself(target, sid))) throw error;
+    }
+  }
+
+  /**
+   * A popup may close itself on the very click that finishes it, and Chrome then never answers that
+   * click. The click counts as made only if the popup is gone and the main page is still there.
+   */
+  private async popupClosedItself(target: string | null, sid: string | undefined): Promise<boolean> {
+    try {
+      if (this.tcpPort !== null) {
+        if (!target || !this.tcpMainTarget || this.tcpTargetsAtOpen.has(target)) return false;
+        const open = (await this.listTcpTargets()).map((t) => t.id);
+        return open.includes(this.tcpMainTarget.id) && !open.includes(target);
+      }
+      if (!sid || !this.mainSessionId || sid === this.mainSessionId) return false;
+      await this.evaluate('true', true, this.mainSessionId);
+      return !this.sessions.has(sid);
+    } catch { return false; /* @silent-fallback-ok: nothing proves the click, so the caller throws its own error */ }
   }
 
   private async fillAndSubmit(selector: string, value: string): Promise<void> {
@@ -1052,7 +1074,9 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
           .test(((entry.textContent || entry.getAttribute('value') || '')).trim()));
         return submit instanceof HTMLElement ? submit : null;
       })()`);
-    } catch {
+    } catch (error) {
+      // Only a missing button: any other error may follow a click that was made, and must not submit twice.
+      if (!(error instanceof Error) || error.message !== 'browser-element-not-found') throw error;
       // No submit button: fall back to the form's own submit.
       await this.evaluate<boolean>(`(() => {
         const node = document.querySelector(${JSON.stringify(selector)});

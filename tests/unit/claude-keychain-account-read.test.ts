@@ -10,12 +10,16 @@
  * child_process is mocked to model the two items.
  */
 
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const items = vi.hoisted(() => ({ byAccount: new Map<string, string>(), anyFirst: null as string | null, calls: [] as string[][] }));
+const items = vi.hoisted(() => ({ failure: 0, otherOnly: false, byAccount: new Map<string, string>(), anyFirst: null as string | null, calls: [] as string[][] }));
 
 function lookup(argv: string[]): string | null {
   items.calls.push(argv);
+  if (items.failure) throw Object.assign(new Error('unavailable'), { code: items.failure });
+  if (items.otherOnly && argv.at(-1) === login) return null;
   const a = argv.indexOf('-a');
   if (a >= 0) return items.byAccount.get(argv[a + 1]) ?? null;
   return items.anyFirst;
@@ -41,9 +45,15 @@ vi.mock('node:child_process', async (orig) => {
     if (hit === null) throw Object.assign(new Error('item not found'), { status: 44 });
     return hit;
   }) as unknown as typeof real.execFileSync;
-  return { ...real, execFile, execFileSync, default: { ...real, execFile, execFileSync } };
+  const spawnSync = (cmd: string, argv: string[]) => {
+    if (cmd !== 'security') throw new Error('unexpected executable');
+    items.calls.push(argv);
+    return { status: items.otherOnly ? 44 : argv.at(-1) === login ? 0 : 44 };
+  };
+  return { ...real, execFile, execFileSync, spawnSync, default: { ...real, execFile, execFileSync, spawnSync } };
 });
 
+const login = path.join(os.homedir(), 'Library', 'Keychains', 'login.keychain-db');
 const SERVICE = 'Claude Code-credentials-8aa0bca8';
 const NEW = '{"claudeAiOauth":{"accessToken":"sk-ant-oat01-NEW"}}';
 const STALE = '{"claudeAiOauth":{"accessToken":"sk-ant-oat01-STALE"}}';
@@ -68,7 +78,7 @@ describe('Claude credential keychain reads match the CLI item', () => {
   it('async read returns the CLI item even when a stale item is listed first', async () => {
     const { readClaudeKeychainItem } = await import('../../src/core/OAuthRefresher.js');
     expect(await readClaudeKeychainItem(SERVICE)).toBe(NEW);
-    expect(items.calls[0]).toEqual(['find-generic-password', '-a', 'dabombstudio', '-s', SERVICE, '-w']);
+    expect(items.calls[0]).toEqual(['find-generic-password', '-a', 'dabombstudio', '-s', SERVICE, '-w', login]);
   });
 
   it('sync read does the same', async () => {
@@ -91,9 +101,63 @@ describe('Claude credential keychain reads match the CLI item', () => {
     expect(readClaudeKeychainItemSync(SERVICE)).toBeNull();
   });
 
+  it('keeps both account attempts inside login and never writes when only another keychain has the item', async () => {
+    const { readClaudeKeychainItem, readClaudeKeychainItemSync } = await import('../../src/core/OAuthRefresher.js');
+    items.otherOnly = true;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await readClaudeKeychainItem(SERVICE)).toBeNull();
+      expect(readClaudeKeychainItemSync(SERVICE)).toBeNull();
+      expect(items.calls.map(a => [a[0], a.includes('-a'), a.at(-1)])).toEqual(
+        [true, false, true, false].map(account => ['find-generic-password', account, login]),
+      );
+      expect(warn.mock.calls).toEqual([['Claude login entry unavailable. No other keychain was searched.']]);
+    } finally {
+      items.otherOnly = false;
+      warn.mockRestore();
+    }
+  });
+
+  it.each([36, 128])('a refused or interrupted lookup stays in login (status %i)', async status => {
+    const { readClaudeKeychainItem, readClaudeKeychainItemSync } = await import('../../src/core/OAuthRefresher.js');
+    items.failure = status;
+    try {
+      expect(await readClaudeKeychainItem(SERVICE)).toBeNull();
+      expect(readClaudeKeychainItemSync(SERVICE)).toBeNull();
+      expect(items.calls.map(a => a.at(-1))).toEqual([login, login, login, login]);
+    } finally { items.failure = 0; }
+  });
+
+  it('looks for account attributes only in login during account discovery', async () => {
+    const { keychainItemExists } = await import('../../src/install/accounts.js');
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    try {
+      expect(keychainItemExists(SERVICE)).toBe(true);
+      expect(items.calls).toEqual([['find-generic-password', '-a', process.env.USER, '-s', SERVICE, login]]);
+    } finally { Object.defineProperty(process, 'platform', platform); }
+  });
+
+  it('prints no warning when first-time account discovery has no login entry', async () => {
+    const { keychainItemExists } = await import('../../src/install/accounts.js');
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      Object.defineProperty(process, 'platform', { value: 'darwin' });
+      items.otherOnly = true;
+      expect(keychainItemExists(SERVICE)).toBe(false);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      items.otherOnly = false;
+      Object.defineProperty(process, 'platform', platform);
+      warn.mockRestore();
+    }
+  });
+
   it('the swap executor revision read (completion sweep baseline) sees the CLI item', async () => {
     const { defaultKeychainExec } = await import('../../src/core/CredentialSwapExecutor.js');
     expect(await defaultKeychainExec.readService(SERVICE)).toBe(NEW);
+    expect(items.calls[0].at(-1)).toBe('-w');
   });
 
   it('the credential store read used by the quota poller and identity probe sees the CLI item', async () => {

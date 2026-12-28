@@ -180,10 +180,12 @@ describe('pairing handshake — production path', () => {
     });
     const trust = createUnifiedTrustSystem(boot.trustManager!, { stateDir: project.stateDir });
     const sent: Array<{ topicId: number; text: string }> = [];
+    const edits: unknown[][] = [];
     const telegram = {
       onTopicMessage: () => {}, logInboundMessage: () => {}, dispatchAgentMessageHook: async () => false, isAuthorizedSender: () => true,
       handleForwardedCallback: async () => {},
-      sendToTopic: async (topicId: number, text: string) => { sent.push({ topicId, text }); return {}; },
+      sendToTopic: async (topicId: number, text: string) => { sent.push({ topicId, text }); return { messageId: 900, chatId: '-200' }; },
+      chatOfTopic: () => '-200', editTopicLinkMessage: async (...edit: unknown[]) => { edits.push(edit); return 'edited'; },
       sendPairingPrompt: async (topicId: number, text: string) => { sent.push({ topicId, text }); return 1; },
       answerCallback: async () => {}, getOwnerUserId: () => undefined, getChatId: () => '-100', getLifelineTopicId: () => 3,
     };
@@ -210,6 +212,13 @@ describe('pairing handshake — production path', () => {
       expect(reply.text).toContain('Paste the invite on the dashboard with your PIN: https://cora.example.dev/dashboard/console/#/people/agents?connect=paste');
       expect(reply.text).not.toContain('Threadline tab');
       expect(reply.text).not.toContain('tlinv1:');
+      // The steps of a pairing through the server's own wiring: the second one edits the first, in the chat it went to.
+      const step = { iid: 'cd'.repeat(16), peerFp: 'ab'.repeat(16), peerName: 'Scout' };
+      const before = sent.length;
+      boot.pairingInvites!.events.emit('notice', { kind: 'approved', ...step });
+      boot.pairingInvites!.events.emit('notice', { kind: 'finish-received', ...step });
+      await vi.waitFor(() => expect(edits).toEqual([[900, '"Scout" finished its side. Checking we can talk…', '-200']]), { timeout: 5_000 });
+      expect(sent).toHaveLength(before + 1);
     } finally {
       await server.stop(); trust.shutdown(); await boot.shutdown(); project.cleanup(); ProcessIntegrity.reset();
     }
