@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "slug": "group-forgetful-count-and-last-line",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T02:05:00.350Z",
+  "artifactPath": "upgrades/side-effects/group-forgetful-count-and-last-line.md",
+  "artifactSha256": "51b944153b23ed4df7895e221fb5196f2105589c267ac3a274527d87d8298801",
+  "coveredFiles": [
+    "scripts/lint-no-undefined-erasing-default-merge.js",
+    "site/src/content/docs/features/observability.md",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/SessionManager.ts",
+    "src/core/types.ts",
+    "src/data/feature-ladders.json",
+    "src/monitoring/ProcessFootprintMonitor.ts",
+    "src/monitoring/guardManifest.ts",
+    "src/scaffold/templates.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/resources-footprint-lifecycle.test.ts",
+    "tests/integration/machine-maintenance-pool-route.test.ts",
+    "tests/integration/machine-maintenance-route.test.ts",
+    "tests/integration/machine-wedge-route.test.ts",
+    "tests/integration/overload-shed-route.test.ts",
+    "tests/integration/pool-readiness-route.test.ts",
+    "tests/integration/resources-footprint-routes.test.ts",
+    "tests/integration/work-admission-route.test.ts",
+    "tests/unit/maturation-registered-features.test.ts",
+    "tests/unit/process-footprint-monitor.test.ts",
+    "tests/unit/retired-process-count.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One part of the server with its route is removed and one line in a script; no new setting.",
+  "eli16Path": "upgrades/side-effects/forgetful-count-and-last-line.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-forgetful-count-and-last-line.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f6191f9a1eb86605c3ae2b70128453659c6a2a89f9e27d19e659bf82f92a3429",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T02:05:01.950Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

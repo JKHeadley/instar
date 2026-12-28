@@ -1,0 +1,160 @@
+{
+  "ts": "2026-12-28T02:05:30.725Z",
+  "slug": "group-forgetful-count-and-last-line",
+  "headCommit": "adf247917279c25648c2694668f6abc5c002722b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 10,
+  "loc": 357,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-no-undefined-erasing-default-merge.js",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionManager.ts",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json",
+      "src/monitoring/guardManifest.ts",
+      "src/scaffold/templates.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts",
+      "src/monitoring/ProcessFootprintMonitor.ts"
+    ],
+    "addedLines": 22,
+    "deletedLines": 335
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f6191f9a1eb86605c3ae2b70128453659c6a2a89f9e27d19e659bf82f92a3429",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One part of the server with its route is removed and one line in a script; no new setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T02-05-00-350Z-group-forgetful-count-and-last-line-b5830c5f.json",
+      "hash": "eebf1c501a6be5ffe1bddb50c70998b013e6d3e2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-forgetful-count-and-last-line.md",
+      "hash": "69f91eb5060bb9d31ce1f1e884ee114367fae8cf",
+      "stagedHash": "69f91eb5060bb9d31ce1f1e884ee114367fae8cf"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 48
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-no-undefined-erasing-default-merge.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f238a80994811e7997221a8de9f4255ab13068d8",
+        "stagedBlob": "d1a003bd5371cddb2944c326d6b16d384ad00b1c"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 19,
+        "deleted": 2,
+        "baseBlob": "c81b5e959cd8810950f8599cb8fca59558c9b06e",
+        "stagedBlob": "3935a4a9466124d6d4d7a84415ae8c3d2c16a940"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 1,
+        "deleted": 2,
+        "baseBlob": "f76b728521bff7135a009cf766dcbb6f10f9b734",
+        "stagedBlob": "1c3f67c24a59bc516153ac283a8630e590a2f82e"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 0,
+        "deleted": 17,
+        "baseBlob": "9870e547cae2cccf8c717911f1df41f4bc79817f",
+        "stagedBlob": "e12f0d0f1466de3b2160aa6adfd4b8728607b2a5"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "578d04101e6b09d14d3e70e41901da2365631881",
+        "stagedBlob": "49da24020398c5fa06ead3cd5271929076562cf1"
+      },
+      {
+        "path": "src/monitoring/ProcessFootprintMonitor.ts",
+        "added": 0,
+        "deleted": 252,
+        "baseBlob": "e481b2e4a47bba428501c0abd2c79c541731ed68",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/monitoring/guardManifest.ts",
+        "added": 0,
+        "deleted": 10,
+        "baseBlob": "dee564758e00efcbb23d3f6a30e39ab5ac5cde1e",
+        "stagedBlob": "fbcfaed2c60304d8779857a2d86b93e4b9c58ba8"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 2,
+        "baseBlob": "a9c8a2e0875bd182a0881dae16764976486dd1ee",
+        "stagedBlob": "3e99a3e0edd4d533bb1110d0c243403b7845c275"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 0,
+        "deleted": 34,
+        "baseBlob": "9e18ff44195946a52e194bd681b2e24001497df9",
+        "stagedBlob": "5ac5189c8e6cdcbf3e23ecd90d560a50ca6c257f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 0,
+        "deleted": 14,
+        "baseBlob": "8302ac77aeec7db6e3471ba9af9ab86c1e42aea9",
+        "stagedBlob": "50c7fe28c0c3353c8bfb58552da8b285fbe2f8d1"
+      }
+    ]
+  }
+}

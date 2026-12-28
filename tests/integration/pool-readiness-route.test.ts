@@ -17,7 +17,7 @@ function app(): express.Express {
     scheduler: null, telegram: null, relationships: null, feedback: null, dispatches: null, updateChecker: null, autoUpdater: null,
     autoDispatcher: null, quotaTracker: null, publisher: null, viewer: null, tunnel: null, evolution: null, watchdog: null,
     triageNurse: null, topicMemory: null, discoveryEvaluator: null, tokenLedger: null, featureMetricsLedger: null,
-    resourceLedger: null, processFootprintMonitor: null, startTime: new Date(),
+    resourceLedger: null, startTime: new Date(),
   } as unknown as RouteContext;
   const a = express();
   a.use(express.json());
