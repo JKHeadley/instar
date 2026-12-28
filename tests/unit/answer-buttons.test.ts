@@ -3,7 +3,7 @@
  * button in a trial on real messages), and an owner's message that closes a question it does not answer.
  */
 import { describe, it, expect } from 'vitest';
-import { answerMarkup, answeredQuestions, answersFromSection, answersOnButtons, answersTaken, hasAskSection, namedAnswers, tappedAnswer, type AnswerHistoryRow } from '../../src/messaging/answerButtons.js';
+import { delayedTapNotice, answerMarkup, answeredQuestions, answersFromSection, answersOnButtons, answersTaken, hasAskSection, namedAnswers, tappedAnswer, type AnswerHistoryRow } from '../../src/messaging/answerButtons.js';
 
 const ask = (s: string): string => `The pump test is done.\n\n**What I need from you**\n${s}`;
 
@@ -97,4 +97,26 @@ describe('which question the owner has answered', () => {
     expect(after('red', { telegramUserId: 8 })).toEqual([]);
     expect(after('red', { teamPhone: true })).toEqual([]);
   });
+});
+
+it('identifies the original tap in the configured zone and offers retry only with buttons', () => {
+  expect(delayedTapNotice).toBeTypeOf('function');
+  const at = Date.parse('2026-12-28T13:44:12Z');
+  expect(delayedTapNotice('Yes, set it', at, 'America/Los_Angeles', false, true))
+    .toBe(`Your tap on "Yes, set it" at 5:44:12 AM didn't arrive. Please tap again or write your answer.`);
+  expect(delayedTapNotice('No', at, 'UTC', false, false))
+    .toBe(`Your tap on "No" at 1:44:12 PM didn't arrive. Please write your answer.`);
+  expect(delayedTapNotice('No', at, 'UTC', true, true))
+    .toBe(`I'm not sure yet that your tap on "No" at 1:44:12 PM arrived. If I don't reply in a few minutes, please write your answer.`);
+});
+
+it('uses local time when the zone is empty or invalid and keeps the complete button label', () => {
+  expect(delayedTapNotice).toBeTypeOf('function');
+  const at = Date.parse('2026-12-28T13:44:12Z');
+  const label = 'a'.repeat(38) + '🌱';
+  expect(tappedAnswer('qa:0', answerMarkup([label]).inline_keyboard)).toBe(label);
+  for (const zone of ['', 'Mars/Garden']) {
+    expect(delayedTapNotice(label, at, zone, false, true))
+      .toBe(`Your tap on "${label}" at ${new Date(at).toLocaleTimeString('en-US')} didn't arrive. Please tap again or write your answer.`);
+  }
 });

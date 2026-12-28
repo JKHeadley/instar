@@ -15,6 +15,7 @@ import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER, LIFELINE_INGRESS_CALLER_HEADER, LIFELINE_INGRESS_CALLER_SERVER_SELF } from '../../src/core/LifelineIngressSecret.js';
+import { NotificationSelectivityGate } from '../../src/messaging/NotificationSelectivityGate.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import * as agyWiring from '../../src/commands/antigravityWiring.js';
 import { wireTelegramRouting } from '../../src/commands/server.js';
@@ -34,7 +35,7 @@ let tmp: string; let stateDir: string; let app: express.Express; let n: number;
 let calls: Array<{ m: string; p: Record<string, any> }>; let heard: Message[]; let broken: boolean; let refused: string[]; let tg: TelegramAdapter;
 
 function boot(): void {
-  tg = new TelegramAdapter({ token: '99:test', chatId: String(GROUP), ownerUserId: OWNER, authorizedUserIds: [OWNER] } as never, stateDir);
+  tg = new TelegramAdapter({ token: '99:test', chatId: String(GROUP), answerTimeZone: 'UTC', ownerUserId: OWNER, authorizedUserIds: [OWNER] } as never, stateDir);
   (tg as unknown as { apiCall: unknown }).apiCall = async (m: string, p: Record<string, unknown>) => { calls.push({ m, p }); if (refused.includes(m)) throw new Error('(400) refused'); return { message_id: m === 'sendMessage' ? 700 + n++ : 1 }; };
   tg.onTopicMessage = async (m) => { if (broken) return 'failed' as const; heard.push(m); return 'delivered' as const; };
   app = express(); app.use(express.json());
@@ -188,9 +189,124 @@ describe('answers as buttons', () => {
     expect(calls.some(c => c.p.text?.includes('You answered:'))).toBe(false);
   });
 
-  it('a minute without a result warns once and late success closes the question across restart', async () => {
+  function enforcingGate() {
+    const gate = new NotificationSelectivityGate(stateDir, 'test', () => ({ enabled: true, dryRun: false }));
+    gate.observeInbound(TOPIC, 111, true);
+    tg.selectivity = gate;
+    return gate;
+  }
+
+  function delayed(q: Asked, callbackQueryId = 'slow') {
+    let fail!: () => void;
+    const delivery = new Promise<'failed'>(resolve => { fail = () => resolve('failed'); });
+    const start = tg.handleAnswerTap({ callbackQueryId, data: 'qa:1', fromUserId: OWNER, fromIsBot: false,
+      chatId: GROUP, topicId: TOPIC, messageId: q.id, verified: true,
+      message: { text: q.text, reply_markup: { inline_keyboard: q.rows! } } },
+      () => delivery);
+    return { start, fail };
+  }
+
+  it('a refusal at 150 seconds gives one audible failure and leaves the retry open', async () => {
     const q = await ask(LAMP);
-    const notice = vi.spyOn(tg, 'sendToTopic').mockResolvedValue({ messageId: 101, topicId: TOPIC } as never);
+    const gate = enforcingGate();
+    calls.length = 0;
+    vi.useFakeTimers({ now: Date.parse('2026-12-28T05:44:12Z') });
+    try {
+      const { start, fail } = delayed(q);
+      await vi.advanceTimersByTimeAsync(60_000);
+      const { now, end } = await start;
+      expect(now).toBe('pending');
+      expect(calls.filter(c => c.m === 'sendMessage')).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(90_000);
+      fail();
+      await end;
+      const sent = calls.filter(c => c.m === 'sendMessage');
+      expect(sent).toHaveLength(1);
+      expect(sent[0].p.text).toBe(`Your tap on "no" at 5:44:12 AM didn't arrive. Please tap again or write your answer.`);
+      expect(sent[0].p.disable_notification).not.toBe(true);
+      expect(gate.store.list()).toHaveLength(0);
+      expect(calls.some(c => c.m.startsWith('editMessage'))).toBe(false);
+    } finally { vi.useRealTimers(); }
+    expect((await tap(q, 'no')).body.answerTap).toBe('delivered');
+    expect(heard.map(m => m.content)).toEqual(['no']);
+  });
+
+  it('distinct failed taps on the same question each send one notice', async () => {
+    const q = await ask(LAMP);
+    enforcingGate();
+    calls.length = 0;
+    vi.useFakeTimers();
+    try {
+      for (const attempt of [1, 2, 3]) {
+        const { start, fail } = delayed(q, 'distinct-' + attempt);
+        await vi.advanceTimersByTimeAsync(6000);
+        fail();
+        await (await start).end;
+        expect(calls.filter(c => c.m === 'sendMessage')).toHaveLength(attempt);
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a typed answer during the wait suppresses the late notice', async () => {
+    const q = await ask(LAMP);
+    const gate = enforcingGate();
+    calls.length = 0;
+    vi.useFakeTimers();
+    try {
+      const { start, fail } = delayed(q);
+      await vi.advanceTimersByTimeAsync(6000);
+      tg.logInboundMessage({ messageId: 113, topicId: TOPIC, text: 'no', telegramUserId: OWNER,
+        timestamp: new Date().toISOString(), replyToMessageId: q.id });
+      await vi.advanceTimersByTimeAsync(6000);
+      fail();
+      await (await start).end;
+      expect(calls.some(c => c.m === 'sendMessage')).toBe(false);
+      expect(gate.store.list()).toHaveLength(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['poll', 'forward'])('a late throw before logging a tap gives one notice through %s', async way => {
+    const q = await ask(LAMP);
+    const gate = enforcingGate();
+    calls.length = 0;
+    const handle = tg.handleAnswerTap.bind(tg);
+    let reject!: (err: Error) => void;
+    let entered!: () => void;
+    const ready = new Promise<void>(resolve => { entered = resolve; });
+    let done!: Promise<unknown>;
+    vi.spyOn(tg, 'handleAnswerTap').mockImplementationOnce(async input => {
+      const result = await handle(input, () => new Promise((_resolve, fail) => { reject = fail; entered(); }));
+      done = result.end;
+      return result;
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const poll = tg as unknown as { processUpdate(update: unknown): Promise<void> };
+      const run = way === 'forward' ? tap(q, 'no', { callbackQueryId: 'forward99' }).then(r => r.body.answerTap) :
+        poll.processUpdate({ update_id: 99, callback_query: { id: 'poll99', data: 'qa:1',
+          from: { id: OWNER, is_bot: false, first_name: 'Robin' },
+          message: { message_id: q.id, message_thread_id: TOPIC, chat: { id: GROUP, type: 'supergroup' },
+            text: q.text, entities: [], reply_markup: { inline_keyboard: q.rows } } } });
+      await ready;
+      await vi.advanceTimersByTimeAsync(5500);
+      await run;
+      reject(new Error('fixture: failed before logging'));
+      await done;
+      if (way === 'forward') {
+        vi.useRealTimers();
+        const retry = await tap(q, 'no', { callbackQueryId: 'forward99' });
+        expect(retry.body).toMatchObject({ deduped: true, error: 'callback-previously-failed' });
+        expect(tg.handleAnswerTap).toHaveBeenCalledOnce();
+      }
+      expect(calls.filter(c => c.m === 'sendMessage')).toHaveLength(1);
+      expect(gate.store.list()).toHaveLength(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('five minutes without a result warn once and late success closes the question across restart', async () => {
+    const q = await ask(LAMP);
+    const gate = enforcingGate();
+    const notice = vi.spyOn(tg, 'sendToTopic');
     let release!: () => void;
     const wait = new Promise<void>(resolve => { release = resolve; });
     const deliver = vi.fn(async (a: { messageId: number; text: string }) => {
@@ -199,21 +315,24 @@ describe('answers as buttons', () => {
       await wait;
       return 'delivered' as const;
     });
-    vi.useFakeTimers();
+    vi.useFakeTimers({ now: Date.parse('2026-12-28T05:44:12Z') });
     try {
       const start = tg.handleAnswerTap({ callbackQueryId: 'minute', data: 'qa:1', fromUserId: OWNER,
         fromIsBot: false, chatId: GROUP, topicId: TOPIC, messageId: q.id, verified: true,
         message: { text: q.text, reply_markup: { inline_keyboard: q.rows! } } }, deliver);
-      await vi.advanceTimersByTimeAsync(59_999);
+      await vi.advanceTimersByTimeAsync(299_999);
       const { end } = await start;
       expect(notice).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       expect(calls.some(c => c.m.startsWith('editMessage'))).toBe(false);
+      // The gate reads its evidence asynchronously. Wait for the notice while delivery is still pending.
+      expect(await end).toBe('failed');
+      expect(notice).toHaveBeenCalledOnce();
+      expect(gate.store.list()).toHaveLength(0);
+      expect(calls.filter(c => c.m === 'sendMessage' && c.p.text === notice.mock.calls[0][1] && !c.p.disable_notification)).toHaveLength(1);
+      expect(notice.mock.calls[0][1]).toBe(`I'm not sure yet that your tap on "no" at 5:44:12 AM arrived. If I don't reply in a few minutes, please write your answer.`);
       release();
       await vi.advanceTimersByTimeAsync(0);
-      expect(notice).toHaveBeenCalledOnce();
-      expect(notice.mock.calls[0][1]).toBe("I'm not sure yet that your tap arrived. If I don't reply in a few minutes, please write your answer.");
-      expect(await end).toBe('failed');
       expect(deliver).toHaveBeenCalledOnce();
       expect(calls.at(-1)?.p.text).toBe(LAMP + '\n\nYou answered: no');
       expect(calls.at(-1)?.p.reply_markup).toEqual({ inline_keyboard: [] });
