@@ -16,6 +16,7 @@
  */
 import { Worker } from 'node:worker_threads';
 import { BackupManager, type StagedBackupSources } from './BackupManager.js';
+import { beforeBackup } from '../documents/backup.js';
 import type { BackupConfig, BackupSnapshot } from './types.js';
 
 export interface BackupSnapshotJobInput {
@@ -62,9 +63,10 @@ function workerEnv(): NodeJS.ProcessEnv {
  * exactly the condition this exists to survive. The caller keeps one job in
  * flight and reports a long-running one.
  */
-export function createBackupSnapshotInWorker(options: BackupSnapshotWorkerOptions): Promise<BackupSnapshot> {
+export async function createBackupSnapshotInWorker(options: BackupSnapshotWorkerOptions): Promise<BackupSnapshot> {
   const manager = new BackupManager(options.stateDir, options.config);
   const staged = manager.stageSqliteFiles();
+  await beforeBackup(options.stateDir);
   const input: BackupSnapshotJobInput = { stateDir: options.stateDir, config: options.config, trigger: options.trigger, staged };
   return runInBackupWorker<BackupSnapshot>(input, () => manager.removeStaging(staged.dir), options.workerUrl);
 }
