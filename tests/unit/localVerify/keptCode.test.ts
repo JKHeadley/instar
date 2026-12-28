@@ -6,6 +6,10 @@ import { afterEach, expect, it } from 'vitest';
 import { keptCodeEnv } from '../../../src/localVerify/keptCode.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 
+/** Only a Node that knows the portable setting finds the code again in another folder (measured: 24.14.1 always, 22.23.5 never). An older one compiles again. */
+const [major, minor] = process.versions.node.split('.').map(Number);
+const portable = major > 24 || (major === 24 && minor >= 14);
+
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kept-code-'));
 const store = path.join(root, 'store');
 afterEach(() => { SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'keptCode.test cleanup' }); });
@@ -25,7 +29,7 @@ it('uses the kept code in the next run folder, runs a changed file as its new se
   expect(run('off', 'one', false)).toEqual({ said: 'one', kept: false });
   expect(fs.existsSync(store)).toBe(false);
   expect(run('first', 'one')).toEqual({ said: 'one', kept: false });
-  expect(run('second', 'one')).toEqual({ said: 'one', kept: true });
+  expect(run('second', 'one')).toEqual({ said: 'one', kept: portable });
   expect(run('changed', 'two')).toEqual({ said: 'two', kept: false });
   keptCodeEnv(true, path.join(root, 'runs', 'second'), store, 1);
   expect(fs.readdirSync(store)).toEqual([]);
