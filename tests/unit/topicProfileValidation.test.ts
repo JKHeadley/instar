@@ -217,9 +217,21 @@ describe('validateProfileFields — every field clamped (§10.2)', () => {
     expect(result.ok).toBe(true);
   });
 
+  it('accepts persistent thinking only on Codex with the concrete Astra model', () => {
+    const patch = { thinkingMode: 'persistent' };
+    expect(validateProfileFields({ ...patch, model: 'gpt-6.3-astra' }, 'codex-cli')).toMatchObject({ ok: true, patch });
+    for (const model of [undefined, null, 'gpt-6-luna', 'gpt-6.2-astra', 'gpt-6.3-astra-preview']) {
+      expect(validateProfileFields({ ...patch, model }, 'codex-cli')).toMatchObject({
+        ok: false, error: { field: 'thinkingMode', reason: expect.stringContaining('Codex with GPT-6.3 Astra') },
+      });
+    }
+    expect(validateProfileFields({ effort: 'persistent' }, 'claude-code').ok).toBe(false);
+  });
+
   it('covers every thinking mode in the closed enum', () => {
     for (const mode of THINKING_MODES) {
-      expect(validateProfileFields({ thinkingMode: mode }, 'claude-code').ok).toBe(true);
+      expect(validateProfileFields({ thinkingMode: mode }, 'claude-code').ok).toBe(String(mode) !== 'persistent');
+      expect(validateProfileFields({ model: 'gpt-6.3-astra', thinkingMode: mode }, 'codex-cli').ok).toBe(true);
     }
   });
 });

@@ -961,6 +961,21 @@ describe('global respawn stagger', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('boot reconcile sweep', () => {
+  it('records an Astra fallback without claiming persistent was sent or restarting the session', async () => {
+    const h = makeHarness();
+    liveSession(h);
+    const requested = { framework: 'codex-cli', model: 'gpt-6.3-astra', thinkingMode: 'persistent' } as const;
+    await h.store.mutate('7', { ...requested, updatedBy: OP.updatedBy } as never);
+    h.orch.recordSpawnSuccess('7', { ...requested, model: 'gpt-6.2-astra', modelTier: null, effort: null } as never);
+    const last = JSON.parse(fs.readFileSync(h.deps.stateFilePath, 'utf8')).lastApplied['7'];
+    expect(last.profile).toMatchObject({ model: 'gpt-6.2-astra', thinkingMode: null });
+    expect(last.launchExpectation.baseline).toMatchObject(requested);
+    expect(last.launchExpectation.expected).toEqual(last.profile);
+    h.orch.bootReconcileSweep();
+    expect(h.kills).toEqual([]);
+    expect(h.disclosures).toEqual([]);
+  });
+
   it('a deferred speaker election does not consume the notice and tick retries once', async () => {
     const h = makeHarness();
     liveSession(h);

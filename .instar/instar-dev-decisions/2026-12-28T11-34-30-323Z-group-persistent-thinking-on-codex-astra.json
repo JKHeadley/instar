@@ -1,0 +1,232 @@
+{
+  "ts": "2026-12-28T11:34:30.323Z",
+  "slug": "group-persistent-thinking-on-codex-astra",
+  "headCommit": "e670111ebd7e4617e6d3ed82af84c13d3840c2ff",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 17,
+  "loc": 181,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionManager.ts",
+      "src/core/TopicProfileOrchestrator.ts",
+      "src/core/TopicProfileResolver.ts",
+      "src/core/TopicProfileStore.ts",
+      "src/core/frameworkSessionLaunch.ts",
+      "src/core/ownerModelOrder.ts",
+      "src/core/topicProfileValidation.ts",
+      "src/core/topicProfileWriteSurface.ts",
+      "src/core/types.ts",
+      "src/scheduler/AgentMdJobLoader.ts",
+      "src/scheduler/InstallBuiltinJobs.ts",
+      "src/scheduler/JobLoader.ts",
+      "src/scheduler/launchIntentEvidence.ts",
+      "src/server/routes.ts",
+      "src/server/sessionSpawnTopicBinding.ts"
+    ],
+    "addedLines": 150,
+    "deletedLines": 31
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "33a5ac5c9e00960d9d0eef748f27b2f25cb0e9e941be4d623f698d5fd3747bb3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The setting affects existing launch arguments only after an explicit choice and grants no additional permissions.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T11-33-44-379Z-group-persistent-thinking-on-codex-astra-33700f33.json",
+      "hash": "17900bc8fa6d747a9f63e03a2c45ddc8b6cafa2c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-persistent-thinking-on-codex-astra.md",
+      "hash": "2aa4f9583182503973b154196261ad58e14d3ac3",
+      "stagedHash": "2aa4f9583182503973b154196261ad58e14d3ac3"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 151
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 185
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 125
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 79
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 223
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 149
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 306
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 177
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 415
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "b46d5fbbc2764055c6d587457c5e58583ebb299c",
+        "stagedBlob": "983e736aaf21199495fd9ba799440f107c1a369e"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "55bd303745ee161e9506499389c0c79969c29fdb",
+        "stagedBlob": "7da13a4769c257f920e4f3dca94300f9fefe61e5"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "8bb539757d4caa2d110849175d729c75cfda52ee",
+        "stagedBlob": "aeab6cc0c4da021b99b057e46715f953dddbb7a2"
+      },
+      {
+        "path": "src/core/TopicProfileOrchestrator.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "71b8a3f424be33207f225a5bfa6557eed1913dfc",
+        "stagedBlob": "21ec4fbc8edc8924b757ed21a6e91b15407e888e"
+      },
+      {
+        "path": "src/core/TopicProfileResolver.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "99a0d57616cda39fb9773b7a5e51ac17b2244003",
+        "stagedBlob": "6c6f0e3aaaa6fca3fe017b52803003e5a4d15715"
+      },
+      {
+        "path": "src/core/TopicProfileStore.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "1dc3ed9e0c5f37ebcbedf04da2bf8e7c99396827",
+        "stagedBlob": "9187803622a318a3fd81cc4c365d0f2546d8f1e2"
+      },
+      {
+        "path": "src/core/frameworkSessionLaunch.ts",
+        "added": 21,
+        "deleted": 5,
+        "baseBlob": "24f11905f92593c3dfe73f74caf8865191598797",
+        "stagedBlob": "f92c09a4d70461251283425bf9cd75ec303c5493"
+      },
+      {
+        "path": "src/core/ownerModelOrder.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "88f7cb3bff64e0058c8251afc578e990cf7b11e2",
+        "stagedBlob": "7f151eaa66b3068bd89b00d75ac8f885835a75db"
+      },
+      {
+        "path": "src/core/topicProfileValidation.ts",
+        "added": 39,
+        "deleted": 2,
+        "baseBlob": "05fb69c0150b9fb17fffcf0893cec7db5ec5ad74",
+        "stagedBlob": "5ca37e2e2b137f7a5656c7bf5880be739cdd9985"
+      },
+      {
+        "path": "src/core/topicProfileWriteSurface.ts",
+        "added": 17,
+        "deleted": 5,
+        "baseBlob": "3d195bdbbe2db02021d146b45f616f1365099890",
+        "stagedBlob": "d30ba2369ef2c7fff1c5d3493e683c51082ba4c2"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "fdf311d8d4f820e4a6e7556601ef54239cbb9b3d",
+        "stagedBlob": "a9e72754511f2ab893280ac2d49c51b2b91e3488"
+      },
+      {
+        "path": "src/scheduler/AgentMdJobLoader.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "7cdb39725b4d923cfa59ddb4cfb48f09992629ab",
+        "stagedBlob": "680da5e2cee15740adeae3e2403f69b168babcf4"
+      },
+      {
+        "path": "src/scheduler/InstallBuiltinJobs.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "a49e4fc6cfc5d4042976b5fa5e5e7ca67d49bb82",
+        "stagedBlob": "5e8e6bb5da87f295ea36690ad98b9500e7d42f2a"
+      },
+      {
+        "path": "src/scheduler/JobLoader.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "893958ae984e96bc8a91f2b53324a814d6df2a17",
+        "stagedBlob": "c17fd795fa48d01f5e7a13a236b0f2e26e012998"
+      },
+      {
+        "path": "src/scheduler/launchIntentEvidence.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a55a527c5bd8a2c8b55e569cabe58f4a6582c83e",
+        "stagedBlob": "397470c9e04adb65940c2b561081dcb9d93337dd"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "b1a903b39608947770c8d904c5a90d7ea9f10d1e",
+        "stagedBlob": "d12930ca72c1ff39e178f9fd117201fb60076cf5"
+      },
+      {
+        "path": "src/server/sessionSpawnTopicBinding.ts",
+        "added": 3,
+        "deleted": 4,
+        "baseBlob": "1a3f7b13f90dc446bb935bd73223cb2e490818d9",
+        "stagedBlob": "4f3d7458099922fc276dc575ea89673b5fe4a863"
+      }
+    ]
+  }
+}

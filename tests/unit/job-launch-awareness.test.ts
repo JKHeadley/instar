@@ -66,6 +66,16 @@ describe('T11 per-job thinkingMode awareness line', () => {
     expect(linesWith(fs.readFileSync(claudeMd, 'utf8'))).toEqual(tmplLines);
   });
 
+  it('updates the prior stock guidance once with the persistent thinking restriction', () => {
+    const note = 'Topics and jobs can also choose `thinkingMode` `persistent` only on Codex with GPT-6.3 Astra.';
+    const template = generateClaudeMd('test', 'Test', PORT, false);
+    expect(template).toContain(note);
+    fs.writeFileSync(claudeMd, template.replace(note + ' ', ''));
+    run(projectDir);
+    run(projectDir);
+    expect(linesWith(fs.readFileSync(claudeMd, 'utf8'))).toEqual(linesWith(template));
+  });
+
   it('running it twice adds nothing', () => {
     fs.writeFileSync(claudeMd, `# CLAUDE.md — test\n\n${topicProfileProposeBullet(PORT)}\n`);
     run(projectDir);

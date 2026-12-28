@@ -13,14 +13,15 @@
  * callable from all three. Pure logic, no I/O.
  */
 
+import type { LaunchThinkingMode } from './types.js';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
 import { KNOWN_MODEL_IDS, MODEL_ID_RE, escapeIdForAudit } from './ModelTierEscalation.js';
 import { SUPPORTED_FRAMEWORKS } from './TopicFrameworksStore.js';
 import type { OriginDisplaySettings } from '../messaging/telegram-origin/types.js';
-import { ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK, CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
 import { agyModelKnown } from '../providers/adapters/antigravity-cli/models.js';
 
-export const THINKING_MODES = ['off', 'low', 'medium', 'high', 'max'] as const;
+export const THINKING_MODES = ['off', 'low', 'medium', 'high', 'max', 'persistent'] as const satisfies readonly LaunchThinkingMode[];
 export type ThinkingMode = (typeof THINKING_MODES)[number];
 
 /**
@@ -123,6 +124,30 @@ export interface ProfileValidationError {
   rejectedLength?: number;
 }
 
+// Some Codex models accept this option but silently use their regular effort.
+export function persistentThinkingError(
+  mode: unknown, framework: unknown, model: unknown, local = false,
+): ProfileValidationError | null {
+  if (mode !== 'persistent' || (!local && framework === CODEX_CLI_FRAMEWORK && model === 'gpt-6.3-astra')) return null;
+  return {
+    field: 'thinkingMode', failure: 'cross-framework-id',
+    reason: 'Persistent thinking requires Codex with GPT-6.3 Astra. Choose that combination or change the thinking level',
+  };
+}
+
+// Unpinned jobs inherit the engine at dispatch. The launch builder checks the final pair.
+export function checkPersistentJob(job: Record<string, unknown>, prefix: string): void {
+  if (job.thinkingMode !== 'persistent') return;
+  if ((job.execute as { type?: unknown } | undefined)?.type === 'script') {
+    throw new Error(`${prefix}: A script job cannot use persistent thinking because it runs without a model.`);
+  }
+  if (job.framework === undefined && job.frameworkModel === undefined) {
+    if (job.model === 'opus' || job.model === undefined) return;
+  }
+  const error = persistentThinkingError(job.thinkingMode, job.framework, job.frameworkModel);
+  if (error) throw new Error(`${prefix}: ${error.reason}.`);
+}
+
 export interface ProfilePatchInput {
   messageOriginDisplay?: Partial<OriginDisplaySettings> | null;
   framework?: string | null;
@@ -165,6 +190,7 @@ export function clampRejectedValue(value: unknown): { prefix: string; length: nu
 export function validateProfileFields(
   patch: ProfilePatchInput,
   effectiveFramework: IntelligenceFramework,
+  current?: { model?: string | null },
 ): { ok: true; patch: ValidatedProfilePatch } | { ok: false; error: ProfileValidationError } {
   const out: ValidatedProfilePatch = {};
   if (patch.messageOriginDisplay !== undefined) {
@@ -216,6 +242,17 @@ export function validateProfileFields(
         },
       };
     }
+  }
+
+  // A new choice must be supported. An existing preference stays saved
+  // when a later model change makes it temporarily unavailable.
+  if (patch.thinkingMode === 'persistent') {
+    const error = persistentThinkingError(
+      patch.thinkingMode,
+      patch.framework === undefined ? effectiveFramework : patch.framework,
+      patch.model === undefined && !patch.modelTier ? current?.model : patch.model,
+    );
+    if (error) return { ok: false, error };
   }
 
   if (patch.model !== undefined) {

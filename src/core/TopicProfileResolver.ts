@@ -38,6 +38,7 @@ import type { TopicProfileStore, TopicProfile } from './TopicProfileStore.js';
 import {
   validateModelId,
   EFFORT_LEVELS,
+  THINKING_MODES,
   type EffortLevel,
   type EscalationOverride,
   type ProfileModelTier,
@@ -295,7 +296,7 @@ export class TopicProfileResolver {
       const configDefaults = this.opts.configProfileDefaults()[key];
       const configThinking = configDefaults?.thinkingMode;
       if (configThinking) {
-        if (['off', 'low', 'medium', 'high', 'max'].includes(configThinking)) {
+        if ((THINKING_MODES as readonly string[]).includes(configThinking)) {
           thinkingMode = configThinking as ThinkingMode;
           thinkingSource = 'topicProfiles-config-default';
         } else {

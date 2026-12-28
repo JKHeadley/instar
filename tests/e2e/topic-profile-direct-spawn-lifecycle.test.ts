@@ -78,7 +78,8 @@ describe('Topic profile × direct spawn E2E lifecycle', () => {
       frameworkDefaultModels: () => ({}),
       tierEscalationConfig: () => undefined,
       localModelBinding: () => null,
-      frameworkBinaryPath: () => null,
+      frameworkBinaryPath: framework => framework === 'codex-cli' ? process.execPath : null,
+      codexModelSupported: () => true,
     });
     await store.mutate(String(TOPIC), { model: 'claude-opus-5-5', updatedBy: 'api-token' });
     pinnedModel = resolver.resolve(String(TOPIC)).model;
@@ -126,6 +127,21 @@ describe('Topic profile × direct spawn E2E lifecycle', () => {
   });
 
   let spawnedTmux = '';
+
+  it('carries persistent intent into a direct topic launch even when an override changes the model', async () => {
+    const topic = 88421;
+    const target = { framework: 'codex-cli', model: 'gpt-6.3-astra', thinkingMode: 'persistent' };
+    await store.mutate(topic, { ...target, updatedBy: 'api-token' } as Parameters<typeof store.mutate>[1]);
+    const post = (model?: string) => request(server.getApp())
+      .post('/sessions/spawn').set('Authorization', `Bearer ${AUTH_TOKEN}`)
+      .send({ name: 'persistent-astra', prompt: 'Explain a sample.', topicId: topic, ...(model ? { model, framework: target.framework } : {}) });
+    await post('gpt-6-luna').expect(201);
+    expect(sm._lastSpawnArgs).toMatchObject({ ...target, model: 'gpt-6-luna' });
+    const record = JSON.parse(fs.readFileSync(orchStatePath, 'utf8')).lastApplied[topic];
+    expect(record.profile.thinkingMode).toBeNull();
+    expect(record.launchExpectation.expected.thinkingMode).toBeNull();
+    expect(record.launchExpectation.baseline.thinkingMode).toBe('persistent');
+  });
 
   it('Phase 1 — POST /sessions/spawn into the pinned topic returns 201 on the pinned model', async () => {
     expect(pinnedModel).toBeTruthy();

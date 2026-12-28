@@ -250,6 +250,29 @@ describe('POST /topic-profile/:topicId (token-trust write)', () => {
     expect(bundle.store.resolve(23)).toBeNull();
   });
 
+  it('discloses an inactive persistent level on model and engine switches and still permits clearing it', async () => {
+    const bundle = buildBundle({ enabled: true, dryRun: false });
+    const app = buildApp(bundle);
+    const write = (body: object) => request(app).post('/topic-profile/23').set('X-Instar-Request', '1').send(body);
+    const mode = { thinkingMode: 'persistent' };
+    const refused = await write(mode);
+    expect(refused.status).toBe(400);
+    expect(refused.body.validation.reason).toContain('Codex with GPT-6.3 Astra');
+    expect(bundle.store.resolve(23)).toBeNull();
+    await write({ framework: 'codex-cli', model: 'gpt-6.3-astra' }).expect(200);
+    await write(mode).expect(200);
+    expect(bundle.resolver.resolve(23)).toMatchObject({ ...mode, model: 'gpt-6.3-astra' });
+    const changed = await write({ model: 'gpt-6-luna' }).expect(200);
+    expect(changed.body.message).toContain('Persistent thinking stays saved');
+    expect(bundle.store.resolve(23)).toMatchObject({ ...mode, model: 'gpt-6-luna' });
+    await write(mode).expect(400);
+    const switched = await write({ framework: 'claude-code', model: 'claude-opus-5-5' }).expect(200);
+    expect(switched.body.message).toContain('Persistent thinking stays saved');
+    expect(bundle.store.resolve(23)).toMatchObject({ ...mode, framework: 'claude-code', model: 'claude-opus-5-5' });
+    await write({ thinkingMode: null }).expect(200);
+    expect(bundle.store.resolve(23)?.thinkingMode).toBeNull();
+  });
+
   it('refuses a new-axis pin while disabled (409, structured reason)', async () => {
     const bundle = buildBundle(FLEET_REGIME);
     const app = buildApp(bundle);

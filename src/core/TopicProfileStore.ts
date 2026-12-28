@@ -45,6 +45,7 @@ import { SUPPORTED_FRAMEWORKS } from './TopicFrameworksStore.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import {
   modelTierMutualExclusionError,
+  persistentThinkingError,
   validateProfileFields,
   type EffortLevel,
   type EscalationOverride,
@@ -366,6 +367,11 @@ export class TopicProfileStore {
         // a tier-pinned topic without clearing the tier is refused too).
         const exclusion = modelTierMutualExclusionError(merged);
         if (exclusion) throw new ProfileValidationRefusal(exclusion);
+        // A concurrent writer may have changed the model after the surface validated the patch.
+        if (patch.thinkingMode === 'persistent' && merged.framework != null && merged.model != null) {
+          const mismatch = persistentThinkingError(merged.thinkingMode, merged.framework, merged.model);
+          if (mismatch) throw new ProfileValidationRefusal(mismatch);
+        }
 
         if (!changed) {
           if (opts.shadow) {
@@ -1020,6 +1026,12 @@ function clampArrivingFields(
   for (const field of ['model', 'modelTier', 'thinkingMode', 'effort', 'escalationOverride'] as const) {
     const raw = source[field];
     if (raw == null) continue;
+    // Replication transfers preferences, including an inactive level. It is
+    // not a new choice. Keep the exact enum value and check support at launch.
+    if (field === 'thinkingMode' && raw === 'persistent') {
+      fields.thinkingMode = raw;
+      continue;
+    }
     const v = validateProfileFields({ [field]: String(raw) }, effectiveFramework);
     if (v.ok) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

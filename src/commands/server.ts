@@ -1492,7 +1492,7 @@ function recordConversationSpawn(profileKey: string, resolved: ResolvedTopicProf
     _topicProfileOrchestrator.recordSpawnSuccess(profileKey, {
       ...applied,
       ...(landed?.framework ? { framework: landed.framework as IntelligenceFramework } : {}),
-      model: applied.modelTier ? null : (landed?.model ?? applied.model),
+      model: applied.modelTier ? null : (landed?.model ?? (applied.thinkingMode === 'persistent' ? null : applied.model)),
     }, { cwd: _projectDir });
   } catch { /* @silent-fallback-ok: breaker-reset bookkeeping, as for the Telegram spawn — never fails the spawn */ }
 }
@@ -2352,7 +2352,11 @@ export async function spawnSessionForTopic(
   // and double-recording would reset the breaker it is mid-evaluating.
   if (_topicProfileOrchestrator && resolvedProfile && !_orchestratorSpawnInFlight.has(String(topicId))) {
     try {
-      _topicProfileOrchestrator.recordSpawnSuccess(topicId, resolvedToApplied(resolvedProfile), { cwd: _projectDir });
+      if (resolvedProfile.thinkingMode === 'persistent') {
+        recordConversationSpawn(String(topicId), resolvedProfile, sessionLaunchedOn(sessionManager, newSessionName));
+      } else {
+        _topicProfileOrchestrator.recordSpawnSuccess(topicId, resolvedToApplied(resolvedProfile), { cwd: _projectDir });
+      }
     } catch { /* @silent-fallback-ok: recordSpawnSuccess is breaker-reset bookkeeping — a failure leaves a slightly-stale breaker count that the next attributable failure/success corrects; never fails the spawn (TOPIC-PROFILE-SPEC §10.4) */ }
   }
 
@@ -2924,7 +2928,7 @@ function wireTelegramCallbacks(
     if (!patch) {
       return {
         ok: false,
-        message: 'Usage: /topic [status] · /topic <framework> · /topic model <id> · /topic tier <default|escalated> · /topic thinking <off|low|medium|high|max> · /topic effort <low|medium|high|xhigh|max> · /topic escalation <inherit|suppress> · /topic clear · /topic undo · /topic re-apply — or just tell me in plain words.',
+        message: 'Usage: /topic [status] · /topic <framework> · /topic model <id> · /topic tier <default|escalated> · /topic thinking <off|low|medium|high|max|persistent> (persistent requires Codex with GPT-6.3 Astra) · /topic effort <low|medium|high|xhigh|max> · /topic escalation <inherit|suppress> · /topic clear · /topic undo · /topic re-apply — or just tell me in plain words.',
       };
     }
     const result = await surface.applyWrite({

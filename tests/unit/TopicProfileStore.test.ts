@@ -328,6 +328,15 @@ describe('TopicProfileStore — REPLACE receiving-machine revalidation (§5.3/§
   });
   const revalidate = { revalidate: { fallbackFramework: 'claude-code' as const } };
 
+  it('keeps a saved persistent preference through a different engine and a transfer', async () => {
+    const store = newStore();
+    const value = arriving({ framework: 'claude-code', model: 'claude-opus-5-5', thinkingMode: 'persistent' as never });
+    const result = await store.replaceEntry(1, { current: value }, revalidate);
+    expect(result.droppedFields).toEqual([]);
+    await store.mutate(1, { model: 'claude-opus-4-8', updatedBy: 'operator' });
+    expect(newStore().resolve(1)).toMatchObject({ framework: 'claude-code', model: 'claude-opus-4-8', thinkingMode: 'persistent' });
+  });
+
   it('drops an off-enum field to null and keeps valid siblings, reporting droppedFields', async () => {
     const store = newStore();
     const result = await store.replaceEntry(
