@@ -3687,6 +3687,116 @@ describe('a main verify on whichever host is free', () => {
       c.svc.shutdown();
     });
 
+    describe("mainOnPeers 'day': by day a full check of main belongs to the preferred machine", () => {
+      const UNKNOWN = { state: 'main-suspect', redHead: null, reason: 'unverified-too-long' };
+      const mains = (c: ReturnType<typeof coordinator>) => c.peer.runs().filter((r) => r.kind === 'main');
+      const queued = (c: ReturnType<typeof coordinator>) => c.svc.snapshot().queue.filter((e) => e.kind === 'main').map((e) => !!e.remote);
+      /** The setting is 'day', this machine is free, and it is `hour` o'clock here. */
+      const at = async (hour: number, watermark?: Record<string, unknown>, setting: boolean | 'day' = 'day') => {
+        const c = coordinator({ watermark });
+        c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: true }));
+        c.svc.setPeerWiring({ mainOnPeers: () => setting });
+        c.svc.setMainCheckByClock(() => true);
+        const clock = async (h: number, minute = 0) => {
+          const next = new Date(c.now()); next.setHours(h, minute, 0, 0);
+          if (next.getTime() <= c.now()) next.setDate(next.getDate() + 1);
+          c.advance(next.getTime() - c.now());
+          await c.svc.tick(); await c.runTimers(); await c.flush();
+        };
+        await clock(hour);
+        return { c, clock };
+      };
+
+      it('main is only unknown: the peer gets it, this machine stays free, and its green ends the doubt', async () => {
+        const { c } = await at(10, UNKNOWN);
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        expect(mains(c).map((r) => r.headSha)).toEqual([HEAD]);
+        expect(c.spawned).toHaveLength(0);
+        c.peer.setResult(() => ({ state: 'done', record: mainRecord(mains(c)[0]!) }));
+        c.advance(60_000); await c.svc.tick(); await c.flush();
+        expect(c.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: HEAD });
+        c.svc.shutdown();
+      });
+
+      it('its red makes main suspect, never red, and this machine repeats that head itself', async () => {
+        const { c } = await at(10, UNKNOWN);
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        c.peer.setResult(() => ({ state: 'done', record: mainRecord(mains(c)[0]!, { outcome: 'failure' }) }));
+        c.advance(60_000); await c.svc.tick(); await c.flush(); await c.runTimers();
+        expect(c.svc.mainHealth()).toMatchObject({ state: 'main-suspect', redHead: HEAD });
+        expect(mains(c)).toHaveLength(1);
+        expect(c.spawned).toHaveLength(1);
+        c.svc.shutdown();
+      });
+
+      it.each([
+        ['a head that failed', 10, { ...UNKNOWN, redHead: HEAD, reason: 'first-failure' }, 'day'],
+        ['the night', 22, UNKNOWN, 'day'],
+        ['the switch at true', 10, UNKNOWN, true],
+        ['the switch at false', 10, UNKNOWN, false],
+      ] as const)('%s keeps the check here, as before', async (_name, hour, watermark, setting) => {
+        const { c } = await at(hour, watermark, setting);
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        expect(mains(c)).toHaveLength(0);
+        expect(c.spawned).toHaveLength(1);
+        c.svc.shutdown();
+      });
+
+      it('that machine is away: the check waits, and starts here in the evening', async () => {
+        const { c, clock } = await at(10, UNKNOWN);
+        c.peer.setStatus(null);
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        await clock(20, 59);
+        expect(queued(c)).toEqual([false]);
+        expect(c.spawned).toHaveLength(0);
+        await clock(21, 1);
+        expect(c.spawned).toHaveLength(1);
+        c.svc.shutdown();
+      });
+
+      it('a run sent before nine in the evening still counts when it ends after nine', async () => {
+        const { c, clock } = await at(20, UNKNOWN);
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        c.peer.setResult(() => ({ state: 'done', record: mainRecord(mains(c)[0]!) }));
+        await clock(21, 0);
+        expect(c.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: HEAD });
+        expect(c.spawned).toHaveLength(0);
+        c.svc.shutdown();
+      });
+
+      it('one green is enough for the day: later landings start no other check, and the nightly one stays here', async () => {
+        const { c, clock } = await at(9, UNKNOWN);
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        c.peer.setResult(() => ({ state: 'done', record: mainRecord(mains(c)[0]!) }));
+        c.advance(60_000); await c.svc.tick(); await c.flush();
+        for (const hour of [12, 16, 20, 23]) { c.svc.noteMainHead(sha(String(hour % 9 + 1))); await clock(hour); }
+        expect(mains(c)).toHaveLength(1);
+        expect(c.spawned).toHaveLength(0);
+        await clock(2, 1);
+        expect(mains(c)).toHaveLength(1);
+        expect(c.spawned).toHaveLength(1);
+        c.svc.shutdown();
+      });
+
+      it('takes the place between two changes, when that machine is still busy from the last one', async () => {
+        const { c } = await at(10, UNKNOWN);
+        c.svc.setPeerWiring({
+          peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042', takesWorkWhenBusy: true }],
+          peerFit: () => ({ eligible: false, reason: 'machine-busy', score: 3 }),
+        });
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        expect(mains(c)).toHaveLength(1);
+        c.svc.shutdown();
+      });
+    });
+
     it('a coordinator with no local anchor (fresh lease holder) never sends main to a peer', async () => {
       const c = coordinator({ mainOnPeers: true, noAnchor: true });
       c.setForeignHolders([9001]);
@@ -3817,6 +3927,52 @@ describe('a main verify on whichever host is free', () => {
         expect(mainRuns()).toBe(atTen);
         await wait(10);
         expect(mainRuns()).toBe(1);
+      });
+
+      // 28 Dec 2026: the change behind the landing was green on a main that held it, but GitHub's answer came
+      // 1.3 seconds after this machine had begun to test the whole of main once more.
+      it.each([
+        ['is the proof when its main held the landing', { holds: true }, 0],
+        ['is none when its main did not hold it', { holds: false }, 1],
+        ['is none when it is red', { holds: true, outcome: 'failure' }, 1],
+        ['is none when GitHub cannot say what became of the landing', { holds: true, unread: true }, 1],
+        ['is none when GitHub does not answer for twenty minutes', { holds: true, silent: true }, 1],
+      ] as const)('a complete run that began after the landing and has ended %s', async (_what, run, runsOfMain) => {
+        const o: { holds: boolean; outcome?: 'failure'; unread?: boolean; silent?: boolean } = run;
+        const { c, trust, wait, mainRuns } = await landed();
+        let answer = (): void => {};
+        const asked = new Promise<void>((resolve) => { answer = resolve; });
+        c.seams.landingOf = async () => { await asked; return o.unread ? null : { state: 'merged', sha: HEAD }; };
+        await wait(1);
+        await c.svc.request(1);
+        await c.runTimers();
+        const sent = c.peer.runs().at(-1)!;
+        expect(sent).toMatchObject({ pr: 1 });
+        c.seams.mergedPrOnMain = async (pr, main) => o.holds && pr === 7 && main === sent.baseSha;
+        await wait(10);
+        expect(mainRuns()).toBe(0); // it is still under way
+        const lanes = LANES.filter((l) => l.gating).map((l) => ({ ...record().lanes[0]!, name: l.name }));
+        const at = (minutes: number) => new Date(c.now() + minutes * MIN).toISOString();
+        const done = record({
+          pr: sent.pr, headSha: sent.headSha, baseSha: sent.baseSha, lanes, startedAt: at(-9), finishedAt: at(0),
+          attempt: { id: sent.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 }, ...(o.outcome ? { outcome: o.outcome } : {}),
+        });
+        c.peer.setResult((id) => (id === sent.attemptId ? { state: 'done', record: done } : { state: 'running' }));
+        await wait(1);
+        await wait(1);
+        expect(c.svc.getRecord(1, sent.headSha, 'main')).toMatchObject({ outcome: o.outcome ?? 'success' });
+        expect(mainRuns()).toBe(o.outcome ? 1 : 0); // a green one: GitHub is asked first
+        if (!o.silent) answer();
+        await c.flush();
+        await wait(1);
+        if (o.silent) {
+          expect(mainRuns()).toBe(0);
+          await wait(6);
+        }
+        expect(mainRuns()).toBe(runsOfMain);
+        expect(trust.openSurvivors).toEqual(runsOfMain ? [7] : []);
+        await wait(60);
+        expect(mainRuns()).toBe(runsOfMain);
       });
 
       it('starts nothing while the landing\'s commit is not named or the list cannot be read, and writes the second down once', async () => {
