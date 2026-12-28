@@ -203,6 +203,7 @@ describe('order routes', () => {
     expect(rest).toEqual([]);
     expect(order).toMatchObject({ orderId: res.body.orderRecorded, state: 'open', assignee: 'telegram:202', dueAt: due, expectedResult: 'bench refresh', issuer: { conversationKey: 'telegram:101', verified: false } });
     expect((await request(app).get('/orders?state=unconfirmed').set(auth)).body.orders).toEqual([]);
+    expect((await request(app).get('/orders?state=pending').set(auth).expect(400)).body).toEqual({ error: 'state must be one of open, overdue, closed, unconfirmed' });
     const block = tracker.getAll().find((c) => c.order)!.order!;
     // The letter can be gone when the order falls due: its beginning stays with the order.
     expect(block.body).toBe(text.slice(0, 500));
