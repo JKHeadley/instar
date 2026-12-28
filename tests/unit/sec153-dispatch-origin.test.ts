@@ -51,16 +51,48 @@ function serve(rows: Array<Record<string, unknown>>): void {
   fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ dispatches: rows, count: rows.length }), { status: 200 }));
 }
 
-function rig(opts: { gate?: boolean; autoApply?: boolean } = {}) {
-  const manager = new DispatchManager({ enabled: true, dispatchUrl: 'https://example.com/d', dispatchFile: path.join(dir, 'state', 'dispatches.json'), autoApply: opts.autoApply ?? false });
+function rig(opts: { gate?: boolean; autoApply?: boolean; enabled?: boolean; dispatchUrl?: string } = {}) {
+  const manager = new DispatchManager({ enabled: opts.enabled ?? true, dispatchUrl: opts.dispatchUrl ?? 'https://example.com/d', dispatchFile: path.join(dir, 'state', 'dispatches.json'), autoApply: opts.autoApply ?? false });
   const executor = new DispatchExecutor(dir, null);
   const execute = vi.spyOn(executor, 'execute').mockResolvedValue({ success: true, message: 'ok', stepResults: [], completedSteps: 1, totalSteps: 1, rolledBack: false } as never);
   const state = { get: vi.fn(), set: vi.fn() } as unknown as StateManager;
   const ad = new AutoDispatcher(manager, executor, state, dir, { autoApplyPassive: opts.autoApply ?? false, autoExecuteActions: true }, null);
   if (opts.gate) ad.setSignatureGate(new DispatchVerifier({ trustedKeys: { k1: PUB }, required: true }));
   const tick = () => (ad as unknown as { tick: () => Promise<void> }).tick();
-  return { manager, execute, tick };
+  return { manager, execute, tick, ad };
 }
+
+describe('dispatch polling timers', () => {
+  it.each([
+    ['disabled', { enabled: false }],
+    ['missing address', { dispatchUrl: '' }],
+  ] as const)('schedules no initial or recurring poll when %s', (_, options) => {
+    const { ad } = rig(options);
+    vi.useFakeTimers();
+    try {
+      ad.start();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(ad.getStatus().running).toBe(false);
+    } finally {
+      ad.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps one initial check and one interval across repeated starts', () => {
+    const { ad } = rig();
+    vi.useFakeTimers();
+    try {
+      ad.start();
+      ad.start();
+      expect(vi.getTimerCount()).toBe(2);
+      expect(ad.getStatus().running).toBe(true);
+    } finally {
+      ad.stop();
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe('SEC-153: only signed dispatches act', () => {
   it('an unsigned configuration or action dispatch is never executed: it waits for review', async () => {

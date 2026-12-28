@@ -21,6 +21,14 @@ describe('the shipped ladder registry', () => {
   const list = entries();
   const known = new Set(list.flatMap(e => [e.id, strip(e.flag?.path ?? e.id), ...e.aliases.map(strip)]));
 
+  it('records the outstanding rollout conditions for usage, decision attribution and ownership', () => {
+    const moves = new Map(list.map(entry => [entry.id, entry.rungs.fleet?.advance]));
+    for (const id of ['usage.ledger', 'provenance.uniformSeam', 'multiMachine.ownershipFollowsLiveWork']) {
+      expect(moves.get(id), id).toMatchObject({ kind: 'owner-driver', driver: expect.stringMatching(/\S/) });
+    }
+    expect(moves.get('usage.ledger.servedAccount')).toEqual({ kind: 'code' });
+  });
+
   it('covers every switched-off feature in the code', () => {
     const missing = maturationUniverse().filter(m => !known.has(m.path)).map(m => m.path);
     expect(missing, `add an entry to src/data/feature-ladders.json for: ${missing.join(', ')}`).toEqual([]);
