@@ -99,6 +99,7 @@ import { ensureThreadlineReplyRelay } from '../core/ThreadlineReplyRelayInstalle
 import { verifyBundledStageBReleaseEvidence } from '../core/StageBActivationGate.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK, CLAUDE_CODE_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import { listSkillsByNameOnce } from '../core/skillListNames.js';
 import { writeConfigJsonOwnerOnly } from '../config/LiveConfig.js';
 
 interface InitOptions {
@@ -556,6 +557,7 @@ async function initFreshProject(projectName: string, options: InitOptions): Prom
     const skillsDir = path.join(projectDir, '.claude', 'skills');
     fs.mkdirSync(skillsDir, { recursive: true });
     installBuiltinSkills(skillsDir, port);
+    listSkillsByNameOnce(projectDir, stateDir);
     console.log(`  ${pc.green('✓')} Created .claude/skills/ (with built-in evolution skills)`);
   }
 
@@ -850,7 +852,8 @@ async function initExistingProject(options: InitOptions): Promise<void> {
   };
 
   const configPath = path.join(stateDir, 'config.json');
-  if (!fs.existsSync(configPath)) {
+  const configIsNew = !fs.existsSync(configPath);
+  if (configIsNew) {
     fs.writeFileSync(configPath, JSON.stringify(withNewAgentFeatures(config), null, 2), { mode: 0o600 });
     console.log(pc.green('  Created:') + ' .instar/config.json');
   } else {
@@ -966,6 +969,7 @@ async function initExistingProject(options: InitOptions): Promise<void> {
     const skillsDir = path.join(projectDir, '.claude', 'skills');
     fs.mkdirSync(skillsDir, { recursive: true });
     installBuiltinSkills(skillsDir, port);
+    if (configIsNew) listSkillsByNameOnce(projectDir, stateDir); // a config that was there stays as it is; the next update adds the list
     console.log(pc.green('  Created:') + ' .claude/skills/ (with built-in evolution skills)');
   }
 
@@ -4062,6 +4066,7 @@ export function refreshHooksAndSettings(projectDir: string, stateDir: string): v
     const skillsDir = path.join(projectDir, '.claude', 'skills');
     fs.mkdirSync(skillsDir, { recursive: true });
     installBuiltinSkills(skillsDir, serverPort ?? 4321);
+    listSkillsByNameOnce(projectDir, stateDir);
   }
 }
 
