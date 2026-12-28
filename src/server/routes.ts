@@ -998,6 +998,7 @@ import { detectRawFilePath } from '../core/raw-file-path.js';
 import { detectParkedOnUser } from '../core/parked-on-user.js';
 import { detectSurfaceReferral } from '../core/operatorSurfaceReferral.js';
 import { telegramMessageLink, slackMessageLink, appConversationLink, workCardLink, classifyAskLinks } from '../core/messageLinks.js';
+import { ANSWER_TAP_PREFIX, answersFromSection, hasAskSection, namedAnswers, type AnswerTapOutcome } from '../messaging/answerButtons.js';
 import { answerWorkCardTap, namedTasksOffer, workCardButtonLine, workCardButtons, WORK_CARD_TAP_PREFIX } from './workCardTelegramTap.js';
 import type { WaitingAskContext, AskLinkability, AskLinkedCard } from '../core/MessagingToneGate.js';
 import { callerHasDocumentHome, detectOldViewLink } from '../documents/readablePages.js';
@@ -25375,6 +25376,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(400).json({ error: '"text" must be 4096 characters or fewer' });
       return;
     }
+    // The answers the sender named for its question (`--answer`). Ones that do not fit on buttons never hold the message: it goes out as text.
+    const named = namedAnswers(metadata?.answers);
+    const senderAnswers = named && (Array.isArray(named) ? named : []);
 
     // ── X-Instar-DeliveryId server-side dedup (Layer 3 spec §3d step 4) ──
     // 24h LRU keyed on the header value. A duplicate POST with the same
@@ -25641,6 +25645,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           : undefined;
       // A message another machine sends for this one keeps its link and gets neither the line nor the buttons.
       const cardButtons = isProxy || isSystemTemplate || isInboundStatus || gateSkippedForRelay ? null : workCardButtonsFor(text, topicId);
+      // The question's possible answers as buttons: the ones the sender named, else the ones its "What I need from you" section names beyond doubt.
+      const answers = cardButtons || isProxy || isSystemTemplate || isInboundStatus ? null : senderAnswers ? (senderAnswers.length ? senderAnswers : null) : answersFromSection(text);
       const sendOptions = {
         envelope: conversationNotice ?? (originProducer?.producerKind !== 'server-automation' && !(originProducer?.sessionId && ctx.state.getSession(originProducer.sessionId)?.jobSlug) && !isProxy && !isSystemTemplate && !isInboundStatus && !notificationJobSession && !metadataJobSlug && senderClass !== 'script'
           && (messageKind === undefined || messageKind === 'reply')
@@ -25648,13 +25654,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           : { origin: 'automated' as const, category: categoryForProducer(originProducer?.producerId, metadataJobSlug || (notificationJobSession ? 'topic-job' : undefined)), sourceContext: metadataJobSlug || originProducer?.producerId || 'reply-route-automation' }),
         skipStallClear: isProxy || isInboundStatus,
         ...(cardButtons ? { inlineButtons: cardButtons.buttons } : {}),
+        ...(answers ? { answers } : {}),
         provenance,
         // Relay-hop forwarding (§2.5): when this standby relays through the
         // lease holder, the kind metadata must survive the hop so the
         // HOLDER's gate/audit see accurate context. Direct sends ignore it.
         kindMetadata:
-          messageKind || senderClass || advisoryAck || toneAdvisoryAck || toneAdvisoryComplied || originProducer?.producerId === 'reply-delivery-notice'
+          messageKind || senderClass || advisoryAck || toneAdvisoryAck || toneAdvisoryComplied || senderAnswers || answers || originProducer?.producerId === 'reply-delivery-notice'
             ? {
+                // A message another machine sends for this one takes its answers along. An empty list: the named ones do not fit, so none.
+                ...(answers ?? senderAnswers ? { answers: answers ?? senderAnswers } : {}),
                 ...(originProducer?.producerId === 'reply-delivery-notice' ? { noticeClass: 'reply-delivery-notice' } : {}),
                 ...(messageKind ? { messageKind } : {}),
                 ...(senderClass ? { senderClass } : {}),
@@ -25802,7 +25811,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const messageLink = askTelegramLink(topicId, sendResult?.messageId);
       // S11 §5: the server stamps purposeReplyOf on the stored record of this outgoing reply (metadata only; after the send).
       stampPurposeReply('telegram-reply', `telegram:${topicId}`, ctx.telegram?.getSessionForTopic?.(topicId) ?? null, sendResult?.messageId, req.body?.purposeReplyOf ?? metadata?.purposeReplyOf);
-      res.json({ ok: true, topicId, messageId: sendResult?.messageId, destinationStoreConfirmed, ...(messageLink ? { messageLink } : {}) });
+      res.json({ ok: true, topicId, messageId: sendResult?.messageId, destinationStoreConfirmed, ...(messageLink ? { messageLink } : {}),
+        ...(answers && sendResult?.answers?.length ? { answers: sendResult.answers } : answers ? { answers: [], answersNote: 'the machine that sent this message put no answer buttons on it; the owner answers by typing' }
+          : named && !Array.isArray(named) ? { answers: [], answersNote: named.error } : hasAskSection(text) && !cardButtons ? { answers: [] } : {}) });
     } catch (err) {
       // The send failed → release the in-flight reservation so the legitimate
       // retry of this exact text is not wrongly suppressed as a duplicate. Safe
@@ -37069,6 +37080,35 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           verified: callbackDecision.verified === true && req.headers[LIFELINE_INGRESS_CALLER_HEADER] !== LIFELINE_INGRESS_CALLER_SERVER_SELF });
         claimStore.markDone(callbackQueryId);
         res.json({ ok: true, workCardTap: true });
+      } catch (err) { // @silent-fallback-ok — not silent: the tap is answered 500 and its claim marked failed
+        claimStore.markFailed(callbackQueryId);
+        res.status(500).json({ ok: false, error: operatorError(err, res.app?.locals?.stateDir) });
+      }
+      return;
+    }
+
+    // An answer under a question: it goes the way of the owner's typed message, with this request's own lifeline proof.
+    if (ctx.telegram && typeof data === 'string' && data.startsWith(ANSWER_TAP_PREFIX)) {
+      try {
+        const tap = await ctx.telegram.handleAnswerTap({ callbackQueryId, data, fromUserId, fromIsBot, chatId, topicId, messageId, message: tappedCard(req.body.card),
+          verified: callbackDecision.verified === true && req.headers[LIFELINE_INGRESS_CALLER_HEADER] !== LIFELINE_INGRESS_CALLER_SERVER_SELF }, async (a) => {
+          const answer: { statusCode: number; body: { ok?: unknown; refused?: unknown } } = { statusCode: 200, body: {} };
+          const ownRes = {
+            get statusCode() { return answer.statusCode; }, app: res.app,
+            status(code: number) { answer.statusCode = code; return ownRes; },
+            json(b: unknown) { answer.body = b && typeof b === 'object' ? b : {}; return ownRes; },
+            setHeader() { return ownRes; },
+          };
+          await telegramForwardHandler({ headers: req.headers, body: { topicId: a.topicId, text: a.text, messageId: a.messageId, timestamp: new Date().toISOString(),
+            fromUserId, fromUsername: req.body.fromUsername, fromFirstName: a.senderName, senderIsBot: false, forwarded: false,
+            sourceChatId: Number(chatId), sourceChatType: chatType, replyToMessageId: a.questionId, ...(a.quote ? { replyToText: a.quote } : {}) } }, ownRes);
+          return answer.body.refused === true ? 'refused' : answer.statusCode < 400 && answer.body.ok !== false ? 'delivered' : 'failed';
+        });
+        const mark = (outcome: AnswerTapOutcome): void => { if (outcome === 'failed') claimStore.markFailed(callbackQueryId); else claimStore.markDone(callbackQueryId); };
+        // Still under way: the claim stays open until the delivery ends.
+        if (tap.now === 'pending') void tap.end.then(mark, () => mark('failed')); else mark(tap.now);
+        // HTTP 200 also when it did not count: the person has been told why, and the lifeline would only add "please try again".
+        res.json({ ok: tap.now === 'delivered' || tap.now === 'pending', answerTap: tap.now });
       } catch (err) { // @silent-fallback-ok — not silent: the tap is answered 500 and its claim marked failed
         claimStore.markFailed(callbackQueryId);
         res.status(500).json({ ok: false, error: operatorError(err, res.app?.locals?.stateDir) });

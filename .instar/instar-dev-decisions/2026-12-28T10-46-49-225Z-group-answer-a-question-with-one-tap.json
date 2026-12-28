@@ -1,0 +1,206 @@
+{
+  "ts": "2026-12-28T10:46:49.225Z",
+  "slug": "group-answer-a-question-with-one-tap",
+  "headCommit": "e670111ebd7e4617e6d3ed82af84c13d3840c2ff",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/TelegramRelay.ts matches relay / delivery path",
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "safety-invariant proximity: src/messaging/telegram-origin/OriginMeshRelay.ts matches relay / delivery path",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 12,
+  "loc": 395,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/TelegramRelay.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/answerButtons.ts",
+      "src/messaging/settledCard.ts",
+      "src/messaging/shared/MessageLogger.ts",
+      "src/messaging/telegram-origin/ForwardedDeliveryHistory.ts",
+      "src/messaging/telegram-origin/OriginBotPlanner.ts",
+      "src/messaging/telegram-origin/OriginMeshRelay.ts",
+      "src/server/routes.ts",
+      "src/templates/scripts/telegram-reply.sh"
+    ],
+    "addedLines": 370,
+    "deletedLines": 25
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d097f3be89b4dd527378fe2b7edf530f63e0c95db7e39614737623c7ec5ca151",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Buttons on a message that goes out anyway; a tap is worth only the typed answer and passes the existing proof; one field is added to the message history; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T10-46-20-756Z-group-answer-a-question-with-one-tap-94a47166.json",
+      "hash": "c8f572c91352a86e2e09a453c9fd32cae0ca318e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-answer-a-question-with-one-tap.md",
+      "hash": "f7f1aed5ffc60f5a0feaf75b9d7f55513aa31fe2",
+      "stagedHash": "f7f1aed5ffc60f5a0feaf75b9d7f55513aa31fe2"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 304
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 280
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 106
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 228
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 307
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1673
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 261
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 1008
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 115
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 145
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 26
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1376
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 8,
+        "baseBlob": "b46d5fbbc2764055c6d587457c5e58583ebb299c",
+        "stagedBlob": "570e2eab2a1959d2dad0b711cdf3d7c9826b7979"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "55bd303745ee161e9506499389c0c79969c29fdb",
+        "stagedBlob": "9b84a58ac93d166686473d647f342aa6f845b81f"
+      },
+      {
+        "path": "src/core/TelegramRelay.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "ee675542f8710ec3cd68eabdb016cc771012494d",
+        "stagedBlob": "31d35615fa24e02d0d478b579f9b2849ce775868"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 109,
+        "deleted": 4,
+        "baseBlob": "105d3e479fc1554dd5b756ca0d7ba18eb775979f",
+        "stagedBlob": "99dbf0c7dffdd05bf15773c4550def365e62bf13"
+      },
+      {
+        "path": "src/messaging/answerButtons.ts",
+        "added": 152,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6d0fd02f578862ed11074775ea31a332ea3a148e"
+      },
+      {
+        "path": "src/messaging/settledCard.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "c91e7bf6b3e1a095eed6100ad57361efd782bfcd",
+        "stagedBlob": "51ae89c9ddc234dbd5c33bcfee78a036afecee34"
+      },
+      {
+        "path": "src/messaging/shared/MessageLogger.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "3f9224dbbd9460d515f9a80aee5f2c7512e21f10",
+        "stagedBlob": "4401354a146b3af778d7118b39f2db1c0ece5db6"
+      },
+      {
+        "path": "src/messaging/telegram-origin/ForwardedDeliveryHistory.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "3a6500ee00b850f717b233a3145c7b2578772af5",
+        "stagedBlob": "66fb31e2208f3c74867fb8c5446ca2ab16cee93a"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginBotPlanner.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "10fc9db0d7cde8da1c11d62cb42c59e306b9321a",
+        "stagedBlob": "c2f766e9b1c1f55ffc50ad767300c8f20727cfa8"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginMeshRelay.ts",
+        "added": 13,
+        "deleted": 4,
+        "baseBlob": "000782162d9587975b214dd9b77e8640c6675b9e",
+        "stagedBlob": "40913917ba41f0e8e91479dfb0aa3f7c4a7a4b3e"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 42,
+        "deleted": 2,
+        "baseBlob": "b1a903b39608947770c8d904c5a90d7ea9f10d1e",
+        "stagedBlob": "de51989659e07302ab180e966f065efeddc3320f"
+      },
+      {
+        "path": "src/templates/scripts/telegram-reply.sh",
+        "added": 21,
+        "deleted": 1,
+        "baseBlob": "203be9bf792b14bbd4aac72585ea3dcaca6f98f5",
+        "stagedBlob": "0170268c7dd2d8efc46cd1ab16de2e10902b191d"
+      }
+    ]
+  }
+}

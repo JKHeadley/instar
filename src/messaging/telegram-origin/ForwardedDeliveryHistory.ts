@@ -12,6 +12,7 @@ import type { OriginPreparedBotOperation } from './TelegramOriginService.js';
 import { followedMessage, lateRecoveredReplyNotice, sentLateLine } from './SessionDeliveryNotice.js';
 import type { FollowedMessage, FollowedRow } from './SessionDeliveryNotice.js';
 import { escapeOriginFooter } from './OriginPresentation.js';
+import { answersOnButtons } from '../answerButtons.js';
 
 /** History consumes the retained authored representation, never Telegram's formatted
  * wire body when the source exists. Already-sealed wire-only records retain their
@@ -50,6 +51,8 @@ export interface ForwardedDeliveryRow {
   text: string;
   messageId: number;
   producerKind: string;
+  /** The answers that stand as buttons under it: the owner's tap or typed answer comes to this machine. */
+  answers?: string[];
 }
 
 /** The history row for a peer reply this machine delivered, or null when the
@@ -67,7 +70,14 @@ export function forwardedDeliveryRow(operation: OriginPreparedBotOperation, mess
   if (request.method !== 'sendMessage') return null;
   const text = originMessageHistoryText(request);
   if (typeof text !== 'string' || !text) return null;
-  return { chatId, threadId, text, messageId, producerKind };
+  let answers: string[] | undefined;
+  try {
+    // A long message goes out in parts, and its buttons stand under the last one.
+    const lastPart = JSON.parse(operation.admission.children.at(-1)?.materializations[0]?.requestJson ?? 'null') as { body?: unknown } | null;
+    answers = answersOnButtons((JSON.parse(String(lastPart?.body)) as { reply_markup?: unknown } | null)?.reply_markup);
+  }
+  catch { /* @silent-fallback-ok — history only: the row stands without its buttons */ }
+  return { chatId, threadId, text, messageId, producerKind, ...(answers ? { answers } : {}) };
 }
 
 /** Which history topic a delivered thread belongs to: the main chat uses the
