@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import type { Server } from 'node:http';
+import http, { type Server } from 'node:http';
 import express from 'express';
 import request from 'supertest';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
@@ -279,6 +279,27 @@ describe('a pool read', () => {
     const local = await bearer(e, '/mobile/conversations/search?q=rocket');
     expect(local.body.results.map((h: { ref: string }) => h.ref)).not.toContain(`app:${peerKey}`);
     expect(local.body.partial).toBe(false);
+  });
+});
+
+describe('a pool read while a machine is silent', () => {
+  it('waits for it twice, then answers with what the others found and names it', async () => {
+    let silent = false;
+    const quiet = http.createServer((_req, res) => { if (!silent) { res.writeHead(503); res.end('{}'); } });
+    servers.push(quiet);
+    await new Promise<void>((r) => { quiet.listen(0, '127.0.0.1', () => r()); });
+    const e = await setup({ peers: () => [{ machineId: 'm2', url: `http://127.0.0.1:${(quiet.address() as AddressInfo).port}`, kind: 'lan' }] });
+    const key = await appConversation(e, phone(e), 'Here', 'rocket on this machine');
+    try {
+      for (const q of ['garden', 'kitchen']) await bearer(e, `/mobile/conversations/search?q=${q}&scope=pool`);
+      silent = true;
+      const from = performance.now();
+      const r = await bearer(e, '/mobile/conversations/search?q=rocket&scope=pool&waiting=1');
+      expect(r.body.pool).toEqual({ waiting: [{ machineId: 'm2', state: 'failed', rowsAt: null }] });
+      expect(performance.now() - from).toBeLessThan(3000);
+      expect(r.body).toMatchObject({ partial: true, failedMachines: ['m2'] });
+      expect(r.body.results.map((h: { ref: string }) => h.ref)).toContain(`app:${key}`);
+    } finally { quiet.closeAllConnections(); }
   });
 });
 
