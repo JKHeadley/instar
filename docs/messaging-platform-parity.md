@@ -110,7 +110,7 @@
 
 | # | Feature | Description | Telegram | Slack | WhatsApp |
 |---|---------|-------------|----------|-------|----------|
-| 5.1 | Tier 1 standby (20s) | Haiku summarizes what agent is doing | Yes | Yes (via synthetic ID bridge) | - |
+| 5.1 | Tier 1 standby (20s) | A fixed sentence: what the server has seen of the message | Yes | Yes (via synthetic ID bridge) | - |
 | 5.2 | Tier 2 standby (2min) | Progress comparison since Tier 1 | Yes | Yes | - |
 | 5.3 | Tier 3 standby (5min) | Sonnet assesses if agent is stuck | Yes | Yes | - |
 | 5.4 | Standby cancellation on response | Cancel timer when agent responds | Yes (via onMessageLogged fromUser:false) | Yes (v0.24.26: /slack/reply fires synthetic event) | - |
