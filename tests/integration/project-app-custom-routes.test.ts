@@ -68,6 +68,7 @@ function boot(opts: { maxApps?: number; enabled?: boolean } = {}) {
     isActingMachine: () => false, holdsLease: () => true, projectKeys: () => [PROJECT], publicBase: () => null, platformFor: () => null,
     builtinSummary: () => ({ state: 'pending' }), builtinAvailable: () => true,
     customApp: (appRef) => customAppRow(h.source, appRef),
+    customAppsOf: (key) => h.source.apps().filter((a) => a.conversationKey === key).map((a) => `custom:${a.appId}`),
   });
   const app = express();
   app.use(express.json({ limit: '12mb' }));
@@ -253,6 +254,24 @@ describe('"Stop this app" on a running custom app (no restart in this build)', (
 });
 
 describe('the Work row of a custom app says whether it runs', () => {
+  it('approved on the phone, it is on the row of its project without another tap; stopped, it leaves', async () => {
+    const { app, h, projectsRoute } = boot();
+    const appId = await createApp(app);
+    const cardId = versionCardId(appId, 'serve');
+    const row = async () => {
+      projectsRoute.invalidate();
+      const r = await agent(request(app).get('/work/projects'));
+      return (r.body.projects[0].apps as Array<Record<string, unknown>>).find((a) => a.appRef === `custom:${appId}`);
+    };
+    expect((await agent(request(app).put(`/project-apps/${appId}/source`)).send({ html: HTML, note: 'v1' })).status).toBe(200);
+    expect(await row()).toBeUndefined();
+    expect(phoneApprove(h, cardId, 'presence')).toMatchObject({ ok: true });
+    expect(await row()).toMatchObject({ title: 'Sales pipeline', state: 'served', openHref: `/dashboard/project-app/?app=${appId}` });
+    const card = h.svc.view(cardId)!.card;
+    expect((await agent(request(app).post(`/work-board/cards/${cardId}/tap`)).send({ action: 'withdraw-approval', titleHash: sha256Hex(card.title), pin: PIN })).status).toBe(200);
+    h.source.invalidate();
+    expect(await row()).toBeUndefined();
+  });
   it('not approved → "not-approved"; approved → "served" with counts folded past three; stopped → "off"', async () => {
     const { app, h, runtime, projectsRoute } = boot();
     const appId = await createApp(app);
