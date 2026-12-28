@@ -57,6 +57,26 @@ export interface LiveTestGateResult {
   wouldBlock: boolean;
 }
 
+/** The screens people see: the same list as USER_FACING_SURFACE_RE in scripts/lib/delight-the-user.mjs (a test keeps the two equal). */
+export const SCREENS_PEOPLE_SEE = new RegExp(
+  [
+    '^dashboard\\/.+\\.(?:js|html|css|png|jpe?g|svg|webp|gif|ico|woff2?)$',
+    '^dashboard-pair\\/.+\\.(?:js|html|css|png|jpe?g|svg|webp|gif|ico|woff2?)$',
+    '^site\\/public\\/.+\\.(?:png|jpe?g|svg|webp|gif|ico|woff2?)$',
+    '^site\\/src\\/(?:pages|components|layouts|styles)\\/.+\\.(?:astro|css|jsx|tsx)$',
+    '^feedback-front\\/public\\/.+\\.(?:js|html|css)$',
+    '(?:^|\\/)(?:approval|operator-approval|secret-drop)[^/]*\\.(?:js|html|ts|css)$',
+  ].join('|'),
+  'i',
+);
+/** The chat channels: what they send is seen too, although no picture of a page shows it. */
+const CHAT_CHANNELS = /^src\/messaging\/.+\.ts$/;
+
+/** True when a landed change alters something people see or use. The files decide, never what its author says about it. */
+export function changesWhatPeopleSee(files: string[]): boolean {
+  return files.some((f) => (SCREENS_PEOPLE_SEE.test(f) || CHAT_CHANNELS.test(f)) && !/\.(?:test|spec)\.|(?:^|\/)(?:__tests__|tests?)\//i.test(f));
+}
+
 function uniq<T>(xs: T[]): T[] { return [...new Set(xs)]; }
 
 /**
