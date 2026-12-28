@@ -288,3 +288,21 @@ export function fallbackLine(cause: 'not-set-up' | 'not-set-up-here' | 'refused'
           : 'The email didn’t go through, so here it is instead.';
   }
 }
+
+/** The holder may have sent the email although its answer never arrived. Never a reason to send it a second time. */
+export const EMAIL_FORWARD_UNKNOWN = 'forward-outcome-unknown';
+
+/** Reads the holder's answer to a forwarded email: the handler's own words stand in the client's `result`. */
+export async function readEmailForward(id: string, send: () => Promise<{ ok: boolean; status: number; result?: unknown; reason?: string }>): Promise<{ ok: true; id: string } | { ok: false; reason: string }> {
+  let r: { ok: boolean; status: number; result?: unknown; reason?: string };
+  try { r = await send(); } catch (err) {
+    // Only a connection that was never made proves that nothing was sent.
+    const code = ((err as { cause?: { code?: unknown } } | null)?.cause ?? err as { code?: unknown } | null)?.code;
+    return { ok: false, reason: ['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH'].includes(String(code)) ? 'holder-unreachable' : EMAIL_FORWARD_UNKNOWN };
+  }
+  // An error inside the handler can come after it took the email over; a refusal before it cannot.
+  if (!r.ok) return { ok: false, reason: r.status >= 500 ? EMAIL_FORWARD_UNKNOWN : r.reason ?? 'holder-refused' };
+  const own = (r.result ?? {}) as { ok?: unknown; id?: unknown; reason?: unknown };
+  if (own.ok === true) return { ok: true, id: typeof own.id === 'string' ? own.id : id };
+  return { ok: false, reason: typeof own.reason === 'string' ? own.reason : EMAIL_FORWARD_UNKNOWN };
+}

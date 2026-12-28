@@ -33677,13 +33677,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             if (!holder || holder === meshSelfId) return { ok: false, reason: 'holder-unreachable' };
             const url = peerUrl(holder);
             if (!url) return { ok: false, reason: 'holder-unreachable' };
-            try {
-              const reply = await meshClient.send({ machineId: holder, url }, { type: 'email-send-forward', ...input }, 0, { timeoutMs: 15_000 }) as { ok?: unknown; id?: unknown; reason?: unknown } | null;
-              if (reply && reply.ok === true && typeof reply.id === 'string') return { ok: true, id: reply.id };
-              return { ok: false, reason: typeof reply?.reason === 'string' ? reply.reason : 'holder-refused' };
-            } catch {
-              return { ok: false, reason: 'holder-unreachable' }; // @silent-fallback-ok — the caller falls back or tells the person
-            }
+            const { readEmailForward } = await import('../email/emailCore.js');
+            return readEmailForward(input.id, () => meshClient.send({ machineId: holder!, url }, { type: 'email-send-forward', ...input }, 0, { timeoutMs: 15_000 }));
           };
           _agentServerRef?.setEmailForwarder(_emailForwardToHolder);
           // Orders come back: order writes travel to the lease holder by the signed order-write verb.

@@ -67,7 +67,7 @@ afterAll(async () => {
 
 const JOB = { slug: 'daily-report', name: 'Daily Report', description: 'd', schedule: '0 9 * * *', priority: 'medium', expectedDurationMinutes: 5, model: 'sonnet', enabled: true, execute: { type: 'prompt', value: 'report' }, deliver: ['email'], telegramNotify: true, topicId: 501 };
 
-function boot(extra: Record<string, unknown> = {}) {
+function boot(extra: Record<string, unknown> = {}, deps: Record<string, unknown> = {}) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'email-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -92,7 +92,7 @@ function boot(extra: Record<string, unknown> = {}) {
     findOrCreateForumTopic: async () => ({ topicId: 501 }), closeForumTopic: async () => undefined,
   } as never);
   const ledger = new RecommendedServicesLedger({ stateDir, signer, keyLookup: (() => ({ status: 'unknown' })) as unknown as MachineKeyLookup });
-  const server = new AgentServer({ config, sessionManager, state, scheduler, initiativeTracker: new InitiativeTracker(stateDir), recommendedServicesLedger: ledger } as any);
+  const server = new AgentServer({ config, sessionManager, state, scheduler, initiativeTracker: new InitiativeTracker(stateDir), recommendedServicesLedger: ledger, ...deps } as any);
   servers.push(server);
   const secrets = new SecretStore({ stateDir, forceFileKey: true });
   return { server, scheduler, sessionManager, state, ledger, secrets, topic, config, stateDir };
@@ -138,6 +138,45 @@ describe('email: production wiring', () => {
     a.use(router);
     expect((await request(a).get('/email/outbox')).status).toBe(503);
     expect((await request(a).post('/email/send-to-owner').set('X-Instar-Request', '1').send({})).status).toBe(503);
+  });
+
+  it('from a machine without the lead: a sent email says so, and one whose answer is missing is never called failed', async () => {
+    const b = boot();
+    await ready(b.server);
+    const replies: Array<{ ok: true; id: string } | { ok: false; reason: string } | Error> = [{ ok: true, id: 'em-lead00001' }, { ok: false, reason: 'topic-not-owner-only' }, { ok: false, reason: 'forward-outcome-unknown' }, new Error('late')];
+    const a = express();
+    a.use(express.json());
+    const router = express.Router();
+    registerEmailRoutes(router, { service: () => b.server.emailService, originTopics: () => [9], topicHasOtherReaders: () => false, hasGrant: () => true, checkConfirmPin: () => true, holdsLease: () => false,
+      forwardToHolder: async () => { const r = replies.shift()!; if (r instanceof Error) throw r; return r; } });
+    a.use(router);
+    const send = () => request(a).post('/email/send-to-owner').set('X-Instar-Request', '1').send({ subject: 'An invented subject', text: 'An invented text' });
+    expect((await send()).body).toEqual({ id: 'em-lead00001', forwarded: true });
+    expect((await send()).body).toEqual({ error: 'topic-not-owner-only' });
+    for (let i = 0; i < 2; i++) {
+      const unknown = await send();
+      expect(unknown.status).toBe(202);
+      expect(unknown.body).toMatchObject({ status: 'unknown', id: expect.stringMatching(/^em-/) });
+      expect(unknown.body.detail).toContain('Do not send it again');
+      expect(unknown.body.detail).not.toContain('/email/outbox'); // this machine's own list never holds it
+    }
+  });
+
+  it('a scheduled report from a machine without the lead: no copy when it was sent, and an honest line when nobody knows', async () => {
+    const lead = { enabled: false, holdsLease: () => false, getSyncStatus: () => ({ holdsLease: false, leaseHolder: 'm_lead' }) };
+    const b = boot({}, { coordinator: lead });
+    await ready(b.server);
+    const replies: Array<{ ok: true; id: string } | { ok: false; reason: string } | Error> = [{ ok: true, id: 'em-lead00001' }, { ok: false, reason: 'forward-outcome-unknown' }, new Error('late'), { ok: false, reason: 'holder-unreachable' }];
+    b.server.setEmailForwarder(async () => { const r = replies.shift()!; if (r instanceof Error) throw r; return r; });
+    lead.enabled = true;
+    for (let n = 1; n <= 4; n++) b.scheduler.emailReports!.submitReport({ executionId: `made-up-${n}`, job: { ...JOB, topicId: 501 } as never, subject: 's', ownerText: 't', topicText: `Report ${n}` });
+    lead.enabled = false;
+    await vi.waitFor(() => expect(b.topic.sends).toHaveLength(3), { timeout: 5000 });
+    expect(b.topic.sends.map((s) => s.text).sort()).toEqual([
+      expect.stringMatching(/^Report 2\s+I couldn’t be sure the email arrived/),
+      expect.stringMatching(/^Report 3\s+I couldn’t be sure the email arrived/),
+      expect.stringMatching(/^Report 4\s+.*isn’t set up on the machine sending it/),
+    ]);
   });
 
   it('a scheduled report goes through the scheduler, outbox and transport, marked on its run; then the drill: switched off, it arrives in the topic with its line', async () => {

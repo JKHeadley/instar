@@ -16,6 +16,8 @@ import { validateRow, RecommendedServicesLedger } from '../../src/recommended/Re
 import { validateJob } from '../../src/scheduler/JobLoader.js';
 import { validateManifest } from '../../src/scheduler/AgentMdJobLoader.js';
 import { finalAssistantText } from '../../src/scheduler/jobTranscriptEvidence.js';
+import * as emailCore from '../../src/email/emailCore.js';
+import { MeshRpcClient } from '../../src/core/MeshRpcClient.js';
 import { checkCommandRBAC } from '../../src/core/MeshRpc.js';
 import { PostUpdateMigrator, EMAIL_CLAUDEMD_SECTION } from '../../src/core/PostUpdateMigrator.js';
 import { generateClaudeMd } from '../../src/scaffold/templates.js';
@@ -138,6 +140,22 @@ describe('the report body', () => {
 });
 
 describe('multi-machine surfaces', () => {
+  it.each([
+    ['sent', { status: 200, body: { result: { ok: true, id: 'em-x0000001' } } }, { ok: true, id: 'em-x0000001' }],
+    ['refused with the handler\'s own reason', { status: 200, body: { result: { ok: false, reason: 'topic-not-owner-only' } } }, { ok: false, reason: 'topic-not-owner-only' }],
+    ['refused before the handler', { status: 403, body: { reason: 'claim-unauthorized' } }, { ok: false, reason: 'claim-unauthorized' }],
+    ['broken inside the handler', { status: 500, body: {} }, { ok: false, reason: 'forward-outcome-unknown' }],
+    ['no answer in time', new DOMException('aborted', 'AbortError'), { ok: false, reason: 'forward-outcome-unknown' }],
+    ['no connection', Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }), { ok: false, reason: 'holder-unreachable' }],
+  ])('reads the leading machine\'s answer to a forwarded email: %s', async (_name, answer, expected) => {
+    expect(emailCore.readEmailForward).toBeTypeOf('function');
+    // The real client, so the answer has the shape it really has.
+    const client = new MeshRpcClient({ selfMachineId: 'm_b', sign: () => 'sig', nonce: () => 'n', now: () => 1,
+      fetchFn: async () => { if (answer instanceof Error || answer instanceof DOMException) throw answer; return { status: answer.status, json: async () => answer.body }; } } as never);
+    const command = { type: 'email-send-forward' as const, id: 'em-x0000001', kind: 'one-off' as const, subject: 's', text: 't', topicText: 't', fallbackTopicId: 9 };
+    expect(await emailCore.readEmailForward(command.id, () => client.send({ machineId: 'm_a', url: 'http://127.0.0.1:1' }, command, 0))).toEqual(expected);
+  });
+
   it('the email-send-forward command has its RBAC row (any registered peer; the holder’s handler is the gate)', () => {
     const verdict = checkCommandRBAC({ type: 'email-send-forward', id: 'em-x0000001', kind: 'one-off', subject: 's', text: 't', topicText: 't', fallbackTopicId: 9 }, 'm_b', { routerHolder: () => 'm_a' } as never);
     expect(verdict).toEqual({ ok: true, reason: 'ok' });

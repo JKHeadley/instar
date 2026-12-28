@@ -11813,7 +11813,7 @@ export class AgentServer {
       const { loadMachineSigner } = await import('../core/AppRecordSignatures.js');
       const { EMAIL_OUTBOX_STORE_KEY } = await import('../email/EmailOutbox.js');
       const { buildEmailOutboxRecordData } = await import('../email/EmailOutboxReplicatedStore.js');
-      const { fallbackLine } = await import('../email/emailCore.js');
+      const { EMAIL_FORWARD_UNKNOWN, fallbackLine } = await import('../email/emailCore.js');
       const signer = loadMachineSigner(config.stateDir);
       // The recipient hash is keyed with this machine's identity key (a deterministic signature over a fixed label).
       const recipientKey = signer ? crypto.createHash('sha256').update(signer.sign('instar-email-recipient-hash-key-v1').sig).digest() : crypto.createHash('sha256').update(`email-recipient:${config.authToken ?? config.projectName}`).digest();
@@ -11872,11 +11872,11 @@ export class AgentServer {
             }
             const forward = this.emailForwardToHolder;
             void (async () => {
-              const fwd = forward ? await forward({ id, kind: 'report', subject, text: ownerText, topicText, fallbackTopicId: job.topicId ?? null, jobSlug: job.slug }).catch(() => ({ ok: false as const, reason: 'holder-unreachable' })) : { ok: false as const, reason: 'holder-unreachable' };
+              const fwd = forward ? await forward({ id, kind: 'report', subject, text: ownerText, topicText, fallbackTopicId: job.topicId ?? null, jobSlug: job.slug }).catch(() => ({ ok: false as const, reason: EMAIL_FORWARD_UNKNOWN })) : { ok: false as const, reason: 'holder-unreachable' };
               if (fwd.ok) return;
-              // The holder can't be reached: the copy goes to the job's topic from here, and if Telegram refuses
+              // The holder can't be reached, or nobody knows whether it sent the email: the copy goes to the job's topic from here, and if Telegram refuses
               // (a standby's send waits for the lease), it waits in this machine's relay queue. Never dropped.
-              const text = `${topicText}\n\n${fallbackLine('not-set-up-here')}`;
+              const text = `${topicText}\n\n${fallbackLine(fwd.reason === EMAIL_FORWARD_UNKNOWN ? 'unknown' : 'not-set-up-here')}`;
               const sent = await options.scheduler!.deliverJobReport(job, text);
               if (!sent.ok && job.topicId && this.deliveryStore) {
                 this.deliveryStore.enqueue({ delivery_id: id, topic_id: job.topicId, text_hash: crypto.createHash('sha256').update(text).digest('hex'), text });
