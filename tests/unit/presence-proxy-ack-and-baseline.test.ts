@@ -162,6 +162,18 @@ describe('PresenceProxy brief-ack handling', () => {
     vi.useRealTimers();
   });
 
+  it('keeps a recorded standby out of conversation history without repeating it', async () => {
+    const sendMessage = vi.fn(async () => 'recorded' as const);
+    const { proxy } = createTestProxy({ sendMessage });
+    try {
+      proxy.onMessageLogged({ messageId: 42, channelId: '900', text: 'Check the garden', fromUser: true, timestamp: new Date().toISOString() });
+      for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(55);
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      const history = (proxy as any).states.get(900).conversationHistory;
+      expect(history.some((entry: { role: string }) => entry.role === 'proxy')).toBe(false);
+    } finally { proxy.stop(); }
+  });
+
   it('an ack suppresses the Tier-1 standby but keeps the chain alive (Tier 2 still fires)', async () => {
     // Post-ack suppression (2026-05-28): a brief ack still must NOT cancel the
     // tier timers (the silently-stopped guard), but the Tier-1 STANDBY message
@@ -297,6 +309,19 @@ describe('the first line while a person waits', () => {
     const handedOver = (messageId: number) => proxy.noteHandedOver?.(TOPIC, messageId, seen.session);
     return { proxy, say, handedOver, seen, evaluate, lines: () => sentMessages.map(m => m.text) };
   }
+
+  it('does not repeat a recorded first line across two follow-ups or present it as spoken', async () => {
+    const sendMessage = vi.fn(async () => 'recorded' as const);
+    const s = waiting({ sendMessage });
+    try {
+      for (const id of [7, 8, 9]) {
+        s.say(id, 'Any news about the garden?');
+        await vi.advanceTimersByTimeAsync(60);
+      }
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect((s.proxy as any).states.get(TOPIC).conversationHistory.some((m: { role: string }) => m.role === 'proxy')).toBe(false);
+    } finally { s.proxy.stop(); }
+  });
 
   it('says that the message arrived only once this very message was handed over and has left the input line, and asks no model', async () => {
     const s = waiting();

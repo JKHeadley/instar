@@ -66,6 +66,7 @@ export interface DeliverOpts {
 
 export type DeliveryOutcome =
   | { delivered: true; outcome: 'delivered' }
+  | { delivered: false; outcome: 'recorded' }
   /** §5.0(a): DELIVERED-EQUIVALENT for sequencing (R7-M1) — the caller treats
    *  it as delivered (no re-escalation, seq advances) so suppression can never
    *  mute the beacon. */

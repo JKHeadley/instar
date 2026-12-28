@@ -117,7 +117,7 @@ export interface PromiseBeaconConfig {
     topicId: number,
     text: string,
     metadata?: { source: 'promise-beacon'; isProxy: true; tier?: number; originAuthor?: OriginAutomationAuthor },
-  ) => Promise<void>;
+  ) => Promise<void | 'recorded'>;
   /**
    * durable-conversation-identity §6.1 step 2 — the funnel swap. When wired,
    * EVERY beacon user-send routes through `deliverToConversation` (typed §5.1
@@ -326,6 +326,7 @@ export interface EscalationConfig {
  */
 export type BeaconSendResult =
   | 'sent'
+  | 'recorded'
   | 'suppressed-delivered-equivalent'
   | 'failed-transient'
   | 'held-origin'
@@ -1079,7 +1080,7 @@ export class PromiseBeacon extends EventEmitter {
             : null;
         if (notifyAdmission.outcome === 'allow' && notifySink?.proceed) {
           sendResult = await this.emitBeaconMessage(c, text!, 'heartbeat', livenessFired, originAuthor);
-          if (livenessFired && sendResult === 'sent') hot.lastLivenessAt = nowIso;
+          if (livenessFired && (sendResult === 'sent' || sendResult === 'recorded')) hot.lastLivenessAt = nowIso;
           if (sendResult === 'sent') hot.heartbeatCount += 1;
         } else {
           sent = false; // enforce-mode fold: coalesced, never a silent drop (audited)
@@ -1103,7 +1104,7 @@ export class PromiseBeacon extends EventEmitter {
         h.templatedVariantCursor = hot.templatedVariantCursor;
         h.consecutiveTurnFinished = hot.consecutiveTurnFinished;
         h.heartbeatCount = hot.heartbeatCount;
-        if (livenessFired && sendResult === 'sent') h.lastLivenessAt = nowIso;
+        if (livenessFired && (sendResult === 'sent' || sendResult === 'recorded')) h.lastLivenessAt = nowIso;
       });
 
       await this.config.commitmentTracker.mutate(c.id, prev => ({
@@ -1558,6 +1559,7 @@ export class PromiseBeacon extends EventEmitter {
     if (text && c.topicId) {
       try {
         const outcome = await this.emitBeaconMessage(c, text, 'rung2');
+        if (outcome === 'recorded') auditEvent = 'rung2-recorded';
         if (outcome === 'skipped') auditEvent = 'rung2-queued';
         if (outcome === 'suppressed-user-output-disabled') {
           auditEvent = 'rung2-suppressed-user-output';
@@ -1773,7 +1775,7 @@ export class PromiseBeacon extends EventEmitter {
       throw err;
     }
 
-    if (outcome === 'sent' || outcome === 'suppressed-delivered-equivalent') {
+    if (outcome === 'sent' || outcome === 'recorded' || outcome === 'suppressed-delivered-equivalent') {
       state.pending = state.pending.slice(attemptedCount);
       state.lastSentAt = new Date(this.now()).toISOString();
       delete state.nextAttemptAt;
@@ -1787,6 +1789,7 @@ export class PromiseBeacon extends EventEmitter {
       await this.accountFlushedHeartbeats(
         batch,
         outcome === 'sent' ? triggeringHeartbeatId : undefined,
+        outcome !== 'recorded',
       );
       this.emit('heartbeat.aggregate-flushed', {
         topicId,
@@ -2016,6 +2019,7 @@ export class PromiseBeacon extends EventEmitter {
   private async accountFlushedHeartbeats(
     batch: PendingAggregateItem[],
     triggeringHeartbeatId?: string,
+    countDelivery = true,
   ): Promise<void> {
     const heartbeatItems = batch.filter(item => item.kind === 'heartbeat');
     const byCommitment = new Map<string, PendingAggregateItem[]>();
@@ -2030,14 +2034,14 @@ export class PromiseBeacon extends EventEmitter {
       const nowIso = new Date(this.now()).toISOString();
       try {
         this.updateHotState(id, hot => {
-          hot.heartbeatCount += 1;
+          if (countDelivery) hot.heartbeatCount += 1;
           hot.lastHeartbeatAt = nowIso;
           if (items.some(item => item.liveness)) hot.lastLivenessAt = nowIso;
         });
         await this.config.commitmentTracker.mutate(id, prev => ({
           ...prev,
           lastHeartbeatAt: nowIso,
-          heartbeatCount: (prev.heartbeatCount ?? 0) + 1,
+          heartbeatCount: (prev.heartbeatCount ?? 0) + (countDelivery ? 1 : 0),
         }));
       } catch (err) {
         // The user already received the aggregate. Report the accounting drift;
@@ -2164,7 +2168,7 @@ export class PromiseBeacon extends EventEmitter {
             ...(c.boundTuple ? { boundTuple: c.boundTuple } : {}),
           });
           settled = await this.applyDeliveryOutcome(c, replay, hot.sendSeq ?? 0, held.logicalSendId, held.content);
-          if (settled !== 'sent' && settled !== 'suppressed-delivered-equivalent') return settled;
+          if (settled !== 'sent' && settled !== 'recorded' && settled !== 'suppressed-delivered-equivalent') return settled;
         } else return 'held-origin';
         // An earlier heartbeat receipt cannot satisfy a later close-out. Legacy
         // holds without content evidence also cannot claim that equivalence.
@@ -2185,9 +2189,10 @@ export class PromiseBeacon extends EventEmitter {
         return await this.applyDeliveryOutcome(c, outcome, seq, logicalSendId, content);
       }
       try {
-        await this.config.sendMessage(c.topicId, text, {
+        const result = await this.config.sendMessage(c.topicId, text, {
           source: 'promise-beacon', isProxy: true, tier: 1, originAuthor,
         });
+        if (result === 'recorded') return this.applyDeliveryOutcome(c, { delivered: false, outcome: 'recorded' }, seq, logicalSendId, content);
       } catch (error) {
         if (!(error instanceof TelegramOriginHoldError)) throw error;
         return this.applyDeliveryOutcome(c, { delivered: false, outcome: 'not-delivered', reason: 'telegram-origin-held',
@@ -2257,7 +2262,7 @@ export class PromiseBeacon extends EventEmitter {
       this.emit('delivery.origin-held', { id: c.id, topicId: c.topicId, ...outcome.originHold });
       return 'held-origin';
     }
-    if (outcome.delivered || outcome.outcome === 'already-delivered-recently') {
+    if (outcome.delivered || outcome.outcome === 'recorded' || outcome.outcome === 'already-delivered-recently') {
       // Seq persist BEFORE send-retire (R5-M3 — the reverse order re-opens the
       // exact double-post E1 exists to prevent).
       this.updateHotState(c.id, (h) => {
@@ -2271,6 +2276,7 @@ export class PromiseBeacon extends EventEmitter {
           this.config.retireSend?.(c.topicId, logicalSendId);
         } catch { /* retire is guard bookkeeping — never fails the send */ }
       }
+      if (outcome.outcome === 'recorded') return 'recorded';
       return outcome.delivered ? 'sent' : 'suppressed-delivered-equivalent';
     }
 
