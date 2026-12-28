@@ -77,6 +77,31 @@ describe('route-start record — production wiring', () => {
     expect(after).not.toContain('my-private-project-name');
   });
 
+  it('sums how long the app routes took, for the agent key only, and keeps the sum over a stop', async () => {
+    const { server, file } = await boot();
+    const app = server.getApp();
+    const key = (t: request.Test) => t.set('Authorization', 'Bearer e2e-token');
+    await key(request(app).get('/sessions?note=made-up-query')).expect(200);
+    await key(request(app).get('/sessions'));
+    await request(app).get('/mobile/made-up-name').set('X-Instar-Device', 'made-up-device');
+    await request(app).get('/health');
+    await request(app).get('/monitoring/app-waits').expect(401);
+    const answer = await key(request(app).get('/monitoring/app-waits'));
+    expect(answer.status).toBe(200);
+    const { body } = answer;
+    const row = (route: string) => body.waits.find((w: { route: string }) => w.route === route);
+    expect(row('GET /sessions')).toMatchObject({ caller: 'agent', count: 2, hungUp: 0 });
+    expect(row('GET /sessions').longestMs).toBeGreaterThanOrEqual(row('GET /sessions').medianMs);
+    // A header alone names nobody, and a path no route serves is "other".
+    expect(row('GET other')).toMatchObject({ caller: 'unknown', count: 1 });
+    expect(body.waits).toHaveLength(2);
+    await server.stop();
+    const dir = path.join(path.dirname(file), 'app-waits');
+    const kept = fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('');
+    expect(kept).toContain('GET /sessions|agent');
+    expect(kept).not.toContain('made-up');
+  });
+
   it('is off when monitoring.routeStartRecord is false', async () => {
     const { server, file } = await boot({ monitoring: { routeStartRecord: false } });
     await request(server.getApp()).get('/health').expect(200);

@@ -1107,7 +1107,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
   {
     key: 'monitoring',
     prefixes: ['/monitoring'],
-    description: 'Runtime monitoring — quotas, watchdogs, degradations, etc.',
+    description: 'Runtime monitoring — quotas, watchdogs, degradations, etc. GET /monitoring/app-waits?hours=24 (&by=hour): how long the phone, the Mac app, browsers and this agent waited for this machine, per route.',
     build: ({ ctx }) => ctx.config.monitoring,
   },
   {
