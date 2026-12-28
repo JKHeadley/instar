@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-28T14:26:59.901Z",
+  "slug": "group-a-message-handed-on-after-a-session-ended-is-whole",
+  "headCommit": "82c7af01def62a9c8ddd03764826f5cd48c77d27",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 4,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7414012f702298dcdbf45484ce94333e1bd22d0fa7431c8647be9c37f5a5d9a1",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none new; the existing hand-over after the end of a session now carries the whole text"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two expressions: the text is kept whole instead of its first 200 characters. In memory only, nothing is stored on disk, and the way back is to revert the commit.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T14-26-35-491Z-group-a-message-handed-on-after-a-session-ended-is-whole-3144eb77.json",
+      "hash": "3f7c94adffe5e0b24cc0e83b6c736e6466def02f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-message-handed-on-after-a-session-ended-is-whole.md",
+      "hash": "66510b8e06ae44df7c4bd6029d27d3573090ebcf",
+      "stagedHash": "66510b8e06ae44df7c4bd6029d27d3573090ebcf"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 96
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 71
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 42
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 25
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 36
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 203
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 152
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 33
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 73
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 259
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "38cfdd3c876852e9cf0c71a1654dc40bfa734392",
+        "stagedBlob": "d34df5ea31b8bdffc69dfef969a1f3e17bb0589b"
+      }
+    ]
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-a-message-handed-on-after-a-session-ended-is-whole",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T14:26:35.491Z",
+  "artifactPath": "upgrades/side-effects/group-a-message-handed-on-after-a-session-ended-is-whole.md",
+  "artifactSha256": "7b57747eb4adfd4a1065c28be9fbeecb9ee986936bb16d98b4be3680dd8a6f3e",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "tests/unit/imessage-session-injection.test.ts",
+    "tests/unit/session-telegram-inject.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two expressions: the text is kept whole instead of its first 200 characters. In memory only, nothing is stored on disk, and the way back is to revert the commit.",
+  "eli16Path": "upgrades/side-effects/a-message-handed-on-after-a-session-ended-is-whole.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-message-handed-on-after-a-session-ended-is-whole.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7414012f702298dcdbf45484ce94333e1bd22d0fa7431c8647be9c37f5a5d9a1",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T14:26:35.733Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none new; the existing hand-over after the end of a session now carries the whole text"
+  }
+}
