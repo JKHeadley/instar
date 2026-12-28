@@ -137,6 +137,36 @@ export function projectsView(data, now = Date.now()) {
   return { ok: true, active, finished, paused, loose, line, empty, off, count: active.length + finished.length + paused.length };
 }
 
+// A delay belongs to the opened project. A missing reading says nothing about whether work resumed.
+export function projectDelay(project, data, unreadable = false) {
+  if (['paused', 'done'].includes(project.state)) return null;
+  const unknown = 'The current wait could not be checked.';
+  if (unreadable) return unknown;
+  if (data?.view !== 'full' || data.conversationKey !== project.key || !Object.hasOwn(data, 'continuation')) return null;
+  const open = data.continuation?.stalls?.open;
+  if (data.complete !== true || !Array.isArray(open)) return unknown;
+  if (!open.length) return null;
+  if (open.some(item => !Number.isFinite(item?.ageMs) || item.ageMs < 0)) return unknown;
+  const oldest = open.reduce((a, b) => a.ageMs >= b.ageMs ? a : b);
+  const total = Math.floor(oldest.ageMs / 60000);
+  const days = Math.floor(total / 1440), hours = Math.floor(total / 60) % 24;
+  const minutes = days ? 0 : total % 60;
+  const age = [days && `${days} day${days === 1 ? '' : 's'}`,
+    hours && `${hours} hour${hours === 1 ? '' : 's'}`, minutes && `${minutes} minute${minutes === 1 ? '' : 's'}`]
+    .filter(Boolean).join(' and ') || 'less than a minute';
+  const reasons = {
+    'background-hold': 'Background work needs to finish.',
+    'owner-turn-hold': 'The project is allowing time for your conversation to continue.',
+    'held-unresolved': 'A message to continue could not be delivered yet.',
+    held: 'A message to continue is on its way.',
+    draining: 'An earlier delivery is finishing.',
+    paused: 'The project is paused.',
+    parked: 'The project has been set aside.',
+  };
+  const reason = Object.hasOwn(reasons, oldest.holdReason) ? reasons[oldest.holdReason] : '';
+  return [open.length === 1 ? `This project has been waiting for ${age}.` : `The oldest wait has lasted ${age}.`, reason].filter(Boolean).join(' ');
+}
+
 // ── Target and forecast of each milestone (GET /work/projects/:key/momentum) ───────────────────────
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
