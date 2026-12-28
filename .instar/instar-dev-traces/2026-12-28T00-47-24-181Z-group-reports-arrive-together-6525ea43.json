@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-reports-arrive-together",
+  "sessionId": "f874a42c-f152-4bd0-9aea-1d1a0243f811",
+  "timestamp": "2026-12-28T00:47:24.181Z",
+  "artifactPath": "upgrades/side-effects/group-reports-arrive-together.md",
+  "artifactSha256": "f76dc50c1db2f45c7d8f433321aaa381d19879ea56ac83cad3b4039de0993112",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/data/awareness/messages-reach-renamed-sessions.md",
+    "src/data/awareness/orders-come-back.md",
+    "src/messaging/DeliveryRetryManager.ts",
+    "src/messaging/MessageDelivery.ts",
+    "src/messaging/MessageFormatter.ts",
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/MessageStore.ts",
+    "src/messaging/types.ts",
+    "src/server/routes.ts",
+    "tests/e2e/orders-come-back-alive.test.ts",
+    "tests/integration/message-starts-closed-conversation.test.ts",
+    "tests/integration/relay-asof-holder-skew.test.ts",
+    "tests/integration/standdown-leftover-reply.test.ts",
+    "tests/unit/message-formatter.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It changes when a letter between sessions is typed, not whether, and it can be switched off by one setting.",
+  "eli16Path": "upgrades/side-effects/reports-arrive-together.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-reports-arrive-together.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "76846e931e99d48c2665157be7bfb0fd7ff6b2ac0126bda1c075b8d392d9db04",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T00:47:24.910Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
