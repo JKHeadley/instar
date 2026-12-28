@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRoutes } from '../../src/server/routes.js';
-import { StandDownRegistry } from '../../src/core/StandDownRegistry.js';
+import { StandDownRegistry, readStandDownConfig } from '../../src/core/StandDownRegistry.js';
 import { StandDownAudit } from '../../src/core/StandDownAudit.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 
@@ -47,6 +47,8 @@ describe('duplicate-session stand-down — (E2E over HTTP)', () => {
   let audit: StandDownAudit;
   let sentTexts: string[];
   let currentOwner: string | null;
+  /** The first question of the check for left-behind replies. */
+  let leftoverSelf: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'standdown-e2e-'));
@@ -59,6 +61,7 @@ describe('duplicate-session stand-down — (E2E over HTTP)', () => {
     audit = new StandDownAudit({ stateDir: tmpDir });
     sentTexts = [];
     currentOwner = 'laptop-a'; // owned ELSEWHERE by default
+    leftoverSelf = vi.fn(() => 'mini-b');
 
     const app = express();
     app.use(express.json());
@@ -67,6 +70,10 @@ describe('duplicate-session stand-down — (E2E over HTTP)', () => {
       liveConfig,
       standDownRegistry: registry,
       standDownAudit: audit,
+      leftoverPractice: { audit, reads: {
+        config: () => readStandDownConfig(liveConfig, undefined), self: leftoverSelf, ownership: () => ({ status: 'active', ownerMachineId: 'laptop-a' }),
+        pinnedHere: () => false, runningTopic: () => TOPIC, remoteLive: () => ({ state: true }),
+      } },
       meshSelfId: 'mini-b',
       sessionOwnershipRegistry: { ownerOf: () => currentOwner },
       telegram: {
@@ -127,11 +134,10 @@ describe('duplicate-session stand-down — (E2E over HTTP)', () => {
   });
 
   it('before the first entry a relay without a session credential goes out, also when the owner runs elsewhere', async () => {
-    const asked = vi.spyOn(registry, 'leftoverOwnerOf').mockReturnValue('laptop-a');
     expect((await reply('The tulips are planted.')).status).not.toBe(409);
     expect(sentTexts).toHaveLength(1);
     expect(sentTexts[0]).toContain('The tulips are planted.');
-    expect(asked).not.toHaveBeenCalled(); // who sent it is not known, so nobody is held back
+    expect(leftoverSelf).not.toHaveBeenCalled(); // who sent it is not known, so nobody is held back
     expect((await standdown()).body.entries).toEqual([]);
   });
 

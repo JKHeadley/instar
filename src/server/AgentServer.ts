@@ -1620,6 +1620,7 @@ export class AgentServer {
     inboxCatchUp?: import('../monitoring/contextLayers/inboxCatchUp.js').InboxCatchUp;
     h3Builder?: import('../monitoring/contextLayers/h3Builder.js').H3Builder;
     standDownAudit?: import('../core/StandDownAudit.js').StandDownAudit;
+    leftoverPractice?: import('./routes.js').RouteContext['leftoverPractice'];
     subscriptionPool?: import('../core/SubscriptionPool.js').SubscriptionPool;
     subscriptionLoginLedger?: import('../core/SubscriptionLoginLedger.js').SubscriptionLoginLedger | null;
     subscriptionRelogin?: import('./routes.js').RouteContext['subscriptionRelogin'];
@@ -7325,6 +7326,7 @@ export class AgentServer {
       inboxCatchUp: options.inboxCatchUp ?? null,
       h3Builder: options.h3Builder ?? null,
       standDownAudit: options.standDownAudit ?? null,
+      leftoverPractice: options.leftoverPractice ?? null,
       subscriptionPool: options.subscriptionPool ?? null,
       subscriptionLoginLedger: options.subscriptionLoginLedger ?? null,
       subscriptionRelogin: options.subscriptionRelogin ?? null,

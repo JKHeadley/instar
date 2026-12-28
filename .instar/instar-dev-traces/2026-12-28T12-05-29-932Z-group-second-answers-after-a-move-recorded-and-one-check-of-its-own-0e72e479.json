@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-second-answers-after-a-move-recorded-and-one-check-of-its-own",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T12:05:29.932Z",
+  "artifactPath": "upgrades/side-effects/group-second-answers-after-a-move-recorded-and-one-check-of-its-own.md",
+  "artifactSha256": "46ebf31b9defe1eb5c45e91a1fe6084200ac47b84e7f45eb79df99d81430294b",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/StandDownRegistry.ts",
+    "src/core/types.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/standdown-lifecycle.test.ts",
+    "tests/integration/standdown-leftover-reply.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One row for each such reply, one setting that is read at each reply, and one method less.",
+  "eli16Path": "upgrades/side-effects/second-answers-after-a-move-recorded-and-one-check-of-its-own.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-second-answers-after-a-move-recorded-and-one-check-of-its-own.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e44796097eebed69e5c8da79b09ccc333ca1d2d3b6090d9b336fad09c1938139",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T12:05:30.557Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
