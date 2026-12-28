@@ -18,10 +18,11 @@ import path from 'node:path';
 import { TopicMemory } from '../../src/memory/TopicMemory.js';
 import { TopicIntentStore } from '../../src/core/TopicIntent.js';
 import { createCaptureLoop } from '../../src/core/TopicIntentCapture.js';
-import type { ExtractorInput } from '../../src/core/TopicIntentExtractor.js';
+import { TopicIntentExtractor, buildExtractorPrompt, type ExtractorInput } from '../../src/core/TopicIntentExtractor.js';
 import { createTopicIntentRoutes } from '../../src/server/topicIntentRoutes.js';
 import { buildContextLayers } from '../../src/monitoring/contextLayers/contextLayersBoot.js';
 import { wireLayerCapture } from '../../src/monitoring/contextLayers/layerCaptureWiring.js';
+import { WORK_ONLY_NOTE } from '../../src/monitoring/contextLayers/layerProjection.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const OP = 'tests/integration/context-layer-topic-intent.test.ts';
@@ -129,5 +130,132 @@ describe('topic-intent layer → layer store', () => {
       expect(r.store.read(T).telemetry.capture?.layer_ticks).toBe(1);
       expect(r.layers.status().ticker?.ticks).toBe(1);
     } finally { stop(); }
+  });
+});
+
+describe('recent work without an owner message', () => {
+  /** The real extractor over the rig's store and wiring; the model's answers can be held back one by one. */
+  async function noteRig() {
+    const r = await rig();
+    const prompts: string[] = [];
+    const held = new Map<string, Promise<void>>();
+    const layer = (goal: string) => ({ goal, trend: 'steady', themes: ['orchard'] });
+    const extractor = new TopicIntentExtractor(r.store, async (input) => {
+      prompts.push(buildExtractorPrompt(input).userPrompt);
+      await held.get(input.message.id);
+      return { signals: [], awareness: { topic: layer(`topic of ${input.message.id}`), recentArc: layer('arc'), currentWork: layer(`work of ${input.message.id}`) } };
+    });
+    const loop = createCaptureLoop({ extractor, store: r.store, topicMemory: r.memory, ...r.wiring.captureDeps });
+    const at = (minute: number) => new Date(Date.UTC(2026, 11, 28, 9, minute)).toISOString();
+    const say = (messageId: number, fromUser: boolean, minute: number, text = 'Pruned the third row of the orchard and wrote it down') => {
+      r.memory.insertMessage({ messageId, topicId: T, text, fromUser, timestamp: at(minute), sessionName: null });
+      return loop({ messageId, topicId: T, text, fromUser, timestamp: at(minute) });
+    };
+    const h1 = () => r.layers.store.read(String(T), 'h1', 'current');
+    return { ...r, extractor, prompts, held, say, h1, at };
+  }
+
+  it('an agent message leaves its current work as H1, marked work-only, and starts no purpose', async () => {
+    const r = await noteRig();
+    await r.say(1, false, 1);
+    expect(r.h1()).toMatchObject({ status: 'live', data: { goal: 'work of 1', basis: 'work-only', disclosure: WORK_ONLY_NOTE }, asOf: { lastMessageId: 1 } });
+    expect(r.store.read(T).awareness).toBeUndefined();
+    expect(r.layers.store.read(String(T), 'h2', 'current')).toBeNull();
+    await r.say(2, false, 2);
+    // An agent message can create refs, and refs reach the owner's prompt: it does not see the note either.
+    expect(r.prompts[1]).not.toMatch(/work of 1|topic of 1/);
+    const day = r.layers.spend.byDay(1)[0].turn;
+    expect([day.calls, day.updated, day.notes]).toEqual([2, 0, 2]);
+  });
+
+  it('a tick alone writes it too, with its sample named', async () => {
+    const r = await noteRig();
+    const transcript = path.join(r.sd, 'tick.jsonl');
+    const line = (content: unknown, type: string) => JSON.stringify({ type, message: { content: [content] } }) + '\n';
+    fs.writeFileSync(transcript, line({ type: 'text', text: 'Now pruning the plum trees.' }, 'assistant') + line({ type: 'tool_use', name: 'Bash' }, 'assistant'));
+    const { ticker, stop } = r.wiring.startTicker({ extractor: r.extractor, store: r.store, topicMemory: r.memory }, { intervalMs: 3_600_000, baseMs: 0 });
+    try {
+      (ticker as unknown as { d: { sessions: () => unknown[] } }).d.sessions = () => [{ topicId: T, sessionKey: 'sid-2', transcriptPath: transcript, tmuxSession: 'tm' }];
+      await ticker.pass();
+      fs.appendFileSync(transcript, line({ type: 'tool_result', content: 'pruned 12 trees' }, 'user'));
+      await ticker.pass();
+    } finally { stop(); }
+    expect(ticker.status().updated).toBe(1);
+    expect(r.prompts[0]).toContain('- Now pruning the plum trees.');
+    expect(r.prompts[0]).toContain('In currentWork name the work itself');
+    expect(r.h1()).toMatchObject({ status: 'tool', data: { basis: 'work-only', disclosure: `1 results sampled. ${WORK_ONLY_NOTE}` }, asOf: { lastMessageId: null } });
+  });
+
+  it('the owner\'s first message sets the purpose without ever being shown the note, and takes H1 over', async () => {
+    const r = await noteRig();
+    await r.say(1, false, 1);
+    await r.say(2, true, 2, 'Continue with the plan for the greenhouse');
+    expect(r.prompts[1]).toContain('(no awareness projection yet)');
+    expect(r.prompts[1]).not.toContain('work of 1');
+    expect(r.prompts[1]).not.toContain('name the work itself');
+    // The prompt itself keeps it out, also for a caller that passes it in: only an update that makes no refs gets it.
+    const input = (fromUser: boolean, awarenessOnly = true) => buildExtractorPrompt({ awarenessOnly, topicId: T, arcId: 'a', existingRefs: [], existingWorkNote: { goal: 'misleading note', trend: 't', themes: ['x'] } as never, message: { id: '9', text: 'continue', fromUser, turn: 1, at: r.at(3) } }).userPrompt;
+    expect(input(true)).not.toContain('misleading note');
+    expect(input(false)).toContain('misleading note');
+    expect(input(false, false)).not.toContain('misleading note');
+    const file = r.store.read(T);
+    expect(file.awareness?.anchor.goal).toBe('topic of 2');
+    expect(file.workNote).toBeUndefined();
+    expect(r.h1()?.data).toMatchObject({ goal: 'work of 2' });
+    expect(r.h1()?.data.basis).toBeUndefined();
+  });
+
+  it('a reply that finishes before its owner message stays the recent work; an update between the two does not replace it', async () => {
+    const r = await noteRig();
+    let release = () => {};
+    r.held.set('1', new Promise<void>((done) => { release = done; }));
+    const owner = r.say(1, true, 1, 'Please plan the greenhouse from scratch');
+    while (r.prompts.length === 0) await new Promise((done) => setImmediate(done));
+    await r.say(3, false, 3);
+    release();
+    await owner;
+    const a = r.store.read(T).awareness!;
+    expect([a.anchor.goal, a.topic.goal, a.currentWork.goal, a.updatedAt]).toEqual(['topic of 1', 'topic of 1', 'work of 3', r.at(3)]);
+    expect(r.h1()).toMatchObject({ data: { goal: 'work of 3' }, asOf: { at: Date.parse(r.at(3)) } });
+    await r.say(2, false, 2);
+    expect(r.store.read(T).awareness?.currentWork.goal).toBe('work of 3');
+  });
+
+  it('an older note never replaces a newer one, and a lost write is repaired', async () => {
+    const r = await noteRig();
+    await r.say(3, false, 3);
+    await r.say(2, false, 2);
+    expect(r.h1()?.data.goal).toBe('work of 3');
+    expect(r.wiring.reproject(T)).toBe('awareness-behind');
+    const real = r.layers.store.writeDerived.bind(r.layers.store);
+    r.layers.store.writeDerived = (() => ({ written: false, reason: 'write-failed' })) as never;
+    await r.say(4, false, 4);
+    r.layers.store.writeDerived = real;
+    expect(r.h1()?.data.goal).toBe('work of 3');
+    expect(r.wiring.reproject(T)).toBe('reprojected');
+    expect(r.h1()?.data.goal).toBe('work of 4');
+    // The same when the write that hands over to the owner's message is the lost one.
+    r.layers.store.writeDerived = (() => ({ written: false, reason: 'write-failed' })) as never;
+    await r.say(5, true, 5, 'Please plan the greenhouse from scratch');
+    r.layers.store.writeDerived = real;
+    expect(r.h1()?.data.basis).toBe('work-only');
+    expect(r.wiring.reproject(T)).toBe('reprojected');
+    expect(r.h1()?.data).toMatchObject({ goal: 'work of 5' });
+    expect(r.h1()?.data.basis).toBeUndefined();
+  });
+
+  it('repairs by turn before time, as notes replace each other, and a repeated message changes nothing', async () => {
+    const r = await noteRig();
+    await r.say(4, false, 4);
+    const real = r.layers.store.writeDerived.bind(r.layers.store);
+    r.layers.store.writeDerived = (() => ({ written: false, reason: 'write-failed' })) as never;
+    const early = { id: '7', text: 'x', fromUser: false, turn: 9, at: r.at(1) };
+    const send = () => r.extractor.ingest({ topicId: T, arcId: 'a', existingRefs: [], message: early });
+    expect((await send()).workNoteUpdated).toBe(true);
+    expect((await send()).workNoteUpdated).toBe(false); // the same message again changes nothing
+    r.layers.store.writeDerived = real;
+    expect(r.wiring.reproject(T)).toBe('reprojected');
+    expect(r.h1()?.data.goal).toBe('work of 7');
+    expect(r.wiring.reproject(T)).toBe('awareness-behind');
   });
 });

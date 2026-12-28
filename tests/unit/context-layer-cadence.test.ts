@@ -104,6 +104,21 @@ describe('buildTickDigest', () => {
     expect(d.text).not.toContain('LIVEVALUE-0123456789abc');
   });
 
+  it('carries the last sentences of the agent only when asked, scrubbed, and inside the same cap', () => {
+    const says = (text: string, isSidechain = false) => JSON.stringify({ type: 'assistant', isSidechain, message: { content: [{ type: 'text', text }] } });
+    const lines = [says('oldest, left out'), says('Pruned row one.'), says(`Key ghp_${'e'.repeat(36)} noted.`), says('a helper wrote this', true), says('Row three waits for the ladder.')];
+    for (let i = 0; i < 12; i++) lines.push(call('Bash'), result(`${i} ${'y'.repeat(900)}`));
+    expect(buildTickDigest(lines)!.text).toMatch(/^\[transcript-growth tick/);
+    const d = buildTickDigest(lines, { ownWords: true })!;
+    expect(d.text).toMatch(/^\[what the agent itself wrote last, oldest first\]\n- Pruned row one\.\n- Key .*noted\.\n- Row three waits for the ladder\.\n\[transcript-growth tick: /);
+    expect(d.text).not.toMatch(/e{36}|left out|a helper/);
+    expect(d.text.length).toBeLessThanOrEqual(TICK_MAX_CHARS);
+    expect((d.text.match(/--- result /g) ?? []).length).toBe(d.sampled);
+    const codex = buildTickDigest([responseItem('message', { role: 'assistant', content: [{ type: 'output_text', text: 'Painted the shed.' }] }), responseItem('message', { role: 'user', content: [{ type: 'input_text', text: 'not mine' }] }), responseItem('function_call_output', { output: 'done' })], { ownWords: true })!;
+    expect(codex.text).toContain('- Painted the shed.\n[transcript');
+    expect(codex.text).not.toContain('not mine');
+  });
+
   it('returns null when the tail has no tool activity, and skips torn lines', () => {
     expect(buildTickDigest(['{"type":"user","message":{"content":"hi"}}', '{torn'])).toBeNull();
   });

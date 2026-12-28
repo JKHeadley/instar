@@ -24,6 +24,7 @@ import {
   LONG_VIEW_MIN_CHARS, STANDING_PACKET_FULL_TARGET_CHARS, STANDING_PACKET_DELIVERED_MAX_CHARS, SECTION, PACKET_END, neutralizeDerived, type PacketRowSource,
 } from '../../src/monitoring/contextLayers/standingPacket.js';
 import { readKeepInstructionsPointer, writeKeepInstructions } from '../../src/monitoring/keepInstructions.js';
+import { WORK_ONLY_NOTE } from '../../src/monitoring/contextLayers/layerProjection.js';
 import { packetRowSource } from '../../src/monitoring/contextLayers/standingPacketBoot.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -93,6 +94,26 @@ function realistic(t: Topic, o: { turnChars?: number; h3Chars?: number } = {}): 
 const build = (t: Topic, max?: number) => assembleStandingPacket(t.store, t.src, T, { fullPacketPath: fullPacketPathFor(t.stateDir, T), deliveredMaxChars: max, now: Date.UTC(2026, 10, 10, 13) });
 
 describe('assembleStandingPacket', () => {
+  it('says of a work-only summary what it is before its goal, and drops no operator message for it', () => {
+    const t = topic(); realistic(t);
+    const before = build(t).delivered;
+    t.store.writeDerived(T, 'h1', 'current', { goal: 'Prune the orchard.', trend: 'row three', themes: ['orchard'], basis: 'work-only', disclosure: WORK_ONLY_NOTE }, { ...meta(), status: 'live' });
+    const text = build(t).delivered;
+    expect(text.indexOf(WORK_ONLY_NOTE)).toBeGreaterThan(text.indexOf('--- CURRENT WORK'));
+    expect(text.indexOf(WORK_ONLY_NOTE)).toBeLessThan(text.indexOf('Goal: Prune the orchard.'));
+    const ids = (s: string) => s.match(/^\[#\d+/gm);
+    expect(ids(text)).toEqual(ids(before));
+  });
+
+  it('keeps a work-only summary on its own machine', () => {
+    const put: string[] = [];
+    const store = new LayerStore({ stateDir: topic().stateDir, liveSecrets: () => [], replicate: (r) => { put.push(r.body); return 'emitted'; } });
+    const write = (data: Record<string, unknown>) => store.writeDerived(T, 'h1', 'current', { goal: 'g', ...data }, meta());
+    expect(write({ basis: 'work-only' })).toMatchObject({ written: true, replication: 'not-replicated' });
+    expect(put).toEqual([]);
+    expect(write({})).toMatchObject({ replication: 'emitted' });
+  });
+
   it('names a message that may hold pasted text, and only that one', () => {
     const t = topic();
     opRow(t, 1, 'Build the packet.');
