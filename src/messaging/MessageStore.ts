@@ -637,6 +637,15 @@ export class MessageStore implements IMessageStore {
     return filePath !== null && fs.promises.access(filePath).then(() => true, () => false);
   }
 
+  /**
+   * The ids in the index that begin with these characters, or null when the index knows no message.
+   * The index holds the newest messages only, so an empty answer does not prove that there is none.
+   */
+  async findIdsByStart(start: string): Promise<string[] | null> {
+    const lines = await this.readIndex();
+    return lines.length > 0 ? lines.map(line => line.id).filter(id => id.startsWith(start)) : null;
+  }
+
   /** Read an archived message (archiveEnded), or null. */
   async getArchived(messageId: string): Promise<MessageEnvelope | null> {
     return this.readEnded('archive', messageId);

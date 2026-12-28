@@ -134,6 +134,13 @@ describe('E2E: Messaging lifecycle', () => {
     // The critical assertion: 201 (Created), NOT 503 (feature not available)
     expect(res.status).toBe(201);
     expect(res.body.messageId).toBeDefined();
+
+    // Its first eight characters are enough to read it whole.
+    const read = await request(app)
+      .get(`/messages/${res.body.messageId.slice(0, 8)}`)
+      .set('Authorization', `Bearer ${AUTH_TOKEN}`);
+    expect(read.status).toBe(200);
+    expect(read.body.message.body).toBe('Verifying messaging is wired and alive');
   });
 
   it('messaging stats endpoint returns 200, not 503', async () => {

@@ -147,6 +147,56 @@ describe('Inter-Agent Messaging API routes', () => {
     });
   });
 
+  // ── GET /messages/:id ───────────────────────────────────────────
+
+  describe('GET /messages/:id by the first characters of the number', () => {
+    const read = (number: string) => request(app).get(`/messages/${number}`).set('Authorization', `Bearer ${AUTH_TOKEN}`);
+    const save = async (id: string, body: string) => {
+      const sent = await messageRouter.send(
+        { agent: 'test-agent', session: 'session-1', machine: 'test-machine' },
+        { agent: 'other-agent', session: 'best', machine: 'local' },
+        'info', 'low', 'By number', body,
+      );
+      const envelope = (await messageStore.get(sent.messageId))!;
+      await messageStore.save({ ...envelope, message: { ...envelope.message, id } });
+    };
+
+    it('gives the one letter that begins so, and the same one for its full number', async () => {
+      const id = '0a1b2c3d-1111-4222-8333-444455556666';
+      await save(id, 'the whole text');
+      for (const number of ['0a1b2c3d', '0a1b2c3d-1111-42', id]) {
+        const res = await read(number).expect(200);
+        expect(res.body.message).toMatchObject({ id, body: 'the whole text' });
+      }
+      await request(app).get('/messages/0a1b2c3d').expect(401);
+    });
+
+    it('names two letters that begin alike and gives neither', async () => {
+      const ids = ['0b0b0b0b-1111-4222-8333-444455556666', '0b0b0b0b-2222-4222-8333-444455556666'];
+      for (const id of ids) await save(id, 'secret of one of them');
+      const res = await read('0b0b0b0b').expect(409);
+      expect(res.body.ids).toEqual(ids);
+      expect(JSON.stringify(res.body)).not.toContain('secret of one of them');
+      await read('0b0b0b0b-2').expect(200);
+    });
+
+    it('refuses fewer than eight characters and pattern signs', async () => {
+      for (const number of ['0a1b2c3', '0a1b2c3*', '0a1b2c3.', '%2e%2e%2findex']) await read(number).expect(400);
+    });
+
+    it('says that it cannot tell when the list has no such letter or is missing', async () => {
+      expect((await read('0c0c0c0c').expect(404)).body.error).toContain('Cannot tell: the list of the newest messages has none');
+      const index = path.join(project.stateDir, 'messages', 'index', 'inbox.jsonl');
+      fs.renameSync(index, `${index}.away`);
+      try {
+        expect((await read('0a1b2c3d').expect(404)).body.error).toContain('Cannot tell: the list of the newest messages is not there');
+        await read('0a1b2c3d-1111-4222-8333-444455556666').expect(200);
+      } finally {
+        fs.renameSync(`${index}.away`, index);
+      }
+    });
+  });
+
   // ── POST /messages/send ─────────────────────────────────────────
 
   describe('POST /messages/send', () => {
