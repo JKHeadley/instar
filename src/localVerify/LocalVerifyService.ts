@@ -8461,6 +8461,11 @@ export class LocalVerifyService {
     }
   }
 
+  /** The attempt was sent before this server changed its version or its rules: its result can never count. */
+  private sentByOtherBuild(m: RemoteMarker): boolean {
+    return m.dispatched.verifierVersion !== this.cfg.verifierVersion || m.dispatched.policyHash !== this.policyHash;
+  }
+
   /** Coordinator: drop a reservation. `count` = the attempt was spent; `failure` = it counts toward the peer's breaker. */
   private abandonRemote(entry: QueueEntry, reason: string, o: { failure: boolean; cancel: boolean }): void {
     const m = entry.remote;
@@ -8479,13 +8484,15 @@ export class LocalVerifyService {
     // docs/specs/local-verify-peer-works-through-restart.md C.4: a restart that changed the verifier gives
     // the attempt back, once per entry for its stay in the queue (a new head is a new entry).
     let refunded = false;
-    if (reason === 'lease-changed:verifier' && !entry.peerRefunded) {
+    // The same when the lease stayed and the finished run was refused for this server's own newer version or rules.
+    const refusedForBuild = (reason === 'rejected:verifier-mismatch' || reason === 'rejected:policy-mismatch') && this.sentByOtherBuild(m);
+    if ((reason === 'lease-changed:verifier' || refusedForBuild) && !entry.peerRefunded) {
       entry.remoteAttempts = Math.max(0, (entry.remoteAttempts ?? 1) - 1);
       entry.peerRefunded = true;
       refunded = true;
     }
     this.audit({ event: 'peer-attempt-abandoned', pr: entry.pr, peer: m.machineId, attemptId: m.attemptId, reason,
-      ...(reason.startsWith('lease-changed:') ? { refunded, refunds: entry.peerRefunded ? 1 : 0 } : {}) });
+      ...(refunded || reason.startsWith('lease-changed:') ? { refunded, refunds: entry.peerRefunded ? 1 : 0 } : {}) });
     this.writePeerHold(); // this attempt must stop holding a restart now, not on the next tick
     const peer = this.configuredPeers().find((p) => p.machineId === m.machineId);
     if (o.cancel && peer && this.peerClient) {
@@ -9090,7 +9097,9 @@ export class LocalVerifyService {
               return;
             }
           }
-          if (!waiting && res?.state === 'done' && !entry.kind && !entry.stack && !m.trialReceiptExpected
+          // A result that can never count needs no look at the pull request: it goes straight to its refusal below.
+          const otherBuild = this.sentByOtherBuild(m);
+          if (!waiting && !otherBuild && res?.state === 'done' && !entry.kind && !entry.stack && !m.trialReceiptExpected
               && !m.dispatched.stackPin && entry.baseRefName === 'main') {
             const before = this.peerPrRevision.get(m);
             const open = await this.readFinishedPeerOpen(m, peer, 'completion-open', () => this.seams.isPrOpen(entry.pr), this.now() + 6000).catch(() => null);
@@ -9217,9 +9226,11 @@ export class LocalVerifyService {
           }
           if (why) {
             this.audit({ event: 'peer-record-rejected', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, reason: why });
-            if (disputed) return;
             // A version or policy skew (an attempt that spans an upgrade) is not the peer's fault (SEC-113 D1).
             const skew = why === 'verifier-mismatch' || why === 'policy-mismatch';
+            // A stop asked for before the restart cannot be confirmed by the new version. The run has ended, so it is given up too.
+            const stoppedByOtherBuild = skew && otherBuild && !!m.staleRetiring && !pair && !retiring && m.endpointDigest !== undefined;
+            if (disputed && !stoppedByOtherBuild) return;
             this.abandonRemote(entry, `rejected:${why}`, { failure: !skew, cancel: false });
             return;
           }

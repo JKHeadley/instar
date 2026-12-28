@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-old-run-frees-its-machine",
+  "sessionId": "1d70348d-301c-4813-ab3e-4c238d4c0cd3",
+  "timestamp": "2026-12-28T20:22:13.916Z",
+  "artifactPath": "upgrades/side-effects/group-old-run-frees-its-machine.md",
+  "artifactSha256": "250e0095b96476e5c29b070124c93c4b6877e0dd60123c1080eedc5427a4a42d",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/peerWorksThroughRestart.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It leaves out one question before a refusal that exists already, in one file.",
+  "eli16Path": "upgrades/side-effects/old-run-frees-its-machine.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-old-run-frees-its-machine.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "005172f5e5a50fe93d11d9a5d42bfd5405f072f81a95202ec01940fd6356a806",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T20:22:14.289Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
