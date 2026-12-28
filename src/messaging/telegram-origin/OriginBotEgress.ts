@@ -65,6 +65,13 @@ export function withOriginBotAuthoredText<T>(token: string | null | undefined, t
   return owner.service.hasProducerContext() ? capture()
     : owner.service.runAsUnboundAutomation(owner.producerId, capture);
 }
+/** A message the server adds by itself while a reply is being handled. It goes out as the server's own message with
+ * its own text: inside the reply's scope the duplicate check would compare the reply's text and hold it. */
+export function withOriginBotOwnText<T>(token: string | null | undefined, text: string, send: () => T): T {
+  const owner = token ? owners.get(createHash('sha256').update(token).digest('hex')) : undefined;
+  if (!owner) return send();
+  return owner.service.runAsUnboundAutomation(owner.producerId, () => owner.service.runWithSendPolicyInput(text, undefined, send));
+}
 /** Called after the original payload visibility check, before the only network boundary. */
 export async function dispatchOriginBotEgress(input: {
   method: string; url: string; init: RequestInit; params: Record<string, unknown>; noticeCapability?: object;

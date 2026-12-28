@@ -30,7 +30,7 @@ export const CALLBACK_PREFIX = 'pi:';
 const TOKEN_TTL_MS = 24 * 60 * 60_000; // a button outlives no invite (24 h max)
 
 type Step = 'approve' | 'decline' | 'finish' | 'not-them' | 'own-agent' | 'unpair';
-interface ApprovalPrompt { iid: string; agent: string; owner: string; checkCode: string; exp: string; topicId: number; inviterFp: string }
+interface ApprovalPrompt { iid: string; agent: string; owner: string; checkCode: string; exp: string; topicId: number; inviterFp: string; messageId?: number }
 interface Pending { iid: string; step: Step; exp: number; siblings: string[]; peerFp?: string; prompt?: ApprovalPrompt }
 
 export interface InviteTelegramDeps {
@@ -78,6 +78,8 @@ export interface InviteTelegramDeps {
    * to DegradationReporter: never a silent return or an empty catch (spec §11.8).
    */
   reportUndelivered?: (what: string, reason: string) => void;
+  /** Tells the session of a topic that the invite it posted there got no button. */
+  tellSession?: (topicId: number, text: string) => void;
   /** The lifeline ingress guard is in enforce mode (spec §6.1: observe mode turns Telegram approval off). */
   enforcing: () => boolean;
   /**
@@ -104,6 +106,8 @@ export interface InviteTelegramDeps {
 }
 
 const RESTART_NOTICE_RETRY_MS = 60_000;
+/** A question whose buttons could not be sent is sent again after these waits. */
+const BUTTON_RETRY_MS = [5_000, 30_000];
 const FINISH_ASKED_AGAIN = 'I restarted, so the buttons of my earlier question no longer work. Here it is again. ';
 
 /** "Tue, 3:40 PM PDT" in the operator's zone when known and valid, else "Tue 22:40 UTC". */
@@ -243,6 +247,22 @@ export class PairingInviteTelegram {
 
   private later(fn: () => void, ms: number): void {
     (this.deps.schedule ?? ((f: () => void, wait: number) => { setTimeout(f, wait).unref?.(); }))(fn, ms);
+  }
+
+  /**
+   * Sends a question again that could not be sent, with the SAME buttons: if an earlier try did arrive,
+   * the duplicate check knows them. Stops when the question is over; `gaveUp` runs after the last try.
+   */
+  private sendButtonsLater(topicId: number, text: string, buttons: Array<{ text: string; data: string }>, gaveUp: () => void, waits = BUTTON_RETRY_MS): void {
+    const [wait, ...rest] = waits;
+    if (wait === undefined) {
+      try { gaveUp(); } catch (err) { this.reportUndelivered('word about missing buttons', err instanceof Error ? err.message : String(err)); }
+      return;
+    }
+    this.later(() => {
+      if (!this.tokens.has(buttons[0].data.slice(CALLBACK_PREFIX.length))) return;
+      this.deps.send(topicId, text, buttons).catch(() => this.sendButtonsLater(topicId, text, buttons, gaveUp, rest));
+    }, wait);
   }
 
   /**
@@ -425,24 +445,34 @@ export class PairingInviteTelegram {
     const agent = String(r.claimedAgent ?? ''), owner = String(r.claimedOwner ?? '');
     const pending = this.deps.flow.listPendingAccepts().find((x) => x.iid === String(r.iid));
     const exp = pending?.exp ?? '';
+    // The same Telegram message handed over twice is one question; forwarded anew it is a new one.
+    const open = this.approvalPrompts.get(String(r.iid));
+    if (open && m.messageId !== undefined && open.messageId === m.messageId && open.topicId === m.topicId) return { outcome: 'awaiting-approval', refused: false };
     for (const [token, value] of this.tokens) if (value.iid === String(r.iid) && (value.step === 'approve' || value.step === 'decline')) this.tokens.delete(token);
     try { this.deps.topics?.set(String(r.iid), m.topicId, 'recipient', exp, m.messageId); } catch { /* @silent-fallback-ok — notices fall back to the Lifeline topic */ }
-    const prompt: ApprovalPrompt = { iid: String(r.iid), agent, owner, checkCode: String(pending?.checkCode ?? r.checkCode), exp, topicId: m.topicId, inviterFp: String(pending?.inviterFp ?? '') };
+    const prompt: ApprovalPrompt = { iid: String(r.iid), agent, owner, checkCode: String(pending?.checkCode ?? r.checkCode), exp, topicId: m.topicId, inviterFp: String(pending?.inviterFp ?? ''), messageId: m.messageId };
     this.approvalPrompts.set(prompt.iid, prompt);
     await this.sendApprovalPrompt(prompt);
     return { outcome: 'awaiting-approval', refused: false };
   }
 
-  /** Asks the question with new buttons, in the topic where it began. The buttons belong to this question and end with the invite. */
+  /**
+   * Asks the question with new buttons, in the topic where it began. The buttons belong to this question and end with
+   * the invite. Throws when the first try fails; the later tries go on by themselves.
+   */
   private async sendApprovalPrompt(prompt: ApprovalPrompt): Promise<void> {
     const inviteEnds = Date.parse(prompt.exp);
     const t = this.mint(prompt.iid, ['approve', 'decline'], undefined, Number.isFinite(inviteEnds) ? inviteEnds : undefined, prompt);
-    await this.deps.send(
-      prompt.topicId,
-      `Pair with the agent that calls itself "${prompt.agent}"${prompt.owner ? `, which says it belongs to ${prompt.owner}` : ''}? `
-        + `Only approve if you know who sent you this. Check code (optional, to read to them): ${prompt.checkCode}`,
-      [{ text: 'Approve', data: t.approve }, { text: 'Decline', data: t.decline }],
-    );
+    const text = `Pair with the agent that calls itself "${prompt.agent}"${prompt.owner ? `, which says it belongs to ${prompt.owner}` : ''}? `
+      + `Only approve if you know who sent you this. Check code (optional, to read to them): ${prompt.checkCode}`;
+    const buttons = [{ text: 'Approve', data: t.approve }, { text: 'Decline', data: t.decline }];
+    try { await this.deps.send(prompt.topicId, text, buttons); } catch (err) {
+      this.sendButtonsLater(prompt.topicId, text, buttons, () => {
+        this.forgetPrompt(prompt);
+        void this.post(prompt.iid, `I could not show the buttons for pairing with "${prompt.agent}". Forward the invite again, or use the dashboard. ${this.dashboardLine('Decide on this pairing', PAIRING_PAGE_ROUTE)}`, 'approval buttons');
+      });
+      throw err;
+    }
   }
 
   /** Is this still the open question? A repost makes a new one; the invite behind it must be the same and not over. */
@@ -522,7 +552,6 @@ export class PairingInviteTelegram {
     if (unsent && askAgain) {
       if (!this.stillSameQuestion(unsent)) this.forgetPrompt(unsent);
       else try { await this.sendApprovalPrompt(unsent); } catch (err) {
-        this.forgetPrompt(unsent);
         this.reportUndelivered('fresh approval buttons', err instanceof Error ? err.message : String(err));
       }
     }
@@ -536,8 +565,11 @@ export class PairingInviteTelegram {
     return own ?? this.deps.operatorTopicId();
   }
 
-  /** Post a pairing message for `iid`. A message that cannot be delivered is reported, never dropped silently. */
-  private async post(iid: string | undefined, text: string, what: string, buttons?: Array<{ text: string; data: string }>, outcome = false): Promise<boolean> {
+  /**
+   * Post a pairing message for `iid`. A message that cannot be delivered is reported, never dropped silently.
+   * With `gaveUp` a question with buttons is also sent again on its own (sendButtonsLater).
+   */
+  private async post(iid: string | undefined, text: string, what: string, buttons?: Array<{ text: string; data: string }>, outcome = false, gaveUp?: () => void): Promise<boolean> {
     const topic = this.topicFor(iid);
     if (topic === undefined) {
       this.reportUndelivered(what, 'this invite has no topic and the agent has no Lifeline topic to fall back to');
@@ -549,6 +581,7 @@ export class PairingInviteTelegram {
       return true;
     } catch (err) {
       this.reportUndelivered(what, `sending to ${topicRef(topic)} failed: ${err instanceof Error ? err.message : String(err)}`);
+      if (buttons?.length && gaveUp) this.sendButtonsLater(topic, text, buttons, gaveUp);
       return false;
     }
   }
@@ -579,7 +612,10 @@ export class PairingInviteTelegram {
       if (!this.deps.flow.preauthorizeFinish || !this.deps.enforcing() || this.ownAgentOffered.has(iid)) return;
       this.ownAgentOffered.add(iid);
       const t = this.mint(iid, ['own-agent']);
-      await this.post(iid, OWN_AGENT_PROMPT, 'own-agent offer', [{ text: OWN_AGENT_BUTTON, data: t['own-agent'] }]);
+      await this.post(iid, OWN_AGENT_PROMPT, 'own-agent offer', [{ text: OWN_AGENT_BUTTON, data: t['own-agent'] }], false, () => {
+        this.ownAgentOffered.delete(iid); // posted again, it is offered again
+        this.deps.tellSession?.(topicId, `The pairing invite you posted in this topic has no "${OWN_AGENT_BUTTON}" button: it could not be sent. The invite itself works; the owner is asked to tap Finish when the other agent accepts. Say so if they wait for the button.`);
+      });
     } catch (err) {
       this.reportUndelivered('invite topic record', err instanceof Error ? err.message : String(err));
     }
@@ -607,7 +643,9 @@ export class PairingInviteTelegram {
       const text = `${this.finishText(e)} Check code (optional): ${e.checkCode}`;
       this.finishAsked.add(e.iid);
       if (this.deps.enforcing()) {
-        await this.post(iid, text, 'finish prompt', this.finishButtons(e.iid));
+        await this.post(iid, text, 'finish prompt', this.finishButtons(e.iid), false, () => {
+          void this.post(iid, `I could not show the buttons for finishing the pairing with "${e.claimedAgent}". ${this.dashboardLine('Finish it', PAIRING_PAGE_ROUTE)}`, 'finish buttons');
+        });
       } else {
         await this.post(iid, `${text} ${this.offLine()} ${this.dashboardLine('Finish it', PAIRING_PAGE_ROUTE)}`, 'finish prompt');
       }

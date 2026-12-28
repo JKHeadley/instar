@@ -22,13 +22,15 @@ const own = createInvite({ identityPubHex: crypto.randomBytes(32).toString('hex'
 const OWN_MSG = inviteMessage(own);
 const OTHER_IID = 'cd'.repeat(16);
 
-function setup(opts: { failApproval?: boolean; operatorTopic?: number | undefined; failSend?: boolean; enforcing?: boolean; noTopics?: boolean } = {}) {
+function setup(opts: { failApproval?: boolean; operatorTopic?: number | undefined; failSend?: boolean; failButtons?: () => boolean; enforcing?: boolean; noTopics?: boolean } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pit-notices-'));
   const topics = new PairingTopicStore(dir);
   const sent: Array<{ topicId: number; text: string; inboundMessageId?: string; buttons?: Array<{ text: string; data: string }> }> = [];
   const answers: string[] = [];
   const reports: Array<{ what: string; reason: string }> = [];
   const calls: string[] = [];
+  const timers: Array<() => void> = [];
+  const told: Array<{ topicId: number; text: string }> = [];
   const events = new EventEmitter();
   const inviteEnds = new Date(Date.now() + 3600_000).toISOString(); // fixed, as the engine keeps it
   const tg = new PairingInviteTelegram({
@@ -49,7 +51,7 @@ function setup(opts: { failApproval?: boolean; operatorTopic?: number | undefine
     },
     events,
     send: async (topicId, text, buttons, inboundMessageId) => {
-      if (opts.failSend) throw new Error('telegram down');
+      if (opts.failSend || (buttons && opts.failButtons?.())) throw new Error('telegram down');
       sent.push({ topicId, text, buttons, inboundMessageId });
     },
     answer: async (_id, text) => { answers.push(text); },
@@ -60,8 +62,12 @@ function setup(opts: { failApproval?: boolean; operatorTopic?: number | undefine
     topics: opts.noTopics ? undefined : topics,
     ownOpenInvite: (iid) => (iid === own.iid ? { exp: own.exp } : null),
     reportUndelivered: (what, reason) => { reports.push({ what, reason }); },
+    schedule: (fn) => { timers.push(fn); },
+    tellSession: (topicId, text) => { told.push({ topicId, text }); },
   });
-  return { tg, sent, answers, reports, calls, events, topics, dir };
+  /** Runs every waiting retry until none is left. */
+  const retry = async () => { while (timers.length) { timers.shift()!(); await tick(); } };
+  return { tg, sent, answers, reports, calls, events, topics, dir, told, retry };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -168,6 +174,51 @@ describe('PairingInviteTelegram — handshake notices', () => {
     const raw = fs.readFileSync(path.join(dir, 'threadline', 'pairing-topics.json'), 'utf-8');
     expect(raw).not.toContain(own.secret);
     expect((fs.statSync(path.join(dir, 'threadline', 'pairing-topics.json')).mode & 0o777)).toBe(0o600);
+  });
+
+  it('an own-agent button that could not be sent is sent again; if it stays unsent the posting session hears it and a new post offers it again', async () => {
+    let fails = 1;
+    const once = setup({ failButtons: () => fails-- > 0 });
+    await once.tg.noteOutboundInvite(`Send: ${OWN_MSG}`, 88);
+    expect(once.sent).toEqual([]);
+    await once.retry();
+    expect(once.sent.map((m) => m.text)).toEqual([OWN_AGENT_PROMPT]);
+    expect(once.told).toEqual([]);
+
+    let down = true;
+    const never = setup({ failButtons: () => down });
+    await never.tg.noteOutboundInvite(`Send: ${OWN_MSG}`, 88);
+    await never.retry();
+    expect(never.told).toEqual([{ topicId: 88, text: expect.stringContaining(OWN_AGENT_BUTTON) }]);
+    down = false;
+    await never.tg.noteOutboundInvite(`Send: ${OWN_MSG}`, 88);
+    expect(never.sent.map((m) => m.text)).toEqual([OWN_AGENT_PROMPT]);
+  });
+
+  it('Approve buttons that could not be sent are sent again, working; if they stay unsent the topic is told', async () => {
+    const forward = { text: `fwd ${OWN_MSG}`, topicId: 61, fromUserId: OWNER, verified: true, messageId: 5 };
+    let fails = 1;
+    const once = setup({ failButtons: () => fails-- > 0 });
+    await expect(once.tg.onForwardedInvite(forward)).rejects.toThrow('telegram down');
+    await once.retry();
+    expect(once.sent).toHaveLength(1);
+    await once.tg.onCallback({ callbackQueryId: 'q', data: once.sent[0].buttons![0].data, fromUserId: OWNER, chatId: '-100', verified: true });
+    expect(once.calls).toContain(`approve:${OTHER_IID}`);
+
+    const never = setup({ failButtons: () => true });
+    await expect(never.tg.onForwardedInvite(forward)).rejects.toThrow('telegram down');
+    await never.retry();
+    expect(never.sent).toEqual([expect.objectContaining({ topicId: 61, inboundMessageId: '5', text: expect.stringContaining('could not show the buttons') })]);
+  });
+
+  it('the same forwarded message handed over twice is asked once; forwarded anew it is asked again', async () => {
+    const { tg, sent } = setup();
+    const forward = { text: `fwd ${OWN_MSG}`, topicId: 61, fromUserId: OWNER, verified: true, messageId: 5 };
+    await tg.onForwardedInvite(forward);
+    await tg.onForwardedInvite(forward);
+    expect(sent).toHaveLength(1);
+    await tg.onForwardedInvite({ ...forward, messageId: 6 });
+    expect(sent).toHaveLength(2);
   });
 
   it('the owner\'s tap pre-authorizes the Finish; a tap by anyone else does not', async () => {
