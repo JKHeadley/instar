@@ -1673,6 +1673,7 @@ export class LeaseCoordinator {
           && (view.lease.holder !== this.selfMachineId || view.epoch > this.bootReclaim.lease.epoch)) {
         this.finishReclaim('superseded', 'none', null);
       }
+      if (view.lease?.holder === this.selfMachineId && this.rivalKeepsUsOut(view.epoch)) return false;
       const decision = this.fl.canAcquire(view.lease, dead, this.now(), this.staleHolderOpts(view.lease), undefined, this.d.belowFenceHolders?.());
       if (!decision.can) {
         this.log(`acquire skipped: ${decision.reason}`);
@@ -1960,9 +1961,14 @@ export class LeaseCoordinator {
     return true;
   }
 
+  /** Not holding, while another machine holds the same number: no way back until its lease ends. */
+  private rivalKeepsUsOut(epoch: number): boolean {
+    return this.liveOtherHolderAtSameEpoch(epoch) !== null && !this.holdsLease();
+  }
+
   async renew(): Promise<boolean> {
     const view = this.effectiveView();
-    if (!view.lease || view.lease.holder !== this.selfMachineId) return false;
+    if (!view.lease || view.lease.holder !== this.selfMachineId || this.rivalKeepsUsOut(view.epoch)) return false;
     // A holder never reaches acquireIfEligible's release once something keeps renewing it.
     if (this.d.isLeaseEligible && !this.d.isLeaseEligible()) {
       await this.relinquishAndBroadcast('identity-not-provisioned: a live sibling holds the agent identity');
@@ -2116,6 +2122,7 @@ export class LeaseCoordinator {
     if (this.suspended && this.suspendedByRenewal !== renewed) return;
     if (generation !== this.relinquishGeneration) return;
     if (this.fl.isExpired(renewed, this.now())) return;
+    if (this.bootReclaimPending() ? this.reclaimSuperseded(renewed.epoch) : this.rivalKeepsUsOut(renewed.epoch)) return;
     const view = this.effectiveView();
     if (!view.lease || view.lease.holder !== this.selfMachineId || view.lease.released) return;
     if (view.epoch !== renewed.epoch || this.higherEpochEvidence() > renewed.epoch) return;
@@ -2624,10 +2631,7 @@ export class LeaseCoordinator {
     if (!r || r.verdict !== null || !view.lease) return false;
     const transport = this.d.tunnel;
     // Superseded: a newer epoch, or a live lease at this epoch held by another machine (effectiveView masks it).
-    if (this.newerViewThanBootRecord() || this.liveOtherHolderAtSameEpoch(view.epoch)) {
-      this.finishReclaim('superseded', 'none', null);
-      return false;
-    }
+    if (this.reclaimSuperseded(view.epoch)) return false;
     const known = transport?.knownPeerIds?.() ?? [];
     if (known.length === 0 || !transport) {
       // Nobody to ask: a medium confirms (zero peers → broadcast resolves true), as today.
@@ -2639,7 +2643,7 @@ export class LeaseCoordinator {
       // so a peer that answers at once confirms the lead inside the boot's own lease initialisation.
       try { await this.pullFromPeers(); } catch { /* @silent-fallback-ok: an unreachable peer is judged by the round rule below */ }
       round = transport.currentPullRound?.() ?? { round: 0, startedAtMs: 0 };
-      if (round.round === 0) return false;
+      if (round.round === 0 || this.reclaimSuperseded(view.epoch)) return false;
     }
     const probes = transport.probeHistory?.() ?? new Map<string, PeerProbeRecord>();
     const answers = transport.verifiedAnswers?.() ?? new Map<string, { lease: LeaseRecord | null; atMs: number; round: number }>();
@@ -2675,13 +2679,21 @@ export class LeaseCoordinator {
     return false; // live peers that have not answered yet: wait for the next round
   }
 
-  private liveOtherHolderAtSameEpoch(epoch: number): boolean {
+  /** The machine whose own live, signed lease carries this same number, or null. */
+  private liveOtherHolderAtSameEpoch(epoch: number): string | null {
     for (const [peerId, rec] of this.peerLeaseObservations()) {
       const l = rec.lease;
       if (!l || l.holder === this.selfMachineId || l.holder !== peerId || l.released) continue;
-      if (l.epoch === epoch && !this.fl.isExpired(l, this.now()) && this.fl.verifyLease(l)) return true;
+      if (l.epoch === epoch && !this.fl.isExpired(l, this.now()) && this.fl.verifyLease(l)) return peerId;
     }
-    return false;
+    return null;
+  }
+
+  /** A reclaim ends the moment another holder is seen: a newer number, or a live rival at this one. */
+  private reclaimSuperseded(epoch: number): boolean {
+    if (!this.newerViewThanBootRecord() && !this.liveOtherHolderAtSameEpoch(epoch)) return false;
+    this.finishReclaim('superseded', 'none', null);
+    return true;
   }
 
   /** The reclaim's renewal: TTL expiry (or the window if an episode is already open), confirmed by a medium or as a survivor hold. */
@@ -2696,7 +2708,8 @@ export class LeaseCoordinator {
     let confirmed: boolean;
     if (this.d.tunnel) {
       confirmed = await this.d.tunnel.broadcast(renewed, () => this.adoptLateRenewal(renewed, generation)).catch(() => false); // @silent-fallback-ok: an unanswered broadcast is an unconfirmed renewal; the caller treats false as not renewed
-      if (generation !== this.relinquishGeneration) return false;
+      // The rival may have answered while the broadcast was out.
+      if (generation !== this.relinquishGeneration || this.reclaimSuperseded(view.epoch)) return false;
     } else {
       confirmed = this.d.store.refresh(renewed);
     }
@@ -2759,6 +2772,11 @@ export class LeaseCoordinator {
     const r = this.bootReclaim;
     if (!r || r.verdict !== null) return;
     r.verdict = verdict;
+    if (verdict === 'superseded') {
+      // The copy in memory goes too, and a confirmation still on its way counts for nothing.
+      if (this.selfIssued && this.selfIssued.epoch <= r.lease.epoch) this.selfIssued = null;
+      this.relinquishGeneration++;
+    }
     if (verdict === 'confirmed' && renewed) {
       this.postRestartRenewals = { epoch: renewed.epoch, reclaimedAtMono: this.monotonicNow(), remaining: 3 };
       featureEvidence.record('multiMachine.postRestartRenewal', {
@@ -2785,7 +2803,7 @@ export class LeaseCoordinator {
       this.log(`lease-continuity: the window of the lease this machine held before its planned restart ran out (boot ${ms ?? 'unknown'} ms against a ${meta?.windowMs ?? 'unknown'} ms window) before a peer answered; today's lapsed path applies.`);
     } else if (verdict === 'superseded') {
       const view = this.effectiveView();
-      const holder = view.lease?.holder ?? 'unknown';
+      const holder = this.liveOtherHolderAtSameEpoch(view.epoch) ?? view.lease?.holder ?? 'unknown';
       this.log(`lease-continuity: the lease this machine held before its planned restart was superseded by epoch ${view.epoch}, now held by ${holder}; this machine adopts it and discards its continuity record.`);
       featureEvidence.record('multiMachine.takeoverReadyPool', {
         kind: 'fired',

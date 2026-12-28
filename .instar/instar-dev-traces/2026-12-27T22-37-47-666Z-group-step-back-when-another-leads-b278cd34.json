@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-step-back-when-another-leads",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T22:37:47.666Z",
+  "artifactPath": "upgrades/side-effects/group-step-back-when-another-leads.md",
+  "artifactSha256": "2fd88ed2456b230c0f378ce5906ce88d78d3b7a1adb7ef99904e017ebd43da5e",
+  "coveredFiles": [
+    "src/core/LeaseCoordinator.ts",
+    "tests/unit/LeaseCoordinator-plannedRestartContinuity.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It decides which machine leads. It can only make a machine step back. No setting and no stored form changes.",
+  "eli16Path": "upgrades/side-effects/step-back-when-another-leads.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-step-back-when-another-leads.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "56c049c7b77bc170877d38d62dc9f63a577c55f5f3c445c38d867319dd279c6a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T22:37:47.900Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
