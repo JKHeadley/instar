@@ -1667,10 +1667,9 @@ export interface RelationshipManagerConfig {
   /** Maximum recent interactions to keep per relationship */
   maxRecentInteractions: number;
   /**
-   * Optional LLM intelligence for judgment calls (identity resolution,
-   * duplicate detection, merge decisions). When absent, falls back to
-   * string-based heuristics. When present, heuristics narrow candidates
-   * and the LLM makes the final call.
+   * Optional LLM intelligence that confirms suspected duplicate records.
+   * When absent, suspected duplicates are returned unconfirmed. It never
+   * decides whose record a message belongs to.
    */
   intelligence?: IntelligenceProvider;
 }

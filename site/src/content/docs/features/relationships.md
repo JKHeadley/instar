@@ -7,7 +7,7 @@ Every person the agent interacts with gets a relationship record that grows over
 
 ## What Gets Tracked
 
-- **Cross-platform resolution** -- Same person on Telegram and email? Merged automatically
+- **Cross-platform records** -- Several channels of one person can be linked to one record. The same name alone never links them
 - **Significance scoring** -- Derived from frequency, recency, and depth of interaction
 - **Themes** -- What you typically discuss with this person
 - **Arc summary** -- The story of your relationship over time

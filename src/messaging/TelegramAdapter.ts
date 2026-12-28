@@ -16,6 +16,7 @@ import { NotificationSelectivityGate, QuietRecordedError, requireTelegramDeliver
 import type { OutboundEnvelope, QuietReceipt } from './NotificationSelectivityGate.js';
 /** cos-owner-decision-delivery: trusted owner offers; profile proposals use their own registered producer. */
 const OWNER_DECISION_ENVELOPE: OutboundEnvelope = Object.freeze({ origin: 'automated', category: 'owner-decision', sourceContext: 'owner-decision-offer' });
+const PAIRING_QUESTION_ENVELOPE: OutboundEnvelope = Object.freeze({ ...OWNER_DECISION_ENVELOPE, sourceContext: PAIRING_QUESTION_SOURCE });
 import { TelegramOriginHoldError, OriginForwardSettledLocallyError, relayNothingPrepared, sessionAuthored, type HubNoticeClass } from './telegram-origin/types.js';
 import { hubRepostDecision, type HubRepostState } from './telegram-origin/TokenlessNoticeBrakes.js';
 import { consolePageUrl } from '../server/dashboardPaths.js';
@@ -38,7 +39,8 @@ import { verifiedChannelIdentity, nameIdsInText } from './shared/channelIdentity
 import { LogLineCounter } from './shared/LogLineCounter.js';
 import { assertTelegramPayloadVisible, InvisiblePayloadRefusedError } from './invisible-payload.js';
 import { telegramFetch } from './telegram-egress.js';
-import { withOriginBotAuthoredText } from './telegram-origin/OriginBotEgress.js';
+import { withOriginBotAuthoredText, withOriginBotOwnText } from './telegram-origin/OriginBotEgress.js';
+import { PAIRING_QUESTION_SOURCE } from './telegram-origin/OriginContentDedup.js';
 import { multipartFileName, multipartMediaType, telegramGroupTypes, telegramKindFor, telegramMethodFor, type TelegramMediaKind } from './telegramMedia.js';
 import path from 'node:path';
 import type { MessagingAdapter, Message, OutgoingMessage, UserChannel, IntelligenceProvider, IngressPosition } from '../core/types.js';
@@ -1517,17 +1519,21 @@ export class TelegramAdapter implements MessagingAdapter {
    * Pairing by invite (docs/specs/a2a-pairing-invite-link.md §6.1): a prompt in a topic with one
    * row of buttons. callback_data is `pi:<24 hex>` (27 bytes, under Telegram's 64). The tap is
    * judged by PairingInviteTelegram in the callback route, never here.
+   *
+   * The sentence is the same for every invitation, so for these the duplicate check also compares the
+   * buttons, which are new for each question. The same buttons twice are one question, already there.
    */
   async sendPairingPrompt(topicId: number, text: string, buttons: Array<{ text: string; data: string }>): Promise<number | null> {
     try {
-      const result = await withNotificationEnvelope(OWNER_DECISION_ENVELOPE, () => this.apiCall('sendMessage', {
+      const result = await withOriginBotOwnText(this.config.token, text, () => withNotificationEnvelope(PAIRING_QUESTION_ENVELOPE, () => this.apiCall('sendMessage', {
         chat_id: this.config.chatId,
         message_thread_id: isGeneralTopic(topicId) ? undefined : topicId,
         text,
         reply_markup: { inline_keyboard: [buttons.map((b) => ({ text: b.text, callback_data: b.data }))] },
-      })) as { message_id: number };
+      }))) as { message_id: number };
       return result.message_id;
     } catch (err) {
+      if (err instanceof TelegramOriginHoldError && err.reason === 'duplicate-content') return 0; // this very question is already in the topic
       // @silent-fallback-ok — not silent: returns null, and the caller (PairingInviteTelegram.send) throws on null
       console.warn(`[telegram] sendPairingPrompt failed: ${err instanceof Error ? err.message : String(err)}`);
       return null;

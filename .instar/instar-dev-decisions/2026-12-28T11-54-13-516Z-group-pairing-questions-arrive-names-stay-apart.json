@@ -1,0 +1,135 @@
+{
+  "ts": "2026-12-28T11:54:13.516Z",
+  "slug": "group-pairing-questions-arrive-names-stay-apart",
+  "headCommit": "e670111ebd7e4617e6d3ed82af84c13d3840c2ff",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 288,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/RelationshipManager.ts",
+      "src/core/types.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/telegram-origin/OriginBotEgress.ts",
+      "src/messaging/telegram-origin/OriginContentDedup.ts",
+      "src/server/routes.ts",
+      "src/threadline/PairingInviteTelegram.ts"
+    ],
+    "addedLines": 119,
+    "deletedLines": 169
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "06c5a84fd17311a6c5fe147b9171373079050a46d6353471b4e83890f7942150",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One text of its own for each question, one state that the health page reads already, and one lookup less.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T11-53-34-444Z-group-pairing-questions-arrive-names-stay-apart-3962a44b.json",
+      "hash": "6e1c9318f440d6793d06aa5a4d4d174d89990e89",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-pairing-questions-arrive-names-stay-apart.md",
+      "hash": "c8e564168d623f7611f6ef9a2a5538e961c1d46d",
+      "stagedHash": "c8e564168d623f7611f6ef9a2a5538e961c1d46d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 95
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/RelationshipManager.ts",
+        "added": 4,
+        "deleted": 132,
+        "baseBlob": "3781badb76d2406042d5dca42e23a86eb4621043",
+        "stagedBlob": "a8624fd1d950ae9302a72d5d3a7e97d3cd7102e8"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 3,
+        "deleted": 4,
+        "baseBlob": "fdf311d8d4f820e4a6e7556601ef54239cbb9b3d",
+        "stagedBlob": "e914ff9d1dd2e603620dffb4f213c6da4a3af44e"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "105d3e479fc1554dd5b756ca0d7ba18eb775979f",
+        "stagedBlob": "b80c8ea780af251a9971162bdd5d503366eba5f8"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginBotEgress.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "20f492da95260224e90c9d86944cbc34781069a2",
+        "stagedBlob": "57523588237f691b3f8a44bfafa2f5528eb8b3fb"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginContentDedup.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "92e3eb3873715f21e6042ce6539875134c749363",
+        "stagedBlob": "f979880e9c0af1d9acc51506b9ab645cadc6c150"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 19,
+        "deleted": 12,
+        "baseBlob": "b1a903b39608947770c8d904c5a90d7ea9f10d1e",
+        "stagedBlob": "c33d1dc39c5df310ba46c2665539c5cb9bc35798"
+      },
+      {
+        "path": "src/threadline/PairingInviteTelegram.ts",
+        "added": 68,
+        "deleted": 15,
+        "baseBlob": "73fcbb4183b8748cd6ff4819e381c844fa677373",
+        "stagedBlob": "aee888b0c4902c8412fe9ed38e92048f47a26959"
+      }
+    ]
+  }
+}
