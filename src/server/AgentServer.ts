@@ -28,7 +28,8 @@ import { approverClaimLive, declineApproverClaimTap, isApproverClaimNonce, unvou
 import { approverPresenceKey, ensureApproverMigration, setKeptDevicesNotice, mayApprove, readApproverState, tightenApproverCutoff, verifyApproverPresence } from './mobileApprover.js';
 import { bootReadiness } from './BootReadiness.js';
 import { ownerTreeProjectMembership } from '../core/ownerTreeProjectMembership.js';
-import { cardPlacementsFromBoard, projectSuggestionSources } from '../core/workFrontDoorsGraph.js';
+import { cardPlacementsFromBoard, openAfterClosing, projectSuggestionSources } from '../core/workFrontDoorsGraph.js';
+import { readRegistryTopics } from './workProjectsRoutes.js';
 import { createPairingOutcomeNotice } from './pairingOutcomeNotice.js';
 import {GraphSourceInventoryBinding} from './GraphSourceInventoryBinding.js';
 import { stopSlackConversation } from '../core/slackConversationStop.js';
@@ -9227,8 +9228,8 @@ export class AgentServer {
     // The projects registry places a project's own Telegram topic in the tree (read-only; no Chief of Staff tracking).
     // A project the Chief of Staff has closed stays out, also while its registry record still says active.
     const graphRegistryProjects = () => {
-      const closed = options.chiefOfStaffLoop?.closedProjects?.() ?? new Set<string>();
-      return options.initiativeTracker ? options.initiativeTracker.list({ kind: 'project' }).filter((p) => !closed.has(`telegram:${String(p.telegramTopicId)}`)) : [];
+      const rows = options.initiativeTracker?.list({ kind: 'project' }) ?? [];
+      return rows.filter(openAfterClosing(rows, options.chiefOfStaffLoop?.closedProjects?.() ?? new Map()));
     };
     // Membership takes the registry keys from the same project list the tree places (one registry read a response).
     const graphProjectMembership = (refs: readonly import('../core/conversationGraph.js').ConversationRef[], registryProjects?: ReadonlySet<string>) =>
@@ -10707,7 +10708,11 @@ export class AgentServer {
     const projectKeyFor = (candidates: string[]): string | null => {
       let rows: Array<{ conversationKey: string }> = [];
       try { rows = cos?.projectsSummary() ?? []; } catch { /* @silent-fallback-ok: an unreadable project list puts the card in General, which the agent can move */ rows = []; }
-      const keys = new Set(rows.map((r) => r.conversationKey));
+      // The same join as the Work page: a project of the registry that nobody tracks is a project too.
+      const cosTopic = this.state.get<number>('chief-of-staff-topic');
+      const registry = readRegistryTopics({ tracker: options.initiativeTracker ?? null, topicName: () => null, otherMachine: () => false,
+        chiefOfStaffTopicId: typeof cosTopic === 'number' ? cosTopic : null, closedProjects: () => cos?.closedProjects?.() ?? new Map() }).topics;
+      const keys = new Set([...rows, ...registry].map((r) => r.conversationKey));
       return candidates.find((k) => keys.has(k)) ?? null;
     };
     const teamPeople = () => pairing.teamLog()?.state().people ?? new Map<string, { personKey: string; links: Record<string, string | number> }>();

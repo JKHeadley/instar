@@ -47,3 +47,5 @@ Nothing new. Justin approved the spec with option C on 2026-11-15; the board's a
 **Projects you started again (26 December).** Such a project says so behind its state: "Restarted by you" and the day, until it is paused or done. And the line "could not be handed to the agent" no longer counts cards that are held back on purpose.
 
 **Paused projects (26 December).** Projects at rest were missing from the list, so nobody could choose there which one starts again. Now they stand in one closed line at the end, "Paused" with their number. Open it and each project shows its name and since when it rests. For older pauses the day was never written down; the row says so until somebody enters it.
+
+**One list for the cards too (27 December).** A request card learned its project only from the short list of projects that are checked. For all other projects the card had no project, although the chat clearly belonged to one. Now the card uses the same list as the Work page. And a chat can hold more than one goal: finishing one of them no longer makes the whole project vanish from the list while another goal is still open.

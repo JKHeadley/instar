@@ -347,6 +347,16 @@ Closing a project ends its tracking but leaves its registry record active, so
 a topic whose tracking was closed gets no such row. Reopening brings the tracked
 row back. A registry record made after the closing is a new start and is shown,
 and so is one without a readable date.
+A closing ends ONE goal. Where the topic holds several registry projects, the
+one the closing names is marked completed and the others stay: the topic keeps
+its row while any of its goals is active or paused. A goal finished before the
+closing does not count as one of several. A goal linked under another
+active project of the same topic (`parentProjectId`) is that project's work and
+no second project, on this list and in the chat tree.
+A new request card and the project name on a card use this same list: a card
+whose conversation holds a registry project belongs to that project, tracked or
+not. Which projects may have an app, and every approval, still go by the
+projects the owner confirmed.
 If the closings cannot be read, the topics stay and the gap is named.
 A finished card whose project is not in the list is left out of the cards in no
 project; the board keeps it under Done. An open card of such a project stays there.

@@ -82,18 +82,38 @@ export function treeProjects(sources: Array<{ ref: ConversationRef; title: strin
 }
 
 /** The slice of a projects-registry row this needs (an InitiativeTracker project satisfies it). */
-export interface RegistryProjectRow { title?: unknown; description?: unknown; status?: unknown; kind?: unknown; telegramTopicId?: unknown; createdAt?: unknown; pausedAt?: unknown }
+export interface RegistryProjectRow { title?: unknown; description?: unknown; status?: unknown; kind?: unknown; telegramTopicId?: unknown; createdAt?: unknown; pausedAt?: unknown; updatedAt?: unknown; id?: unknown; parentProjectId?: unknown }
+
+/**
+ * Whether a registry record is still open after the closings in the Chief of Staff's record. A closing ends ONE goal.
+ * With one goal in the conversation it is that one; with several nobody can say which, so none is hidden (a goal the
+ * closing names is marked completed in the registry itself, so after it). A goal that was finished before the closing
+ * was no open goal then and does not count. A record made after the closing is a new start.
+ */
+export function openAfterClosing(projects: readonly RegistryProjectRow[], closed: ReadonlyMap<string, number>): (row: RegistryProjectRow) => boolean {
+  const before = (row: RegistryProjectRow) => {
+    const at = closed.get(`telegram:${registryTopicId(row.telegramTopicId)}`);
+    return at !== undefined && Date.parse(String(row.createdAt)) <= at; // no readable date: a new start
+  };
+  const finishedBefore = (row: RegistryProjectRow) => row.status === 'completed' && Date.parse(String(row.updatedAt)) < closed.get(`telegram:${registryTopicId(row.telegramTopicId)}`)!;
+  const goals = new Map<number | null, number>();
+  for (const row of projects) if (row.status !== 'archived' && before(row) && !finishedBefore(row)) goals.set(registryTopicId(row.telegramTopicId), (goals.get(registryTopicId(row.telegramTopicId)) ?? 0) + 1);
+  return (row) => !before(row) || (goals.get(registryTopicId(row.telegramTopicId)) ?? 0) > 1;
+}
 
 /**
  * The registry's active projects by Telegram topic: topic id → their titles. One rule for the tree and the Work
  * list. Leaves out other statuses, a project without a topic, and the excluded topic (the Chief of Staff's own).
+ * A goal linked under another active project of the same topic is that project's work, not a second project.
  */
 export function activeRegistryTopics(rows: readonly RegistryProjectRow[], excludeTopicId: number | null = null): Map<number, string[]> {
   const byTopic = new Map<number, string[]>();
+  const active = new Map(rows.flatMap((r) => (r?.status === 'active' && typeof r.id === 'string' ? [[r.id, registryTopicId(r.telegramTopicId)] as const] : [])));
   for (const row of rows) {
     if (!row || (row.kind ?? 'project') !== 'project' || row.status !== 'active' || typeof row.title !== 'string' || !row.title.trim()) continue;
     const topicId = registryTopicId(row.telegramTopicId);
     if (topicId === null || topicId <= 1 || topicId === excludeTopicId) continue;
+    if (row.parentProjectId !== row.id && active.get(String(row.parentProjectId)) === topicId) continue;
     byTopic.set(topicId, [...(byTopic.get(topicId) ?? []), row.title]);
   }
   return byTopic;

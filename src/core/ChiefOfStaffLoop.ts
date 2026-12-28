@@ -910,10 +910,11 @@ export class ChiefOfStaffLoop {
     return { closed: bs.closed, paused: !!bs.pausedBy };
   }
 
-  /** Projects closed and not opened again: a list built from the projects registry leaves them out, so a project the
-   *  owner closed never comes back as one that nobody tracks. Empty when the records cannot be read. */
-  closedProjects(): ReadonlySet<string> {
-    return this.safe(() => new Set(this.closedProjectTimes().keys()), new Set<string>());
+  /** Projects closed and not opened again, with the time of their closing: a list built from the projects registry
+   *  leaves them out, so a project the owner closed never comes back as one that nobody tracks. Empty when the records
+   *  cannot be read. */
+  closedProjects(): ReadonlyMap<string, number> {
+    return this.safe(() => this.closedProjectTimes(), new Map<string, number>());
   }
 
   /** The same projects with the time of their closing (ms). THROWS when the records cannot be read, so that a list can say so. */

@@ -339,13 +339,27 @@ describe('topics with an active registry project that nobody tracks', () => {
   });
   it('a closed project does not come back; a record made after the closing does, and others stay', () => {
     const closedAt = Date.parse('2026-11-04T10:00:00.000Z');
-    const rows = [record('101', 'lights', 'active', '2026-10-01T10:00:00.000Z'), record(101, 'lights again', 'active', '2026-11-04T10:00:00.000Z'), record('102', 'balloons', 'active', '2026-10-01T10:00:00.000Z')];
+    const rows = [record(101, 'lights', 'active', '2026-11-04T10:00:00.000Z'), record('102', 'balloons', 'active', '2026-10-01T10:00:00.000Z')];
     const closed = { closedProjects: () => new Map([['telegram:101', closedAt]]) };
     expect(compose(rows, [], closed)).toMatchObject({ complete: true, projects: [{ key: 'telegram:102' }] });
     // Without a readable date nobody can say that it is the closed one: shown.
     expect(compose([record('101', 'no date')], [], closed).projects.map((p) => p.key)).toEqual(['telegram:101']);
     const anew = compose([...rows, record('101', 'lights 2', 'active', '2026-11-05T10:00:00.000Z')], [], closed);
     expect(anew.projects.map((p) => p.key).sort()).toEqual(['telegram:101', 'telegram:102']);
+  });
+  it('closing one goal of a conversation with several leaves it listed; with the last goal it goes', () => {
+    const closed = { closedProjects: () => new Map([['telegram:101', Date.parse('2026-11-04T10:00:00.000Z')]]) };
+    const lights = (status: string) => record('101', 'lights', status, '2026-10-01T10:00:00.000Z');
+    const pier = (status: string) => record('101', 'pier', status, '2026-10-02T10:00:00.000Z');
+    const keys = (...rows: unknown[]) => compose(rows, [], closed).projects.map((p) => p.key);
+    expect(keys(lights('active'), pier('active'))).toEqual(['telegram:101']);
+    expect(keys(lights('completed'), pier('active'))).toEqual(['telegram:101']);
+    expect(keys(lights('completed'), pier('paused'))).toEqual(['telegram:101']);
+    expect(keys(lights('completed'), pier('completed'))).toEqual([]);
+    expect(keys(lights('archived'), pier('active'))).toEqual([]);
+    // A goal finished before the closing was not open then: the closing ended the other one. One the closing itself finished counts.
+    expect(keys({ ...lights('completed'), updatedAt: '2026-11-01T10:00:00.000Z' }, pier('active'))).toEqual([]);
+    expect(keys({ ...lights('completed'), updatedAt: '2026-11-04T10:00:00.000Z' }, pier('active'))).toEqual(['telegram:101']);
   });
   it('when the closings cannot be read, every topic is shown and the gap is named', () => {
     const a = compose([record('101', 'lights')], [], { closedProjects: () => { throw new Error('locked'); } });

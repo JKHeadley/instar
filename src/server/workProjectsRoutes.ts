@@ -13,7 +13,7 @@ import type { Request, Response, Router } from 'express';
 import { needsViewer, type NeedsViewerRole } from './needsRoutes.js';
 import { doneItemCheckRef, isValidConversationKey } from '../core/ChiefOfStaffStore.js';
 import type { CheckNowResult } from '../core/ChiefOfStaffLoop.js';
-import { activeRegistryTopics, registryTopicId, type RegistryProjectRow } from '../core/workFrontDoorsGraph.js';
+import { activeRegistryTopics, openAfterClosing, registryTopicId, type RegistryProjectRow } from '../core/workFrontDoorsGraph.js';
 import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 
 /** Stays 1: the row fields of docs/specs/work-door-project-rows.md §3.1 are additive; a client detects them by `actions`. */
@@ -474,7 +474,8 @@ export interface RegistryTopicSources {
  * `title` heads the project's row on the Work page: that name, else the title its record holds.
  * The registry is this machine's own: an empty one next to another machine is not "no projects".
  * Closing a project ends its tracking but not its registry record, so a closed one is left out here; a record made
- * after the closing is a new start and is shown, and so is one without a readable date.
+ * after the closing is a new start and is shown, and so is one without a readable date. Where a conversation has
+ * several goals, closing one leaves the others open (`openAfterClosing`).
  * A paused record of any kind is listed as paused, unless the topic has an active project.
  */
 export function readRegistryTopics(src: RegistryTopicSources): RegistryTopics {
@@ -486,10 +487,7 @@ export function readRegistryTopics(src: RegistryTopicSources): RegistryTopics {
   let namesFailed = false;
   let closed: ReadonlyMap<string, number> = new Map();
   try { closed = src.closedProjects(); } catch { couldNotCheck.push(CLOSED_UNREAD); } // @silent-fallback-ok — named in couldNotCheck; every topic is shown
-  const notClosed = (row: RegistryProjectRow) => {
-    const closedAt = closed.get(`telegram:${registryTopicId(row.telegramTopicId)}`);
-    return closedAt === undefined || !(Date.parse(String(row.createdAt)) <= closedAt); // no readable date: shown
-  };
+  const notClosed = openAfterClosing(rows, closed);
   const open = rows.filter(notClosed);
   const purposes = new Map<number | null, string>(); // the last active record that has one
   for (const r of open) if (r.status === 'active' && typeof r.description === 'string' && r.description.trim()) purposes.set(registryTopicId(r.telegramTopicId), r.description.trim());
