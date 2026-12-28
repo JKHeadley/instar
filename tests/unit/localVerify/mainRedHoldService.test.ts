@@ -307,6 +307,20 @@ describe('main-red hold — the queue while main fails a known check', () => {
     expect(s.spawned).toHaveLength(3);
   });
 
+  it.each([[true, '1 PR held until it is green.'], [false, 'No PR is held for it.']])('the message about a red main, hold on: %s, says what is held and that a later landing changed the failing file', async (on, held) => {
+    const s = setup({ views: { 2363: view(sha('1')) }, holdEnabled: () => on });
+    const told: string[] = [];
+    s.svc.setOperatorNotifier(async (m) => { told.push(m.body); return { sent: true }; });
+    (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams.changedPaths = async (from, to) => (from === sha('e') && to === sha('f') ? ['src/x.ts', FILE] : []);
+    s.svc.noteMainHead(sha('e'));
+    await s.finish(0, redMain(sha('e')));
+    s.svc.noteMainHead(sha('f'));
+    await s.svc.request(2363); // waits behind the second look at main
+    await s.finish(1, redMain(sha('e')));
+    expect(told).toEqual([expect.stringContaining(held)]);
+    expect(told[0]).toContain(`Changed on main since that commit: ${FILE}.`);
+  });
+
   it('a failed main that names no file holds nothing (there is nothing to match a repair against)', async () => {
     const s = setup({ views: { 2363: view(sha('1')) } });
     s.svc.noteMainHead(sha('e'));

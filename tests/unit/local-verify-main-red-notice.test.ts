@@ -8,6 +8,7 @@ describe('MainRedNotice: one message per red state, one when green', () => {
     expect(m?.subject).toContain('91a55da3a068');
     expect(m?.body).toContain('scripts/lint-model-registry-freshness.mjs');
     expect(m?.body).toContain('6 PRs held');
+    expect(new MainRedNotice().onRed('91a55da3a068224ece73f0b3', [], null)?.body).toContain('No PR is held for it.');
     expect(m?.body).toContain('last green commit (unknown)');
     const range = new MainRedNotice().onRed('d'.repeat(40), [], 0, 'a'.repeat(40));
     expect(range?.body).toContain('a'.repeat(40));

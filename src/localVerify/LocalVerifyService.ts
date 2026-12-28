@@ -115,7 +115,7 @@ import { SAMPLE_DEADLINE_MS, readSmallPeerMemory, smallPeerMemoryAllows, smallPe
 import { FIRST_PART_LIMITS, boundLikelyFailingWire, parseFirstPartSetting, type FirstPartGroup, type FirstPartInput, type FirstPartSetting, type FirstPartSummary, type LikelyFailingWire } from './firstPart.js';
 import { LikelyFailingStore, type LikelyFailingInfo } from './likelyFailingList.js';
 import { SharedFailureWatch, type SharedFailure } from './sharedFailureWatch.js';
-import { MainRedNotice, type LineNotice } from './mainRedNotice.js';
+import { changedSinceText, MainRedNotice, type LineNotice } from './mainRedNotice.js';
 import { HOST_MAIN, hostRedKey, hostRedNotice, type HostMainRun, type HostRedAnswer, type HostRunFailures } from './hostMain.js';
 import { FirstPartGroups } from './firstPartTrial.js';
 import { FirstPartReport, observation, redMainEpisode, type FirstPartEvidence, type ObservationDetail } from './firstPartReport.js';
@@ -14673,7 +14673,7 @@ export class LocalVerifyService {
       const redNow = this.health.snapshot();
       if (redNow.state === 'main-red' && redNow.redHead) {
         const f = this.mainFailure ? this.holdLists(this.mainFailure) : { failingFiles: [], heldPrs: [] };
-        this.tellOperator(this.mainRedNotice.onRed(redNow.redHead, f.failingFiles, f.heldPrs.length, redNow.lastGreenHead));
+        this.tellMainRed(redNow.redHead, f.failingFiles, this.mainRedHoldOn() ? f.heldPrs.length : null);
       }
       try {
         if (this.health.isHealthy()) this.firstPartReport.green();
@@ -16696,6 +16696,20 @@ export class LocalVerifyService {
     if (head && this.health.isHealthy() && !this.queue.some((e) => e.kind === 'main')) this.enqueueMain(head, 'head-changed', false, red.files, 'host-red', true, true);
   }
 
+  /** Once per red spell; `held` null: the hold is switched off. */
+  private tellMainRed(red: string, files: readonly string[], held: number | null): void {
+    const notice = this.mainRedNotice.onRed(red, files, held, this.health.snapshot().lastGreenHead);
+    if (notice) void this.changedSince(red, files).then((since) => this.tellOperator({ ...notice, body: notice.body + changedSinceText(since) }));
+  }
+
+  /** Which of these files changed on main after `sha`; null when that could not be read. */
+  private async changedSince(sha: string, files: readonly string[]): Promise<string[] | null> {
+    const head = this.mainObs.head;
+    if (!files.length || head === sha) return [];
+    const paths = head ? await this.seams.changedPaths?.(sha, head).catch(() => null) : null; // @silent-fallback-ok: the message says it could not be read
+    return paths?.length ? files.filter((f) => paths.includes(f)) : null; // empty: too long to be whole
+  }
+
   private async answerHostRed(answer: HostRedAnswer): Promise<void> {
     const red = this.hostRed;
     if (!red || red.answer === answer) return;
@@ -16704,12 +16718,7 @@ export class LocalVerifyService {
     const key = hostRedKey(answer, red.files, red.rest);
     const told = this.trust().hostRedTold;
     if (answer === 'failed' || (told?.key === key && this.now() - told.at < HOST_MAIN.againMs)) return;
-    const head = this.mainObs.head;
-    let changedSince: string[] | null = [];
-    if (red.files.length && head !== red.run.sha) {
-      const paths = head ? await this.seams.changedPaths?.(red.run.sha, head).catch(() => null) : null; // @silent-fallback-ok: the message says it could not be read
-      changedSince = paths?.length ? red.files.filter((f) => paths.includes(f)) : null; // empty: too long to be whole
-    }
+    const changedSince = await this.changedSince(red.run.sha, red.files);
     if (this.hostRed !== red || red.answer !== answer) return;
     this.trust().hostRedTold = { key, at: this.now() };
     this.saveTrust();
@@ -16724,7 +16733,7 @@ export class LocalVerifyService {
       this.audit({ event: 'main-red-held', pr: h.pr, redHead: d.redHead, reason: h.reason, failingFiles: d.failingFiles, state: d.state });
     }
     if (d.state !== 'main-red') return;
-    this.tellOperator(this.mainRedNotice.onRed(d.redHead, d.failingFiles, d.heldPrs.length, this.health.snapshot().lastGreenHead));
+    this.tellMainRed(d.redHead, d.failingFiles, d.heldPrs.length);
     // Sorted: the same PRs in another order (one started, one was remembered, a label re-sorted
     // the queue) is the same news and must not repost the item or reopen an acknowledged row.
     const prs = d.repairPrs.map((r) => r.pr).sort((a, b) => a - b);
