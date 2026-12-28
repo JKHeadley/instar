@@ -486,12 +486,12 @@ export function dayOf(t: number, utcOffsetMinutes = 0): string {
 
 /**
  * The production resolver: reads an agent message by id from `<stateDir>/messages/store/` (then
- * `archive/`, where ended messages move). Delivered means the phase reached `delivered` or `read`.
+ * its subfolder there, where old read messages move, then `archive/`, where ended ones move). Delivered means the phase reached `delivered` or `read`.
  */
 export function messageStoreApprovalResolver(stateDir: string): ApprovalResolver {
   return (messageId: string) => {
     if (!isSafeFileId(messageId)) return null;
-    for (const sub of ['store', 'archive']) {
+    for (const sub of ['store', path.join('store', messageId.slice(0, 2)), 'archive']) {
       const file = path.join(stateDir, 'messages', sub, `${messageId}.json`);
       let raw: string;
       try { raw = fs.readFileSync(file, 'utf-8'); } catch { continue; } // @silent-fallback-ok — absent here; try the archive, then report unresolved

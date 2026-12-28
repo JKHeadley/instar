@@ -43,6 +43,42 @@ const DIRS = ['store', 'index', 'dead-letter', 'pending', 'threads', 'threads/ar
 const MESSAGE_SCAN_BATCH = 16;
 /** So many messages that do not fit are opened for one page; then it ends and says how far back it looked. */
 const MOST_OPENED_IN_VAIN = 1_000;
+/** How often the retry pass lists the whole folder; in between it knows every letter that is not finished. */
+const FULL_LIST_EVERY_MS = 60 * 60_000;
+/** A letter that was read and then left alone this long moves out of the big folder, a few in each retry pass. */
+const SHELVE_AFTER_MS = 2 * 24 * 60 * 60_000;
+const SHELVE_A_PASS = 300;
+
+/** Where a letter of the store goes once it is read and old: a subfolder named by its first two characters. Null for a name that stays. */
+function shelfOf(filePath: string): string | null {
+  const name = path.basename(filePath);
+  return /^[0-9A-Za-z]{2}[^/]*\.json$/.test(name) ? path.join(path.dirname(filePath), name.slice(0, 2), name) : null;
+}
+
+/** Do something with a letter's file: at its first place, else on its shelf. It only ever moves that way, so one of the two has it. */
+async function atItsPlace<T>(filePath: string, use: (file: string) => Promise<T>): Promise<T> {
+  try {
+    return await use(filePath);
+  } catch (err) {
+    const shelf = shelfOf(filePath);
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || !shelf) throw err;
+    return use(shelf);
+  }
+}
+
+/** The text of one letter of the store. */
+export const readStoredLetter = (filePath: string): Promise<string> => atItsPlace(filePath, file => fs.promises.readFile(file, 'utf8'));
+
+/** The names of all letters in the store, those on a shelf as `ab/abcd.json`. One that moves meanwhile is named once. */
+export async function listStoredLetters(storeDir: string): Promise<string[]> {
+  const names = await fs.promises.readdir(storeDir);
+  const found = new Map(names.filter(name => name.endsWith('.json')).map(name => [name, name]));
+  for (const shelf of names.filter(name => /^[0-9A-Za-z]{2}$/.test(name))) {
+    for (const name of await fs.promises.readdir(path.join(storeDir, shelf))) if (name.endsWith('.json')) found.set(name, path.join(shelf, name));
+  }
+  return [...found.values()];
+}
+
 
 /** A message's createdAt in ms; a date that does not parse ranks oldest (0). */
 function createdAtMs(e: MessageEnvelope): number {
@@ -68,6 +104,7 @@ interface IndexLine {
 interface CachedRetryEntry {
   revision: string;
   recipient: string;
+  changedAt: number;
   entry: RetryInboxEntry;
   /** A start of the server has to finish something here: a relay, a delivery or a notice. */
   unfinished: boolean;
@@ -75,6 +112,7 @@ interface CachedRetryEntry {
 
 /** A letter being changed: what it says after every change so far, and how much of that is on the disk. */
 interface OpenLetter {
+  filePath: string;
   current: MessageEnvelope | null;
   onDisk: MessageEnvelope | null;
   ready: Promise<void>;
@@ -92,8 +130,13 @@ export class MessageStore implements IMessageStore {
   private readonly basePath: string;
   private lastInboxSkipCount = 0;
   private retryInboxCache = new Map<string, CachedRetryEntry>();
-  /** Files whose message was read. No transition leads out of 'read', so they are not looked at again. */
-  private readMessageFiles = new Set<string>();
+  /** Files whose message is not finished. Every letter saved here is entered, so the whole folder is listed only now and then. */
+  private unfinishedFiles = new Set<string>();
+  private listedAt = -Infinity;
+  /** Files whose message was read, with the time of their last change. No transition leads out of 'read', so they are not looked at again. */
+  private readMessageFiles = new Map<string, number>();
+  /** Read letters that are old enough to move, as of the last full listing. */
+  private toShelve: string[] = [];
 
   /** The pass over the store that runs now; callers that arrive meanwhile share it. */
   private retryScan: { agentName: string; pass: Promise<RetryInboxEntry[]> } | null = null;
@@ -113,14 +156,12 @@ export class MessageStore implements IMessageStore {
    * for; those that arrive during a write share the next one.
    */
   private async change(messageId: string, filePath: string, step: (now: MessageEnvelope | null) => MessageEnvelope | null, claim = false): Promise<void> {
-    let letter = this.open.get(messageId);
-    if (!letter) {
-      let close!: () => void;
-      const closed = new Promise<void>((resolve) => { close = resolve; });
-      const fresh: OpenLetter = { current: null, onDisk: null, ready: Promise.resolve(), version: 0, written: 0, claim: false, users: 0, closed, close };
-      fresh.ready = this.readLetter(filePath).then((envelope) => { fresh.current = fresh.onDisk = envelope; });
-      this.open.set(messageId, letter = fresh);
-    }
+    const letter = this.open.get(messageId) ?? this.openLetter(messageId, filePath, async (fresh) => {
+      fresh.onDisk = await this.readLetter(filePath);
+      const shelf = shelfOf(filePath);
+      if (!fresh.onDisk && shelf && (fresh.onDisk = await this.readLetter(shelf))) fresh.filePath = shelf;
+      fresh.current = fresh.onDisk;
+    });
     letter.users++;
     letter.claim ||= claim;
     try {
@@ -128,13 +169,54 @@ export class MessageStore implements IMessageStore {
       const next = step(letter.current);
       if (next !== letter.current) { letter.current = next; letter.version++; }
       const mine = letter.version;
-      while (letter.written < mine) await (letter.writing ??= this.writeLetter(filePath, letter));
+      while (letter.written < mine) await (letter.writing ??= this.writeLetter(letter));
     } finally {
-      if (--letter.users === 0) {
-        this.open.delete(messageId);
-        this.overtakeReads(messageId);
-        letter.close();
+      this.leaveLetter(messageId, letter);
+    }
+  }
+
+  private openLetter(messageId: string, filePath: string, begin: (letter: OpenLetter) => Promise<void>): OpenLetter {
+    let close!: () => void;
+    const closed = new Promise<void>((resolve) => { close = resolve; });
+    const letter: OpenLetter = { filePath, current: null, onDisk: null, ready: Promise.resolve(), version: 0, written: 0, claim: false, users: 0, closed, close };
+    letter.ready = begin(letter);
+    this.open.set(messageId, letter);
+    return letter;
+  }
+
+  private leaveLetter(messageId: string, letter: OpenLetter): void {
+    if (--letter.users > 0) return;
+    this.open.delete(messageId);
+    this.overtakeReads(messageId);
+    letter.close();
+  }
+
+  /** Move one read letter to its shelf, in one step on the disk. A change that arrives meanwhile waits and is written there. */
+  private async shelveLetter(file: string): Promise<void> {
+    const messageId = file.slice(0, -'.json'.length), filePath = this.messageFilePath(messageId), shelf = filePath && shelfOf(filePath);
+    if (!filePath || !shelf || this.open.has(messageId)) return;
+    let refused: unknown;
+    const letter = this.openLetter(messageId, filePath, async (fresh) => {
+      fresh.current = fresh.onDisk = await this.readLetter(filePath);
+      if (fresh.onDisk?.message.id !== messageId || fresh.onDisk.delivery.phase !== 'read') return;
+      try {
+        await fs.promises.mkdir(path.dirname(shelf), { recursive: true });
+        // A rename would replace a file that is there already, and there may be no other copy of it.
+        if (await fs.promises.access(shelf).then(() => true, () => false)) throw new Error('a message file lies there already');
+        await fs.promises.rename(filePath, shelf);
+      } catch (err) {
+        refused = err; // Not thrown here: a change that waits for this letter goes on at its first place.
+        return;
       }
+      fresh.filePath = shelf;
+      this.readMessageFiles.delete(file);
+    });
+    letter.users++;
+    try {
+      await letter.ready;
+      if (refused) throw refused;
+    } finally {
+      this.leaveLetter(messageId, letter);
     }
   }
 
@@ -143,11 +225,11 @@ export class MessageStore implements IMessageStore {
   }
 
   /** The letter in this file, or null when there is none. An unreadable one is an error. */
-  private async readLetter(filePath: string): Promise<MessageEnvelope | null> {
+  private async readLetter(filePath: string, mustExist = false): Promise<MessageEnvelope | null> {
     try {
       return JSON.parse(await fs.promises.readFile(filePath, 'utf-8')) as MessageEnvelope;
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT' && !mustExist) return null;
       throw err;
     }
   }
@@ -160,17 +242,23 @@ export class MessageStore implements IMessageStore {
       const read = { messageId, overtaken: false };
       this.reads.add(read);
       try {
-        const envelope = await this.readLetter(filePath);
+        const envelope = await atItsPlace(filePath, file => this.readLetter(file, true));
         if (!read.overtaken) return envelope;
       } finally {
         this.reads.delete(read);
       }
     }
-    return timedSync('MessageStore.get', () => JSON.parse(fs.readFileSync(filePath, 'utf-8')) as MessageEnvelope);
+    return timedSync('MessageStore.get', () => JSON.parse(fs.readFileSync(this.placeNow(filePath), 'utf-8')) as MessageEnvelope);
   }
 
-  private async writeLetter(filePath: string, letter: OpenLetter): Promise<void> {
-    const { version, current } = letter;
+  /** Where this letter lies at this moment. */
+  private placeNow(filePath: string): string {
+    const shelf = shelfOf(filePath);
+    return shelf && !fs.existsSync(filePath) && fs.existsSync(shelf) ? shelf : filePath;
+  }
+
+  private async writeLetter(letter: OpenLetter): Promise<void> {
+    const { filePath, version, current } = letter;
     const tmpPath = `${filePath}.${randomUUID().slice(0, 8)}.tmp`;
     try {
       await fs.promises.writeFile(tmpPath, JSON.stringify(current, null, 2));
@@ -180,6 +268,7 @@ export class MessageStore implements IMessageStore {
       } else {
         await fs.promises.rename(tmpPath, filePath);
       }
+      if (!letter.onDisk) this.unfinishedFiles.add(path.basename(filePath));
       letter.onDisk = current;
       letter.written = version;
     } catch (err) {
@@ -472,31 +561,40 @@ export class MessageStore implements IMessageStore {
 
   private async scanRetryInbox(agentName: string): Promise<RetryInboxEntry[]> {
     const storeDir = path.join(this.basePath, 'store');
-    let files: string[];
-    try {
-      files = await fs.promises.readdir(storeDir);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      this.retryInboxCache.clear();
-      this.readMessageFiles.clear();
-      return [];
+    const listed = performance.now() - this.listedAt >= FULL_LIST_EVERY_MS;
+    if (listed) {
+      const startedAt = performance.now();
+      let files: string[];
+      try {
+        files = await fs.promises.readdir(storeDir);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        this.retryInboxCache.clear();
+        this.readMessageFiles.clear();
+        return [];
+      }
+      const stillRead = new Map<string, number>();
+      for (const file of files) {
+        const readAt = this.readMessageFiles.get(file);
+        if (readAt !== undefined) stillRead.set(file, readAt);
+        else if (file.endsWith('.json')) this.unfinishedFiles.add(file);
+      }
+      this.readMessageFiles = stillRead;
+      this.listedAt = startedAt;
     }
 
-    const nextRead = new Set<string>();
-    const names: string[] = [];
-    for (const file of files) {
-      if (this.readMessageFiles.has(file)) nextRead.add(file);
-      else if (file.endsWith('.json')) names.push(file);
-    }
+    const names = [...this.unfinishedFiles];
     const nextCache = new Map<string, CachedRetryEntry>();
     const entries: RetryInboxEntry[] = [];
     for (let offset = 0; offset < names.length; offset += MESSAGE_SCAN_BATCH) {
       const batch = names.slice(offset, offset + MESSAGE_SCAN_BATCH);
       const results = await Promise.all(batch.map(file => this.readRetryEntry(storeDir, file)));
       for (const [index, cached] of results.entries()) {
-        if (!cached) continue;
+        if (cached === 'gone') this.unfinishedFiles.delete(batch[index]);
+        if (!cached || cached === 'gone') continue;
         if (cached.entry.delivery.phase === 'read') {
-          nextRead.add(batch[index]);
+          this.readMessageFiles.set(batch[index], cached.changedAt);
+          this.unfinishedFiles.delete(batch[index]);
           continue;
         }
         nextCache.set(batch[index], cached);
@@ -504,12 +602,21 @@ export class MessageStore implements IMessageStore {
       }
     }
     this.retryInboxCache = nextCache;
-    this.readMessageFiles = nextRead;
+    if (listed) {
+      const before = Date.now() - SHELVE_AFTER_MS;
+      this.toShelve = [...this.readMessageFiles].filter(([, changedAt]) => changedAt < before).map(([file]) => file);
+    }
+    const moving = this.toShelve.splice(0, SHELVE_A_PASS);
+    let stayed = 0;
+    for (let offset = 0; offset < moving.length; offset += MESSAGE_SCAN_BATCH) {
+      await Promise.all(moving.slice(offset, offset + MESSAGE_SCAN_BATCH).map(file => this.shelveLetter(file).catch(() => { stayed++; }))); // @silent-fallback-ok: it stays where it is, is counted below and tried again after the next full listing
+    }
+    if (stayed) console.warn(`[MessageStore] ${stayed} read message file(s) could not be moved to their subfolder and stay where they are`);
     return entries.sort((a, b) =>
       new Date(b.message.createdAt).getTime() - new Date(a.message.createdAt).getTime());
   }
 
-  private async readRetryEntry(storeDir: string, file: string): Promise<CachedRetryEntry | null> {
+  private async readRetryEntry(storeDir: string, file: string): Promise<CachedRetryEntry | 'gone' | null> {
     const filePath = path.join(storeDir, file);
     try {
       const stat = await fs.promises.stat(filePath, { bigint: true });
@@ -521,6 +628,7 @@ export class MessageStore implements IMessageStore {
       return {
         revision,
         recipient: message.to.agent,
+        changedAt: Number(stat.mtimeMs),
         unfinished: delivery.phase === 'relaying' || delivery.phase === 'sent' || !!delivery.deliveryPending || (!!delivery.noticePending && !delivery.noticeSentAt)
           || (delivery.phase === 'received' && delivery.heldUntil !== undefined),
         entry: {
@@ -533,9 +641,9 @@ export class MessageStore implements IMessageStore {
           },
         },
       };
-    } catch {
-      // @silent-fallback-ok: preserve the inbox scan's handling of unreadable, removed, and corrupt files.
-      return null;
+    } catch (err) {
+      // @silent-fallback-ok: an unreadable or corrupt file is looked at again in the next pass; a removed one is not.
+      return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'gone' : null;
     }
   }
 
@@ -575,9 +683,10 @@ export class MessageStore implements IMessageStore {
   }
 
   async deadLetter(messageId: string, reason: string): Promise<void> {
-    const srcPath = this.messageFilePath(messageId);
+    const firstPath = this.messageFilePath(messageId);
     // A write still under way would bring the file back.
     while (this.open.has(messageId)) await this.open.get(messageId)!.closed;
+    const srcPath = firstPath && this.placeNow(firstPath);
     if (!srcPath || !fs.existsSync(srcPath)) {
       return;
     }
@@ -634,7 +743,16 @@ export class MessageStore implements IMessageStore {
 
   async exists(messageId: string): Promise<boolean> {
     const filePath = this.messageFilePath(messageId);
-    return filePath !== null && fs.promises.access(filePath).then(() => true, () => false);
+    return filePath !== null && atItsPlace(filePath, file => fs.promises.access(file)).then(() => true, () => false);
+  }
+
+  /**
+   * The ids in the index that begin with these characters, or null when the index knows no message.
+   * The index holds the newest messages only, so an empty answer does not prove that there is none.
+   */
+  async findIdsByStart(start: string): Promise<string[] | null> {
+    const lines = await this.readIndex();
+    return lines.length > 0 ? lines.map(line => line.id).filter(id => id.startsWith(start)) : null;
   }
 
   /** Read an archived message (archiveEnded), or null. */
@@ -757,9 +875,10 @@ export class MessageStore implements IMessageStore {
    * reach their recipient. Pruned after 30 days, like dead-letter.
    */
   async archiveEnded(messageId: string, reason: string): Promise<void> {
-    const srcPath = this.messageFilePath(messageId);
+    const firstPath = this.messageFilePath(messageId);
     // A write still under way would bring the file back.
     while (this.open.has(messageId)) await this.open.get(messageId)!.closed;
+    const srcPath = firstPath && this.placeNow(firstPath);
     if (!srcPath || !fs.existsSync(srcPath)) return;
     this.overtakeReads(messageId);
     const envelope = JSON.parse(fs.readFileSync(srcPath, 'utf-8')) as MessageEnvelope;
@@ -1002,20 +1121,20 @@ export class MessageStore implements IMessageStore {
     const dir = path.join(this.basePath, dirName);
     let files: string[];
     try {
-      files = await fs.promises.readdir(dir);
+      files = await listStoredLetters(dir);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { envelopes: [], skipped: 0 };
       throw error;
     }
 
-    const names = files.filter(file => file.endsWith('.json'));
+    const names = files;
     const envelopes: MessageEnvelope[] = [];
     let skipped = 0;
     for (let offset = 0; offset < names.length; offset += MESSAGE_SCAN_BATCH) {
       const batch = names.slice(offset, offset + MESSAGE_SCAN_BATCH);
       const results = await Promise.all(batch.map(async file => {
         try {
-          const data = await fs.promises.readFile(path.join(dir, file), 'utf8');
+          const data = await readStoredLetter(path.join(dir, file));
           return JSON.parse(data) as MessageEnvelope;
         } catch { // @silent-fallback-ok: counted here; the inbox reports the count in one warning
           skipped++;
