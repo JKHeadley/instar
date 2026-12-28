@@ -1,3 +1,5 @@
+import { projectStatusOf } from './projects-model.js';
+export { projectStatusOf };
 import { chatMessageActions, exactId, ownReaction, replyPreview } from './chat-message-actions.js';
 
 // Conversations page view models (docs/specs/dashboard-conversations-browser-device.md §4.8, §4.10).
@@ -871,31 +873,6 @@ export function effortMembers(pages) {
     if (topKey) add(topKey, listKeyOf.get(item.key));
   }
   return members;
-}
-/**
- * Project status words → the short chip and its tone, shared with the iPhone and Android apps so all three
- * read the same. Both the projects route's `state` words and raw Chief of Staff verdicts are accepted.
- * Anything else (claims-done, unknown, …) → no chip.
- */
-// A project group's chip sits on its row, which opens to "Open project" (the project's Work row).
-// warning-path: #/work/board
-const MOVING = { label: 'Moving', tone: 'ok' }, STUCK = { label: 'Stuck', tone: 'bad' }, NEEDS = { label: 'Needs you', tone: 'attn' };
-const DONE = { label: 'Done', tone: 'quiet' }, PAUSED = { label: 'Paused', tone: 'quiet' };
-export const PROJECT_STATUS = {
-  moving: MOVING, 'moving-under-existing-owner': MOVING,
-  stalled: STUCK, 'stopped-retrying': STUCK, stuck: STUCK,
-  'waiting-on-you': NEEDS, 'waiting-on-user': NEEDS,
-  done: DONE, 'done-verified': DONE,
-  // warning-path: #/work/board
-  drifting: { label: 'Drifting', tone: 'attn' },
-  paused: PAUSED,
-};
-/** One project row → its chip, or null. A row the owner paused (`pausedBy`) is Paused whatever its state. */
-export function projectStatusOf(p) {
-  if (!p || typeof p !== 'object') return null;
-  if (p.pausedBy) return PAUSED;
-  const word = typeof p.state === 'string' ? p.state : typeof p.lastVerdict === 'string' ? p.lastVerdict : '';
-  return Object.hasOwn(PROJECT_STATUS, word) ? PROJECT_STATUS[word] : null;
 }
 /**
  * GET /work/projects (or GET /chief-of-staff, same `projects` array) → Map(list key → { key, title, status|null }) of the projects the Chief of Staff

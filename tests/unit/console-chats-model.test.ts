@@ -496,16 +496,24 @@ describe('which groups are tracked projects (console-chats-grouped)', () => {
     expect(m.effortMembers([{ items: 'x', partial: false }])).toBeNull();
   });
 
-  it('the status chip mapping is shared with the phone apps: route states and raw verdicts; pausedBy wins; anything else no chip', () => {
+  it('uses the reported status, including quiet and unconfirmed projects, and never guesses progress', () => {
+    for (const [state, label] of [['moving', 'Waiting on us until Friday'], ['quiet', 'Quiet since Monday'],
+      ['claims-done', "Says it's done, not confirmed yet"], ['moving', 'Complete by measurement · Open']]) {
+      expect(m.projectStatusOf({ state, stateWords: label })).toEqual({ label, tone: 'quiet' });
+    }
+    expect(m.projectStatusOf({ state: 'moving', stateWords: 'Moving' })).toEqual({ label: 'Moving', tone: 'ok' });
+    for (const state of ['unknown', 'moving', 'done', 'claims-done', 'toString', '']) {
+      expect(m.projectStatusOf({ state, stateWords: ' ' })).toEqual({ label: 'Unknown', tone: 'quiet' });
+    }
+  });
+
+  it('retains explicit warnings and pauses on older servers', () => {
     const chip = (p: object) => m.projectStatusOf(p)?.label ?? null;
-    for (const w of ['moving', 'moving-under-existing-owner']) expect(chip({ state: w })).toBe('Moving');
     for (const w of ['stalled', 'stopped-retrying', 'stuck']) expect(chip({ state: w })).toBe('Stuck');
     for (const w of ['waiting-on-you', 'waiting-on-user']) expect(chip({ lastVerdict: w })).toBe('Needs you');
-    for (const w of ['done', 'done-verified']) expect(chip({ state: w })).toBe('Done');
     expect(chip({ state: 'drifting' })).toBe('Drifting');
     expect(chip({ state: 'paused' })).toBe('Paused');
     expect(chip({ state: 'moving', pausedBy: 'owner' })).toBe('Paused');
-    for (const w of ['claims-done', 'unknown', 'toString', '']) expect(chip({ state: w })).toBeNull();
   });
 
   it('projectsForGroups: a group is a project when ANY conversation under it is tracked (front door first); a failed read leaves all plain', () => {

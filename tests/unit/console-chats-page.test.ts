@@ -1274,12 +1274,14 @@ describe('Conversations page', () => {
       } };
       if (c.url.split('?')[0] === '/needs') return { status: 200, body: { complete: true, count: 1, items: [{ title: 'Which day?', action: { kind: 'href', href } }] } };
       if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [
-        { conversationKey: 'telegram:3', title: 'Old name' }, { conversationKey: 'telegram:99', title: 'Library project', conversationName: '📚 Books' },
+        { conversationKey: 'telegram:3', title: 'Old name', state: 'moving', stateWords: 'Waiting on us until Friday' }, { conversationKey: 'telegram:99', title: 'Library project', conversationName: '📚 Books' },
       ] } };
     }, '#/work/chats', idb);
     await vi.waitFor(() => expect(doc.querySelector('.chat-question-link')?.getAttribute('href')).toBe(href));
     expect(doc.querySelector('.chat-project-row')?.getAttribute('aria-expanded')).toBe('false');
     expect(doc.querySelector('.chat-project-row .chat-row-title')?.textContent).toBe('Loose');
+    expect(doc.querySelector('.chat-project-row .chat-project-status')?.textContent).toBe('Waiting on us until Friday');
+    expect(doc.querySelector('.chat-project-chat .chat-project-status')?.textContent).toBe('Unknown');
     expect(doc.querySelector('.chat-project-chat .chat-row-title')?.textContent).toBe('📚 Books');
     const chip = (name: string) => [...doc.querySelectorAll<HTMLButtonElement>('.chat-view-toggle button')].find(b => b.textContent === name)!;
     chip('All').click();
