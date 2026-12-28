@@ -32,6 +32,7 @@ import { messageNumber, type TopicMemory } from '../memory/TopicMemory.js';
 import type { RouteContext } from './routes.js';
 import { deletedAppConversation } from './mobileConversationRoutes.js';
 import { peerReadAllowed, poolPeerFetch } from './poolPeerFetch.js';
+import { ConversationPeerPages, waitingFields, type PeerPart, type PeerAnswer } from './conversationPeerPages.js';
 import { deviceTextForRow, slackDeviceText } from '../core/appPlatformMedia.js';
 import { accessRefOf, canonicalConversationRef, POSITION_ID_RE } from '../core/ConversationReadMarkers.js';
 import { searchMeaningLocal, type MeaningSearchDeps } from './conversationMeaningSearch.js';
@@ -296,38 +297,49 @@ export function sanitizePeerHit(raw: unknown, machineId: string): ConversationSe
   };
 }
 
-/** Ask every peer for its own (non-pool) search. */
-async function searchPeers(ctx: PoolReadCtx, path: string): Promise<{
-  results: Array<{ machineId: string; body: Record<string, unknown> }>; failed: string[];
+/** How long each machine is waited for. Nothing found is kept: every question is another one. */
+type PeerWaits = ConversationPeerPages<Record<string, unknown>>;
+
+/** Ask every peer for its own (non-pool) search. A machine that was silent twice no longer holds the answer up. */
+async function searchPeers(ctx: PoolReadCtx, path: string, waits: PeerWaits): Promise<{
+  results: Array<{ machineId: string; body: Record<string, unknown> }>; failed: string[]; waiting: ReturnType<typeof waitingFields>;
 }> {
   const results: Array<{ machineId: string; body: Record<string, unknown> }> = [];
   const failed: string[] = [];
   const peers = (ctx.resolvePeerUrls?.() ?? []).slice(0, 16);
   const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
+  const parts: PeerPart<unknown>[] = [];
+  waits.retain(peers.map((p) => p.machineId));
   await Promise.all(peers.map(async (p) => {
-    if (!peerReadAllowed(p, path, allow)) { failed.push(p.machineId); return; }
-    try {
+    if (!peerReadAllowed(p, path, allow)) {
+      waits.forget(p.machineId);
+      parts.push({ machineId: p.machineId, state: 'failed', reason: 'refused', page: null });
+      failed.push(p.machineId);
+      return;
+    }
+    const part = await waits.read(p.machineId, path, async (limitMs): Promise<PeerAnswer<Record<string, unknown>>> => {
       const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, path, {
         headers: { Authorization: `Bearer ${ctx.config.authToken}`, ...(ctx.config.projectName ? { 'X-Instar-AgentId': ctx.config.projectName } : {}) },
-        signal: AbortSignal.timeout(POOL_TIMEOUT_MS), redirect: 'manual',
+        signal: AbortSignal.timeout(limitMs), redirect: 'manual',
       });
       const text = await r.text();
-      if (Buffer.byteLength(text) > MAX_POOL_BYTES) { failed.push(p.machineId); return; }
+      if (Buffer.byteLength(text) > MAX_POOL_BYTES) return { kind: 'failed', reason: 'too-large', silent: false };
       const body = JSON.parse(text) as Record<string, unknown>;
       // The conversation is not on that machine: nothing there, not a failure. Any other refusal
       // (an older machine without this route, search off there) means its messages were not searched.
-      if (r.status === 404 && body.error === 'unknown-conversation') return;
-      if (!r.ok) { failed.push(p.machineId); return; }
-      results.push({ machineId: p.machineId, body });
-    } catch { // @silent-fallback-ok — a dark peer is named in failedMachines and the answer says partial
-      failed.push(p.machineId);
-    }
+      if (r.status === 404 && body.error === 'unknown-conversation') return { kind: 'empty' };
+      if (!r.ok) return { kind: 'failed', reason: `HTTP ${r.status}`, silent: r.status >= 500 };
+      return { kind: 'page', value: body, bytes: 0 };
+    });
+    if (!('fresh' in part)) { parts.push(part); failed.push(p.machineId); } // named in failedMachines, and the answer says partial
+    else if (part.fresh.kind === 'page') results.push({ machineId: p.machineId, body: part.fresh.value });
   }));
-  return { results, failed };
+  return { results, failed, waiting: waitingFields(parts) };
 }
 
 export function createConversationSearchRouter(deps: ConversationSearchRouteDeps): Router {
   const router = Router();
+  const waits: PeerWaits = new ConversationPeerPages({ maxPages: 0, maxBytes: 0, waitMs: POOL_TIMEOUT_MS });
   router.get('/mobile/conversations/search', async (req: Request, res: Response) => {
     try {
     res.setHeader('Cache-Control', 'no-store');
@@ -356,7 +368,7 @@ export function createConversationSearchRouter(deps: ConversationSearchRouteDeps
       if (!pool && !heldHere(deps, only)) { res.status(404).json({ error: 'unknown-conversation' }); return; }
     }
     const terms = searchTerms(query);
-    if (mode === 'meaning') { await meaningSearch(deps, req, res, { query, terms, limit, only, pool, person, may }); return; }
+    if (mode === 'meaning') { await meaningSearch(deps, req, res, { query, terms, limit, only, pool, person, may, waits }); return; }
     let local: LocalSearchResult;
     try {
       local = searchLocal(deps, { terms, limit, only }, { may, mayReadApp: (key, m) => deps.pairing.mayReadStored(person, key, m) });
@@ -372,7 +384,7 @@ export function createConversationSearchRouter(deps: ConversationSearchRouteDeps
       return;
     }
     const path = `/mobile/conversations/search?mode=keyword&limit=${limit}&q=${encodeURIComponent(query)}${only ? `&ref=${encodeURIComponent(only)}` : ''}`;
-    const peers = await searchPeers(deps.pool, path);
+    const peers = await searchPeers(deps.pool, path, waits);
     let capped = local.capped;
     const unsearched = new Set<SearchPlatform>(local.unsearched);
     const all: ConversationSearchHit[] = [...local.results];
@@ -389,7 +401,7 @@ export function createConversationSearchRouter(deps: ConversationSearchRouteDeps
     const ordered = all.map((h, i) => ({ h, i })).sort((a, b) => compareHits(a.h, b.h) || a.i - b.i).map((x) => x.h);
     const results = dedupeHits(ordered).slice(0, limit);
     const failedMachines = [...new Set(peers.failed)].sort();
-    res.json({ ...base, results, partial: failedMachines.length > 0 || capped || unsearched.size > 0, failedMachines, capped, unsearched: [...unsearched] });
+    res.json({ ...base, ...(req.query.waiting === '1' && peers.waiting.waiting ? { pool: peers.waiting } : {}), results, partial: failedMachines.length > 0 || capped || unsearched.size > 0, failedMachines, capped, unsearched: [...unsearched] });
     } catch (error) {
       if (error instanceof Error && error.message === 'work-card-visibility-unavailable') {
         res.status(503).json({ error: 'work-card-visibility-unavailable', detail: 'Work card visibility is not ready. Try this read again.' });
@@ -408,7 +420,7 @@ const meaningUnavailable = (res: Response, reason: 'off' | 'no-index' | 'model-f
 /** `mode=meaning` (§4): the same visibility, shape and pool rules as keyword, ranked by meaning. */
 async function meaningSearch(
   deps: ConversationSearchRouteDeps, req: Request, res: Response,
-  q: { query: string; terms: string[]; limit: number; only: string | null; pool: boolean; person: ReturnType<typeof devicePersonOf>; may: (accessKey: string) => boolean },
+  q: { query: string; terms: string[]; limit: number; only: string | null; pool: boolean; person: ReturnType<typeof devicePersonOf>; may: (accessKey: string) => boolean; waits: PeerWaits },
 ): Promise<void> {
   if (!isMeaningSearchEnabled(deps.config)) { meaningUnavailable(res, 'off'); return; }
   const meaning = deps.meaning?.() ?? null;
@@ -438,7 +450,7 @@ async function meaningSearch(
     return;
   }
   const path = `/mobile/conversations/search?mode=meaning&limit=${q.limit}&q=${encodeURIComponent(q.query)}${q.only ? `&ref=${encodeURIComponent(q.only)}` : ''}`;
-  const peers = await searchPeers(deps.pool, path);
+  const peers = await searchPeers(deps.pool, path, q.waits);
   let capped = local.capped;
   let coverage = ownCoverage;
   const unsearched = new Set<SearchPlatform>(local.unsearched);
@@ -457,7 +469,7 @@ async function meaningSearch(
   const ordered = all.map((h, i) => ({ h, i })).sort((a, b) => compareHits(a.h, b.h) || a.i - b.i).map((x) => x.h);
   const results = dedupeHits(ordered).slice(0, q.limit);
   const failedMachines = [...new Set(peers.failed)].sort();
-  res.json({ ...base, results, partial: failedMachines.length > 0 || capped || unsearched.size > 0, failedMachines, capped, unsearched: [...unsearched], coverage });
+  res.json({ ...base, ...(req.query.waiting === '1' && peers.waiting.waiting ? { pool: peers.waiting } : {}), results, partial: failedMachines.length > 0 || capped || unsearched.size > 0, failedMachines, capped, unsearched: [...unsearched], coverage });
 }
 
 /** Does this machine hold the conversation a ref names? */

@@ -92,7 +92,8 @@ describe('MessageStore start pass', () => {
       expect(retry.map(e => e.message.id)).toContain('start-waiting');
       expect(notices.find(e => e.message.id === 'start-relay')?.message.body).toBe(makeEnvelope({}).message.body);
       expect(await store.queryUnfinishedInbox('target-agent')).toHaveLength(3);
-      expect(readFile).toHaveBeenCalledTimes(6);
+      // The pass opens each of the six once; each of the three callers then takes its three letters.
+      expect(readFile).toHaveBeenCalledTimes(6 + 3 * 3);
     } finally {
       readFile.mockRestore();
     }
