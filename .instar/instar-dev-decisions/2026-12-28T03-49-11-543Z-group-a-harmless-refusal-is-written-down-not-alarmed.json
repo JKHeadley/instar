@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-28T03:49:11.543Z",
+  "slug": "group-a-harmless-refusal-is-written-down-not-alarmed",
+  "headCommit": "0762dabf5b51f29b63e5860679b94c6f7c062e4d",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 13,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/peerAuthRefusals.ts"
+    ],
+    "addedLines": 4,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c9c069a05e3ad64b0e9f4e7e0ed20012e108028f87a84b7ef103a8971f0ac231",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One branch in one file writes a log line instead of an alert; no access and no stored data change; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T03-48-48-681Z-group-a-harmless-refusal-is-written-down-not-alarmed-5404ff5b.json",
+      "hash": "a7837f7520b209432f1b2ed4b58150b66c9f7b13",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-harmless-refusal-is-written-down-not-alarmed.md",
+      "hash": "6540ecd12e20adae57461deb80c09846615ca1bc",
+      "stagedHash": "6540ecd12e20adae57461deb80c09846615ca1bc"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 5
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 173
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 61
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 56
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 5
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 156
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 160
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 252
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 49
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 213
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/peerAuthRefusals.ts",
+        "added": 4,
+        "deleted": 9,
+        "baseBlob": "a560205010c8564994a5a9077a9700378cddf19b",
+        "stagedBlob": "ef0c73e01e73e3f038da047a98988b26334eb392"
+      }
+    ]
+  }
+}
