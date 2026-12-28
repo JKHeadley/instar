@@ -23,6 +23,8 @@ import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
+import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { TopicProfileStore } from '../../src/core/TopicProfileStore.js';
 import { TopicProfileResolver } from '../../src/core/TopicProfileResolver.js';
 import { TopicProfileWriteSurface } from '../../src/core/topicProfileWriteSurface.js';
@@ -112,6 +114,8 @@ function boot(name: string, opts: { seam?: () => SessionPoolLocalClaimAnswer; sp
     getTopicName: () => null,
     registerTopicSession: (t: number, s: string) => { topicToSession.set(t, s); },
     sendToTopic: async () => ({}),
+    handleTopicCreated: TelegramAdapter.prototype.handleTopicCreated,
+    isAuthorized: (id: number) => id === 777,
   };
   const guard = new SpawningTopicsRegistry();
   // The chokepoint's resolve → spawn contract; the session record mirrors
@@ -196,6 +200,20 @@ describe('dashboard door + model — single machine (production AgentServer)', (
     const r = await createTopic(m, { name: 'defaulted' }).expect(201);
     expect((await sessionFor(m, r.body.topicId)).framework).toBe('gemini-cli');
     expect(m.store.resolve(r.body.topicId)?.updatedBy).toBe('system:new-topic-default');
+  });
+
+  it('a topic a person made in Telegram starts on the default saved here', async () => {
+    ProcessIntegrity.reset(); ProcessIntegrity.initialize('1.3.49', null);
+    try {
+      const m = boot('solo');
+      await request(m.app).post('/topic-profile/new-topic-default').set(auth).set('X-Instar-Request', '1')
+        .send({ framework: 'gemini-cli' }).expect(200);
+      const made = await request(m.app).post('/internal/telegram-forward').set(auth)
+        .send({ topicId: 700, text: '', topicName: 'Garden', topicRenamed: false, nameOnly: true, createdByUserId: 777 });
+      expect(made.status).toBe(200);
+      expect(m.resolver.resolve(700).framework).toBe('gemini-cli');
+      expect(auditRows(m.stateDir).some(a => a.type === 'creation-seed' && a.topic === '700' && a.outcome === 'seeded')).toBe(true);
+    } finally { ProcessIntegrity.reset(); }
   });
 
   it('a pre-existing unpinned topic — session reaped, server restarted — does NOT change when the default is set or changed', async () => {
