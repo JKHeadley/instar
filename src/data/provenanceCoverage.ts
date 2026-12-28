@@ -521,6 +521,14 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
       'Judges whether the owner has already answered what an outgoing reply asks. Its only outcome is a hint to the sending agent, which may send anyway with a reason; no verdict lets the message go out. Every hint and every override is on the tone-gate decision line under rule B28_ANSWERED_BEFORE.',
   },
   {
+    decisionPoint: 'owner-permission-answer-judge',
+    component: 'OwnerPermissionAnswerJudge',
+    status: 'pending:backlog:decision-quality-enrolment',
+    contentClass: 'content-bearing',
+    reason:
+      'Judges whether the owner\'s typed answer clearly approves the list it answers. Rare (only a reply to such a list that is more than one plain yes). Unsure, an error or no verdict approves nothing and leaves the question open; an approval is recorded with the message it rests on.',
+  },
+  {
     decisionPoint: 'never-silent-conversation-judge',
     component: 'ConversationSilenceJudge',
     status: 'pending:backlog:decision-quality-enrolment',

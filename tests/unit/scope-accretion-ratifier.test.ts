@@ -21,9 +21,11 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   ScopeAccretionRatifier,
+  judgeClearYes,
   parseDeferTrigger,
   parseRatificationConfirmation,
   parseReceivePathMessage,
+  type YesJudge,
 } from '../../src/core/ScopeAccretionRatifier.js';
 import { AutonomousRunStore, hashPathSet } from '../../src/core/AutonomousRunStore.js';
 import { loadCapturedFixture } from '../helpers/loadCapturedFixture.js';
@@ -91,19 +93,19 @@ describe('parseRatificationConfirmation (R38 — strict; the one path toward exi
     const enums = [{ setHash: 'HASH-1', messageId: parsed.replyToMessageId! }];
     const match = parseRatificationConfirmation(rawReply, enums);
     expect(match.replyAnchored).toBe(true);
-    expect(match.affirmative).toBe(true);
-    expect(match.boundSetHash).toBe('HASH-1');
+    expect(match.plainYes).toBe(false); // 'yes — approve' is more than one plain yes: judged by its meaning
+    expect(match.answersSetHash).toBe('HASH-1');
     // A reply anchored to a DIFFERENT message id binds nothing.
     const wrongAnchor = parseRatificationConfirmation(rawReply, [{ setHash: 'H2', messageId: 1 }]);
-    expect(wrongAnchor.boundSetHash).toBeNull();
+    expect(wrongAnchor.answersSetHash).toBeNull();
   });
 
   it('a REAL bare affirmative NOT reply-anchored resolves to the EMPTY set', () => {
     const rawBare = loadCapturedFixture('scope-accretion-telegram-receive', 'bare-affirmative');
     const match = parseRatificationConfirmation(rawBare, [{ setHash: 'HASH-1', messageId: 42 }]);
-    expect(match.affirmative).toBe(true);
+    expect(match.plainYes).toBe(true);
     expect(match.replyAnchored).toBe(false);
-    expect(match.boundSetHash).toBeNull(); // a busy topic's unrelated "yes" ratifies NOTHING
+    expect(match.answersSetHash).toBeNull(); // a busy topic's unrelated "yes" ratifies NOTHING
   });
 
   it('the explicit "ratify" token with affirmative content binds the latest enumeration', () => {
@@ -114,15 +116,31 @@ describe('parseRatificationConfirmation (R38 — strict; the one path toward exi
         { setHash: 'NEW', messageId: 2 },
       ],
     );
-    expect(match.boundSetHash).toBe('NEW');
+    expect(match.answersSetHash).toBe('NEW');
   });
 
-  it('non-affirmative content never binds', () => {
-    const match = parseRatificationConfirmation(
-      { text: 'no, build them', replyToMessageId: 42 },
-      [{ setHash: 'H', messageId: 42 }],
-    );
-    expect(match.boundSetHash).toBeNull();
+  it('only one plain yes counts as a yes without the judge', () => {
+    const plain = (text: string) => parseRatificationConfirmation({ text, replyToMessageId: 42 }, [{ setHash: 'H', messageId: 42 }]).plainYes;
+    for (const text of ['yes', 'Yes.', ' APPROVED! ', '\u{1F44D}']) expect(plain(text), text).toBe(true);
+    for (const text of ['', 'no', "I don't approve.", 'not approved', 'yes?', 'yes, but not yet', 'ok go ahead']) expect(plain(text), text).toBe(false);
+  });
+});
+
+describe('judgeClearYes — an answer read by its meaning', () => {
+  const judge = (raw: string | Error) => judgeClearYes({ evaluate: async () => { if (raw instanceof Error) throw raw; return raw; } }, 'May these 2 artifacts be left unbuilt for now?', 'ok go ahead');
+
+  it('is a yes only on the verdict "yes"', async () => {
+    expect(await judge('{"permission": "yes"}')).toBe(true);
+    expect(await judge('```json\n{"permission":"yes"}\n```')).toBe(true);
+    for (const raw of ['{"permission": "no"}', '{"permission": "unclear"}', '{"permission": true}', 'yes', '', 'null', 'Not {"permission": "yes"} but no', '{"permission":"yes"} {"permission":"no"}']) {
+      expect(await judge(raw), raw).toBe(false);
+    }
+  });
+
+  it('is never a yes without a provider, on an error or for an empty answer', async () => {
+    expect(await judge(new Error('model down'))).toBe(false);
+    expect(await judgeClearYes(null, 'q', 'ok go ahead')).toBe(false);
+    expect(await judgeClearYes({ evaluate: async () => '{"permission":"yes"}' }, 'q', '  ')).toBe(false);
   });
 });
 
@@ -130,7 +148,7 @@ describe('parseRatificationConfirmation (R38 — strict; the one path toward exi
 
 interface Sent { topicId: number; text: string }
 
-function makeRatifier(opts: { operatorUid?: string | null; sends?: Sent[] } = {}) {
+function makeRatifier(opts: { operatorUid?: string | null; sends?: Sent[]; judgeYes?: YesJudge } = {}) {
   const sends: Sent[] = opts.sends ?? [];
   let nextMessageId = 500;
   const ratifier = new ScopeAccretionRatifier({
@@ -141,6 +159,7 @@ function makeRatifier(opts: { operatorUid?: string | null; sends?: Sent[] } = {}
       return { messageId: ++nextMessageId };
     },
     dashboardLink: () => 'http://localhost:4040/dashboard',
+    judgeYes: opts.judgeYes,
   });
   return { ratifier, sends };
 }
@@ -197,15 +216,30 @@ describe('ScopeAccretionRatifier.observeInbound (server-owned records, R45)', ()
     store.update('9984', runId, (r) => {
       r.enumerations.push({ setHash: hashPathSet(artifacts), messageId: 501, at: new Date().toISOString(), artifacts });
     });
-    const { ratifier } = makeRatifier();
+    const asked: Array<[string, string]> = [];
+    const { ratifier } = makeRatifier({ judgeYes: async (question, answer) => { asked.push([question, answer]); return true; } });
     await ratifier.observeInbound({ topicId: 9984, text: 'yes — approve', senderUid: '777', messageId: 600, replyToMessageId: 501, at: Date.now() });
     const rec = store.getRecord('9984')!;
     expect(rec.ratifiedArtifacts.sort()).toEqual(artifacts);
+    expect(asked).toEqual([[expect.stringContaining(artifacts.join('\n')), 'yes — approve']]);
     expect(rec.ratifications).toHaveLength(1);
     expect(rec.ratifications[0]).toMatchObject({ via: 'conversation', enumerationMessageId: 501, confirmationMessageId: 600 });
     // Audit discipline (§4): the uid is HASHED, never stored raw.
     expect(rec.ratifications[0].verifiedOperatorUidHash).toMatch(/^[0-9a-f]{64}$/);
     expect(JSON.stringify(rec.ratifications[0])).not.toContain('"777"');
+  });
+
+  it.each([
+    "I don't approve.", 'not approved', "no, don't confirm this", 'ok but wait till Friday, then yes', 'yes, but not yet', "don't ratify", 'she said "yes", I say no',
+  ])('a refusal, a condition or a delay ratifies nothing, although a yes word stands in it: %s', async (text) => {
+    const runId = registerRun();
+    store.update('9984', runId, (r) => {
+      r.enumerations.push({ setHash: 'H', messageId: 501, at: new Date().toISOString(), artifacts: ['docs/specs/a.md'] });
+    });
+    const { ratifier, sends } = makeRatifier();
+    await ratifier.observeInbound({ topicId: 9984, text, senderUid: '777', messageId: 600, replyToMessageId: 501, at: Date.now() });
+    expect(store.getRecord('9984')!.ratifiedArtifacts).toEqual([]);
+    expect(sends).toEqual([]);
   });
 
   it('a bare "yes" NOT reply-anchored ratifies NOTHING even with an enumeration outstanding (R38)', async () => {

@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-clear-yes-missed-jobs-and-health",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T19:04:04.336Z",
+  "artifactPath": "upgrades/side-effects/group-clear-yes-missed-jobs-and-health.md",
+  "artifactSha256": "e3d32bc65719b33fb7ae2c049a64cbad4fddc14f652edcf0cf1f7c50082ab8d0",
+  "coveredFiles": [
+    "src/core/ApprenticeshipMatrixAcceptance.ts",
+    "src/core/ScopeAccretionRatifier.ts",
+    "src/core/componentCategories.ts",
+    "src/data/awareness/job-failure-owner.md",
+    "src/data/llmBenchCoverage.ts",
+    "src/data/provenanceCoverage.ts",
+    "src/monitoring/healthIssues.ts",
+    "src/scheduler/JobScheduler.ts",
+    "src/server/routes.ts",
+    "tests/e2e/job-failure-owner-alive.test.ts",
+    "tests/e2e/scope-accretion-lifecycle.test.ts",
+    "tests/unit/llm-bench-coverage-ratchet.test.ts",
+    "tests/unit/mobile-health-issues.test.ts",
+    "tests/unit/promotion-catch-up.test.ts",
+    "tests/unit/provenance-coverage-ratchet.test.ts",
+    "tests/unit/scope-accretion-ratifier.test.ts",
+    "tests/unit/stall-coverage-acceptance.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One shared function that has a typed answer read by a model, one bounded look after a takeover, and one mark on an entry of the health list.",
+  "eli16Path": "upgrades/side-effects/clear-yes-missed-jobs-and-health.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-clear-yes-missed-jobs-and-health.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "26b9c7f4d797d9ade7734707595cba18559567448eb6d6479ae394aadc8c2ee6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T19:04:05.525Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The one new timer runs only after a takeover, asks for each missed time at most once and ends by itself."
+  }
+}
