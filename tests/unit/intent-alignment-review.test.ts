@@ -22,14 +22,14 @@ const firstCandidate = (p: string): string | null => /<<<CANDIDATES\n(ir-[0-9a-f
 let dir: string; let now: number; let store: IntentStore; let intake: IntentIntake; let review: IntentReview;
 let stateAnswer: (p: string) => string; let compareStatus: string; let release: string; let githubDown: boolean; let prState: string; let sent: Array<{ session: string; body: string; ep: string }>; let accept: boolean;
 let ownerKey: string | null; let cosLines: string[]; let effort: Map<string, number>; let mayJudgeOld: () => boolean; let judged: string[]; let read: string[];
-let summaries: string[]; let confinedRoom: boolean; let checkedFile: string | null; let projectList: ProjectView[]; let filed: Array<{ id: string; title: string; createdAt: string }> = [];
+let summaries: string[]; let confinedRoom: boolean; let checkedFile: string | null; let projectList: ProjectView[]; let changedFiles: string[]; let filed: Array<{ id: string; title: string; createdAt: string }> = [];
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uia-review-'));
   now = Date.parse('2026-12-02T18:00:00.000Z');
   store = new IntentStore({ stateDir: dir, machineId: 'm1', now: () => now });
   const keys = new SourceKeyStore(dir);
-  compareStatus = 'behind'; release = '1.3.2215'; githubDown = false; prState = 'MERGED'; sent = []; accept = true; summaries = []; confinedRoom = false; checkedFile = null; projectList = [];
+  compareStatus = 'behind'; release = '1.3.2215'; githubDown = false; prState = 'MERGED'; sent = []; accept = true; summaries = []; confinedRoom = false; checkedFile = null; projectList = []; changedFiles = ['src/core/Tide.ts'];
   ownerKey = 'owner-p'; cosLines = []; effort = new Map(); mayJudgeOld = () => true; judged = []; read = [];
   stateAnswer = () => JSON.stringify({ state: 'in-progress', cite: [], expectedHours: 24, reason: 'working' });
   const ask = async (p: string, _tier: string, component: string): Promise<string> => {
@@ -50,7 +50,7 @@ beforeEach(() => {
   intake = new IntentIntake({ store, keys, identify: deps, scrub: (t) => t, now: () => now, timeZone: () => 'UTC', isConfined: () => confinedRoom, ask, defer: (fn) => fn(), enabled: () => true });
   const reads = new IntentReads({
     getLocal: async () => ({ status: 200, body: {} }),
-    gh: async (args) => githubDown ? JSON.parse('') : args[1] === 'graphql' ? { data: { repository: { p4321: { number: 4321, state: prState, title: 'Devices rename', mergeCommit: { oid: 'abc123' } } } } } : { status: compareStatus },
+    gh: async (args) => githubDown ? JSON.parse('') : args[1] === '--paginate' ? [[], changedFiles.map((filename) => ({ filename }))] : args[1] === 'graphql' ? { data: { repository: { p4321: { number: 4321, state: prState, title: 'Devices rename', mergeCommit: { oid: 'abc123' } } } } } : { status: compareStatus },
     latestRelease: async () => release, repo: 'JKHeadley/instar', devicesOf: () => [], documentsIn: () => filed, ...{ checkedProofs: () => checkedFile }, ...{ documentTitle: (id: string) => (id.startsWith('0') ? null : `Plan ${id.slice(0, 8)}`) },
   }, () => now);
   const seams: ReviewSeams & { mayJudgeOld: () => boolean } = {
@@ -813,6 +813,77 @@ describe('IntentReview — a request closes by a proof that somebody opened', ()
     expect(get(id).evidence[0]).toMatchObject({ readId: 'checked-proof', measured: true, summary: `[cited] ${words}` });
     expect(judged).toHaveLength(0);
     expect(summaries.at(-1)).toContain('checked by echo-harbour on 2026-12-02, not yet confirmed by you; proof: #4321');
+  });
+
+  it('a landed change to something people see closes nothing until somebody used it and names the page or the message', async () => {
+    const id = await ask(3, 'Show the tide on the tile');
+    // The judge would call it done by the only other read there is, a look for documents that found none.
+    stateAnswer = () => JSON.stringify({ state: 'done', cite: ['delivery'], expectedHours: 24, reason: 'landed' });
+    for (const [n, seen] of [[11, 'dashboard/console/tile.js'], [12, 'src/messaging/TideNotice.ts'], [13, 'src/server/approvalPage.ts'], [14, 'src/core/Tide.ts']] as const) {
+      changedFiles = ['src/core/Tide.ts', seen];
+      for (const proof of n === 14 ? ['https://github.com/example/harbour-app/pull/14'] : [`#${n}`, `https://github.com/JKHeadley/instar/pull/${n}`]) {
+        file([entry(id, { rows: [part({ proof: 'https://example.invalid/tide' }), part({ proof })] })]);
+        now += 24 * 60 * 60_000; await review.run('full');
+        expect(get(id).state, `${seen} ${proof}`).not.toBe('done');
+      }
+    }
+    file([entry(id, { rows: [part({ proof: 'https://example.invalid/tide', at: new Date(now - 60_000).toISOString() }), part({ proof: 'telegram:42/77', at: new Date(now - 60_000).toISOString() })] })]);
+    await night();
+    expect(get(id).state).toBe('done');
+  });
+
+  it('a change that GitHub does not show closes nothing and reopens nothing', async () => {
+    const id = await ask(3, 'Show the tide on the tile');
+    file([entry(id)]);
+    githubDown = true;
+    await review.run('full');
+    expect(get(id).state).not.toBe('done');
+    githubDown = false; await night();
+    expect(get(id).state).toBe('done');
+    githubDown = true; await night();
+    expect(get(id).state).toBe('done');
+  });
+
+  it('what a proof closed already stays closed; after a new word of the person the landed screen is no proof any more', async () => {
+    const id = await ask(3, 'Show the tide on the tile');
+    file([entry(id)]);
+    await review.run('full');
+    expect(get(id).state).toBe('done');
+    changedFiles = ['dashboard/console/tile.js'];
+    file([entry(id, { rows: [part({ proof: '#4322' })] })]);
+    await night();
+    expect(get(id).state).toBe('done');
+    intake.receipt(row(9, 'The tide is still not right')); await intake.queue.drain();
+    now += 24 * 60 * 60_000;
+    file([entry(id, { rows: [part({ proof: '#4322' })] })]);
+    await review.run('full');
+    expect(get(id).state).not.toBe('done');
+  });
+
+  it('the judge can not close a request by the release of a screen alone, only with another measured outcome beside it', async () => {
+    const id = await askAndMerge();
+    compareStatus = 'ahead'; changedFiles = ['dashboard/console/devices.js'];
+    stateAnswer = () => JSON.stringify({ state: 'done', cite: ['release-pr4321'], expectedHours: 24, reason: 'live' });
+    await review.run('full');
+    expect(get(id).state).not.toBe('done');
+    expect(get(id).evidence.find((e) => e.readId === 'not-used-yet')?.summary).toBe('landed, but no use of it is named yet: #4321');
+    // It is live, so the person never reads "not live yet": not from the judge, and not when the judge is away.
+    expect(get(id).state).toBe('in-progress');
+    filed = [{ id: 'doc-tide', title: 'Devices page', createdAt: new Date(now).toISOString() }];
+    await night();
+    filed = [];
+    expect(get(id).state).toBe('done');
+  });
+
+  it('a released screen nobody has used is in progress, never "not live yet", also when the judge says so', async () => {
+    const id = await askAndMerge();
+    compareStatus = 'ahead'; changedFiles = ['dashboard/console/devices.js'];
+    stateAnswer = () => JSON.stringify({ state: 'landed-not-live', cite: [], expectedHours: 24, reason: 'merged' });
+    await review.run('full');
+    expect(get(id).state).toBe('in-progress');
+    compareStatus = 'behind';
+    await night();
+    expect(get(id).state).toBe('landed-not-live');
   });
 
   it('stays open when a part is unfinished, a proof is older than the last word or from the future or opens nothing, or the reader did the work', async () => {
