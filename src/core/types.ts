@@ -4668,6 +4668,9 @@ export interface InstarConfig {
     /** Where the owner's standing instruction to leave Codex stands, and the workers' conversations it is for
      *  (standingEngineRule.ts). In these conversations an agent may also set model, thinking mode and effort. Absent = no such rule. */
     standingEngineRule?: { topicId: number; messageId: number; workerTopics: number[] };
+    /** Where the owner's order stands to replace a model everywhere, by the model it moves away from (standingEngineRule.ts
+     *  knows two). An agent may then make that one change where the present choice is older than the order. Absent = no. */
+    orderedModels?: Record<string, { topicId: number; messageId: number }>;
     /** Identified owner profile proposal lifetime, ms (default 1800000). */
     proposalConfirmTtlMs?: number;
     /**

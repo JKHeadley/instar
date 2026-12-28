@@ -1089,6 +1089,19 @@ or a request body. Wired per surface:
     the message counter and the whole profile are compared again under the lock. The record says
     `standing-rule:worker`; the move off Codex above still accepts such a conversation, because its engine was not
     touched. Naming a conversation opens both, so none is added for its settings alone if its engine must not move.
+  - **Two exact changes of model that the owner ordered for every conversation** (`topicProfiles.orderedModels`, absent
+    by default). The code holds a table: from which model, on which engine, to which one, and the fingerprint of the
+    whole text that ordered it. The setting names only where each order stands. The conversation need not be on the
+    list of workers. The write carries that one model and nothing else, and these must hold: the order is the owner's own
+    message in the owner's own conversation, with exactly that text; the present choice is older than the order and was
+    made at the creation; for the order that names every session on its model also one with the general token, because
+    it then does not matter who made it;
+    the conversation is standing with a live session, has no binding, is no team conversation and holds no person's
+    message in a log that reaches back; nothing is parked or waiting. A choice made after the order stays, also one with
+    the general token. Both message counters, the whole profile, the owner's verification and the setting are compared again
+    under the lock. The record says `ordered-model:<topic>:<message>`. That is no mark of the standing rule on purpose: who
+    chose the engine and the other settings stays unknown, so effort, thinking mode and the engine stay refused
+    afterwards. One undo takes it back. Removing the setting ends it.
   - **Its limit, stated plainly:** the log is this machine's. A person's message that only another,
     unavailable machine saw can be missed. A log row that cannot be parsed stops the check only when it
     contains the conversation's number; one without it goes unnoticed. The named list of workers stands against that; no question goes
