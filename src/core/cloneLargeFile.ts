@@ -36,3 +36,38 @@ export function copyFileCloningLarge(source: string, target: string): void {
   }
   fs.copyFileSync(source, target, fs.constants.COPYFILE_FICLONE);
 }
+
+/**
+ * Copies one file of a SQLite database that this process may have open (the database, its log or
+ * its shared-memory file). The copy is made by a separate program, whatever the size: when a process
+ * closes any handle of its own on such a file, the system drops every lock SQLite holds on it. The
+ * next program that opens the database then takes itself for the only one, removes the log or cuts
+ * the shared-memory file, and this process loses writes or dies with a bus error.
+ *
+ * So a copy that fails is an error here; it is never made inside this process instead.
+ */
+export function copyDatabaseFile(source: string, target: string): void {
+  fs.statSync(source); // a missing source is ENOENT, as with copyFileSync
+  if (process.platform === 'win32') { fs.copyFileSync(source, target); return; } // locks there belong to the handle
+  const unfinished = path.join(path.dirname(target), `.clone-${randomUUID()}`);
+  try {
+    withSyncOp(() => execFileSync('/bin/cp', [...(process.platform === 'darwin' ? ['-c'] : []), source, unfinished], { stdio: 'ignore', env: {}, timeout: 60_000 }));
+    fs.renameSync(unfinished, target);
+  } catch (error) {
+    SafeFsExecutor.safeRmSync(unfinished, { force: true, operation: 'src/core/cloneLargeFile.ts:unfinished-database' });
+    fs.statSync(source); // gone during the copy: ENOENT, which a backup counts as a file that went away
+    // Without the program's own code: its ENOENT (no /bin/cp) would read as a source that went away.
+    throw new Error(`the database file ${path.basename(source)} could not be copied`, { cause: error });
+  }
+}
+
+/** The bytes of a SQLite database file that this process has open, read from a copy (see copyDatabaseFile). */
+export function readDatabaseFile(file: string): Buffer {
+  const copy = `${file}.${randomUUID()}.read`;
+  try {
+    copyDatabaseFile(file, copy);
+    return fs.readFileSync(copy);
+  } finally {
+    SafeFsExecutor.safeRmSync(copy, { force: true, operation: 'src/core/cloneLargeFile.ts:read-copy' });
+  }
+}

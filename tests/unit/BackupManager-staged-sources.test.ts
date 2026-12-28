@@ -10,9 +10,13 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import Database from 'better-sqlite3';
 import { BackupManager, isPointInTimeFile } from '../../src/core/BackupManager.js';
 import { runBackupSnapshotJob } from '../../src/core/backupSnapshotJob.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { FeedbackDrainStore } from '../../src/feedback-factory/drain/FeedbackDrainStore.js';
 
 let stateDir: string;
 const write = (rel: string, body: string): void => {
@@ -347,5 +351,57 @@ describe('staging cleanup', () => {
     manager.removeStaging(path.join(stateDir, '.staging-elsewhere'));
     expect(fs.existsSync(manager.getSnapshotPath(snapshot.id))).toBe(true);
     expect(fs.existsSync(path.join(stateDir, 'AGENT.md'))).toBe(true);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('a database this process has open keeps its locks through a backup', () => {
+  /** Another program opens the database, reads it and closes it, as sqlite3 on the command line does. */
+  const readFromOutside = (file: string): void => {
+    execFileSync(process.execPath, ['-e', 'const D = require("better-sqlite3"); const d = new D(process.argv[1]); d.prepare("SELECT count(*) FROM sqlite_master").get(); d.close()', file],
+      { cwd: process.cwd(), timeout: 30_000 });
+  };
+  /** Without its locks the outside program takes itself for the last one to leave, and removes the log. */
+  const logOf = (file: string): number | null => fs.statSync(`${file}-wal`, { throwIfNoEntry: false })?.ino ?? null;
+
+  it.each([
+    ['staged for the off-thread copy', () => {
+      const { sources } = new BackupManager(stateDir).stageSqliteFiles();
+      return (suffix: string) => sources[`class-reviews.db${suffix}`];
+    }],
+    ['copied by the synchronous snapshot', () => {
+      const { id } = new BackupManager(stateDir).createSnapshot('manual');
+      return (suffix: string) => path.join(stateDir, 'backups', id, `class-reviews.db${suffix}`);
+    }],
+  ])('%s; the copy holds what stood only in the log', (_how, backUp) => {
+    const file = path.join(stateDir, 'class-reviews.db');
+    for (const suffix of ['', '-wal']) SafeFsExecutor.safeRmSync(file + suffix, { force: true, operation: 'tests/unit/BackupManager-staged-sources.test.ts:fixture' });
+    const db = new Database(file);
+    try {
+      db.pragma('journal_mode = WAL');
+      db.exec("CREATE TABLE notes (text TEXT); INSERT INTO notes VALUES ('only in the log')");
+      const log = logOf(file);
+      const copyOf = backUp();
+      readFromOutside(file);
+      expect(logOf(file)).toBe(log);
+
+      for (const suffix of ['', '-wal']) fs.copyFileSync(copyOf(suffix), path.join(stateDir, `opened.db${suffix}`));
+      const opened = new Database(path.join(stateDir, 'opened.db'));
+      try {
+        expect(opened.pragma('integrity_check', { simple: true })).toBe('ok');
+        expect(opened.prepare('SELECT text FROM notes').pluck().all()).toEqual(['only in the log']);
+      } finally { opened.close(); }
+    } finally { db.close(); }
+  });
+
+  it('the feedback drain takes its checksum before a backup without opening its live file itself', () => {
+    const file = path.join(stateDir, 'drain.db');
+    const drain = new FeedbackDrainStore({ dbPath: file, tokenHmacKey: 'k'.repeat(32) });
+    const reads = vi.spyOn(fs, 'readFileSync');
+    try {
+      const { checksum } = drain.checkpointForBackup(1);
+      expect(reads.mock.calls.filter(([opened]) => opened === file)).toEqual([]);
+      expect(checksum).toBe(createHash('sha256').update(execFileSync('/bin/cat', [file], { maxBuffer: 64 * 1024 * 1024 })).digest('hex'));
+      expect(fs.readdirSync(stateDir).filter((name) => name.endsWith('.read'))).toEqual([]);
+    } finally { reads.mockRestore(); drain.close(); }
   });
 });

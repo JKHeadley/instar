@@ -18,7 +18,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type { BackupSnapshot, BackupConfig } from './types.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
-import { copyFileCloningLarge } from './cloneLargeFile.js';
+import { copyDatabaseFile, copyFileCloningLarge } from './cloneLargeFile.js';
 import { JOB_FOLDERS, describeJobFiles, inJobFolder, planJobFiles } from './jobFilesForBackup.js';
 import { writeRestoreMarker } from './restoreMarker.js';
 import { mergeDefaults } from './mergeDefaults.js';
@@ -757,7 +757,8 @@ export class BackupManager {
       try {
         const permitted = backupSource(stateRoot, liveAbsolute);
         if (!permitted) return;
-        copyFileCloningLarge(permitted, dest);
+        if (isPointInTimeFile(relative)) copyDatabaseFile(permitted, dest);
+        else copyFileCloningLarge(permitted, dest);
       } catch (error) {
         if (goneDuringCopy(error)) return;
         throw error;
@@ -972,7 +973,7 @@ export class BackupManager {
         // A directory that merely has a database-like name is not staged.
         const permitted = backupSource(stateRoot, absolute);
         if (!permitted || !fs.statSync(permitted).isFile()) return;
-        copyFileCloningLarge(permitted, target);
+        copyDatabaseFile(permitted, target);
         sources[stagedKey(relative)] = target;
       } catch (error) {
         // A file that vanished between the listing and the copy is simply not staged.

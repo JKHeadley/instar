@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-a-backup-leaves-the-servers-database-locks-alone",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T03:57:51.430Z",
+  "artifactPath": "upgrades/side-effects/group-a-backup-leaves-the-servers-database-locks-alone.md",
+  "artifactSha256": "dc0dd50d50562ea7b0987c40c1a0f02b17ff7c241b5fa5cf3bad3f20880a5112",
+  "coveredFiles": [
+    "src/core/BackupManager.ts",
+    "src/core/cloneLargeFile.ts",
+    "src/feedback-factory/drain/FeedbackDrainStore.ts",
+    "tests/unit/BackupManager-staged-sources.test.ts",
+    "tests/unit/cloneLargeFile.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One copy step is made by the system copy program instead of inside the server; the files in a backup and the way back stay the same; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-backup-leaves-the-servers-database-locks-alone.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-backup-leaves-the-servers-database-locks-alone.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cedd1dab930ccfcf7319faf30139b2380d718fd736ddfd2f3509b441ee8e6a13",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T03:57:51.753Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none new. The hourly backup runs as often as before"
+  }
+}
