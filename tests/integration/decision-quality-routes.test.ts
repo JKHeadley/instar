@@ -17,7 +17,7 @@ import {
   type HogEvidenceScanView,
 } from '../../src/monitoring/ExternalHogDecisionStore.js';
 import type { HogDecisionSeed } from '../../src/monitoring/ExternalHogScanTick.js';
-import { DP_EXTERNAL_HOG_KILL_LEAVE, DP_MESSAGING_TONE_GATE } from '../../src/data/provenanceCoverage.js';
+import { DECISION_POINT_ALIASES, DP_EXTERNAL_HOG_KILL_LEAVE, DP_MESSAGING_TONE_GATE } from '../../src/data/provenanceCoverage.js';
 import {
   DecisionQualityRecorderImpl,
   installDecisionQualityRecorder,
@@ -582,5 +582,89 @@ describe('POST /decision-quality/grade-pass (integration)', () => {
 
     // The decision reads as exactly one `right` grade — never multiplied.
     expect(ledger.getWinningGrades(['d-kill-int'])[0]?.grade).toBe('right');
+  });
+});
+
+describe('POST /decision-quality/judged (integration)', () => {
+  const JUDGE = { id: 'id-judge', tmuxSession: 'judge' };
+  const BY_JUDGE = { 'X-Instar-Session-Id': JUDGE.id, 'X-Session-Name': JUDGE.tmuxSession };
+
+  function judgeCtx(over: { ledger?: FeatureMetricsLedger | null; developmentAgent?: boolean } = {}): RouteContext {
+    const ctx = ctxWith({ ledger, developmentAgent: true, ...over });
+    ctx.sessionManager = { listRunningSessions: () => [JUDGE], liveSessionHasId: async (_t: string, id: string) => id === JUDGE.id } as any;
+    ctx.telegram = { getTopicForSession: (t: string) => (t === JUDGE.tmuxSession ? 7 : null), getSessionForTopic: (n: number) => (n === 7 ? JUDGE.tmuxSession : null) } as any;
+    return ctx;
+  }
+  const entry = (id: string, more = {}) => ({ id, verdict: 'right', certain: true, own: false, ...more });
+  const post = (app: express.Express, verdicts: unknown[], headers: Record<string, string> = BY_JUDGE, more = {}) =>
+    request(app).post('/decision-quality/judged').set('Authorization', `Bearer ${AUTH}`).set(headers)
+      .send({ rule: 'sample-reading-v1', verdicts, ...more });
+  const sampleOf = async (app: express.Express) => {
+    const res = await request(app).get('/decision-quality').set('Authorization', `Bearer ${AUTH}`);
+    return (res.body.points as Array<any>).find((p) => p.decisionPoint === 'messaging-tone-gate');
+  };
+
+  it('stores verdicts beside the grades and answers an exact repeat, also when two arrive at once', async () => {
+    ledger = new FeatureMetricsLedger({ dbPath: ':memory:' });
+    ledger.recordDecision({ correlationId: 'd-1', decisionPoint: 'messaging-tone-gate' });
+    ledger.recordDecision({ correlationId: 'd-2', decisionPoint: 'messaging-tone-gate', conversation: 'telegram:topic:8' });
+    const app = appWith(judgeCtx());
+    const before = await sampleOf(app);
+    expect(before.judgedSample.stated.right).toBe(0);
+
+    const both = await Promise.all([post(app, [entry('d-1'), entry('d-2')]), post(app, [entry('d-1'), entry('d-2')])]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 201]);
+    expect(both.map((r) => r.body.added).sort()).toEqual([0, 2]);
+    expect(both[0].body.judge).toBe('telegram:topic:7');
+
+    const { judgedSample, ...grades } = await sampleOf(app);
+    expect(judgedSample.shown).toMatchObject({ right: 1, judges: 1 });
+    expect(judgedSample.stated).toMatchObject({ right: 1, judges: 1 });
+    const { judgedSample: _none, ...gradesBefore } = before;
+    expect(grades).toEqual(gradesBefore);
+  });
+
+  it('counts a point under its retired and its current name as one: both decisions, the judge once', async () => {
+    const [retired, current] = Object.entries(DECISION_POINT_ALIASES)[0];
+    ledger = new FeatureMetricsLedger({ dbPath: ':memory:' });
+    ledger.recordDecision({ correlationId: 'd-retired', decisionPoint: retired });
+    ledger.recordDecision({ correlationId: 'd-current', decisionPoint: current });
+    const app = appWith(judgeCtx());
+    expect((await post(app, [entry('d-retired'), entry('d-current')])).status).toBe(201);
+    const res = await request(app).get('/decision-quality').set('Authorization', `Bearer ${AUTH}`);
+    const point = (res.body.points as Array<any>).find((p) => p.decisionPoint === current);
+    expect(point.judgedSample.stated).toMatchObject({ right: 2, judges: 1 });
+  });
+
+  it('refuses, and stores nothing of, every sample it may not take', async () => {
+    ledger = new FeatureMetricsLedger({ dbPath: ':memory:' });
+    ledger.recordDecision({ correlationId: 'd-1', decisionPoint: 'messaging-tone-gate' });
+    ledger.recordDecision({ correlationId: 'd-own', decisionPoint: 'messaging-tone-gate', conversation: 'telegram:topic:7' });
+    const app = appWith(judgeCtx());
+    const refusals: Array<[number, Awaited<ReturnType<typeof post>>]> = [
+      [404, await post(app, [entry('d-1'), entry('d-missing')])],
+      [409, await post(app, [entry('d-1'), entry('d-own')])],
+      [400, await post(app, [entry('d-1', { own: true })])],
+      [400, await post(app, [entry('d-1', { own: undefined })])],
+      [400, await post(app, [entry('d-1', { text: 'words of a message' })])],
+      [400, await post(app, [entry('d-1')], BY_JUDGE, { judge: 'somebody else' })],
+      [403, await post(app, [entry('d-1')], {})],
+      [403, await post(app, [entry('d-1')], { ...BY_JUDGE, 'X-Instar-Session-Id': 'id-of-nobody' })],
+    ];
+    for (const [status, res] of refusals) expect(res.status, JSON.stringify(res.body)).toBe(status);
+    expect(refusals[0][1].body.ids).toEqual(['d-missing']);
+    expect(refusals[1][1].body).toEqual({ error: 'own-conversation', ids: ['d-own'] });
+    expect(ledger.judgedSampleCounts().size).toBe(0);
+  });
+
+  it('refuses a changed verdict with its id, and answers 503 while the record is off', async () => {
+    ledger = new FeatureMetricsLedger({ dbPath: ':memory:' });
+    ledger.recordDecision({ correlationId: 'd-1', decisionPoint: 'messaging-tone-gate' });
+    const app = appWith(judgeCtx());
+    expect((await post(app, [entry('d-1')])).status).toBe(201);
+    const changed = await post(app, [entry('d-1', { verdict: 'wrong' })]);
+    expect(changed.status).toBe(409);
+    expect(changed.body).toEqual({ error: 'different-verdict', ids: ['d-1'] });
+    expect((await post(appWith(judgeCtx({ developmentAgent: false })), [entry('d-1')])).status).toBe(503);
   });
 });
