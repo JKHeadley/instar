@@ -1078,6 +1078,17 @@ or a request body. Wired per surface:
     one reads anew. An accepted write is recorded as `standing-rule:<topic>:<message>`; while
     it is the current change (compared under the same lock), one undo takes it back, and the rule does not
     move that conversation again.
+  - **On the same list: model, thinking mode and effort of a worker conversation.** Nobody writes there, so nobody
+    could ever be bound, and the refusal also stopped the settings an agent gives its own workers. A write that
+    carries only these fields, each with a value, needs no instruction and no quota reading. It needs the rest: the
+    conversation is named, is standing with a live session, has no binding, is no team conversation, and the log
+    reaches back and holds no person's message; a worker that never posted a line passes when the log begins before
+    the conversation. The engine stays and is Claude Code or Codex. The current settings come from the creation or
+    from this rule: a choice by anyone else stays, and so does one written with the general token, because the
+    owner's dashboard uses it too. A parked pin or a change that waits stops it. The list, the binding, the session,
+    the message counter and the whole profile are compared again under the lock. The record says
+    `standing-rule:worker`; the move off Codex above still accepts such a conversation, because its engine was not
+    touched. Naming a conversation opens both, so none is added for its settings alone if its engine must not move.
   - **Its limit, stated plainly:** the log is this machine's. A person's message that only another,
     unavailable machine saw can be missed. A log row that cannot be parsed stops the check only when it
     contains the conversation's number; one without it goes unnoticed. The named list of workers stands against that; no question goes

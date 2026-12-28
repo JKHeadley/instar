@@ -5547,13 +5547,15 @@ export class TelegramAdapter implements MessagingAdapter {
   /**
    * For the standing engine rule: one asynchronous pass through the whole log. Finds one message by its id and counts the
    * rows of `topicId` that are not the agent's own. A conversation's number is the message number of its creation, so an
-   * older message standing before its first row shows that its beginning was not trimmed away here. Throws when the log cannot
+   * older message standing before its first row shows that its beginning was not trimmed away here. Without a row, the log's
+   * first message has to be the older one, so that one added late to a trimmed log proves nothing. Throws when the log cannot
    * be opened, or when a row that cannot be parsed contains the conversation's number; such a row without it goes unnoticed.
    */
   async readForStandingRule(topicId: number, wanted: { topicId: number; messageId: number }): Promise<{ instruction: LogEntry | null; rows: number; others: number; reachesBack: boolean }> {
     let found: LogEntry | null = null;
     const own: LogEntry[] = [];
     let olderBefore = false;
+    let first: number | null = null;
     const lines = readline.createInterface({ input: fs.createReadStream(this.messageLogPath, { encoding: 'utf-8' }), crlfDelay: Infinity });
     for await (const line of lines) {
       if (!line) continue;
@@ -5564,12 +5566,13 @@ export class TelegramAdapter implements MessagingAdapter {
         continue;
       }
       const at = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId ?? null;
+      if (first === null && at !== null && !isIssuesTopicId(at) && entry.messageId > 0) first = entry.messageId;
       if (own.length === 0 && at !== null && at !== topicId && !isIssuesTopicId(at) && entry.messageId > 0 && entry.messageId < topicId) olderBefore = true;
       if (at === topicId) own.push(entry);
       if (at === wanted.topicId && entry.messageId === wanted.messageId) found = entry;
     }
     const others = own.filter((e) => e.fromUser !== false).length;
-    return { instruction: found ? this.authorshipJoin.join([found])[0] ?? found : null, rows: own.length, others, reachesBack: olderBefore };
+    return { instruction: found ? this.authorshipJoin.join([found])[0] ?? found : null, rows: own.length, others, reachesBack: own.length ? olderBefore : first !== null && first < topicId };
   }
 
   /**

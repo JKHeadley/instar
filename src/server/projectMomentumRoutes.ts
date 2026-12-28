@@ -32,6 +32,7 @@ export interface ProjectMomentumRouteDeps {
   readUnion: () => MomentumUnionRead;
   bearerOk: (req: Request) => boolean;
   /** The proof this server issued when the owner typed the dashboard PIN. Beside the bearer it makes this one read the owner's screen. */
+  writtenChoice?: (key: string) => Promise<import('../core/WrittenProjectChoice.js').WrittenChoice | null>;
   ownerScreen?: (req: Request) => boolean;
   /** The wait-check service's last pass, or null when the service isn't running. */
   waitCheckStatus?: () => import('../core/MomentumWaitCheckService.js').MomentumWaitCheckStatus | null;
@@ -60,6 +61,7 @@ export interface NeutralMomentumView {
 }
 
 export interface ProjectMomentumAnswer {
+  writtenChoice?: import('../core/WrittenProjectChoice.js').WrittenChoice;
   schemaVersion: number;
   conversationKey: string;
   view: 'full' | 'neutral';
@@ -140,7 +142,7 @@ export function mountProjectMomentumRoutes(router: Router, deps: ProjectMomentum
     if (!s) { res.status(503).json({ error: 'wait-check-not-running', detail: 'The wait-check service runs on the Chief of Staff lease holder once the feature is on.' }); return; }
     res.json({ ...s, lastPassAt: s.lastPassAt ? new Date(s.lastPassAt).toISOString() : null });
   });
-  router.get('/work/projects/:key/momentum', (req: Request, res: Response) => {
+  router.get('/work/projects/:key/momentum', async (req: Request, res: Response) => {
     res.set('Cache-Control', 'no-store');
     if (!deps.enabled()) {
       res.status(503).json({ error: 'project-momentum-off', detail: 'Project Momentum is switched off on this agent.' });
@@ -180,7 +182,17 @@ export function mountProjectMomentumRoutes(router: Router, deps: ProjectMomentum
       const s10 = deps.s10?.() ?? null;
       if (s10) { const bv = s10.bindingView(key); if (s10.active() || bv.mode !== 's7') continuation = { mode: bv.mode, held: bv.held, stalls: s10.stallsFor(key) }; }
     } catch { continuation = null; } // @silent-fallback-ok: an unreadable S10 view is omitted; the momentum read stands on its own
+    let writtenChoice = null;
+    if (dashboardOwner && !couldNotCheck.length && momentum.nodes.length && deps.writtenChoice) {
+      try { writtenChoice = await deps.writtenChoice(key); }
+      catch { couldNotCheck.push('written-choice-unavailable'); }
+      if (!res.locals.dashboardScopedSession && !deps.ownerScreen?.(req)) {
+        res.status(403).json({ error: 'unlock-expired' });
+        return;
+      }
+    }
     res.json({
+      ...(writtenChoice ? { writtenChoice } : {}),
       schemaVersion: PROJECT_MOMENTUM_SCHEMA_VERSION,
       conversationKey: key,
       view: bearer ? 'neutral' : 'full',

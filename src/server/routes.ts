@@ -118,6 +118,7 @@ import { agentItemReportRoute, measureReviewRoute, classifyRoute, designateRoute
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
 import { mountProjectsRoutes, readRegistryTopics } from './workProjectsRoutes.js';
+import { writtenChoiceReader } from './writtenChoiceReader.js';
 import { mountProjectMomentumRoutes } from './projectMomentumRoutes.js';
 import { resolveSessionConversations, type SessionBindingLookups } from '../core/ProjectMomentumSessionBinding.js';
 import { isOwnersOwnWords } from '../core/ownerWords.js';
@@ -3988,7 +3989,9 @@ export function createRoutes(ctx: RouteContext): Router {
     },
   };
   // Project Momentum (docs/specs/project-momentum-registry-additions.md §7): the read-only momentum view, off by default.
+  const writtenChoice = writtenChoiceReader(ctx);
   mountProjectMomentumRoutes(router, {
+    writtenChoice: key => writtenChoice(key, true),
     s10: () => getProjectMomentumS10(),
     enabled: () => projectMomentumEnabled(ctx.config),
     syncOn: () => (ctx.config as { multiMachine?: { stateSync?: { projectMomentum?: { enabled?: boolean } } } }).multiMachine?.stateSync?.projectMomentum?.enabled !== false,
@@ -4005,6 +4008,10 @@ export function createRoutes(ctx: RouteContext): Router {
   });
   // Project Momentum write routes (spec §7 Write): the session's own server-minted bind token, bound to its project.
   mountProjectMomentumWriteRoutes(router, {
+    writtenMilestone: {
+      selected: async key => !!await writtenChoice(key),
+      closed: key => !ctx.chiefOfStaffLoop || ctx.chiefOfStaffLoop.closedForMilestone(key),
+    },
     enabled: () => projectMomentumEnabled(ctx.config),
     // s12 §3: a session's `resource` evidence needs every pool machine on the S12b build (an S12a peer refuses it).
     s12GateOpen: () => (ctx.projectMomentumS12bGateOpen ? ctx.projectMomentumS12bGateOpen() === true : false),

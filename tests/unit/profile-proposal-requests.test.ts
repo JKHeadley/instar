@@ -1,6 +1,7 @@
 import { profileProposalConversationContext } from '../../src/core/handleProfileProposalReply.js';
 import { describe, it, expect, vi } from 'vitest';
 import { ProfileProposalRequests } from '../../src/core/ProfileProposalRequests.js';
+import { ownMessageReplyQuote } from '../../src/messaging/TelegramAdapter.js';
 const saved = { ok: true, reply: 'Settings saved.' };
 function arm(p: ProfileProposalRequests, target = 'B') {
   const a = p.begin('A', target, { framework: 'codex-cli' }, `Use Codex for ${target}.`, 'epoch-1');
@@ -160,6 +161,33 @@ describe('server-owned question context for nonexact conversational replies', ()
     for (const changed of [{ authenticatedOwner: () => false }, { eligible: () => false }, { placement: () => 'epoch-2' },
       { currentEcho: () => 'Changed consequences' }, { eligible: () => { throw new Error('audience unreadable'); } }])
       expect(profileProposalConversationContext({ ...input, ...changed })).toBe('');
+  });
+
+  describe('a yes to a question that the server no longer has', () => {
+    const core = 'Change how “Private Work” runs?\nUse Codex for “Private Work”. ' + 'If a session is running, it waits for an idle moment. '.repeat(6);
+    const lost = () => {
+      const send = new ProfileProposalRequests().begin('10', '20', { framework: 'codex-cli' }, core, 'epoch-1');
+      if (!send.ok) throw new Error('fixture send refused');
+      const quote = ownMessageReplyQuote({ from: { id: 7, is_bot: true }, text: send.text }, '7:token');
+      expect(quote).not.toContain('Reply Yes'); // the quote is cut before the end of the question
+      return { input: { ...prepared(), requests: new ProfileProposalRequests(), text: 'Yes', replyToText: quote as unknown } };
+    };
+    it('tells the agent that nothing changed and to ask the same question again', () => {
+      const { input } = lost(); const context = profileProposalConversationContext(input);
+      expect(context).toContain('this yes changed nothing'); expect(context).toContain('ask the same question again at once');
+      expect(context).toContain('Never write the setting from this yes'); expect(input.requests.list('10')).toHaveLength(0);
+    });
+    it('says nothing for other words, another quoted message, a forwarded yes, or somebody who is not the owner', () => {
+      const { input } = lost();
+      for (const changed of [{ text: 'yes please' }, { text: 'no' }, { replyToText: undefined }, { replyToText: 'I changed how “Private Work” runs.' }, { forwarded: true }, { authenticatedOwner: () => false }, { replyTo: 10 }])
+        expect(profileProposalConversationContext({ ...input, ...changed })).toBe('');
+    });
+    it('says nothing while the server still knows the question, also after it was answered', async () => {
+      const known = { ...prepared(), text: 'yes', replyToText: lost().input.replyToText };
+      expect(profileProposalConversationContext(known)).not.toContain('no longer has that question');
+      await known.requests.reply('10', reply(82, 80), async () => saved);
+      expect(profileProposalConversationContext({ ...known, messageId: 83 })).toBe('');
+    });
   });
 
   describe('a plain yes that replies to no question', () => {

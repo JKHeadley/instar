@@ -32,6 +32,12 @@ describe('readForStandingRule', () => {
     expect(await read([row(50, 60), row(5, 7, true)])).toMatchObject({ rows: 1, reachesBack: false });
   });
 
+  it('a conversation without a row is complete only when the log begins before it', async () => {
+    expect(await read([row(5, 7, true), row(6, 60)])).toMatchObject({ rows: 0, others: 0, reachesBack: true });
+    await adapter.stop(); SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'standing-rule-log test cleanup' });
+    expect(await read([row(6, 60), row(5, 7, true)])).toMatchObject({ rows: 0, reachesBack: false });
+  });
+
   it('the number in another conversation is not the message', async () => {
     expect((await read([row(6, 7, true), row(50, 51)])).instruction).toBeNull();
   });

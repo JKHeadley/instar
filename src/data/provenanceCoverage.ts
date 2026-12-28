@@ -348,6 +348,7 @@ export const DP_WATCHDOG_STUCK_JUDGE = 'watchdog-stuck-judge';
 export const DP_MACHINE_WEDGE_JUDGE = 'machine-wedge-judge';
 
 /** The owner's own messages → whether this machine may restart by itself (machine self-maintenance, Part C). */
+export const DP_WRITTEN_PROJECT_CHOICE = 'written-project-choice';
 export const DP_RESTART_GRANT_READER = 'restart-grant-reader';
 
 /** User/agent exchange set → detected durable commitment kinds. */
@@ -844,6 +845,16 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
       'proposal beside its structured evidence for the graduation benchmark.',
     reason:
       'Wedge judge over structured family results, ages, uptime and a session count; never window titles, dialog text or command output.',
+  },
+  {
+    decisionPoint: DP_WRITTEN_PROJECT_CHOICE,
+    component: 'WrittenProjectChoice',
+    status: 'wired',
+    volumeClass: 'budget:20',
+    contentClass: 'content-bearing',
+    gradingPosture: 'measurement-only',
+    gradingReason: 'A correction may change the choice without identifying a mistaken reading.',
+    reason: 'Check the meaning of verified project choices and subsequent messages for milestone eligibility only.',
   },
   {
     decisionPoint: DP_RESTART_GRANT_READER,

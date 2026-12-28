@@ -17,6 +17,7 @@ import {
   LlmCircuitOpenError,
   RateLimitError,
 } from '../../src/core/LlmCircuitBreaker.js';
+import { classifyLlmError } from '../../src/core/llmErrorClass.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 
 class FakeProvider implements IntelligenceProvider {
@@ -35,6 +36,47 @@ describe('CircuitBreakingIntelligenceProvider', () => {
   beforeEach(() => {
     nowMs = 1_000_000;
     breaker = new LlmCircuitBreaker({ openMs: 1000, now: () => nowMs, log: () => {} });
+  });
+
+  // Synthetic failures at the shared provider boundary. No account is used.
+  it.each([
+    ['billing page', new Error('The billing page was not found')],
+    ['unrelated HTTP failure', Object.assign(new Error('Usage limit settings missing'), { status: 404 })],
+    ['echoed command', new Error('Command failed: tool --prompt quota check\nInvalid input')],
+    ['process exit', Object.assign(new Error('Process failed'), { code: 429 })],
+  ] as const)('keeps the next call available after %s', async (_, error) => {
+    let first = true;
+    const inner = new FakeProvider(async () => {
+      if (first) { first = false; throw error; }
+      return 'OK';
+    });
+    const provider = new CircuitBreakingIntelligenceProvider(inner, breaker);
+    await expect(provider.evaluate('one')).rejects.toBe(error);
+    await expect(provider.evaluate('two')).resolves.toBe('OK');
+    expect(classifyLlmError(error)).not.toBe('rate-limit');
+    expect(inner.calls).toBe(2);
+  });
+
+  it.each([
+    ['HTTP 429', Object.assign(new Error('Unavailable'), { status: 429 })],
+    ['HTTP 402', Object.assign(new Error('Unavailable'), { statusCode: 402 })],
+    ['nested status', Object.assign(new Error('Unavailable'), { response: { status: 429 } })],
+    ['typed limit', new RateLimitError('Unavailable')],
+    ['billing hard limit', new Error('Billing hard limit has been reached')],
+    ['billing error', new Error('billing_error')],
+    ['HTTP 400 billing hard limit', Object.assign(new Error('billing_hard_limit_reached'), { status: 400 })],
+    ['Claude Code', new Error('Claude AI usage limit reached')],
+    ['Codex CLI', new Error('usage_limit_reached')],
+    ['Gemini CLI', new Error('Quota exceeded for this model')],
+    ['Pi CLI', new Error('429 Too Many Requests')],
+    ['spending ceiling', new Error('spending limit reached for this billing period')],
+  ] as const)('pauses the next call on a limit from %s', async (_, error) => {
+    const inner = new FakeProvider(async () => { throw error; });
+    const provider = new CircuitBreakingIntelligenceProvider(inner, breaker);
+    await expect(provider.evaluate('one')).rejects.toBeInstanceOf(RateLimitError);
+    await expect(provider.evaluate('two')).rejects.toBeInstanceOf(LlmCircuitOpenError);
+    expect(classifyLlmError(error)).toBe('rate-limit');
+    expect(inner.calls).toBe(1);
   });
 
   it('passes through when the breaker is closed', async () => {

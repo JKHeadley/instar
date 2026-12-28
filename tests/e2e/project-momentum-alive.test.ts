@@ -178,6 +178,49 @@ describe('Project Momentum — production wiring', () => {
     expect((await request(app).post(`/work/projects/${KEY}/momentum/wake-request`).set(auth).send({ idleStartMs: Date.now() })).status).toBe(503);
   });
 
+  it('checks original messages for a milestone without granting a confirmed project binding', async () => {
+    const { app, bindToken } = boot(true);
+    const ctx = (servers.at(-1)! as unknown as { routeContext: Record<string, any> }).routeContext;
+    const file = path.join(ctx.config.stateDir, 'state', 'written-project-choices');
+    fs.mkdirSync(file, { recursive: true });
+    const source = '[source: telegram 11/2 2026-01-02]';
+    fs.writeFileSync(path.join(file, KEY.replace(':', '-') + '.json'), JSON.stringify({
+      selection: source, goal: source, proposedChecks: ['Boat is dry'],
+    }));
+    const text = 'Please work on https://t.me/c/222/' + KEY.slice(9) + ' and dry the boat.';
+    const at = '2026-01-02T12:00:00.000Z';
+    const words = [{ id: 'telegram:11/2', conversation: 'telegram 11', before: null, at, text }];
+    ctx.chiefOfStaffLoop.bindingSummary = () => null;
+    ctx.chiefOfStaffLoop.closedForMilestone = () => false;
+    ctx.telegram = { getChatId: () => '-100222', getOwnerUserId: () => 7 };
+    ctx.meshSelfId = 'm1';
+    ctx.attribution = {
+      identity: { map: () => 'Owner' },
+      resolve: async () => ({ outcome: 'found', authorship: 'human', failed: [], row: {
+        topicId: 11, messageId: 2, timestamp: at, text, forwarded: false, provenance: 'user', fromUser: true, telegramUserId: 7,
+      } }),
+      ownerWordsSince: async () => ({ words, from: at, peers: [], lead: [] }),
+    };
+    ctx.intelligence = { evaluate: async (prompt: string) => prompt.includes('Stop the boat.') ? 'NO' : 'YES' };
+    const node = { nodeId: 'n2', parentId: 'n1', title: 'Replay', result: 'the 51 cases pass', check: { type: 'pr-merged', spec: '4100' }, target: '2026-11-30T00:00:00Z', forecast: 'tonight', status: 'active', confidence: 'medium', dependsOn: [] };
+    const post = () => request(app).post(`/work/projects/${KEY}/momentum/nodes`).set(auth).set('X-Instar-Bind-Token', bindToken).send(node);
+    await post().expect(201);
+    const url = `/work/projects/${KEY}/momentum`;
+    expect((await request(app).get(url).set(auth)).body).not.toHaveProperty('writtenChoice');
+    const unlocked = await request(app).post('/dashboard/unlock').send({ pin: PIN });
+    const read = () => request(app).get(url).set(auth).set('X-Instar-Operator-Session', unlocked.body.operatorSessionToken);
+    expect((await read()).body.writtenChoice).toMatchObject({ goal: text, proposedChecks: ['Boat is dry'] });
+    words.push({ id: 'telegram:11/3', conversation: 'telegram 11', before: null, at: '2026-01-03T12:00:00.000Z', text: 'Stop the boat.' });
+    await post().expect(403);
+    expect((await read()).body).not.toHaveProperty('writtenChoice');
+    expect(ctx.chiefOfStaffLoop.bindingSummary(KEY)).toBeNull();
+    ctx.attribution.ownerWordsSince = async () => null;
+    await post().expect(503);
+    const incomplete = await read();
+    expect(incomplete.body).toMatchObject({ complete: false, couldNotCheck: ['written-choice-unavailable'] });
+    expect(incomplete.body).not.toHaveProperty('writtenChoice');
+  });
+
   it('on: the bound session writes a node through the real write route, and it reads back; a forged caller writes nothing', async () => {
     const { app, entries, bindToken } = boot(true);
     const node = { nodeId: 'n2', parentId: 'n1', title: 'Replay', result: 'the 51 cases pass', check: { type: 'pr-merged', spec: '4100' }, target: '2026-11-30T00:00:00Z', forecast: 'tonight', status: 'active', confidence: 'medium', dependsOn: [] };

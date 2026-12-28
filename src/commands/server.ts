@@ -3413,7 +3413,7 @@ export function wireTelegramRouting(
       if (!requests || !surface || msg.metadata?.teamPhone === true) return original;
       const source = String(topicId);
       const context = profileProposalConversationContext({ requests, source, text: msg.content,
-        replyTo: msg.metadata?.replyToMessageId, messageId: platformMessageIdFrom(msg.id),
+        replyTo: msg.metadata?.replyToMessageId, messageId: platformMessageIdFrom(msg.id), replyToText: msg.metadata?.replyToText,
         forwarded: msg.metadata?.forwarded === true,
         authenticatedOwner: () => {
           const bound = _agentServerRef?.getTopicOperatorStore()?.getOperator(source);

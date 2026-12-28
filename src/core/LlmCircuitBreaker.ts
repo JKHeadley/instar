@@ -70,6 +70,10 @@ export function isRateLimitError(message: string | null | undefined): boolean {
 const RETRY_AFTER_MIN_MS = 1_000; // 1s
 const RETRY_AFTER_MAX_MS = 15 * 60_000; // 15min
 
+export function isBillingRefusal(message: string): boolean {
+  return /\bbilling[ _-](?:error\b|hard[ _-]limit(?:\b|_reached\b))|\bcheck your billing details\b/i.test(message);
+}
+
 /**
  * Classify an error message as a rate-limit/quota condition AND, best-effort,
  * extract a retry-after hint in milliseconds.
@@ -115,9 +119,10 @@ export function classifyRateLimit(message: string | null | undefined): {
     'exceeded your',
     'spend limit',
     'spending limit',
-    'billing',
   ];
   if (phrases.some((p) => m.includes(p))) isLimit = true;
+  // Payment refusals can arrive as plain text. Merely mentioning a billing page is harmless.
+  if (isBillingRefusal(m)) isLimit = true;
 
   // "exceeded ... (limit|quota|usage)" with words in between.
   if (/exceed(?:ed|s)?\b[^.\n]{0,40}(?:limit|quota|usage|credit)/.test(m)) isLimit = true;

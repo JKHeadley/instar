@@ -7,6 +7,9 @@
  * counts as the instruction is fixed here by the fingerprint of its whole text. Everything is read anew at each write, and
  * whatever is missing, unknown or unreadable is a no.
  *
+ * The same list carries a second, smaller thing: model, thinking mode and effort of a worker conversation, on the engine it
+ * has. Nobody is there who could be asked, and an agent chose these settings, so this needs no instruction and no quota.
+ *
  * Its limit: the log is this machine's. A person's message that only another, unavailable machine saw can be missed; what
  * stands against that is the list of commissioned workers, not a question to the other machines.
  */
@@ -30,6 +33,9 @@ const INSTRUCTION_SHA256 = '6f83451917e64d38563dfce849ae3987ec3592745405ab171b28
  */
 const SET_AT_CREATION = 'system:dashboard-create';
 export const STANDING_RULE_PRINCIPAL = 'standing-rule';
+/** The mark of a changed setting. The engine under it is still the one from the creation. */
+const WORKER_SETTING = `${STANDING_RULE_PRINCIPAL}:worker`;
+const SETTINGS = ['model', 'thinkingMode', 'effort'];
 
 /** `topicProfiles.standingEngineRule`. Absent = the rule does not exist. */
 export interface StandingEngineRule { topicId: number; messageId: number; workerTopics: number[] }
@@ -40,7 +46,7 @@ export interface StandingRuleLog {
   /** Rows of the conversation, and how many of them are not the agent's own. */
   rows: number;
   others: number;
-  /** Something older than the conversation stands before its first row: its beginning was not trimmed away. No more than that. */
+  /** Something older than the conversation stands before its first row, or without a row at the start of the log: its beginning was not trimmed away. No more than that. */
   reachesBack: boolean;
 }
 
@@ -55,6 +61,8 @@ export interface StandingEngineRuleDeps {
   /** Listed in `sessions.standingSessions`, with a session of this server running for it. */
   runsStandingSession: (topicId: number) => boolean;
   engine: (topicId: number) => { framework: string; setBy: string | null };
+  /** Changes with every write to the profile; waiting = a pin is parked, or a change is recorded and not applied. */
+  profile: (topicId: number) => { revision: string; waiting: boolean };
   /** There are usable Codex accounts, and a current reading shows every one of them at its limit. */
   codexFull: () => boolean;
   /** The Claude account the server would choose has room by a current reading, also for this model. */
@@ -72,17 +80,33 @@ function parseRule(raw: unknown): StandingEngineRule | null {
   return r && id(r.topicId) && id(r.messageId) && Array.isArray(r.workerTopics) && r.workerTopics.every(id) ? r as StandingEngineRule : null;
 }
 
-/** Everything that can be read at once, without the log. Null = nothing stands against the write. */
-function objection(topicId: number, rule: StandingEngineRule, model: string | null, deps: StandingEngineRuleDeps): string | null {
+/** Is this one of our own working conversations, by everything except its log? */
+function foreign(topicId: number, rule: StandingEngineRule, deps: StandingEngineRuleDeps): string | null {
   if (!rule.workerTopics.includes(topicId)) return 'not-a-worker-conversation';
+  if (deps.hasBinding(topicId) || deps.confined(topicId) !== false) return 'someone-elses-or-unknown';
+  return deps.runsStandingSession(topicId) ? null : 'no-standing-session';
+}
+
+/** The same question for a setting on the engine the conversation has. */
+function settingObjection(topicId: number, rule: StandingEngineRule, deps: StandingEngineRuleDeps): string | null {
+  const { framework, setBy } = deps.engine(topicId);
+  if (framework !== CLAUDE_CODE_FRAMEWORK && framework !== CODEX_CLI_FRAMEWORK) return 'not-on-a-covered-engine';
+  // The general token proves nobody: the owner's dashboard writes with it too.
+  if (setBy !== SET_AT_CREATION && !setBy?.startsWith(`${STANDING_RULE_PRINCIPAL}:`)) return 'settings-were-chosen-or-unknown';
+  if (deps.profile(topicId).waiting) return 'another-setting-is-waiting';
+  return foreign(topicId, rule, deps);
+}
+
+/** Everything that can be read at once, without the log. Null = nothing stands against the move. */
+function objection(topicId: number, rule: StandingEngineRule, model: string | null, deps: StandingEngineRuleDeps): string | null {
   const engine = deps.engine(topicId);
   if (engine.framework !== CODEX_CLI_FRAMEWORK) return 'not-on-codex';
   // Any later choice stays, a taken back move too, and so does an engine whose source is unknown.
-  if (engine.setBy !== SET_AT_CREATION) return 'engine-was-chosen-or-unknown';
+  if (engine.setBy !== SET_AT_CREATION && engine.setBy !== WORKER_SETTING) return 'engine-was-chosen-or-unknown';
   if (!deps.codexFull()) return 'codex-not-measured-full';
   if (!deps.claudeHasRoom(model)) return 'no-measured-room-at-the-destination';
-  if (deps.hasBinding(topicId) || deps.confined(topicId) !== false) return 'someone-elses-or-unknown';
-  if (!deps.runsStandingSession(topicId)) return 'no-standing-session';
+  const other = foreign(topicId, rule, deps);
+  if (other) return other;
   const owner = deps.ownerUid();
   if (!owner || deps.verifiedOperatorUid(rule.topicId) !== owner || deps.confined(rule.topicId) !== false) return 'instruction-not-in-the-owners-conversation';
   return null;
@@ -95,29 +119,34 @@ export async function standingEngineRuleAllows(topicKey: string, patch: Record<s
     if (raw === undefined || raw === null) return no('no-standing-rule');
     const rule = parseRule(raw);
     if (!rule) return no('rule-unreadable');
-    if (patch.framework !== CLAUDE_CODE_FRAMEWORK || Object.keys(patch).some((k) => k !== 'framework' && k !== 'model')) return no('not-a-move-off-codex');
+    const setting = Object.keys(patch).length > 0 && Object.entries(patch).every(([k, v]) => SETTINGS.includes(k) && typeof v === 'string' && v !== '');
+    if (!setting && (patch.framework !== CLAUDE_CODE_FRAMEWORK || Object.keys(patch).some((k) => k !== 'framework' && k !== 'model'))) return no('not-a-move-off-codex');
     const topicId = Number(topicKey);
     const model = typeof patch.model === 'string' ? patch.model : null;
-    const against = objection(topicId, rule, model, deps);
+    const objects = (r: StandingEngineRule) => (setting ? settingObjection(topicId, r, deps) : objection(topicId, r, model, deps));
+    const against = objects(rule);
     if (against) return no(against);
 
     const read = JSON.stringify(rule);
     // Taken before the read, so a message that arrives during it or after it is noticed.
-    const versions = () => `${deps.logVersion(topicId)}:${deps.logVersion(rule.topicId)}`;
+    const versions = () => (setting ? `${deps.logVersion(topicId)}:${deps.profile(topicId).revision}` : `${deps.logVersion(topicId)}:${deps.logVersion(rule.topicId)}`);
     const before = versions();
     const log = await deps.readLog(topicId, rule);
-    if (!log.instruction || !isOperatorsOwnRow(log.instruction, deps.ownerUid() ?? '')) return no('instruction-not-found');
-    if (createHash('sha256').update(String(log.instruction.text ?? '').trim()).digest('hex') !== INSTRUCTION_SHA256) return no('not-that-instruction');
-    if (!log.reachesBack || log.rows === 0) return no('log-incomplete');
+    if (!setting) {
+      if (!log.instruction || !isOperatorsOwnRow(log.instruction, deps.ownerUid() ?? '')) return no('instruction-not-found');
+      if (createHash('sha256').update(String(log.instruction.text ?? '').trim()).digest('hex') !== INSTRUCTION_SHA256) return no('not-that-instruction');
+    }
+    // A worker may never have posted a line, so a setting does not ask for one.
+    if (!log.reachesBack || (log.rows === 0 && !setting)) return no('log-incomplete');
     if (log.others > 0) return no('a-person-wrote-there');
     return {
       ok: true,
-      authorizedBy: `${STANDING_RULE_PRINCIPAL}:${rule.topicId}:${rule.messageId}`,
+      authorizedBy: setting ? WORKER_SETTING : `${STANDING_RULE_PRINCIPAL}:${rule.topicId}:${rule.messageId}`,
       // The read and the wait for the lock take time. A message, a choice, an operator or a changed setting that arrived meanwhile wins;
       // the next attempt reads the log anew.
       stillHolds: () => {
         const now = parseRule(deps.rule());
-        return now !== null && JSON.stringify(now) === read && versions() === before && objection(topicId, now, model, deps) === null;
+        return now !== null && JSON.stringify(now) === read && versions() === before && objects(now) === null;
       },
     };
   } catch (err) {
@@ -138,7 +167,7 @@ export interface StandingEngineRuleParts {
   operators: () => Pick<TopicOperatorStore, 'getOperator' | 'getBinding'> | null;
   confinement: () => Pick<TeamConfinement, 'isConfined'>;
   sessions: Pick<SessionManager, 'getStandingSessions' | 'isSessionAlive'>;
-  profiles: Pick<TopicProfileStore, 'resolve'>;
+  profiles: Pick<TopicProfileStore, 'resolve' | 'get'>;
   resolver: Pick<TopicProfileResolver, 'resolve'>;
   accounts: () => SubscriptionAccount[];
   scheduler: () => Pick<QuotaAwareScheduler, 'placeNewSession' | 'isPlacementExcluded'> | null;
@@ -159,6 +188,7 @@ export function bindStandingEngineRule(p: StandingEngineRuleParts): (topicKey: s
       return !!session && p.sessions.getStandingSessions().includes(`topic:${t}`) && p.sessions.isSessionAlive(session);
     },
     engine: (t) => ({ framework: p.resolver.resolve(String(t)).framework, setBy: p.profiles.resolve(t)?.updatedBy ?? null }),
+    profile: (t) => { const e = p.profiles.get(t); return { revision: JSON.stringify(e), waiting: !!e?.parked || !!e?.intendedProfile }; },
     codexFull: () => {
       // That the choice finds none proves nothing alone: accounts that are switched off or excluded also end in none.
       // One marked rate-limited counts, but by its reading like the others.

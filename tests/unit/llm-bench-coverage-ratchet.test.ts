@@ -60,6 +60,7 @@ const PENDING_BASELINE = [
   'MachineWedgeJudge',
   // machine-self-maintenance Part C: whether the owner's words allow restarts by itself; about one reading a week, and it can only refuse.
   'RestartGrantReader',
+  'WrittenProjectChoice',
   // job-cost-reduction §5.6.5 (2026-10-26): the daily script-job review; graded by its must-flag canary until a bench task lands.
   'ScriptJobSupervisor',
   'JobTriageBackupCheck', // outage-only sampled classifier pending a dedicated bench task

@@ -910,6 +910,14 @@ export class ChiefOfStaffLoop {
     return { closed: bs.closed, paused: !!bs.pausedBy };
   }
 
+  /** Only for writing a milestone after a written choice has been verified.
+   * Unlike closedProjects(), this must never substitute an empty set for a missing journal. */
+  closedForMilestone(conversationKey: string): boolean {
+    const union = this.d.journal.loadUnionComplete?.() ?? null;
+    if (!union) throw new Error('chief-of-staff union could not be read completely');
+    return foldBindingState(union).get(conversationKey)?.closed === true;
+  }
+
   /** Projects closed and not opened again: a list built from the projects registry leaves them out, so a project the
    *  owner closed never comes back as one that nobody tracks. Empty when the records cannot be read. */
   closedProjects(): ReadonlySet<string> {

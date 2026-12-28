@@ -14,7 +14,7 @@
  * also says "Command failed" is `rate-limit`, not `cli-exit`).
  */
 
-import { classifyRateLimit, RateLimitError } from './LlmCircuitBreaker.js';
+import { classifyRateLimit, isBillingRefusal, RateLimitError } from './LlmCircuitBreaker.js';
 
 export const LLM_ERROR_CLASSES = [
   'rate-limit',
@@ -62,15 +62,21 @@ function stripEchoedCommand(msg: string): string {
 export function classifyLlmError(err: unknown): LlmErrorClass {
   try {
     if (err instanceof RateLimitError) return 'rate-limit';
+    // Provider HTTP failures can carry a neutral message. A process exit code
+    // is not an HTTP status. Keep the text fallback for unstructured CLI errors.
+    const http = err as { status?: unknown; statusCode?: unknown; response?: { status?: unknown } } | null;
+    const status = http?.status ?? http?.statusCode ?? http?.response?.status;
+    if (status === 429 || status === 402) return 'rate-limit';
     const anyErr = err as { capacityUnavailable?: unknown; code?: unknown; killed?: unknown; signal?: unknown; name?: unknown } | null;
     // Structured signals first: they cannot be faked by prompt text echoed into a message.
     if (anyErr && typeof anyErr === 'object' && anyErr.capacityUnavailable === true) return 'capacity';
     if (anyErr && typeof anyErr === 'object' && (anyErr.name === 'AbortError' || anyErr.name === 'TimeoutError')) return 'timeout';
     if (anyErr && typeof anyErr === 'object' && anyErr.killed === true) return 'timeout';
     if (anyErr && typeof anyErr === 'object' && anyErr.name === 'SyntaxError') return 'parse';
-    // Message shape last. The label is a signal: it is stored and reported, and PromptGate uses
-    // it only to choose between its 1-minute and 5-minute re-check backoff caps; it never blocks
-    // an action or a message.
+    // The breaker also uses this verdict. A real HTTP error takes precedence
+    // over stray limit wording in its body. Providers can still signal a quota
+    // rejection on a different status with a typed RateLimitError.
+    const httpError = typeof status === 'number' && Number.isInteger(status) && status >= 400 && status < 600;
     //
     // A failed execFile call's message is "Command failed: <the whole command line>" followed by
     // stderr on the next line, and providers append their own " — ..." details after it. The
@@ -79,7 +85,9 @@ export function classifyLlmError(err: unknown): LlmErrorClass {
     // 2026-11-29: 100% "max-turns" on PromptGate was an expired login), and a prompt word could
     // pick any label. The echoed command never counts: only what follows it does.
     const msg = stripEchoedCommand(messageOf(err));
-    if (classifyRateLimit(msg).isLimit) return 'rate-limit';
+    // Some providers report an explicit billing refusal as a bad request.
+    if (status === 400 && isBillingRefusal(msg)) return 'rate-limit';
+    if (!httpError && classifyRateLimit(msg).isLimit) return 'rate-limit';
     if (/spawn capacity unavailable|capacity unavailable|concurrent-spawn cap|waiters-full|acquire-timeout/i.test(msg)) return 'capacity';
     // The provider appends its stdout verdict as " — auth: <kind>" (ClaudeCliIntelligenceProvider).
     // An expired login is its own label: a person must sign it in again, so it alerts and never retries.
@@ -94,7 +102,7 @@ export function classifyLlmError(err: unknown): LlmErrorClass {
     if (/command failed|exit(?:ed)? (?:code|with)|non-zero exit|CLI error/i.test(msg)) return 'cli-exit';
     return 'other';
   } catch {
-    // @silent-fallback-ok: classification is observability only; it must never throw into the failure path it labels.
+    // @silent-fallback-ok: an unreadable error cannot establish a limit and must not mask the original failure.
     return 'other';
   }
 }
