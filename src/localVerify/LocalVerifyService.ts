@@ -1081,6 +1081,9 @@ export function decideStart(
   return { kind: 'start', index: fs.lastStartWasMain ? prIdx : mainIdx };
 }
 
+/** Names one finished run, whichever machine it ran on. */
+const passKey = (r: LocalVerifyRecord): string => `${r.mergeTree}:${r.finishedAt}`;
+
 /**
  * A record that ran every gating lane in full and passed. A short run (record.shortRun, tests and
  * documents only) is never complete: it ran a selection, so it never stands in for a full run
@@ -6087,6 +6090,10 @@ export class LocalVerifyService {
     if (f && !f.cancelled && f.startedAt > landed.at && complete(f.entry)) return null;
     if (this.queue.some((e) => e.remote && e.remote.sentAt > landed.at && complete(e))) return null;
     if (waitedMs < APART_PROOF.pastWaitingMs && this.queue.some((e) => !e.remote && complete(e))) return null;
+    // A complete pass that ended since the landing may be the proof already. settleSurvivors is asking
+    // GitHub; its answer comes first, whatever it is, and never later than the end of the longer wait.
+    const pass = this.lastCompletePass();
+    if (waitedMs < APART_PROOF.pastWaitingMs && pass && Date.parse(pass.finishedAt) > landed.at && this.survivorsAskedOf !== passKey(pass)) return null;
     return { pr: landed.pr, waitedMs };
   }
 
@@ -11391,6 +11398,8 @@ export class LocalVerifyService {
    */
   private readonly survivorMayLandUntil = new Map<number, number>();
   private settlingSurvivors = false;
+  /** The complete pass the last finished round of settleSurvivors asked about, readable answer or not. */
+  private survivorsAskedOf: string | null = null;
 
   /** The list readers outside this process use (main-health.json). Null: it could not be read. */
   private untestedLandings(): UntestedLanding[] | null {
@@ -11438,6 +11447,7 @@ export class LocalVerifyService {
     const open = readOpenSurvivors(this.trust());
     if (this.settlingSurvivors || this.stopped || open?.length === 0) return;
     this.settlingSurvivors = true;
+    const newest = this.lastCompletePass();
     try {
       if (!open) {
         const main = await this.seams.baseHead?.('main') ?? null;
@@ -11475,7 +11485,10 @@ export class LocalVerifyService {
       }
     } catch (e) { // @silent-fallback-ok: audited; every survivor stays open and the next round asks again
       this.audit({ event: 'landing-apart-settle-error', detail: e instanceof Error ? e.message : String(e) });
-    } finally { this.settlingSurvivors = false; }
+    } finally {
+      this.settlingSurvivors = false;
+      this.survivorsAskedOf = newest && passKey(newest);
+    }
   }
 
   /** A run tested outside is good for the landing of its own change (`forItsLanding`), never as the run that ends another landing's wait. */

@@ -1,0 +1,87 @@
+{
+  "ts": "2026-12-28T21:53:39.064Z",
+  "slug": "group-covered-landing-is-not-tested-twice",
+  "headCommit": "72ddcd20bc895c416e9b502bda7e8127a87c758f",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 15,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 14,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8d96e92067013d06c251e57640b1d34d155da844e0db0a2476b092babe959ea7",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/peerVerifier.test.ts",
+      "howCaught": "A green run on a main that holds the landing, with a late answer from GitHub, must start no check of main, also an hour later; one check turns the case red."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One condition and one remembered name of a run, with five cases on both sides of the decision, and the existing cases of this path unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T21-53-13-027Z-group-covered-landing-is-not-tested-twice-ed7fb356.json",
+      "hash": "948b5ed7fd13f49572ade56c81958804f0f8316b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-covered-landing-is-not-tested-twice.md",
+      "hash": "a12134776dafd9941043ab3d6ab7db7a8633cf9e",
+      "stagedHash": "a12134776dafd9941043ab3d6ab7db7a8633cf9e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 184
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 65
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1025
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 14,
+        "deleted": 1,
+        "baseBlob": "da7812e767ec8cde3ecca6e2d24d318220e2ee06",
+        "stagedBlob": "05f14119aa283f1defdce7b947a15dc5085c16d9"
+      }
+    ]
+  }
+}

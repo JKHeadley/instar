@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-covered-landing-is-not-tested-twice",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-28T21:53:13.027Z",
+  "artifactPath": "upgrades/side-effects/group-covered-landing-is-not-tested-twice.md",
+  "artifactSha256": "f0424165b8a10ce1eb564a7015ecc2fa3cc441fbc7b2e5c118565f9f2daba7fb",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One condition and one remembered name of a run, with five cases on both sides of the decision, and the existing cases of this path unchanged.",
+  "eli16Path": "upgrades/side-effects/covered-landing-is-not-tested-twice.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-covered-landing-is-not-tested-twice.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8d96e92067013d06c251e57640b1d34d155da844e0db0a2476b092babe959ea7",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T21:53:13.217Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/peerVerifier.test.ts",
+      "howCaught": "A green run on a main that holds the landing, with a late answer from GitHub, must start no check of main, also an hour later; one check turns the case red."
+    }
+  }
+}
