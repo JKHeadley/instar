@@ -1434,6 +1434,10 @@ a.machine-line-link:hover { border-color: var(--accent); color: var(--text); }
 .chat-effort-chev { flex: none; width: 16px; font-size: 20px; line-height: 1; text-align: center; color: var(--text-faint); transition: transform var(--dur) var(--ease); }
 .chat-effort-row.expanded .chat-effort-chev { transform: rotate(90deg); }
 .chat-section-toggle { margin-top: var(--s-2); min-height: 44px; text-transform: uppercase; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: var(--text-faint); }
+/* A long warning can take a second line without squeezing the section name or unread count. */
+.chat-section-toggle:has(> .chat-project-status) { flex-wrap: wrap; row-gap: 4px; }
+.chat-section-toggle:has(> .chat-project-status) > .chat-row-main { min-width: max-content; }
+.chat-section-toggle > .chat-project-status { order: 1; flex-basis: 100%; }
 .chat-section-toggle .chat-row-title { font-weight: 600; color: var(--text-faint); }
 .chat-open-project-in-chat { min-height: 44px; margin-top: var(--s-1); white-space: nowrap; }
 .chat-row.chat-project-chat, .chat-row.chat-singleton-chat, .chat-singleton-chat > .chat-row { padding-left: calc(var(--s-2) + 18px + var(--s-3)); }
@@ -1442,7 +1446,9 @@ a.machine-line-link:hover { border-color: var(--accent); color: var(--text); }
 .chat-group-icon svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .chat-group-icon-project { color: var(--accent); }
 .chat-project-row .chat-row-title { color: var(--text-strong); }
-.chat-project-status { flex: none; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--hairline-strong); color: var(--text-muted); text-transform: none; letter-spacing: normal; }
+.chat-row-top:has(> .chat-project-status) { flex-wrap: wrap; }
+.chat-row-top:has(> .chat-project-status) > .chat-row-title { flex-basis: 100%; }
+.chat-project-status { flex: none; box-sizing: border-box; max-width: 100%; white-space: normal; overflow-wrap: anywhere; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--hairline-strong); color: var(--text-muted); text-transform: none; letter-spacing: normal; }
 .chat-project-status.tone-ok { border-color: var(--accent); color: var(--text-strong); background: var(--accent-wash); }
 .chat-project-status.tone-attn { border-color: var(--attn-line); color: var(--attn); background: var(--attn-wash); }
 .chat-project-status.tone-bad { border-color: var(--bad-line); color: var(--bad); background: var(--bad-wash); }
@@ -1802,8 +1808,12 @@ a.needs-row:hover { background: var(--surface-raised); }
 .projects-section .project-text > * { flex: 0 0 100%; min-width: 0; }
 .projects-section .project-text > .project-title { flex: 1 1 0; }
 .projects-section .project-title { font-weight: 600; color: var(--text-strong); overflow-wrap: anywhere; }
-.projects-section .project-text > .project-state { flex: none; font-size: 13px; color: var(--text-muted); }
-@media (max-width: 599px) { .projects-section .project-text > .project-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
+.projects-section .project-text > .project-state { flex: 0 0 100%; overflow-wrap: anywhere; font-size: 13px; color: var(--text-muted); }
+/* Keep the two short lines inside the existing 44px tap target. Long text can grow. */
+@media (max-width: 599px) {
+  .projects-section .project-summary { padding-block: 4px; align-items: center; }
+  .projects-section .project-text { line-height: 1.2; }
+}
 .projects-section .project-body { padding: 0 4px 12px 30px; }
 .projects-section .project-latest { margin: 6px 0 var(--s-2); overflow-wrap: anywhere; }
 .projects-section .project-goal { margin: 0 0 var(--s-2); color: var(--text); overflow-wrap: anywhere; }
@@ -1816,8 +1826,6 @@ a.needs-row:hover { background: var(--surface-raised); }
 .projects-section .projects-fold > summary, .projects-section .projects-loose > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
 .projects-section .projects-fold > summary { justify-content: space-between; padding-right: 4px; }
 .projects-section .projects-fold[open] > summary .chev { transform: rotate(90deg); }
-/* A paused project's day stands under its name on a phone too: the list is read to choose what starts again. */
-@media (max-width: 599px) { .projects-section .projects-paused .project-text > .project-state { position: static; width: auto; height: auto; flex: 0 0 100%; clip: auto; } }
 /* Project apps (project-apps.md §3.5): Open buttons and the summary line on the collapsed row; offers, Add app, pins in the details. */
 .projects-section .project-app-line { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
 .projects-section .project-app-line.app-pending { color: var(--text-muted); }

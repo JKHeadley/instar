@@ -600,9 +600,39 @@ export function applyAwarenessUpdate(
   };
 }
 
+/** Whether a note is later than the one shown or stored: by turn, then by time. */
+export function workNoteIsLater(note: { turn: number; at: number }, than: { turn: number; at: number }): boolean {
+  return note.turn > than.turn || (note.turn === than.turn && note.at > than.at);
+}
+
+/**
+ * The work note: what the agent is working on in a conversation that has no
+ * awareness yet, because no user message has started it. It is the
+ * `currentWork` part of an update refused as an origin, and nothing else of it.
+ * Null when it is not later than the stored note, or its time is unreadable.
+ */
+export function nextWorkNote(existing: AwarenessLayer | undefined, draft: AwarenessDraft, input: AwarenessUpdateInput): AwarenessLayer | null {
+  const at = Date.parse(input.at);
+  if (input.fromUser || !Number.isFinite(at)) return null;
+  if (existing && !workNoteIsLater({ turn: input.turn, at }, { turn: existing.sourceTurn, at: Date.parse(existing.updatedAt) })) return null;
+  return materializeLayer(draft.currentWork, input);
+}
+
+/**
+ * The first awareness, with a work note that finished before it. A note of the
+ * same turn answered this user message, so it is the newer work; the anchor,
+ * the topic and the arcs stay the user message's own.
+ */
+export function withNewerWorkNote(state: TopicAwarenessState, note: AwarenessLayer): TopicAwarenessState {
+  if (note.sourceTurn < state.turnAtUpdate) return state;
+  return { ...state, currentWork: note, updatedAt: note.updatedAt, turnAtUpdate: note.sourceTurn };
+}
+
 /** Safe, bounded representation for the extractor's untrusted-data prompt block. */
-export function awarenessForPrompt(state: TopicAwarenessState | undefined): string {
-  if (!state) return '(no awareness projection yet)';
+export function awarenessForPrompt(state: TopicAwarenessState | undefined, workNote?: AwarenessLayer): string {
+  if (!state) return workNote
+    ? `(no awareness projection yet; a note on the agent's own work so far, not the topic's purpose) ${JSON.stringify({ goal: workNote.goal, trend: workNote.trend, themes: workNote.themes })}`
+    : '(no awareness projection yet)';
   const active = state.arcs.find((arc) => arc.arcId === state.currentArcId);
   return JSON.stringify({
     initialTopicAnchor: state.anchor.goal,

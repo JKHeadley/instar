@@ -21,7 +21,10 @@ import { randomUUID } from 'node:crypto';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import {
   applyAwarenessUpdate,
+  nextWorkNote,
+  withNewerWorkNote,
   type AwarenessDraft,
+  type AwarenessLayer,
   type AwarenessUpdateInput,
   type AwarenessUpdateResult,
   type TopicAwarenessState,
@@ -148,6 +151,8 @@ export interface TopicIntentFile {
   telemetry: TelemetryCounters;
   /** Three temporal awareness levels; orthogonal to ref confidence tiers. */
   awareness?: TopicAwarenessState;
+  /** What the agent works on while there is no awareness; never a purpose. Gone once awareness starts. */
+  workNote?: AwarenessLayer;
   schemaVersion: 1;
 }
 
@@ -699,6 +704,8 @@ export class TopicIntentStore {
     topicId: number,
     draft: AwarenessDraft,
     input: Omit<AwarenessUpdateInput, 'topicId'>,
+    /** Called when a refused agent update was kept as the work note. */
+    onWorkNote?: () => void,
   ): AwarenessUpdateResult | null {
     return this.withTopicLock(topicId, () => {
       const file = this.load(topicId);
@@ -708,9 +715,16 @@ export class TopicIntentStore {
         if (!input.fromUser) {
           file.telemetry.capture.awareness_agent_anchor_refused =
             (file.telemetry.capture.awareness_agent_anchor_refused ?? 0) + 1;
+          const note = nextWorkNote(file.workNote, draft, { ...input, topicId });
+          if (note) file.workNote = note;
           this.save(file);
+          if (note) onWorkNote?.();
         }
         return null;
+      }
+      if (file.workNote) {
+        if (!file.awareness) result.state = withNewerWorkNote(result.state, file.workNote);
+        delete file.workNote;
       }
       if (!result.applied) {
         if (result.stateReconciled) {

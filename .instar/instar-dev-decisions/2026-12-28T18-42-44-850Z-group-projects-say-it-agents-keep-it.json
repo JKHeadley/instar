@@ -1,0 +1,213 @@
+{
+  "ts": "2026-12-28T18:42:44.850Z",
+  "slug": "group-projects-say-it-agents-keep-it",
+  "headCommit": "b1de7ccfac3d028d9c8a17c7e902cfc65213a1be",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 17,
+  "loc": 270,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css",
+      "dashboard/console/needs-model.js",
+      "dashboard/console/projects-model.js",
+      "src/core/TopicAwareness.ts",
+      "src/core/TopicIntent.ts",
+      "src/core/TopicIntentCapture.ts",
+      "src/core/TopicIntentExtractor.ts",
+      "src/monitoring/contextLayers/LayerStore.ts",
+      "src/monitoring/contextLayers/layerCadence.ts",
+      "src/monitoring/contextLayers/layerCaptureWiring.ts",
+      "src/monitoring/contextLayers/layerProjection.ts",
+      "src/monitoring/contextLayers/layerSpendLog.ts",
+      "src/monitoring/contextLayers/layerTicker.ts",
+      "src/monitoring/contextLayers/standingPacket.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 200,
+    "deletedLines": 70
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9ee650ac01f0d7839c8b89ada58268587987b2160fcfde5c82a90d48afc3ab75",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Words that existed are shown, a part of an answer is kept, and three tests use a helper. No setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T18-42-21-349Z-group-projects-say-it-agents-keep-it-3c89f075.json",
+      "hash": "42eefd91fc424f3df442efbdd6709f402315edc3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-projects-say-it-agents-keep-it.md",
+      "hash": "de32454d8b6bd61202b598b657f75264a8c95f20",
+      "stagedHash": "de32454d8b6bd61202b598b657f75264a8c95f20"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 143
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 737
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 710
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 2,
+        "deleted": 25,
+        "baseBlob": "2672e3ff10a40de06ba8c066bb6de29072c05a3a",
+        "stagedBlob": "b156fd29deae743a8cd30107b808a7c6f20f522c"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 0,
+        "deleted": 2,
+        "baseBlob": "bd8d6eca7ddfa9755655f3b2d0b8174b2bc35663",
+        "stagedBlob": "a3ee0b4b4f7f9d206cfc363cf8579f44599e7533"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 13,
+        "deleted": 5,
+        "baseBlob": "37e6c3fe178c9676db655b77d9544a455184e834",
+        "stagedBlob": "0defc68ee1e27f43423ad94240da29c6ca8fd1fa"
+      },
+      {
+        "path": "dashboard/console/needs-model.js",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "33f2b5b5b7b32c7e8145c291d69a1572a36ab185",
+        "stagedBlob": "869895015dfae9236182713c6866c5b7e86db951"
+      },
+      {
+        "path": "dashboard/console/projects-model.js",
+        "added": 23,
+        "deleted": 3,
+        "baseBlob": "871d0a781244d47c5f7ec74aaf7df73bfcdf84ba",
+        "stagedBlob": "8fcb87eef394002534b5971cf5f50e057fda343b"
+      },
+      {
+        "path": "src/core/TopicAwareness.ts",
+        "added": 32,
+        "deleted": 2,
+        "baseBlob": "1385eb1a383d7fd4e3d892fcf08d2c648d457fa4",
+        "stagedBlob": "1b5fb0c5d57c42424afa2be585a1ff7e7f96f243"
+      },
+      {
+        "path": "src/core/TopicIntent.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "f3262bd3d7a720743c6e4dbad4b93c79ffb3f84b",
+        "stagedBlob": "95e5ea38c9901ff3b8d58fe06fbd304753925fde"
+      },
+      {
+        "path": "src/core/TopicIntentCapture.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "094d7c55d3331d12e9dd0a8ae07cb4ca4326ffc9",
+        "stagedBlob": "f9236a549e42efc18259dc715f2cbd2da9fb04e5"
+      },
+      {
+        "path": "src/core/TopicIntentExtractor.ts",
+        "added": 19,
+        "deleted": 3,
+        "baseBlob": "80361ef3299fac4390ef14d59d6ef900c1d83e02",
+        "stagedBlob": "6144314d297f64015716e72d1fb2b83434cfcb6f"
+      },
+      {
+        "path": "src/monitoring/contextLayers/LayerStore.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "08b441813c5d2be533cf11d9907cd95b85b6d733",
+        "stagedBlob": "783a327f81c63499a9bdad448b6c31634ca11c7f"
+      },
+      {
+        "path": "src/monitoring/contextLayers/layerCadence.ts",
+        "added": 15,
+        "deleted": 5,
+        "baseBlob": "c120d2393b6ace9e0c68e20098bf29fe8e51d3a1",
+        "stagedBlob": "c57e0c7882bec2e6688acc2e6f53a5baeeb40707"
+      },
+      {
+        "path": "src/monitoring/contextLayers/layerCaptureWiring.ts",
+        "added": 34,
+        "deleted": 15,
+        "baseBlob": "7680992974f5b49c53a7dda6dc1fc507eae16838",
+        "stagedBlob": "4c209d3839d09c0bc5f5773c8b145ccc64a77761"
+      },
+      {
+        "path": "src/monitoring/contextLayers/layerProjection.ts",
+        "added": 23,
+        "deleted": 1,
+        "baseBlob": "7a06a4598ba9feb1e1003106fbadf5b8797b7eff",
+        "stagedBlob": "3c89da79e423a1f0f90da2dd049e45988772aa7a"
+      },
+      {
+        "path": "src/monitoring/contextLayers/layerSpendLog.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "778fc5216c572aa88a305185ea7756b5f93ffa34",
+        "stagedBlob": "08f4f32078917c15389e3811015e2c5605d509a1"
+      },
+      {
+        "path": "src/monitoring/contextLayers/layerTicker.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "27192bb3449a39e5e50446d5fe8ab37614f68821",
+        "stagedBlob": "a98b34d78c5907e1c64d3a532250f5e61142c78c"
+      },
+      {
+        "path": "src/monitoring/contextLayers/standingPacket.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "aa65ef7d95aaba9380bc171135f45a12c2d5f141",
+        "stagedBlob": "1cbe17678ca766470dfd8bd7c51e6ac2cbaf1363"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "b5de17e06e9e1ab4f71fe28b32287d8bf66a30d9",
+        "stagedBlob": "01d8b8781b81e9a3304734d69744105d9c15794b"
+      }
+    ]
+  }
+}

@@ -33,12 +33,17 @@ export interface ProjectionContext {
   sampled?: number;
 }
 
+/** The count, or no number at all when a repair no longer knows it. */
+function sampledLine(ctx: ProjectionContext): string {
+  return `${ctx.sampled ?? 'Tool'} results sampled`;
+}
+
 function layerData(l: AwarenessLayer, ctx: ProjectionContext, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     goal: l.goal, trend: l.trend, themes: [...l.themes],
     sourceMessageId: l.sourceMessageId, sourceSpeaker: l.sourceSpeaker, sourceTurn: l.sourceTurn,
     origin: ctx.origin,
-    ...(ctx.origin === 'tool' ? { disclosure: `${ctx.sampled ?? 0} results sampled` } : {}),
+    ...(ctx.origin === 'tool' ? { disclosure: sampledLine(ctx) } : {}),
     ...extra,
   };
 }
@@ -58,6 +63,23 @@ export function phasePresent(a: TopicAwarenessState): boolean {
 export interface ProjectionResult {
   h1: 'written' | 'failed';
   h2: 'written' | 'absent' | 'failed';
+}
+
+/** What a record made from the agent's work alone may be used for. Rendered with it, first. */
+export const WORK_ONLY_NOTE = "Derived from the agent's own work. No owner message has been processed into this record, so it says nothing about the purpose.";
+
+/**
+ * H1 for a conversation without awareness, from its work note. H2 is not
+ * written: a phase needs the arcs only a user message starts. Never throws.
+ */
+export function projectWorkNote(store: LayerStore, topicKey: string, note: AwarenessLayer, ctx: ProjectionContext): 'written' | 'failed' {
+  const sampled = ctx.origin === 'tool' ? `${sampledLine(ctx)}. ` : '';
+  try {
+    return store.writeDerived(topicKey, 'h1', 'current',
+      layerData(note, ctx, { turn: note.sourceTurn, basis: 'work-only', disclosure: sampled + WORK_ONLY_NOTE }),
+      { author: { sessionId: ctx.sessionId, machine: ctx.machine, model: ctx.model, kind: 'derived' }, asOf: { at: Date.parse(note.updatedAt), lastMessageId: ctx.lastMessageId }, status: ctx.origin === 'tool' ? 'tool' : 'live' },
+    ).written ? 'written' : 'failed';
+  } catch { return 'failed'; /* @silent-fallback-ok — the caller counts it, and reproject repairs it */ }
 }
 
 /** Mirror the awareness projection into the layer store. Never throws. */

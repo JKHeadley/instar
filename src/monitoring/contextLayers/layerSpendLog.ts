@@ -9,6 +9,7 @@
  *  - `attempts`  — capture attempts that reached the layer path;
  *  - `calls`     — of those, the ones that reached the extractor (an LLM call);
  *  - `updated`   — calls that moved the awareness (a layer was written);
+ *  - `notes`     — calls that wrote a work note instead (no awareness yet; absent until the first);
  *  - `deferred`  — attempts deferred by the layer budget or shed under quota;
  *  - `errors`    — attempts that degraded;
  *  - `tokensIn` / `tokensOut` / `tokensCached` — provider-reported usage;
@@ -30,6 +31,7 @@ export interface LayerSpendCounts {
   attempts: number;
   calls: number;
   updated: number;
+  notes?: number;
   deferred: number;
   errors: number;
   measuredCalls: number;
@@ -97,11 +99,12 @@ export class LayerSpendLog {
   }
 
   /** One capture attempt that reached the layer path. */
-  recordAttempt(trigger: LayerTrigger, o: { called: boolean; updated: boolean; deferred: boolean; error: boolean }): void {
+  recordAttempt(trigger: LayerTrigger, o: { called: boolean; updated: boolean; note?: boolean; deferred: boolean; error: boolean }): void {
     const b = this.bucket(trigger);
     b.attempts++;
     if (o.called) b.calls++;
     if (o.updated) b.updated++;
+    if (o.note) b.notes = (b.notes ?? 0) + 1;
     if (o.deferred) b.deferred++;
     if (o.error) b.errors++;
     this.persist();
