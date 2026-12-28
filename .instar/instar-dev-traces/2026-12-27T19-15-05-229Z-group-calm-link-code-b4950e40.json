@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-calm-link-code",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T19:15:05.229Z",
+  "artifactPath": "upgrades/side-effects/group-calm-link-code.md",
+  "artifactSha256": "f2c9b9b53be27957d7e3ca45ac593d371b42e264b91fd614fa7cd6c2075ab31d",
+  "coveredFiles": [
+    "dashboard/docs/doc-page-model.js",
+    "dashboard/docs/doc-page.css",
+    "dashboard/docs/doc-page.js",
+    "src/server/computerConsent.ts",
+    "src/server/documentLinkRoutes.ts",
+    "tests/e2e/documents-link-boundaries.test.ts",
+    "tests/integration/documents-link.test.ts",
+    "tests/unit/doc-page-link-codes.test.ts",
+    "tests/unit/documents-link-words.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It is the step where a person compares two codes before opening a computer, so two sessions read it and a third looked at every picture.",
+  "eli16Path": "upgrades/side-effects/calm-link-code.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-calm-link-code.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1b3ee9dd910e68ff547c1aab85de6ccb76aeea9690e053bdca281ff7de3d3139",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-27T19:15:06.609Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -479,7 +479,7 @@ export function linkPollDecision({ httpStatus, answer, nowMs, deadlineMs }) {
   if (httpStatus === 200 && st === 'expired') return { next: 'expired' };
   if (httpStatus === 404 || httpStatus === 410) return { next: 'expired' }; // the nonce is unknown here (used, or the machine restarted)
   if (Number.isFinite(deadlineMs) && nowMs >= deadlineMs) return { next: 'expired' };
-  if (httpStatus === 200 && st === 'waiting') return { next: 'wait', ...(answer.consent === 2 ? { both: true } : {}) };
+  if (httpStatus === 200 && st === 'waiting') return { next: 'wait', ...(answer.looked === true ? { looked: true } : {}), ...(answer.consent === 2 ? { both: true } : {}) };
   return { next: 'retry' };
 }
 
@@ -657,7 +657,9 @@ export function joinErrorWords(status, data, ownerName) {
 
 // ── the "Link this computer" page's words (Justin 2026-11-18: more explicit, easier to follow) ────
 // The button and screen words are the iPhone app's own (apps/instar-ios ComputerLinkEntry and
-// ComputerLinkSheet, build 150): Conversations → the computer icon ("Link a computer"), "Link for 30 days", then Face ID.
+// ComputerLinkSheet): Conversations → the computer icon ("Link a computer"), then the codes and Face ID. No code stands
+// here before the scan: a phone says that it scanned, and then its codes appear. An app up to build 150 does not say it;
+// its owner opens the code by hand (`older`).
 // 30 days is the server's own cap (src/server/documentLinkRoutes.ts LINK_MAX_DAYS).
 export const LINK_WORDS = Object.freeze({
   title: 'Link this computer to your phone',
@@ -668,17 +670,16 @@ export const LINK_WORDS = Object.freeze({
     Object.freeze({ text: 'Open Instar on your iPhone. If you see a list of agents, choose the one for this document.' }),
     Object.freeze({ text: 'Tap ', button: 'Conversations', after: ', then the computer icon at the top right.' }),
     Object.freeze({ text: 'Scan the code on this screen.' }),
-    Object.freeze({ text: 'Check that both codes match, tap ', button: 'Link for 30 days', after: ', then confirm with Face ID.' }),
+    Object.freeze({ text: 'If the codes match, confirm with Face ID.' }),
   ]),
   fallback: 'No computer icon? Tap “Agent”, then “People”, then “Link a computer”. Or open any document in the app and tap “Open on a computer”.',
-  codeLabel: 'Check code',
-  codeHint: 'Your phone shows this same code after it scans.',
-  bothLead: 'Your phone now offers two choices for this computer, each for 30 days.',
+  older: 'Show code for older apps',
+  codeHint: 'Approve only if this code matches the one on your iPhone.',
+  bothLead: 'Your iPhone shows what this computer can access and for how long. Compare the codes before you approve.',
   bothLimits: '“Documents only” lets it open, read and comment on your documents. “Documents, dashboard and chats” also lets it use your dashboard and your chats. You can remove it from your phone at any time, under Agent → People → Linked computers.',
-  bothStep: 'Choose on your phone. Check that the code under that heading is the same here, then confirm with Face ID.',
   bothLabel: 'Documents, dashboard and chats',
   onlyLabel: 'Documents only',
-  twoCodesHint: 'Compare the code under the same heading as on your phone. Approve only if it matches.',
+  twoCodesHint: 'Check this code under the same heading on your iPhone.',
   qrLabel: 'Code to scan with the Instar app',
   waiting: 'Waiting for your phone…',
 });
@@ -688,10 +689,11 @@ export const COMPUTER_PATH = '/docs/_computer';
 export const LINK_NOTE = 'instar_link'; // this tab's note from the dashboard (dashboard/console/linked-dashboard.js)
 export const COMPUTER_WORDS = Object.freeze({
   title: 'Open the dashboard with your phone',
-  lead: 'Scan the code with Instar on your iPhone, check that both codes match, and confirm with Face ID. This links the computer to your documents for 30 days. Your phone then asks once more for the whole dashboard.',
+  lead: 'Scan this with your iPhone, then compare the codes on both screens.',
   limits: 'You can remove this computer from your phone at any time, under Agent → People → Linked computers.',
   first: 'Open Instar on your iPhone. If you see a list of agents, choose the one for this dashboard.',
   ended: 'This computer is no longer linked. Link it again with your phone.',
+  removed: 'This computer was removed. Link it again to continue.',
   linked: 'Linked. Opening the dashboard…',
   pin: 'Use your PIN instead',
 });

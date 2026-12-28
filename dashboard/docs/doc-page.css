@@ -98,6 +98,7 @@ body {
 .link-scan { display: flex; flex-direction: column; align-items: center; text-align: center; }
 .link-scan .link-eyebrow { margin: 18px 0 4px; }
 .link-fingerprint { font-family: var(--font-mono); font-size: clamp(1.4rem, 6vw, 2rem); font-weight: 650; letter-spacing: 0.06em; color: var(--text-strong); overflow-wrap: anywhere; margin: 0 0 4px !important; }
+.link-fingerprint-small { font-size: clamp(1.05rem, 4.4vw, 1.25rem); }
 .link-hint { font-size: 0.9rem; color: var(--text-muted); }
 .link-qr svg { display: block; width: min(340px, 72vw); height: auto; }
 .link-qr { display: flex; justify-content: center; margin: 0; padding: 14px; background: #ffffff; border-radius: 16px; }
@@ -109,7 +110,7 @@ body {
 .link-status { color: var(--text-muted); }
 .link-ended { font-size: 1.15rem; font-weight: 650; color: var(--text-strong); }
 .link-pin { margin: 0 !important; }
-.link-pin .link-btn { font-size: 0.95rem; min-height: 44px; padding: 0 12px; }
+.link-pin .link-btn, .link-keys .link-btn { font-size: 0.95rem; min-height: 44px; padding: 0 12px; }
 .page-message.for-dashboard { padding-top: 16px; }
 .for-dashboard .link-title { font-size: clamp(1.35rem, 3.4vw, 1.9rem); margin-bottom: 8px; }
 .for-dashboard .link-head { max-width: 860px; margin-bottom: 14px; }
@@ -120,7 +121,7 @@ body {
 .for-dashboard .link-scan p { margin-bottom: 4px; }
 .for-dashboard .link-qr { padding: 8px; }
 .for-dashboard .link-limits { margin-top: 20px; }
-@media (max-width: 899px) { .for-dashboard .link-scan { order: -1; } .for-dashboard .link-qr svg { width: min(240px, 62vw); } }
+@media (max-width: 899px) { .link-scan { order: -1; } .for-dashboard .link-qr svg { width: min(240px, 62vw); } }
 .link-computer .scope { color: var(--text-muted); font-size: 0.9rem; margin-top: 16px; }
 @media (max-width: 520px) { .page-message.link-computer { padding-top: 24px; } .link-card { padding: 18px; } .link-head { margin-bottom: 20px; } }
 

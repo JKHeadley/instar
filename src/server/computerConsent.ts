@@ -37,6 +37,8 @@ const KEEP_MS = 7 * 86_400_000;
 export interface LinkCode {
   key: string; host: string; expiresAt: number; state: 'waiting' | 'linked'; deviceId?: string; browser: string;
   chatKey?: string;
+  /** A phone has scanned it and asked who wants the link. */
+  looked?: boolean;
   /** The one offer this code ever makes. */
   consent?: ConsentOffer;
 }

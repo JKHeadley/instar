@@ -979,7 +979,7 @@ describe('one yes for documents, dashboard and chats (§3.6c)', () => {
       const r = await w.owner('POST', '/mobile/browsers/link/lookup', { nonce: c.nonce, browserPublicKey: c.comp.publicKey, consent: asked });
       expect([r.status, r.body.consent]).toEqual([200, undefined]);
     }
-    expect(await c.status()).toEqual({ state: 'waiting' });
+    expect(await c.status()).toEqual({ state: 'waiting', looked: true });
     const offered = await c.look();
     const offer = offered.body.consent as Offer;
     expect(offered.body.fingerprint).toBe(linkFingerprint(c.comp.publicKey)); // today's field, for documents only
@@ -1093,7 +1093,7 @@ describe('one yes for documents, dashboard and chats (§3.6c)', () => {
     try {
       expect((await late.look()).body.consent).toBeUndefined();
       // The code lives on without the offer: a page loaded again asks for a new code instead of staying on this one.
-      expect(await late.status()).toEqual({ state: 'waiting' });
+      expect(await late.status()).toEqual({ state: 'waiting', looked: true });
       expect((await w.became(lateOffer.requestId)).body).toEqual({ state: 'ended', requestId: lateOffer.requestId, reason: 'expired' });
       expect((await w.yes(late.approveBody(lateOffer))).status).toBe(410);
       expect(w.nothing(late)).toBe(true);
