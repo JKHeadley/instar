@@ -31,6 +31,8 @@ export interface ProjectMetric {
   minCases: number;
   /** The day (YYYY-MM-DD) on which the goal is set. While it stands here `target` is no goal yet, and the number is grey. */
   goalFrom?: string;
+  /** The day (YYYY-MM-DD) the first number is expected; shown only while there is none. One that is no day is not shown. */
+  firstOn?: string;
   /** Who counted by hand, for a number whose program reads a hand count. */
   countedBy?: string;
   /** What one case is called, singular and plural: ['gate opening', 'gate openings']. */
