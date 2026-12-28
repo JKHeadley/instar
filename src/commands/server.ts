@@ -36823,7 +36823,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // §5.3(e): a returning peer drains any pending topic-profile pulls
             // that were parked for-protocol or backed-off against it.
             selectivityGate.preferences?.peerReturned(machineId);
-            void _topicProfileCarrier?.onPeerOnline(machineId).then(() => _topicProfileCarrier?.copyAhead([machineId])).catch(() => {});
+            void _topicProfileCarrier?.onPeerOnline(machineId).then(() => _topicProfileCarrier?.copyAheadAfterReturn(machineId)).catch(() => {});
             // Read markers (mobile-unread-messages §3.3): a returning peer's catch-up resumes from its saved cursor.
             _conversationUnreadRef?.onPeerOnline(machineId);
           };
