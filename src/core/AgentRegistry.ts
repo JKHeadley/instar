@@ -560,8 +560,9 @@ const { spawnSync } = require('node:child_process');
 function isPortFreeSync(port) {
   // Other interfaces (including the mesh listener) may not answer on loopback.
   // lint-allow-sync-spawn: runs inside this short-lived child, never on a server event loop.
-  const lookup = spawnSync('lsof', ['-iTCP:' + port, '-sTCP:LISTEN', '-P', '-n'], { stdio: 'ignore', timeout: 1000 });
-  return lookup.status !== 0;
+  const lookup = spawnSync('lsof', ['-iTCP:' + port, '-sTCP:LISTEN', '-P', '-n'], { stdio: 'ignore', timeout: 3000 });
+  // 1 = it looked and saw no listener. A lookup that was cut off (a busy machine) saw nothing at all.
+  return lookup.status === 1 || lookup.error?.code === 'ENOENT';
 }
 function next() {
   if (!ports.length) return;
