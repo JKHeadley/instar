@@ -24,6 +24,7 @@ import { parseVitestJson } from '../../../src/localVerify/laneReport.js';
 import { realExec, realGit } from '../../../src/localVerify/orchestratorSeams.js';
 import { BORROWED_CANARY, BORROWED_CANARY_FILES } from '../../../src/localVerify/borrowedCanary.js';
 import { LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_LIMITS } from '../../../src/localVerify/policy.js';
+import { oneRetryOn } from '../../../src/localVerify/oneRetry.js';
 
 /** Lane processes in one verify: unit + the integration shards + the e2e shards. */
 const LANE_PROCS = 1 + LOCAL_VERIFY_LIMITS.integrationShards + LOCAL_VERIFY_LIMITS.e2eShards;
@@ -2156,6 +2157,66 @@ describe('runVerify — a failed file that imports a changed file, on named main
       const r = rec(await runVerify(input({ isolation: iso(true) }), f.seams));
       expect(r.record.outcome).toBe('failure');
       expect(f.logs).toContainEqual(expect.objectContaining({ event: 'isolation-rerun', file: X, outcome: 'inventory-changed', run: 1 }));
+    });
+  });
+
+  describe('one more try for a limited time (oneRetry.ts)', () => {
+    const ROWS = path.join(path.dirname(P.durationsPath), 'one-retry.jsonl');
+    const go = (f: ReturnType<typeof fake>, over: Partial<VerifyRunInput> = {}) => runVerify(input({ isolation: iso(false), laneShards: { oneRetry: true }, ...over }), f.seams).then(rec);
+    const rows = (f: ReturnType<typeof fake>) => (f.files.get(ROWS) ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+
+    it('a file whose imports reach the change is run once more alone, and the line says the old rule refused it', async () => {
+      const f = fake(related());
+      const r = await go(f);
+      expect(r.record.outcome).toBe('success');
+      expect(vitestCalls(f)).toHaveLength(LANE_PROCS + 1);
+      expect(rows(f)).toEqual([expect.objectContaining({ pr: 42, head: HEAD, file: X, cases: ['s flaky'], firstError: 'AssertionError: lane boom', ownFile: false, oldRule: false, seconds: 1, result: 'passed' })]);
+    });
+    it('red again stays red, and so does a case that is missing from the repeat', async () => {
+      for (const [solo, result] of [[LANE, 'failed'], [[{ name: 's ok', status: 'passed' }], 'failed-test-not-passed']] as Array<[NamedTest[], string]>) {
+        const f = fake(related({ rerunNamed: { [X]: [solo] } }));
+        expect((await go(f)).record.outcome).toBe('failure');
+        expect(rows(f)[0]).toMatchObject({ file: X, result, oldRule: false });
+      }
+    });
+    it('gives no try to a third failed case, to a test file the change edits, or to a case saved before', async () => {
+      const three: NamedTest[] = ['1', '2', '3'].map((n) => ({ name: `s ${n}`, status: 'failed' }));
+      const many = fake(related({ laneNamed: { unit: { [A]: [{ name: 'a', status: 'passed' }], [X]: three } } }));
+      const own = fake(related({ diff: `M\tsrc/core/thing.ts\nM\t${X}\n` }));
+      const again = fake(related());
+      again.files.set(ROWS, JSON.stringify({ at: new Date(again.now() - 3_600_000).toISOString(), file: X, cases: ['s flaky'], oldRule: false, result: 'passed' }));
+      const cut = fake(related());
+      cut.files.set(ROWS, '{"at":"2026-');
+      expect((await go(cut)).record.outcome).toBe('failure');
+      expect(cut.logs).toContainEqual(expect.objectContaining({ event: 'one-retry', file: X, result: 'earlier tries unreadable' }));
+      for (const [f, why] of [[many, 'more than two cases'], [own, 'own test file'], [again, 'same case saved before']] as const) {
+        expect((await go(f)).record.outcome).toBe('failure');
+        expect(vitestCalls(f)).toHaveLength(LANE_PROCS);
+        expect(rows(f).at(-1)).toMatchObject({ file: X, seconds: null, result: why });
+      }
+    });
+    it('ends after 60 seconds, and notes a repeat the old rule allowed as such', async () => {
+      const slow = fake(related({ rerunMs: 61_000 }));
+      expect((await go(slow)).record.outcome).toBe('failure');
+      expect(rows(slow)[0]).toMatchObject({ result: 'over 60 seconds' });
+      const plain = fake(related({ imports: {} }));
+      expect((await go(plain)).record.outcome).toBe('success');
+      expect(rows(plain)[0]).toMatchObject({ oldRule: true, result: 'passed' });
+    });
+    it('with the repeat by name, one line after both passes: a red second pass is no save, and 60 seconds hold for both', async () => {
+      const byName: NamedTest[] = [{ name: 's ok', status: 'skipped' }, { name: 's flaky', status: 'passed' }];
+      const named = { namedFlakeRetry: { quarantined: [] } };
+      for (const [second, ms, outcome, result, seconds] of [[SOLO_OK, 1000, 'success', 'passed', 2], [LANE, 1000, 'failure', 'failed', 2], [SOLO_OK, 40_000, 'failure', 'over 60 seconds', expect.any(Number)]] as Array<[NamedTest[], number, string, string, number]>) {
+        const f = fake(related({ rerunNamed: { [X]: [byName, second] }, rerunMs: ms }));
+        expect((await go(f, named)).record.outcome).toBe(outcome);
+        expect(vitestCalls(f)).toHaveLength(LANE_PROCS + 2);
+        expect(rows(f)).toEqual([expect.objectContaining({ file: X, oldRule: false, result, seconds })]);
+      }
+    });
+    it('is over at the named time, and a time more than 48 hours ahead is no trial', () => {
+      const now = Date.parse('2026-12-29T08:00:00Z');
+      expect(oneRetryOn('2026-12-31T08:00:00Z', now)).toBe(true);
+      for (const until of ['2026-12-29T08:00:00Z', '2026-12-31T08:00:01Z', 'soon', true, undefined]) expect(oneRetryOn(until, now)).toBe(false);
     });
   });
 
