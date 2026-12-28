@@ -29,6 +29,8 @@ export interface PrSummary {
   reviewDecision?: string;
   /** PR open time (ISO); local-verify "ready" time when no review is required. */
   createdAt?: string;
+  /** GitHub's time of the PR's last change (ISO); a push to its head moves it. */
+  updatedAt?: string;
   /** GraphQL mergeable enum: MERGEABLE | CONFLICTING | UNKNOWN. */
   mergeable: string;
   /** Worst-case rollup of the head's checks: SUCCESS | PENDING | FAILURE | NO_CHECKS | null. */

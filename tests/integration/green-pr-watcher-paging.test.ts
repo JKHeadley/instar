@@ -9,7 +9,7 @@
  * exact handoffs still read one PR directly.
  */
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
-import request from 'supertest'; import { afterEach, describe, expect, it } from 'vitest';
+import request from 'supertest'; import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { AUTO_VERIFY_REQUESTS_PER_PASS, GreenPrAutoMerger, VERIFY_HEAD_STABLE_MS } from '../../src/monitoring/GreenPrAutoMerger.js';
 import { OPEN_PR_LIST_PAGE_SIZE } from '../../src/monitoring/greenPrOpenPrList.js';
@@ -286,5 +286,52 @@ describe('green-pr watcher paging — automatic verify requests reach the real L
     expect(p.out).toMatchObject({ acted: true });
     expect(f.attempts.map((a) => a.pr)).toEqual([150]);
     expect(p.requested.length).toBeLessThanOrEqual(AUTO_VERIFY_REQUESTS_PER_PASS);
+  });
+});
+
+describe('28 December 2026: a new leader, main unknown, one finished change, nobody asks by hand', () => {
+  const only155 = { verified: [], held: Array.from({ length: PAGING_OPEN_PRS - 1 }, (_, i) => i + 1) };
+  const cfg = { agentNamespace: 'echo', repo: 'JKHeadley/instar', enabled: true, expectedGhLogin: PAGING_LOGIN };
+  /** Two minutes of a server that has just started. */
+  async function twoMinutes(f: F) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    const w = new GreenPrAutoMerger(f.deps, cfg);
+    try {
+      w.start();
+      w.attachLocalVerify(f.verifyHook);
+      for (let s = 0; s < 120; s += 10) { f.clock.t += 10_000; await vi.advanceTimersByTimeAsync(10_000); }
+    } finally { w.stop(); vi.useRealTimers(); }
+  }
+
+  it('the real test service takes the request within two minutes, and five more starts add none', async () => {
+    const f = setup({ ...only155, newLeader: { mainRecord: null } });
+    expect(f.verifyService.mainHealth()).toMatchObject({ state: 'main-suspect', redHead: null, reason: 'boot-unknown' });
+    // As it was that morning: the service itself refuses the watcher's plain request on such a main.
+    expect(await f.verifyService.request(155, { explicit: false })).toEqual({ ok: false, code: 'main-unhealthy' });
+    await twoMinutes(f);
+    expect(f.verifyResults).toMatchObject([{ pr: 155, result: { ok: true, status: 'queued' } }]);
+    for (let i = 0; i < 5; i++) await twoMinutes(f);
+    expect(f.verifyResults.filter((r) => (r.result as { status?: string }).status === 'queued')).toHaveLength(1);
+  });
+
+  it('main turns red between two requests of one look: the first is taken, the second refused as always', async () => {
+    const f = setup({ verified: [], held: only155.held.filter((n) => n !== 153), newLeader: { mainRecord: null } });
+    const ask = f.verifyHook.requestVerify;
+    let asked = 0;
+    f.verifyHook.requestVerify = async (pr, at) => {
+      if (++asked === 2) { vi.spyOn(f.verifyService, 'mainHealth').mockReturnValue({ ...f.verifyService.mainHealth(), redHead: 'f'.repeat(40), reason: 'first-failure' }); }
+      return ask(pr, at);
+    };
+    await twoMinutes(f);
+    expect(f.verifyResults.map((r) => r.pr)).toEqual([153, 155]);
+    expect(f.verifyResults[0].result).toMatchObject({ ok: true, status: 'queued' });
+    expect(f.verifyResults[1].result).toEqual({ ok: false, code: 'main-unhealthy' });
+  });
+
+  it('a red head named by the leader before holds the request', async () => {
+    const f = setup({ ...only155, newLeader: { mainRecord: { v: 1, machineId: 'm_before', state: 'main-red', redHead: 'f'.repeat(40), lastGreenHead: null, reason: 'rerun-failed', updatedAt: '2026-12-13T00:00:00.000Z' } } });
+    expect(f.verifyService.mainHealth()).toMatchObject({ state: 'main-suspect', redHead: 'f'.repeat(40) });
+    await twoMinutes(f);
+    expect(f.verifyResults).toEqual([]);
   });
 });

@@ -133,7 +133,7 @@ export const AGENT_STOP_PR_JSON_FIELDS: readonly string[] = [
  */
 export const LIST_PR_JSON_FIELDS: readonly string[] = [
   'number', 'title', 'labels', 'isDraft', 'headRefName', 'headRefOid', 'baseRefName', 'baseRefOid', 'mergeable',
-  'statusCheckRollup', 'autoMergeRequest', 'reviewDecision', 'createdAt',
+  'statusCheckRollup', 'autoMergeRequest', 'reviewDecision', 'createdAt', 'updatedAt',
   // merge-line-author-eligibility: ownership by author on a same-repo head.
   'author', 'isCrossRepository',
 ];
@@ -856,6 +856,7 @@ export function mapPr(row: Record<string, unknown>): PrSummary {
     // local-verify: the review precheck + the "ready" time for verify ordering.
     ...(typeof row.reviewDecision === 'string' ? { reviewDecision: row.reviewDecision } : {}),
     ...(typeof row.createdAt === 'string' && row.createdAt ? { createdAt: row.createdAt } : {}),
+    ...(typeof row.updatedAt === 'string' && row.updatedAt ? { updatedAt: row.updatedAt } : {}),
     mergeable: String(row.mergeable ?? 'UNKNOWN'),
     statusRollup: deriveRollup(rollup),
     // mergerunner-auto-arm-handoff Blocker 4: GitHub-side armed state, derived

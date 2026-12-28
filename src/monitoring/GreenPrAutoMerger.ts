@@ -46,6 +46,8 @@ import { OPEN_PR_LIST_MAX_PAGES, OPEN_PR_LIST_PAGE_SIZE } from './greenPrOpenPrL
 
 /** A namespace candidate's head must be unchanged this long before a verify is requested (§2). */
 export const VERIFY_HEAD_STABLE_MS = 5 * 60_000;
+/** The one required check, as its status is named on GitHub. */
+const LOCAL_VERIFY_CHECK = 'instar/local-verify';
 /**
  * Automatic verify requests made in one pass, at most. Before its own dedupe and queue check,
  * each ordinary request costs Local Verify three GitHub reads (LocalVerifyService.request:
@@ -153,7 +155,10 @@ export interface LocalVerifyHook {
   mainHealth(): 'healthy' | 'main-suspect' | 'main-red' | null;
   hasRecord(pr: number, headSha: string, baseRefName: string): boolean;
   observeGithubHead?(pr: number, head: string): void;
-  requestVerify(pr: number): Promise<unknown>;
+  /** `onUnknownMain`: asked although `main` is not healthy, because nothing red is known of it (mainOnlyUnknown). */
+  requestVerify(pr: number, onUnknownMain?: { head: string; base: string }): Promise<unknown>;
+  /** What stands behind `mainHealth` (see mainOnlyUnknown). Absent ⇒ a suspect `main` requests nothing. */
+  mainState?(): { state: string; redHead: string | null; reason: string | null };
   /** The one rule for a suspect or red `main` (statusProjection.admittedOnUnhealthyMain). */
   admittedOnUnhealthyMain(pr: number, headSha: string, baseRefName: string): boolean;
   /** A hold in the verify queue. It stops both landing routes, like the title marker. */
@@ -589,6 +594,20 @@ export function orderOldestFirst<T extends { number: number }>(prs: T[]): T[] {
   return [...prs].sort((a, b) => a.number - b.number);
 }
 
+/** The rounds after a start: a look, then the acting one, then one when a waiting head is old enough. */
+const FIRST_LOOK_MS = 30_000;
+const NEXT_LOOK_MS = 60_000;
+
+/**
+ * Pure: `main` is suspect and no red head is named, so nothing speaks against a test. A new leader reads so
+ * until it has a green check of its own, which can be its whole tenure (28 Dec 2026: the Mini never asked).
+ * `not-loaded` is not this: a red head may stand in the file still to be read. A damaged file reads as a
+ * missing one, and asks. This only starts a test; what may land on such a main is decided where it was.
+ */
+export function mainOnlyUnknown(h: { state: string; redHead: string | null; reason: string | null }): boolean {
+  return h.state === 'main-suspect' && h.redHead === null && h.reason !== 'not-loaded';
+}
+
 export class GreenPrAutoMerger extends EventEmitter {
   private observeWrite?: import('../localVerify/mergeStartObserver.js').ObserveWrite;
   setWriteObserver(observer: import('../localVerify/mergeStartObserver.js').ObserveWrite): void {
@@ -597,6 +616,11 @@ export class GreenPrAutoMerger extends EventEmitter {
 
   private readonly cfg: ResolvedConfig;
   private tickHandle: ReturnType<typeof setInterval> | null = null;
+  private soonHandle: ReturnType<typeof setTimeout> | null = null;
+  /** Set during a round of the start chain only; every other round counts a head's age as before. */
+  private startRound = false;
+  /** How long the youngest-waiting head of the last round still has to stay unchanged; null = none waits. */
+  private headWaitMs: number | null = null;
   private inFlight = false;
   /**
    * Resolves once the tick that owns the attempt in flight has SAVED its state (a merge
@@ -665,6 +689,31 @@ export class GreenPrAutoMerger extends EventEmitter {
 
   attachLocalVerify(lv: LocalVerifyHook | null): void {
     this.localVerify = lv;
+    if (lv && this.tickHandle && !this.soonHandle) this.lookSoon(FIRST_LOOK_MS, this.cfg.tickIntervalMs);
+  }
+
+  /**
+   * A machine that takes the lead restarts its server, so a start is also the takeover. The interval alone
+   * acts only in its second round, about 20 minutes later. `left` ends the chain where the interval begins.
+   */
+  private lookSoon(ms: number, left: number): void {
+    if (ms >= left) return;
+    this.soonHandle = setTimeout(async () => {
+      this.soonHandle = null;
+      let next: number | null = NEXT_LOOK_MS;
+      // An unread floor would count as `actions`, and a round during a landing would feed the busy-skip breaker,
+      // which is set for one round per interval: look again instead.
+      if (!this.inFlight && !this.inFlightDone && safeBool(() => this.localVerify?.effectiveFloor() != null)) {
+        this.startRound = true;
+        this.headWaitMs = null;
+        try {
+          const { reason } = await this.tick();
+          if (reason !== 'warm-up' && reason !== 'not-lease-holder') next = this.headWaitMs;
+        } finally { this.startRound = false; }
+      }
+      if (next !== null && this.tickHandle) this.lookSoon(next, left - ms);
+    }, ms);
+    this.soonHandle.unref?.();
   }
 
   /** The one floor function (scripts/local-verify-floor.mjs); any unreadable input ⇒ 'actions'. */
@@ -742,6 +791,7 @@ export class GreenPrAutoMerger extends EventEmitter {
 
   stop(): void {
     if (this.tickHandle) { clearInterval(this.tickHandle); this.tickHandle = null; }
+    if (this.soonHandle) { clearTimeout(this.soonHandle); this.soonHandle = null; }
   }
 
   snapshot(): GreenPrState { return this.deps.loadState(); }
@@ -1123,7 +1173,7 @@ export class GreenPrAutoMerger extends EventEmitter {
     // Verify requests (local-verify §2 "Who starts a verify"): under either floor,
     // so records accumulate before the flip. They authorize nothing, so they run
     // in dryRun too.
-    await this.requestVerifies(candidates, state);
+    await this.requestVerifies(candidates, state, leaseCurrent);
 
     // Oldest first, but a PR this tick cannot act on (its episode gave up, or is
     // backing off) must not block the ones behind it: on 2026-11-02 a PR in
@@ -1330,14 +1380,23 @@ export class GreenPrAutoMerger extends EventEmitter {
   // ---- act ----------------------------------------------------------------
 
   /**
+   * Since when the head of a PR new to this machine is unchanged. Right after a start GitHub's own time of the PR's last
+   * change counts (a push moves it), so a new leader does not begin at zero; missing or in the future ⇒ now.
+   */
+  private unchangedSince(pr: PrSummary, nowMs: number): number {
+    const at = this.startRound && pr.updatedAt ? Date.parse(pr.updatedAt) : NaN;
+    return at <= nowMs ? at : nowMs;
+  }
+
+  /**
    * Request a verify for each namespace candidate (not held, not draft,
    * mergeable) with no record for its current (pr, head, base) whose head has
    * been unchanged for VERIFY_HEAD_STABLE_MS — oldest-ready first, at most
    * AUTO_VERIFY_REQUESTS_PER_PASS a pass from a finite cycle (nextVerifySlots). None while
-   * `main` is not healthy (an unreadable health is not healthy). The service
+   * `main` is not healthy (an unreadable health is not healthy), unless it is only unknown (mainOnlyUnknown). The service
    * dedupes and caps the queue.
    */
-  private async requestVerifies(prs: PrSummary[], state: GreenPrState): Promise<void> {
+  private async requestVerifies(prs: PrSummary[], state: GreenPrState, leaseCurrent: () => boolean): Promise<void> {
     const lv = this.localVerify;
     if (!lv) return;
     const nowMs = this.deps.now();
@@ -1345,12 +1404,13 @@ export class GreenPrAutoMerger extends EventEmitter {
     const next: Record<number, { head: string; firstSeenAt: number }> = {};
     for (const pr of prs) {
       const prior = seen[pr.number];
-      next[pr.number] = prior && prior.head === pr.headRefOid ? prior : { head: pr.headRefOid, firstSeenAt: nowMs };
+      next[pr.number] = prior && prior.head === pr.headRefOid ? prior : { head: pr.headRefOid, firstSeenAt: prior ? nowMs : this.unchangedSince(pr, nowMs) };
     }
     state.headSeen = next;
     let health: string | null = null;
     try { health = lv.mainHealth(); } catch { /* @silent-fallback-ok: local-verify fail-safe — unreadable main health requests nothing */ health = null; }
-    if (health !== 'healthy') return;
+    const unknownMain = health === 'main-suspect' && safeBool(() => { const m = lv.mainState?.(); return !!m && mainOnlyUnknown(m); });
+    if (health !== 'healthy' && !unknownMain) return;
     // Review precheck (the one safe-merge runs): a verify is requested only for a
     // PR that could merge once verified. Unreadable policy ⇒ request nothing.
     let policy: RulesetReviewPolicy | null = null;
@@ -1376,7 +1436,13 @@ export class GreenPrAutoMerger extends EventEmitter {
       .filter((pr) => nextReady[pr.number] !== undefined)
       .filter((pr) => classifyCandidate(pr, this.cfg.agentNamespace, { floor: 'local', hasRecord: false, expectedGhLogin: this.cfg.expectedGhLogin }).skip === 'no-verify-record')
       .filter((pr) => !this.recordFor(pr))
-      .filter((pr) => nowMs - next[pr.number].firstSeenAt >= VERIFY_HEAD_STABLE_MS)
+      // Red under the leader before: this machine has no record of it, and must not test it again.
+      .filter((pr) => !(unknownMain && pr.failingChecks?.some((c) => c.name === LOCAL_VERIFY_CHECK)))
+      .filter((pr) => {
+        const wait = next[pr.number].firstSeenAt + VERIFY_HEAD_STABLE_MS - nowMs;
+        if (wait > 0) this.headWaitMs = Math.min(wait, this.headWaitMs ?? wait);
+        return wait <= 0;
+      })
       .sort((a, b) => (readyAt(a) - readyAt(b)) || (a.number - b.number));
     const { picks, cycle, startedCycle } = nextVerifySlots(ready, state.verifyCycle);
     // Every chosen slot is consumed before its request: a refusal, a queue-full answer or a
@@ -1385,7 +1451,8 @@ export class GreenPrAutoMerger extends EventEmitter {
     delete state.verifyRotation;
     for (const pr of picks) {
       try {
-        const r = await lv.requestVerify(pr.number);
+        if (!leaseCurrent()) return;
+        const r = await (unknownMain ? lv.requestVerify(pr.number, { head: pr.headRefOid, base: pr.baseRefName ?? '' }) : lv.requestVerify(pr.number));
         this.deps.audit({ kind: 'green-pr-automerge', event: 'verify-requested', pr: pr.number, head: pr.headRefOid, result: summarize(r) });
       } catch (e) { /* @silent-fallback-ok: local-verify fail-safe — a failed request is retried next cycle */
         this.deps.audit({ kind: 'green-pr-automerge', event: 'verify-request-failed', pr: pr.number, detail: String((e as Error)?.message).slice(0, 200) });
