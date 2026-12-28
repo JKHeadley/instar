@@ -425,6 +425,21 @@ describe('TelegraphService', () => {
     });
   });
 
+  it('keeps the stored page account for editing after a list and reload', async () => {
+    const page = { path: 'Sample', title: 'Sample', url: 'https://example.invalid/Sample' };
+    fs.writeFileSync(path.join(project.stateDir, 'publishing.json'), JSON.stringify({
+      accessToken: 'invented-current-account',
+      pages: [{ ...page, publishedAt: '2025-01-02', accessToken: 'invented-original-account' }],
+    }));
+    const svc = createService();
+    expect(svc.listPages()[0].path).toBe('Sample');
+    const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({ ok: true, result: page })));
+    await svc.editPage(page.path, 'Revised', 'New text');
+    expect(JSON.parse(String(send.mock.calls[0][1]?.body)).access_token).toBe('invented-original-account');
+    expect(createService().listPages()[0].title).toBe('Revised');
+  });
+
   describe('ensureAccount', () => {
     it('returns existing token without API call', async () => {
       const stateFile = path.join(project.stateDir, 'publishing.json');

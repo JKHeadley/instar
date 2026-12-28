@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import { timedSync } from '../monitoring/timedSync.js';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { getLastDeliveredAt } from './types.js';
+import { DEFAULT_TTL, getLastDeliveredAt } from './types.js';
 import type {
   IMessageStore,
   MessageEnvelope,
@@ -32,6 +32,7 @@ import type {
   MessageFilter,
   RetryInboxEntry,
   MessagingStats,
+  MessageType,
 } from './types.js';
 import { maybeRotateJsonl } from '../utils/jsonl-rotation.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
@@ -95,6 +96,8 @@ export class MessageStore implements IMessageStore {
   /** Files whose message was read. No transition leads out of 'read', so they are not looked at again. */
   private readMessageFiles = new Set<string>();
 
+  /** The look through the index that runs now, shared the same way as the pass below. */
+  private indexLook: Promise<string[]> | null = null;
   /** The pass over the store that runs now; callers that arrive meanwhile share it. */
   private retryScan: { agentName: string; pass: Promise<RetryInboxEntry[]> } | null = null;
 
@@ -468,6 +471,36 @@ export class MessageStore implements IMessageStore {
       delivery.phase !== 'read' && this.retryInboxCache.get(`${message.id}.json`)?.unfinished);
     const envelopes = await Promise.all(unfinished.map(({ message }) => this.get(message.id)));
     return envelopes.filter((envelope): envelope is MessageEnvelope => envelope !== null);
+  }
+
+  /**
+   * The unfinished envelopes that a start can have at once: the index names them, and only those still within the
+   * lifetime of their type are opened. It leaves out what the index does not reach or name, and what is older
+   * (a notice to a sender can be): `queryUnfinishedInbox` has those too.
+   */
+  async queryUnfinishedFromIndex(agentName: string): Promise<MessageEnvelope[]> {
+    // Callers at the same time share the look; each gets its own copy of the letters.
+    const look = this.indexLook ??= this.findUnfinishedFromIndex(agentName).finally(() => { this.indexLook = null; });
+    const letters = await Promise.all((await look).map(id => this.get(id)));
+    return letters.filter((letter): letter is MessageEnvelope => letter !== null);
+  }
+
+  private async findUnfinishedFromIndex(agentName: string): Promise<string[]> {
+    const now = Date.now();
+    const ids = (await this.readIndex()).filter(line => (line.to === agentName || line.to === '*')
+      && this.messageFilePath(line.id) !== null
+      && dateMs(line.createdAt) + (DEFAULT_TTL[line.type as MessageType] ?? Infinity) * 60_000 > now).map(line => line.id);
+    const found: string[] = [];
+    for (let offset = 0; offset < ids.length; offset += MESSAGE_SCAN_BATCH) {
+      const batch = ids.slice(offset, offset + MESSAGE_SCAN_BATCH);
+      const entries = await Promise.all(batch.map(id => this.readRetryEntry(path.join(this.basePath, 'store'), `${id}.json`)));
+      for (const [index, cached] of entries.entries()) {
+        if (!cached || typeof cached === 'string' || cached.entry.delivery.phase === 'read') continue;
+        this.retryInboxCache.set(`${batch[index]}.json`, cached); // the retry pass does not open it again
+        if (cached.unfinished) found.push(batch[index]);
+      }
+    }
+    return found;
   }
 
   private async scanRetryInbox(agentName: string): Promise<RetryInboxEntry[]> {
