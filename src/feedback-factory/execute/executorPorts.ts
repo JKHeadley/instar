@@ -158,9 +158,9 @@ export class SafeAttemptGit implements AttemptGit {
   private async listReleaseTags(sourceRepoPath: string): Promise<string> {
     const held = this.releaseTags;
     if (held && held.source === sourceRepoPath && Date.now() - held.at < RELEASE_TAGS_FRESH_MS) return held.listed;
-    const runtime = this.resolveGitHubRuntime?.();
-    const listed = await readGitWithoutBlocking([...(runtime ? githubCredentialArgs(runtime) : []), 'ls-remote', '--tags', 'origin', 'refs/tags/v*'],
-      { cwd: sourceRepoPath, operation: 'feedback-execute list release tags', sourceTreeReadOk: true, timeout: 60_000, ...(runtime ? { env: { ...runtime.env, ...gitEnv() } } : {}) });
+    // No sign-in here: the read guard refuses credential arguments, and the public tags need none.
+    const listed = await readGitWithoutBlocking(['ls-remote', '--tags', 'origin', 'refs/tags/v*'],
+      { cwd: sourceRepoPath, operation: 'feedback-execute list release tags', sourceTreeReadOk: true, timeout: 60_000, env: { GIT_TERMINAL_PROMPT: '0' } });
     this.releaseTags = { source: sourceRepoPath, at: Date.now(), listed };
     return listed;
   }

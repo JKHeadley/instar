@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-moving-projects-and-release-list",
+  "sessionId": "f874a42c-f152-4bd0-9aea-1d1a0243f811",
+  "timestamp": "2026-12-28T00:46:25.790Z",
+  "artifactPath": "upgrades/side-effects/group-moving-projects-and-release-list.md",
+  "artifactSha256": "03c273ecbbdae92294f59b6e7e85a075637846878a241e30a8b80647405ff01e",
+  "coveredFiles": [
+    "src/feedback-factory/execute/executorPorts.ts",
+    "src/server/routes.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/project-roster-inventory-alive.test.ts",
+    "tests/unit/feedback-factory/execute-github-runtime.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One time that was already read now also counts for a word on a page, and one read gets no sign-in any more; no new route or setting.",
+  "eli16Path": "upgrades/side-effects/moving-projects-and-release-list.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-moving-projects-and-release-list.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8c9dbfb4ea949fcf8c26665ce77006cb69918ae7a403be5209c5aa6b878316dc",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T00:46:26.214Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

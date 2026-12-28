@@ -120,13 +120,15 @@ describe('project roster inventory — production wiring', () => {
   });
 
   it('a row says what its conversation last worked on, from the real summaries; never from a conversation that is not the owner\'s alone', async () => {
-    const read = async (audience: string) => {
+    const read = async (audience: string, goalFrom = 'message') => {
       const app = await boot(loopWithOneProject(), undefined, undefined, (stateDir, sessionManager) => {
         sessionManager.memoryAudienceKind = () => audience;
         const contextLayers = buildContextLayers({ stateDir, authToken: 'e2e-token', forceFileKey: true });
         const w = contextLayers.store.writeDerived(CK.slice('telegram:'.length), 'chunk', 'sa1-e2e', { attempted: 'Mended the kite.', entryRange: { lastTs: new Date().toISOString() } },
           { author: { kind: 'derived', machine: 'm_e2e' }, asOf: { at: Date.now(), lastMessageId: null }, status: 'closed', spanIds: [] });
         expect(w.written).toBe(true);
+        expect(contextLayers.store.writeDerived(CK.slice('telegram:'.length), 'h1', 'current', { goal: 'Paint the kite.', origin: goalFrom },
+          { author: { kind: 'derived', machine: 'm_e2e' }, asOf: { at: Date.now() + 1000, lastMessageId: null }, status: 'live' }).written).toBe(true);
         return { contextLayers };
       });
       const r = await request(app).get('/work/projects').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'roster-inv-e2e');
@@ -134,7 +136,8 @@ describe('project roster inventory — production wiring', () => {
       return (r.body.projects as Array<Record<string, unknown>>).find((p) => p.key === CK)!;
     };
     expect(await read('open')).toMatchObject({ lastWork: { text: 'Mended the kite.' } });
-    for (const other of ['place', 'person', 'none']) expect(await read(other)).not.toHaveProperty('lastWork');
+    expect(await read('open', 'tool')).toMatchObject({ lastWork: { text: 'Paint the kite.' } });
+    for (const other of ['place', 'person', 'none']) expect(await read(other, 'tool')).not.toHaveProperty('lastWork');
   });
 
   it('a project the owner closes leaves the Work list although its registry record is still active, and comes back once when reopened', async () => {
