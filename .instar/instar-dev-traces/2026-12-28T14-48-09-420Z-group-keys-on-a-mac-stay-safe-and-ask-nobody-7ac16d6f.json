@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-keys-on-a-mac-stay-safe-and-ask-nobody",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T14:48:09.420Z",
+  "artifactPath": "upgrades/side-effects/group-keys-on-a-mac-stay-safe-and-ask-nobody.md",
+  "artifactSha256": "36c702d8a9f4735204f56dadfabb8b1ae3129c5d3ef953f2297c08efbf929356",
+  "coveredFiles": [
+    "src/core/ParallelDevWiring.ts",
+    "src/core/SecretStore.ts",
+    "src/core/WorktreeKeyVault.ts",
+    "src/core/macKeychainWrite.ts",
+    "src/remediation/RemediationKeyVault.ts",
+    "tests/unit/global-secret-store.test.ts",
+    "tests/unit/mac-keychain-write.test.ts",
+    "tests/unit/mac-vault-update.test.ts",
+    "tests/unit/secret-store-read-never-mints-key.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One question to macOS before a store, one update in place and one reading back.",
+  "eli16Path": "upgrades/side-effects/keys-on-a-mac-stay-safe-and-ask-nobody.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-keys-on-a-mac-stay-safe-and-ask-nobody.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6aea01f1cd8324dc9ee17126d740678bf2d28f7c35f0c7ab24f4d666d58d1fea",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T14:48:09.953Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

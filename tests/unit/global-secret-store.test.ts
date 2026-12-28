@@ -335,6 +335,7 @@ describe('GlobalSecretStore keychain generation guard', () => {
         if (!found) throw new Error('not found');
         return found.toString('base64');
       }
+      if (cmd === '/usr/bin/security' && a[0] === 'default-keychain') return `    "${process.execPath}"\n`;
       if (cmd === '/usr/bin/security' && a.join(' ') === '-q -i') {
         const input = String(opts?.input ?? '');
         const parsed = /^add-generic-password -U -s "[^"]+" -a "([^"]+)" -w ([A-Za-z0-9+/=]+)\n$/.exec(input);

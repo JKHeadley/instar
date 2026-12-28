@@ -63,6 +63,43 @@ describe('SecretStore.read() on a keychain miss', () => {
     expect(new SecretStore({ stateDir, keychainOps: back }).get('dashboardPin')).toBe('424242');
   });
 
+  it('a write over a store whose key is out of reach makes no second key; a home without a store gets one in the file', () => {
+    const { key, vaultBytes } = seedVaultInKeychain();
+    const noKeychain: KeychainOps = { read: () => null, write: () => false };
+    expect(() => new SecretStore({ stateDir, keychainOps: noKeychain }).write({ dashboardPin: '1' })).toThrow(/master key/i);
+    expect(fs.existsSync(keyFile())).toBe(false);
+    expect(fs.readFileSync(path.join(stateDir, 'secrets', 'config.secrets.enc')).equals(vaultBytes)).toBe(true);
+    const back: KeychainOps = { read: () => Buffer.from(key), write: () => true };
+    expect(new SecretStore({ stateDir, keychainOps: back }).get('dashboardPin')).toBe('424242');
+
+    stateDir = path.join(tmpDir, 'fresh-home');
+    new SecretStore({ stateDir, keychainOps: noKeychain }).write({ dashboardPin: '1' });
+    expect(fs.existsSync(keyFile())).toBe(true);
+    expect(new SecretStore({ stateDir, keychainOps: noKeychain }).get('dashboardPin')).toBe('1');
+  });
+
+  it('a write needs a key that opens the vault, and keeps to it when it disappears in between', () => {
+    const { key, vaultBytes } = seedVaultInKeychain();
+    const vault = path.join(stateDir, 'secrets', 'config.secrets.enc');
+    const own = perAgentKeychainAccount(stateDir);
+    const unrelated = crypto.randomBytes(32);
+    const writes: string[] = [];
+    const write: KeychainOps['write'] = (_s, account) => { writes.push(account); return true; };
+
+    const onlyUnrelated: KeychainOps = { read: (_s, account) => (account === own ? null : unrelated), write };
+    expect(() => new SecretStore({ stateDir, keychainOps: onlyUnrelated }).write({ dashboardPin: '1' })).toThrow(/master key/i);
+    expect(fs.readFileSync(vault).equals(vaultBytes)).toBe(true);
+
+    let ownReads = 0;
+    const vanishing: KeychainOps = { read: (_s, account) => (account !== own ? unrelated : ownReads++ === 0 ? Buffer.from(key) : null), write };
+    new SecretStore({ stateDir, keychainOps: vanishing }).write({ dashboardPin: '2' });
+    expect(ownReads).toBeGreaterThan(1);
+    expect(writes).toEqual([]);
+    expect(fs.existsSync(keyFile())).toBe(false);
+    const back: KeychainOps = { read: () => Buffer.from(key), write };
+    expect(new SecretStore({ stateDir, keychainOps: back }).get('dashboardPin')).toBe('2');
+  });
+
   it('a file-key-only read (VITEST / forceFileKey) does not generate a file key for a keychain-encrypted vault', () => {
     seedVaultInKeychain();
     const store = new SecretStore({ stateDir, forceFileKey: true, keychainOps: { read: () => null, write: () => true } });

@@ -177,8 +177,11 @@ export class MasterKeyManager {
    *      not-yet-migrated agents; this code never writes it again);
    *   3. the per-agent file key (generating one — and writing the PER-AGENT
    *      keychain entry, never the global one — when none exists anywhere).
+   *
+   * `known` is the primary key just read for a vault that exists. With it no key is generated, and the
+   * legacy slot counts only when it holds that same key.
    */
-  getMasterKey(): Buffer {
+  getMasterKey(known?: Buffer): Buffer {
     if (!this.forceFile) {
       const account = perAgentKeychainAccount(this.stateDir);
       // The key returned here encrypts a write, and everything below can write a key: ask afresh. A key
@@ -188,7 +191,7 @@ export class MasterKeyManager {
       const own = this.tryRead(account) ?? remembered;
       if (own) return own;
       const legacy = this.tryRead(KEYCHAIN_ACCOUNT_LEGACY);
-      if (legacy) {
+      if (legacy && (!known || legacy.equals(known))) {
         // Adoption: persist under the per-agent account so this agent's key
         // resolution stops depending on the shared slot. Best-effort — a
         // failed write just means adoption retries on the next read.
@@ -198,7 +201,7 @@ export class MasterKeyManager {
     }
 
     // File fallback
-    return this.getFileKey();
+    return known ?? this.getFileKey();
   }
 
   /**
@@ -385,6 +388,11 @@ export class MasterKeyManager {
 
 // ── Secret Store (At-Rest) ───────────────────────────────────────────
 
+const NO_KEY_REACHABLE =
+  'SecretStore: no master key is reachable (keychain entry unavailable and no key file). ' +
+  'The vault is NOT empty and was left untouched; no key was created. ' +
+  'Unlock the keychain (e.g. `security unlock-keychain` over SSH) and retry.';
+
 export class SecretStore {
   private stateDir: string;
   private keyManager: MasterKeyManager;
@@ -415,17 +423,15 @@ export class SecretStore {
     if (!fs.existsSync(this.encryptedPath)) {
       return {};
     }
+    return this.openVault(this.keyManager.getCandidateKeys());
+  }
 
+  private openVault(candidates: ReturnType<MasterKeyManager['getCandidateKeys']>): Secrets {
     const raw = fs.readFileSync(this.encryptedPath);
-    const candidates = this.keyManager.getCandidateKeys();
     if (candidates.length === 0) {
       // Reads never mint a key: on a keychain miss (locked keychain, SSH session
       // without a login keychain) generating one would orphan this vault.
-      throw new Error(
-        'SecretStore: no master key is reachable (keychain entry unavailable and no key file). ' +
-        'The vault is NOT empty and was left untouched; no key was created. ' +
-        'Unlock the keychain (e.g. `security unlock-keychain` over SSH) and retry.',
-      );
+      throw new Error(NO_KEY_REACHABLE);
     }
 
     // ── v2 format: 'ISv2' | keyId(8) | iv | tag | ct — the keyId names the key ──
@@ -480,7 +486,10 @@ export class SecretStore {
 
   /** Encrypt and write secrets to the store (v2 format — keyId header). */
   write(secrets: Secrets): void {
-    const masterKey = this.keyManager.getMasterKey();
+    // An existing vault is replaced only when a reachable key opens it, and never under a generated key.
+    const known = this.exists ? this.keyManager.getCandidateKeys() : undefined;
+    if (known) this.openVault(known);
+    const masterKey = this.keyManager.getMasterKey(known?.[0].key);
     const encrypted = Buffer.concat([STORE_MAGIC_V2, keyIdOf(masterKey), this.encryptAES(secrets, masterKey)]);
 
     const dir = path.dirname(this.encryptedPath);

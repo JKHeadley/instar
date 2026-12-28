@@ -202,19 +202,28 @@ function macReadItem(account: string): string | null {
     const raw = execFileSync('security', [
       'find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account, '-w',
     ], { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 5000 }).trim();
-    return decodeFromKeychain(raw);
-  } catch { return null; }
+    const decoded = decodeFromKeychain(raw);
+    if (!decoded) throw new Error('Empty keychain entry.');
+    return decoded;
+  } catch (error) {
+    // macOS errSecItemNotFound (-25300) exits with status 44. A timeout has no status.
+    if ((error as { status?: number } | null)?.status === 44) return null;
+    throw new Error('Could not read the vault entry from the Mac keychain.');
+  }
 }
 
 function macWriteItem(account: string, value: string): void {
   try {
-    execFileSync('security', ['delete-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account], {
-      stdio: 'pipe', timeout: 5000,
-    });
-  } catch { /* @silent-fallback-ok */ }
-  execFileSync('security', [
-    'add-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account, '-w', encodeForKeychain(value),
-  ], { stdio: 'pipe', timeout: 5000 });
+    execFileSync('security', [
+      'add-generic-password', '-U', '-s', KEYCHAIN_SERVICE, '-a', account, '-w', encodeForKeychain(value),
+    ], { stdio: 'pipe', timeout: 5000 });
+  } catch {
+    // The subprocess error can include its arguments.
+    throw new Error('Could not save the vault entry in the Mac keychain.');
+  }
+  if (macReadItem(account) !== value) {
+    throw new Error('Could not confirm the saved Mac keychain entry.');
+  }
 }
 
 function linuxReadItem(account: string): string | null {

@@ -1,0 +1,120 @@
+{
+  "ts": "2026-12-28T14:48:37.198Z",
+  "slug": "group-keys-on-a-mac-stay-safe-and-ask-nobody",
+  "headCommit": "656a024709f1485fbd138ed9129737243b63bc2e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/SecretStore.ts matches SecretDrop / never-on-disk invariant",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 124,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ParallelDevWiring.ts",
+      "src/core/SecretStore.ts",
+      "src/core/WorktreeKeyVault.ts",
+      "src/core/macKeychainWrite.ts",
+      "src/remediation/RemediationKeyVault.ts"
+    ],
+    "addedLines": 92,
+    "deletedLines": 32
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6aea01f1cd8324dc9ee17126d740678bf2d28f7c35f0c7ab24f4d666d58d1fea",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One question to macOS before a store, one update in place and one reading back.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T14-48-09-420Z-group-keys-on-a-mac-stay-safe-and-ask-nobody-7ac16d6f.json",
+      "hash": "fae265fdf502db11e172b500c8cfd87b4cd65a95",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-keys-on-a-mac-stay-safe-and-ask-nobody.md",
+      "hash": "277f69f27393a6e7a9d583b2a896279e5d061ee2",
+      "stagedHash": "277f69f27393a6e7a9d583b2a896279e5d061ee2"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 84
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ParallelDevWiring.ts",
+        "added": 19,
+        "deleted": 3,
+        "baseBlob": "9dece4fd378480742e6a263c6eec147b49dc3958",
+        "stagedBlob": "1e97d3c63c39c4adb48178df3dbc6e2e6b4722d3"
+      },
+      {
+        "path": "src/core/SecretStore.ts",
+        "added": 19,
+        "deleted": 10,
+        "baseBlob": "8e9887718359b866530dabd8605174ef2e893f57",
+        "stagedBlob": "f45d5be2871a3bad05a8d5c2e91877119bacc906"
+      },
+      {
+        "path": "src/core/WorktreeKeyVault.ts",
+        "added": 25,
+        "deleted": 10,
+        "baseBlob": "d60dc0283ac17b74f99deb1bd454c7365c13d9bc",
+        "stagedBlob": "43916741896578ad8cfbe9d1355202fcb7e81099"
+      },
+      {
+        "path": "src/core/macKeychainWrite.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "1c706e86dab0225d8ed2f75e9b36b3eb2a8d6336",
+        "stagedBlob": "1a8a923d65aaa9a438645a8ad9950c15935f25c7"
+      },
+      {
+        "path": "src/remediation/RemediationKeyVault.ts",
+        "added": 18,
+        "deleted": 9,
+        "baseBlob": "9882a11398afe025f35206a07be170bb09da0f23",
+        "stagedBlob": "d7a222e125d0aedcea618d2614df37981b44427a"
+      }
+    ]
+  }
+}

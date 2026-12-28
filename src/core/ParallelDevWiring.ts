@@ -10,7 +10,8 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import type { ParallelDevConfig } from './types.js';
-import { WorktreeKeyVault } from './WorktreeKeyVault.js';
+import { DegradationReporter } from '../monitoring/DegradationReporter.js';
+import { MacWorktreeKeyError, WorktreeKeyVault } from './WorktreeKeyVault.js';
 import { WorktreeManager } from './WorktreeManager.js';
 import { SafeGitExecutor } from './SafeGitExecutor.js';
 
@@ -44,7 +45,7 @@ function defaultRepoOriginUrl(projectDir: string): string {
 /**
  * Builds + initializes a WorktreeManager per the supplied ParallelDevConfig.
  *
- * Returns `null` when `config.phase === 'off'` (caller should skip wiring).
+ * Returns null when disabled or when the Mac vault cannot supply worktree keys.
  * Throws when headless-fallback is chosen but no passphrase is reachable
  * (K1 mitigation — no silent weak-key material).
  */
@@ -61,7 +62,22 @@ export async function wireParallelDev(
       : undefined,
     forceBackend: opts.keyVaultBackend,
   });
-  const keys = await vault.loadOrInit();
+  let keys;
+  try {
+    keys = await vault.loadOrInit();
+  } catch (error) {
+    if (!(error instanceof MacWorktreeKeyError)) throw error;
+    const impact = 'Sessions will use the shared project folder until the next server start.';
+    console.error(`Worktree isolation is unavailable. ${error.message} ${impact}`);
+    DegradationReporter.getInstance().report({
+      feature: 'parallel-dev-worktree-vault',
+      primary: 'Start sessions in separate worktrees',
+      fallback: 'Start the server without the worktree manager',
+      reason: error.message,
+      impact,
+    });
+    return null;
+  }
 
   const repoOriginUrl = (opts.repoOriginUrlResolver ?? defaultRepoOriginUrl)(opts.projectDir);
 
