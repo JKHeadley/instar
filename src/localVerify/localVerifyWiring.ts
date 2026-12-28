@@ -71,7 +71,7 @@ export interface LocalVerifyConfigBlock {
   /** Explicitly calibrated verification-only policy for one small peer. Omit to disable. */
   smallPeerTrial?: import('./smallPeerMemory.js').SmallPeerTrialPolicy;
   /** Coordinator: hand `main` verifies to peers while main is healthy (default false; docs/specs/local-verify-main-on-peer.md). Read live. */
-  mainOnPeers?: boolean;
+  mainOnPeers?: boolean | 'day';
   /**
    * A failed test file that only imports a changed file may be re-run alone, three times, when
    * every one of its failed tests has failed and passed alone on a `main` verify in the last 7
@@ -892,7 +892,7 @@ export function wireLocalVerifyPeers(
     peerRoleEnabled: () => o.liveConfig.get<boolean>('monitoring.localVerify.peer.enabled', false) === true,
     peers: () => o.liveConfig.get<unknown>('monitoring.localVerify.peers', []),
     // Off unless set: a `main` verify stays on the coordinator (docs/specs/local-verify-main-on-peer.md).
-    mainOnPeers: () => o.liveConfig.get<boolean>('monitoring.localVerify.mainOnPeers', false) === true,
+    mainOnPeers: () => { const v = o.liveConfig.get<boolean | 'day'>('monitoring.localVerify.mainOnPeers', false); return v === 'day' ? v : v === true; },
     client: makePeerClient(o.authToken, o.agentId, o.fetchImpl),
     lease: o.lease,
   });
