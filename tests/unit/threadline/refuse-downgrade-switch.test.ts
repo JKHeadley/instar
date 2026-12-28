@@ -24,7 +24,7 @@ import {
   DOWNGRADE_REFUSAL_REASON,
   DOWNGRADE_REFUSAL_REMEDY,
   DOWNGRADE_REFUSAL_NOTICE,
-  DOWNGRADE_NOTICE_MIN_INTERVAL_MS,
+  DOWNGRADE_NOTICE_MIN_INTERVAL_MS, DOWNGRADE_SIGNED_NOTICES_PER_INTERVAL,
   type RefuseDowngradeMode,
 } from '../../../src/threadline/refuseDowngrade.js';
 import { applyDefaults, getMigrationDefaults } from '../../../src/config/ConfigDefaults.js';
@@ -153,6 +153,42 @@ describe('a refusal is loud, never silent (Echo, 2026-10-20)', () => {
     const { p, log, deps } = setup(now);
     reportDowngradeRefusal({ ...deps, sendNotice: () => { throw new Error('not connected'); } }, p.fp);
     expect(log.snapshot()[0]).toMatchObject({ count: 1, noticesSent: 0, noticeFailures: 1 });
+  });
+
+  it('with the id of the refused message: one signed notice for each message, never two for one, beside the fixed text', () => {
+    const now = { t: 1_000 };
+    const { p, reports, notices, deps } = setup(now);
+    const signed: string[] = [];
+    const withSigned = { ...deps, sendSignedNotice: (_fp: string, key: string, id: string) => { expect(key).toBe(p.key); signed.push(id); } };
+    for (const id of ['m-1', 'm-1', 'm-2', undefined, '', 'two\nlines', 7]) reportDowngradeRefusal(withSigned, p.fp, id, 1);
+    expect(signed).toEqual(['m-1', 'm-2']);
+    expect(notices).toHaveLength(1);
+    expect(reports).toHaveLength(1);
+    // A relay that floods us in that name does not turn us into a sender without end.
+    for (let i = 0; i < 200; i++) reportDowngradeRefusal(withSigned, p.fp, `flood-${i}`, 1);
+    expect(signed).toHaveLength(DOWNGRADE_SIGNED_NOTICES_PER_INTERVAL);
+    now.t += DOWNGRADE_NOTICE_MIN_INTERVAL_MS;
+    reportDowngradeRefusal(withSigned, p.fp, 'later', 1);
+    expect(signed.at(-1)).toBe('later');
+  });
+
+  it('a message without the mark, or with one we do not know: no signed notice, and ten refusals bring one fixed text', () => {
+    const { p, notices, deps } = setup({ t: 1_000 });
+    const signed: string[] = [];
+    const withSigned = { ...deps, sendSignedNotice: (_fp: string, _key: string, id: string) => { signed.push(id); } };
+    for (const [i, mark] of [undefined, undefined, undefined, undefined, undefined, null, 0, 2, '1', true].entries()) reportDowngradeRefusal(withSigned, p.fp, `old-${i}`, mark);
+    expect(signed).toEqual([]);
+    expect(notices).toHaveLength(1);
+    reportDowngradeRefusal(withSigned, p.fp, 'new-1', 1);
+    expect(signed).toEqual(['new-1']);
+  });
+
+  it('a signed notice that cannot be sent changes nothing about the refusal', () => {
+    const { p, log, notices, warns, deps } = setup({ t: 1_000 });
+    reportDowngradeRefusal({ ...deps, sendSignedNotice: () => { throw new Error('not connected'); } }, p.fp, 'm-1', 1);
+    expect(log.snapshot()[0]).toMatchObject({ count: 1, noticesSent: 1 });
+    expect(notices).toHaveLength(1);
+    expect(warns.at(-1)).toContain('was not sent: not connected');
   });
 
   it('the per-peer log is bounded', () => {

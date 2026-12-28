@@ -74,6 +74,7 @@ import {
   shouldRefuseDowngradedPlaintext,
   type RefuseDowngradeMode,
 } from './refuseDowngrade.js';
+import { unreadableMessages } from './unreadableMessages.js';
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -788,6 +789,16 @@ export async function bootstrapThreadline(
       }
     });
 
+    // A message can be lost although we hold the sender's keys: it does not open.
+    relayClient.on('decrypt-error', ({ envelope, reason }: { envelope: Record<string, unknown>; reason: 'cannot-open' | 'failed-after-open' }) => {
+      if (reason === 'cannot-open') {
+        const row = unreadableMessages.record(envelope, reason);
+        console.warn(`[relay] Dropped a message from ${row.from.slice(0, 16)} that does not open with its keys (${row.count} from this sender since the start)`);
+      } else {
+        console.warn('[relay] A message was opened, but handling it failed');
+      }
+    });
+
     // Handle unknown senders — decode payload directly (relay-authenticated, not E2E encrypted)
     let undecryptableDropped = 0;
     relayClient.on('unknown-sender', async (envelope: Record<string, unknown>) => {
@@ -813,6 +824,7 @@ export async function bootstrapThreadline(
           // peer whose keys we lost, and a receipt must never start a session. So it is not
           // routed. The sender's ledger keeps the message unacknowledged, which is true.
           undecryptableDropped++;
+          unreadableMessages.record(envelope, 'no-keys');
           console.warn(`[relay] Dropped undecryptable message from ${String(envelope.from).slice(0, 16)} (${undecryptableDropped} since boot): no keys for this sender yet`);
           return;
         }
@@ -873,7 +885,8 @@ export async function bootstrapThreadline(
               impact,
             }),
             sendNotice: (fp, pinnedHex, text) => { relayClient!.sendNoticeToPinned(fp, pinnedHex, text); },
-          }, received.from);
+            sendSignedNotice: (fp, pinnedHex, id, text) => { relayClient!.sendRefusalNoticeToPinned(fp, pinnedHex, id, text); },
+          }, received.from, received.messageId, decoded.refusalNotices);
           return;
         }
 

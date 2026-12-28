@@ -436,7 +436,12 @@ describe('invite pairing — production path', () => {
     // A sends plaintext in its own name (as an older Instar would when the relay had not given it B's keys).
     forgetKeys(A); forgetKeys(B);
     A.boot.trustManager!.getProfileByFingerprint(B.fp)!.pairingMethod = 'sas';
-    try { expect((await send(A, B, 'plaintext from the pinned peer')).status).toBeLessThan(300); } finally {
+    let refusedSend: Record<string, unknown> = {};
+    try {
+      const r = await send(A, B, 'plaintext from the pinned peer');
+      expect(r.status).toBeLessThan(300);
+      refusedSend = r.body;
+    } finally {
       A.boot.trustManager!.getProfileByFingerprint(B.fp)!.pairingMethod = 'invite';
     }
     // C, never paired, sends plaintext.
@@ -459,6 +464,32 @@ describe('invite pairing — production path', () => {
     expect(health.status).toBe(200);
     const rd = (health.body as { threadline?: { refuseDowngrade?: { refusals?: Array<{ fingerprint: string; reason: string }> } } } | null)?.threadline?.refuseDowngrade;
     expect(rd?.refusals).toEqual(expect.arrayContaining([expect.objectContaining({ fingerprint: A.fp, reason: DOWNGRADE_REFUSAL_REASON })]));
+
+    // The sender sees WHICH message was refused, from B's signed notice, and nothing else about it changed.
+    await vi.waitFor(async () => {
+      const seen = await call(A, 'GET', `/threadline/threads/${refusedSend.threadId}/receipts`);
+      expect(seen.body.receipts).toEqual(expect.arrayContaining([expect.objectContaining({
+        messageId: refusedSend.messageId, heldState: null, readAt: null,
+        refused: { note: 'The other agent reported refusing this message.', attempts: [{ messageId: refusedSend.messageId, reason: 'encryption-required', at: expect.any(String) }] },
+      })]));
+    }, { timeout: 10_000 });
+    // A is paired with B, so its answer had no hint about a missing pairing.
+    expect(refusedSend).not.toHaveProperty('unpairedNote');
+
+    // C trusts B but never paired with it: the ordinary answer says so. An encrypted message does not.
+    expect((await send(C, B, 'before B is a contact')).body).not.toHaveProperty('unpairedNote');
+    C.boot.trustManager!.getOrCreateProfileByFingerprint(B.fp, 'yara').level = 'verified';
+    forgetKeys(C);
+    expect((await send(C, B, 'plain to a contact')).body.unpairedNote).toBe('This agent isn’t paired with us. It may refuse this unencrypted message.');
+    expect((await send(A, B, 'encrypted to the pinned peer')).body).not.toHaveProperty('unpairedNote');
+
+    // A message B cannot open is counted by sender, and C is told nothing.
+    const cc = C.boot.relayClient as unknown as { relayClient: { sendMessage(e: unknown): void } };
+    cc.relayClient.sendMessage({ from: C.fp, to: B.fp, threadId: 'thread-unreadable', messageId: 'unreadable-1', payload: Buffer.from('not a message').toString('base64'), timestamp: new Date().toISOString() });
+    await vi.waitFor(async () => {
+      const t = ((await call(B, 'GET', '/health')).body.threadline as { unreadableMessages?: { senders: unknown[] } }).unreadableMessages;
+      expect(t?.senders).toEqual(expect.arrayContaining([expect.objectContaining({ from: C.fp, lastMessageId: 'unreadable-1' })]));
+    }, { timeout: 10_000 });
   }, 60_000);
   it('mode readers that THROW give the shipped defaults, never off (Echo, #2236): chat is still encrypted to the pin and the mark is still recorded', async () => {
     const boomEnc = (): EncryptToPinnedMode => { throw new Error('config unreadable'); };

@@ -40,6 +40,7 @@ import path from 'node:path';
 import type { RelayVerdict, RelayReasonCode } from './relayVerdict.js';
 import { clampRelayTtlSec } from './relayVerdict.js';
 import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
+import { REFUSED_COPY_NOTE, REFUSED_NOTE, type RefusalReason } from './refusalNotice.js';
 import { RequiredAckStore, REQUIRED_ACK_SCHEMA, type RequiredAckPeerCounts } from './requiredAckStore.js';
 import { heldStateRank, sanitizeAckSummary, type HeldState, type HeldReason } from './requiredAck.js';
 
@@ -109,6 +110,15 @@ export interface PeerLastHeld {
   state: HeldState;
   reason: HeldReason | null;
   at: string;
+}
+
+/** What the peer's server says only about a message it has. `refused`, `dropped` and `unknown` prove no arrival. */
+const HELD_AFTER_ARRIVAL: readonly string[] = ['queued', 'waiting', 'unacknowledged', 'read'];
+
+/** Refusals the peer reported for one of our messages, one entry per attempt. */
+export interface PeerRefusal {
+  note: string;
+  attempts: Array<{ messageId: string; reason: RefusalReason; at: string }>;
 }
 
 export interface PeerLastRead {
@@ -210,6 +220,13 @@ CREATE TABLE IF NOT EXISTS a2a_redelivery_copies (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_a2a_redelivery_original ON a2a_redelivery_copies(original_id);
+CREATE TABLE IF NOT EXISTS a2a_peer_refusals (
+  attempt_id TEXT PRIMARY KEY,
+  original_id TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  refused_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_a2a_peer_refusals_original ON a2a_peer_refusals(original_id);
 CREATE TABLE IF NOT EXISTS a2a_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -546,10 +563,34 @@ export class A2ADeliveryTracker {
     this.db.prepare(`UPDATE a2a_delivery SET held_state = NULL, held_reason = NULL, held_at = NULL WHERE message_id = ? AND read_at IS NULL`).run(messageId);
   }
 
+  /**
+   * A peer's proven notice that it refused this message, or a recorded copy of it. For display
+   * only, once per attempt: no other column changes, and a repeat never renews the time. A message
+   * of our own under this id always goes before a copy, also when it was sent to another peer.
+   */
+  recordPeerRefusal(peer: string, attemptId: string, reason: RefusalReason, at = nowIso()): boolean {
+    return this.db.prepare(`INSERT OR IGNORE INTO a2a_peer_refusals(attempt_id, original_id, reason, refused_at)
+      SELECT ?, d.message_id, ?, ? FROM a2a_delivery d WHERE d.peer_fp = ? AND d.message_id = COALESCE(
+        (SELECT message_id FROM a2a_delivery WHERE message_id = ?),
+        (SELECT original_id FROM a2a_redelivery_copies WHERE copy_id = ?))`)
+      .run(attemptId, reason, at, peer, attemptId, attemptId).changes > 0;
+  }
+
+  /** What the sender may read about refusals of one message, or null. An arrival always stands first. */
+  peerRefusal(messageId: string): PeerRefusal | null {
+    const attempts = this.db.prepare(`SELECT attempt_id AS messageId, reason, refused_at AS at FROM a2a_peer_refusals
+      WHERE original_id = ? ORDER BY refused_at ASC, attempt_id ASC LIMIT 20`).all(messageId) as PeerRefusal['attempts'];
+    const row = attempts.length > 0 ? this.get(messageId) : null;
+    if (!row) return null;
+    const arrived = Boolean(row.readAt || row.ackedAt || row.handedOffAt || (row.heldState && HELD_AFTER_ARRIVAL.includes(row.heldState)));
+    return { note: arrived ? REFUSED_COPY_NOTE : REFUSED_NOTE, attempts };
+  }
+
   /** a2a-required-acknowledgment D6: the rows on one of our threads that carry a receipt. */
   receiptsForThread(threadId: string, limit = 100): A2ADeliveryEntry[] {
     const rows = this.db.prepare(
-      `SELECT * FROM a2a_delivery WHERE thread_id = ? AND held_state IS NOT NULL ORDER BY sent_at DESC LIMIT ?`,
+      `SELECT * FROM a2a_delivery WHERE thread_id = ? AND (held_state IS NOT NULL
+         OR message_id IN (SELECT original_id FROM a2a_peer_refusals)) ORDER BY sent_at DESC LIMIT ?`,
     ).all(threadId, limit);
     return (rows as any[]).map(rowToEntry);
   }
@@ -664,6 +705,8 @@ export class A2ADeliveryTracker {
     this.lastPruned = pruned.changes;
     this.db.prepare(`DELETE FROM a2a_redelivery_copies WHERE NOT EXISTS
       (SELECT 1 FROM a2a_delivery d WHERE d.message_id=a2a_redelivery_copies.original_id)`).run();
+    this.db.prepare(`DELETE FROM a2a_peer_refusals WHERE NOT EXISTS
+      (SELECT 1 FROM a2a_delivery d WHERE d.message_id=a2a_peer_refusals.original_id)`).run();
     // a2a-required-acknowledgment D5: closed watch rows go after 14 days.
     this.ackStore.sweep(nowMs);
     return rows.map((r) => ({

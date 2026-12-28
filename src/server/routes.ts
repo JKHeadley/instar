@@ -956,6 +956,8 @@ import {
   downgradeRefusals,
   resolveRefuseDowngradeMode,
 } from '../threadline/refuseDowngrade.js';
+import { unpairedPlaintextNote } from '../threadline/refusalNotice.js';
+import { unreadableMessages } from '../threadline/unreadableMessages.js';
 import { assertMessageDestinationMachine, dropRelayedSenderMarker, isRelayChainLoop } from '../messaging/MessageRouter.js';
 import { buildResentNotice, isValidMessageId } from '../threadline/InboundIdLedger.js';
 import { recordDuplicateAck, projectInboundRow } from '../threadline/inboundIdLedgerWiring.js';
@@ -7812,6 +7814,8 @@ export function createRoutes(ctx: RouteContext): Router {
           // the remedy and the notices sent back (Echo, 2026-10-20: never a silent drop).
           return { ...mode, mode: refuseDowngradeModeName(mode), ...refuseDowngradeCounters, refusals: downgradeRefusals.snapshot() };
         })(),
+        // Messages that could not be opened, by sender (sender and id unproven). AUTHED only.
+        unreadableMessages: unreadableMessages.snapshot(),
       };
       // Threadline MCP over local HTTP (docs/specs/threadline-mcp-local-http.md D4):
       // per-machine transport counts + fallbacks. AUTHED only; `null` = unmeasurable.
@@ -51258,7 +51262,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (!ctx.a2aDeliveryTracker) { res.status(503).json({ error: 'A2A delivery tracker not initialized' }); return; }
     const threadId = req.params.id;
     if (!THREAD_ID_RE.test(threadId)) { res.status(400).json({ error: 'Invalid thread ID format' }); return; }
-    const receipts = ctx.a2aDeliveryTracker.receiptsForThread(threadId).map((e) => ({
+    const tracker = ctx.a2aDeliveryTracker;
+    const receipts = tracker.receiptsForThread(threadId).map((e) => ({
       messageId: e.messageId,
       sentAt: e.sentAt,
       heldState: e.heldState,
@@ -51266,6 +51271,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       heldAt: e.heldAt,
       readAt: e.readAt,
       readSummaryPeerText: e.readSummaryPeerText,
+      ...((refused) => (refused ? { refused } : {}))(tracker.peerRefusal(e.messageId)),
     }));
     res.json({ threadId, receipts, summariesArePeerText: true });
   });
@@ -53397,7 +53403,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
       // A send without a reply reference keeps the exact call it always had.
       const exactReplyArgs: [] | [string] = exactReplyReference === undefined ? [] : [exactReplyReference];
-      let sent: { messageId: string; threadId: string };
+      let sent: { messageId: string; threadId: string; plaintext?: true };
       try {
         sent = pinnedForCredential
           ? relayClient.sendCredentialToPinned(resolvedId, pinnedForCredential, credentialShareGateAllowed ? rawMessage : message, relayLegThreadId, msgId, relayLegResend || undefined, ...exactReplyArgs)
@@ -53631,11 +53637,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           console.warn(`[relay-send] peer-dark read failed (non-fatal): ${err instanceof Error ? err.message : err}`);
         }
       }
+      const unpairedNote = sent.plaintext ? unpairedPlaintextNote(ctx.unifiedTrust?.trustManager, resolvedId) : undefined;
       const honest = {
         relayStatus,
         ...(relayReasonCode ? { relayReasonCode } : {}),
         ...(banSuspected ? { banSuspected: true } : {}),
         ...(peerDark ? { peerDark } : {}),
+        ...(unpairedNote ? { unpairedNote } : {}),
       };
 
       if (waitForReply) {
@@ -53649,6 +53657,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             if (row?.heldState) {
               receipt = { heldState: row.heldState, heldReason: row.heldReason, heldAt: row.heldAt, readAt: row.readAt, readSummaryPeerText: row.readSummaryPeerText };
             }
+            const refused = ctx.a2aDeliveryTracker?.peerRefusal(relayMsgId);
+            if (refused) receipt = { heldState: null, heldReason: null, heldAt: null, readAt: null, readSummaryPeerText: null, ...receipt, refused };
           } catch { /* @silent-fallback-ok — the send's own answer stands */ }
         }
         respond({

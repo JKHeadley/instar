@@ -161,6 +161,7 @@ describe('pairing status distinguishes missing records from unavailable authorit
       lease: () => ({ holder: 'fixture-holder', epoch: 1 }), activeGrantId: () => 'fixture-recorded-grant',
     });
     const legacy = new Proxy({}, { get: (_target, property) => {
+      if (property === 'on') return () => {}; // the server listens for refusal notices; it sends nothing by that
       transportCalls.push(`ordinary:${String(property)}`);
       return () => { throw new Error('ordinary fallback must not run'); };
     } });

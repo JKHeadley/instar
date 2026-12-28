@@ -72,6 +72,7 @@ function relayClientFor(self: Agent, known: Array<{ agent: Agent; x25519?: Buffe
     knownAgents,
     identity: { publicKey: self.idPub },
     getKnownAgents: () => [...knownAgents.values()],
+    on: () => undefined, // the server listens for refusal notices
     hasEncryptedSendPath: (fp: string) => Boolean(knownAgents.get(fp)?.x25519PublicKey),
     sendCredentialToPinned: () => ({ messageId: 'm', threadId: 't' }), // the real client always has the pinned send
   } as Record<string, unknown>;

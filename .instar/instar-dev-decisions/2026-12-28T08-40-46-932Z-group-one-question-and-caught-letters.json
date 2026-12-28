@@ -1,0 +1,239 @@
+{
+  "ts": "2026-12-28T08:40:46.932Z",
+  "slug": "group-one-question-and-caught-letters",
+  "headCommit": "eca0ca7b380eeb69324bda237527a4ab4c254daa",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 20,
+  "loc": 622,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffStore.ts",
+      "src/core/ChiefOfStaffWaitCards.ts",
+      "src/data/awareness/chief-of-staff-measured-done-items.md",
+      "src/messaging/MessageRouter.ts",
+      "src/messaging/MessageStore.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts",
+      "src/server/workCardTelegramTap.ts",
+      "src/threadline/A2ADeliveryTracker.ts",
+      "src/threadline/ThreadlineBootstrap.ts",
+      "src/threadline/ThreadlineMCPServer.ts",
+      "src/threadline/autoAck.ts",
+      "src/threadline/client/ThreadlineClient.ts",
+      "src/threadline/mcp-http-client.ts",
+      "src/threadline/refusalNotice.ts",
+      "src/threadline/refuseDowngrade.ts",
+      "src/threadline/unreadableMessages.ts"
+    ],
+    "addedLines": 520,
+    "deletedLines": 102
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1103d2b0f9867d58392b70b2e3e03b47f2ef04ee0d6ef4abcd589ce011247b2e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of three gaps in questions and messages that already exist; no setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T08-40-11-747Z-group-one-question-and-caught-letters-37cf3722.json",
+      "hash": "8ddb07a89843cecfe10a3b8d926a4026d570d7ec",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-question-and-caught-letters.md",
+      "hash": "400c35491c3476a8db562e064ea5e998c166da0d",
+      "stagedHash": "400c35491c3476a8db562e064ea5e998c166da0d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 175
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "fd6e0132ec237af0900f42af4f6ce6828d15ea95",
+        "stagedBlob": "ec0218137b3c6c852942f174b122a5b798c9036b"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 135,
+        "deleted": 70,
+        "baseBlob": "172b26860798c70e7916b56cf6b90f717232300f",
+        "stagedBlob": "b01e86229febc8de9e208bbaf71166c2cf22bc28"
+      },
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "c2ecd360da51f564df5d62998888e0d6e7d49a9b",
+        "stagedBlob": "73e094c3661bf6c4194f597b13ee06dc78f4f1d4"
+      },
+      {
+        "path": "src/core/ChiefOfStaffWaitCards.ts",
+        "added": 44,
+        "deleted": 4,
+        "baseBlob": "d71047093d65cab3517ebe77ca7c3418dd9be111",
+        "stagedBlob": "bed45bdf10750a811a567879e00f076a8e99d425"
+      },
+      {
+        "path": "src/data/awareness/chief-of-staff-measured-done-items.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "15e3dfec99f55d67e9b7b643cd298717b90453cf",
+        "stagedBlob": "dc6f5f2ef308578ae035c998db6beb5bf3e52bac"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 25,
+        "deleted": 0,
+        "baseBlob": "bab645cf983b6e6977f9128adaac41915d4ff2a6",
+        "stagedBlob": "89111a8ec742c470c498f79eff29e9e816cfffe6"
+      },
+      {
+        "path": "src/messaging/MessageStore.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b4eb362191ab6e5801577ad14d821124c29e0bf9",
+        "stagedBlob": "5adead1d329d64ad15792a61bebae4b4fa794d57"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "87705604f41ed9cfe9f4cceab7a4df609dfa9319",
+        "stagedBlob": "a5a10fc334b9e0921322c7ee1bd8a5f4f48e96e8"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "476dec512185f91c77fd8079a0a6194b1c80c4f6",
+        "stagedBlob": "9ec5ee12ef7f97de629422211f543a7213164301"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "215113731d0eebdaee53e226a59ac0cddce48a4d",
+        "stagedBlob": "17b5f673adf952d41637e73fa6081d13f51b9300"
+      },
+      {
+        "path": "src/server/workCardTelegramTap.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "a7badb9a2bf2661f6f12f90b6285c97c282359ec",
+        "stagedBlob": "9c5994916254cc1186973ddcacf2735f64f3b6e0"
+      },
+      {
+        "path": "src/threadline/A2ADeliveryTracker.ts",
+        "added": 44,
+        "deleted": 1,
+        "baseBlob": "6489436456d124069a849ce75ecffa2991022390",
+        "stagedBlob": "ea788601e2957478d10aa5473d1849bbae26c7b2"
+      },
+      {
+        "path": "src/threadline/ThreadlineBootstrap.ts",
+        "added": 14,
+        "deleted": 1,
+        "baseBlob": "1a87491caf7b95fb99cb7655ddf2fb9829ac6bb1",
+        "stagedBlob": "41f096377d74cc47ed4a3662efd2ba1010a6cc8a"
+      },
+      {
+        "path": "src/threadline/ThreadlineMCPServer.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "65a13a5cb78cbdb6831950ab1429a7e41ffcb2c4",
+        "stagedBlob": "db2926816ce6b009d3e5928582c39cafdffdd7c0"
+      },
+      {
+        "path": "src/threadline/autoAck.ts",
+        "added": 13,
+        "deleted": 9,
+        "baseBlob": "b0643d68ae1412879d015732b7aa0d20d1417eca",
+        "stagedBlob": "5edc3168de5ca752e0e5bd45e70ee26147d68a1d"
+      },
+      {
+        "path": "src/threadline/client/ThreadlineClient.ts",
+        "added": 24,
+        "deleted": 7,
+        "baseBlob": "dd1763297187589f1347e87489a23f7e91c85994",
+        "stagedBlob": "524a1dd1bb90421b2a5af41972ba3f8d1bef770b"
+      },
+      {
+        "path": "src/threadline/mcp-http-client.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "52e7f50162691530cc9364453790a38e49cb66fd",
+        "stagedBlob": "e27b5ba767d76c46b14ea554a043f1cf08c54d35"
+      },
+      {
+        "path": "src/threadline/refusalNotice.ts",
+        "added": 97,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "45fdcb03f9e76706ac780a16eac95e5cba4283a9"
+      },
+      {
+        "path": "src/threadline/refuseDowngrade.ts",
+        "added": 33,
+        "deleted": 2,
+        "baseBlob": "7c4484056509ac1ddf14fcfd2e7b35306e902b9d",
+        "stagedBlob": "5385f4ec3c42f6ab29c7b1570e56ff6b13074a04"
+      },
+      {
+        "path": "src/threadline/unreadableMessages.ts",
+        "added": 46,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e38d063404755e47a4ffbdf9f9e793797dafd19e"
+      }
+    ]
+  }
+}

@@ -251,7 +251,7 @@ describe('the wire format', () => {
   it('ThreadlineClient.sendPlaintext keeps type "chat", the caller id and the resend mark, and now advertises kinded acks', () => {
     const { client, sent } = connectedClient();
     expect(client.sendPlaintext(PEER, 'hello', 'thread-9', 'my-id', true)).toBe('my-id');
-    expect(decodePlaintextPayload(sent[0].payload)).toEqual({ text: 'hello', type: 'chat', resend: true, ackKinds: 1 });
+    expect(decodePlaintextPayload(sent[0].payload)).toEqual({ text: 'hello', type: 'chat', resend: true, ackKinds: 1, refusalNotices: 1 });
   });
 
   it('sendAck refuses when not connected (the stage swallows it)', () => {

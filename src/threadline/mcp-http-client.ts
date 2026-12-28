@@ -197,6 +197,7 @@ export async function sendMessageViaHttp(
       replyArrivesIn?: string;
       peerDark?: { since: string | null; queuedCount: number; expiresAt: string | null; connectedNow: boolean | null; connectedNowReason?: 'no-row' | 'relay-down' | 'stale' | null; connectedAsOf?: string | null; handedUnackedCount?: number };
       receipt?: SendMessageResult['receipt'];
+      unpairedNote?: string;
     } = {};
     if (raw) {
       try {
@@ -232,6 +233,7 @@ export async function sendMessageViaHttp(
         ...(parsed.peerDark && typeof parsed.peerDark === 'object' ? { peerDark: parsed.peerDark } : {}),
         // a2a-required-acknowledgment D6: what the peer's side said, on a wait timeout.
         ...(parsed.receipt && typeof parsed.receipt === 'object' ? { receipt: parsed.receipt } : {}),
+        ...(typeof parsed.unpairedNote === 'string' ? { unpairedNote: parsed.unpairedNote } : {}),
       };
     }
 

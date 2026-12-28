@@ -400,11 +400,13 @@ describe('ChiefOfStaffLoop — verdicts → actions (lease live)', () => {
     const w = live({ judge: { verdict: 'moving', citedIds: ['run'], reason: 'pr opened' } }); await loop(w).tick();
     expect(w.claims).toEqual([]); expect(checks(w)).toEqual(['moving']);
   });
-  it('judge unavailable ⇒ unknown, no claim; three in a row ⇒ one "can\'t see" line', async () => {
-    const w = live({ judge: 'throw' }); const l = loop(w);
+  it('judge unavailable ⇒ unknown, no claim; three in a row are logged and never sent to the owner', async () => {
+    const lines: string[] = [];
+    const w = live({ judge: 'throw' }); const l = loop(w, {}, { log: (x) => { lines.push(x); } });
     for (let i = 0; i < 3; i++) { w.bundle = { netDiffLines: i }; await l.tick(); w.now += 25 * H; }
     expect(w.claims).toEqual([]); expect(checks(w)).toEqual(['unknown', 'unknown', 'unknown']);
-    expect(w.notes.join('\n')).toMatch(/Can't see/);
+    expect(w.notes.join('\n')).not.toContain('evidence'); // the one line before the pause may stand here
+    expect(lines.join('\n')).toContain('3 checks in a row could not see enough evidence');
   });
   it('unchanged evidence carries the previous verdict forward without calling the judge', async () => {
     let calls = 0; const w = live({ judge: { verdict: 'moving', citedIds: ['run'], reason: 'r' } });
@@ -422,7 +424,7 @@ describe('ChiefOfStaffLoop — verdicts → actions (lease live)', () => {
     const w = world({ bundle: { doneItems: { pr: 'pass' } } }); renew(w, T0 - H);
     bind(w, { doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }, { id: 'ok', kind: 'judgment', text: 'Owner happy' }] });
     await loop(w).tick();
-    expect(checks(w)).toEqual(['waiting-on-user']); expect(w.mirrored).toEqual([]); expect(w.notes.join('\n')).toMatch(/1 project needs your decision/); expect(w.notes.join('\n')).toContain('"Owner happy"'); expect(w.noteActions[0]).toEqual([{ label: 'Done: 1 · Ship the thing', id: `cos:confirm-done:${CK}` }]);
+    expect(checks(w)).toEqual(['waiting-on-user']); expect(w.mirrored).toEqual([]); expect(w.notes.join('\n')).toContain('Is Ship the thing finished?'); expect(w.notes.join('\n')).toContain('“Owner happy”'); expect(w.noteActions[0]).toEqual([{ label: 'Done', id: `cos:confirm-done:${CK}` }]);
   });
   it('claims-done with a failing deterministic item ⇒ redirect; a second refutation ⇒ needs-you', async () => {
     const w = live({ judge: { verdict: 'claims-done', citedIds: ['run'], reason: 'says done' } }); const l = loop(w);
@@ -527,13 +529,13 @@ describe('ChiefOfStaffLoop — second-pass review fixes (2026-11-09)', () => {
     expect(rejectionReason({ outcome: 'routed', result: { outcome: 'rejected', reason: 'lagging-fold' } } as never)).toBe('lagging-fold');
     expect(rejectionReason({ outcome: 'started', runId: 'r' } as never)).toBeNull();
   });
-  it('a routed claim the owner rejected is not a restart and lands in the note as a can\'t-see line', async () => {
-    const w = live({ judge: { verdict: 'stalled', citedIds: ['run'], reason: 'quiet' } });
-    const l = loop(w);
+  it('a routed claim the other machine rejected is not a restart; it stands in the log and is never sent to the owner', async () => {
+    const w = live({ judge: { verdict: 'stalled', citedIds: ['run'], reason: 'quiet' } }); const lines: string[] = [];
+    const l = loop(w, {}, { log: (x) => { lines.push(x); } });
     (l as unknown as { d: { protocol: { claim: unknown } } }).d.protocol.claim = async () => ({ outcome: 'routed', owner: 'm_b', result: { outcome: 'rejected', reason: 'lagging-fold' } });
     await l.tick();
     w.now += 1; w.hour = 8; await l.tick();
-    expect(w.notes.join('\n')).toContain('lagging-fold');
+    expect(lines.join('\n')).toContain('lagging-fold'); expect(w.notes.join('\n')).not.toContain('lagging-fold');
   });
   it('grace tick: when the newest last-tick was another machine\'s, the first tick checks but does not act; the next tick acts', async () => {
     const w = live({ judge: { verdict: 'stalled', citedIds: ['run'], reason: 'quiet' } });
@@ -709,14 +711,13 @@ describe('ChiefOfStaffLoop — durable note state (CMT-1416)', () => {
     expect(w.immediates).toHaveLength(cap);
     expect(w.j.entries.filter((e) => e.data.recordType === 'note' && e.data.kind === 'immediate')).toHaveLength(cap);
   });
-  it('a run of unknown checks reaches the note as one can\'t-see line, derived from the check-events', async () => {
+  it('a run of unknown checks sends the owner nothing, also through a fresh instance at the note hour', async () => {
     const w = world({ hour: 7 }); bind(w); renew(w, T0 - H); // before the note hour: checks accumulate, no note yet
     w.judge = null;
     const l = loop(w);
     for (let i = 0; i < CHIEF_OF_STAFF_LOOP_DEFAULTS.unknownStreakForNote; i++) { l.markDirty(CK); await l.tick(); w.now += 61 * 60_000; }
-    w.hour = 8; await loop(w).tick(); // a fresh instance at the note hour derives the streak from the check-events
-    const note = w.notes.join('\n');
-    expect(note).toContain("Can't see");
+    w.hour = 8; await loop(w).tick();
+    expect(w.notes).toEqual([]);
   });
 });
 
@@ -810,46 +811,59 @@ describe('ChiefOfStaffLoop — the note a person can read (operator report 2026-
     ], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: new Date(T0 - H).toISOString() } as never)));
     w.bundle = { doneItems: Object.fromEntries(Array.from({ length: 6 }, (_, k) => [`d${k}`, 'pass' as const])) };
   }
-  it('four finished projects: one headline, one block per project with its passed count, the quoted judgment item and a phone link; buttons name their project', async () => {
+  const names = ["Emily Ghosh's affiliate intelligence project", 'Get Monroe AI ready for public launch', 'Keep AI spend under control and accounted for', "Keep Paul's requests and AI policy decisions moving"];
+  const nextDay = (w: World) => { w.now += 24 * H; renew(w, w.now - H); };
+  it('four finished projects: one message a day with one project, the most certain first; each is asked twice and then no more', async () => {
     const w = world({ hour: 8 }); renew(w, T0 - H); fourFinished(w);
-    await loop(w, {}, { statusUrl: () => 'https://cos.example/dashboard/console/#/work/chats', projectUrl: (k) => `https://cos.example/dashboard/console/#/work/chats?c=${encodeURIComponent(k)}` }).tick();
-    expect(w.notes).toHaveLength(1);
-    const note = w.notes[0];
-    expect(note.startsWith('4 projects need your decision')).toBe(true);
-    expect(note).not.toContain("Confirm it's done?");
-    expect(note.match(/every automatic check passes/g)).toBeNull();
-    ["Emily Ghosh's affiliate intelligence project", 'Get Monroe AI ready for public launch', 'Keep AI spend under control and accounted for', "Keep Paul's requests and AI policy decisions moving"].forEach((t, i) => expect(note).toContain(`\n${i + 1}. ${t}\n`));
-    expect(note).toContain('All 2 automatic checks pass.'); expect(note).toContain('All 5 automatic checks pass.');
-    for (const j of JUDGMENT) expect(note).toContain(`"${j}"`);
-    expect(note).toContain('Details: https://cos.example/dashboard/console/#/work/chats?c=telegram%3A2');
-    expect(note).not.toMatch(/localhost/);
-    expect(note).not.toMatch(/\w…/); // no title cut mid-word
-    const actions = w.noteActions[0];
-    expect(actions.map((a) => a.id)).toEqual(['telegram:1', 'telegram:2', 'telegram:3', 'telegram:4'].map((k) => `cos:confirm-done:${k}`));
-    expect(actions.map((a) => a.label)).toEqual(["Done: 1 · Emily Ghosh's affiliate…", 'Done: 2 · Get Monroe AI ready for…', 'Done: 3 · Keep AI spend under control…', "Done: 4 · Keep Paul's requests and AI…"]);
-    for (const a of actions) { expect(Buffer.byteLength(a.id)).toBeLessThanOrEqual(64); expect(a.label.length).toBeLessThanOrEqual(48); }
-    expect(new Set(actions.map((a) => a.label)).size).toBe(4);
-    // Printed for the PR description.
-    console.log(`--- rendered note ---\n${note}\n--- buttons ---\n${actions.map((a) => `[${a.label}]`).join('\n')}`);
+    const l = loop(w, {}, { projectUrl: (k) => `https://cos.example/p?c=${encodeURIComponent(k)}` });
+    for (let d = 0; d < 10; d++) { await l.tick(); w.now += H; w.hour = 9; await l.tick(); w.hour = 8; w.now -= H; nextDay(w); }
+    const order = w.notes.map((n) => names.findIndex((x) => n.includes(x)));
+    expect(order).toEqual([3, 2, 1, 0, 3, 2, 1, 0]); // five passing checks before two, and nobody a second time before all were asked once
+    for (const n of w.notes) expect(names.filter((x) => n.includes(x))).toHaveLength(1);
+    expect(w.notes[0]).toBe(`Is ${names[3]} finished?\n\nThe last open point:\n“${JUDGMENT[3]}”\nAll 5 automatic checks pass.\n\nDone closes the project. You can reopen it at any time.\n\nDetails: https://cos.example/p?c=telegram%3A4`);
+    // No cards here, so there is nowhere to record a "Not yet": the button is not offered.
+    expect(w.noteActions[0]).toEqual([{ label: 'Done', id: 'cos:confirm-done:telegram:4' }]);
   });
-  it('no public link (no tunnel): no links at all, never a localhost one; every project is still named', async () => {
+  it('at most one question in 24 hours, also when notes go out more often', async () => {
+    const w = world({ hour: 8 }); renew(w, T0 - H); fourFinished(w);
+    for (let h = 0; h < 20; h += 2) { await loop(w, { noteCadenceHours: 1 }).tick(); w.now += 2 * H; }
+    expect(w.notes).toHaveLength(1);
+  });
+  it('everything else that needs the owner stays in its own note, and a failed question does not hold it back', async () => {
+    const w = world({ hour: 8 }); renew(w, T0 - H); fourFinished(w);
+    const sent: string[] = [];
+    await loop(w, {}, { ownerResolvable: () => false, sendNote: async (t) => { sent.push(t); if (t.startsWith('Is ')) throw new Error('held'); } }).tick();
+    expect(sent).toHaveLength(2); expect(sent[0]).toMatch(/^Is .+ finished\?/);
+    expect(sent[1]).toContain('No owner id is configured'); expect(sent[1]).not.toMatch(/finished|automatic check/);
+  });
+  it('after a machine change the note waits one tick, so that its cards can arrive and the question is not lost for the day', async () => {
+    const w = world({ hour: 8 }); renew(w, T0 - H); fourFinished(w);
+    w.j.emit('m_b')('last-tick:m_b', buildLastTick('m_b', new Date(T0 - 15 * 60_000).toISOString()));
+    let here = false;
+    const l = loop(w, {}, { waitCards: { sync: () => { here = true; return {} as never; }, telegramQuestion: () => (here ? { ref: '01234567' } : null) } });
+    await l.tick(); expect(w.notes).toEqual([]);
+    w.now += 15 * 60_000; await l.tick();
+    expect(w.notes).toHaveLength(1); expect(w.noteActions[0].map((a) => a.label)).toEqual(['Done', 'Not yet']);
+  });
+  it('a conversation with a long key gets a button that fits and works', async () => {
+    const w = world({ hour: 8 }); renew(w, T0 - H);
+    const key = `slack:T${'A'.repeat(20)}:C${'B'.repeat(20)}:1700000000.123456`;
+    w.j.emit('m_a')(`binding:${key}`, buildBindingPut({ conversationKey: key, goal: 'Garden plan', checkCadenceHours: 24, doneDefinition: [{ id: 'd0', kind: 'deterministic', text: 'check 0' }, { id: 'j', kind: 'judgment', text: 'The owner likes the beds' }], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: new Date(T0 - H).toISOString() } as never));
+    w.bundle = { doneItems: { d0: 'pass' } };
+    const l = loop(w); await l.tick();
+    const button = w.noteActions[0][0]; expect(Buffer.byteLength(button.id)).toBeLessThanOrEqual(64);
+    expect(await l.telegramTap(button.id, {})).toMatchObject({ line: 'You said yes: Garden plan is closed.' });
+    expect(boundProjects(w.j.entries)).toHaveLength(0);
+  });
+  it('no public link: no link at all, never a localhost one', async () => {
     const w = world({ hour: 8 }); renew(w, T0 - H); fourFinished(w);
     await loop(w, {}, { statusUrl: () => 'http://localhost:4042/chief-of-staff', projectUrl: () => null }).tick();
-    const note = w.notes[0];
-    expect(note).not.toContain('Details:'); expect(note).not.toMatch(/https?:\/\//);
-    expect(note).toContain('Get Monroe AI ready for public launch');
+    expect(w.notes[0]).not.toMatch(/https?:\/\/|Details:/);
   });
   it('a real project title (initiative / conversation name) wins over the goal', async () => {
     const w = world({ hour: 8 }); renew(w, T0 - H); fourFinished(w);
-    await loop(w, {}, { projectTitle: (p) => (p.conversationKey === 'telegram:2' ? 'Monroe launch' : null) }).tick();
-    expect(w.notes[0]).toContain('\n2. Monroe launch\n');
-    expect(w.noteActions[0].map((a) => a.label)).toContain('Done: 2 · Monroe launch');
-  });
-  it('more finished projects than the cap: the extra ones are counted with the page link, and only shown projects get buttons', async () => {
-    const w = world({ hour: 8 }); renew(w, T0 - H); fourFinished(w);
-    await loop(w, { noteSectionCap: 2 }, { statusUrl: () => 'https://cos.example/dashboard/console/#/work/chats' }).tick();
-    expect(w.notes[0]).toContain('+2 more: https://cos.example/dashboard/console/#/work/chats');
-    expect(w.noteActions[0]).toHaveLength(2);
+    await loop(w, {}, { projectTitle: (p) => (p.conversationKey === 'telegram:4' ? 'Policy desk' : null) }).tick();
+    expect(w.notes[0].split('\n')[0]).toBe('Is Policy desk finished?');
   });
 });
 

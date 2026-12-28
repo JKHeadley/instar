@@ -36,6 +36,8 @@
 
 import type { AgentTrustManager } from './AgentTrustManager.js';
 import { invitePinnedKey } from './encryptToPinned.js';
+import { isValidMessageId } from './InboundIdLedger.js';
+import { REFUSAL_NOTICE_VERSION } from './refusalNotice.js';
 import { classifyRelayPlaintextOperation } from './relayUnknownSenderTrust.js';
 
 export interface RefuseDowngradeMode {
@@ -201,6 +203,8 @@ export const DOWNGRADE_REFUSAL_NOTICE =
 /** At most one notice per peer per this interval (a forging relay must not turn us into a sender). */
 export const DOWNGRADE_NOTICE_MIN_INTERVAL_MS = 60 * 60_000;
 const DOWNGRADE_REFUSAL_MAX_PEERS = 256;
+/** Signed notices per peer in one interval: one for each refused message, up to this many. */
+export const DOWNGRADE_SIGNED_NOTICES_PER_INTERVAL = 50;
 
 export interface DowngradeRefusalRecord {
   fingerprint: string;
@@ -220,6 +224,8 @@ export interface DowngradeRefusalRecord {
 export interface DowngradeRefusalLog {
   /** Record one refusal; returns the record and whether a notice to the sender is due. */
   record(fingerprint: string): { record: DowngradeRefusalRecord; noticeDue: boolean };
+  /** May the signed notice for this one message go out? Once per message, bounded per interval. */
+  claimSignedNotice(fingerprint: string, messageId: string): boolean;
   /** Record the outcome of a notice attempt. */
   noteNotice(fingerprint: string, sent: boolean): void;
   /** Every peer with a refusal this process, newest first. */
@@ -233,6 +239,7 @@ export function createDowngradeRefusalLog(opts: { now?: () => number; noticeInte
   const maxPeers = opts.maxPeers ?? DOWNGRADE_REFUSAL_MAX_PEERS;
   const records = new Map<string, DowngradeRefusalRecord>();
   const lastNoticeMs = new Map<string, number>();
+  const signedFor = new Map<string, { from: number; ids: Set<string> }>();
   return {
     record(fingerprint) {
       const fp = String(fingerprint || '').toLowerCase();
@@ -244,7 +251,7 @@ export function createDowngradeRefusalLog(opts: { now?: () => number; noticeInte
           // Bounded: drop the peer refused longest ago.
           let oldest: string | null = null;
           for (const [k, v] of records) if (oldest === null || v.lastAt < records.get(oldest)!.lastAt) oldest = k;
-          if (oldest !== null) { records.delete(oldest); lastNoticeMs.delete(oldest); }
+          if (oldest !== null) { records.delete(oldest); lastNoticeMs.delete(oldest); signedFor.delete(oldest); }
         }
         rec = {
           fingerprint: fp, count: 0, firstAt: iso, lastAt: iso, reason: DOWNGRADE_REFUSAL_REASON,
@@ -259,6 +266,15 @@ export function createDowngradeRefusalLog(opts: { now?: () => number; noticeInte
       if (noticeDue) lastNoticeMs.set(fp, t);
       return { record: rec, noticeDue };
     },
+    claimSignedNotice(fingerprint, messageId) {
+      const fp = String(fingerprint || '').toLowerCase();
+      const t = now();
+      let w = signedFor.get(fp);
+      if (!w || t - w.from >= interval) { w = { from: t, ids: new Set() }; signedFor.set(fp, w); }
+      if (w.ids.has(messageId) || w.ids.size >= DOWNGRADE_SIGNED_NOTICES_PER_INTERVAL) return false;
+      w.ids.add(messageId);
+      return true;
+    },
     noteNotice(fingerprint, sent) {
       const rec = records.get(String(fingerprint || '').toLowerCase());
       if (!rec) return;
@@ -267,7 +283,7 @@ export function createDowngradeRefusalLog(opts: { now?: () => number; noticeInte
     snapshot() {
       return [...records.values()].map((r) => ({ ...r })).sort((a, b) => (a.lastAt < b.lastAt ? 1 : a.lastAt > b.lastAt ? -1 : 0));
     },
-    reset() { records.clear(); lastNoticeMs.clear(); },
+    reset() { records.clear(); lastNoticeMs.clear(); signedFor.clear(); },
   };
 }
 
@@ -294,8 +310,13 @@ export function reportDowngradeRefusal(
     report?: (r: { reason: string; impact: string }) => void;
     /** Send `text` to `fingerprint` encrypted to `pinnedIdentityPubHex`. Throws on failure. */
     sendNotice?: (fingerprint: string, pinnedIdentityPubHex: string, text: string) => void;
+    /** Send the signed notice for this one message (refusalNotice.ts). Throws on failure. */
+    sendSignedNotice?: (fingerprint: string, pinnedIdentityPubHex: string, refusedMessageId: string, text: string) => void;
   },
   fingerprint: string,
+  refusedMessageId?: unknown,
+  /** The mark on the refused message itself (refusalNotice.ts). Missing or another one: no signed notice. */
+  understoodNotice?: unknown,
 ): DowngradeRefusalRecord | null {
   try {
     const log = deps.log ?? downgradeRefusals;
@@ -304,6 +325,16 @@ export function reportDowngradeRefusal(
     (deps.warn ?? console.warn)(
       `Threadline: refused plaintext from ${fp.slice(0, 12)} [${DOWNGRADE_REFUSAL_REASON}] (refusal ${record.count} from this agent). ${DOWNGRADE_REFUSAL_EXPLANATION} Remedy: ${DOWNGRADE_REFUSAL_REMEDY}`,
     );
+    // The sender can see WHICH message was refused only from a signed notice. The fixed text below
+    // stays as it was: an older version reads only that one, and takes a signed notice for a new message.
+    if (deps.sendSignedNotice && understoodNotice === REFUSAL_NOTICE_VERSION && isValidMessageId(refusedMessageId) && log.claimSignedNotice(fp, refusedMessageId as string)) {
+      try {
+        const pinned = invitePinnedKey(deps.trustManager, fp);
+        if (pinned) deps.sendSignedNotice(fp, pinned.toString('hex'), refusedMessageId as string, DOWNGRADE_REFUSAL_NOTICE);
+      } catch (err) {
+        (deps.warn ?? console.warn)(`Threadline: the signed refusal notice to ${fp.slice(0, 12)} was not sent: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
     if (!noticeDue) return record;
     try {
       deps.report?.({ reason: `${DOWNGRADE_REFUSAL_REASON} from ${fp.slice(0, 12)}`, impact: `${DOWNGRADE_REFUSAL_EXPLANATION} ${DOWNGRADE_REFUSAL_REMEDY}` });
