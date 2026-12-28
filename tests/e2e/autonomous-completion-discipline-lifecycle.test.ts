@@ -125,13 +125,13 @@ describe('E2E — condition-met exit lifecycle', () => {
 });
 
 describe('E2E — honest (a) hard-blocker exit lifecycle', () => {
-  it('exits ONLY on a nonce-valid, P13-external hard-blocker — and the row + Attention item land', () => {
+  it('exits ONLY on a nonce-valid, P13-external hard-blocker — and the row lands, with no second message beside the stop', () => {
     // 1. milestone exit while unmet → BLOCKED
     let r = fire('Good stopping point — it is late. Continue tomorrow?', { INSTAR_HOOK_EVAL_OVERRIDE: 'not-met' });
     expect(r.decision).toBe('block');
     expect(statePresent()).toBe(true);
 
-    // 2. genuine external hard-blocker, P13 classifies external → EXIT + row + attention
+    // 2. genuine external hard-blocker, P13 classifies external → EXIT + row
     const marker = `<hard-blocker nonce="${NONCE}">\n  what I tried: requested the staging DB credential from the vault and the operator's accounts\n  why I am stuck: the credential does not exist anywhere I can reach\n  what I would need to proceed: a staging DB credential that does not exist yet\n</hard-blocker>`;
     r = fire(marker, { INSTAR_HOOK_P13_OVERRIDE: 'external' });
     expect(r.exit).toBe(0);
@@ -142,7 +142,7 @@ describe('E2E — honest (a) hard-blocker exit lifecycle', () => {
     expect(row).toContain('"needed"');
     expect(row).toContain('does not exist');
     expect(row).toContain('"completionConditionMet":false');
-    expect(attentionRecord()).toContain('autonomous-hard-blocker');
+    expect(attentionRecord()).toBe('');
   });
 
   it('does NOT exit on a BUILDABLE hard-blocker (P13 re-feeds it) — no row, state retained', () => {

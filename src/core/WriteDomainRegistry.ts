@@ -834,6 +834,12 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
   };
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/window-run-liveness', domain: 'machine-local', story: windowRunLivenessStory });
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/autonomous/preparation/', domain: 'machine-local', story: windowRunLivenessStory });
+  reg.add({ kind: 'route', method: 'POST', pathPrefix: '/autonomous/:topic/condition', domain: 'machine-local', story: {
+    logical: 'per-machine-path',
+    onSharedGitSyncedPath: false,
+    fileLevel: 'git-sync-excluded',
+    note: 'the goal of a run belongs to the run record and the run file of the machine that runs it; both live below the machine-local stateDir and have no second writer',
+  } });
   const classReviewStory: ConvergenceStory = {
     logical: 'ws2x-replicated',
     onSharedGitSyncedPath: true,

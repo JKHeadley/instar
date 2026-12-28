@@ -7,7 +7,7 @@
  * autonomous-completion-condition.test.ts. Covers: the deterministic checkbox
  * 3-state scan + corruption fail-safe; the milestone + injection scans over the
  * tail-6 window; the nonce-gated <hard-blocker> (a) exit branch (external →
- * exit + JSONL row + attention item; buildable → continue; malformed/template/
+ * exit + JSONL row + one message; buildable → continue; malformed/template/
  * fenced/nonce-mismatch → continue; not-final-turn → ignored); contradictory
  * terminal markers → continue; the off-switch reverts behavior; emergency/duration
  * still win; the version-skew three-case detection; the fail-open record-and-continue.
@@ -18,6 +18,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { findPlainNoticeProblems } from '../../src/messaging/plainNoticeCheck.js';
 
 const HOOK = path.join(process.cwd(), '.claude', 'skills', 'autonomous', 'hooks', 'autonomous-stop-hook.sh');
 const UUID = '04db2de7-8e82-4baf-9136-7a067bb2ec53';
@@ -129,22 +130,29 @@ describe('checkbox 3-state scan + corruption fail-safe', () => {
 });
 
 describe('(a) hard-blocker marker branch', () => {
-  it('a nonce-valid marker classified EXTERNAL → exit + JSONL row + attention item', () => {
+  it('a nonce-valid marker classified EXTERNAL → exit + JSONL row + ONE message that names the need', () => {
     writeState({ condition: 'done', nonce: NONCE });
-    const r = runHook(marker(), { INSTAR_HOOK_P13_OVERRIDE: 'external' });
+    fs.mkdirSync(path.join(tmp, '.instar', 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, '.instar', 'scripts', 'telegram-reply.sh'), `#!/bin/bash\n{ cat; echo; } >> "${tmp}/said.txt"\n`, { mode: 0o755 });
+    const r = runHook(marker('looked everywhere', 'nobody has decided', 'Should the made-up report go out on Monday or on Friday?'), { INSTAR_HOOK_P13_OVERRIDE: 'external' });
     expect(r.exit).toBe(0);
     expect(r.decision).not.toBe('block');
     expect(statePresent()).toBe(false);
     const row = hardBlockerLog();
     expect(row).toContain('"needed"');
     expect(row).toContain('"completionConditionMet":false');
-    expect(attentionRecord()).toContain('autonomous-hard-blocker');
+    const said = fs.readFileSync(path.join(tmp, 'said.txt'), 'utf8').trim();
+    expect(said.split('\n')).toHaveLength(1);
+    expect(said).toContain('Should the made-up report go out on Monday or on Friday?');
+    expect(findPlainNoticeProblems(said)).toEqual([]);
+    expect(attentionRecord()).toBe('');
   });
 
   it('a nonce-valid marker classified BUILDABLE → continue (no exit, no row)', () => {
     writeState({ condition: 'done', nonce: NONCE });
     const r = runHook(marker('nothing', 'I need a coding standard', 'a derivable standard'), { INSTAR_HOOK_P13_OVERRIDE: 'buildable' });
     expect(r.decision).toBe('block');
+    expect(r.stdout).toContain('build/derive/fetch it and keep working'); // the session hears why it may not stop
     expect(statePresent()).toBe(true);
     expect(hardBlockerLog()).toBe('');
   });
