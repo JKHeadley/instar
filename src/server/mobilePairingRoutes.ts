@@ -2145,10 +2145,19 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     let held: boolean;
     const revokedAt = new Date().toISOString();
     const existing = svc.keyLedger ? svc.devices.get(id) : null;
-    if (existing && existing.status !== 'revoked' && svc.keyLedger) {
-      // Ledger row first. A failed ledger write never blocks a revocation: the registry still
-      // revokes, and boot reconciliation backfills the missing revocation row.
-      try { svc.keyLedger.recordRevocation(existing, revokedAt); } catch (err) { deps.reportDegradation?.('MobilePairing.keyLedger', err); }
+    let recordPending = false;
+    const removalKey = deviceKeyOf(existing);
+    if (existing && removalKey && svc.keyLedger) {
+      // Registry-only removals survive a failed append. Retry here as well as at boot.
+      recordPending = true;
+      try {
+        svc.keyLedger.recordRevocation(existing, existing.revokedAt ?? revokedAt);
+        const hash = deviceKeyHashOf(removalKey);
+        recordPending = !svc.keyLedger.rows().some(row =>
+          row.type === 'revocation' && row.deviceId === id && row.keyHash === hash);
+      } catch (err) {
+        deps.reportDegradation?.('MobilePairing.keyLedger', err);
+      }
     }
     try {
       // The ledger row (if written) already records this revocation; one retry keeps the registry
@@ -2166,7 +2175,17 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
       try { svc.teamLog()?.appendMachineEvents([{ type: 'browser-unbind', keyHash: deviceKeyHashOf(existing.browserPublicKey), deviceId: id }]); } catch (err) { svc.reportTeamFault('Documents.linkRemove', err); } // @silent-fallback-ok — reported; the ledger row above already ends the computer everywhere
     }
     if (held) dropApproverClaimFor(id); // piece 3a: a revoked device's claim is dropped
-    if (held) { svc.confirm.drop(id); featureEvidence.record('mobilePairing', { kind: 'fired', reason: 'revoked here', context: { deviceId: id, by: p.kind, heldHere: true, ...(requestedBy && requestedBy !== id ? { requestedBy } : {}) } }); res.json({ revoked: true, machine: deps.selfMachineId ?? null }); return; }
+    if (held) {
+      svc.confirm.drop(id);
+      featureEvidence.record('mobilePairing', { kind: 'fired', reason: 'revoked here', context: { deviceId: id, by: p.kind, heldHere: true, ...(requestedBy && requestedBy !== id ? { requestedBy } : {}) } });
+      if (recordPending) {
+        res.status(202).json({ revoked: false, pending: 'pending-revocation-record',
+          detail: 'Removed here. The record was not saved yet; Instar tries again.' });
+        return;
+      }
+      res.json({ revoked: true, machine: deps.selfMachineId ?? null });
+      return;
+    }
     // A request another machine passed on is answered for this machine only.
     if (p.kind === 'device' || !poolCtx || (req.body as { thisMachineOnly?: unknown } | undefined)?.thisMachineOnly === true) { res.status(404).json({ error: 'unknown-device' }); return; }
     const r = await forwardRevoke(poolCtx, id, svc.revokesUnderway);

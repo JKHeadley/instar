@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-28T02:08:09.528Z",
+  "slug": "group-phone-removal-says-when-its-record-is-missing",
+  "headCommit": "adf247917279c25648c2694668f6abc5c002722b",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 29,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/mobilePairingRoutes.ts"
+    ],
+    "addedLines": 24,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "de4b53c981becc5955ebab80b8d5414d8b73d9ee161fb2aef2adfef5539fa213",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "About 25 lines in one route. Sessions that did not write it read what counts as recorded and that the phone is locked out in every case.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T02-07-40-759Z-group-phone-removal-says-when-its-record-is-missing-fd55d78b.json",
+      "hash": "341fbec0b329937d6f0b08bd35be00bf829f0bdc",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-phone-removal-says-when-its-record-is-missing.md",
+      "hash": "8d71e6bc3e7e154ccc8eaecd486ccd65f69ae13b",
+      "stagedHash": "8d71e6bc3e7e154ccc8eaecd486ccd65f69ae13b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 43
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 178
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 98
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 173
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 74
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 208
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 54
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 737
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 24,
+        "deleted": 5,
+        "baseBlob": "956b2a3ffa387d1f6ea50a32b4e9547d76366ece",
+        "stagedBlob": "a3a29333b034a3f23f952fb551ff8fd744dfe03e"
+      }
+    ]
+  }
+}
