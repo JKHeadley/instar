@@ -8,7 +8,7 @@
 // migration banner + file-issues card, each explained in a sentence).
 
 import {
-  buildSchedulePage, buildHistory, markText, storySentence, storyLines, jobActions, toggleConfirm, runStartWords, runFollowWords, saveRefusalWords, originWords, scheduleWords, ago, HISTORY_LIMIT,
+  jobRequest, switchWords, buildSchedulePage, buildHistory, markText, storySentence, storyLines, jobActions, toggleConfirm, runStartWords, runFollowWords, saveRefusalWords, originWords, scheduleWords, ago, HISTORY_LIMIT,
 } from './schedule-model.js';
 import { el, setKids, pageHead, section, sheet, closeSheet, closeSheetOf, sheetIsOpen, story, details, note, noteLinked, cantTell, firstPaint, arrivalScroll } from './ui.js';
 import { legacyHref } from './nav-model.js';
@@ -174,21 +174,20 @@ async function openJob(row, { get, refresh }) {
   const body = [summary];
   if (job.description) body.push(el('p', { class: 'job-desc', text: job.description }));
 
-  // One block per machine the job was read from; the worst first. Run now and the
-  // switch act on the machine serving this page; another machine's block names it.
+  // Controls belong to the machine named on their block.
   const blocks = row.statuses.slice().sort((a, b) => (a === row.worst ? -1 : b === row.worst ? 1 : 0));
   for (const x of blocks) {
     const { entry, status } = x;
     const kids = [story(storyLines(entry, status, now))];
-    if (!entry.remote) {
-      const acts = el('div', { class: 'sheet-actions' }, runBox(entry, { get, timers, refresh }), switchRow(entry, { refresh }));
+    if (!entry.remote || (entry.machineId && entry.machine !== 'another machine')) {
+      const acts = el('div', { class: 'sheet-actions' }, runBox(entry, { get, timers, refresh }), switchRow(entry, { refresh, grouped: row.grouped }));
       kids.push(acts);
-    } else kids.push(note(`Run now and the On/Off switch act on ${entry.machine}; open its own console for those.`));
-    body.push(row.grouped ? block(entry.machine, ...kids) : el('section', { class: 'sheet-block' }, ...kids));
+    } else kids.push(note('The machine could not be identified. Refresh before changing this job.'));
+    body.push(row.grouped || entry.remote ? block(entry.machine, ...kids) : el('section', { class: 'sheet-block' }, ...kids));
   }
 
   // Secondary actions under "More".
-  const acts = jobActions(job);
+  const acts = job.remote ? {} : jobActions(job);
   const more = [];
   if (acts.edit) more.push(el('button', { class: 'btn-quiet', type: 'button', text: 'Edit', onclick: () => openEditor(job, { refresh }) }));
   if (acts.copy) more.push(actionBox({ label: 'Make my own copy', kind: 'quiet', confirm: 'Make your own copy of this job? From then on you control it and instar stops updating it. You can go back to the default later.', run: async () => { const r = await send('POST', `/jobs/${encodeURIComponent(job.slug)}/override`, {}); return r.status >= 200 && r.status < 300 ? { ok: true, message: 'Your copy is made; Edit now works on it.' } : { ok: false, message: r.data.error || `The server answered ${r.status}.` }; }, done: (box) => setTimeout(() => { closeSheetOf(box); refresh(); }, 700) }));
@@ -196,17 +195,18 @@ async function openJob(row, { get, refresh }) {
   if (more.length) body.push(el('details', { class: 'raw more' }, el('summary', { text: '⋯ More' }), el('div', { class: 'more-actions' }, more)));
 
   const histBlock = block('Runs and skips', el('p', { class: 'card-line', text: 'Loading…' }));
-  body.push(histBlock);
+  if (!job.remote) body.push(histBlock);
   body.push(details({ ...job, origin: originWords(job), scheduleWords: scheduleWords(job.schedule) }, [...JOB_KEYS, 'scheduleWords']));
   const panel = sheet({ title, onClose: stop }, ...body);
 
+  if (job.remote) return;
   const [hist, skips] = await Promise.all([get(`/jobs/${encodeURIComponent(job.slug)}/history?limit=${HISTORY_LIMIT}`), get(`/skip-ledger?slug=${encodeURIComponent(job.slug)}&sinceHours=720`)]);
   if (!panel.isConnected) return;
   const h = buildHistory(hist, skips, Date.now());
   setKids(histBlock, el('h3', { class: 'eyebrow', text: 'Runs and skips' }), historyView(h));
   // The sheet's summary gains the last run's duration once history is read.
   const lastRun = h.ok ? h.marks.find((m) => m.kind !== 'skipped' && m.kind !== 'pending') : null;
-  if (lastRun && lastRun.record) summary.textContent = storySentence(row.worst.entry, row.worst.status, Date.now(), lastRun.record);
+  if (!row.worst.entry.remote && lastRun && lastRun.record) summary.textContent = storySentence(row.worst.entry, row.worst.status, Date.now(), lastRun.record);
 }
 
 function historyView(h) {
@@ -241,13 +241,22 @@ function historyView(h) {
 /** Run now: one tap; then a live line that follows the run until it ends, however long. */
 function runBox(entry, { get, timers, refresh }) {
   const status = el('p', { class: 'action-status', role: 'status' });
-  const btn = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Run now', 'data-focus-key': `run:${entry.job.slug}` });
+  const btn = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Run now', 'data-focus-key': `run:${entry.machineId}:${entry.job.slug}` });
   const box = el('div', { class: 'action run-action' }, btn, status);
   const running = entry.state && entry.state.lastResult === 'pending';
   if (running) { btn.disabled = true; status.textContent = 'Already running.'; }
   btn.addEventListener('click', async () => {
     btn.disabled = true; status.textContent = 'Starting…';
-    const r = await send('POST', `/jobs/${encodeURIComponent(entry.job.slug)}/run`, {});
+    const r = await send(...jobRequest(entry, 'run'));
+    if (entry.remote) {
+      status.textContent = r.status === 202 && r.data?.status === 'accepted'
+        ? (r.data.result === 'queued' ? 'Queued on ' : 'Started on ') + entry.machine + '.'
+        : r.status >= 400 && r.status < 500 ? runStartWords(r.status, r.data).text
+        : r.data?.error || 'No start was confirmed. Check the job before trying again.';
+      btn.disabled = false;
+      refresh();
+      return;
+    }
     const w = runStartWords(r.status, r.data);
     if (!w.ok) { status.textContent = w.text; btn.disabled = false; return; }
     const startedAt = Date.now();
@@ -274,25 +283,26 @@ function runBox(entry, { get, timers, refresh }) {
 }
 
 /** The On/Off switch: one tap, asking only when switching OFF a high or critical job. */
-function switchRow(entry, { refresh }) {
+function switchRow(entry, { refresh, grouped }) {
+  const machine = entry.remote || grouped ? entry.machine : null;
   const status = el('p', { class: 'action-status', role: 'status' });
-  const sw = el('button', { class: `switch${entry.enabled ? ' on' : ''}`, type: 'button', role: 'switch', 'aria-checked': entry.enabled ? 'true' : 'false', 'aria-label': `${entry.job.name || entry.job.slug} on or off`, 'data-focus-key': `sw:${entry.job.slug}` });
+  const sw = el('button', { class: `switch${entry.enabled ? ' on' : ''}`, type: 'button', role: 'switch', 'aria-checked': entry.enabled ? 'true' : 'false', 'aria-label': `${entry.job.name || entry.job.slug} on or off`, 'data-focus-key': `sw:${entry.machineId}:${entry.job.slug}` });
   const label = el('span', { class: 'switch-word', text: entry.enabled ? 'On' : 'Off' });
   const wrap = el('div', { class: 'action switch-action' }, el('div', { class: 'switch-row' }, sw, label), status);
   let on = entry.enabled;
   const apply = async (next) => {
     sw.disabled = true; status.textContent = 'Saving…';
-    const r = await send('PATCH', `/jobs/${encodeURIComponent(entry.job.slug)}`, { enabled: next });
+    const r = await send(...jobRequest(entry, next ? 'enable' : 'disable'));
     sw.disabled = false;
     if (r.status >= 200 && r.status < 300 && typeof r.data.enabled === 'boolean') {
       on = r.data.enabled; sw.classList.toggle('on', on); sw.setAttribute('aria-checked', on ? 'true' : 'false'); label.textContent = on ? 'On' : 'Off';
-      status.textContent = on ? 'On. It runs on its schedule again.' : 'Off. Nothing runs it until it is switched back on.';
+      status.textContent = switchWords(on, machine);
       refresh();
     } else status.textContent = r.data.error || (r.status === 0 ? 'The server could not be reached.' : `The server answered ${r.status}.`);
   };
   sw.addEventListener('click', () => {
     const next = !on;
-    const ask = toggleConfirm(entry.job, next);
+    const ask = toggleConfirm(entry.job, next, machine);
     if (!ask) return apply(next);
     const go = el('button', { class: 'btn-danger', type: 'button', text: 'Switch off' });
     const cancel = el('button', { class: 'btn-quiet', type: 'button', text: 'Cancel' });

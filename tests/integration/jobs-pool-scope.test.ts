@@ -16,7 +16,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
-import type http from 'node:http';
+import { PoolPollCache } from '../../src/server/PoolPollCache.js';
+import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -102,6 +103,89 @@ describe('GET /jobs — pool-wide aggregation (WS4.3)', () => {
     const addr = peerServer!.address() as { port: number };
     return `http://127.0.0.1:${addr.port}`;
   }
+
+  async function actionFixture() {
+    const calls: string[] = [];
+    let silent = false;
+    let refuse = false;
+    const peer = express();
+    peer.use(express.json());
+    peer.get('/jobs', (_req, res) => {
+      if (!silent) res.json({ jobs: [{ slug: 'sample', enabled: true }], rejectedJobs: [] });
+    });
+    peer.patch('/jobs/sample', (req, res) => {
+      calls.push(String(req.body.enabled));
+      if (refuse) res.status(409).json({ error: 'refused' });
+      else res.json({ slug: 'sample', enabled: req.body.enabled });
+    });
+    peer.post('/jobs/sample/run', (_req, res) => {
+      calls.push('run');
+      if (refuse) {
+        if (calls.length === 1) res.status(409).json({ error: 'Job is already running', internal: true });
+        else res.status(429).json({ error: 'Too soon', retryAfterSeconds: 90, internal: true });
+        return;
+      }
+      res.status(202).json({ status: 'accepted', result: 'queued' });
+    });
+    peerServer = peer.listen(0, '127.0.0.1');
+    await new Promise<void>(resolve => { peerServer!.once('listening', resolve); });
+    const url = `http://127.0.0.1:${(peerServer.address() as { port: number }).port}`;
+    const ctx = buildCtx(tmpDir, { meshSelfId: 'here', peers: [{ machineId: 'there', url }] });
+    ctx.listPoolMachines = () => [{ machineId: 'there', lastKnownUrl: url }];
+    ctx.poolPollCache = new PoolPollCache({ ttlMs: 60000 });
+    const app = express();
+    app.use(express.json(), createRoutes(ctx));
+    const read = () => request(app).get('/jobs?scope=pool').set(auth()).expect(200);
+    const act = (action: string, machineId = 'there') => request(app).post('/jobs/sample/remote-action').set(auth()).send({ machineId, action });
+    return { app, calls, read, act, hang: () => { silent = true; }, refuse: () => { refuse = true; } };
+  }
+
+  it('drops both job caches on a delivered switch before the machine goes silent', async () => {
+    const f = await actionFixture();
+    try {
+      expect((await f.read()).body.jobs).toHaveLength(1);
+      expect((await f.act('disable')).body).toMatchObject({ enabled: false, machineId: 'there' });
+      f.hang();
+      const { body } = await f.read();
+      expect(body.jobs).toEqual([]);
+      expect(body.pool.failed).toMatchObject([{ machineId: 'there' }]);
+      expect(f.calls).toEqual(['false']);
+    } finally { peerServer?.closeAllConnections(); }
+  }, 15000);
+
+  it('names a refused switch and keeps the previous job setting', async () => {
+    const f = await actionFixture();
+    await f.read();
+    f.refuse();
+    const answer = await f.act('disable');
+    expect(answer.status).toBe(409);
+    expect(answer.body.error).toContain('previous setting');
+    expect((await f.read()).body.jobs).toMatchObject([{ enabled: true }]);
+    expect(f.calls).toEqual(['false']);
+  });
+
+  it('reports a running job and the delay before another manual run without unrelated peer data', async () => {
+    const f = await actionFixture();
+    f.refuse();
+    const busy = await f.act('run').expect(409);
+    const early = await f.act('run').expect(429);
+    expect(busy.body).toEqual({ machineId: 'there', error: 'Job is already running' });
+    expect(early.body).toEqual({ machineId: 'there', error: 'Too soon', retryAfterSeconds: 90 });
+    const { runStartWords } = await import('../../dashboard/console/schedule-model.js');
+    expect(runStartWords(busy.status, busy.body).text).toBe('Already running.');
+    expect(runStartWords(early.status, early.body).text).toContain('try again in');
+  });
+
+  it('admits only the owner and selected peer and never repeats a queued run', async () => {
+    const f = await actionFixture();
+    await request(f.app).post('/jobs/sample/remote-action').send({ machineId: 'there', action: 'run' }).expect(403);
+    await f.act('delete').expect(400);
+    await f.act('run', 'here').expect(400);
+    await f.act('run', 'unknown').expect(404);
+    expect((await f.act('enable').expect(200)).body.enabled).toBe(true);
+    expect((await f.act('run').expect(202)).body.result).toBe('queued');
+    expect(f.calls).toEqual(['true', 'run']);
+  });
 
   it('uses the same runner in the category report and counts only runnable, enabled jobs as healthy', async () => {
     const jobs = [

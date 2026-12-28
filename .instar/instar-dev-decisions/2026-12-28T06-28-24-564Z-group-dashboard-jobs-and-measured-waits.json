@@ -1,0 +1,256 @@
+{
+  "ts": "2026-12-28T06:28:24.564Z",
+  "slug": "group-dashboard-jobs-and-measured-waits",
+  "headCommit": "243d66c5bb6816ce1047451c5778e9978f0a6355",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 22,
+  "loc": 1102,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/home-model.js",
+      "dashboard/console/schedule-model.js",
+      "dashboard/console/schedule.js",
+      "src/core/WriteDomainRegistry.ts",
+      "src/data/awareness/http-stall-diagnostics.md",
+      "src/data/state-coherence-registry.json",
+      "src/monitoring/AppWaitRecord.ts",
+      "src/monitoring/MobilePerformance.ts",
+      "src/server/AgentServer.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/PoolPollCache.ts",
+      "src/server/mobilePairingRoutes.ts",
+      "src/server/mobilePerformanceRoutes.ts",
+      "src/server/mobileSessionControlsRoutes.ts",
+      "src/server/notificationPoolRead.ts",
+      "src/server/notificationRoutes.ts",
+      "src/server/ownedRepoRoutes.ts",
+      "src/server/poolFanOut.ts",
+      "src/server/poolListRead.ts",
+      "src/server/queuePaceRoutes.ts",
+      "src/server/routes.ts",
+      "src/server/teamPeople.ts"
+    ],
+    "addedLines": 864,
+    "deletedLines": 238
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c694c69df44e202756d97740ab015c6b010b96e5bc16a79f07e119922ef72277",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The one new timer removes files older than thirty days once an hour; a failed clean-up waits for the next hour."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The lists over all machines, one owner-only route for a job, one read route for the agent, and one route for signed reports of paired devices with its read; no new setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T06-27-52-039Z-group-dashboard-jobs-and-measured-waits-bcfe2763.json",
+      "hash": "1651d578e60e6d1dc1a977e9a1998b5fc2bf309c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-dashboard-jobs-and-measured-waits.md",
+      "hash": "3363c5f5db9813e2280673f77daf19b8931ae9fe",
+      "stagedHash": "3363c5f5db9813e2280673f77daf19b8931ae9fe"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 189
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 904
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1135
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/home-model.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3d0bc244c8302b83f97c9500aedcf983b3437221",
+        "stagedBlob": "5b49c05bb48dbe5ac277d67cdbf47e147bd4784d"
+      },
+      {
+        "path": "dashboard/console/schedule-model.js",
+        "added": 20,
+        "deleted": 2,
+        "baseBlob": "0b05010e88910ba7bb6233aee677b482f73ab751",
+        "stagedBlob": "c648d4de5cb8f40f5da39f9acc6b0938b7b81542"
+      },
+      {
+        "path": "dashboard/console/schedule.js",
+        "added": 27,
+        "deleted": 17,
+        "baseBlob": "55b8ce202e54a1e0a05f462a8b094c30345e530e",
+        "stagedBlob": "a23294048dbbc103120c0e0db3a8f28d6d15be92"
+      },
+      {
+        "path": "src/core/WriteDomainRegistry.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "81ea8329d01cb0ee8ce7fb790074f78bd0391818",
+        "stagedBlob": "5e5ef44b8e65c1fb34538981fd161cd73c821c22"
+      },
+      {
+        "path": "src/data/awareness/http-stall-diagnostics.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "57a6db0be3bd396d1b6090bb74ee1c1d3956ca20",
+        "stagedBlob": "7fcca3f27789a599de67ffbb1424aa9fd5c33a5e"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 34,
+        "deleted": 0,
+        "baseBlob": "7ca0ad615043cf2ccd5494f68c61cc9c824ddd71",
+        "stagedBlob": "7dec35ae4168273e47403615d25f0bf2fbf65ec8"
+      },
+      {
+        "path": "src/monitoring/AppWaitRecord.ts",
+        "added": 141,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2b783d32289af944393379f4a09b41dfb3b3c0b1"
+      },
+      {
+        "path": "src/monitoring/MobilePerformance.ts",
+        "added": 124,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d31438acfe1a168b8a3d638dacd57d0b2f42e01b"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 36,
+        "deleted": 6,
+        "baseBlob": "757f8c899e1bb5db6bf2f4cf941ba068fd96056c",
+        "stagedBlob": "476dec512185f91c77fd8079a0a6194b1c80c4f6"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "8b830e6277ef5432502cb7ffb82c3208b961ffa6",
+        "stagedBlob": "fafbb61eac4257f76452b7fbbae11795b605743c"
+      },
+      {
+        "path": "src/server/PoolPollCache.ts",
+        "added": 7,
+        "deleted": 8,
+        "baseBlob": "2d2d23f5313b915253a5d6cc204014ddc1d089b6",
+        "stagedBlob": "8acf0b48f086b2255d2a4305880825ba2ff8b91b"
+      },
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "a3a29333b034a3f23f952fb551ff8fd744dfe03e",
+        "stagedBlob": "f592d23a1d773e060a82f32c0781ddaf9dfedc6c"
+      },
+      {
+        "path": "src/server/mobilePerformanceRoutes.ts",
+        "added": 29,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4c7b1392469c14f3444b6a2265a0ca222b57b8a7"
+      },
+      {
+        "path": "src/server/mobileSessionControlsRoutes.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "3e8501372b258cb1d91273c370a623f664c645b0",
+        "stagedBlob": "d3d6137c81b1e3a070d811a3ea3857ede0df5c7d"
+      },
+      {
+        "path": "src/server/notificationPoolRead.ts",
+        "added": 13,
+        "deleted": 7,
+        "baseBlob": "0fd0e998d79c29dfc84a016157faf684df7f27c4",
+        "stagedBlob": "28c29e6004c180fe4c7881c77a9d0a846f415998"
+      },
+      {
+        "path": "src/server/notificationRoutes.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "1eef59a0ce4cf8033912e7dc152d9d2fe5c64e6e",
+        "stagedBlob": "676c97c99c49770ef0052fe11dfd0c3e3c9aa81b"
+      },
+      {
+        "path": "src/server/ownedRepoRoutes.ts",
+        "added": 21,
+        "deleted": 9,
+        "baseBlob": "340faac2b63da028afd6ff88792216204c42691c",
+        "stagedBlob": "0b596b499dfc0ad8a871420b33d41dd11f7c6559"
+      },
+      {
+        "path": "src/server/poolFanOut.ts",
+        "added": 24,
+        "deleted": 11,
+        "baseBlob": "760446a8226d55e472aec1798520ef6aec7d0b39",
+        "stagedBlob": "d5372113ebc14c8c6acac71ef485255348ae0c26"
+      },
+      {
+        "path": "src/server/poolListRead.ts",
+        "added": 48,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "95e75506e8a160a52350b6dfffa8a40807a2c086"
+      },
+      {
+        "path": "src/server/queuePaceRoutes.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "c5ba4e7da6990e7284546050179569ec3223b414",
+        "stagedBlob": "7afafebfb9894bac1e48b3fdcc15ae10e2701891"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 295,
+        "deleted": 162,
+        "baseBlob": "7206bf8aa6492c9f106fe3c527d5adf2e50d2ee7",
+        "stagedBlob": "79238343968a15895efc5cdea2a3e6f76415f04c"
+      },
+      {
+        "path": "src/server/teamPeople.ts",
+        "added": 15,
+        "deleted": 9,
+        "baseBlob": "cd846abda7fba3bc35b2df87f4162a52c59fc3a2",
+        "stagedBlob": "d29d435f500a9ed4ae1657e325cc96de487a8879"
+      }
+    ]
+  }
+}

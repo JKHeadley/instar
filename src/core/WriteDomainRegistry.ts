@@ -730,6 +730,8 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
   // locality, not definition locality. The definition is shared even when
   // execution is not, so per-machine execution does NOT make these writes
   // machine-local.
+  // A remote switch updates the same shared job definition as a local PATCH. Runs still go to the selected scheduler.
+  reg.add({ kind: 'route', method: 'POST', pathPrefix: '/jobs/:slug/remote-action', domain: 'cluster-shared' });
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/jobs/:slug/save', domain: 'cluster-shared' });
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/jobs/:slug/disable', domain: 'cluster-shared' });
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/jobs/:slug/enable', domain: 'cluster-shared' });

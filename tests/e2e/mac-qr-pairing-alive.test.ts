@@ -111,5 +111,29 @@ describe('Pair a computer from an owner phone — production wiring', () => {
     const a = await send(app, phone.dev, phone.deviceId, 'POST', `/mobile/pairing-requests/${id}/approve`, { challenge: c.body.challenge, presenceSig });
     expect(a.status).toBe(200);
     expect((await send(app, mac, id, 'GET', '/mobile/device')).body.status).toBe('active');
+    // The waits are told apart by the paired device, the phone from the Mac app.
+    await send(app, phone.dev, phone.deviceId, 'GET', '/mobile/device');
+    const answer = await auth(request(app).get('/monitoring/app-waits'));
+    expect(answer.status).toBe(200);
+    expect(answer.body.waits.filter((w: { route: string }) => w.route === 'GET /mobile/device').map((w: { caller: string; count: number }) => `${w.caller} ${w.count}`).sort()).toEqual(['mac-app 1', 'phone 1']);
   });
+});
+
+it('an active owner phone reports its speed and the agent reads only the measurements', async () => {
+  const { app, mp } = await boot();
+  const phone = await redeemNew(app);
+  expect(mp.approvePending(phone.deviceId, 'dashboard-pin')).toBe('approved');
+  const route = '/mobile/performance';
+  const body = { platform: 'ios', version: '1.2', build: 61, hour: new Date(Math.floor(Date.now() / 3600000) * 3600000).toISOString(),
+    samples: [{ moment: 'openChat', count: 3, p50Ms: 4, p95Ms: 8, maxMs: 9, text: 'invented title' }] };
+  const saved = await send(app, phone.dev, phone.deviceId, 'POST', route, body);
+  expect(saved.status).toBe(200);
+  expect(saved.body).toEqual({ kept: 1 });
+  await auth(request(app).post(route)).send(body).expect(403);
+  await request(app).get(route).expect(401);
+  const read = await auth(request(app).get(route + '?hours=48')).expect(200);
+  expect(read.body.rows).toMatchObject([{ moment: 'openChat', count: 3, maxMs: 9 }]);
+  expect(read.text).not.toContain(phone.deviceId);
+  expect(read.text).not.toContain('invented title');
+  expect((await send(app, phone.dev, phone.deviceId, 'GET', route)).body.rows).toEqual(read.body.rows);
 });
