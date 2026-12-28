@@ -13,6 +13,29 @@ describe('SessionWatchdog safe-wait pipeline', () => {
   afterEach(async () => {
     for (const close of cleanups.splice(0).reverse()) await close();
   }, 30_000);
+  it('protects cut behind a stalled search and interrupts only the first stage on a socket', async () => {
+    const wd = new SessionWatchdog({
+      stateDir: '/tmp/watchdog-safe-wait-integration', sessions: { tmuxPath: 'tmux' },
+      monitoring: { watchdog: { enabled: true, stuckCommandSec: 180 } },
+    } as any, { listRunningSessions: () => [], captureOutput: () => '', isSessionAlive: () => true } as any, {} as any) as any;
+    wd.getClaudePid = async () => 10;
+    wd.getChildProcesses = async () => [
+      { pid: 900001, parentPid: 10, command: 'cut -c1-8', elapsedMs: 1_800_001 },
+      { pid: 900002, parentPid: 10, command: 'ugrep -n sample', elapsedMs: 700_000 },
+    ];
+    wd.intelligence = { evaluate: async () => 'stuck' };
+    wd.isProcessAlive = () => true;
+    wd.pipeDescriptors = async (fd: number, pid: number) => fd === 1
+      ? 'p900002\nf1\naw\ntFIFO\nD0xf\ni9\nnpipe\n'
+      : pid === 900001 ? 'p900001\nf0\nar\ntFIFO\nD0xf\ni9\nnpipe\n' : 'p900002\nf0\nau\ntunix\nd0x12\nn->0x34\n';
+    wd.signalIfIdentityMatches = vi.fn(async () => true);
+    await wd.checkSession('pipeline');
+    expect(wd.signalIfIdentityMatches).not.toHaveBeenCalled();
+    await wd.checkSession('pipeline');
+    expect(wd.signalIfIdentityMatches).toHaveBeenCalledWith(expect.objectContaining({ pid: 900002 }), 'SIGINT');
+    wd.stop();
+  });
+
   it('does not call the LLM judge or Ctrl+C for a live safe-merge wait', async () => {
     const sm = {
       captureOutput: vi.fn(() => 'safe-merge: waiting for PR #1981 checks to finish (deadline 1200s)...'),
