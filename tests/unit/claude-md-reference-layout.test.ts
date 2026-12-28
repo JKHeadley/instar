@@ -12,6 +12,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { installMessagingGuide, MESSAGING_GUIDE } from '../../src/scaffold/messagingGuide.js';
 import { generateClaudeMd } from '../../src/scaffold/templates.js';
 import {
   CLAUDE_MD_CORE_BUDGET_CHARS,
@@ -528,4 +529,28 @@ describe('PostUpdateMigrator — reference layout conversion', () => {
     const all = fs.readdirSync(h.refDir).map(f => fs.readFileSync(path.join(h.refDir, f), 'utf-8')).join('\n') + before;
     expect(all).toContain('INSTAR:ANTI-PATTERN-CONTEXT-DEATH');
   });
+});
+
+it('updates the previous phone guide once without replacing personal notes', () => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'guide-refresh-'));
+  try {
+    const file = path.join(state, 'reference', 'messaging.md');
+    fs.mkdirSync(path.dirname(file));
+    const before = '# Notes\n\nKeep this introduction.\n\n';
+    const after = '\nKeep this reminder too.\n\n## More\n\nOther notes.\n';
+    const previous = "## Writing for Telegram and Slack\n\nLead with what changed and what the person needs to do. Keep the answer readable on a phone. Use a blank line before the next step and short bullets for choices. Put supporting detail behind a descriptive link. Replace wide tables with one short line per item.\n\n**Telegram** — Reply in the same topic. Keep the result and next step together in one message. When Markdown formatting is enabled, use `**bold**` for one key fact and `[label](https://example.org)` for a link. Let Instar handle the HTML.\n\n**Slack** — Keep follow-ups in the original thread. In ordinary Instar replies use the same Markdown. Instar turns `**bold**` into Slack emphasis and converts labelled links. A single pair of stars means italics on this path. Avoid raw Slack tags and unnecessary mentions.\n\nIf formatting is off or uncertain, use plain sentences and put the full link on its own line. After a restart, resume quietly. Check what already arrived and send only a useful answer, a material change, a decision the person needs to make or a promised update.\n";
+    for (const newline of ['\n', '\r\n']) {
+      const lines = (value: string) => value.replace(/\n/g, newline);
+      fs.writeFileSync(file, before + lines(previous) + after);
+      installMessagingGuide(state);
+      const text = fs.readFileSync(file, 'utf8');
+      expect(text).toBe(before + lines(MESSAGING_GUIDE) + after);
+      expect(text.split('## Writing for Telegram and Slack')).toHaveLength(2);
+      expect(text.split("On either service, put a short heading such as `**Preview ready**` on its own line when Markdown is enabled. Leave a blank line below it. Start each independent choice with `- ` and number steps only when their order matters. To verify the result, check a heading, two choices and a labelled link in the receiving app.")).toHaveLength(2);
+      installMessagingGuide(state);
+      expect(fs.readFileSync(file, 'utf8')).toBe(text);
+    }
+  } finally {
+    SafeFsExecutor.safeRmSync(state, { recursive: true, force: true, operation: 'guide refresh test cleanup' });
+  }
 });
