@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { TelegramOriginHoldError } from '../../src/messaging/telegram-origin/types.js';
 
 /**
  * Regression tests for server-down notification rate limiting.
@@ -118,5 +119,32 @@ describe('server-down notification rate limiting', () => {
     restarted.up();
     restarted.down(31);
     expect(sent).toHaveLength(2);
+  });
+
+  it('reaches the topic the server saved meanwhile when the Lifeline topic is gone, and only once', async () => {
+    const { _resetFrameworkBinaryCache } = await import('../../src/core/Config.js');
+    _resetFrameworkBinaryCache();
+    const { TelegramLifeline } = await import('../../src/lifeline/TelegramLifeline.js');
+    const lifeline = new TelegramLifeline(dir) as unknown as { sendToTopic(topicId: number, text: string): Promise<void>; lifelineTopicId: number };
+    lifeline.lifelineTopicId = 2;
+    const file = path.join(dir, '.instar', 'config.json');
+    const saved = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    saved.messaging[0].config.lifelineTopicId = 77;
+    fs.writeFileSync(file, JSON.stringify(saved));
+    const arrived: number[] = [];
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    Object.assign(lifeline, {
+      apiCall: async (_method: string, params: { message_thread_id: number }) => {
+        // With the durable send store the refusal arrives as a held message that carries only its class.
+        if (params.message_thread_id === 2) throw Object.assign(new TelegramOriginHoldError('telegram-400', 'op-1', 'known-failed'), { topicRefusal: 'thread-gone' as const });
+        if (params.message_thread_id !== 77) throw new Error('Telegram API error (400): Bad Request: message thread not found');
+        arrived.push(params.message_thread_id);
+      },
+    });
+    await lifeline.sendToTopic(2, 'Server went down');
+    await lifeline.sendToTopic(5, 'to a conversation that is gone');
+    expect(arrived).toEqual([77]);
+    expect(lifeline.lifelineTopicId).toBe(77);
+    expect(errors).toHaveBeenCalledTimes(1); // only the other conversation
   });
 });
