@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { CLONE_FROM_BYTES, copyFileCloningLarge } from '../../src/core/cloneLargeFile.js';
+import { CLONE_FROM_BYTES, copyDatabaseFile, copyFileCloningLarge } from '../../src/core/cloneLargeFile.js';
 
 const cp = vi.hoisted(() => ({ calls: [] as string[][], fail: false, onFail: () => {} }));
 vi.mock('node:child_process', async (importOriginal) => {
@@ -14,9 +14,9 @@ vi.mock('node:child_process', async (importOriginal) => {
       if (file !== '/bin/cp') return actual.execFileSync(file, args, options);
       cp.calls.push(args);
       // A cp that dies half way leaves a partial file behind.
-      if (cp.fail) { fs.writeFileSync(args[2], 'partial'); cp.onFail(); throw new Error('cp failed'); }
+      if (cp.fail) { fs.writeFileSync(args.at(-1)!, 'partial'); cp.onFail(); throw new Error('cp failed'); }
       // Only a Mac's cp knows -c.
-      return actual.execFileSync(file, os.type() === 'Darwin' ? args : args.slice(1), options);
+      return actual.execFileSync(file, os.type() === 'Darwin' ? args : args.filter((arg) => arg !== '-c'), options);
     },
   };
 });
@@ -96,5 +96,19 @@ describe('copyFileCloningLarge', () => {
     onPlatform('darwin');
     expect(() => copyFileCloningLarge(source, target)).toThrow(/ENOENT/);
     expect(cp.calls).toEqual([]);
+  });
+
+  it.each(['darwin', 'linux'])('copies a database file by a separate program whatever its size, and never makes the copy itself instead (%s)', (platform) => {
+    onPlatform(platform);
+    fs.writeFileSync(source, Buffer.alloc(1024, 7), { mode: 0o600 });
+    copyDatabaseFile(source, target);
+    expect(cp.calls).toHaveLength(1);
+    expect(fs.readdirSync(dir).sort()).toEqual(['source.db', 'target.db']);
+
+    cp.fail = true;
+    expect(() => copyDatabaseFile(source, path.join(dir, 'second.db'))).toThrow('cp failed');
+    cp.onFail = () => fs.renameSync(source, path.join(dir, 'gone.db'));
+    expect(() => copyDatabaseFile(source, path.join(dir, 'second.db'))).toThrow(/ENOENT/);
+    expect(fs.readdirSync(dir).sort()).toEqual(['gone.db', 'target.db']);
   });
 });
