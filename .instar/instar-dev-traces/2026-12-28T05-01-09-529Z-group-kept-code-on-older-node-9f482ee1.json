@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-kept-code-on-older-node",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T05:01:09.529Z",
+  "artifactPath": "upgrades/side-effects/group-kept-code-on-older-node.md",
+  "artifactSha256": "2a0558d281ac274f83e50121886eeb93685ff4e43dc7578d4b35b87b5305e75f",
+  "coveredFiles": [
+    "tests/unit/localVerify/keptCode.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two lines that read the version and one changed expectation in one test file; no program file changes.",
+  "eli16Path": "upgrades/side-effects/kept-code-on-older-node.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-kept-code-on-older-node.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "79e84620ef2cd352a93ad2c8515b43e2eca9176daa39511c05287f5a55b5bfac",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T05:01:09.719Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only a test changes; no action is added."
+  }
+}
