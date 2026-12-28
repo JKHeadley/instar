@@ -441,14 +441,14 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
     chatNeedsOwner: byKey.get(t.conversationKey)?.some(c => c.lane === 'waiting-on-you') ?? false,
     ...cardsOf(t.conversationKey), conversationKey: t.conversationKey,
   }));
-  // A pause in the project's own record is a pause, also when the check only sees that nothing happens.
+  // A pause in the project's own record is a pause, also when the check only sees that nothing happens or could not read anything.
   const pausedRecords = new Map(registry.topics.flatMap((t) => (t.paused ? [[t.conversationKey, t.paused.at] as const] : [])));
   const trackedRows: ProjectRow[] = rows.map((r) => {
     const base = projectState(r);
     // The extras (actions, waiting-on-you, stopped) key off the verdict's state; a settled quiet/stalled changes only the words.
     const { items, ...extras } = rowExtras(r, base, ctx);
     const settled = settleState(r, base, items, ctx);
-    const byRecord = (settled.state === 'stalled' || settled.state === 'quiet') && pausedRecords.has(r.conversationKey);
+    const byRecord = (settled.state === 'stalled' || settled.state === 'quiet' || settled.state === 'unknown') && pausedRecords.has(r.conversationKey);
     const { state, stateWords, stateSince, active } = byRecord ? { ...settled, state: 'paused' as const, stateWords: pausedWords(pausedRecords.get(r.conversationKey) ?? null), stateSince: null } : settled;
     const cards = cardsOf(r.conversationKey);
     // A moving verdict can describe a hold, an owner decision or even measured completion.
