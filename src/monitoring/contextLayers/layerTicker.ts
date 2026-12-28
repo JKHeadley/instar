@@ -35,6 +35,8 @@ export interface LayerTickerDeps {
   ingest: (s: TickSession, digest: TickDigest) => Promise<TickIngestOutcome>;
   /** The agent's live secret values, for the digest's live-value pass. */
   liveSecrets?: () => readonly string[];
+  /** Whether the digest carries the agent's own last sentences too (a conversation without awareness). */
+  ownWords?: (topicId: number) => boolean;
   now?: () => number;
   baseMs?: number;
   /**
@@ -142,6 +144,10 @@ export class LayerTicker {
     }
   }
 
+  private ownWords(topicId: number): boolean {
+    try { return this.d.ownWords?.(topicId) === true; } catch { return false; /* @silent-fallback-ok — the digest carries the tool results alone, as before */ }
+  }
+
   private async one(s: TickSession): Promise<void> {
     const now = this.now();
     let size: number;
@@ -169,7 +175,7 @@ export class LayerTicker {
     try { secrets = this.d.liveSecrets?.() ?? []; } catch { secrets = []; /* @silent-fallback-ok — the shape scrub still runs */ }
     let windows: ReadonlyArray<{ fromEntry?: string; toEntry?: string; closedAt?: number }> = [];
     try { windows = this.d.lockWindows?.(s.topicId) ?? []; } catch { windows = []; /* @silent-fallback-ok — an unreadable window log means no recorded window; the fold hold kept the turn off the channel anyway */ }
-    const digest = buildTickDigest(windows.length ? dropLockWindows(tail.lines, windows) : tail.lines, { liveSecrets: secrets });
+    const digest = buildTickDigest(windows.length ? dropLockWindows(tail.lines, windows) : tail.lines, { liveSecrets: secrets, ownWords: this.ownWords(s.topicId) });
     if (!digest) { this.st.skipped.noDigest++; st.lastSize = tail.size; st.lastTickAt = now; return; }
     // Deferred, not dropped: the size is not advanced, so the next due pass retries.
     const reserve = estimateTokens(digest.text) + 2_500;

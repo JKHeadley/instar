@@ -3,6 +3,7 @@ import {
   applyAwarenessUpdate,
   MAX_RETAINED_ARCS,
   MAX_RECENT_ARC_EVENTS,
+  nextWorkNote,
   normalizeAwarenessDraft,
   type AwarenessDraft,
   type TopicAwarenessState,
@@ -79,6 +80,19 @@ describe('TopicAwareness', () => {
     expect(update(undefined, draft(), {
       id: 'a1', text: 'I think this topic is about awareness', turn: 0, fromUser: false,
     })).toBeNull();
+  });
+
+  it('orders work notes by turn, then time, and keeps none without a readable time or from a user message', () => {
+    const at = (minute: number) => `2026-12-28T09:0${minute}:00.000Z`;
+    const note = (turn: number, time: string, fromUser = false) => ({ topicId: 776, messageId: 'n', messageText: '', fromUser, at: time, turn });
+    const stored = nextWorkNote(undefined, draft(), note(1, at(5)))!;
+    expect(stored).toMatchObject({ goal: 'Implement the state transition', sourceTurn: 1 });
+    expect(nextWorkNote(stored, draft(), note(1, at(5)))).toBeNull();
+    expect(nextWorkNote(stored, draft(), note(0, at(9)))).toBeNull();
+    expect(nextWorkNote(stored, draft(), note(1, at(6)))).not.toBeNull();
+    expect(nextWorkNote(stored, draft(), note(2, at(1)))).not.toBeNull();
+    expect(nextWorkNote(undefined, draft(), note(1, 'soon'))).toBeNull();
+    expect(nextWorkNote(undefined, draft(), note(1, at(1), true))).toBeNull();
   });
 
   it('accepts an explicit user-grounded arc transition immediately', () => {

@@ -19,9 +19,10 @@ import { resolveFrameworkTranscriptPath } from '../../core/FrameworkSessionStore
 import { captureTick, TICK_MESSAGE_PREFIX, type CaptureLoopDeps, type CaptureTurnEntry, type CaptureOutcome } from '../../core/TopicIntentCapture.js';
 import { getFeatureMetricsRecorder } from '../../core/CircuitBreakingIntelligenceProvider.js';
 import { LAYER_UPDATE_COMPONENT } from './layerCadence.js';
+import { workNoteIsLater } from '../../core/TopicAwareness.js';
 import type { TopicIntentStore } from '../../core/TopicIntent.js';
 import type { ContextLayers } from './contextLayersBoot.js';
-import { projectAwareness } from './layerProjection.js';
+import { projectAwareness, projectWorkNote } from './layerProjection.js';
 import { LayerTicker, type TickSession } from './layerTicker.js';
 import { UserCorpus, type OperatorResolver, type UserCorpusRowSource } from './userCorpus.js';
 import { AnchorLedger } from './anchorLedger.js';
@@ -106,19 +107,25 @@ export function wireLayerCapture(o: {
   let ticker: LayerTicker | null = null;
 
   const project = (topicId: number, sessionId: string | null, sampled?: number) => {
-    const awareness = o.store.read(topicId).awareness;
-    if (!awareness) return;
-    const src = awareness.currentWork.sourceMessageId;
+    const { awareness, workNote } = o.store.read(topicId);
+    const work = awareness?.currentWork ?? workNote;
+    if (!work) return;
+    const src = work.sourceMessageId;
     const fromTick = typeof src === 'string' && src.startsWith(TICK_MESSAGE_PREFIX);
     // A tick covers no new message: carry the last message the layer covered forward.
     const prev = o.layers.store.read(String(topicId), 'h1', 'current');
     const srcId = Number(src);
     const lastMessageId = fromTick ? (prev?.asOf.lastMessageId ?? null) : (Number.isSafeInteger(srcId) ? srcId : (prev?.asOf.lastMessageId ?? null));
+    const ctx = { machine: o.machine, model: o.model ?? null, sessionId, lastMessageId, origin: fromTick ? 'tool' as const : 'message' as const };
+    if (!awareness) {
+      if (projectWorkNote(o.layers.store, String(topicId), work, { ...ctx, sampled }) === 'written') counts.projected++;
+      else counts.failed++;
+      return;
+    }
     const r = projectAwareness(o.layers.store, String(topicId), awareness, {
-      machine: o.machine, model: o.model ?? null, sessionId, lastMessageId,
-      origin: fromTick ? 'tool' : 'message',
+      ...ctx,
       // A turn-triggered projection of tick-sourced awareness keeps the tick's own disclosure.
-      ...(fromTick ? { sampled: sampled ?? (Number(String(prev?.data.disclosure ?? '').split(' ')[0]) || 0) } : {}),
+      ...(fromTick ? { sampled: sampled ?? (Number(/^\d+/.exec(String(prev?.data.disclosure ?? ''))?.[0] ?? NaN) || undefined) } : {}),
     });
     if (r.h1 === 'written') counts.projected++;
     else counts.failed++;
@@ -165,17 +172,28 @@ export function wireLayerCapture(o: {
   };
 
   const reproject = (topicId: number): 'reprojected' | 'awareness-behind' | 'no-awareness' | 'failed' => {
-    const awareness = o.store.read(topicId).awareness;
-    if (!awareness) return 'no-awareness';
+    const { awareness, workNote } = o.store.read(topicId);
+    const prev = o.layers.store.read(String(topicId), 'h1', 'current');
+    const again = () => {
+      const before = counts.projected;
+      project(topicId, null);
+      return counts.projected > before ? 'reprojected' : 'failed';
+    };
+    if (!awareness) {
+      if (!workNote) return 'no-awareness';
+      // The same order in which notes replace each other.
+      const at = Date.parse(workNote.updatedAt);
+      const shown = prev && { turn: typeof prev.data.sourceTurn === 'number' ? prev.data.sourceTurn : workNote.sourceTurn, at: prev.asOf.at };
+      return shown && !workNoteIsLater({ turn: workNote.sourceTurn, at }, shown) ? 'awareness-behind' : again();
+    }
+    // The owner's message took over but its write failed: the work-only text must not stay.
+    if (prev?.data.basis === 'work-only') return again();
     const src = awareness.currentWork.sourceMessageId;
     const srcId = Number(src);
     // A tick-sourced level is projected by the tick itself; a non-numeric source cannot be compared.
     if ((typeof src === 'string' && src.startsWith(TICK_MESSAGE_PREFIX)) || !Number.isSafeInteger(srcId)) return 'awareness-behind';
-    const prev = o.layers.store.read(String(topicId), 'h1', 'current');
     if (prev && prev.asOf.lastMessageId !== null && srcId <= prev.asOf.lastMessageId) return 'awareness-behind';
-    const before = counts.projected;
-    project(topicId, null);
-    return counts.projected > before ? 'reprojected' : 'failed';
+    return again();
   };
 
   // Measurement (§11): every attempt that reached the layer path is one
@@ -186,7 +204,7 @@ export function wireLayerCapture(o: {
     const deferred = outcome.status === 'deferred-budget' || outcome.status === 'skipped-shed';
     const error = outcome.status === 'degraded';
     // A degraded attempt may have failed before the extractor ran: it counts as an error, never as a call.
-    o.layers.spend.recordAttempt(trigger, { called: outcome.status === 'captured', updated, deferred, error });
+    o.layers.spend.recordAttempt(trigger, { called: outcome.status === 'captured', updated, note: outcome.workNoteUpdated === true, deferred, error });
     try {
       getFeatureMetricsRecorder()?.record({ feature: LAYER_UPDATE_COMPONENT, kind: 'event', outcome: error ? 'error' : deferred ? 'shed' : updated ? 'fired' : 'noop' });
     } catch { /* @silent-fallback-ok — the feature row is a side channel; the rollup above already counted the attempt */ }
@@ -235,12 +253,13 @@ export function wireLayerCapture(o: {
         budget: o.layers.budget,
         baseMs: opts.baseMs,
         liveSecrets: opts.liveSecrets,
+        ownWords: (topicId) => !o.store.read(topicId).awareness,
         ...(opts.lockWindows ? { lockWindows: opts.lockWindows } : {}),
         ingest: async (s, digest) => {
           const r = await captureTick(deps, s.topicId, digest.text);
           if (r.status === 'skipped-shed') return 'shed';
           if (r.status !== 'captured') return 'failed';
-          if (!r.awarenessUpdated) return 'no-update';
+          if (!r.awarenessUpdated && !r.workNoteUpdated) return 'no-update';
           project(s.topicId, s.sessionKey, digest.sampled);
           return 'updated';
         },

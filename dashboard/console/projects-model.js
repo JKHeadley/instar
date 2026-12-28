@@ -3,8 +3,27 @@
 
 import { verifiedDisplayName } from './display-identity.js';
 
-/** Tone per state: what needs the person stands out, finished and paused are quiet. */
-const TONE = { 'waiting-on-you': 'attn', 'stopped-retrying': 'bad', stalled: 'bad', drifting: 'attn', 'claims-done': 'attn', moving: 'ok', quiet: 'quiet', unknown: 'unknown', paused: 'quiet', done: 'quiet' };
+// The server can say why a moving project is waiting. Keep those words intact.
+// Preserve explicit warnings from older lists, never infer progress or completion.
+const earlierWarnings = new Map([
+  ['waiting-on-you', 'Needs you'], ['waiting-on-user', 'Needs you'],
+  ['stalled', 'Stuck'], ['stopped-retrying', 'Stuck'], ['stuck', 'Stuck'],
+  ['drifting', 'Drifting'], ['paused', 'Paused'],
+]);
+
+export function projectStatusOf(p) {
+  if (!p || typeof p !== 'object') return null;
+  const state = p.state ?? p.lastVerdict;
+  const words = typeof p.stateWords === 'string' ? p.stateWords.trim() : '';
+  if (p.pausedBy && state !== 'paused') return { label: 'Paused', tone: 'quiet' };
+  const label = words || earlierWarnings.get(state) || 'Unknown';
+  // warning-path: #/work/board
+  const tone = label === 'Unknown' ? 'quiet'
+    : ['waiting-on-you', 'waiting-on-user', 'drifting'].includes(state) ? 'attn'
+    : ['stalled', 'stopped-retrying', 'stuck'].includes(state) ? 'bad'
+    : state === 'moving' && words === 'Moving' ? 'ok' : 'quiet';
+  return { label, tone };
+}
 
 /** A conversation key ("telegram:142909", or a bare app conversation id) as the console's chat link. */
 export function conversationHref(key) {
@@ -105,9 +124,10 @@ export function projectsView(data, now = Date.now()) {
   const active = [], finished = [], paused = [];
   for (const p of data.projects) {
     const state = String(p.state || 'unknown');
+    const status = projectStatusOf(p);
     const done = p.done && Number.isFinite(p.done.total) ? p.done : { items: [], met: 0, total: 0 };
     const row = {
-      key: String(p.key), title: verifiedDisplayName(p.title, p.key) || 'Project name unavailable', goal: String(p.goal || ''), state, stateWords: String(p.stateWords || ''), tone: TONE[state] || 'unknown',
+      key: String(p.key), title: verifiedDisplayName(p.title, p.key) || 'Project name unavailable', goal: String(p.goal || ''), state, stateWords: status.label, tone: status.tone,
       // Items nobody has checked yet are not "not done": say so instead of "0 of 3 done".
       doneLine: !done.total ? null : (done.items || []).every((i) => i.state !== 'pass' && i.state !== 'fail') ? `${done.total} to finish, not checked yet` : `${done.met} of ${done.total} done`,
       checksComplete: data.complete !== false && !data.couldNotCheck?.length && done.total === done.items?.length,

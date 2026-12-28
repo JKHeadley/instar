@@ -120,14 +120,14 @@ describe('project roster inventory — production wiring', () => {
   });
 
   it('a row says what its conversation last worked on, from the real summaries; never from a conversation that is not the owner\'s alone', async () => {
-    const read = async (audience: string, goalFrom = 'message') => {
+    const read = async (audience: string, goalFrom = 'message', basis?: string) => {
       const app = await boot(loopWithOneProject(), undefined, undefined, (stateDir, sessionManager) => {
         sessionManager.memoryAudienceKind = () => audience;
         const contextLayers = buildContextLayers({ stateDir, authToken: 'e2e-token', forceFileKey: true });
         const w = contextLayers.store.writeDerived(CK.slice('telegram:'.length), 'chunk', 'sa1-e2e', { attempted: 'Mended the kite.', entryRange: { lastTs: new Date().toISOString() } },
           { author: { kind: 'derived', machine: 'm_e2e' }, asOf: { at: Date.now(), lastMessageId: null }, status: 'closed', spanIds: [] });
         expect(w.written).toBe(true);
-        expect(contextLayers.store.writeDerived(CK.slice('telegram:'.length), 'h1', 'current', { goal: 'Paint the kite.', origin: goalFrom },
+        expect(contextLayers.store.writeDerived(CK.slice('telegram:'.length), 'h1', 'current', { goal: 'Paint the kite.', origin: goalFrom, ...(basis ? { basis } : {}) },
           { author: { kind: 'derived', machine: 'm_e2e' }, asOf: { at: Date.now() + 1000, lastMessageId: null }, status: 'live' }).written).toBe(true);
         return { contextLayers };
       });
@@ -137,6 +137,8 @@ describe('project roster inventory — production wiring', () => {
     };
     expect(await read('open')).toMatchObject({ lastWork: { text: 'Mended the kite.' } });
     expect(await read('open', 'tool')).toMatchObject({ lastWork: { text: 'Paint the kite.' } });
+    // Recent work without an owner message behind it changes nothing on this page.
+    expect(await read('open', 'tool', 'work-only')).toMatchObject({ lastWork: { text: 'Mended the kite.' } });
     for (const other of ['place', 'person', 'none']) expect(await read(other, 'tool')).not.toHaveProperty('lastWork');
   });
 

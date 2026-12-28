@@ -210,7 +210,8 @@ export class LayerStore {
 
   private replicateRecord(record: StoredRecord): ReplicationOutcome {
     const type = REPLICATED_TYPE[record.recordType];
-    if (!type) return 'not-replicated';
+    // A work-only note never stands in front of what another machine took from the owner's own messages.
+    if (!type || record.data.basis === 'work-only') return 'not-replicated';
     if (!this.o.replicate) return 'disabled';
     const { schema: _s, topicKey, recordType: _t, entryKey, ...rest } = record;
     try {

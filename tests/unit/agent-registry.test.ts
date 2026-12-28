@@ -27,6 +27,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { freePort } from '../helpers/freePort.js';
 
 // We need to mock the home directory to isolate tests
 const ORIG_HOMEDIR = os.homedir;
@@ -290,8 +291,8 @@ describe('AgentRegistry', () => {
     it('still checks the socket when the listener lookup fails', async () => {
       const registry = await getRegistry();
       const listener = net.createServer(client => client.destroy());
-      await new Promise<void>((ok, fail) => listener.once('error', fail).listen(0, '127.0.0.1', ok));
-      const port = (listener.address() as net.AddressInfo).port;
+      const port = await freePort();
+      await new Promise<void>((ok, fail) => listener.once('error', fail).listen(port, '127.0.0.1', ok));
       const original = process.env.PATH;
       try {
         fs.writeFileSync(path.join(tmpHome, 'lsof'), '#!/bin/sh\nexit 2\n', { mode: 0o700 });
@@ -325,8 +326,8 @@ describe('AgentRegistry', () => {
     it('a lookup program that never answers neither hides a taken port nor leaves setup without one', async () => {
       const registry = await getRegistry();
       const listener = net.createServer(client => client.destroy());
-      await new Promise<void>((ok, fail) => listener.once('error', fail).listen(0, otherAddress ?? '127.0.0.1', ok));
-      const port = (listener.address() as net.AddressInfo).port;
+      const port = await freePort();
+      await new Promise<void>((ok, fail) => listener.once('error', fail).listen(port, otherAddress ?? '127.0.0.1', ok));
       const bin = path.join(tmpHome, 'bin');
       fs.mkdirSync(bin);
       fs.writeFileSync(path.join(bin, 'lsof'), '#!/bin/sh\nkill -9 $$\n', { mode: 0o755 });
@@ -343,10 +344,7 @@ describe('AgentRegistry', () => {
 
     it('keeps an allocation until registration and expires an abandoned setup', async () => {
       const registry = await getRegistry();
-      const listener = net.createServer();
-      await new Promise<void>((ok, fail) => listener.once('error', fail).listen(0, '127.0.0.1', ok));
-      const port = (listener.address() as net.AddressInfo).port;
-      await new Promise<void>(ok => listener.close(() => ok()));
+      const port = await freePort();
       const first = path.join(tmpHome, 'first');
       expect(registry.allocatePort(first, port, port)).toBe(port);
       expect(() => registry.allocatePortByName('second', port, port)).toThrow(/No free ports/);

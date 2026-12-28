@@ -1079,8 +1079,6 @@ class ChatsPage {
         const sections = groupSections(groups, tree?.links || this.groupProjects);
         if (tree) for (const g of sections.projects) {
           g.displayTitle = g.title;
-          // An open question takes precedence over the activity label so the next action stays clear.
-          if (questions.has(g.key)) g.project = { ...g.project, status: null };
         }
         const singleton = (g) => tree ? g.count === 1 && (this.groupMemberCounts.get(g.key) || 1) === 1 : this.groupMemberCounts.has(g.key) && this.groupMemberCounts.get(g.key) === 1;
         const groupEl = (g) => {

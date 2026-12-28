@@ -278,6 +278,8 @@ export interface CaptureOutcome {
   createdRefs?: number;
   /** True only when this capture changed the awareness projection. */
   awarenessUpdated?: boolean;
+  /** True when it changed the work note instead (no awareness yet). */
+  workNoteUpdated?: boolean;
 }
 
 function toIso(timestamp: string | number | undefined, now: () => number): string {
@@ -496,10 +498,10 @@ async function captureTurnInner(
       try { deps.userCorpus.acceptStub(topicId, Number(entry.messageId), entry.text ?? '', result.referentStub ?? null); } catch { /* @silent-fallback-ok — a stub is a derived signal; its validator counts its own rejections and the message is unaffected */ }
       try { deps.userCorpus.acceptLasting(topicId, Number(entry.messageId), entry.text ?? '', result.lasting ?? null, result.lastingWords ?? null); } catch { /* @silent-fallback-ok — without the mark the message keeps its ordinary place in the short text */ }
     }
-    if (result.awarenessUpdated) {
+    if (result.awarenessUpdated || result.workNoteUpdated) {
       try { deps.onCaptured?.(topicId, entry); } catch { /* @silent-fallback-ok — the projection hook never affects capture; it counts its own failures */ }
     }
-    return { status: 'captured', emitted: result.emitted.length, createdRefs: result.createdRefs.length, awarenessUpdated: result.awarenessUpdated };
+    return { status: 'captured', emitted: result.emitted.length, createdRefs: result.createdRefs.length, awarenessUpdated: result.awarenessUpdated, workNoteUpdated: result.workNoteUpdated };
   } catch (err) {
     // Best-effort: a capture failure must NEVER surface on the message path.
     console.error(`[TopicIntentCapture] captureTurn failed (topic ${topicId ?? '?'}): ${err}`);
@@ -546,12 +548,13 @@ async function captureTickInner(deps: CaptureLoopDeps, topicId: number, digestTe
       message: { id: `${TICK_MESSAGE_PREFIX}${now()}`, text: digestText, fromUser: false, turn: topicFile.turn ?? 0, at },
       existingRefs,
       existingAwareness: topicFile.awareness,
+      existingWorkNote: topicFile.workNote,
       // Raw tool output never creates or reinforces a ref (§6.4: awareness only).
       awarenessOnly: true,
     };
     const result = await deps.extractor.ingest(input);
     deps.store.bumpCaptureCounters(topicId, { layer_ticks: 1, extractions_attempted: 1, awareness_invalid: result.awarenessInvalid ? 1 : 0 }, at);
-    return { status: 'captured', emitted: 0, createdRefs: 0, awarenessUpdated: result.awarenessUpdated };
+    return { status: 'captured', emitted: 0, createdRefs: 0, awarenessUpdated: result.awarenessUpdated, workNoteUpdated: result.workNoteUpdated };
   } catch (err) {
     console.error(`[TopicIntentCapture] captureTick failed (topic ${topicId}): ${err}`);
     try { deps.store.bumpCaptureCounters(topicId, { degraded_cap_or_error: 1 }); } catch { /* metering best-effort */ }
