@@ -204,6 +204,7 @@ describe('a message starts a conversation that was not closed on purpose', () =>
       const goOn = new Promise<void>((done) => { readAll = done; });
       const unfinished = store.queryUnfinishedInbox.bind(store);
       store.queryUnfinishedInbox = async (agent) => { reads++; await goOn; return unfinished(agent); };
+      store.queryUnfinishedFromIndex = async () => []; // as with an index that is gone
       expect((await send(TO, { text: 'A made-up task.' })).phase).toBe('delivered');
       const second = await send(TO, { report: true, text: 'Made-up report two.' });
       expect(await phase(second.messageId)).toBe('received');
@@ -307,6 +308,36 @@ describe('a message starts a conversation that was not closed on purpose', () =>
       expect(typed.map((x) => x.text.match(/Made-up task \w+/)?.[0])).toEqual(['Made-up task one', 'Made-up task two']);
       for (const id of [first, second]) expect((await store.get(id))?.delivery.phase).toBe('delivered');
       expect((await store.get(again))?.delivery.phase).toBe('failed');
+    });
+
+    it.each(['whole', 'broken'])('with a %s index: what it names does not wait for the read of all stored letters, and that read brings the rest', async (index) => {
+      const file = path.join(dir, 'messages', 'index', 'inbox.jsonl');
+      await caught(TO, { text: 'Made-up task one.' });
+      later(1);
+      await caught(TO, { text: 'Made-up task two.' });
+      const named = fs.readFileSync(file, 'utf8');
+      later(1);
+      await caught(TO, { text: 'Made-up task three.' });
+      later(1);
+      await caught(TO, { text: 'Made-up task two.' });
+      fs.writeFileSync(file, named); // the last two have no line
+      later(1);
+      await serverAgain();
+      if (index === 'broken') store.queryUnfinishedFromIndex = async () => { throw new Error('made-up fault'); };
+      const said = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      let readAll!: () => void;
+      const goOn = new Promise<void>((done) => { readAll = done; });
+      const all = store.queryUnfinishedInbox.bind(store);
+      const waits = new Promise<void>((reached) => { store.queryUnfinishedInbox = async (agent) => { reached(); await goOn; return all(agent); }; });
+      const texts = () => typed.map((x) => x.text.match(/Made-up task \w+/)?.[0]);
+      const start = router.recoverPendingRelayed();
+      await waits;
+      expect(texts()).toEqual(index === 'whole' ? ['Made-up task one', 'Made-up task two'] : []);
+      readAll();
+      await start;
+      expect(texts()).toEqual(['Made-up task one', 'Made-up task two', 'Made-up task three']);
+      expect(said.mock.calls.flat().join(' ').includes('the index of letters cannot be read')).toBe(index === 'broken');
+      said.mockRestore();
     });
 
     it('are left alone when they are older than an hour, out of time, for all, or saved by this run of the server', async () => {
