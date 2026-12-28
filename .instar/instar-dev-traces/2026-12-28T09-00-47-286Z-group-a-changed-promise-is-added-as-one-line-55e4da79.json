@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-a-changed-promise-is-added-as-one-line",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T09:00:47.286Z",
+  "artifactPath": "upgrades/side-effects/group-a-changed-promise-is-added-as-one-line.md",
+  "artifactSha256": "1aee58a4cf5c552974b8fe2fa1bfa503b08021927e2201e461116ddf81ccc452",
+  "coveredFiles": [
+    "src/core/BackupManager.ts",
+    "src/data/state-coherence-registry.json",
+    "src/monitoring/CommitmentTracker.ts",
+    "tests/unit/CommitmentTracker-verify-batches-saves.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Declared 1 by the author, below the signal of 2, which comes from size alone (190 changed lines); the signal names no risk reason. No migration, and small stores are untouched. A normal stop leaves one whole file, so reverting the commit is enough. After a crash, start and stop this version once before reverting; otherwise the older version misses the changes since the last whole file.",
+  "eli16Path": "upgrades/side-effects/a-changed-promise-is-added-as-one-line.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-changed-promise-is-added-as-one-line.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4ec42955e787cb00a93153cdf2c17d4c5fefc0ae36eb14ac4f97780b21fc0290",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T09:00:47.537Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the rest is loaded, the file is set aside, and the next save is a whole one. It happens once for each broken file and is said in the log"
+  }
+}

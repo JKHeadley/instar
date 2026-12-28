@@ -22,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { buildCommitmentsSyncPage } from '../../src/core/CommitmentsSync.js';
+import { BackupManager } from '../../src/core/BackupManager.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -204,5 +205,137 @@ describe('CommitmentTracker.verify() batches store saves (wedge fix)', () => {
     spy.mockRestore();
     // A lone mutate outside verify() persists immediately (batching is sweep-scoped).
     expect(storeWrites).toBe(1);
+  });
+
+  describe('a large store', () => {
+    const storeFile = () => path.join(stateDir, 'state', 'commitments.json');
+    const lines = () => `${storeFile()}.changes.jsonl`;
+    const open = () => new CommitmentTracker({ stateDir, liveConfig: new LiveConfig(stateDir) });
+    const promise = (rule: string) => ({ userRequest: rule, agentResponse: 'ok', type: 'behavioral' as const, behavioralRule: rule });
+    /** A store of about 300 KB, written whole once by the tracker that is returned; it holds `first`. */
+    const large = () => {
+      open().record({ ...promise('large'), behavioralRule: 'r'.repeat(300_000) });
+      const tracker = open();
+      const first = tracker.record(promise('first'));
+      return { tracker, first };
+    };
+
+    it('a change is added as one line, the store itself stays untouched, and a crash after it loses nothing', () => {
+      const { tracker, first } = large();
+      const whole = fs.readFileSync(storeFile());
+
+      const second = tracker.record(promise('second'));
+      tracker.withdraw(first.id, 'no longer needed');
+
+      expect(fs.readFileSync(storeFile()).equals(whole)).toBe(true);
+      expect(fs.readFileSync(lines(), 'utf-8').trim().split('\n')).toHaveLength(2);
+      const reopened = open(); // the first tracker never stopped
+      expect(reopened.getAll()).toEqual(tracker.getAll());
+      expect(reopened.get(second.id)).toMatchObject({ status: 'pending' });
+      expect(reopened.get(first.id)).toMatchObject({ status: 'withdrawn' });
+      expect(reopened.getReplicationAdvert()).toEqual(tracker.getReplicationAdvert());
+    });
+
+    it('a clean stop, or the first change after ten minutes, leaves one whole file that an older version can read', () => {
+      const { tracker } = large();
+      const ids = () => (JSON.parse(fs.readFileSync(storeFile(), 'utf-8')).commitments as Array<{ id: string }>).map((c) => c.id);
+      const second = tracker.record(promise('second'));
+      expect(ids()).not.toContain(second.id);
+      tracker.stop();
+      expect(ids()).toContain(second.id);
+      expect(fs.existsSync(lines())).toBe(false);
+
+      const third = tracker.record(promise('third'));
+      const later = Date.now() + 10 * 60_000;
+      vi.spyOn(Date, 'now').mockReturnValue(later);
+      const fourth = tracker.record(promise('fourth'));
+      expect(ids()).toEqual(expect.arrayContaining([third.id, fourth.id]));
+      expect(fs.existsSync(lines())).toBe(false);
+    });
+
+    it('a line cut off by a crash loses only itself, and its file is set aside', () => {
+      const { tracker } = large();
+      const second = tracker.record(promise('second'));
+      const third = tracker.record(promise('third'));
+      const [a, b] = fs.readFileSync(lines(), 'utf-8').trim().split('\n');
+      fs.writeFileSync(lines(), `${a}\n${b}`); // all but the line end
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const reopened = open();
+      expect(reopened.get(second.id)).toBeTruthy();
+      expect(reopened.get(third.id)).toBeNull();
+      expect(reopened.getAll()).toHaveLength(tracker.getAll().length - 1);
+      expect(reopened.getReplicationAdvert()!.incarnation).not.toBe(tracker.getReplicationAdvert()!.incarnation); // peers read everything again
+      reopened.record(promise('fourth'));
+      expect(fs.readFileSync(`${lines()}.unused`, 'utf-8')).toContain(a);
+      expect(open().getAll()).toEqual(reopened.getAll());
+    });
+
+    it('lines left behind by an earlier whole file never change newer rows', () => {
+      const { tracker, first } = large();
+      tracker.setPriority(first.id, 'low', 'old');
+      const old = fs.readFileSync(lines());
+      tracker.withdraw(first.id, 'done');
+      tracker.stop(); // one whole file again; a crash before the lines were removed would leave them here
+      fs.writeFileSync(lines(), old);
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      expect(open().get(first.id)).toMatchObject({ status: 'withdrawn' });
+    });
+
+    it('a change that cannot be added is refused and taken back, and the next one is saved', () => {
+      const { tracker, first } = large();
+      const append = vi.spyOn(fs, 'appendFileSync').mockImplementationOnce(() => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }); });
+      expect(() => tracker.record(promise('second'))).toThrow();
+      append.mockRestore();
+      expect(tracker.getAll()).toHaveLength(2);
+
+      tracker.withdraw(first.id, 'done');
+      expect(open().getAll()).toEqual(tracker.getAll());
+    });
+
+    it('a first line that breaks off in the middle never swallows the change after it', () => {
+      const { tracker, first } = large();
+      const append = vi.spyOn(fs, 'appendFileSync').mockImplementationOnce((file) => {
+        fs.writeFileSync(file as string, '{"base":"half');
+        throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+      });
+      expect(() => tracker.record(promise('refused'))).toThrow();
+      append.mockRestore();
+      tracker.withdraw(first.id, 'done'); // whole
+      tracker.record(promise('second')); // one line
+
+      expect(open().getAll()).toEqual(tracker.getAll());
+    });
+
+    it('a missing file of lines is noticed: every other machine reads again from the start', () => {
+      const { tracker } = large();
+      tracker.record(promise('second'));
+      SafeFsExecutor.safeRmSync(lines(), { operation: 'tests/unit/CommitmentTracker-verify-batches-saves.test.ts:lost-lines' });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      expect(open().getReplicationAdvert()!.incarnation).not.toBe(tracker.getReplicationAdvert()!.incarnation);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('older than the last ones written here'));
+    });
+
+    it('a restored store does not get newer lines on top', () => {
+      const { tracker } = large();
+      const backups = new BackupManager(stateDir, { includeFiles: ['state/commitments.json'] });
+      const { id, files } = backups.createSnapshot('manual');
+      expect(files).toEqual(['state/commitments.json']); // written whole a moment ago: no lines yet
+      const second = tracker.record(promise('second'));
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      backups.restoreSnapshot(id);
+      expect(open().get(second.id)).toBeNull();
+    });
+
+    it('a backup that holds the store holds its lines too', () => {
+      const { tracker } = large();
+      tracker.record(promise('second'));
+      const files = (includeFiles: string[]) => new BackupManager(stateDir, { includeFiles }).createSnapshot('manual').files;
+      expect(files(['state/commitments.json'])).toEqual(['state/commitments.json.changes.jsonl', 'state/commitments.json']);
+      expect(files(['config-notes.md'])).toEqual([]);
+    });
   });
 });

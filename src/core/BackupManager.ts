@@ -506,6 +506,11 @@ export function isPointInTimeFile(relative: string): boolean {
   return /\.(db|sqlite3?)(-wal|-shm|-journal)?$/.test(base) || base === 'feedback-drain-checkpoint.json';
 }
 
+/** The file with the newest changes of the promise store, when `entry` is that store (CommitmentTracker). */
+function appendedPromises(entry: string): string | null {
+  return /^(\.instar\/)?state\/commitments\.json$/.test(path.normalize(entry)) ? `${entry}.changes.jsonl` : null;
+}
+
 export class BackupManager {
   private readonly stateDir: string;
   private readonly backupsDir: string;
@@ -601,6 +606,9 @@ export class BackupManager {
       if (entry.includes('*')) {
         for (const real of expandGlob(this.stateDir, entry)) expanded.push(real);
       } else {
+        // The lines are copied first: when the store is written whole in between, it holds them already.
+        const lines = appendedPromises(entry);
+        if (lines) expanded.push(lines);
         expanded.push(entry);
       }
     }
@@ -1154,6 +1162,10 @@ export class BackupManager {
         console.warn(`[BackupManager] Skipping file outside snapshot: ${file}`);
         continue;
       }
+
+      // Newer lines on this disk would come back on top of the restored store. The backup made just now holds them.
+      const lines = appendedPromises(file);
+      if (lines && !manifest.files.includes(lines)) SafeFsExecutor.safeRmSync(path.join(this.stateDir, lines), { force: true, operation: 'src/core/BackupManager.ts:restore-drops-newer-promise-lines' });
 
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.copyFileSync(src, dest);
