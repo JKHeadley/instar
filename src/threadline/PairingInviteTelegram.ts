@@ -113,7 +113,7 @@ export interface InviteTelegramDeps {
 
 const RESTART_NOTICE_RETRY_MS = 60_000;
 /** A question whose buttons could not be sent is sent again after these waits. */
-const BUTTON_RETRY_MS = [5_000, 30_000];
+const BUTTON_RETRY_MS = [5_000, 20_000];
 const FINISH_ASKED_AGAIN = 'I restarted, so the buttons of my earlier question no longer work. Here it is again. ';
 
 /** "Tue, 3:40 PM PDT" in the operator's zone when known and valid, else "Tue 22:40 UTC". */
