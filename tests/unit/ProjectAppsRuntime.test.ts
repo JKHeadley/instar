@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ProjectAppsRuntime, foldRowCounts, customAppRunState, ROW_COUNTS_SHOWN, type ProjectAppsRuntimeDeps, type PinPlatformOps, type CustomAppRunState } from '../../src/server/ProjectAppsRuntime.js';
 import { projectAppRecordStoreSchema, type UnionEntry } from '../../src/core/ProjectAppStore.js';
 import { maturationSummaryFrom, MaturationSummaryProvider } from '../../src/server/projectAppSummaries.js';
@@ -166,6 +166,63 @@ describe('answers', () => {
 describe('pin steps on the acting machine', () => {
   let h: ReturnType<typeof harness>;
   beforeEach(() => { h = harness(); });
+  it('changes the address by editing the same pinned message', async () => {
+    let base = BASE;
+    h = harness({ publicBase: () => base });
+    h.rt.answer(CK, REF, 'attach', OWNER);
+    await h.settle();
+    base = 'https://new.example.invalid';
+    await h.settle();
+    expect(h.ops.sent).toHaveLength(1);
+    expect(h.ops.edited).toEqual(['100']);
+    expect(h.ops.pinned).toEqual([['100', true]]);
+  });
+  it('records the first measured dashboard only once on the lease holder', () => {
+    // Supply the default pair and summary from the metrics producer, keeping the journal real.
+    const ref = 'builtin:project-metrics';
+    const pair = vi.spyOn(h.rt as any, 'pair').mockReturnValue({ state: 'attached' });
+    const row = { appRef: ref, summaryState: 'pending', summary: null } as any;
+    vi.spyOn(h.rt, 'view').mockReturnValue({ apps: [row], answers: [], addable: [], offers: [] });
+    h.setActing(false);
+    expect(h.rt.ensureMetricsPin(CK)).toBe(false);
+    row.summaryState = 'ok';
+    row.summary = { headline: 'One minute', asOf: new Date().toISOString(), counts: [] };
+    h.setLease(false);
+    expect(h.rt.ensureMetricsPin(CK)).toBe(false);
+    h.setLease(true);
+    expect(h.rt.ensureMetricsPin('telegram:55')).toBe(false);
+    pair.mockReturnValueOnce({ state: 'detached' });
+    expect(h.rt.ensureMetricsPin(CK)).toBe(false);
+    expect(h.rt.ensureMetricsPin(CK)).toBe(true);
+    expect(h.rt.ensureMetricsPin(CK)).toBe(false);
+    expect(h.union.filter(e => e.data.state === 'act')).toHaveLength(1);
+  });
+  it('retries an expired act or held send after a day but never an uncertain one', () => {
+    const ref = 'builtin:project-metrics';
+    for (const state of ['act', 'failed', 'pending'] as const) {
+      let clock = 1_700_000_000_000;
+      const trial = harness({ now: () => clock });
+      trial.setActing(false);
+      vi.spyOn(trial.rt as any, 'pair').mockReturnValue({ state: 'attached' });
+      vi.spyOn(trial.rt, 'view').mockReturnValue({ apps: [{ appRef: ref, summaryState: 'ok', summary: { headline: 'Five', asOf: new Date(clock).toISOString(), counts: [] } } as any], answers: [], addable: [], offers: [] });
+      expect(trial.rt.ensureMetricsPin(CK)).toBe(true);
+      const act = trial.union[0].data;
+      if (state !== 'act') {
+        trial.union.push({ origin: 'm_a', data: { ...act, state, act: undefined, reason: 'The link message was held instead of sent.', recordKey: 'apppin-step:test', hlc: { physical: clock, logical: 1, node: 'm_a' } } });
+        trial.rt.onCommitted();
+      }
+      clock += 86_399_999;
+      expect(trial.rt.ensureMetricsPin(CK)).toBe(false);
+      clock++;
+      expect(trial.rt.ensureMetricsPin(CK)).toBe(state !== 'pending');
+      expect(trial.rt.ensureMetricsPin(CK)).toBe(false);
+      clock += 11 * 60_000;
+      expect(trial.rt.ensureMetricsPin(CK)).toBe(false);
+      clock += 86_400_000 - 11 * 60_000;
+      expect(trial.rt.ensureMetricsPin(CK)).toBe(state !== 'pending');
+      expect(trial.union.filter(e => e.data.state === 'act')).toHaveLength(state === 'pending' ? 1 : 3);
+    }
+  });
   it('attach posts once and pins it; detach unpins', async () => {
     h.rt.answer(CK, REF, 'attach', OWNER);
     await h.settle();

@@ -1,0 +1,65 @@
+/**
+ * Feature-is-alive proof for project metrics: an AgentServer on its production path, the real wiring and a real reader
+ * program. The server runs the program, writes the reading and answers 200; before that it answers 503, never a number.
+ */
+import { describe, it, expect, afterAll } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import request from 'supertest';
+import { AgentServer } from '../../src/server/AgentServer.js';
+import { StateManager } from '../../src/core/StateManager.js';
+import { createMockSessionManager } from '../helpers/setup.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { getProjectMetrics, readerRunner, startProjectMetrics } from '../../src/server/projectMetricsWiring.js';
+import type { InstarConfig } from '../../src/core/types.js';
+
+const CK = 'telegram:1234'; const AUTH = { Authorization: 'Bearer e2e-token' };
+const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'project-metrics-e2e-')); const stateDir = path.join(dir, '.instar');
+for (const d of ['state/sessions', 'state/jobs', 'logs', 'project-metrics']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
+fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
+const reader = (name: string, body: string) => { fs.writeFileSync(path.join(dir, name), body); return name; };
+const config = {
+  projectName: 'project-metrics-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', dashboardPin: '246810', developmentAgent: true,
+  sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
+  scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
+} as unknown as InstarConfig;
+const sessionManager = createMockSessionManager() as any; sessionManager.on = () => undefined;
+const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir) } as any);
+let service: ReturnType<typeof startProjectMetrics> | null = null;
+afterAll(async () => { service?.stop(); await server.stop(); SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/e2e/project-metrics-alive.test.ts' }); });
+const one = `/work/projects/${encodeURIComponent(CK)}/metrics`;
+
+describe('project metrics are alive', () => {
+  it('answers 503 before it runs, then the measured number, and nobody without a key', async () => {
+    expect((await request(server.getApp()).get(one).set(AUTH)).status).toBe(503);
+    const heard: string[] = [];
+    const program = reader('read.mjs', 'console.log(JSON.stringify({ value: Number(process.argv[2]), at: new Date().toISOString(), cases: 10, key: !!process.env.INSTAR_AUTH_TOKEN }));');
+    const metric = { name: 'Gate opening', kind: 'climb', unit: 'ms', better: 'down', target: 300, freshForMinutes: 120, minCases: 8, steps: {} };
+    fs.writeFileSync(path.join(stateDir, 'project-metrics/telegram-1234.json'), JSON.stringify({ conversationKey: CK, picture: 'stopwatch', metrics: [
+      { ...metric, id: 'response', role: 'result', reader: { program, args: ['2400'] } },
+      { ...metric, id: 'missing', name: 'Missed plants', role: 'counter', kind: 'hold', unit: '%', target: 0, reader: { program, args: ['0'] } }] }));
+    service = startProjectMetrics({ stateDir, projectDir: dir, port: 0, authToken: 'e2e-token', acting: () => true, projects: () => [{ key: CK, title: 'Garden' }], milestones: () => [], onReading: (k) => { heard.push(k); } });
+    expect(await service.tick()).toBe(2);
+    expect(heard).toEqual([CK, CK]);
+    const r = await request(server.getApp()).get(one).set(AUTH);
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ state: 'ok', title: 'Garden', metrics: [{ id: 'response', verdict: { value: 2400 } }, { id: 'missing', verdict: { value: 0, colour: 'green' } }] });
+    expect((await request(server.getApp()).get('/work/projects/metrics').set(AUTH)).body.projects).toHaveLength(1);
+    // After a restart the pin hears once of the numbers that already stand, and can read them at that moment.
+    const seen: unknown[] = [];
+    service = startProjectMetrics({ stateDir, projectDir: dir, port: 0, authToken: 'e2e-token', acting: () => true, projects: () => [{ key: CK, title: 'Garden' }], milestones: () => [], onReading: (k) => { seen.push(getProjectMetrics()?.summary(k).state); } });
+    expect(seen).toEqual(['ok']);
+    expect([401, 403]).toContain((await request(server.getApp()).get(one)).status);
+    expect((await request(server.getApp()).post(one).set(AUTH).send({ value: 1 })).status).toBe(404);
+  });
+  it('a reader gets this server\'s key and nothing else of the environment, and a hung one is ended', async () => {
+    process.env.PM_E2E_OTHER = 'x';
+    const run = readerRunner({ cwd: dir, port: 1, authToken: 'e2e-token', limitMs: 20_000 });
+    const env = JSON.parse((await run(path.join(dir, reader('env.mjs', 'console.log(JSON.stringify(process.env)); process.exit(1);')), [])).stdout);
+    delete process.env.PM_E2E_OTHER;
+    expect(env).toMatchObject({ INSTAR_AUTH_TOKEN: 'e2e-token' }); expect(env.PM_E2E_OTHER).toBeUndefined();
+    const hung = readerRunner({ cwd: dir, port: 1, authToken: 'e2e-token', limitMs: 300 });
+    expect(await hung(path.join(dir, reader('hang.mjs', 'setInterval(() => {}, 1000);')), [])).toEqual({ stdout: '', error: 'The reader took too long.' });
+  });
+});

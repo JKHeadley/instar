@@ -61,6 +61,8 @@ export interface AcceptCheckJudgment { ok: true; verdict: 'accepted' | 'rejected
 export interface CouldNotCheck { ok: false; reason: string }
 
 const MAX_FIELD = 2000;
+/** An incomplete rule would omit counter limits from a judgment. */
+export const completeMetricRule = (rule: string | null): boolean => !!rule?.trim() && rule.length <= MAX_FIELD;
 /** Untrusted text can't close or reopen its fence: any `untrusted-data` tag inside it is defanged. */
 const defang = (s: string) => s.replace(/<\s*(\/?)\s*untrusted-data/gi, '‹$1untrusted-data');
 const fence = (label: string, value: string) => `<untrusted-data label="${defang(label).replace(/"/g, "'")}">\n${defang(value.slice(0, MAX_FIELD))}\n</untrusted-data>`;
@@ -166,11 +168,12 @@ export function parseWaitAnswers(j: Record<string, unknown>, accountableParty: s
   return { answers: Object.keys(v.answers).length ? v.answers : null, dropped: [...dropped, ...v.dropped] };
 }
 
-export function buildAcceptCheckPrompt(node: DoneJudgmentInput['node'], isFix: boolean): string {
+export function buildAcceptCheckPrompt(node: DoneJudgmentInput['node'], isFix: boolean, rule?: string | null): string {
   return [
     PREAMBLE,
     'A project node will later be marked done only when its check passes. Decide whether this check, if it passes, really proves the intended result.',
     fence('the node title and intended result', `${node.title}\n${node.result}`),
+    rule ? fence('the measured milestone rules from the server', rule) : '',
     fence('the proposed check', `type=${node.check.type}\nspec=${node.check.spec}${node.check.artifact ? `\nartifact=${node.check.artifact}` : ''}`),
     isFix ? 'This node is a fix. Accept the check only if it reproduces the original failure and then shows it is gone.' : '',
     'Answer with exactly one JSON object and nothing else: {"verdict":"accepted"|"rejected"|"couldnt-check","reason":"<one or two sentences>"}',
@@ -195,11 +198,12 @@ export function buildDropJudgmentPrompt(node: DoneJudgmentInput['node'] & { depe
   ].join('\n');
 }
 
-export function buildDoneJudgmentPrompt(i: DoneJudgmentInput): string {
+export function buildDoneJudgmentPrompt(i: DoneJudgmentInput, rule?: string | null): string {
   return [
     PREAMBLE,
     'Decide whether this project node is done. A done verdict needs a passing check recorded by the server, not the project\'s own word.',
     fence('the node title and intended result', `${i.node.title}\n${i.node.result}`),
+    rule ? fence('the measured milestone rules from the server', rule) : '',
     fence('the accepted check', `type=${i.node.check.type}\nspec=${i.node.check.spec}${i.node.check.artifact ? `\nartifact=${i.node.check.artifact}` : ''}`),
     i.checkResult
       ? `Server-recorded check result (authoritative): passed=${i.checkResult.passed}, exitCode=${i.checkResult.exitCode ?? 'n/a'}, artifactHash=${i.checkResult.artifactHash ?? 'none'}, recordedAt=${i.checkResult.recordedAt}, by=${i.checkResult.writerRole}.`

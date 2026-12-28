@@ -4,7 +4,7 @@
  * never attach; the owner's dashboard unlock (operator session) attaches; the switch off answers 503;
  * and the Work read carries the app for the project.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, vi, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -63,6 +63,27 @@ function boot(extra: Record<string, unknown> = {}, deps: Partial<ConstructorPara
 const enc = encodeURIComponent;
 
 describe('project apps — production wiring', () => {
+  it('carries the attached app identity to the matching topic before pinning', async () => {
+    const pins: string[] = [];
+    const { app } = boot({}, {
+      isActingMachine: () => true,
+      publicBase: () => 'https://example.invalid',
+      platformFor: () => ({ platform: 'telegram', ops: {
+        send: async (ck, _text, ref) => { pins.push([ck, ref].join('|')); return '77'; },
+        pin: async (_ck, id) => { pins.push(id); },
+        edit: async () => 'edited',
+      } }),
+    });
+    const unlock = await request(app).post('/dashboard/unlock').send({ pin: '246810' });
+    const answer = () => request(app).post('/work/projects/' + enc(CK) + '/apps/' + enc(REF) + '/answer')
+      .set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'project-apps-e2e')
+      .set('x-instar-operator-session', unlock.body.operatorSessionToken)
+      .send({ answer: 'attach', requestId: 'test-pin-request' });
+    expect((await answer()).status).toBe(200);
+    expect((await answer()).status).toBe(200);
+    await vi.waitFor(() => expect(pins).toEqual([CK + '|' + REF, '77']));
+  });
+
   it('offers with the Bearer, refuses a Bearer attach, attaches with the owner unlock, and logs an Open', async () => {
     const { app, stateDir } = boot();
     const auth = (r: request.Test) => r.set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'project-apps-e2e');

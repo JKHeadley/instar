@@ -15,6 +15,7 @@ export const notificationCategories = [
   ['disk-steward', 'Disk space'], ['never-silent-notice', 'Unanswered message notices'],
   ['pairing-outcome', 'Phone pairing results'],
   ['memory-limited-start', 'Limited session access'],
+  ['project-link', 'Pinned project dashboards'],
   ['owner-decision', 'Decisions only you can make'],
   ['promise-notice', 'Promises made to you'],
   ['interrupted-work', 'Work that was interrupted'],
@@ -33,7 +34,7 @@ export const CONVERSATION_CATEGORIES = new Set<NotificationCategoryId>([
  * the conversation categories plus `pairing-outcome` (docs/specs/mobile-pairing-outcome-notice.md
  * §3.4), which answers the operator's own request in its topic and has its own delivery rule.
  */
-export const PROTECTED_DELIVERY_CATEGORIES = new Set<NotificationCategoryId>([...CONVERSATION_CATEGORIES, 'pairing-outcome', 'owner-decision', 'promise-notice', 'memory-limited-start']);
+export const PROTECTED_DELIVERY_CATEGORIES = new Set<NotificationCategoryId>([...CONVERSATION_CATEGORIES, 'pairing-outcome', 'project-link', 'owner-decision', 'promise-notice', 'memory-limited-start']);
 export const SIGNIFICANT_TABLE: Readonly<Partial<Record<NotificationCategoryId, readonly SignificantClass[]>>> = {
   // These classes require trusted wiring; arbitrary HTTP metadata cannot grant them.
   'attention-item': ['security-incident', 'data-loss', 'agent-cannot-operate'],

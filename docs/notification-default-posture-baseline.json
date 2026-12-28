@@ -11,6 +11,7 @@
     "never-silent-notice": "protected-delivery",
     "pairing-outcome": "protected-delivery",
     "owner-decision": "protected-delivery",
+    "project-link": "protected-delivery",
     "promise-notice": "protected-delivery",
     "memory-limited-start": "protected-delivery",
     "interrupted-work": "default-push"
@@ -41,6 +42,7 @@
     "disk-steward": "A disk floor warning must reach a person (no-data-loss-on-machine-death D13); the owner can quiet it.",
     "never-silent-notice": "The one outcome besides a reply when a person's message goes unanswered (never-silent spec section 2).",
     "pairing-outcome": "Answers the operator's own pairing request in its topic.",
+    "project-link": "Owner-requested silent pin for a built-in dashboard. The gate checks the exact link and topic after relay and limits deliveries per topic.",
     "owner-decision": "A decision only the owner can make, budgeted per topic.",
     "promise-notice": "The agent's own promise to the person, budgeted per topic.",
     "memory-limited-start": "The person must know when a Telegram privacy recheck has limited the session's access.",
@@ -55,7 +57,7 @@
     "producer:memory-limited-start": "The startup path emits this privacy notice when the recheck restricts the session's access.",
     "src/commands/server.ts": "Server composition: lost-message and standby notices answering a person's own message (4 literals).",
     "src/lifeline/TelegramLifeline.ts": "The lifeline telling a person their message could not be delivered (1 literal), and a watching machine telling them that the leading one is gone, at most two messages for one outage and off unless set (2 literals).",
-    "src/messaging/NotificationSelectivityGate.ts": "The gate itself: store-failure data-loss attention item, its significant classes, and command responses (6 literals).",
+    "src/messaging/NotificationSelectivityGate.ts": "The gate itself: store-failure data-loss attention item, its significant classes, and command responses (6 literals), plus the requested silent project pin envelope and its verdict (2 literals).",
     "src/messaging/TelegramAdapter.ts": "sendOfferList owner-decision envelope and command responses to the person's own command (2 literals). The third site answers a group admin who writes under the group's name: a fixed text, only as the reply to that person's own message, in the same topic and at most once a minute there. Without it their message would get no answer at all (1 literal). The fourth site is the fleet watchdog's word that another agent's server is down and could not be repaired, or that it is back: fixed texts, one of each per outage, because that agent cannot speak for itself; an owner who chose quiet for these notices does not get them (one envelope, 2 literals: its category and its class).",
     "src/messaging/telegram-origin/TelegramOriginService.ts": "The promoted release announcement through the origin service (2 literals).",
     "src/monitoring/SessionMonitor.ts": "The parameter type of the lost-message and standby notice to a person whose session died; the send itself passes { category } through a variable (1 literal, a type annotation).",
@@ -73,7 +75,7 @@
     "src/lifeline/TelegramLifeline.ts": 3,
     "src/commands/server.ts": 4,
     "src/monitoring/SessionMonitor.ts": 1,
-    "src/messaging/NotificationSelectivityGate.ts": 6,
+    "src/messaging/NotificationSelectivityGate.ts": 8,
     "src/messaging/TelegramAdapter.ts": 5,
     "src/messaging/telegram-origin/TelegramOriginService.ts": 2,
     "src/monitoring/OnlineBackupWatch.ts": 2

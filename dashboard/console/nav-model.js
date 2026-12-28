@@ -266,7 +266,7 @@ export function doorOf(path) {
 /** The pages the console renders natively, by hash path (console.js NATIVE; a unit test keeps them equal). */
 export const NATIVE_PATHS = [
   'work/conversations', 'work/promises', 'work/plans', 'work/plans/in-the-way', 'work/schedule', 'work/development',
-  'work/maturation', 'work/ideas', 'work/board', 'work/sessions', 'work/chats', 'work/documents',
+  'work/maturation', 'work/metrics', 'work/ideas', 'work/board', 'work/sessions', 'work/chats', 'work/documents',
   'capacity/machines', 'capacity/machine-care', 'capacity/repos', 'capacity/health', 'capacity/accounts', 'capacity/costs',
   'people/messages', 'people/notifications', 'people/agents', 'people/reach', 'people/mandates', 'people/secrets',
   'settings/allowed', 'settings/learned', 'settings/inside', 'settings/files', 'settings/context',
