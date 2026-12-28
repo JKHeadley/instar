@@ -257,17 +257,20 @@ describe('ProjectRoundExecution.runRound', () => {
   });
 
   it.each([
-    { pinned: true, configured: true },
-    { pinned: true, configured: false },
-    { pinned: false, configured: true },
-    { pinned: false, configured: false },
-  ])('uses the Claude pool login only when selected ($pinned, $configured)', async ({ pinned, configured }) => {
+    { pinned: true, configured: true, own: undefined },
+    { pinned: true, configured: false, own: undefined },
+    { pinned: true, configured: true, own: 'made-up-own-token' },
+    { pinned: true, configured: true, own: null },
+    { pinned: false, configured: true, own: 'made-up-own-token' },
+    { pinned: false, configured: false, own: undefined },
+  ])('uses the Claude pool login only when selected ($pinned, $configured, $own)', async ({ pinned, configured, own }) => {
     const manager = new SessionManager({
       tmuxPath: '/usr/bin/false', claudePath: '/usr/bin/false', projectDir: targetRepo,
       maxSessions: 1, protectedSessions: [], completionPatterns: [],
     } as SessionManagerConfig, new StateManager(stateDir));
     const configHome = path.join(stateDir, 'claude-login');
     if (pinned) manager.setSpawnAccountResolver(() => ({ accountId: 'fixture-account', configHome }));
+    manager.setAccountTokenSource((id) => id === 'fixture-account' && own !== undefined ? { token: own } : null);
     vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(stateDir, 'ambient-login'));
     vi.stubEnv('ANTHROPIC_API_KEY', 'fixture-api-key');
     vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', 'fixture-ambient-token');
@@ -283,7 +286,7 @@ describe('ProjectRoundExecution.runRound', () => {
     }, targetRepo);
     if (pinned) {
       expect(env.CLAUDE_CONFIG_DIR).toBe(configHome);
-      expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+      expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe(own ?? undefined);
       expect(env.ANTHROPIC_API_KEY).toBeUndefined();
       expect(env.ANTHROPIC_BASE_URL).toBeUndefined();
       expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
