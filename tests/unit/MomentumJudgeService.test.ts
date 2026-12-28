@@ -83,6 +83,46 @@ describe('MomentumJudgeService', () => {
     expect(forged.asked).toEqual([]);
   });
 
+  it('asks about the server rule before a reading exists and skips both judgments for an unknown definition', async () => {
+    const body = { ...nodeBody(), check: { type: 'metric-reached', spec: 'gate#0123456789abcdef' } };
+    expect(() => validateNodeRevision(body)).not.toThrow();
+    const hash = acceptanceHash(validateNodeRevision(body));
+    const entries = [rec('milestone-node', body)];
+    const prompts: string[] = [];
+    const rule = 'Gate, 300 ms or less. Also missed cases, 0 % or less';
+    const ok = setup({ metricDefinition: () => rule, judge: async p => { prompts.push(p); return '{"verdict":"accepted","reason":"matches"}'; } }, entries);
+    await ok.svc.runPass();
+    expect(prompts).toEqual([expect.stringContaining(rule)]);
+    for (const accepted of [false, true]) {
+      const test = setup({ metricDefinition: () => null, metricEvidence: () => 'a', lastPass: () => null }, accepted ? [...entries,
+        rec('done-judgment', { kind: 'accept-check', nodeId: 'n1', acceptanceHash: hash, verdict: 'accepted' }, 'judge'),
+        rec('check-result', { nodeId: 'n1', acceptanceHash: hash, passed: true, artifactHash: 'a' }, 'server')] : entries);
+      const pass = await test.svc.runPass();
+      expect(pass!.skipped).toContainEqual(expect.objectContaining({ why: 'metric-definition-not-readable' }));
+      expect(test.asked).toEqual([]);
+      expect(test.written.filter(w => w.type === 'done-judgment')).toEqual([]);
+    }
+  });
+
+  it('a measured milestone is read again before the question and before the ruling; without the very readings of the result the node stays open', async () => {
+    const body = { ...nodeBody(), check: { type: 'metric-reached', spec: 'gate#0123456789abcdef' } };
+    expect(() => validateNodeRevision(body)).not.toThrow();
+    const hash = acceptanceHash(validateNodeRevision(body));
+    const entries = [rec('milestone-node', body), rec('done-judgment', { kind: 'accept-check', nodeId: 'n1', acceptanceHash: hash, verdict: 'accepted' }, 'judge'), rec('check-result', { nodeId: 'n1', acceptanceHash: hash, passed: true, artifactHash: 'a' }, 'server')];
+    const run = async (answers: Array<string | null> | null) => {
+      const asked: string[] = [];
+      const { svc, written } = setup({ lastPass: () => null, metricDefinition: () => 'Gate, 300 ms or less', ...(answers ? { metricEvidence: () => answers.shift()! } : {}), judge: async (_p, kind) => { expect(_p).toContain('Gate, 300 ms or less'); asked.push(kind); return '{"verdict":"done","reason":"reached","delayReview":"on time"}'; } }, entries);
+      await svc.runPass();
+      return { asked, rulings: written.filter((w) => w.type === 'done-judgment').length };
+    };
+    expect(await run(['a', 'a'])).toEqual({ asked: ['done'], rulings: 1 });
+    expect(await run(['a', null])).toEqual({ asked: ['done'], rulings: 0 });
+    expect(await run(['a', 'newer'])).toEqual({ asked: ['done'], rulings: 0 });
+    expect(await run(['newer'])).toEqual({ asked: [], rulings: 0 });
+    expect(await run([null])).toEqual({ asked: [], rulings: 0 });
+    expect(await run(null)).toEqual({ asked: [], rulings: 0 });
+  });
+
   it('a tripped tripwire puts the judgment type on its fixed default: no call, waits kept', async () => {
     const { svc, written, asked } = setup({ tripwire: () => ({ wait: { tripped: true, since: 1, why: 'x' }, done: { tripped: true, since: 1, why: 'x' } }) });
     const r = await svc.runPass();

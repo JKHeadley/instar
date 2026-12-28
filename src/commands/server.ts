@@ -7214,6 +7214,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       // S12b (PROJECT_MOMENTUM_S12B_CAPABILITY): this build also validates every S12b shape (resource evidence, the
       // agent-wide registry and away records, the new causes and fields). An S12a build advertises only the line above.
       if (out.projectMomentum === true) out.projectMomentumS12b = true;
+      // This build validates and reads metric-reached milestones.
+      if (out.projectMomentum === true) out.projectMomentumMetricCheck = true;
       // Project Momentum S11's capability gate (PURPOSE_REVIEW_CAPABILITY): this build validates every S11 record type.
       if (out.projectMomentum === true) out.projectMomentumPurposeReview = true;
       // S10 (PROJECT_MOMENTUM_S10_CAPABILITY): this build validates the wake-receipt and delivery-reservation types and

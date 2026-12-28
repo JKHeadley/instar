@@ -41,6 +41,28 @@ describe('readings', () => {
     expect(again.metrics[0]).toMatchObject({ verdict: { value: 2400, start: 2400, why: 'too-early' }, worst: 4100, due: Date.parse('2026-12-31T00:00:00Z'), measurable: true });
     expect(make().summary(KEY)).toMatchObject({ state: 'ok', headline: 'Gate opening: 2400 ms, goal 300 ms (not there yet)' });
   });
+  it('the line on the work page is rounded, but never onto the goal, and names no goal before there is one', async () => {
+    const said = async (v: number, o: object = {}) => { define({ metrics: [metric({ unit: '%', target: 8, ...o }), counter] }); SafeFsExecutor.safeRmSync(path.join(home, 'state/project-metrics/readings.jsonl'), { force: true, operation: 'tests/unit/ProjectMetricsService.test.ts' }); printed.list = line(v); const s = make(); await s.tick(); const x = s.summary(KEY); return x.state === 'ok' ? x.headline : x.state; };
+    expect(await said(16.867469879518072)).toBe('Gate opening: 16.9%, goal 8% (not there yet)');
+    expect(await said(8.02)).toBe('Gate opening: 8.02%, goal 8% (not there yet)');
+    expect(await said(12, { goalFrom: '2027-01-01' })).toBe('Gate opening: 12%. The goal is set later.');
+  });
+  it('keeps how many cases a program left out', async () => {
+    define(); const s = make(); printed.list = JSON.stringify({ value: 5, at: new Date(now).toISOString(), cases: 9, leftOut: 2 }); await s.tick();
+    expect(s.view(KEY, '').metrics.map((m) => [m.cases, m.leftOut])).toEqual([[9, 2], [10, null]]);
+  });
+  it('tells whether a milestone is reached from its own readings only, and nothing on another machine', async () => {
+    define(); const s = make(); printed.list = line(300); await s.tick();
+    expect(s.milestone).toBeTypeOf('function');
+    const { definitionHash } = await import('../../src/core/ProjectMetricMilestone.js');
+    const spec = `response#${definitionHash(s.definition(KEY)!.def!.metrics, 'response')}`;
+    expect(s.milestone(KEY, 'fast', spec)).toMatchObject({ ok: true, state: 'reached' }); expect(s.newestAt(KEY, spec)).toBe(now);
+    expect(s.milestone('telegram:999', 'fast', spec)).toEqual({ ok: false, reason: 'metrics-definition-missing' });
+    // A changed program is run at once, and until then its earlier version's reading is no evidence.
+    fs.writeFileSync(path.join(home, 'read.py'), '# changed'); expect(s.milestone(KEY, 'fast', spec)).toEqual({ ok: false, reason: 'metric-program-changed:response' });
+    now += MIN; expect(await s.tick()).toBe(2); expect(await s.tick()).toBe(0); expect(s.milestone(KEY, 'fast', spec)).toMatchObject({ ok: true, state: 'reached' });
+    acting = false; expect(s.milestone(KEY, 'fast', spec)).toEqual({ ok: false, reason: 'metrics-on-another-machine' });
+  });
   it('a program that fails or prints nonsense is a grey reading, not a skipped one', async () => {
     define(); const s = make(); await s.tick();
     now += 60 * MIN; printed = { list: 'Traceback', missing: line(null, 3) }; await s.tick();
@@ -107,6 +129,19 @@ describe('definitions', () => {
 
 describe('routes', () => {
   const app = (owner = true, on = true) => { const a = express(); const r = express.Router(); const s = on ? make() : null; mountProjectMetricsRoutes(r, { service: () => s, ownerOk: () => owner }); a.use(r); return a; };
+  it('returns the hash that binds a milestone to its own step and every counter rule', async () => {
+    define({ metrics: [metric({ steps: { fast: 450 } }), counter] });
+    const s = make();
+    const { body } = await request(app()).get(`/work/projects/${encodeURIComponent(KEY)}/metrics`).expect(200);
+    expect(body.metrics[0].definitionHash).toMatch(/^[a-f0-9]{16}$/);
+    const spec = `response#${body.metrics[0].definitionHash}`;
+    expect(s.milestoneRule(KEY, 'fast', spec)).toBe('Gate opening, 450 ms or less, at least 8 cases, no older than 120 minutes. Also Missed plants, 0 % or less, at least 8 cases, no older than 120 minutes');
+    expect(s.milestoneRule(KEY, 'other', spec)).toBeNull();
+    expect(s.milestoneRule(KEY, 'fast', 'response#0000000000000000')).toBeNull();
+    printed.list = line(400); await s.tick();
+    expect(s.milestone(KEY, 'fast', spec)).toMatchObject({ ok: true, state: 'reached' });
+  });
+
   it('answers one project and all of them; an unknown key, a stranger and a switched-off agent get nothing', async () => {
     define();
     expect((await request(app()).get(`/work/projects/${encodeURIComponent(KEY)}/metrics`)).body).toMatchObject({ key: KEY, title: 'Garden', state: 'ok' });
@@ -116,4 +151,12 @@ describe('routes', () => {
     expect((await request(app(true, false)).get('/work/projects/metrics')).status).toBe(503);
     acting = false; expect((await request(app()).get('/work/projects/metrics')).body).toMatchObject({ error: 'measured-on-another-machine' });
   });
+});
+
+it('names an old reading on the work page without exposing the placeholder target', async () => {
+  define({ metrics: [metric({ goalFrom: '2027-01-01', target: 999 }), counter] });
+  const s = make();
+  await s.tick();
+  now += 121 * MIN;
+  expect(s.summary(KEY)).toMatchObject({ headline: 'Gate opening: 2400 ms. This reading is out of date.' });
 });

@@ -34,7 +34,7 @@ describe('project metrics are alive', () => {
   it('answers 503 before it runs, then the measured number, and nobody without a key', async () => {
     expect((await request(server.getApp()).get(one).set(AUTH)).status).toBe(503);
     const heard: string[] = [];
-    const program = reader('read.mjs', 'console.log(JSON.stringify({ value: Number(process.argv[2]), at: new Date().toISOString(), cases: 10, key: !!process.env.INSTAR_AUTH_TOKEN }));');
+    const program = reader('read.mjs', 'console.log(JSON.stringify({ value: Number(process.argv[2]), at: new Date().toISOString(), cases: 10, leftOut: 2, key: !!process.env.INSTAR_AUTH_TOKEN }));');
     const metric = { name: 'Gate opening', kind: 'climb', unit: 'ms', better: 'down', target: 300, freshForMinutes: 120, minCases: 8, steps: {} };
     fs.writeFileSync(path.join(stateDir, 'project-metrics/telegram-1234.json'), JSON.stringify({ conversationKey: CK, picture: 'stopwatch', metrics: [
       { ...metric, id: 'response', role: 'result', reader: { program, args: ['2400'] } },
@@ -44,12 +44,15 @@ describe('project metrics are alive', () => {
     expect(heard).toEqual([CK, CK]);
     const r = await request(server.getApp()).get(one).set(AUTH);
     expect(r.status).toBe(200);
+    expect(r.body.metrics[0].definitionHash).toMatch(/^[a-f0-9]{16}$/);
     expect(r.body).toMatchObject({ state: 'ok', title: 'Garden', metrics: [{ id: 'response', verdict: { value: 2400 } }, { id: 'missing', verdict: { value: 0, colour: 'green' } }] });
     expect((await request(server.getApp()).get('/work/projects/metrics').set(AUTH)).body.projects).toHaveLength(1);
     // After a restart the pin hears once of the numbers that already stand, and can read them at that moment.
     const seen: unknown[] = [];
     service = startProjectMetrics({ stateDir, projectDir: dir, port: 0, authToken: 'e2e-token', acting: () => true, projects: () => [{ key: CK, title: 'Garden' }], milestones: () => [], onReading: (k) => { seen.push(getProjectMetrics()?.summary(k).state); } });
     expect(seen).toEqual(['ok']);
+    const restored = await request(server.getApp()).get(one).set(AUTH).expect(200);
+    expect(restored.body.metrics[0]).toMatchObject({ cases: 10, leftOut: 2 });
     expect([401, 403]).toContain((await request(server.getApp()).get(one)).status);
     expect((await request(server.getApp()).post(one).set(AUTH).send({ value: 1 })).status).toBe(404);
   });

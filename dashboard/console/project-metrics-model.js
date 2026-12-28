@@ -36,6 +36,8 @@ export function goalText(m) {
   const t = SYMBOLS.has(m.unit) ? amountText(m.target, m.unit) : amount(m.target, m.unit).n;
   return m.better === 'up' ? `${t} or more` : m.target === 0 ? t : `${t} or less`;
 }
+/** A bare day, read as the reader's own calendar day. */
+const goalDay = (m) => day(Date.parse(`${m.goalFrom}T12:00`));
 const SYMBOLS = new Set(['ms', 's', '%', 'GB', 'MB', 'h', 'min']);
 
 /** "today 3:52 PM" or "Dec 26, 3:52 PM": the source's own time, in the reader's zone. */
@@ -45,16 +47,19 @@ export function measuredText(at, now = Date.now()) {
   return new Date(at).toDateString() === new Date(now).toDateString() ? `today ${t}` : `${day(at)}, ${t}`;
 }
 
+const met = (m) => (m.better === 'up' ? m.verdict.value >= m.target : m.verdict.value <= m.target);
+const good = (m) => (met(m) ? 'Goal met' : 'Getting closer');
 /** The short verdict: at most five words, readable without knowing the project. */
-export function verdictWords(m) {
+export function verdictWords(m, now = Date.now()) {
   const v = m.verdict || {};
   switch (v.why) {
+    case 'goal-follows': return now < Date.parse(`${m.goalFrom}T00:00`) + DAY ? `Goal will be set ${goalDay(m)}` : `Goal was due ${goalDay(m)}`;
     case 'at-target': return m.kind === 'hold' ? 'Holding' : 'Goal reached';
     case 'on-course': return 'Getting closer, on time';
     case 'too-slow': return 'Getting closer, too slowly';
     case 'no-date': return 'Getting closer, no date';
     case 'too-early': return 'Too early to say';
-    case 'counter-not-green': return 'Looks good, but a check fails';
+    case 'counter-not-green': return `${good(m)}, but not proven yet`;
     case 'worse-than-start': case 'moving-away': return 'Getting worse';
     case 'no-better-than-start': return 'Not getting closer';
     case 'missed-goal': return m.better === 'up' ? 'Under its goal' : 'Above its limit';
@@ -73,16 +78,27 @@ export const deciding = (p) => (p.state === 'ok' ? p.metrics.find((m) => m.id ==
 export function headline(p) {
   const d = deciding(p);
   if (!d) return { words: 'Not measured yet', colour: 'grey', lead: null };
+  // A check that failed and one nobody has measured are two different things to say.
+  if (has(d) && d.verdict.why === 'counter-not-green' && p.metrics.some((m) => m.role === 'counter' && colourOf(m.verdict?.colour) === 'red')) return { words: `${good(d)}, but a check fails`, colour: colourOf(p.colour), lead: d };
   if (has(d)) return { words: verdictWords(d), colour: colourOf(p.colour), lead: d };
   return { words: `${d.name}: not measured yet`, colour: 'grey', lead: p.metrics.find((m) => m.role !== 'counter' && has(m)) ?? null };
 }
 
-/** Whether a second reader has confirmed the program behind the number. */
-export const confirmedText = (m) => ({ yes: 'Confirmed by a second reader', changed: 'Program changed, not confirmed again' }[m.confirmed] ?? 'Not confirmed yet');
+/** Where the number comes from: counted by hand and by whom, or whether a second reader has confirmed its program. */
+export const confirmedText = (m) => (m.countedBy ? `${m.countedBy} counted this by hand on ${day(m.verdict?.measuredAt) ?? 'a day not known'}` : { yes: 'Confirmed by a second reader', changed: 'Program changed, not confirmed again' }[m.confirmed] ?? 'Not confirmed yet');
+/** Under the picture: when, from how many cases, and how sure. */
+export const underText = (m) => [
+  m.countedBy ? confirmedText(m) : `Measured ${measuredText(m.verdict.measuredAt)}`,
+  Number.isFinite(m.cases) ? `${m.cases.toLocaleString()} ${(m.caseName ?? ['case', 'cases'])[m.cases === 1 ? 0 : 1]}${m.leftOut ? `, ${m.leftOut} left out` : ''}` : null,
+  m.countedBy || m.confirmed === 'yes' ? null : 'measurement method awaits independent review',
+].filter(Boolean).join(' · ');
+/** The numbers that stand beside the leading one at the top. */
+export const beside = (p, lead) => p.metrics.filter((m) => m.first && m !== lead);
 
 /** The three facts under the picture. A missing date or estimate is said, not left out. */
 export function facts(m) {
-  const v = m.verdict; const est = v.estimate;
+  const v = m.verdict; const est = v.estimate; const reached = v.why === 'at-target';
+  if (m.goalFrom) return []; // the headline says when the goal is set
   if (m.kind === 'hold') {
     const vals = (m.days || []).map((d) => d.value).filter(Number.isFinite); const up = m.better === 'up';
     return [{ label: 'Goal', value: goalText(m) }, { label: up ? 'Lowest day' : 'Highest day', value: vals.length ? amountText(up ? Math.min(...vals) : Math.max(...vals), m.unit) : '–', quiet: !vals.length }];
@@ -90,7 +106,8 @@ export function facts(m) {
   return [
     { label: 'Goal', value: goalText(m) },
     { label: 'Due', value: day(m.due) ?? 'No date', quiet: !Number.isFinite(m.due) },
-    { label: 'Expected', value: v.why === 'at-target' ? 'Reached' : est ? day(est) : 'Can’t tell yet', quiet: !est && v.why !== 'at-target', late: !!est && Number.isFinite(m.due) && est > m.due },
+    // Within its target while a check doesn't hold: said of the number only, never as a milestone reached.
+    v.why === 'counter-not-green' && met(m) ? { label: 'Now', value: 'Within target' } : { label: 'Expected', value: reached ? 'Reached' : est ? day(est) : 'Can’t tell yet', quiet: !est && !reached, late: !reached && !!est && Number.isFinite(m.due) && est > m.due },
   ];
 }
 
