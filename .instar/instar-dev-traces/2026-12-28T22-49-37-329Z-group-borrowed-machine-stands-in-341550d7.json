@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-borrowed-machine-stands-in",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-28T22:49:37.329Z",
+  "artifactPath": "upgrades/side-effects/group-borrowed-machine-stands-in.md",
+  "artifactSha256": "c63cfc1c7c02d3d810687f101e240ce3539ba201b9bf5348b3f601e8c71f5a9b",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/routineMainDispatch.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One decision about where the tests of a change run, with cases for red, silence, no program, a file that needs a Mac, and the other machine still working.",
+  "eli16Path": "upgrades/side-effects/borrowed-machine-stands-in.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-borrowed-machine-stands-in.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fbda7bd6346331868b6868835af6ae94ca7a6fa38adc1474ae33034da772d9fc",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T22:49:37.626Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/peerVerifier.test.ts",
+      "howCaught": "With the reservation off and the program named, the only running change must be handed to it; a run without it turns the case red."
+    }
+  }
+}

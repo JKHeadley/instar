@@ -27,7 +27,8 @@ export interface RoutineMainDispatchPolicy {
   expectedReadyAt: number | null;
   /** The machine that may run one independent change beside the preferred peer's. Absent: one ordinary change at a time. */
   secondLaneMachineId?: string;
-  /** The program that has a second change tested on borrowed Linux machines while this machine decides (outsideRun.ts). Goes before `secondLaneMachineId`. */
+  /** The program that has a second change tested on borrowed Linux machines while this machine decides (outsideRun.ts). Goes before `secondLaneMachineId`.
+   * Without `reserveOrdinaryForPreferredPeer` (the preferred peer rests) there is no second lane: then a change this machine tests itself has its tests run there. */
   secondLaneOutside?: string;
   /** The program that has the test files that need a Mac run on another Mac. Absent: they run on this machine. */
   secondLaneOutsideMac?: string;
@@ -47,7 +48,7 @@ export function parseRoutineMainDispatchPolicy(raw: unknown): RoutineMainDispatc
   const reserve = !!preferredPeerMachineId && value.reserveOrdinaryForPreferredPeer === true;
   const second = reserve && typeof value.secondLaneMachineId === 'string' && /^[a-zA-Z0-9_-]+$/.test(value.secondLaneMachineId)
     && value.secondLaneMachineId !== preferredPeerMachineId ? value.secondLaneMachineId : null;
-  const outside = reserve && typeof value.secondLaneOutside === 'string' && /^\/[\w./-]+$/.test(value.secondLaneOutside) ? value.secondLaneOutside : null;
+  const outside = preferredPeerMachineId && typeof value.secondLaneOutside === 'string' && /^\/[\w./-]+$/.test(value.secondLaneOutside) ? value.secondLaneOutside : null;
   const outsideMac = outside && typeof value.secondLaneOutsideMac === 'string' && /^\/[\w./-]+$/.test(value.secondLaneOutsideMac) ? value.secondLaneOutsideMac : null;
   const outsideWaiting = value.secondLaneOutsideWaiting;
   const expectedReadyAt = typeof value.expectedReadyAt === 'string' ? Date.parse(value.expectedReadyAt) : NaN;
