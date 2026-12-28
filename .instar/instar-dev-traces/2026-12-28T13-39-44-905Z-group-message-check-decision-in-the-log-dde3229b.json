@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-message-check-decision-in-the-log",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T13:39:44.905Z",
+  "artifactPath": "upgrades/side-effects/group-message-check-decision-in-the-log.md",
+  "artifactSha256": "7329867633ebec8f94d04f7eef4fef2b8310bc001f0700908df040de3f381133",
+  "coveredFiles": [
+    "src/server/routes.ts",
+    "tests/e2e/answered-before-alive.test.ts",
+    "tests/integration/telegram-reply-answered-before.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It changes where one log line goes and takes the words of the message out of it.",
+  "eli16Path": "upgrades/side-effects/message-check-decision-in-the-log.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-message-check-decision-in-the-log.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "49120a9dc4a2a2857ef484b834ca314c5a48cfbacaef30c9c53cb79f3dbb55e4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T13:39:45.198Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
