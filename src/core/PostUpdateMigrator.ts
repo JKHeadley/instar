@@ -11074,6 +11074,15 @@ process.stdin.on('end', async () => {
     const str = (v, max) => (typeof v === 'string' && v.length > 0 && v.length <= max ? v : undefined);
     const id = (v) => (typeof v === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(v) ? v : undefined);
     const absPath = (v) => (typeof v === 'string' && v.startsWith('/') && v.length <= 1024 ? v : undefined);
+    const madeReminder = (i) => {
+      if (i.hook_event_name !== 'PostToolUse' || !/^mcp__codex_apps__automations__?create$/.test(i.tool_name || '')) return undefined;
+      let r = i.tool_response;
+      if (!r || r.isError === true) return undefined;
+      for (let depth = 0; depth < 3 && r && typeof r === 'object'; depth++, r = r.structuredContent) {
+        if (r.success === true && id(r.automation_id)) return r.automation_id;
+      }
+      return undefined;
+    };
     const payload = JSON.stringify({
       // Claude Code names the event in hook_event_name (hook_event is the old
       // spelling, kept as a fallback). Without it every Stop, SubagentStart,
@@ -11100,6 +11109,8 @@ process.stdin.on('end', async () => {
 
       session_id: input.session_id || '',
       tool_name: input.tool_name || '',
+      // Only for a reminder this session just made: its id, never its title or text (the server notes whose it is).
+      created_reminder_id: madeReminder(input),
       // green-pr-automerge Layer 2: forward the session cwd so the server can
       // resolve the ending session's branch (without it, Layer 2 ships inert).
       // (Reconciled with the init.ts copy — keep BOTH in sync.)
@@ -27936,6 +27947,8 @@ process.stdin.on('end', async () => {
       // Round 11: the server-issued session id (set by the spawn), so the server can bind a re-invocation or a pushed
       // result to the session that really asked, never to a name a caller supplied.
       sessionId: process.env.INSTAR_SESSION_ID || '',
+      // The engine's own conversation, which stays the same when the session is started again.
+      nativeSessionId: typeof input.session_id === 'string' ? input.session_id : '',
       tool_name: toolName,
       tool_input: toolInputForServer,
     });
