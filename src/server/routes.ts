@@ -51898,7 +51898,18 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     try {
-      const messageId = req.params.id;
+      let messageId = req.params.id;
+      if (/^[a-f0-9-]{8,35}$/.test(messageId)) {
+        // Letters name each other by the first characters of the number.
+        const ids = await ctx.messageRouter.findMessageIds?.(messageId);
+        if (ids?.length !== 1) {
+          res.status(ids?.length ? 409 : 404).json(ids?.length
+            ? { error: 'Several messages begin like this. Ask again with one of these numbers.', ids }
+            : { error: `Cannot tell: ${ids ? 'the list of the newest messages has none that begins like this' : 'the list of the newest messages is not there'}. Use the full number.` });
+          return;
+        }
+        messageId = ids[0];
+      }
       if (!MSG_ID_RE.test(messageId)) {
         res.status(400).json({ error: 'Invalid message ID format' });
         return;

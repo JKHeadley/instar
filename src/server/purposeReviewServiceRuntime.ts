@@ -30,6 +30,7 @@ import { buildPurposeRecord, type CandidateMessage } from '../core/PurposeRecord
 import { poolSearchCandidates, type PoolSearchAnswer } from '../core/PurposePoolHistory.js';
 import { gatherEvidence, readingsFromUnion, linksFromUnion, type SourceRead, type SessionMessage } from '../core/PurposeEvidence.js';
 import { readOpenPrList, openPrEvidence, readOpenPrCommits, OpenPrCommitCache, OPEN_PR_LIST_LIMIT, type OpenPrList } from '../core/PurposeOpenPrs.js';
+import { listStoredLetters, readStoredLetter } from '../messaging/MessageStore.js';
 import { readStoreWindow, projectSessionMessageRead, type StoreSnapshot } from '../core/PurposeSessionMessages.js';
 import { prototypeComparisonExtension, graduationEvidence, resolvePrototypeComparison, type PrototypeReader } from '../core/PurposePrototypeComparison.js';
 import type { SessionReach } from '../core/PurposeVerdict.js';
@@ -441,7 +442,7 @@ export function startPurposeReviewRuntime(a: PurposeRuntimeArgs): PurposeRuntime
   const openCommits = new OpenPrCommitCache();
   // Amendment ask 1: one read of this machine's message store per window, shared by every project in the slot.
   const storeDir = path.join(a.stateDir, 'messages', 'store');
-  const storeFs = { list: (d: string) => fs.promises.readdir(d), read: (f: string) => fs.promises.readFile(f, 'utf8') };
+  const storeFs = { list: listStoredLetters, read: readStoredLetter };
   const storeCache = new Map<string, Promise<StoreSnapshot>>();
   const agentName = String((a.config as { projectName?: unknown })?.projectName ?? '');
   /** The session names and ids bound to a project: running here now, or named on its own topic posts in the window. */

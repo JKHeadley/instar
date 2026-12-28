@@ -840,6 +840,10 @@ export class MessageRouter implements IMessageRouter {
     }
   }
 
+  async findMessageIds(start: string): Promise<string[] | null> {
+    return (await this.store.findIdsByStart?.(start)) ?? null;
+  }
+
   async getMessage(messageId: string): Promise<MessageEnvelope | null> {
     // An expired message whose life ended normally is archived, not gone: a session checking what
     // happened to a message still finds it (and its phase) here. A given-up one too: the notice to

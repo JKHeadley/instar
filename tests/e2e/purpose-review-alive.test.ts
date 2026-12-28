@@ -79,7 +79,7 @@ function boot(gateOpen: boolean, opts: BootOpts = {}) {
     chiefOfStaffLoop: { bindingSummary: (k: string) => (k === KEY ? { closed: false } : null), priorityRegister: () => ({ available: true, priorities: new Map(), projects: [] }), projectsSummary: () => [], isOwnerPaused: () => false, on: () => undefined } as never,
     replicatedRecordEmitter: emitter as never } as never);
   servers.push(server);
-  return { app: server.getApp() as express.Express, entries, rt, bindToken: bindAuth.mint('echo-project-momentum', [150870]) };
+  return { app: server.getApp() as express.Express, entries, rt, stateDir, bindToken: bindAuth.mint('echo-project-momentum', [150870]) };
 }
 
 afterEach(() => { for (const s of stops.splice(0)) s(); purposeReviewHub.resetForTests(); });
@@ -175,6 +175,20 @@ describe('Project Momentum S11 — production wiring', () => {
       for (const s of stops.splice(0)) s();
       purposeReviewHub.resetForTests();
     }
+  });
+
+  it('gate open: a review pass also reads the letters that were moved into the subfolders of the store', async () => {
+    const { rt, stateDir } = boot(true, { projects: [{ conversationKey: KEY, title: 'Project Momentum' }] });
+    // A damaged letter is named by the reader; the reader can only name what it has found and opened.
+    const shelf = path.join(stateDir, 'messages', 'store', 'ab');
+    fs.mkdirSync(shelf, { recursive: true });
+    fs.writeFileSync(path.join(shelf, 'abcdef01.json'), '{"message":');
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report');
+    try {
+      expect(await rt.service.tick()).not.toBe('off');
+      const said = report.mock.calls.map(([r]) => r).filter((r) => r.feature === 'ProjectMomentum.purposeReview.sessionMessages').map((r) => r.reason);
+      expect(said).toEqual(['1 unreadable message file(s): ab/abcdef01.json']);
+    } finally { report.mockRestore(); }
   });
 
   it('the coverage route refuses a caller without the bearer token; the priority register still serves', async () => {

@@ -199,6 +199,119 @@ describe('MessageStore', () => {
     expect((await store.queryRetryInbox('target-agent')).map(entry => entry.message.id)).toEqual(['retry-repaired']);
   });
 
+  describe('read letters move out of the big folder after two days', () => {
+    const old = new Date(Date.now() - 3 * 24 * 60 * 60_000);
+    const first = (id: string) => path.join(tmpDir, 'store', `${id}.json`);
+    const shelf = (id: string) => path.join(tmpDir, 'store', id.slice(0, 2), `${id}.json`);
+    const put = (id: string, phase = 'read', changed = old, file = id) => {
+      const envelope = makeEnvelope({ id });
+      envelope.delivery.phase = phase as MessageEnvelope['delivery']['phase'];
+      fs.writeFileSync(first(file), JSON.stringify(envelope));
+      fs.utimesSync(first(file), changed, changed);
+      return envelope;
+    };
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    it('lists the folder once for many passes and still knows every new letter', async () => {
+      const list = vi.spyOn(fs.promises, 'readdir');
+      expect(await store.queryRetryInbox('target-agent')).toEqual([]);
+      await store.save(makeEnvelope({ id: 'later-1' }));
+      expect((await store.queryRetryInbox('target-agent')).map(e => e.message.id)).toEqual(['later-1']);
+      expect(list).toHaveBeenCalledTimes(1);
+
+      const now = performance.now();
+      vi.spyOn(performance, 'now').mockReturnValue(now + 61 * 60_000);
+      put('placed-by-hand', 'delivered');
+      expect((await store.queryRetryInbox('target-agent')).map(e => e.message.id).sort()).toEqual(['later-1', 'placed-by-hand']);
+      expect(list).toHaveBeenCalledTimes(2);
+    });
+
+    it('moves only letters that were read and are old, and leaves strange names alone', async () => {
+      const stays = ['received', 'queued', 'relaying', 'delivered', 'failed', 'expired'];
+      for (const phase of stays) put(`aa-${phase}`, phase);
+      put('aa-old');
+      put('aa-new', 'read', new Date());
+      put('-strange');
+      put('aa-inside', 'read', old, 'aa-other-name');
+      fs.writeFileSync(first('aa-broken'), '{');
+      await store.queryRetryInbox('target-agent');
+
+      expect(fs.readdirSync(path.join(tmpDir, 'store', 'aa'))).toEqual(['aa-old.json']);
+      expect(fs.existsSync(first('aa-old'))).toBe(false);
+      for (const id of [...stays.map(phase => `aa-${phase}`), 'aa-new', '-strange', 'aa-other-name', 'aa-broken']) {
+        expect(fs.existsSync(first(id)), id).toBe(true);
+      }
+    });
+
+    it('finds, changes and lists a moved letter as before, and takes no second copy of it', async () => {
+      const moved = put('ab-moved');
+      fs.appendFileSync(path.join(tmpDir, 'index', 'inbox.jsonl'), `${JSON.stringify({ ...moved.message, from: moved.message.from.agent, to: moved.message.to.agent, phase: 'sent' })}\n`);
+      await store.queryRetryInbox('target-agent');
+      expect(await store.get('ab-moved')).toEqual(moved);
+      expect(await store.exists('ab-moved')).toBe(true);
+      expect(await store.saveIfAbsent(makeEnvelope({ id: 'ab-moved' }))).toBe(false);
+      await store.save(makeEnvelope({ id: 'ab-moved' }));
+      const changed = { ...moved, message: { ...moved.message, subject: 'changed on the shelf' } };
+      await store.updateEnvelope(changed);
+      expect(await store.queryInbox('target-agent')).toEqual([changed]);
+      expect(await store.queryInbox('target-agent', { limit: 5 })).toEqual([changed]);
+      expect(fs.existsSync(first('ab-moved'))).toBe(false);
+      expect(fs.existsSync(shelf('ab-moved'))).toBe(true);
+
+      await store.deadLetter('ab-moved', 'fixture retirement');
+      expect(await store.get('ab-moved')).toBeNull();
+      expect(await store.isDeadLettered('ab-moved')).toBe(true);
+    });
+
+    it('a letter read, changed or listed during its move is whole and in one place', async () => {
+      const moved = put('ac-moving');
+      const real = fs.promises.rename;
+      let go!: () => void;
+      const gate = new Promise<void>((resolve) => { go = resolve; });
+      let started!: () => void;
+      const moving = new Promise<void>((resolve) => { started = resolve; });
+      vi.spyOn(fs.promises, 'rename').mockImplementationOnce(async (from, to) => { started(); await gate; return real(from, to); });
+      const pass = store.queryRetryInbox('target-agent');
+      await moving;
+      const changed = { ...moved, message: { ...moved.message, subject: 'changed meanwhile' } };
+      const change = store.updateEnvelope(changed);
+      const read = store.get('ac-moving');
+      const list = store.queryInbox('target-agent');
+      go();
+      await Promise.all([pass, change]);
+      expect(await read).toEqual(changed);
+      expect((await list).map(e => e.message.id)).toEqual(['ac-moving']);
+      expect(fs.existsSync(first('ac-moving'))).toBe(false);
+      expect(JSON.parse(fs.readFileSync(shelf('ac-moving'), 'utf8'))).toEqual(changed);
+    });
+
+    it('a move never replaces a file that is there already', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      put('ae-twice');
+      fs.mkdirSync(path.dirname(shelf('ae-twice')));
+      fs.writeFileSync(shelf('ae-twice'), 'the other one');
+      await store.queryRetryInbox('target-agent');
+      expect(fs.readFileSync(shelf('ae-twice'), 'utf8')).toBe('the other one');
+      expect(fs.existsSync(first('ae-twice'))).toBe(true);
+    });
+
+    it('a refused move leaves the letter where it is, and a change that waited is written there', async () => {
+      const kept = put('ad-kept');
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      let change: Promise<void> | undefined;
+      const changed = { ...kept, message: { ...kept.message, subject: 'changed meanwhile' } };
+      vi.spyOn(fs.promises, 'rename').mockImplementationOnce(async () => {
+        change = store.updateEnvelope(changed);
+        throw Object.assign(new Error('refused'), { code: 'EACCES' });
+      });
+      expect(await store.queryRetryInbox('target-agent')).toEqual([]);
+      await change;
+      expect(await store.get('ad-kept')).toEqual(changed);
+      expect(fs.existsSync(first('ad-kept'))).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+  });
+
   // ── Initialization ──────────────────────────────────────────────
 
   describe('initialization', () => {

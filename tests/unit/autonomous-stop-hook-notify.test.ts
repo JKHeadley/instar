@@ -137,6 +137,28 @@ describe('Layer A — notify_terminal_stop functional delivery (real extracted f
     expect(out).toContain('✅ done');
   });
 
+  // The words are those of the reply script itself; its other lines can quote the message and must not be kept.
+  it.each([
+    ['arrived', '', 'echo "Sent 42 chars to topic $1"'],
+    ['not-sent', 'B28_ANSWERED_BEFORE', 'echo "ADVISORY — not sent yet, and the decision is YOURS" >&2; echo "  Rule: B28_ANSWERED_BEFORE" >&2; echo "  Issue: the made-up fair" >&2; exit 1'],
+    ['not-sent', 'HTTP 400', 'echo "Failed (HTTP 400): the made-up fair" >&2; exit 1'],
+    ['not-sent', 'duplicate', 'echo "NOT SENT — suppressed duplicate for topic $1; an identical message was already delivered"; exit 1'],
+    ['uncertain', 'HTTP 500', 'echo "Failed (HTTP 500): the made-up fair" >&2; exit 1'],
+    ['uncertain', 'HTTP 409', 'echo "Failed (HTTP 409): the made-up fair" >&2; exit 1'],
+    ['uncertain', 'HTTP 403', 'echo "Failed (HTTP 403): the made-up fair" >&2; echo "  (also: recovery queue persistence could not be verified; message was NOT reported as queued)" >&2; exit 1'],
+    ['uncertain', 'HTTP 408', 'echo "AMBIGUOUS (HTTP 408): server timed out" >&2'],
+    ['uncertain', '', 'echo "HELD — not delivered yet." >&2; exit 1'],
+    ['uncertain', '', 'exit 1'],
+  ])('the last text that is %s (%s) leaves one line without its words, and is sent once (case %#)', (result, reason, answer) => {
+    fs.writeFileSync(path.join(tmp, '.instar', 'scripts', 'telegram-reply.sh'), `#!/bin/bash\necho sent >> "${recorded}"; cat >/dev/null\n${answer}\n`);
+    runHelper({ REPORT_TOPIC: '1348', REPORT_CHANNEL: 'telegram', RUN_GOAL: 'x', RUN_ID: 'run-made-up' }, 'the made-up fair is planned');
+    const log = path.join(tmp, 'logs', 'autonomous-stop-text.jsonl');
+    const lines = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
+    expect(lines.map((l) => JSON.parse(l))).toEqual([{ ts: expect.any(String), topic: '1348', runId: 'run-made-up', result, reason }]);
+    expect(lines.join()).not.toContain('fair');
+    expect(fs.readFileSync(recorded, 'utf8')).toBe('sent\n');
+  });
+
   it('is a no-op (no delivery) when there is no report topic', () => {
     runHelper({ REPORT_TOPIC: '', REPORT_CHANNEL: 'telegram', RUN_GOAL: 'x' }, 'should not send');
     expect(fs.existsSync(recorded)).toBe(false);

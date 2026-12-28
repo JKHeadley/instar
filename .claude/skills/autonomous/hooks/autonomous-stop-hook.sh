@@ -284,6 +284,7 @@ fm_get_raw() {
 
 # hook-capability: AUTONOMOUS_EXPLICIT_DEADLINE
 # hook-capability: ONE_STOP_MESSAGE — a stuck run says one thing once: the one decision or thing it needs.
+# hook-capability: STOP_TEXT_RESULT — whether the last text of a run arrived stands in a log.
 # BSD date rejects fractional seconds. Preserve the UTC offset while
 # normalizing persisted RFC 3339 timestamps for its %z parser.
 iso8601_epoch() {
@@ -470,7 +471,18 @@ notify_terminal_stop() {
   elif [[ -x ".claude/scripts/telegram-reply.sh" ]]; then script=".claude/scripts/telegram-reply.sh"
   fi
   [[ -z "$script" ]] && return 0
-  printf '%s\n' "$msg" | "$script" "$REPORT_TOPIC" >/dev/null 2>&1 || true
+  local out
+  out=$(printf '%s\n' "$msg" | "$script" "$REPORT_TOPIC" 2>&1) || true
+  # Only a record: the end of the run never waits for it and nothing is sent again. The script's words
+  # may quote the message, and a server error is no proof that nothing was sent. So only the outcome, the name of the rule and the status number are kept.
+  local result="uncertain" why
+  if grep -E '^(AMBIGUOUS|MAY ALREADY BE DELIVERED|HELD|QUEUED|Queued for recovery|NOT DELIVERED|Failed \(HTTP 409|  \(also: recovery queue)' <<<"$out" >/dev/null; then :
+  elif grep -E '^(Sent [0-9]+ chars|DELIVERED)' <<<"$out" >/dev/null; then result="arrived"
+  elif grep -E '^(NOT SENT|BLOCKED|ADVISORY|FILED|Failed \(HTTP 4)' <<<"$out" >/dev/null; then result="not-sent"; fi
+  why=$(sed -nE -e 's/^ *Rule: ([A-Z][A-Z0-9_]*)$/\1/p' -e 's/^NOT SENT — suppressed duplicate.*/duplicate/p' -e 's/^[A-Za-z ]*\((HTTP [0-9]+).*/\1/p' <<<"$out" | sed -n 1p) || true
+  mkdir -p logs 2>/dev/null || true
+  jq -nc --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg topic "$REPORT_TOPIC" --arg run "${RUN_ID:-}" --arg result "$result" --arg why "$why" \
+    '{ts:$ts,topic:$topic,runId:$run,result:$result,reason:$why}' >> logs/autonomous-stop-text.jsonl 2>/dev/null || true
 }
 
 # SCOPE_ACCRETION — run-end reporting (R44): EVERY terminal exit surface calls

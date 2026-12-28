@@ -46,3 +46,43 @@ describe('My parts here', () => {
     expect(await openSheet(null)).toContain('Can’t tell: off.');
   });
 });
+
+describe('a link that names one computer', () => {
+  let dom: JSDOM;
+  afterEach(() => { dom?.window.close(); vi.unstubAllGlobals(); });
+
+  async function arrive(hash: string) {
+    dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: `http://localhost:4040/dashboard/console/${hash}` });
+    for (const [k, v] of Object.entries({ window: dom.window, document: dom.window.document, location: dom.window.location, history: dom.window.history, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) })) vi.stubGlobal(k, v);
+    vi.resetModules();
+    const { renderMachines } = await import('../../dashboard/console/machines.js');
+    const machines = [{ machineId: 'm-1', nickname: 'Cellar', isSelf: true, online: true }, { machineId: 'm&2', nickname: 'Attic', online: false }];
+    const get = async (url: string) => (url === '/pool' ? { ok: true, data: { enabled: true, machines } } : { ok: false, reason: 'off' });
+    const doc = dom.window.document;
+    await renderMachines(doc.querySelector('main'), { get });
+    return { doc, again: () => renderMachines(doc.querySelector('main'), { get }) };
+  }
+  const sheets = (doc: Document) => [...doc.querySelectorAll('.sheet-body')].length;
+
+  it('opens that computer once, and a refresh does not open it again', async () => {
+    const { doc, again } = await arrive('#/capacity/machines?m=m%262');
+    expect(sheets(doc)).toBe(1);
+    expect(doc.body.textContent).toContain('Open Attic');
+    expect(dom.window.location.hash).toBe('#/capacity/machines');
+    for (const s of doc.querySelectorAll('.sheet-body')) s.remove();
+    await again();
+    expect(sheets(doc)).toBe(0);
+  });
+
+  it('a computer that is gone: the list stays and says so', async () => {
+    const { doc } = await arrive('#/capacity/machines?m=m-9');
+    expect(sheets(doc)).toBe(0);
+    expect(doc.querySelectorAll('.machine-card').length).toBe(2);
+    expect(doc.body.textContent).toContain('That computer is no longer listed.');
+  });
+
+  it('the links of a stopped repair and of a lost permission open no sheet', async () => {
+    expect(sheets((await arrive('#/capacity/machines?ack=m-1')).doc)).toBe(0);
+    expect(sheets((await arrive('#/capacity/machines?fix=desktop-permission&m=m-1')).doc)).toBe(0);
+  });
+});
