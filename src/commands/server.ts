@@ -8669,6 +8669,12 @@ export async function startServer(options: StartOptions): Promise<void> {
       {
         const { forwardedDeliveryHistoryTopic } = await import('../messaging/telegram-origin/ForwardedDeliveryHistory.js');
         const { recoveredForwardProvenance } = await import('../messaging/telegram-origin/OriginForwardToHolder.js');
+        // A late reply names the person's message it was written after, from this machine's own log only.
+        const { followedMessageInLog } = await import('../messaging/telegram-origin/ForwardedDeliveryHistory.js');
+        telegramOriginBoot.runtime.options.followedMessage = (destination, firstPreparedAt) => {
+          const chats = originTelegramConfig.config as { chatId?: unknown; issuesChatId?: unknown };
+          return followedMessageInLog(telegram, { mainChatId: chats.chatId, issuesChatId: chats.issuesChatId }, destination, firstPreparedAt, (config as { timezone?: string }).timezone);
+        };
         telegramOriginBoot.runtime.options.onForwardedDelivered = row => {
           if (!telegram) return;
           const chats = originTelegramConfig.config as { chatId?: unknown; issuesChatId?: unknown };
@@ -37530,6 +37536,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 onOwnerVerdict: (verdictRow, verdict) => runtime.handOwnerVerdict(verdictRow, verdict),
                 onOwnerUnstatedSettled: unstatedRow => runtime.handOwnerUnstated(unstatedRow),
                 onLateUnmarked: operationId => runtime.countLateUnmarked(operationId),
+                followedMessage: firstPreparedAt => runtime.options.followedMessage?.(row.destination, firstPreparedAt) ?? null,
                 // native-conversation-forwarded-advisory item 3 — the holder handed it back with an advisory.
                 markAdvisory: (operationId, verdict) => runtime.store.markForwardAdvisory({ operationId, verdict: verdict as unknown as Record<string, unknown> }),
                 onAdvisory: advisoryRow => runtime.handAdvisory(advisoryRow),

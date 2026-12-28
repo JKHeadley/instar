@@ -23,7 +23,8 @@ import { classifyOperationOutcome, failureCause, suppressionReason } from './Ori
 import type { FailureCause, SuppressionReason } from './OriginOperationOutcome.js';
 import type { OriginSendPolicyInput } from './OriginSendPolicy.js';
 import type { TelegramOriginRecord } from './types.js';
-import { LATE_REPLY_THRESHOLD_MS, isStaleRelease, lateRecoveredReplyNotice } from './SessionDeliveryNotice.js';
+import { LATE_REPLY_THRESHOLD_MS, isStaleRelease, lateRecoveredReplyNotice, sentLateLine } from './SessionDeliveryNotice.js';
+import type { FollowedMessage } from './SessionDeliveryNotice.js';
 export { STALE_HELD_RELEASE_MS } from './SessionDeliveryNotice.js';
 import { readPolicyVerdict } from './OriginPolicyVerdict.js';
 import type { PolicyVerdict } from './OriginPolicyVerdict.js';
@@ -656,6 +657,8 @@ export interface ForwardRecoveryDeps {
   onOwnerUnstatedSettled?: (row: HeldOperationRow) => Promise<void> | void;
   /** §3a item 2 — a late reply that could not be marked (counted `lateUnmarked`). */
   onLateUnmarked?: (operationId: string) => Promise<void> | void;
+  /** The person's message this reply was written after; read once, when the reply is marked. */
+  followedMessage?: (firstPreparedAt: number) => FollowedMessage | null;
   /** native-conversation-forwarded-advisory item 3 — record the holder's advisory on this machine's row
    * (keeps the text, takes it out of both delivery selections). */
   markAdvisory?: (operationId: string, verdict: PolicyVerdict) => Promise<boolean>;
@@ -693,6 +696,14 @@ function sealedPolicyInput(operation: OriginPreparedBotOperation): OriginSendPol
     const request = JSON.parse(operation.admission.children[0]?.materializations[0]?.requestJson ?? 'null') as { policy?: OriginSendPolicyInput } | null;
     return request?.policy && typeof request.policy.text === 'string' ? request.policy : null;
   } catch { return null; }
+}
+
+/** The late line sealed into a marked reply, or null when it carries none. */
+function sealedLateLine(operation: OriginPreparedBotOperation, firstPreparedAt: number, lateMarkedAt: number): string | null {
+  try {
+    const request = JSON.parse(operation.admission.children[0]?.materializations[0]?.requestJson ?? 'null') as { body?: unknown } | null;
+    return request ? sentLateLine(request, firstPreparedAt, lateMarkedAt) : null;
+  } catch { return null; /* @silent-fallback-ok: an unreadable copy keeps the line without a message. */ }
 }
 
 /** §4.2 — recovery re-forwards the SAME operation while the holder is
@@ -803,11 +814,16 @@ export async function recoverForwardedHold(deps: ForwardRecoveryDeps, row: HeldO
     const recorded = operation.record.producerKind === 'session' && operation.record.originMachineId === deps.lease.selfMachineId;
     const replacement = recorded && row.deadlineAt > now
       ? { record: operation.record, policyInput, firstPreparedAt: first, deadlineAt: row.deadlineAt, maxParts: Math.max(1, operation.admission.children.length) } : undefined;
-    // A row already marked keeps its line on every successor (rebuilt at the time it
-    // was sealed, so "more than N" is unchanged); a newly late one is marked now.
+    // A row already marked keeps its line on every successor (read from its own sealed
+    // text, or rebuilt at the time it was sealed, so "more than N" is unchanged); a newly
+    // late one is marked now. The longer line that names a message is tried first and never
+    // costs the mark: when it does not fit, the short one follows.
     const markAt = row.lateMarkedAt ?? (wantMark ? now : null);
-    const line = markAt !== null && replacement ? lateRecoveredReplyNotice(first, markAt) : null;
-    if (line) {
+    const plain = markAt !== null && replacement ? lateRecoveredReplyNotice(first, markAt) : null;
+    const named = markAt === null || !plain ? null : row.lateMarkedAt ? sealedLateLine(operation, first, markAt)
+      : lateRecoveredReplyNotice(first, markAt, deps.followedMessage?.(first) ?? null);
+    for (const line of new Set([named, plain])) {
+      if (!line) continue;
       try {
         const next = await prepareFor(holder, { ...base, text: `${line}\n\n${detail.text}`, replacement }, true);
         return { next, carrier: { firstPreparedAt: first, lateMarkedAt: markAt } };

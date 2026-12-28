@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-a-late-answer-names-the-message-it-follows",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T10:37:37.637Z",
+  "artifactPath": "upgrades/side-effects/group-a-late-answer-names-the-message-it-follows.md",
+  "artifactSha256": "e13fc4cec00494721a25871c0a00e3d147b450845835d1ea040c194d52d15828",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/messaging/telegram-origin/ForwardedDeliveryHistory.ts",
+    "src/messaging/telegram-origin/OriginForwardToHolder.ts",
+    "src/messaging/telegram-origin/SessionDeliveryNotice.ts",
+    "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+    "tests/e2e/telegram-origin-causal-retire-alive.test.ts",
+    "tests/unit/telegram-origin/forwarded-delivery-history.test.ts",
+    "tests/unit/telegram-origin/held-reply-causal-retire.test.ts",
+    "tests/unit/telegram-origin/session-delivery-notice.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About ninety lines in one existing module and two short calls. It adds words to a line that exists already and decides nothing about sending. The exact wording and the design were agreed with three other sessions before the code was read.",
+  "eli16Path": "upgrades/side-effects/a-late-answer-names-the-message-it-follows.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-late-answer-names-the-message-it-follows.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4b0980f3b73dceb9c8e23a4550f8ca7cbe595c487a80a12243fc4634fa413d3e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T10:37:39.013Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

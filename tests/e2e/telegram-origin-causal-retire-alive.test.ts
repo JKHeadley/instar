@@ -58,6 +58,10 @@ describe('held replies are ended only for a cause (production init path, one mac
     // The server wires the session-line injector (server.ts); here it records what the session sees.
     const lines: string[] = [];
     runtime.options.injectSessionLine = (_binding, text) => { lines.push(text); return true; };
+    // The server also wires the lookup in the conversation's log and the history row (server.ts).
+    const recorded: string[] = [];
+    runtime.options.followedMessage = destination => destination.topicId === '42' ? { words: 'Please check the new page', at: Date.now() - 21 * MIN } : null;
+    runtime.options.onRecoveredMessage = input => { recorded.push(input.text); };
     await vi.waitFor(() => { runtime.service.options.display({ accountId: '123', chatId: '-100123', topicId: '42' }); }, { timeout: 20_000, interval: 100 });
 
     const app = express(); app.use(express.json());
@@ -89,7 +93,9 @@ describe('held replies are ended only for a cause (production init path, one mac
 
     await runtime.recoverHeld();
     expect(sent).toHaveLength(2);
-    expect(sent[1].text).toMatch(/^Late reply, written more than 20 minutes ago and held up in delivery\. It answers an earlier message:\n\nHere is the full answer you asked for\./);
+    expect(sent[1].text).toMatch(/^Late reply, written more than 20 minutes ago and held up in delivery\. It follows the message \u201cPlease check the new page\u201d:\n\nHere is the full answer you asked for\./);
+    // History keeps the line the person received.
+    expect(recorded).toEqual([expect.stringMatching(/^Late reply, .*It follows the message \u201cPlease check the new page\u201d:\n\nHere is the full answer/)]);
     // The original is superseded by its marked replacement, which was accepted.
     const original = await runtime.store.getOperation(reply.record.operationId);
     expect(original?.operation?.state).toBe('superseded');
