@@ -233,7 +233,8 @@ export function isDashboardCredentialRoute(method: string, reqPath: string): boo
 }
 
 export function bearerMatches(req: { headers: Record<string, unknown> }, authToken: string | undefined): boolean {
-  if (!authToken) return true;
+  if (authToken == null || authToken === '') return true;
+  if (typeof authToken !== 'string') return false;
   const header = req.headers.authorization;
   if (typeof header !== 'string' || !header.startsWith('Bearer ')) return false;
   const token = header.slice(7);
@@ -320,7 +321,7 @@ export function authMiddleware(
     const resolvedToken = typeof authToken === 'function' ? authToken() : authToken;
 
     // Skip auth if no token configured
-    if (!resolvedToken) {
+    if (resolvedToken == null || resolvedToken === '') {
       next();
       return;
     }
@@ -553,7 +554,7 @@ export function authMiddleware(
     // View routes support signed URLs for browser access (see ?sig= below)
     if (req.path.startsWith('/view/') && req.method === 'GET') {
       const sig = typeof req.query.sig === 'string' ? req.query.sig : null;
-      if (sig && verifyViewSignature(req.path, sig, resolvedToken)) {
+      if (sig && typeof resolvedToken === 'string' && verifyViewSignature(req.path, sig, resolvedToken)) {
         next();
         return;
       }
@@ -607,6 +608,13 @@ export function authMiddleware(
         });
       }
       next();
+      return;
+    }
+
+    // A configured key that could not be read is a server fault. The reply
+    // script queues a 503 for recovery. Independent credentials ran above.
+    if (typeof resolvedToken !== 'string') {
+      res.status(503).json({ error: 'agent-key-unavailable' });
       return;
     }
 

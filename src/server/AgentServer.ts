@@ -732,7 +732,7 @@ export class AgentServer {
   }
 
   private currentDashboardPinMark(): string | null {
-    if (this.dashboardPinVersion === 'graph-owner-policy-uninitialized' || !this.config.dashboardPin || !this.config.authToken || !this.dashboardPinVersion) return null;
+    if (this.dashboardPinVersion === 'graph-owner-policy-uninitialized' || !this.config.dashboardPin || !this.config.authToken || typeof this.config.authToken !== 'string' || !this.dashboardPinVersion) return null;
     let generation: string;
     try { generation = readDashboardPinGenerationHead(this.config.stateDir) ?? 'first'; } catch { return null; } // @silent-fallback-ok — unreadable refuses this use; nothing ends
     return createHmac('sha256', this.config.authToken).update(`dashboard-pin\n${this.dashboardPinVersion}\n${generation}`).digest('base64url');
