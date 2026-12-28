@@ -25,6 +25,8 @@ import { TopicProfileWriteSurface, type ProfileWriteRegime } from '../../src/cor
 import { ProfileConfirmSlots } from '../../src/core/topicProfileIngress.js';
 import { SpawningTopicsRegistry } from '../../src/core/SpawningTopicsRegistry.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
+import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import {
   NewTopicDefaultStore,
   createSpawnForTopic,
@@ -115,6 +117,9 @@ function build(opts: {
     },
     sendToTopic: async (topicId: number, text: string) => { h.sent.push({ topicId, text }); return {}; },
     createAttentionItem: async (item: unknown) => { h.attentionItems.push(item); return item; },
+    // The adapter's own code decides who may set a new topic's start settings.
+    handleTopicCreated: TelegramAdapter.prototype.handleTopicCreated,
+    isAuthorized: (id: number) => id === 777,
   };
   const spawnDep = async (topicId: number, name: string): Promise<string> => {
     h.order.push('spawn');
@@ -264,6 +269,44 @@ describe('POST /topic-profile/new-topic-default', () => {
       await request(h.app).post('/topic-profile/new-topic-default').set('X-Instar-Request', '1').send({ framework: 'claude-code' }).expect(200);
     }
     await request(h.app).post('/topic-profile/new-topic-default').set('X-Instar-Request', '1').send({ framework: 'claude-code' }).expect(429);
+  });
+});
+
+describe('a topic made in Telegram itself starts on the default saved here', () => {
+  beforeEach(() => { ProcessIntegrity.reset(); ProcessIntegrity.initialize('1.3.49', null); });
+  afterEach(() => { ProcessIntegrity.reset(); });
+  const saved = { framework: 'codex-cli' as const, model: null, updatedAt: 't', updatedBy: 'api-token' };
+  const notice = (h: Harness, body: Record<string, unknown>) => request(h.app).post('/internal/telegram-forward')
+    .send({ topicId: 700, text: '', topicName: 'Garden', topicRenamed: false, nameOnly: true, createdByUserId: 777, ...body });
+
+  it('has the default when the creation notice is answered, counted, without an extra line', async () => {
+    const h = build();
+    new NewTopicDefaultStore(stateDir).write(saved);
+    await notice(h, {}).expect(200);
+    expect(h.store.resolve(700)).toMatchObject({ framework: 'codex-cli', updatedBy: 'system:new-topic-default' });
+    expect(h.resolver.resolve(700).framework).toBe('codex-cli');
+    expect(h.audits).toContainEqual(expect.objectContaining({ type: 'creation-seed', outcome: 'seeded', topic: '700' }));
+    expect([h.disclosures, h.sent]).toEqual([[], []]);
+    const opt = await request(h.app).get('/topic-profile/options').expect(200);
+    expect(opt.body.newTopicDefault.seedsSinceBoot).toBe(1);
+  });
+
+  it('keeps a choice that is already recorded for the topic', async () => {
+    const h = build();
+    new NewTopicDefaultStore(stateDir).write(saved);
+    await h.store.mutateIfAbsent('700', { framework: 'claude-code', updatedBy: 'person' });
+    await notice(h, {}).expect(200);
+    expect(h.store.resolve(700)).toMatchObject({ framework: 'claude-code', updatedBy: 'person' });
+  });
+
+  it('writes nothing without a saved default, for a rename, for a stranger or without a maker', async () => {
+    const h = build();
+    await notice(h, {}).expect(200);
+    new NewTopicDefaultStore(stateDir).write(saved);
+    await notice(h, { topicRenamed: true }).expect(200);
+    await notice(h, { createdByUserId: 9 }).expect(200);
+    await notice(h, { createdByUserId: undefined }).expect(200);
+    expect(h.store.resolve(700)).toBeNull();
   });
 });
 
