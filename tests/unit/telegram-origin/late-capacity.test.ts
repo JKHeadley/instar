@@ -2,6 +2,9 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { OriginBotTransport } from '../../../src/messaging/telegram-origin/TelegramOriginService.js';
 import { OriginCapacityUnavailable, ORIGIN_CAPACITY_TTL_MS } from '../../../src/messaging/telegram-origin/OriginEgressCapacity.js';
 import { ORIGIN_PERMIT_ATTEMPTS, consumeOriginLocalRefusal } from '../../../src/messaging/telegram-origin/OriginBotEgress.js';
+import { classifyOperationOutcome } from '../../../src/messaging/telegram-origin/OriginOperationOutcome.js';
+import { originSendPolicyInput } from '../../../src/messaging/telegram-origin/OriginSendPolicy.js';
+import { retirementItemReason, retirementSessionLine } from '../../../src/messaging/telegram-origin/SessionDeliveryNotice.js';
 import { compileOriginWorker } from '../../helpers/telegramOriginStore.js';
 import { lateCapacityHarness } from '../../helpers/telegramLateCapacity.js';
 
@@ -92,6 +95,60 @@ describe('ordinary capacity acquired at the network boundary', () => {
     expect(row.attempts).toHaveLength(1);
     expect(row.attempts[0]).toMatchObject({ phase: 'dispatched', outcome: 'accepted' });
     expect(row.operation?.operationId).toBe(JSON.parse(row.record.envelopeJson).operationId);
+  });
+
+  it.each([['the retry alone', false], ['the same text sent again before the retry', true]] as const)(
+    'delivers a send that lost its claim before the start exactly once: %s', async (_name, sentAgain) => {
+      const h = await harness();
+      const mark = h.runtime.store.markDispatched.bind(h.runtime.store);
+      vi.spyOn(h.runtime.store, 'markDispatched').mockImplementationOnce(async input => {
+        await h.runtime.store.reapAbandoned(Date.now() + 60_001); // this holder wakes after its claim ran out
+        return mark(input);
+      });
+      await expect(h.send()).rejects.toMatchObject({ reason: 'stale-dispatch-fence' });
+      expect(h.network).not.toHaveBeenCalled();
+      if (sentAgain) expect((await h.send()).ok).toBe(true);
+      await h.runtime.recoverHeld();
+      await h.runtime.recoverHeld();
+      expect(h.network).toHaveBeenCalledTimes(1);
+      const ends = (await h.runtime.store.listOrigins()).records.map(row => `${row.operation?.state} ${row.operation?.holdReason ?? ''}`.trim()).sort();
+      expect(ends).toEqual(sentAgain ? ['accepted', 'suppressed stale-hold-handed-back'] : ['accepted']);
+    });
+
+  // A reply whose sender ends after it took the claim and reserved the text, before the start.
+  async function stuckBeforeStart(h: Awaited<ReturnType<typeof harness>>, text: string) {
+    const operation = await h.runtime.service.runWithSessionToken(h.sessionToken, async () => {
+      const prepared = h.runtime.service.prepareBot({ method: 'sendMessage', accountId: '123',
+        params: { chat_id: '-100123', message_thread_id: 42, text }, policyInput: originSendPolicyInput(text) });
+      await h.runtime.service.admit(prepared); return prepared;
+    });
+    const child = operation.admission.children[0];
+    const claim = await h.runtime.store.claim({ childId: child.childId, materializationId: child.materializations[0].materializationId, ownerBootId: 'ended-boot', leaseMs: 60_000 });
+    if (claim.status !== 'claimed') throw new Error('claim missing');
+    await h.runtime.service.reservePreparedContent(operation, claim.child.claimToken, async () => undefined);
+    await h.runtime.store.reapAbandoned(Date.now() + 60_001);
+    return operation.record.operationId;
+  }
+
+  it('sends a reply whose sender ended after reserving its text, once, past its own reservation', async () => {
+    const h = await harness(); const operationId = await stuckBeforeStart(h, 'An answer that got stuck.');
+    await h.runtime.recoverHeld(); await h.runtime.recoverHeld();
+    expect(h.network).toHaveBeenCalledTimes(1);
+    expect((await h.runtime.store.getOperation(operationId))?.operation?.state).toBe('accepted');
+  });
+
+  it('hands a stuck reply back to its author when a newer reply arrived first', async () => {
+    const h = await harness(); const operationId = await stuckBeforeStart(h, 'An answer that got stuck.');
+    expect((await h.send()).ok).toBe(true);
+    await h.runtime.recoverHeld(); await h.runtime.recoverHeld();
+    expect(h.network).toHaveBeenCalledTimes(1);
+    const audit = await h.runtime.store.getOperation(operationId);
+    expect(audit?.operation).toMatchObject({ state: 'suppressed', holdReason: 'stale-hold-handed-back' });
+    expect(await h.runtime.store.getRetirement(operationId)).toMatchObject({ cause: 'overtaken' });
+    expect(classifyOperationOutcome(operationId, audit, [])).toMatchObject({ outcome: 'not-delivered', detail: expect.stringContaining('a newer reply arrived first') });
+    expect(retirementSessionLine({ operationId, ageMs: 60_000, reason: 'stale-hold-handed-back', cause: 'overtaken' })).toContain('a newer reply reached this conversation first');
+    expect(retirementItemReason({ reason: 'stale-hold-handed-back', cause: 'overtaken' })).toBe('it got stuck before it was sent, and a newer reply reached this conversation before it');
+    expect(retirementItemReason({ reason: 'stale-hold-handed-back', cause: 'queued-unsent' })).toContain('waited too long');
   });
 
   it('does not acquire capacity when durable dispatch marking refuses', async () => {

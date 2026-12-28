@@ -8752,11 +8752,8 @@ export async function startServer(options: StartOptions): Promise<void> {
         const uncertain = (prior?.uncertain ?? false) || input.uncertain;
         const causes = new Set([...(prior?.causes ?? []), `${input.reason}:${input.cause ?? ''}`]);
         const where = input.topicId ? topicRef(input.topicId) : 'a conversation';
-        const why = causes.size > 1 || input.mixedCauses ? 'they waited too long to send without a check, or were stopped on request'
-          : input.reason === 'retired-by-operator' ? 'it was stopped on request'
-          : input.cause === 'parked-at-startup' ? 'it was written while the server was restarting and waited too long to send without a check'
-          : input.cause === 'queued-unsent' ? 'the server queued it without sending and it waited too long to send without a check'
-          : 'it was held while another machine was sending and waited too long to send without a check';
+        const { retirementItemReason } = await import('../messaging/telegram-origin/SessionDeliveryNotice.js');
+        const why = retirementItemReason({ reason: input.reason, cause: input.cause, mixed: causes.size > 1 || input.mixedCauses === true });
         // An uncertain reply may already be with the user: the wording never says "not sent" for it
         // and asks for a check before any resend.
         const one = count === 1;

@@ -168,7 +168,8 @@ export function classifyOperationOutcome(operationId: string, audit: OriginAudit
       if (prior === 'outcome-unknown' || prior === 'local-sent') return { operationId, outcome: 'unknown', safeToResend: false, source: 'origin-store', messageIds, state, reason,
         detail: 'It may have arrived before it was retired. Do not resend.' };
       if (retiredAs === 'stale-hold-handed-back') return { operationId, outcome: 'not-delivered', safeToResend: true, source: 'origin-store', messageIds, state, reason,
-        detail: 'Not sent: it waited longer than 30 minutes and was handed back to the session that wrote it. Send it again only if it is still right.' };
+        detail: holdDetail?.retireCause === 'overtaken' ? 'Not sent: it got stuck before it left and a newer reply arrived first. It was handed back to the session that wrote it. Send it again only if it is still right.'
+          : 'Not sent: it waited longer than 30 minutes and was handed back to the session that wrote it. Send it again only if it is still right.' };
       return { operationId, outcome: 'not-delivered', safeToResend: false, source: 'origin-store', messageIds, state, reason,
         detail: 'Not sent: retired by the operator. Do not resend unless asked.' };
     }
