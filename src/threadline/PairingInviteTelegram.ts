@@ -66,9 +66,13 @@ export interface InviteTelegramDeps {
    * The topic each invite belongs to (spec §11.8): where it was made (inviter) or forwarded
    * (recipient). Notices go there first, then to `operatorTopicId`.
    */
-  topics?: { get(iid: string): number | undefined; set(iid: string, topicId: number, role: 'inviter' | 'recipient', exp: string, messageId?: number): void; outcomeAnchor?(iid: string, topicId: number): string | undefined };
+  topics?: { get(iid: string): number | undefined; set(iid: string, topicId: number, role: 'inviter' | 'recipient', exp: string, messageId?: number): void; outcomeAnchor?(iid: string, topicId: number): string | undefined;
+    /** The owner's own-agent tap, kept over a restart (§11.6). False when it could not be saved. */
+    keepOwnAgentTap?(iid: string, ownerUserId: number): boolean; ownAgentTaps?(): Array<{ iid: string; exp: string; by: number }> };
   /** This agent's own invite while it is still open, or null (for recognising an invite the agent posted). */
   ownOpenInvite?: (iid: string) => { exp: string } | null;
+  /** This agent's invites that wait for its owner's Finish now: accepted, undecided, unexpired, no second accept. */
+  waitingFinishes?: () => Array<{ iid: string; claimedAgent: string; claimedOwner: string }>;
   /**
    * A pairing notice that could not reach the operator (no topic at all, or the send failed). Wired
    * to DegradationReporter: never a silent return or an empty catch (spec §11.8).
@@ -100,6 +104,7 @@ export interface InviteTelegramDeps {
 }
 
 const RESTART_NOTICE_RETRY_MS = 60_000;
+const FINISH_ASKED_AGAIN = 'I restarted, so the buttons of my earlier question no longer work. Here it is again. ';
 
 /** "Tue, 3:40 PM PDT" in the operator's zone when known and valid, else "Tue 22:40 UTC". */
 export function formatExpiry(exp: string, timeZone?: string): string {
@@ -165,6 +170,8 @@ export const NOT_OWNER_DASHBOARD_LINE = 'The person who approves new connections
 export const OWN_AGENT_PROMPT = 'If this invite is for another of your own agents, tap below. When that agent accepts, I\'ll finish the pairing by myself, so the only tap left is Approve on your other agent. Only tap it if you will forward the invite to your own agent.';
 export const OWN_AGENT_BUTTON = 'It\'s one of my agents';
 export const OWN_AGENT_DONE = 'Got it: when your other agent accepts this invite, I\'ll finish the pairing by myself and tell you here.';
+/** Added when the tap could not be saved: nothing is promised beyond this run. */
+export const OWN_AGENT_NOT_KEPT = ' If I restart before that, I\'ll ask you instead.';
 
 /**
  * Who may approve a pairing in Telegram (spec §6.1 "the agent's configured operator user id").
@@ -221,12 +228,74 @@ export class PairingInviteTelegram {
   private deliveringRestartNotices = false;
   private readonly tapLinkPostedAt = new Map<string, number>();
   private readonly approvalPrompts = new Map<string, ApprovalPrompt>();
+  /** Finish questions put since this start: their buttons live, so they are not asked again. */
+  private readonly finishAsked = new Set<string>();
 
   constructor(private readonly deps: InviteTelegramDeps) {
     this.now = deps.now ?? (() => Date.now());
     deps.events.on('event', (e: InviteEvent) => { void this.onEvent(e); });
     deps.events.on('notice', (n: PairingNotice) => { void this.onNotice(n); });
     if (deps.restartNotices) void this.deliverRestartNotices();
+    // After the caller has finished wiring this object: before that a tap may not read as provable.
+    if (deps.topics?.ownAgentTaps) this.later(() => this.restoreOwnAgentTaps(), 0);
+    if (deps.waitingFinishes) this.later(() => { void this.askWaitingFinishesAgain(); }, RESTART_NOTICE_RETRY_MS);
+  }
+
+  private later(fn: () => void, ms: number): void {
+    (this.deps.schedule ?? ((f: () => void, wait: number) => { setTimeout(f, wait).unref?.(); }))(fn, ms);
+  }
+
+  /**
+   * Repeat the owner's kept own-agent taps through the button's own act (§11.6). Only for today's
+   * owner, while taps can be proven, and for an invite the store still holds open with that same
+   * expiry. Anything else allows nothing: the ordinary Finish question comes.
+   */
+  private restoreOwnAgentTaps(): void {
+    try {
+      if (!this.deps.enforcing()) return;
+      const owner = this.deps.ownerUserId();
+      for (const tap of this.deps.topics?.ownAgentTaps?.() ?? []) {
+        if (owner === undefined || tap.by !== owner) continue;
+        if (this.deps.ownOpenInvite?.(tap.iid)?.exp !== tap.exp || !(Date.parse(tap.exp) > this.now())) continue;
+        this.deps.flow.preauthorizeFinish?.(tap.iid);
+      }
+    } catch (err) {
+      this.reportUndelivered('kept own-agent tap', err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /**
+   * A restart ends the buttons of a Finish question that waits for the owner, so it is asked once more
+   * per start. One that cannot be sent yet is tried again every minute until it is decided or expires.
+   */
+  private async askWaitingFinishesAgain(): Promise<void> {
+    const waiting = () => (this.deps.waitingFinishes?.() ?? []).filter((w) => !this.finishAsked.has(w.iid));
+    try {
+      for (const { iid } of waiting()) {
+        const topic = this.topicFor(iid);
+        const w = waiting().find((x) => x.iid === iid); // looked at again right before asking: an earlier send took time
+        if (!w || topic === undefined || !this.deps.enforcing()) continue;
+        this.finishAsked.add(iid);
+        try {
+          await this.deps.send(topic, FINISH_ASKED_AGAIN + this.finishText(w), this.finishButtons(iid));
+        } catch { this.finishAsked.delete(iid); /* @silent-fallback-ok — tried again in a minute */ }
+      }
+      if (waiting().length) this.later(() => { void this.askWaitingFinishesAgain(); }, RESTART_NOTICE_RETRY_MS);
+    } catch (err) {
+      this.reportUndelivered('finish question after a restart', err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  private finishText(e: { claimedAgent: string; claimedOwner: string }): string {
+    return `The agent that calls itself "${e.claimedAgent}"${e.claimedOwner ? `, which says it belongs to ${e.claimedOwner}` : ''} accepted your pairing invite. `
+      + 'Finish only if that is who you sent it to.';
+  }
+
+  /** Fresh Finish / Not them buttons; older ones for the same invite stop working. */
+  private finishButtons(iid: string): Array<{ text: string; data: string }> {
+    for (const [token, value] of this.tokens) if (value.iid === iid && (value.step === 'finish' || value.step === 'not-them')) this.tokens.delete(token);
+    const t = this.mint(iid, ['finish', 'not-them']);
+    return [{ text: 'Finish', data: t.finish }, { text: 'Not them', data: t['not-them'] }];
   }
 
   /**
@@ -445,8 +514,9 @@ export class PairingInviteTelegram {
     const failure = r.ok ? '' : unsent
       ? `That didn't work: your answer could not be sent to the other agent. Nothing was paired${askAgain ? '; you can try again below' : ''}.`
       : `That didn't work: ${r.reason}.`;
+    if (r.ok && p.step === 'own-agent' && !this.deps.topics?.keepOwnAgentTap?.(p.iid, Number(c.fromUserId))) done['own-agent'] += OWN_AGENT_NOT_KEPT;
     await this.deps.answer(c.callbackQueryId, r.ok ? done[p.step] : failure);
-    if (r.ok && p.step === 'own-agent') await this.post(p.iid, OWN_AGENT_DONE, 'own-agent confirmation');
+    if (r.ok && p.step === 'own-agent') await this.post(p.iid, done['own-agent'], 'own-agent confirmation');
     if (!r.ok && (p.step === 'approve' || p.step === 'finish')) await this.post(p.iid, failure, `${p.step} failure`, undefined, true);
     // Asked again last, so the buttons stand below; looked at again, because the invite may have been posted anew meanwhile.
     if (unsent && askAgain) {
@@ -534,12 +604,10 @@ export class PairingInviteTelegram {
   private async onEvent(e: InviteEvent): Promise<void> {
     const iid = 'iid' in e ? e.iid : undefined;
     if (e.kind === 'finish-prompt') {
-      const owner = e.claimedOwner ? `, which says it belongs to ${e.claimedOwner}` : '';
-      const text = `The agent that calls itself "${e.claimedAgent}"${owner} accepted your pairing invite. `
-        + `Finish only if that is who you sent it to. Check code (optional): ${e.checkCode}`;
+      const text = `${this.finishText(e)} Check code (optional): ${e.checkCode}`;
+      this.finishAsked.add(e.iid);
       if (this.deps.enforcing()) {
-        const t = this.mint(e.iid, ['finish', 'not-them']);
-        await this.post(iid, text, 'finish prompt', [{ text: 'Finish', data: t.finish }, { text: 'Not them', data: t['not-them'] }]);
+        await this.post(iid, text, 'finish prompt', this.finishButtons(e.iid));
       } else {
         await this.post(iid, `${text} ${this.offLine()} ${this.dashboardLine('Finish it', PAIRING_PAGE_ROUTE)}`, 'finish prompt');
       }

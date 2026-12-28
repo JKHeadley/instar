@@ -4,7 +4,8 @@
  * Pairing notices go to the topic where the invite was made (inviter) or forwarded (recipient), not
  * to the Lifeline topic. The record must survive a restart, because an invite can be accepted an hour
  * after it was made. One JSON file, mode 0600, `<stateDir>/threadline/pairing-topics.json`. It holds
- * the invite id, the topic id, the role, expiry and optional owner message number: never the invite text or its secret.
+ * the invite id, the topic id, the role, expiry, optional owner message number and the owner's own-agent
+ * tap: never the invite text or its secret.
  * Entries are dropped 48 hours after their invite expires.
  *
  * Machine-local by design: the invite store it annotates is machine-local too (standalone spec D11).
@@ -26,6 +27,8 @@ export interface PairingTopicEntry {
   exp: string;
   at: string;
   inboundMessageId?: string;
+  /** Inviter: the Telegram id of the owner who tapped "It's one of my agents" (§11.6). No secret, no button code. */
+  ownAgentBy?: number;
 }
 
 export class PairingTopicStore {
@@ -57,15 +60,17 @@ export class PairingTopicStore {
     }
   }
 
-  private save(): void {
+  private save(): boolean {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
       const tmp = `${this.file}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ entries: [...this.entries.values()] }, null, 2), { mode: 0o600 });
       fs.chmodSync(tmp, 0o600);
       fs.renameSync(tmp, this.file);
+      return true;
     } catch (err) {
       this.report(`could not save ${this.file}: ${err instanceof Error ? err.message : String(err)}; the topic is kept in memory until a restart`);
+      return false;
     }
   }
 
@@ -90,7 +95,8 @@ export class PairingTopicStore {
     const prev = this.entries.get(id);
     if (prev && prev.topicId === topicId && prev.role === role && prev.inboundMessageId === inboundMessageId) return;
     this.entries.delete(id);
-    this.entries.set(id, { iid: id, topicId, role, exp, inboundMessageId, at: new Date(this.now()).toISOString() });
+    const ownAgentBy = prev?.role === 'inviter' && role === 'inviter' && prev.exp === exp ? prev.ownAgentBy : undefined;
+    this.entries.set(id, { iid: id, topicId, role, exp, inboundMessageId, ownAgentBy, at: new Date(this.now()).toISOString() });
     this.prune();
     this.save();
   }
@@ -101,6 +107,22 @@ export class PairingTopicStore {
     const id = entry?.inboundMessageId;
     return entry?.role === 'recipient' && entry.topicId === topicId && typeof id === 'string' && /^[1-9]\d{0,15}$/.test(id)
       && Number.isSafeInteger(Number(id)) ? id : undefined;
+  }
+
+  /** Keep the owner's own-agent tap beside this agent's own invite. False when it is not on disk. */
+  keepOwnAgentTap(iid: string, ownerUserId: number): boolean {
+    const entry = this.entries.get(String(iid).toLowerCase());
+    if (entry?.role !== 'inviter' || !Number.isSafeInteger(ownerUserId) || ownerUserId <= 0) return false;
+    entry.ownAgentBy = ownerUserId;
+    if (this.save()) return true;
+    delete entry.ownAgentBy;
+    return false;
+  }
+
+  /** The kept own-agent taps. The caller checks each against the invite store and today's owner. */
+  ownAgentTaps(): Array<{ iid: string; exp: string; by: number }> {
+    return [...this.entries.values()].flatMap((e) => (e.role === 'inviter' && Number.isSafeInteger(e.ownAgentBy)
+      ? [{ iid: e.iid, exp: e.exp, by: e.ownAgentBy as number }] : []));
   }
 
   get(iid: string): number | undefined {

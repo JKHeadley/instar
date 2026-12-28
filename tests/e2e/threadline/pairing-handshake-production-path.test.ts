@@ -73,8 +73,7 @@ describe('pairing handshake — production path', () => {
   let relayUrl: string;
   const sides: Side[] = [];
 
-  async function bootSide(name: string, port: number, timings: typeof FAST = CALM, enforcing: () => boolean = () => true, whyNoButtons?: () => string | null): Promise<Side> {
-    const project = createTempProject();
+  async function bootSide(name: string, port: number, timings: typeof FAST = CALM, enforcing: () => boolean = () => true, whyNoButtons?: () => string | null, project: TempProject = createTempProject()): Promise<Side> {
     const auth = `${name}-auth`;
     const boot = await bootstrapThreadline({
       agentName: name, ownerName: 'Justin', stateDir: project.stateDir, projectDir: project.dir, port, relayEnabled: true, relayUrl,
@@ -106,6 +105,8 @@ describe('pairing handshake — production path', () => {
       whyNoButtons,
       topics: new PairingTopicStore(project.stateDir),
       ownOpenInvite: (iid) => { const inv = pi.store.getInternal(iid); return inv && inv.state === 'open' ? { exp: inv.exp } : null; },
+      waitingFinishes: () => pi.store.list().flatMap((i) => (i.state === 'used' && i.acceptor && !i.decision && !i.secondAccept
+        ? [{ iid: i.iid, claimedAgent: i.acceptor.agent, claimedOwner: i.acceptor.owner }] : [])),
       reportUndelivered: (what, reason) => { undelivered.push(`${what}: ${reason}`); },
     });
     const s: Side = { name, auth, project, boot, trust, server, url: `http://127.0.0.1:${portOf(server)}`, fp: boot.relayClient!.fingerprint!.toLowerCase(), tg, posted, toasts, undelivered, down: false };
@@ -432,5 +433,22 @@ describe('pairing handshake — production path', () => {
     }, { timeout: 30_000 });
     expect(texts(A).some((t) => t.includes('accepted your pairing invite. Finish only'))).toBe(false); // no Finish prompt
     expect(texts(B, 55)).toContain('"pp2" got my approval and is finishing now.');
+  }, 120_000);
+
+  it('same owner, and the inviter restarts after that tap: it still finishes by itself', async () => {
+    const before = await bootSide('pp3', 4103);
+    const B = await bootSide('peer3', 4104);
+    await inviteAndForward(before, B, 46, 56);
+    await tap(before, button(before, 'It\'s one of my agents').data);
+    sides.splice(sides.indexOf(before), 1);
+    await before.server.stop();
+    before.trust.shutdown();
+    await before.boot.shutdown();
+    const A = await bootSide('pp3', 4103, CALM, undefined, undefined, before.project);
+    await tap(B, button(B, 'Approve').data);
+    await vi.waitFor(() => {
+      expect(texts(A, 46)).toContain('Connected ✓ "peer3" and I are paired, and we\'ve each checked we can message the other privately.');
+    }, { timeout: 30_000 });
+    expect(texts(A).some((t) => t.includes('Finish only'))).toBe(false);
   }, 120_000);
 });

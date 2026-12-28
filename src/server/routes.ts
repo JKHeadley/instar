@@ -5291,6 +5291,9 @@ export function createRoutes(ctx: RouteContext): Router {
         const inv = ctx.pairingInvites!.store.getInternal(iid);
         return inv && inv.state === 'open' ? { exp: inv.exp } : null;
       },
+      waitingFinishes: () => ctx.pairingInvites!.store.list().flatMap((i) => (
+        i.state === 'used' && i.acceptor && !i.decision && !i.secondAccept && Date.parse(i.exp) > Date.now()
+          ? [{ iid: i.iid, claimedAgent: i.acceptor.agent, claimedOwner: i.acceptor.owner }] : [])),
       reportUndelivered: (what, reason) => DegradationReporter.getInstance().report({
         feature: 'Threadline.pairingNotices',
         primary: 'tell the operator, in the topic where the invite was made or forwarded, how a pairing is going',
