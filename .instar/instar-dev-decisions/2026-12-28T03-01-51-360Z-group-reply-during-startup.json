@@ -1,0 +1,128 @@
+{
+  "ts": "2026-12-28T03:01:51.360Z",
+  "slug": "group-reply-during-startup",
+  "headCommit": "0762dabf5b51f29b63e5860679b94c6f7c062e4d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 93,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/server/BootReadiness.ts",
+      "src/templates/scripts/telegram-reply.sh"
+    ],
+    "addedLines": 89,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b9f143601d05bef6a2ee9ea6469416b8a58f18578d8dda17ea246125e27f2229",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Uses the existing delivery policy and waiting list. No new destination, authorization or sending authority is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T03-01-30-279Z-group-reply-during-startup-52166366.json",
+      "hash": "9388b2e690fe15c2680cfe2b80bbf1e18b847211",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-reply-during-startup.md",
+      "hash": "1f81db8773843178c4985e2e334911dce19880c9",
+      "stagedHash": "1f81db8773843178c4985e2e334911dce19880c9"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 84
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 98
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 106
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 73
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 56
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 123
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1088
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "1bcdc43398fed3a05e8c981ebb3faaccaef52661",
+        "stagedBlob": "e52d10751788dff7322e88f776c0f83bff2a1cc1"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "05b71c416f7e7778d81ee6914324909e0f392fed",
+        "stagedBlob": "177cf710cd15d272c86f77af9edc90acd093646b"
+      },
+      {
+        "path": "src/server/BootReadiness.ts",
+        "added": 11,
+        "deleted": 3,
+        "baseBlob": "656e9279071a1817b3ca7c61fe72f29d1754bcd1",
+        "stagedBlob": "41bc223e7fb45e6a7de4a4b5dbd74f5912352a1e"
+      },
+      {
+        "path": "src/templates/scripts/telegram-reply.sh",
+        "added": 75,
+        "deleted": 1,
+        "baseBlob": "6cb592f0087312da702830402673c99049081974",
+        "stagedBlob": "203be9bf792b14bbd4aac72585ea3dcaca6f98f5"
+      }
+    ]
+  }
+}

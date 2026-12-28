@@ -40880,6 +40880,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // A failed bind happened before the evidence log was wired (at AgentServer construction), so it is kept and written here.
     if (bootBeaconBindErrorCode) featureEvidence.record('monitoring.bootHealthBeacon', { kind: 'error', reason: 'could not bind during boot', context: { code: bootBeaconBindErrorCode, port: config.port } });
     try {
+      if (bootBeacon?.active) bootReadiness().markBeaconClosing();
       await bootBeacon?.stop();
     } catch (err) {
       featureEvidence.record('monitoring.bootHealthBeacon', { kind: 'error', reason: 'handoff failed: stop threw', context: { port: config.port, errorName: err instanceof Error ? err.name : 'unknown' } });

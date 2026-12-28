@@ -103,6 +103,7 @@ describe('listen early: boot beacon → real server handoff (alive on the produc
 
   it('after the handoff the real server answers on the same port with bootReadiness "ready"', async () => {
     bootReadiness().mark('sessions');
+    bootReadiness().markBeaconClosing?.();
     await beacon.stop();
     expect(beacon.boundPort).toBeUndefined();
     const config = {
@@ -128,6 +129,7 @@ describe('listen early: boot beacon → real server handoff (alive on the produc
     const body = await res.json() as { bootReadiness: { state: string; earlyListen: { host: string } | null; subsystems: Record<string, string>; previousRestart: { attributed: boolean; requestedBy: string | null; reason: string } | null } };
     expect(body.bootReadiness.state).toBe('ready');
     expect(body.bootReadiness.earlyListen?.host).toBe('127.0.0.1');
+    expect(body.bootReadiness.earlyListen).toMatchObject({ closedAt: expect.any(String) });
     expect(body.bootReadiness.subsystems.http).toBe('ready');
     expect(body.bootReadiness.subsystems.messaging).toBe('not-started');
     expect(body.bootReadiness.previousRestart).toMatchObject({ attributed: false, requestedBy: null, reason: 'load operatorGhLogin' });

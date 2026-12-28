@@ -715,10 +715,19 @@ if [ -n "$DELIVERY_ID" ]; then
   REPLY_HEADERS+=("X-Instar-DeliveryId: ${DELIVERY_ID}")
 fi
 
+# Each attempt has its own lower bound, including a retry with a fresh token.
+# Use the same clock origin across both Python processes. On macOS before
+# Python 3.10, monotonic_ns() has a process-specific origin.
+TRY_START=$(python3 -c 'import time; print(time.time_ns(), time.clock_gettime_ns(time.CLOCK_MONOTONIC))' 2>/dev/null)
 RESPONSE=$(ir_curl "$JSON_BODY" "${REPLY_HEADERS[@]}" -- \
-  -s -w "\n%{http_code}" -X POST --connect-timeout 3 --max-time 125 \
+  -s -w "\n%{http_code}|%{time_connect}|%{time_total}|%{remote_ip}|%{remote_port}" -X POST --connect-timeout 3 --max-time 125 \
   "http://localhost:${PORT}/telegram/reply/${TOPIC_ID}")
 CURL_STATUS=$?
+# Leave the existing body and HTTP status contract intact, including for older curl wrappers.
+TRANSFER=${RESPONSE##*$'\n'}
+case "$TRANSFER" in
+  ???\|*) RESPONSE=${RESPONSE%"$TRANSFER"}${TRANSFER%%|*} ;;
+esac
 unset REPLY_HEADERS
 }
 send_reply_once
@@ -762,11 +771,76 @@ if [ "$CURL_STATUS" -eq 120 ]; then
   echo "  Repair the credential before sending again; the value is not shown here." >&2
   exit 1
 fi
+# A cut is safe to queue only if the temporary, non-sending listener held
+# the port for the entire connection setup. Never repeat the POST to find out.
+cut_during_beacon() (
+  [ -n "$DELIVERY_ID" ] && [ -n "$TRY_START" ] && [ "$RESPONSE" = $'\n000' ] || return 1
+  unset INSTAR_AUTH_TOKEN INSTAR_ORIGIN_TOKEN AUTH_TOKEN
+  python3 - "$TRY_START" "$TRANSFER" "$PORT" 2>/dev/null <<'BOOT_WINDOW'
+import time
+end, steady = time.time_ns(), time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+import datetime, http.client, json, re, sys
+
+def require(ok):
+    if not ok:
+        sys.exit(1)
+
+def utc_ms(value):
+    dt = datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ")
+    require(dt.isoformat(timespec="milliseconds") + "Z" == value)
+    return round(dt.replace(tzinfo=datetime.timezone.utc).timestamp() * 1000)
+
+start, tick = map(int, sys.argv[1].split())
+code, connected, total, ip, port = sys.argv[2].split("|")
+require(code == "000" and ip in ("127.0.0.1", "::1") and port == sys.argv[3])
+require(all(re.fullmatch(r"[0-9]+\.[0-9]{6}", x) for x in (connected, total)))
+connect_ns, total_ns = (int(x.replace(".", "")) * 1000 for x in (connected, total))
+require(0 < connect_ns <= total_ns <= end - start)
+require(abs((end - start) - (steady - tick)) < 1000000)
+# The clock was read AFTER curl returned. Subtract only the measured time
+# after connect, rounding outwards. Scheduling delays can only narrow proof.
+latest = (end - (total_ns - connect_ns) + 1000) // 1000000
+first = start // 1000000
+deadline = time.monotonic() + 20
+seen = None
+for pause in (0, 1, 2, 3, 4, 4, 4):
+    remaining = deadline - time.monotonic()
+    if remaining <= pause:
+        break
+    time.sleep(pause)
+    conn = http.client.HTTPConnection(ip, int(port), timeout=min(2, deadline - time.monotonic()))
+    try:
+        conn.request("GET", "/health")
+        response = conn.getresponse()
+        boot = json.loads(response.read(1048576))["bootReadiness"]
+    except (OSError, http.client.HTTPException):
+        # The temporary listener has gone away. Only this read may be repeated.
+        continue
+    finally:
+        conn.close()
+    require(time.monotonic() <= deadline)
+    window = boot["earlyListen"]
+    require(window["host"] in (ip, "0.0.0.0" if ip == "127.0.0.1" else "::"))
+    opened = utc_ms(window["at"])
+    require(opened < first and (seen is None or seen == opened))
+    seen = opened
+    if response.status == 503 and boot["state"] == "starting":
+        continue
+    require(response.status == 200 and boot["state"] == "ready")
+    closed = utc_ms(window["closedAt"])
+    ready = utc_ms(boot["readyAt"])
+    require(first <= latest < closed <= ready <= time.time_ns() // 1000000)
+    sys.exit(0)
+sys.exit(1)
+BOOT_WINDOW
+)
 # Status 6 (name not found) and 7 (connection refused) end before a request can
 # start: nothing reached the server. The reply takes the queue path below as
 # HTTP 000, under its own delivery id, and its row records zero attempts.
 SEND_ATTEMPTS=1
 case "$CURL_STATUS" in
+  52|56)
+    if cut_during_beacon; then SEND_ATTEMPTS=0; CURL_STATUS=0; RESPONSE=$'\n000'; fi ;;
   6|7) SEND_ATTEMPTS=0; CURL_STATUS=0; RESPONSE=$'\n000' ;;
 esac
 if [ "$CURL_STATUS" -ne 0 ]; then

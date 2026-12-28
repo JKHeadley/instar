@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-reply-during-startup",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T03:01:30.279Z",
+  "artifactPath": "upgrades/side-effects/group-reply-during-startup.md",
+  "artifactSha256": "013b14232a00df32b396c4e3000c235ace347a1349d7aeda7b76a5c8123953da",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/server/BootReadiness.ts",
+    "src/templates/scripts/telegram-reply.sh",
+    "tests/e2e/listen-early-boot-lifecycle.test.ts",
+    "tests/e2e/reply-while-server-is-down-lifecycle.test.ts",
+    "tests/integration/reply-while-server-is-down.test.ts",
+    "tests/unit/boot-readiness.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Uses the existing delivery policy and waiting list. No new destination, authorization or sending authority is added.",
+  "eli16Path": "upgrades/side-effects/reply-during-startup.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-reply-during-startup.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b9f143601d05bef6a2ee9ea6469416b8a58f18578d8dda17ea246125e27f2229",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T03:01:30.711Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
