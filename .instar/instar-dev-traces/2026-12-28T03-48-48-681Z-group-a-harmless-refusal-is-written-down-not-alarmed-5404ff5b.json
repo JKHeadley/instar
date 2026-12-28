@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-a-harmless-refusal-is-written-down-not-alarmed",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T03:48:48.681Z",
+  "artifactPath": "upgrades/side-effects/group-a-harmless-refusal-is-written-down-not-alarmed.md",
+  "artifactSha256": "4861f012913294266bff54e64e08661dc3198b58e3241dc46b6d3f4f3ddf0ea5",
+  "coveredFiles": [
+    "src/core/peerAuthRefusals.ts",
+    "tests/e2e/disk-steward-lifecycle.test.ts",
+    "tests/unit/placement-skip-refused-peer.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One branch in one file writes a log line instead of an alert; no access and no stored data change; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-harmless-refusal-is-written-down-not-alarmed.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-harmless-refusal-is-written-down-not-alarmed.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c9c069a05e3ad64b0e9f4e7e0ed20012e108028f87a84b7ef103a8971f0ac231",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T03:48:48.885Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  }
+}

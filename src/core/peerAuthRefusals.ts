@@ -17,7 +17,7 @@
  * The alert says only what really does not work. A signed read carries no token, so
  * its success says nothing about calls by token and never clears the refusal; but until
  * a signed read is refused, and for SIGNED_READ_FRESH_MS at most, it shows that reading
- * that machine works. While it does, the alert names only the calls by token.
+ * that machine works. While it does, the refusal is only written to the log and raises no alert.
  *
  * Bounded: at most MAX_PEERS rows (oldest dropped), nothing persisted. A restart
  * forgets a refusal; the next refused call records it again.
@@ -48,13 +48,8 @@ export const degradationAlertSink: PeerAuthAlertSink = {
   raise(machineId, nickname, scope) {
     const name = placeName(machineId, nickname);
     if (scope === 'actions') {
-      DegradationReporter.getInstance().report({
-        feature: `${PEER_AUTH_FEATURE_PREFIX}${machineId}`,
-        primary: `calls from this machine to ${name} by the older sign-in method`,
-        fallback: 'signed calls, where they exist; actions that rely on the older sign-in method may fail',
-        reason: `${name} turned down a call by the older sign-in method; its signed reads get through`,
-        impact: `${name} refused a call from this machine by the older sign-in method, so actions that rely on it may fail there; reading its state by signed call works`,
-      });
+      // Written down, not alarmed: reading that machine works, and the same refusal returns after every start.
+      console.log(`[pool] ${name} turned down a call by the older sign-in method; its signed reads get through`);
       return;
     }
     DegradationReporter.getInstance().report({
@@ -108,7 +103,7 @@ export class PeerAuthRefusalRegistry {
     this.alert(machineId, nowMs);
   }
 
-  /** A signed read of `machineId` succeeded. The refusal stays; the alert stops claiming that reads fail. */
+  /** A signed read of `machineId` succeeded. The refusal stays; the alert that reads fail is over. */
   recordSignedRead(machineId: string, nowMs: number = Date.now()): void {
     if (!machineId) return;
     if (this.signedReadAt.size >= PeerAuthRefusalRegistry.MAX_PEERS && !this.signedReadAt.has(machineId)) return;

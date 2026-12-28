@@ -176,16 +176,19 @@ describe('the alert says only what does not work', () => {
       expect(sink.cleared).toEqual([]);
     } finally { installPoolRouteGet(null); }
   });
-  it('the sentence a person reads: actions only, and never that reads are missing', () => {
+  it('while signed reads get through the refusal is only written to the log; without them it is alarmed', () => {
     const reported: Array<{ feature: string; impact: string; reason: string }> = [];
     const spy = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation((e) => { reported.push(e as never); });
+    const written: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((line) => { written.push(String(line)); });
     try {
       degradationAlertSink.raise('m_x', 'Desk PC', 'actions');
+      expect(reported).toEqual([]);
+      expect(written).toEqual(['[pool] Desk PC turned down a call by the older sign-in method; its signed reads get through']);
       degradationAlertSink.raise('m_x', 'Desk PC', 'calls');
-    } finally { spy.mockRestore(); }
-    expect(reported.map((e) => e.feature)).toEqual([`${PEER_AUTH_FEATURE_PREFIX}m_x`, `${PEER_AUTH_FEATURE_PREFIX}m_x`]);
-    expect(reported[0].impact).toBe('Desk PC refused a call from this machine by the older sign-in method, so actions that rely on it may fail there; reading its state by signed call works');
-    expect(reported[1].impact).toContain('pool reads leave it out');
+    } finally { spy.mockRestore(); log.mockRestore(); }
+    expect(reported.map((e) => e.feature)).toEqual([`${PEER_AUTH_FEATURE_PREFIX}m_x`]);
+    expect(reported[0].impact).toContain('pool reads leave it out');
   });
 });
 
