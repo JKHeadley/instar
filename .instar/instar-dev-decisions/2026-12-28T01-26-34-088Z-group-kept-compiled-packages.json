@@ -1,0 +1,103 @@
+{
+  "ts": "2026-12-28T01:26:34.088Z",
+  "slug": "group-kept-compiled-packages",
+  "headCommit": "adf247917279c25648c2694668f6abc5c002722b",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 33,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/keptCode.ts",
+      "src/localVerify/orchestrator.ts"
+    ],
+    "addedLines": 30,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "df4e6e1dcac125758f7b8f2616b9f25b3d327379206ed9c672bb0b9fb35bf14d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/keptCode.test.ts",
+      "howCaught": "The store must be empty again after a start that finds it over its size; without that limit the case turns red."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One new file of 24 lines, one line where the run starts, one line that reads the setting, and one case with the real Node.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T01-26-06-568Z-group-kept-compiled-packages-09144d24.json",
+      "hash": "bf61e8880f216d30b0d2f7c2103a08329fb6e119",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-kept-compiled-packages.md",
+      "hash": "55cce88d86704f654241fe0874ff7ad7f5d8ffe0",
+      "stagedHash": "55cce88d86704f654241fe0874ff7ad7f5d8ffe0"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 215
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 122
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 687
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "e5457707f63f45fab6ddb3aff45a2b08b56e9d07",
+        "stagedBlob": "a38b2e25342e857eb1a0fa5365f36656c8579fb9"
+      },
+      {
+        "path": "src/localVerify/keptCode.ts",
+        "added": 24,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e91d344cd5fea8d7507c67335a21613009e419b6"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "d52cf8f7b2029d046474cd307170ac77d97a0685",
+        "stagedBlob": "512993630eb41b4ad3a1e2915dbbefe661825a4b"
+      }
+    ]
+  }
+}

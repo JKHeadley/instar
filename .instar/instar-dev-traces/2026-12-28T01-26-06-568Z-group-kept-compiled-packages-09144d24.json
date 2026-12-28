@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-kept-compiled-packages",
+  "sessionId": "f874a42c-f152-4bd0-9aea-1d1a0243f811",
+  "timestamp": "2026-12-28T01:26:06.568Z",
+  "artifactPath": "upgrades/side-effects/group-kept-compiled-packages.md",
+  "artifactSha256": "e9df147864239feb2186d17d6c40b4318b2d6165efdd3ea116271847bc3a4790",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/keptCode.ts",
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/localVerify/keptCode.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One new file of 24 lines, one line where the run starts, one line that reads the setting, and one case with the real Node.",
+  "eli16Path": "upgrades/side-effects/kept-compiled-packages.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-kept-compiled-packages.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "df4e6e1dcac125758f7b8f2616b9f25b3d327379206ed9c672bb0b9fb35bf14d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T01:26:06.840Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/keptCode.test.ts",
+      "howCaught": "The store must be empty again after a start that finds it over its size; without that limit the case turns red."
+    }
+  }
+}
