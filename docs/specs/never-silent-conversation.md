@@ -426,6 +426,13 @@ same rule, not a dropped rule.
   before that. Until then nothing is marked as told. A working session that has been missing for a
   minute counts as stopped without a new judgment, and is told then. Every other notice keeps the
   deadline above; a session that runs on but got stuck is found at the next judgment.
+  **Changed 2026-12-28:** a check of its own, on its own timer and before any judgment, looks for a
+  person who has waited five minutes and has seen nothing yet: no answer, no standby line, no
+  notice. They get one line, "I haven't answered your last message yet." It claims nothing about
+  the session, because nobody has looked. It counts as the waiting notice, so the ten-minute note
+  above does not follow it. It stays away while the answer is only held for delivery, and when
+  another machine leads the conversation. A judge, a sign-in check or a send that hangs in one
+  conversation no longer delays it in any.
 - **Never held quiet.** Notices go through a new `never-silent-notice` conversation category whose
   selectivity rule always delivers when the notice names its waiting inbound message (the producer
   is internal; the category comes from `categoryForProducer`, never from request metadata). The

@@ -5,12 +5,15 @@ const stampNotification = notificationStamper('src/messaging/telegram-origin/Ori
 import type { TelegramOriginService } from './TelegramOriginService.js';
 import { originBotEgressStatus } from './OriginBotEgress.js';
 import { TelegramOriginHoldError } from './types.js';
+import { readOperationOutcome } from './OriginOwnerRead.js';
+import type { TelegramOriginRuntime } from './TelegramOriginRuntime.js';
+import type { NoticeSendOutcome } from '../../monitoring/neverSilent/NeverSilentWatcher.js';
 
 /** Internal composition only; neither request metadata nor message text can
  * enroll a transport or assert a deterministic author. */
 export type DeterministicOriginProducer = 'auto-updater' | 'session-monitor' | 'session-lifecycle' |
   'cold-start-fallback' | 'respawn-collision' | 'owner-dark-ladder' |
-  'telegram-lifeline' | 'topic-profile-creation-seed' | 'never-silent' | 'telegram-inbound-status';
+  'telegram-lifeline' | 'topic-profile-creation-seed' | 'never-silent' | 'never-silent-notice' | 'telegram-inbound-status';
 const transports = new WeakMap<object, TelegramOriginService>();
 export function bindOriginAutomationTransport(transport: object, service: TelegramOriginService): void {
   transports.set(transport, service);
@@ -41,11 +44,26 @@ export function sendDeterministicTelegramNotice<T>(transport: { sendToTopic(topi
  */
 export function sendNeverSilentTelegramNotice<T>(
   transport: { sendToTopic(topicId: number, text: string, options?: { inlineButtons?: Array<{ text: string; data: string }>; provenance?: 'automation' }): Promise<T> },
-  topicId: number, text: string, inboundMessageId: string, buttons?: Array<{ text: string; data: string }>,
+  topicId: number, text: string, inboundMessageId: string, buttons?: Array<{ text: string; data: string }>, sendId?: string,
 ): Promise<T> {
   const envelope = { origin: 'automated' as const, category: categoryForProducer('never-silent'), sourceContext: 'never-silent', inboundMessageId };
-  return withDeterministicOrigin(transports.get(transport), 'never-silent', () => withNotificationEnvelope(envelope,
-    async () => transport.sendToTopic(topicId, text, { provenance: 'automation', ...(buttons?.length ? { inlineButtons: buttons } : {}) })));
+  const service = transports.get(transport);
+  const send = () => withNotificationEnvelope(envelope,
+    async () => transport.sendToTopic(topicId, text, { provenance: 'automation', ...(buttons?.length ? { inlineButtons: buttons } : {}) }));
+  // Under a number, the watcher itself makes the next try; without one this is the only try, and the general recovery carries it.
+  return sendId ? withDeterministicOrigin(service, 'never-silent-notice', () => service ? service.runAsNumberedAutomation('never-silent-notice', topicId, sendId, send) : send())
+    : withDeterministicOrigin(service, 'never-silent', send);
+}
+/** What became of the never-silent notice sent under `sendId`. No record = it never left: the record is written first. */
+export async function readNeverSilentNoticeOutcome(runtime: TelegramOriginRuntime, topicId: number, sendId: string): Promise<NoticeSendOutcome> {
+  const operationId = runtime.service.automationOperationId('never-silent-notice', topicId, sendId);
+  const { status, body } = await readOperationOutcome({ selfMachineId: runtime.options.identity.originMachineId,
+    getOperation: (id) => runtime.store.getOperation(id), unrecorded: (id) => runtime.unrecordedReceipts?.forOperation(id) ?? [],
+    reader: runtime.ownerReader }, operationId);
+  const ids = body.messageIds as string[] | undefined;
+  if ((body.outcome === 'delivered' || body.outcome === 'partially-delivered') && ids?.length) return { state: 'delivered', id: ids[0]! };
+  if (status === 404 || body.outcome === 'not-delivered') return { state: 'not-sent' };
+  return { state: body.outcome === 'pending' ? 'pending' : 'unknown' };
 }
 
 /** An exact Telegram custody event is system status, never a substantive reply. */
