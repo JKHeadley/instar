@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { MomentumCheckService, nodeOrigins, lastResultAt, type CheckServiceDeps } from '../../src/core/MomentumCheckService.js';
+import { describe, it, expect, vi } from 'vitest';
+import { MomentumCheckService, nodeOrigins, lastResultAt, couldNotBackoffMs, type CheckServiceDeps } from '../../src/core/MomentumCheckService.js';
 import { MomentumCommandRunner } from '../../src/core/MomentumCommandRunner.js';
 import { acceptanceHash, validateNodeRevision } from '../../src/core/ProjectMomentumRecords.js';
 import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
@@ -11,13 +11,13 @@ const rec = (recordType: string, body: Record<string, unknown>, writerRole = 'pr
 const nodeBody = (check: Record<string, unknown>) => ({ conversationKey: KEY, nodeId: 'n1', parentId: 'root', title: 't', result: 'r', check, target: '2026-11-30T00:00:00Z', forecast: 'f', status: 'active', confidence: 'medium', dependsOn: [] });
 const accepted = (body: Record<string, unknown>) => rec('done-judgment', { kind: 'accept-check', nodeId: 'n1', acceptanceHash: acceptanceHash(validateNodeRevision(body)), verdict: 'accepted' }, 'judge');
 
-function runner(onRun: () => void = () => {}, now: () => number = () => NOW) {
+function runner(onRun: () => void = () => {}, now: () => number = () => NOW, failureWrite?: string) {
   return new MomentumCommandRunner({
-    selfMachineId: 'm-self', ownsConversation: () => true,
+    selfMachineId: 'm-self', ownsConversation: () => failureWrite === undefined,
     boundSession: () => ({ cwd: '/work/p', framework: 'claude-code', envAllowlist: [] }),
     workspaceAllowed: () => true, resolveInTree: (c, r) => `${c}/${r}`, toolBin: (c, tool) => `${c}/node_modules/.bin/${tool}`,
     withTestSlot: async (_l, _n, run) => run(), execute: async () => { onRun(); return { exitCode: 0, timedOut: false, output: '', report: '{"numTotalTests":1}' }; },
-    hashFile: () => 'h', scrub: (s) => s, writeResult: () => ({ outcome: 'emitted' }), processEnv: {}, now,
+    hashFile: () => 'h', scrub: (s) => s, writeResult: () => ({ outcome: failureWrite ?? 'emitted' }), processEnv: {}, now,
   });
 }
 
@@ -73,10 +73,51 @@ describe('MomentumCheckService', () => {
     expect(notHolder.written).toEqual([]);
   });
 
+  it('caps automatic retries at four hours and logs only a newly stored wait', async () => {
+    const pr = nodeBody({ type: 'pr-merged', spec: '1' });
+    const entries = [rec('milestone-node', pr), accepted(pr)];
+    const readPr = async () => ({ ok: false as const, reason: 'reader-error' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await svc(entries, { readPr, writeServerResult: () => ({ outcome: 'refused' }) }).s.tick();
+      expect(log).not.toHaveBeenCalled();
+      const { s, written } = svc(entries, { readPr });
+      await s.tick();
+      const result = rec('check-result', written[0], 'server');
+      result.data.hlc = { physical: NOW, logical: 0, node: 'm-self' };
+      entries.push(result);
+      await s.tick();
+      expect(log.mock.calls).toEqual([[`[MomentumCheckService] Project check ${KEY} n1 could not run. Automatic retry waits until ${new Date(NOW + 30 * 60_000).toISOString()}.`]]);
+    } finally {
+      log.mockRestore();
+    }
+    expect([0, 1, 2, 3, 4, 5, 100].map(n => couldNotBackoffMs(n) / 60_000)).toEqual([0, 30, 60, 120, 240, 240, 240]);
+  });
+
+  it('leaves the contact address out of the project wait line', async () => {
+    const conversationKey = 'whatsapp:15550100123';
+    const pr = { ...nodeBody({ type: 'pr-merged', spec: '1' }), conversationKey };
+    const entries = [rec('milestone-node', pr), accepted(pr)];
+    for (const entry of entries) entry.data.conversationKey = conversationKey;
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await svc(entries, { readPr: async () => ({ ok: false, reason: 'reader-error' }) }).s.tick();
+      expect(log.mock.calls).toEqual([[`[MomentumCheckService] Project check n1 could not run. Automatic retry waits until ${new Date(NOW + 30 * 60_000).toISOString()}.`]]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('a check with no reader is couldn’t-check; owner-confirms is never run here', async () => {
     const doc = nodeBody({ type: 'doc-published', spec: 'doc-1' });
     const d = svc([rec('milestone-node', doc), accepted(doc)]);
-    await d.s.tick();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await d.s.tick();
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
     expect(d.written[0]).toMatchObject({ outcome: 'couldnt-check', reason: 'no-reader:doc-published' });
     const oc = nodeBody({ type: 'owner-confirms', spec: 'x' });
     const o = svc([rec('milestone-node', oc), accepted(oc)]);
@@ -104,6 +145,19 @@ describe('helpers', () => {
 
 describe('review fixes', () => {
   const cmd = () => nodeBody({ type: 'command', spec: JSON.stringify(['npx', 'vitest', 'run', 'tests/unit/a.test.ts']), artifact: 'src/a.ts' });
+  it('logs a wait only if the command runner stores its failure', async () => {
+    const body = cmd();
+    const entries = [rec('milestone-node', body), accepted(body)];
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await svc(entries, { runner: runner(undefined, undefined, 'refused') }).s.tick();
+      expect(log).not.toHaveBeenCalled();
+      await svc(entries, { runner: runner(undefined, undefined, 'emitted') }).s.tick();
+      expect(log.mock.calls).toEqual([[`[MomentumCheckService] Project check ${KEY} n1 could not run. Automatic retry waits until ${new Date(NOW + 30 * 60_000).toISOString()}.`]]);
+    } finally {
+      log.mockRestore();
+    }
+  });
   it('a request made inside the 30-minute floor is kept, not lost', async () => {
     const body = cmd();
     const hash = acceptanceHash(validateNodeRevision(body));

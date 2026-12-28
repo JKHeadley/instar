@@ -79,6 +79,16 @@ export function rawLevel(free: number, th: Thresholds, daysToFloor: number | nul
   return { level, critical };
 }
 
+/**
+ * How serious a shortage is for the reader (§3.5), by free space alone: 1 = it began,
+ * 2 = it is serious, 3 = the disk is full (the line where uploads are refused). A forecast
+ * starts cleaning, but is never said.
+ */
+export function shortageStep(free: number, total: number, cfg: DiskStewardThresholdConfig = DEFAULT_THRESHOLDS): 1 | 2 | 3 {
+  const th = thresholdsFor(total, cfg);
+  return free < th.floor ? 3 : free < th.escalateBelow ? 2 : 1;
+}
+
 /** Whether a reading is clear of a level by its leaving margin (§3.3, per branch). */
 function clearOf(level: Level, free: number, th: Thresholds, daysToFloor: number | null, cfg: DiskStewardThresholdConfig): boolean {
   const roomy = free >= th.warnBelow + th.margin;

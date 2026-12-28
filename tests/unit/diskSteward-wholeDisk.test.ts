@@ -195,12 +195,13 @@ describe('the whole-disk line in a post', () => {
   };
   it('says who uses the space and how much was not opened', () => {
     const text = renderPost(post, NOW);
-    expect(text).toContain('Whole disk, 746 GiB used: agent sagemind 79 GiB, `~/Projects` 62 GiB, `~/dawn-backups` 39 GiB; 300 GiB is in folders I don\'t open (personal files, app data, the system) (measured 5 h ago).');
+    expect(text).toContain('Whole disk, 746 GiB used: agent sagemind 79 GiB, other folders in the home folder 101 GiB; 300 GiB is in folders I don\'t open (personal files, app data, the system) (measured 5 h ago).');
     expect(text).not.toContain('evil');
   });
-  it('names the folders it did not finish counting instead of calling them unopened', () => {
+  it('says that some folders were not counted to the end instead of calling them unopened', () => {
     const text = renderPost({ ...post, wholeDisk: { ...post.wholeDisk!, partial: true, unfinished: ['~/.instar/agents/echo', 'bad\nname'] } }, NOW);
-    expect(text).toContain("or didn't finish counting (`~/.instar/agents/echo`)");
+    expect(text).toContain("or didn't finish counting");
+    expect(text).not.toContain('.instar');
     expect(text).toContain('partial: at least these');
     expect(text).not.toContain('bad');
   });

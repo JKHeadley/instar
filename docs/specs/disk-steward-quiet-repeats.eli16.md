@@ -4,6 +4,8 @@
 
 When a machine's disk got very full and there was nothing the agent could safely delete, the disk watcher kept posting the same warning every two hours, day and night. On Nov 11 the Studio and the Laptop were both in that state, so the Disk space topic filled with identical messages that said nothing new.
 
+**Since 2026-12-28 this goes further:** a warning that was already given is not posted again at all. One shortage is told when it begins, when it gets serious, when the disk is full, and when it is over. The waiting times below now apply only to the cleaning rounds in between, which go into the record.
+
 ## What already exists
 
 The disk watcher (Disk Steward) checks free space every 15 minutes, warns at three levels (warn, escalate and critical), tries a safe cleanup first, and posts to the Disk space topic. Plain warnings already waited longer between repeats; the two serious levels did not.
@@ -18,7 +20,7 @@ One small rule for how long to wait, one remembered number (how much was free at
 
 ## The safeguards
 
-The first warning of a new problem, a move to a worse level, and the first critical warning all post exactly as before. At least one critical warning still goes out every day. Nothing about cleanup or the thresholds changes.
+A new shortage, the step to serious, and a full disk are each told once, and the end is told after the disk has been fine for a day. If things were better for at least a day and then get as bad again, that is told again. A warning that could not be sent is tried again, and it never holds back the word that the disk is full. A restart repeats nothing. The cleaning rounds and the thresholds stay as they are.
 
 ## What ships when
 

@@ -19,12 +19,12 @@ describe('renderPost', () => {
   it('reports automatic cleanup without asking the owner to repeat it', () => {
     const text = renderPost(base, NOW);
     expect(text).toContain('Mac Studio: 82 GiB free of 926 GiB (9%), down 14 GiB in the last day.');
-    expect(text).toContain('reaches the danger line (5%) in about 3 days');
+    expect(text).toContain("I'm on it and keep clearing what is safe.");
+    expect(text).not.toMatch(/at this rate|danger line/i); // forecasts stay in the record
     expect(text).toContain('I cleared 9.0 GiB just now: npm cache 9.0 GiB.');
     expect(text).not.toContain('clear disk on');
     expect(text).toContain('Finished worktrees: 1 (0.4 GiB) the worktree cleaner can remove; it is off or only in preview on Mac Studio.\n');
-    expect(text).toContain('`.instar/lanes` 151 GiB');
-    expect(text).toContain('sized 2 h ago');
+    expect(text).not.toMatch(/Biggest folders|\.instar|worktrees-deps/);
   });
   it('says from half a GiB what can be cleared when automatic cleanup is off or in preview, and asks for nothing', () => {
     const post = { ...base, pruneEnabled: false, cleared: [], cacheReclaimableBytes: 0.5 * GiB };
@@ -34,7 +34,7 @@ describe('renderPost', () => {
     const below = renderPost({ ...post, cacheReclaimableBytes: 0.5 * GiB - 1 }, NOW);
     expect(below).not.toContain('can be cleared');
     expect(below).not.toContain('from this conversation');
-    expect(below).toContain('Nothing here is safe for me to clear automatically; the folders above are where the space is.');
+    expect(below).toContain('Nothing here is safe for me to clear automatically.');
   });
   it('says that cleaning is not enough, never that it is paused', () => {
     const text = renderPost({ ...base, cleanupNotHelping: true }, NOW);
@@ -47,8 +47,6 @@ describe('renderPost', () => {
     expect(cleanName('[click](http://x)')).toBeNull();
     expect(cleanName('../../etc')).toBeNull();
     expect(cleanName('x'.repeat(61))).toBeNull();
-    const text = renderPost({ ...base, biggest: [{ name: 'evil\nline', bytes: GiB }] }, NOW);
-    expect(text).not.toContain('evil');
   });
   it('names only a cleanup that went silent, and nothing when all is well', () => {
     const whole = (cleanups: unknown) => ({ ...base, wholeDisk: { at: NOW, partial: false, usedBytes: 800 * GiB, measuredBytes: 700 * GiB, notOpenedBytes: 100 * GiB, owners: [], cleanups } } as unknown as DuePost);
@@ -63,7 +61,19 @@ describe('renderPost', () => {
     }
   });
   it('a recovery is one short line', () => {
-    expect(renderPost({ ...base, kind: 'recovery', free: 200 * GiB }, NOW)).toBe('Mac Studio: back to normal, 200 GiB free of 926 GiB (22%).');
+    expect(renderPost({ ...base, kind: 'recovery', free: 200 * GiB }, NOW)).toBe('Mac Studio: enough space again for a day, 200 GiB free of 926 GiB (22%).');
+  });
+  it('says that uploads are refused only while that is true, whatever an older machine marks as critical', () => {
+    const roomy = renderPost({ ...base, critical: true, daysToFloor: 0.4, free: 120 * GiB, total: 460 * GiB }, NOW);
+    expect(roomy).toContain('120 GiB free of 460 GiB (26%)');
+    expect(roomy).not.toMatch(/refused|5%/);
+    expect(renderPost({ ...base, critical: true, free: 40 * GiB }, NOW)).toContain('That is below the 5% where uploads are refused.');
+  });
+  it('says since when, and claims no cleaning where it is off', () => {
+    expect(renderPost({ ...base, lowSince: NOW - 5 * 3_600_000 }, NOW)).toContain('This began 5 h ago.');
+    expect(renderPost({ ...base, lowSince: NOW - 72 * 3_600_000 }, NOW)).toContain('This began 3 days ago.');
+    expect(renderPost(base, NOW)).not.toContain('This began');
+    expect(renderPost({ ...base, pruneEnabled: false }, NOW)).not.toContain("I'm on it");
   });
 });
 

@@ -8,7 +8,7 @@ status: "converged"
 approved: true
 approved-by: "Echo, under its standing grant to approve non-constitution specs (memory: only-constitution-changes-need-justin), for Justin's request of 2026-11-07 15:46 in topic 134088: \"There should be a dedicated job and topic for managing disk space on every machine. We should never get to this situation.\" Approved with the convergence caveat on record (round 6 findings fixed without a seventh round)."
 tier: 2
-related-work-review-sha256: 8a7e426b56a9203bda6ea603a95d5f2034c8f3f2d23ec7e99b7d667dd927e680
+related-work-review-sha256: c3b7bd81a9d1fd9fcfb87574cc8693caabe1c062f22d7761ba838d54ab370e26
 origin: "Justin 2026-11-07 15:46 (topic 134088): \"There should be a dedicated job and topic for managing disk space on every machine. We should never get to this situation.\" Incident: the Mac Studio reached 46 GiB free of 926 (95% full) and the app refused an upload at the media disk floor. Feedback fb-5c298440-0a2, fb-eb2ddd57-97e, fb-a8e711c7-af7. The numeric thresholds are Echo's (the maintainer's) recommendation in the build brief, not Justin's words."
 review-convergence: "2026-11-08T01:21:03.964Z"
 review-iterations: 6
@@ -165,13 +165,13 @@ Explicitly not changed here:
         },
         {
           "ref": "https://github.com/JKHeadley/instar/pull/5353",
-          "decision": "set-aside",
-          "reason": "When a disk notice is sent."
+          "decision": "extend",
+          "reason": "It stopped unchanged notices for a day; this change keeps what a person was told until the shortage is over."
         },
         {
           "ref": "https://github.com/JKHeadley/instar/pull/5186",
-          "decision": "set-aside",
-          "reason": "How often a disk notice asks."
+          "decision": "extend",
+          "reason": "It made the notice ask for less; this change sends it once per step."
         },
         {
           "ref": "https://github.com/JKHeadley/instar/pull/5153",
@@ -247,28 +247,30 @@ Self-heal declaration (Standard B). `remediation-actions`: npm cache clean bound
 
 **Topic.** System-topic key `agent-disk-topic` (`SYSTEM_TOPIC_STATE_KEYS.diskSpace`). The holder resolves it: `monitoring.diskSteward.topicId` → recorded state → `findTopicIdByName('Disk space (all machines)')` → `findOrCreateForumTopic('Disk space (all machines)', …, { origin: 'system', bounded: true })`, and writes the result (a config id included) to the key, so standbys adopt it and a machine that later becomes holder already has it. Both holder `ensureOwn` sites in `server.ts` include it. A multi-machine holder ensures it at boot; a single-machine agent only when its first post is due. Echo's config sets `topicId: 140571`.
 
-**When** (per machine): a rise marks a post due at once; repeat every 24 h at `warn`, 6 h at `escalate`, 2 h while `critical`; one recovery post when an episode that posted ends; nothing for a first sample at `ok`. A minimum 1 h gap between posts for one machine, except that a rise to `escalate` or `critical` is never delayed by it. While the plan's reclaimable total is under 1% of total and free space has not dropped by 2% of the disk since the last post, each repeat doubles the interval at every level: `warn` up to 7 days, `escalate` and `critical` up to 24 h. A drop of 2% of the disk since the last post resets it, and a new rise (a level, or entering `critical`) still posts at once. (Amended 2026-11-12: a fixed 2 h critical repeat posted the same text for 4 days on the Laptop and the Studio while nothing could be cleared.)
+**When** (per machine, amended 2026-12-28): one shortage is told in at most four steps: when it begins, once when it gets serious (below the escalate line), once when the disk is full (below the 5% line where uploads are refused), and once when it is over. These steps are read from the free space alone; a forecast starts cleaning, but is never posted. The end is told after the disk stayed fine for 24 h; ups and downs before that belong to the same shortage. If a shortage got better than the step that was told for a whole day without a break and then gets as bad again, that step is told again. What was told is kept in the machine's state file, so a restart repeats nothing, and a step that is worse than what was told is posted as soon as it can be sent, also when an earlier post never got out. A post that waits to be sent takes the figures of the moment at every look, and is dropped when it no longer says anything new. A minimum 1 h gap between posts for one machine, except that a rise to `escalate` or `critical` is never delayed by it.
+
+**Rounds in between** clean and are recorded (`repeat-recorded` in the steward log), and post nothing: every 24 h at `warn`, 6 h at `escalate`, 2 h while `critical`. While the plan's reclaimable total is under 1% of total and free space has not dropped by 2% of the disk, each round doubles the interval at every level: `warn` up to 7 days, `escalate` and `critical` up to 24 h; a drop of 2% resets it. `GET /disk-steward` shows the state at any time. (Before 2026-12-28 every round posted, so one long shortage filled the topic with the same text.)
 
 **What.**
 
 ```
-Mac Studio: 82 GiB free of 926 GiB (9%), down 14 GiB in the last day. At this rate it reaches the danger line (5%) in about 3 days.
-I cleared 12 GiB just now: npm cache 9, Xcode build files 3.
-Finished worktrees: 1 the worktree cleaner can remove (0.4 GiB); it is switched off on Mac Studio, and I can turn it on if you ask.
-Kept on purpose: 171 worktrees other checkouts link into, 23 held by old session locks (14 GiB, fix tracked), 4 test-run folders Local Verify did not make (4 GiB, tracked).
-Biggest folders: .instar/lanes 151 GiB, .worktrees-deps 92 GiB (2.0 pipeline retention, raised with its owner), .worktrees 61 GiB (sized 2 h ago).
+Mac Studio: 82 GiB free of 926 GiB (9%), down 14 GiB in the last day. This began 5 h ago. I'm on it and keep clearing what is safe.
+I cleared 12 GiB just now: npm cache 9.0 GiB, Xcode build files 3.0 GiB.
+Finished worktrees: 1 (0.4 GiB) the worktree cleaner can remove; it is off or only in preview on Mac Studio.
+Whole disk, 844 GiB used: agent example 79 GiB, other folders in the home folder 101 GiB; 300 GiB is in folders I don't open (personal files, app data, the system) (measured 5 h ago).
 ```
 
 - Machine name: `MachineIdentity` nickname, else `name`, else hostname.
-- Folder and item names that come from a machine's measurement are posted only after cleaning: characters limited to letters, digits, `.`, `-`, `_` and `/`, at most 60 characters each, at most three per line, shown in code formatting. Everything else in the text is the holder's template and numbers.
+- Folders are not named; the full list is in `GET /disk-steward`. Agent names that come from a machine's measurement are posted only after cleaning: letters, digits, `.`, `-`, `_` and `/`, at most 60 characters each. Everything else in the text is the holder's template and numbers.
+- The sentence that uploads are refused is read from the free space in the post itself, so an older machine's `critical` flag, which may rest on a forecast, cannot make it false.
 - Every line carries its next step. The offer "To clear N GiB now, reply \"clear disk on <machine>\"" appears only when the plan has reclaimable bytes in the two cache categories (where the cleanup is on, the automatic run usually just took them). The worktree line names the reaper's state: on and when its next pass runs, or off and that the agent can switch it on when asked (a config change on that machine, made by the agent with its usual tools; no new route). Kept items say why and, for locks, that the fix is tracked.
 - "Cleared" is the pre-measured size of the removed items; the observed statfs change is logged beside it. When `tmutil listlocalsnapshots /` lists snapshots, one line says freed space may take a while to show.
 - Worktree and test-run figures come from the child (§3.7), never from a live reaper evaluation on the server.
 
 **Envelope and outcome.**
 - Warn, escalate and recovery posts: new category `disk-steward` ("Disk space"), registered in `notificationCategories`, bound to `src/monitoring/DiskStewardPoster.ts` in `EMITTER_CATEGORIES` (`src/messaging/notificationStampers.ts`). It follows the operator's push choice (quiet by default; recorded in the quiet feed until chosen). For Echo, the push choice needs a fresh operator confirmation (the category push route accepts an operator message from the last 15 minutes, or a dashboard operator session): at deploy the agent asks in the topic, and the operator's reply sets it through that route. Until then warn posts are recorded, and critical posts deliver regardless.
-- `critical` posts: `attention-item` + `significantClass: 'agent-cannot-operate'`, minted by a new factory `diskFloorEnvelope(machineId, episodeStart, stage)` in `NotificationSelectivityGate.ts` (the trusted module); only `DiskStewardPoster.ts` may import it: `scripts/lint-notification-selectivity.mjs` gains a narrow exception for `diskFloorEnvelope` in that one file, like the existing `verifiedJobEnvelope` exception for the scheduler. `sourceContext` carries machine, episode and repeat stage, so machines never dedupe each other and each 2 h repeat is its own episode.
-- Outcome mapping: delivered, recorded quiet, `episode-dedup`, `episode-cap` and `significant-budget` all count as posted (the gate decided; resending would not change it). Critical posts take the gate's significant path: they push unless the shared significant budget (3 per 10 min for this class) is spent; then the gate's in-memory overflow summary may report them, and if it does not (a restart, `episode-cap`), the 2 h critical repeat is the durable path. A thrown send error is a failure: retry with the backoff in §3.4.
+- `critical` posts: `attention-item` + `significantClass: 'agent-cannot-operate'`, minted by a new factory `diskFloorEnvelope(machineId, episodeStart, stage)` in `NotificationSelectivityGate.ts` (the trusted module); only `DiskStewardPoster.ts` may import it: `scripts/lint-notification-selectivity.mjs` gains a narrow exception for `diskFloorEnvelope` in that one file, like the existing `verifiedJobEnvelope` exception for the scheduler. `sourceContext` carries machine, episode and repeat stage, so machines never dedupe each other.
+- Outcome mapping: only a post that reached a person counts as told. A post the gate recorded quietly (the category is quiet, `episode-dedup`, `episode-cap`, `significant-budget`) is `not-delivered` and is tried again with the backoff in §3.4, like a thrown send error. After 24 h an unsent post is dropped, and the next round posts the current numbers.
 - After a thrown send failure, a critical retry uses the next repeat stage in its `sourceContext`, because the gate reserves an episode before delivery and would otherwise answer the retry with `episode-dedup`.
 - Delivery is at least once: if the holder sends and stops before acknowledging, the next holder may send the same post again. A rare duplicate is accepted over a lost warning.
 - An agent without Telegram posts nothing; `GET /disk-steward` and the degradation report are its surfaces.

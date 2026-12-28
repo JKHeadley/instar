@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-told-once-and-with-a-time",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T16:14:20.333Z",
+  "artifactPath": "upgrades/side-effects/group-told-once-and-with-a-time.md",
+  "artifactSha256": "478c87979bc51c3e21e280d3e10622ac1ff1d34ff8913a5b6073bec9f174dbd5",
+  "coveredFiles": [
+    "site/src/content/docs/features/disk-steward.md",
+    "src/core/MomentumCheckService.ts",
+    "src/core/MomentumCommandRunner.ts",
+    "src/core/UsageWallRescue.ts",
+    "src/monitoring/DiskSteward.ts",
+    "src/monitoring/DiskStewardPoster.ts",
+    "src/monitoring/diskSteward/levels.ts",
+    "tests/unit/MomentumCheckService.test.ts",
+    "tests/unit/diskSteward-wholeDisk.test.ts",
+    "tests/unit/diskSteward.test.ts",
+    "tests/unit/diskStewardPoster.test.ts",
+    "tests/unit/usage-wall-rescue.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two remembered fields, one sentence read from the free space, a shorter default wait and two lines in the log.",
+  "eli16Path": "upgrades/side-effects/told-once-and-with-a-time.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-told-once-and-with-a-time.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a38680b4f6b872b4007593b281862719ea71cbade38ef4803080497be8cb5bbe",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T16:14:21.099Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

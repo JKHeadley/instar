@@ -82,8 +82,8 @@ export function ruledSince(entries: ReadonlyArray<MomentumUnionEntry>, conversat
   });
 }
 
-/** After N couldn't-check results in a row, wait 30 minutes doubling (never beyond a day) before trying again. */
-export function couldNotBackoffMs(streak: number): number { return streak <= 0 ? 0 : Math.min(24 * 3_600_000, 30 * 60_000 * 2 ** Math.min(streak - 1, 10)); }
+/** After N couldn't-check results in a row, wait 30 minutes doubling (never beyond four hours) before trying again. */
+export function couldNotBackoffMs(streak: number): number { return streak <= 0 ? 0 : Math.min(4 * 3_600_000, 30 * 60_000 * 2 ** Math.min(streak - 1, 10)); }
 
 export class MomentumCheckService {
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -136,11 +136,19 @@ export class MomentumCheckService {
           // A number measured again since then is new evidence: tried once more, at once.
           const newer = measured !== null && last.lastCouldNotAt !== null && measured > last.lastCouldNotAt;
           if (!newer && last.lastCouldNotAt !== null && now - last.lastCouldNotAt < couldNotBackoffMs(last.couldNotStreak) && !asked) { skipped++; continue; }
+          // Only a newly stored result starts a wait. A skipped poll or failed write does not.
+          const logWait = () => {
+            const until = new Date(this.now() + couldNotBackoffMs(last.couldNotStreak + 1));
+            // Contact-based channels can carry a phone number or email address.
+            const label = /^(telegram|app|slack):/.test(key) ? `${key} ${n.nodeId}` : n.nodeId;
+            console.log(`[MomentumCheckService] Project check ${label} could not run. Automatic retry waits until ${until.toISOString()}.`);
+          };
           if (n.check.type === 'command') {
             const out = await this.d.runner.run({ conversationKey: key, nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, origin: origins.get(n.nodeId) ?? '', check: n.check }, { lastResultAt: last.anyAt });
             // Another machine runs it, or it isn't due yet: keep the request for when it is.
             if ('skipped' in out && (out.skipped === 'not-origin-machine' || out.skipped === 'not-due')) continue;
             this.requested.delete(rk);
+            if ('recorded' in out && out.recorded) logWait();
             if ('ran' in out && out.ran) ran++; else skipped++;
             continue;
           }
@@ -153,6 +161,10 @@ export class MomentumCheckService {
           const reader = n.check.type === 'pr-merged' ? this.d.readPr : n.check.type === 'ci-green' ? this.d.readCiRun
             : n.check.type === 'metric-reached' && this.d.readMetric ? async (spec: string) => this.d.readMetric!.read({ conversationKey: key, nodeId: n.nodeId, spec }) : null;
           const base = { nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, recordedAt: new Date(now).toISOString() };
+          const couldNot = (reason: string) => {
+            const result = this.d.writeServerResult(key, { ...base, outcome: 'couldnt-check', reason, countsTowardStreak: true });
+            if (result.outcome === 'emitted') logWait();
+          };
           if (!reader) {
             // Written once per node revision: retrying can't make a reader appear.
             if (last.lastReason !== `no-reader:${n.check.type}`) this.d.writeServerResult(key, { ...base, outcome: 'couldnt-check', reason: `no-reader:${n.check.type}`, countsTowardStreak: true });
@@ -161,7 +173,7 @@ export class MomentumCheckService {
           }
           let r: SourceReading;
           try { r = await reader(n.check.spec); } catch { r = { ok: false, reason: 'reader-error' }; }
-          if (!r.ok) { this.d.writeServerResult(key, { ...base, outcome: 'couldnt-check', reason: r.reason, countsTowardStreak: true }); skipped++; continue; }
+          if (!r.ok) { couldNot(r.reason); skipped++; continue; }
           const passed = n.check.type === 'pr-merged' ? r.state === 'merged' : n.check.type === 'metric-reached' ? r.state === 'reached' : r.state === 'completed:success';
           // Only a terminal reading is a result: an open PR, a running CI run or a number still on its way isn't a failure yet.
           const terminal = n.check.type === 'pr-merged' ? r.state === 'merged' || r.state === 'closed' : n.check.type === 'metric-reached' ? passed : r.state.startsWith('completed:');

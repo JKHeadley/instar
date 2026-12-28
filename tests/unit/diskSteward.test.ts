@@ -409,7 +409,7 @@ describe('DiskSteward', () => {
     expect(h.runs.every((r) => r.dryRun)).toBe(true);
     expect(h.texts).toHaveLength(1);
     const lines = h.texts[0].split('\n');
-    expect(lines[0]).toContain('This is at or near the point where uploads are refused (5% free).');
+    expect(lines[0]).toContain('That is below the 5% where uploads are refused.');
     expect(lines).toContain(CLEANUP_OFF);
     expect(lines).toContain(CLEANER_OFF);
     expect(h.texts[0]).not.toMatch(/reply|clear disk on|if you ask/i);
@@ -439,21 +439,190 @@ describe('DiskSteward', () => {
     expect(h.sent).toHaveLength(1);
   });
 
-  it('repeats a warn after 24 h and stays silent when it recovers', async () => {
+  /** 15 minute rounds, as in production. */
+  async function rounds(h: ReturnType<typeof harness>, s: DiskSteward, hours: number) {
+    for (let i = 0; i < hours * 4; i++) { h.advance(15 * MIN); await h.tickAll(s); }
+  }
+
+  it('one shortage is told at its start, once when serious, once when full, and at its end', async () => {
+    const h = harness({ prune: true });
+    const s = h.make();
+    await s.tick();
+    h.setFree(120); await rounds(h, s, 72);
+    expect(h.sent.map((p) => p.kind)).toEqual(['alert']);
+    h.setFree(80); await rounds(h, s, 72);
+    expect(h.sent).toHaveLength(2);
+    h.setFree(40); await rounds(h, s, 72);
+    expect(h.sent.map((p) => p.critical)).toEqual([false, false, true]);
+    const cleanups = h.runs.length;
+    expect(cleanups).toBeGreaterThan(6); // the cleaning went on through the quiet rounds
+    expect(h.logs.filter((e) => e.event === 'repeat-recorded').length).toBeGreaterThan(3);
+    h.setFree(200); await rounds(h, s, 23);
+    expect(h.sent).toHaveLength(3); // not yet a day
+    await rounds(h, s, 72);
+    expect(h.sent.map((p) => p.kind)).toEqual(['alert', 'alert', 'alert', 'recovery']);
+    h.setFree(120); await rounds(h, s, 1);
+    expect(h.sent).toHaveLength(5); // a new shortage after a told end is told
+  });
+
+  it('up and down around the line for days is one shortage', async () => {
     const h = harness();
     const s = h.make();
     await s.tick();
-    h.setFree(120); h.advance(15 * MIN);
-    await h.tickAll(s);
-    h.advance(24 * 60 * MIN);
-    await h.tickAll(s);
+    for (let day = 0; day < 4; day++) { h.setFree(120); await rounds(h, s, 12); h.setFree(200); await rounds(h, s, 12); }
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it('full again after days of more room is told again, a change every 12 h is not', async () => {
+    const h = harness();
+    const s = h.make();
+    await s.tick();
+    h.setFree(20); await rounds(h, s, 24);
+    h.setFree(115); await rounds(h, s, 96); // still below the warning line: the shortage goes on
+    expect(h.sent).toHaveLength(1);
+    h.setFree(20); await rounds(h, s, 24);
+    expect(h.sent.map((p) => p.critical)).toEqual([true, true]);
+    for (let d = 0; d < 8; d++) { h.setFree(115); await rounds(h, s, 12); h.setFree(20); await rounds(h, s, 12); }
     expect(h.sent).toHaveLength(2);
-    h.setFree(200);
-    h.advance(15 * MIN); await h.tickAll(s);
-    h.advance(15 * MIN); await h.tickAll(s);
-    h.advance(15 * MIN); await h.tickAll(s);
-    expect(h.sent.every((post) => post.kind === 'alert')).toBe(true);
-    expect(s.status().level).toBe('ok');
+  });
+
+  it('a forecast alone cleans but is never told as serious or full', async () => {
+    const h = harness({ prune: true });
+    const s = h.make();
+    await s.tick();
+    for (let i = 0; i < 60; i++) { h.setFree(200 - i * 1.7); h.advance(15 * MIN); await h.tickAll(s); } // ends at 99.7: under a day to the floor
+    expect(s.status().critical).toBe(true);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].critical).toBe(false);
+    expect(h.runs.some((r) => !r.dryRun)).toBe(true);
+  });
+
+  it('a full disk is told although the first notice could not be sent, and after a restart nothing is told twice', async () => {
+    const h = harness();
+    let s = h.make();
+    await s.tick();
+    h.setSendFails(true);
+    h.setFree(120); await rounds(h, s, 2);
+    h.setFree(30); await rounds(h, s, 2);
+    h.setSendFails(false);
+    s = h.make();
+    await rounds(h, s, 12);
+    expect(h.sent.at(-1)).toMatchObject({ kind: 'alert', critical: true, free: 30 * GiB });
+    const told = h.sent.length;
+    await rounds(h, h.make(), 48);
+    expect(h.sent).toHaveLength(told);
+  });
+
+  it('a start notice that is held back does not hold back the word that the disk is full', async () => {
+    const h = harness();
+    const s = h.make();
+    await s.tick();
+    const send = h.deps.send;
+    h.deps.send = async (p) => (p.critical ? send(p) : 'not-delivered');
+    h.setFree(120); await rounds(h, s, 1);
+    h.setFree(30); await rounds(h, s, 0.25);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]).toMatchObject({ critical: true, free: 30 * GiB });
+  });
+
+  it('a waiting notice is sent with the figures of that moment, not of the hour it was written', async () => {
+    const h = harness();
+    const s = h.make();
+    await s.tick();
+    h.setSendFails(true);
+    h.setFree(30); await rounds(h, s, 1);
+    h.setFree(80); await rounds(h, s, 0.25);
+    h.setSendFails(false);
+    await rounds(h, s, 12);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]).toMatchObject({ critical: false, free: 80 * GiB });
+    h.setFree(30); await rounds(h, s, 1);
+    expect(h.sent.at(-1)).toMatchObject({ critical: true, free: 30 * GiB });
+    expect(h.sent).toHaveLength(2);
+  });
+
+  it('a worse step that passed before it could be sent is not told', async () => {
+    const h = harness();
+    const s = h.make();
+    await s.tick();
+    h.setFree(80); await rounds(h, s, 1);
+    h.setSendFails(true);
+    h.setFree(30); await rounds(h, s, 1);
+    h.setFree(80); await rounds(h, s, 0.25);
+    h.setSendFails(false);
+    await rounds(h, s, 12);
+    expect(h.sent).toHaveLength(1);
+    expect(s.status().duePost).toBeNull();
+  });
+
+  it('a full disk is told when the cleaning cannot even start', async () => {
+    const h = harness({ prune: true });
+    const s = h.make();
+    await s.tick();
+    h.deps.runner.start = () => { throw new Error('ENOSPC'); };
+    h.setFree(5); await rounds(h, s, 48);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].critical).toBe(true);
+    expect(h.logs.some((e) => e.event === 'prune-start-failed')).toBe(true);
+  });
+
+  it('a restart during the first cleaning does not lose the notice', async () => {
+    const h = harness({ prune: true });
+    const s = h.make();
+    await s.tick();
+    const start = h.deps.runner.start;
+    h.deps.runner.start = (req) => ({ ...start(req)!, done: new Promise(() => {}) });
+    h.setFree(30); h.advance(15 * MIN); await s.tick();
+    expect(h.sent).toHaveLength(0);
+    h.deps.runner.start = start;
+    await rounds(h, h.make(), 1);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].critical).toBe(true);
+  });
+
+  it('an end that was sent but not acknowledged does not silence the next shortage', async () => {
+    const h = harness();
+    const s = h.make();
+    await s.tick();
+    h.setFree(30); await rounds(h, s, 2);
+    const send = h.deps.send;
+    h.deps.send = async (p) => { await send(p); return p.kind === 'recovery' ? 'failed' : 'posted'; };
+    h.setFree(200); await rounds(h, s, 24.5);
+    expect(h.sent.at(-1)?.kind).toBe('recovery');
+    h.deps.send = send;
+    h.setFree(30); await rounds(h, s, 1);
+    expect(h.sent.at(-1)).toMatchObject({ kind: 'alert', critical: true });
+  });
+
+  it('the notice carries the free space after the cleaning, so it does not call a disk full that no longer is', async () => {
+    const h = harness({ prune: true, freeAfterPrune: 80 * GiB });
+    const s = h.make();
+    await s.tick();
+    h.setFree(40); await rounds(h, s, 0.25);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]).toMatchObject({ critical: false, free: 80 * GiB });
+  });
+
+  it('a state from before this rule does not repeat the last notice, and a worse step is still told', async () => {
+    const h = harness();
+    const s = h.make();
+    await s.tick();
+    h.setFree(80); await rounds(h, s, 1);
+    expect(h.sent).toHaveLength(1);
+    const st = JSON.parse(fs.readFileSync(h.deps.stateFile, 'utf8'));
+    delete st.told; delete st.okSince;
+    fs.writeFileSync(h.deps.stateFile, JSON.stringify({ ...st, lastPost: { ...st.lastPost, critical: true } })); // critical on a forecast alone
+    const again = h.make();
+    await rounds(h, again, 48);
+    expect(h.sent).toHaveLength(1);
+    h.setFree(30); await rounds(h, again, 2);
+    expect(h.sent).toHaveLength(2);
+    // A notice from long before this shortage is no reason to stay silent now.
+    const old = JSON.parse(fs.readFileSync(h.deps.stateFile, 'utf8'));
+    delete old.told;
+    fs.writeFileSync(h.deps.stateFile, JSON.stringify({ ...old, lastPost: { ...old.lastPost, at: old.episodeStart - 14 * 24 * 60 * MIN } }));
+    await rounds(h, h.make(), 1);
+    expect(h.sent).toHaveLength(3);
   });
 
   it('does not post a second episode at the same fullness within 24 hours', async () => {
@@ -482,21 +651,6 @@ describe('DiskSteward', () => {
     expect(s.status().duePost).toBeNull();
   });
 
-  it('after a silent second episode a 2% drop still posts within 2 h', async () => {
-    const h = harness();
-    const s = h.make();
-    await s.tick();
-    h.setFree(30); h.advance(15 * MIN); await h.tickAll(s);
-    h.setFree(200); h.advance(15 * MIN); await h.tickAll(s);
-    expect(s.status().level).toBe('ok');
-    h.setFree(30);
-    for (let i = 0; i < 4 * 15; i++) { h.advance(15 * MIN); await h.tickAll(s); } // steady: the rounds stretch
-    expect(h.sent).toHaveLength(1);
-    h.setFree(10);
-    for (let i = 0; i < 9; i++) { h.advance(15 * MIN); await h.tickAll(s); }
-    expect(h.sent).toHaveLength(2);
-  });
-
   it('a failed worse-state post keeps the same post and its retry time instead of starting a new one', async () => {
     const h = harness();
     const s = h.make();
@@ -511,26 +665,21 @@ describe('DiskSteward', () => {
     expect(s.status().duePost).toMatchObject({ postId, failures, nextAttemptAt });
   });
 
-  it('critical with nothing to clear: repeats back off to once a day, and a 2% drop posts again at once (2026-11-12)', async () => {
+  it('critical with nothing to clear: told once, and the cleaning rounds still stretch to one a day (2026-11-12)', async () => {
     const h = harness({ prune: true, freeAfterPrune: 30 * GiB });
     const s = h.make();
     await s.tick();
-    h.setFree(30); h.advance(15 * MIN);
-    await h.tickAll(s);
-    expect(h.sent.filter((p) => p.kind === 'alert')).toHaveLength(1);
+    h.setFree(30);
+    await rounds(h, s, 96);
+    expect(h.sent).toHaveLength(1);
     expect(h.sent[0].critical).toBe(true);
-    // Four days with the disk steady: the old fixed 2 h repeat posted 48 times.
-    for (let i = 0; i < 4 * 96; i++) { h.advance(15 * MIN); await h.tickAll(s); }
-    const steady = h.sent.filter((p) => p.kind === 'alert').length;
-    expect(steady).toBeLessThanOrEqual(9);
+    const steady = h.runs.length;
     expect(steady).toBeGreaterThanOrEqual(4);
-    const times = h.sent.slice(-2).map((p) => p.createdAt);
-    expect(times[1] - times[0]).toBeGreaterThanOrEqual(23 * 60 * MIN);
-    // Free space falls by 2% of the disk: the next post comes at the base 2 h.
+    expect(steady).toBeLessThanOrEqual(12);
+    // Free space falls by 2% of the disk: the next cleaning round comes within the base 2 h.
     h.setFree(10);
-    const before = h.sent.length;
-    for (let i = 0; i < 9; i++) { h.advance(15 * MIN); await h.tickAll(s); }
-    expect(h.sent.length).toBeGreaterThan(before);
+    await rounds(h, s, 2.25);
+    expect(h.runs.length).toBeGreaterThan(steady);
   });
 
   it('a restart restores the level and does not post again', async () => {
@@ -654,8 +803,8 @@ describe('DiskSteward', () => {
     // Later runs inside the day (the 6 h folder sizes) do not walk the whole disk again.
     for (let i = 0; i < 4 * 23; i++) { h.advance(15 * MIN); await h.tickAll(s); }
     expect(h.wholeDiskAsks.filter(Boolean)).toHaveLength(1);
-    // Past a day, the next run walks it again. Here the warn posts at 0 h and 6 h, then
-    // repeats at 54 h: the 9 GiB plan is under 1% of the disk, so the repeat backed off (§3.5).
+    // Past a day, the next run walks it again. Here the rounds run at 0 h and 6 h, then
+    // at 54 h: the 9 GiB plan is under 1% of the disk, so the rounds backed off (§3.5).
     for (let i = 0; i < 4 * 33; i++) { h.advance(15 * MIN); await h.tickAll(s); }
     expect(h.wholeDiskAsks.filter(Boolean)).toHaveLength(2);
     // It survives a restart.
@@ -694,6 +843,7 @@ describe('weak cleanups never turn the next one into a dry run', () => {
 
   it('still says in the notice that cleaning does not help', async () => {
     const h = await afterThreeWeakRuns();
+    h.setFree(40); // worse than told
     h.advance(49 * 60 * MIN);
     await h.tickAll(h.make());
     expect(h.sent.at(-1)?.cleanupNotHelping).toBe(true);

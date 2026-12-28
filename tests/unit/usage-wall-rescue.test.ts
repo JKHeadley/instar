@@ -264,6 +264,7 @@ function makeRescue(over: Partial<UsageWallRescueDeps> & { accounts?: Subscripti
     configHomeForSession: over.configHomeForSession ?? (() => undefined),
     resolveDefaultAccountId: over.resolveDefaultAccountId ?? (async () => 'walled'),
     swap: over.swap ?? swap,
+    logger: over.logger, breakerThreshold: over.breakerThreshold, breakerHoldMs: over.breakerHoldMs,
     now: () => now,
   });
   return { rescue, swap, accounts, notices, advance: (ms: number) => { now += ms; } };
@@ -429,7 +430,8 @@ describe('UsageWallRescue.onUsageWall', () => {
   it('doubles the back-off per failed move, opens a breaker after 5, and tells the user once', async () => {
     const swap = vi.fn(async () => ({ swapped: false, toAccountId: 'roomy', reason: 'refresh-failed' }));
     const farReset = acct('walled', 100, { lastQuota: { sevenDay: { utilizationPct: 100, resetsAt: '2026-11-20T00:00:00Z' }, measuredAt: new Date(NOW).toISOString() } });
-    const { rescue, advance, notices } = makeRescue({ swap, accounts: [farReset, acct('roomy', 10)] });
+    const log = vi.fn();
+    const { rescue, advance, notices } = makeRescue({ logger: { log, warn: vi.fn() }, swap, accounts: [farReset, acct('roomy', 10)] });
     expect(await rescue.onUsageWall('s1')).toBe('failed');       // 1 → wait 10m
     advance(10 * 60_000);
     expect(await rescue.onUsageWall('s1')).toBe('failed');       // 2 → wait 20m
@@ -443,11 +445,26 @@ describe('UsageWallRescue.onUsageWall', () => {
     expect(notices).toEqual([]);
     expect(await rescue.onUsageWall('s1')).toBe('failed');       // 5 → breaker
     expect(notices).toEqual([['s1', WALL_NOTICE_GAVE_UP]]);
-    advance(6 * 60 * 60_000);
+    advance(24 * 60 * 60_000 - 1);
     expect(await rescue.onUsageWall('s1')).toBe('breaker-open');
     expect(swap).toHaveBeenCalledTimes(5);
-    advance(24 * 60 * 60_000);
+    expect(log.mock.calls).toEqual([70, 150, 1590].map(minutes => [
+      `[UsageWallRescue] The move for s1 failed. Automatic retry waits until ${new Date(NOW + minutes * 60_000).toISOString()}.`,
+    ]));
+    advance(1);
     expect(await rescue.onUsageWall('s1')).toBe('failed');       // one probe after the hold
+  });
+
+  it('reports the configured hold instead of the default', async () => {
+    const log = vi.fn();
+    const { rescue, advance } = makeRescue({
+      logger: { log, warn: vi.fn() }, breakerThreshold: 1, breakerHoldMs: 6 * 60 * 60_000,
+      swap: async () => ({ swapped: false, toAccountId: 'roomy', reason: 'refresh-failed' }),
+    });
+    expect(await rescue.onUsageWall('s1')).toBe('failed');
+    expect(log.mock.calls).toEqual([[`[UsageWallRescue] The move for s1 failed. Automatic retry waits until ${new Date(NOW + 6 * 60 * 60_000).toISOString()}.`]]);
+    advance(4 * 60 * 60_000);
+    expect(await rescue.onUsageWall('s1')).toBe('breaker-open');
   });
 
   it('caps move attempts per machine per hour', async () => {

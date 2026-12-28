@@ -2,12 +2,13 @@
  * DiskStewardPoster — writes and sends a machine's disk post (spec docs/specs/disk-steward.md §3.5).
  *
  * Runs only on the lease holder. The text comes from a fixed template and the
- * numbers in the due post; folder names that came from a machine's measurement
- * are cleaned (allowed characters, length, count) and shown in code formatting.
+ * numbers in the due post. Folders are not named (the full list is in GET /disk-steward);
+ * agent names that came from a machine's measurement are cleaned.
  * No free text from any machine is ever posted. No line asks the reader for anything.
  */
 import { notificationStamper, withNotificationEnvelope } from '../messaging/notificationStampers.js';
 import { diskFloorEnvelope, QuietRecordedError } from '../messaging/NotificationSelectivityGate.js';
+import { shortageStep } from './diskSteward/levels.js';
 import type { DuePost, SendOutcome } from './DiskSteward.js';
 
 const stampNotification = notificationStamper('src/monitoring/DiskStewardPoster.ts');
@@ -44,14 +45,17 @@ export function renderPost(post: DuePost, now: number = Date.now()): string {
   const pct = post.total > 0 ? Math.round((post.free / post.total) * 100) : 0;
   const lines: string[] = [];
   if (post.kind === 'recovery') {
-    lines.push(`${name}: back to normal, ${gib(post.free)} free of ${gib(post.total)} (${pct}%).`);
+    lines.push(`${name}: enough space again for a day, ${gib(post.free)} free of ${gib(post.total)} (${pct}%).`);
     return lines.join('\n');
   }
   let head = `${name}: ${gib(post.free)} free of ${gib(post.total)} (${pct}%)`;
   if (post.change24h !== null && Math.abs(post.change24h) >= 0.5 * GiB) head += post.change24h < 0 ? `, down ${gib(-post.change24h)} in the last day` : `, up ${gib(post.change24h)} in the last day`;
   head += '.';
-  if (post.critical) head += ' This is at or near the point where uploads are refused (5% free).';
-  else if (post.daysToFloor !== null && post.daysToFloor < 14) head += ` At this rate it reaches the danger line (5%) in about ${Math.max(1, Math.round(post.daysToFloor))} day${Math.round(post.daysToFloor) === 1 ? '' : 's'}.`;
+  // Read from the free space itself: an older machine marks a post critical on a forecast alone.
+  if (post.total > 0 && shortageStep(post.free, post.total) === 3) head += ' That is below the 5% where uploads are refused.';
+  const lowHours = typeof post.lowSince === 'number' ? Math.floor((now - post.lowSince) / 3_600_000) : 0;
+  if (lowHours >= 1) head += ` This began ${lowHours < 48 ? `${lowHours} h` : `${Math.floor(lowHours / 24)} days`} ago.`;
+  if (post.pruneEnabled) head += " I'm on it and keep clearing what is safe.";
   lines.push(head);
 
   if (post.cleared.length) {
@@ -77,29 +81,20 @@ export function renderPost(post: DuePost, now: number = Date.now()): string {
     if (dirty) parts.push(`${dirty} with work or leftovers I can't prove are safe (tracked)`);
     if (parts.length) lines.push(`Worktrees kept on purpose: ${parts.join(', ')}.`);
   }
-  const big = (post.biggest ?? []).map((f) => ({ n: cleanName(f.name), b: f.bytes })).filter((f) => f.n).slice(0, 3);
-  if (big.length) {
-    const when = post.sizesAt ? ` (sized ${ago(now - post.sizesAt)}${post.sizesPartial ? ', partial: at least these' : ''})` : '';
-    lines.push(`Biggest folders: ${big.map((f) => `\`${f.n}\` ${gib(f.b)}`).join(', ')}${when}.`);
-  }
   const wd = post.wholeDisk;
   // A peer's post arrives as data: render only well-formed numbers and names.
   if (wd && typeof wd.usedBytes === 'number' && wd.usedBytes > 0 && Array.isArray(wd.owners)) {
-    const owners = wd.owners
-      .filter((o) => o && typeof o.owner === 'string' && typeof o.bytes === 'number' && Number.isFinite(o.bytes))
-      .map((o) => {
-        const folder = o.owner.startsWith('~/');
-        const n = cleanName(folder ? o.owner.slice(2) : o.owner);
-        return n ? `${folder ? `\`~/${n}\`` : `agent ${n}`} ${gib(o.bytes)}` : null;
-      })
+    const valid = wd.owners.filter((o) => o && typeof o.owner === 'string' && typeof o.bytes === 'number' && Number.isFinite(o.bytes));
+    const owners = valid
+      .filter((o) => !o.owner.startsWith('~/'))
+      .map((o) => { const n = cleanName(o.owner); return n ? `agent ${n} ${gib(o.bytes)}` : null; })
       .filter((x): x is string => x !== null)
       .slice(0, 5);
+    const folders = valid.filter((o) => o.owner.startsWith('~/')).reduce((a, o) => a + o.bytes, 0);
+    if (folders > 0) owners.push(`other folders in the home folder ${gib(folders)}`);
     if (owners.length) {
       const when = ` (measured ${typeof wd.at === 'number' ? ago(now - wd.at) : 'earlier'}${wd.partial ? ', partial: at least these' : ''})`;
-      const unfinished = (Array.isArray(wd.unfinished) ? wd.unfinished : [])
-        .map((u) => (typeof u === 'string' && u.startsWith('~/') ? cleanName(u.slice(2)) : null))
-        .filter((n): n is string => n !== null).slice(0, 3);
-      const what = unfinished.length ? `folders I don't open (personal files, app data, the system) or didn't finish counting (${unfinished.map((n) => `\`~/${n}\``).join(', ')})` : "folders I don't open (personal files, app data, the system)";
+      const what = `folders I don't open (personal files, app data, the system)${Array.isArray(wd.unfinished) && wd.unfinished.length ? " or didn't finish counting" : ''}`;
       const rest = typeof wd.notOpenedBytes === 'number' && wd.notOpenedBytes >= 0.5 * GiB ? `; ${gib(wd.notOpenedBytes)} is in ${what}` : '';
       lines.push(`Whole disk, ${gib(wd.usedBytes)} used: ${owners.join(', ')}${rest}${when}.`);
     }
@@ -110,7 +105,7 @@ export function renderPost(post: DuePost, now: number = Date.now()): string {
     .filter((n): n is string => !!n);
   if (stopped.length) lines.push(`No automatic cleanup for over two days: ${stopped.slice(0, 5).join(', ')}${stopped.length > 5 ? ` and ${stopped.length - 5} more` : ''}.`);
   if (!post.pruneEnabled && !post.cleared.length && post.cacheReclaimableBytes < 0.5 * GiB) {
-    lines.push('Nothing here is safe for me to clear automatically; the folders above are where the space is.');
+    lines.push('Nothing here is safe for me to clear automatically.');
   }
   return lines.join('\n');
 }
