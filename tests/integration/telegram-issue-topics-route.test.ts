@@ -19,7 +19,7 @@ const ISSUES = '-100999888';
 const dirs: string[] = [];
 const adapters: TelegramAdapter[] = [];
 
-function makeApp(issuesChatId?: string, peers: Array<{ machineId: string; url: string }> = []) {
+function makeApp(issuesChatId?: string, peers: Array<{ machineId: string; url: string }> = [], coordinator?: unknown) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-issue-route-'));
   dirs.push(dir);
   const telegram = new TelegramAdapter({ token: 'test-token-123', chatId: MAIN, ...(issuesChatId ? { issuesChatId } : {}) }, dir);
@@ -40,6 +40,7 @@ function makeApp(issuesChatId?: string, peers: Array<{ machineId: string; url: s
     messagingToneGate: null, outboundDedupGate: null, topicIntentArcCheck: null, topicMemory: null,
     telegram,
     resolvePeerUrls: () => peers,
+    ...(coordinator ? { coordinator } : {}),
   } as any));
   return { app, calls };
 }
@@ -135,6 +136,47 @@ describe('GET /sessions?scope=pool display identity', () => {
     const res = await request(app).get('/sessions?scope=pool').expect(200);
     expect(res.body.sessions[0].name).toBe('Conversation name unavailable');
     expect(res.body.sessions[0].machineNickname).toBeNull();
+  });
+});
+
+describe('PATCH /telegram/topics/:topicId', () => {
+  it('renames a topic in Telegram and in the topic list', async () => {
+    const { app, calls } = makeApp();
+    const created = await request(app).post('/telegram/topics').send({ name: 'Old plans' }).expect(201);
+    const res = await request(app).patch(`/telegram/topics/${created.body.topicId}`).send({ name: '  Garden plans ' }).expect(200);
+    expect(res.body).toEqual({ topicId: 41, name: 'Garden plans', previousName: 'Old plans', renamed: true });
+    expect(calls.find(c => c.method === 'editForumTopic')!.body).toMatchObject({ chat_id: MAIN, message_thread_id: 41, name: 'Garden plans' });
+    expect(adapters[adapters.length - 1].getTopicName(41)).toBe('Garden plans');
+  });
+
+  it('asks the issues group when the topic lives there', async () => {
+    const { app, calls } = makeApp(ISSUES);
+    const created = await request(app).post('/telegram/topics').send({ name: 'Bug: reply lost', kind: 'issue' }).expect(201);
+    await request(app).patch(`/telegram/topics/${created.body.topicId}`).send({ name: 'Bug: reply found' }).expect(200);
+    expect(calls.find(c => c.method === 'editForumTopic')!.body).toMatchObject({ chat_id: ISSUES, message_thread_id: 41 });
+  });
+
+  it('names the machine that speaks on Telegram instead of renaming from a standby', async () => {
+    const { app, calls } = makeApp(undefined, [], { enabled: true, holdsLease: () => false, getSyncStatus: () => ({ leaseHolder: 'm_other' }) });
+    adapters[adapters.length - 1].registerTopicSession(41, 'echo-topic', 'Garden');
+    const res = await request(app).patch('/telegram/topics/41').send({ name: 'Kitchen' }).expect(409);
+    expect(res.body).toMatchObject({ error: 'not-lease-holder', holderMachineId: 'm_other' });
+    expect(calls).toEqual([]);
+  });
+
+  it('keeps the old name when the new one is taken, empty or refused by Telegram', async () => {
+    const { app, calls } = makeApp();
+    const first = await request(app).post('/telegram/topics').send({ name: 'Garden' }).expect(201);
+    const second = await request(app).post('/telegram/topics').send({ name: 'Kitchen' }).expect(201);
+    const rename = (name: unknown) => request(app).patch(`/telegram/topics/${second.body.topicId}`).send({ name });
+    expect((await rename('garden').expect(409)).body).toEqual({ error: 'topic-name-taken', topicId: first.body.topicId });
+    for (const name of [undefined, '   ', '\u200b', 'x'.repeat(129)]) await rename(name).expect(400);
+    expect((await rename('Kitchen').expect(200)).body.renamed).toBe(false);
+    await request(app).patch('/telegram/topics/999').send({ name: 'Attic' }).expect(404);
+    expect(calls.filter(c => c.method === 'editForumTopic')).toEqual([]);
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 400, text: async () => '{"ok":false,"description":"Bad Request: not enough rights"}' })));
+    expect((await rename('Cellar').expect(502)).body.error).toBe('topic-rename-not-confirmed');
+    expect(adapters[adapters.length - 1].getTopicName(second.body.topicId)).toBe('Kitchen');
   });
 });
 
