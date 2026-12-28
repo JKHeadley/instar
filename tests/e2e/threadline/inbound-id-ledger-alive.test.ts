@@ -38,7 +38,11 @@ import {
 } from '../../../src/threadline/InboundIdLedger.js';
 import { A2ADeliveryTracker } from '../../../src/threadline/A2ADeliveryTracker.js';
 import { recordInboundAck } from '../../../src/threadline/recordInboundAck.js';
-import { createOutboxRedeliver } from '../../../src/monitoring/A2ARedeliverySentinel.js';
+import { ThreadLog } from '../../../src/threadline/ThreadLog.js';
+import { ConversationStore } from '../../../src/threadline/ConversationStore.js';
+import { ThreadMessageRecorder } from '../../../src/threadline/recordThreadMessage.js';
+import { classifyRelayIngress, recordGatePassedIngress } from '../../../src/threadline/relayIngressHistory.js';
+import { A2ARedeliverySentinel, createOutboxRedeliver } from '../../../src/monitoring/A2ARedeliverySentinel.js';
 import { runRelayInboundWithLedger, createPeerHandoffAnnotator, admitRelayInbound } from '../../../src/threadline/inboundIdLedgerWiring.js';
 import { AgentServer } from '../../../src/server/AgentServer.js';
 import { BackupManager } from '../../../src/core/BackupManager.js';
@@ -89,6 +93,8 @@ describe('inbound-id ledger — production path is alive', () => {
   let boot: Awaited<ReturnType<typeof bootstrapThreadline>>;
   let controller: InboundIdLedgerController;
   let tracker: A2ADeliveryTracker;
+  let history: ThreadLog;
+  let recorder: ThreadMessageRecorder;
   let projectA: TempProject;
   let projectB: TempProject;
   let serverA: AgentServer;
@@ -126,6 +132,8 @@ describe('inbound-id ledger — production path is alive', () => {
     expect(fs.existsSync(resolveInboundIdLedgerPath(stateDir, 'ledger-agent'))).toBe(true);
 
     tracker = A2ADeliveryTracker.openMemory();
+    history = new ThreadLog(stateDir);
+    recorder = new ThreadMessageRecorder({ threadLog: history, conversationStore: new ConversationStore(stateDir), headCacheCoalesceMs: 0 });
     boot = await bootstrapThreadline({ agentName: 'ledger-agent', stateDir, projectDir, port: 4040, relayEnabled: true, relayUrl });
     expect(boot.relayClient?.connectionState).toBe('connected');
     boot.relayClient!.on('gate-passed', (decision) => {
@@ -134,12 +142,17 @@ describe('inbound-id ledger — production path is alive', () => {
         { ledger: () => controller.current(), tracker: () => tracker, extractMessageId: (m) => InboundMessageGate.extractMessageId(m as never) },
         async (ticket, notice) => {
           const content = decision.message?.content;
+          const classification = classifyRelayIngress(decision.message);
+          recordGatePassedIngress(recorder, decision, classification, 'thread-invented');
           recordInboundAck({ a2aDeliveryTracker: tracker }, {
             threadId: decision.message?.threadId,
             authenticatedPeerFingerprint: decision.message?.from,
             ...(content && typeof content === 'object' && Object.prototype.hasOwnProperty.call(content, 'inReplyTo')
               ? { inReplyTo: (content as { inReplyTo: unknown }).inReplyTo } : {}),
-          }, { admission: ticket });
+            ...(content && typeof content === 'object' && Object.prototype.hasOwnProperty.call(content, 'inReplyToIds')
+              ? { inReplyToIds: (content as { inReplyToIds: unknown }).inReplyToIds } : {}),
+          }, { admission: ticket, receiptOnly: classification.isAutoAck || !!classification.kindedAck });
+          if (classification.isAutoAck || classification.kindedAck) { ticket?.recordNoReply(); return; }
           handled.push({ notice }); ticket?.recordHandoff('listener');
         },
       );
@@ -211,6 +224,49 @@ describe('inbound-id ledger — production path is alive', () => {
     peer.disconnect();
   });
 
+  it('the production reply checks suppress retry of two questions after a real unreferenced relay answer', async () => {
+    const readerModule = '../../../src/threadline/' + 'ThreadReplyReconciler.js';
+    const { createThreadReplyChecks } = await import(readerModule);
+    const id = generateIdentityKeyPair();
+    const fp = computeFingerprint(id.publicKey);
+    const peer = new RelayClient(
+      { relayUrl, name: `history-peer-${process.pid}`, framework: 'test', capabilities: ['conversation'], version: '1.0.0', visibility: 'public' },
+      { fingerprint: fp, publicKey: id.publicKey, privateKey: id.privateKey, x25519PublicKey: deriveX25519PublicKey(id.privateKey), createdAt: new Date().toISOString() },
+      { acquireAllowed: () => true },
+    );
+    await peer.connect();
+    try {
+      const threadId = 'thread-history-proof';
+      const sentAt = '2020-01-01T00:00:00.000Z';
+      for (const messageId of ['history-a', 'history-b']) {
+        tracker.recordSent({ messageId, peerFp: fp, threadId, sentAt });
+        history.append({ threadId, messageId, direction: 'outbound', peerFingerprint: fp,
+          contentDigest: messageId, textRef: { kind: 'inline', text: 'Invented question.' }, createdAt: sentAt });
+      }
+      peer.sendMessage({ from: fp, to: boot.relayClient!.fingerprint!, threadId, messageId: 'history-combined',
+        payload: Buffer.from(JSON.stringify({ text: 'Invented combined response.', type: 'chat' })).toString('base64'),
+        timestamp: new Date().toISOString() } as never);
+      await waitFor(() => controller.current()!.getRow(`unverified:${fp}`, 'history-combined')?.disposition === 'handed-off');
+      const checks = createThreadReplyChecks({ threadLog: history, inboundLedger: controller.current(), tracker });
+      expect(checks.reconcileReply(tracker.get('history-a')!).kind).toBe('unknown');
+      expect(checks.reconcileReply(tracker.get('history-b')!).kind).toBe('unknown');
+      expect(checks.peerMayBeReportedSilent(fp)).toBe(false);
+      peer.sendMessage({ from: fp, to: boot.relayClient!.fingerprint!, threadId, messageId: 'history-exact-receipt',
+        payload: Buffer.from(JSON.stringify({ text: 'Invented receipt.', type: 'ack', inReplyTo: 'history-a' })).toString('base64'),
+        timestamp: new Date().toISOString() } as never);
+      await waitFor(() => controller.current()!.getRow(`unverified:${fp}`, 'history-exact-receipt')?.disposition === 'no-reply');
+      expect(checks.reconcileReply(tracker.get('history-a')!).kind).toBe('received');
+      expect(checks.reconcileReply(tracker.get('history-b')!).kind).toBe('unknown');
+      let sent = 0, warned = 0;
+      const sentinel = new A2ARedeliverySentinel({ tracker, ...checks,
+        redeliver: () => { sent++; return true; }, raiseAttention: () => { warned++; } }, { enabled: true, ttlMs: 1000, maxAttempts: 1 });
+      await sentinel.tick();
+      expect([sent, warned]).toEqual([0, 0]);
+      expect(tracker.get('history-a')?.state).toBe('awaiting-ack');
+      expect(tracker.get('history-b')?.state).toBe('awaiting-ack');
+    } finally { peer.disconnect(); }
+  });
+
   it('a real relay reply naming the fresh resend settles its original row only', async () => {
     const id = generateIdentityKeyPair();
     const fp = computeFingerprint(id.publicKey);
@@ -243,6 +299,44 @@ describe('inbound-id ledger — production path is alive', () => {
       await waitFor(() => controller.current()!.getRow(`unverified:${fp}`, answerId)?.disposition === 'handed-off');
       expect(tracker.get('copy-question')?.state).toBe('acked');
       expect(tracker.get('copy-older')?.state).toBe('awaiting-ack');
+    } finally { peer.disconnect(); }
+  });
+
+  it('a real relay combined reply settles its named list and a repeated copy cannot expand it', async () => {
+    const id = generateIdentityKeyPair();
+    const fp = computeFingerprint(id.publicKey);
+    const peer = new RelayClient(
+      { relayUrl, name: `list-peer-${process.pid}`, framework: 'test', capabilities: ['conversation'], version: '1.0.0', visibility: 'public' },
+      { fingerprint: fp, publicKey: id.publicKey, privateKey: id.privateKey, x25519PublicKey: deriveX25519PublicKey(id.privateKey), createdAt: new Date().toISOString() },
+      { acquireAllowed: () => true },
+    );
+    await peer.connect();
+    try {
+      for (const messageId of ['list-first', 'list-second', 'list-unrelated']) {
+        tracker.recordSent({ messageId, peerFp: fp, threadId: 'list-work', sentAt: '2020-01-01T00:00:00.000Z' });
+      }
+      const answerId = 'list-answer';
+      peer.sendMessage({
+        from: fp, to: boot.relayClient!.fingerprint!, threadId: 'list-work', messageId: answerId,
+        payload: Buffer.from(JSON.stringify({ text: 'fictional combined reply', type: 'chat',
+          inReplyTo: 'list-first', inReplyToIds: ['list-first', 'list-second'] })).toString('base64'),
+        timestamp: new Date().toISOString(),
+      } as never);
+      const key = `unverified:${fp}`;
+      await waitFor(() => controller.current()!.getRow(key, answerId)?.disposition === 'handed-off');
+      expect(tracker.get('list-first')?.state).toBe('acked');
+      expect(tracker.get('list-second')?.state).toBe('acked');
+      expect(tracker.get('list-unrelated')?.state).toBe('awaiting-ack');
+      boot.relayClient!.emit('gate-passed', {
+        action: 'pass', reason: 'relay-authenticated', trustLevel: 'verified', fingerprint: fp,
+        message: { from: fp, threadId: 'list-work', messageId: answerId,
+          content: { content: 'fictional repeated reply', inReplyTo: 'list-first', inReplyToIds: ['list-first', 'list-unrelated'] }, timestamp: '' },
+      });
+      await waitFor(() => {
+        const row = controller.current()!.getRow(key, answerId);
+        return row?.readmissions === 1 && row.disposition === 'handed-off';
+      });
+      expect(tracker.get('list-unrelated')?.state).toBe('awaiting-ack');
     } finally { peer.disconnect(); }
   });
 

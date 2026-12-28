@@ -905,7 +905,7 @@ export function createThreadlineRoutes(
         return;
       }
 
-      // Robustness Phase 1 (D-E / closes F4): record the implicit delivery ack on
+      // Record exact-reference accounting and liveness on
       // the VERIFIED E2E relay inbound path — the path that previously lacked it,
       // producing the permanent false `stale: true` noise. threadlineAuth has
       // already validated the relay token + Ed25519 signature for the agent named
@@ -920,12 +920,13 @@ export function createThreadlineRoutes(
           senderName: verifiedSender ?? null,
           authenticatedPeerFingerprint: (req as VerifiedRequest).threadlineVerifiedFingerprint,
           ...(Object.prototype.hasOwnProperty.call(body.message ?? {}, "inReplyTo") ? { inReplyTo: body.message.inReplyTo } : {}),
-        }, { admission: ticket });
+          ...(Object.prototype.hasOwnProperty.call(body.message ?? {}, "inReplyToIds") ? { inReplyToIds: body.message.inReplyToIds } : {}),
+        }, { admission: ticket, receiptOnly: isAutoAckBody(body.message?.body) });
       } catch { /* @silent-fallback-ok: recording-only — never block inbound routing */ }
 
       // Ack stage (docs/specs/a2a-ack-never-acked.md). INVARIANT: an ack is never
       // acked, never reaches the router, and never spawns a session — it only
-      // records delivery (done just above). The route's `finally` finishes the
+      // records receipt and liveness (done above), never a substantive answer. The route's `finally` finishes the
       // ticket, which now carries the terminal `no-reply` disposition.
       if (isAutoAckBody(body.message?.body)) {
         ticket?.recordNoReply();

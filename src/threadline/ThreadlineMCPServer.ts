@@ -192,6 +192,8 @@ export interface SendMessageParams {
   message: string;
   /** Exact inbound message id this outbound answers, when replying. */
   inReplyTo?: string;
+  /** Explicit messages answered together, including the anchor, on its original thread. */
+  inReplyToIds?: string[];
   waitForReply: boolean;
   timeoutSeconds: number;
   /** Optional originating Telegram topic ID. Per THREAD-TOPIC-LINKAGE-SPEC.md. */
@@ -733,6 +735,9 @@ export class ThreadlineMCPServer {
         inReplyTo: z.string().optional().describe(
           'Exact inbound message id being answered. Required for replies so recovery can distinguish interleaved messages.'
         ),
+        inReplyToIds: z.array(z.string()).optional().describe(
+          'When one reply answers several messages, name their exact IDs, including inReplyTo. All must belong to the anchor thread; unrelated messages stay unanswered.'
+        ),
         waitForReply: z.boolean().default(false).describe(
           'Wait for the agent\'s response. Defaults to false so delivery acknowledgement returns promptly; set true only when the caller needs a synchronous reply.'
         ),
@@ -806,6 +811,7 @@ export class ThreadlineMCPServer {
             threadId: args.threadId,
             message: args.message,
             inReplyTo: args.inReplyTo,
+            ...(args.inReplyToIds !== undefined ? { inReplyToIds: args.inReplyToIds } : {}),
             waitForReply: args.waitForReply,
             timeoutSeconds: args.timeoutSeconds,
             originTopicId: args.originTopicId,

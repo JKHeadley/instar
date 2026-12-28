@@ -119,7 +119,7 @@ export interface RelayAckStageDeps {
   autoAckMessage?: string;
   isAckRateLimited: (fingerprint: string) => boolean;
   /** Sends the ack on the wire (`ThreadlineClient.sendAck`). May throw. */
-  sendAck: (recipient: string, text: string, threadId?: string) => void;
+  sendAck: (recipient: string, text: string, threadId?: string, inReplyTo?: string) => void;
   /** Records the implicit delivery ack (`recordInboundAck`). Never throws. */
   recordDelivery: () => void;
   /**
@@ -132,6 +132,8 @@ export interface RelayAckStageDeps {
 }
 
 export interface RelayAckStageInput {
+  /** Own ID of the admitted incoming message; never its reply references. */
+  messageId?: string;
   isAutoAck: boolean;
   trustLevel: string;
   /** The inbound's wire `type` (acks are never sent for `status`). */
@@ -183,7 +185,12 @@ function sendRelayAckIfAllowed(deps: RelayAckStageDeps, input: RelayAckStageInpu
     && !deps.isAckRateLimited(input.senderFingerprint)
   ) {
     try {
-      deps.sendAck(input.senderFingerprint, text, input.threadId);
+      const ownId = input.ticket?.messageId ?? input.messageId;
+      if (typeof ownId === 'string' && ownId.length > 0) {
+        deps.sendAck(input.senderFingerprint, text, input.threadId, ownId);
+      } else {
+        deps.sendAck(input.senderFingerprint, text, input.threadId);
+      }
       return true;
     } catch (ackErr) {
       console.error(`[relay] Auto-ack failed: ${ackErr instanceof Error ? ackErr.message : ackErr}`);
@@ -362,7 +369,7 @@ export function encodePlaintextPayload(
   type: string,
   resend?: boolean,
   /** a2a-required-acknowledgment D1: the kinded-ack field and the capability stamp. `refusalNotices`: refusalNotice.ts. */
-  extras?: { ack?: KindedAckWire; ackKinds?: number; refusalNotices?: number; inReplyTo?: string },
+  extras?: { ack?: KindedAckWire; ackKinds?: number; refusalNotices?: number; inReplyTo?: string; inReplyToIds?: string[] },
 ): string {
   return Buffer.from(JSON.stringify({
     text,
@@ -370,6 +377,7 @@ export function encodePlaintextPayload(
     ...(resend ? { resend: true } : {}),
     ...(extras?.ack ? { ack: extras.ack } : {}),
     ...(extras?.inReplyTo !== undefined ? { inReplyTo: extras.inReplyTo } : {}),
+    ...(extras?.inReplyToIds !== undefined ? { inReplyToIds: extras.inReplyToIds } : {}),
     ...(extras?.ackKinds !== undefined ? { ackKinds: extras.ackKinds } : {}),
     ...(extras?.refusalNotices !== undefined ? { refusalNotices: extras.refusalNotices } : {}),
   })).toString('base64');
@@ -379,13 +387,14 @@ export function encodePlaintextPayload(
  * Decode a plaintext (unknown-sender) relay payload. Returns null when the
  * payload cannot be decoded at all.
  */
-export function decodePlaintextPayload(payload: unknown): { text: string; type?: string; resend: boolean; ack?: KindedAckWire; ackKinds?: number; refusalNotices?: number; inReplyTo?: unknown } | null {
+export function decodePlaintextPayload(payload: unknown): { text: string; type?: string; resend: boolean; ack?: KindedAckWire; ackKinds?: number; refusalNotices?: number; inReplyTo?: unknown; inReplyToIds?: unknown } | null {
   try {
     const parsed = JSON.parse(Buffer.from(payload as string, 'base64').toString('utf-8'));
     if (typeof parsed === 'object' && parsed !== null && 'text' in parsed) {
       return {
         text: String(parsed.text),
         ...(Object.prototype.hasOwnProperty.call(parsed, "inReplyTo") ? { inReplyTo: parsed.inReplyTo } : {}),
+        ...(Object.prototype.hasOwnProperty.call(parsed, 'inReplyToIds') ? { inReplyToIds: parsed.inReplyToIds } : {}),
         type: parsed.type as string | undefined,
         // inbound-id ledger §5: `resend` travels INSIDE the message body.
         resend: (parsed as { resend?: unknown }).resend === true,

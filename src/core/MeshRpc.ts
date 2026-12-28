@@ -70,9 +70,9 @@ export type MeshCommand =
       // mine sent it, which can already speak as the agent, so the verb adds no
       // authority. The HANDLER is the gate: it refuses when the feature is off
       // or when this machine is itself a standby, and otherwise runs the
-      // complete ordinary relay-send route. `inReplyTo` / `originSessionName`
-      // are deliberately NOT fields: checks keyed on the sending session ran on
-      // the sender. An older peer answers `claim-unauthorized` (today's 503).
+      // complete ordinary relay-send route. Reply references are recording metadata:
+      // checks keyed on the sending session ran on the sender, never the holder.
+      // originSessionName is deliberately absent.
       type: 'a2a-relay-forward';
       targetAgent: string;
       /** The sender's own nickname resolution; the holder cannot re-resolve the name. */
@@ -81,6 +81,8 @@ export type MeshCommand =
       messageId: string;
       threadId?: string;
       resend: boolean;
+      inReplyTo?: string;
+      inReplyToIds?: string[];
       originTopicId?: number;
       purpose?: string;
     }

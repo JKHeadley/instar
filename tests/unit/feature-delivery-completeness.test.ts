@@ -124,6 +124,8 @@ describe('Feature Delivery Completeness', () => {
     // When you add a new CLAUDE.md section to templates.ts, add a key phrase here.
     // The test will verify it exists in both files. If it's only in one, CI fails.
     const featureSections = [
+      '### Replying to several messages',
+      '### Read the thread before retrying',
       '/secrets/provision-entry',
       '### Server-down remote recovery', // shared recoveryAwareness builder; exact fresh/migrated content and Codex/Gemini marker parity
 

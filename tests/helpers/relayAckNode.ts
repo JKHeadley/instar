@@ -37,7 +37,7 @@ import {
 
 /** The slice of ThreadlineClient the handler uses to answer. */
 export interface AckWire {
-  sendAck(recipient: string, text: string, threadId?: string): unknown;
+  sendAck(recipient: string, text: string, threadId?: string, inReplyTo?: string): unknown;
   sendPlaintext(recipient: string, text: string, threadId?: string): unknown;
 }
 
@@ -99,7 +99,7 @@ export function createRelayAckNode(opts: {
               authenticatedPeerFingerprint: decision.reason === 'probe' ? undefined : senderFingerprint,
               ...(typeof c === 'object' && c !== null && Object.prototype.hasOwnProperty.call(c, 'inReplyTo') ? { inReplyTo: c.inReplyTo } : {}),
             },
-            { admission: ticket },
+            { admission: ticket, receiptOnly: isAutoAckInbound({ type: msgType, text: textContent }) },
           );
 
           let relayAck: RelayAckSettler | null = null;
@@ -115,16 +115,16 @@ export function createRelayAckNode(opts: {
               autoAckEnabled: true,
               autoAckMessage: opts.autoAckMessage,
               isAckRateLimited,
-              sendAck: (to: string, text: string, threadId?: string) => {
-                opts.wire.sendAck(to, text, threadId);
+              sendAck: (to: string, text: string, threadId?: string, inReplyTo?: string) => {
+                opts.wire.sendAck(to, text, threadId, inReplyTo);
                 node.acksSent.push({ to, threadId });
                 node.ackTexts.push(text);
               },
               recordDelivery,
             };
             const ackInput = {
-              isAutoAck: isAutoAckInbound({ type: msgType, text: textContent }),
-              trustLevel, msgType, senderFingerprint, threadId: msg.threadId, ticket,
+              messageId: msg.messageId, isAutoAck: isAutoAckInbound({ type: msgType, text: textContent }),
+              trustLevel: decision.reason === 'probe' ? 'untrusted' : trustLevel, msgType, senderFingerprint, threadId: msg.threadId, ticket,
               deferSend: true,
             };
             relayAck = createRelayAckSettler(ackDeps, ackInput);

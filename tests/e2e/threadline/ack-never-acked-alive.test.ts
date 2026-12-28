@@ -25,6 +25,7 @@ import { generateIdentityKeyPair } from '../../../src/threadline/ThreadlineCrypt
 import { deriveX25519PublicKey } from '../../../src/threadline/client/MessageEncryptor.js';
 import { bootstrapThreadline } from '../../../src/threadline/ThreadlineBootstrap.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
+import { expectNoReceiptRetryOrSilence } from '../../helpers/replyRecoveryAssertions.js';
 import { createRelayAckNode, type RelayAckNode } from '../../helpers/relayAckNode.js';
 import { useHermeticHome } from '../../setup/hermetic-home.js';
 
@@ -53,7 +54,7 @@ describe('an ack is never acked — production relay path', () => {
   let fpA = '';
   let fpB = '';
   /** Every plaintext frame each agent received, with its wire type. */
-  const seen: Record<'A' | 'B', Array<{ type: unknown; text: string }>> = { A: [], B: [] };
+  const seen: Record<'A' | 'B', Array<{ type: unknown; text: string; inReplyTo?: unknown }>> = { A: [], B: [] };
   /** ACT-091: does B's router hand the message to a live session? */
   let bDelivers = true;
 
@@ -78,14 +79,14 @@ describe('an ack is never acked — production relay path', () => {
     const node = createRelayAckNode({
       stateDir,
       wire: {
-        sendAck: (to, text, threadId) => client.sendAck(to, text, threadId),
+        sendAck: (to, text, threadId, inReplyTo) => client.sendAck(to, text, threadId, inReplyTo),
         sendPlaintext: (to, text, threadId) => client.sendPlaintext(to, text, threadId),
       },
       ...(which === 'B' ? { routerDelivers: () => bDelivers } : {}),
     });
     client.on('gate-passed', (decision) => {
-      const c = decision?.message?.content as { content?: string; type?: unknown } | undefined;
-      seen[which].push({ type: c?.type, text: String(c?.content ?? '') });
+      const c = decision?.message?.content as { content?: string; type?: unknown; inReplyTo?: unknown } | undefined;
+      seen[which].push({ type: c?.type, text: String(c?.content ?? ''), ...(c?.inReplyTo !== undefined ? { inReplyTo: c.inReplyTo } : {}) });
       void node.handle(decision);
     });
     return node;
@@ -128,7 +129,7 @@ describe('an ack is never acked — production relay path', () => {
     // B receives the message, answers it (one session) and acks it; A receives the ack.
     await waitFor(() => nodeB.routed.length === 1);
     await waitFor(() => seen.A.length === 1);
-    await waitFor(() => nodeA.tracker.get(sentId)?.state === 'acked');
+    await waitFor(() => Boolean(nodeA.tracker.get(sentId)?.handedOffAt));
     // Give a loop every chance to show itself (the pre-fix handlers needed well
     // under a second to trade ten acks on a local relay).
     await settle(1500);
@@ -137,6 +138,7 @@ describe('an ack is never acked — production relay path', () => {
     expect(seen.B).toEqual([{ type: 'chat', text }]);
     expect(seen.A).toHaveLength(1);
     expect(seen.A[0].type).toBe('ack');
+    expect(seen.A[0].inReplyTo).toBe(sentId);
 
     // Each side sends at most one ack.
     expect(nodeB.acksSent).toEqual([{ to: fpA, threadId }]);
@@ -149,7 +151,8 @@ describe('an ack is never acked — production relay path', () => {
     expect(nodeA.routed.length + nodeB.routed.length).toBe(1);
 
     // The ack only recorded delivery: tracker acked, ledger row terminal no-reply.
-    expect(nodeA.tracker.pending(fpB)).toHaveLength(0);
+    expect(nodeA.tracker.get(sentId)?.state).toBe('awaiting-ack');
+    await expectNoReceiptRetryOrSilence(nodeA.tracker, nodeA.ledger, [sentId], 'received');
     const db = (nodeA.ledger as unknown as { db: { prepare(q: string): { all(): Array<{ disposition: string; thread_id: string; ingress: string }> } } }).db;
     expect(db.prepare('SELECT disposition, thread_id, ingress FROM inbound_message_ids').all()).toEqual([
       { disposition: 'no-reply', thread_id: threadId, ingress: 'relay-unknown-sender' },
@@ -179,7 +182,7 @@ describe('an ack is never acked — production relay path', () => {
     const liveId = bootA.relayClient!.sendPlaintext(fpB, 'Please check the deploy log for the failed migration and summarise it', liveThread);
     nodeA.tracker.recordSent({ messageId: liveId, peerFp: fpB, threadId: liveThread });
     await waitFor(() => nodeB.routed.length === routedAtB + 2);
-    await waitFor(() => nodeA.tracker.get(liveId)?.state === 'acked');
+    await waitFor(() => Boolean(nodeA.tracker.get(liveId)?.handedOffAt));
     expect(nodeB.acksSent.slice(acksFromB)).toEqual([{ to: fpA, threadId: liveThread }]);
     expect(nodeB.ackTexts.at(-1)).toBe('Message received. Composing response...');
     expect(seen.A).toHaveLength(framesAtA + 1);
@@ -210,7 +213,7 @@ describe('an ack is never acked — production relay path', () => {
     nodeA.tracker.recordSent({ messageId: sentId, peerFp: fpB, threadId, transport: 'relay' });
 
     await expect.poll(() => nodeB.acksSent.slice(before.acksFromB), { timeout: 10_000 }).toEqual([{ to: fpA, threadId }]);
-    await expect.poll(() => nodeA.tracker.get(sentId)?.state, { timeout: 5_000 }).toBe('acked');
+    await expect.poll(() => Boolean(nodeA.tracker.get(sentId)?.handedOffAt), { timeout: 5_000 }).toBe(true);
     expect(seen.A.at(-1)?.type).toBe('ack');
     expect(nodeA.tracker.get('other-thread-message')?.state).toBe('awaiting-ack');
     expect({ trust: held(), gated: nodeA.gated.length, routed: nodeA.routed.length, sent: nodeA.acksSent.length })
@@ -228,8 +231,8 @@ describe('an ack is never acked — production relay path', () => {
     raw.sendPlaintextRaw('chat', fpA, 'Message received. Composing response...', open('chat'));
     raw.sendPlaintextRaw('ack', fpA, 'x', open('detailed'), undefined, false, { kind: 'receipt', state: 'read', refMessageIds: ['detailed'] });
     raw.sendPlaintextRaw('ack', fpA, 'x', open('malformed'), undefined, false, 'broken');
-    bootB.relayClient!.sendAck(fpA, 'Message received.', open('simple')); // sent last: once it counts, the others have been handled
-    await expect.poll(() => nodeA.tracker.get('simple')?.state, { timeout: 5_000 }).toBe('acked');
+    bootB.relayClient!.sendAck(fpA, 'Message received.', open('simple'), 'simple'); // sent last: once it counts, the others have been handled
+    await expect.poll(() => Boolean(nodeA.tracker.get('simple')?.handedOffAt), { timeout: 5_000 }).toBe(true);
     expect(['chat', 'detailed', 'malformed'].map((id) => nodeA.tracker.get(id)?.state)).toEqual(['awaiting-ack', 'awaiting-ack', 'awaiting-ack']);
     expect({ seen: seen.A.length, gated: nodeA.gated.length, routed: nodeA.routed.length }).toEqual({ seen: inbound.seen + 1, gated: inbound.gated, routed: inbound.routed });
   }), 20_000);

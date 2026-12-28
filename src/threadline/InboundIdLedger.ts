@@ -200,6 +200,12 @@ export const REFUSAL_LOG_MAX_BYTES = 5 * 1024 * 1024;
 export function isValidMessageId(id: unknown): id is string {
   return typeof id === 'string' && id.length > 0 && id.length <= MESSAGE_ID_MAX && PRINTABLE_ASCII_RE.test(id);
 }
+/** An explicit list includes its existing authorization anchor; absence is not a list. */
+export function explicitReplyReferences(anchor: unknown, references: unknown): string[] | null {
+  if (!isValidMessageId(anchor) || !Array.isArray(references) || !references.length
+    || !references.every(isValidMessageId) || !references.includes(anchor)) return null;
+  return [...new Set([anchor, ...references])];
+}
 export function sanitizeThreadId(t: unknown): string | null {
   if (typeof t !== 'string' || t.length === 0) return null;
   if (THREAD_ID_RE.test(t)) return t;
@@ -247,9 +253,15 @@ export interface InboundIdRow {
   reply_ack_peer?: string | null;
   reply_ack_message_id?: string | null;
   reply_ack_admitted_at?: string | null;
+  reply_ack_selections?: string | null;
+  /** Authenticated wire references from the first admission; null means legacy unknown. */
+  reply_reference_evidence?: string | null;
 }
 
 /** A durable choice in the existing admission record; never a second message store. */
+export interface ReplyReferenceEvidence { references: string[] | null; receiptOnly?: true }
+export interface ReceiptDecision { admittedAt: string; references: string[] | null; selected: ReplyAckSelection[] }
+
 export interface ReplyAckSelection { peer: string; messageId: string; admittedAt: string }
 
 export function resolveInboundIdLedgerPath(stateDir: string, agentId: string): string {
@@ -330,6 +342,30 @@ export function storedReplyAcknowledgement(row: InboundIdRow, peer = row.reply_a
     ? { peer: row.reply_ack_peer, messageId: row.reply_ack_message_id, admittedAt: row.reply_ack_admitted_at ?? row.admitted_at } : null;
 }
 
+/** Old single choices remain readable; malformed persisted lists never trigger fresh selection. */
+export function storedReplyAcknowledgements(row: InboundIdRow, peer = row.reply_ack_peer, receiptOnly = false): ReplyAckSelection[] {
+  let isReceipt = false;
+  try { isReceipt = JSON.parse(row.reply_reference_evidence ?? 'null')?.receiptOnly === true; }
+  catch { return []; } // @silent-fallback-ok: unreadable reference evidence proves neither receipt nor an answer.
+  if (isReceipt !== receiptOnly) return [];
+  if (!row.reply_ack_decided || !row.reply_ack_peer || row.reply_ack_peer !== peer) return [];
+  if (row.reply_ack_selections == null) {
+    const old = storedReplyAcknowledgement(row, peer);
+    return old ? [old] : [];
+  }
+  try {
+    const ids: unknown = JSON.parse(row.reply_ack_selections);
+    if (!Array.isArray(ids) || !ids.every(isValidMessageId)) return [];
+    return [...new Set(ids)].map(messageId => ({ peer: row.reply_ack_peer!, messageId,
+      admittedAt: row.reply_ack_admitted_at ?? row.admitted_at }));
+  } catch {
+    // @silent-fallback-ok: unreadable bookkeeping cannot choose another question;
+    // ordinary delivery continues, and no settlement is inferred from the bad record.
+    console.warn('[InboundIdLedger] saved reply-list JSON is unreadable; no choice was replayed');
+    return [];
+  }
+}
+
 /**
  * A per-admission handle. The owning attempt records the outcome ONCE and calls
  * `finish()` in a `finally`; a superseded attempt finds a different token and
@@ -363,10 +399,36 @@ export class AdmissionTicket {
     }, () => { this.replyReplay = true; });
   }
 
+  /** Save the whole exact list before any of its outgoing rows can change. */
+  selectReplyAcknowledgements(peer: string, select: (cutoff: string) => string[], evidence?: (cutoff: string) => ReplyReferenceEvidence, receiptOnly = false): ReplyAckSelection[] {
+    if (!this.recorded || !this.ledger || !this.senderKey || !this.messageId || !this.attempt) return [];
+    return this.ledger.selectReplyAcknowledgements(this.senderKey, this.messageId, this.attempt, peer,
+      cutoff => select(cutoff).map(messageId => ({ peer, messageId, admittedAt: cutoff })),
+      () => { this.replyReplay = true; }, evidence, receiptOnly);
+  }
+
+  recordReceiptEvidence(peer: string, select: (cutoff: string) => string[], evidence: (cutoff: string) => ReplyReferenceEvidence): ReceiptDecision | null {
+    if (!this.recorded || !this.ledger || !this.senderKey || !this.messageId) return null;
+    this.selectReplyAcknowledgements(peer, select, cutoff => ({ ...evidence(cutoff), receiptOnly: true }), true);
+    const row = this.ledger.getRow(this.senderKey, this.messageId);
+    if (!row?.reply_ack_decided || row.reply_ack_peer !== peer || !row.reply_reference_evidence) return null;
+    const saved = JSON.parse(row.reply_reference_evidence) as ReplyReferenceEvidence;
+    if (saved.receiptOnly !== true) return null;
+    return { admittedAt: row.reply_ack_admitted_at ?? row.admitted_at, references: Array.isArray(saved.references) && saved.references.length && saved.references.every(isValidMessageId) ? saved.references : null,
+      selected: storedReplyAcknowledgements(row, peer, true) };
+  }
+
   /** Existing local checking-off rule: remember a thread choice, never prove a peer by name. */
   selectLocalThreadAcknowledgement(select: (cutoff: string) => ReplyAckSelection | null): ReplyAckSelection | null {
     if (!this.recorded || !this.ledger || !this.senderKey || !this.messageId || !this.attempt) return null;
     return this.ledger.selectReplyAcknowledgement(this.senderKey, this.messageId, this.attempt, undefined, select,
+      () => { this.replyReplay = true; });
+  }
+
+  selectLocalThreadAcknowledgements(select: (cutoff: string) => ReplyAckSelection | null): ReplyAckSelection[] {
+    if (!this.recorded || !this.ledger || !this.senderKey || !this.messageId || !this.attempt) return [];
+    return this.ledger.selectReplyAcknowledgements(this.senderKey, this.messageId, this.attempt, undefined,
+      cutoff => { const choice = select(cutoff); return choice ? [choice] : []; },
       () => { this.replyReplay = true; });
   }
 
@@ -494,7 +556,7 @@ export class InboundIdLedger {
     // Additive columns: an older writer leaves the original admission record intact.
     db.transaction(() => {
       const columns = new Set((db.prepare('PRAGMA table_info(inbound_message_ids)').all() as Array<{ name: string }>).map(c => c.name));
-      for (const [name, type] of [['reply_ack_decided', 'INTEGER NOT NULL DEFAULT 0'], ['reply_ack_peer', 'TEXT'], ['reply_ack_message_id', 'TEXT'], ['reply_ack_admitted_at', 'TEXT']]) {
+      for (const [name, type] of [['reply_ack_decided', 'INTEGER NOT NULL DEFAULT 0'], ['reply_ack_peer', 'TEXT'], ['reply_ack_message_id', 'TEXT'], ['reply_ack_admitted_at', 'TEXT'], ['reply_ack_selections', 'TEXT'], ['reply_reference_evidence', 'TEXT']]) {
         if (!columns.has(name)) db.exec(`ALTER TABLE inbound_message_ids ADD COLUMN ${name} ${type}`);
       }
     }).immediate();
@@ -655,7 +717,19 @@ export class InboundIdLedger {
     if (this.skipReason()) return null;
     try {
       return (this.db!.prepare(`SELECT * FROM inbound_message_ids WHERE sender_key=? AND message_id=?`).get(senderKey, messageId) as InboundIdRow | undefined) ?? null;
-    } catch { return null; }
+    } catch { return null; } // @silent-fallback-ok: an unreadable lookup means unknown, never terminal or an inferred settlement.
+  }
+
+  /** Exact indexed admissions whose recording funnel proved this transport peer. */
+  getReplyEvidence(peer: string, messageId: string): InboundIdRow | null {
+    if (this.skipReason() || !SENDER_FINGERPRINT_RE.test(peer)) return null;
+    const keys = [peer, ...crossNamespaceKeys(peer)];
+    const rows = this.db!.prepare(`SELECT * FROM inbound_message_ids WHERE sender_key IN (${keys.map(() => '?').join(',')}) AND message_id=? ORDER BY admitted_at`)
+      .all(...keys, messageId) as InboundIdRow[];
+    const proven = rows.filter(row => row.reply_ack_peer === peer && row.reply_ack_decided && row.reply_reference_evidence);
+    if (!proven.length || proven.some(row => row.thread_id !== proven[0].thread_id
+      || row.reply_reference_evidence !== proven[0].reply_reference_evidence)) return null;
+    return proven[0];
   }
 
   /** Is the (key, id) in flight under ANY attempt of this process? */
@@ -670,14 +744,23 @@ export class InboundIdLedger {
   /** The winning admission saves its selection (including none) before tracker mutation. */
   selectReplyAcknowledgement(sender: string, id: string, attempt: string, peer: string | undefined,
     select: (cutoff: string) => ReplyAckSelection | null, onReplay?: () => void): ReplyAckSelection | null {
+    return this.selectReplyAcknowledgements(sender, id, attempt, peer, cutoff => {
+      const choice = select(cutoff);
+      return choice ? [choice] : [];
+    }, onReplay)[0] ?? null;
+  }
+
+  /** One committed list, including an empty list, owns every later re-admission. */
+  selectReplyAcknowledgements(sender: string, id: string, attempt: string, peer: string | undefined,
+    select: (cutoff: string) => ReplyAckSelection[], onReplay?: () => void, evidence?: (cutoff: string) => ReplyReferenceEvidence, receiptOnly = false): ReplyAckSelection[] {
     const db = this.db;
     if (!db) throw new Error('admission ledger unavailable for reply selection');
     return db.transaction(() => {
       const row = db.prepare('SELECT * FROM inbound_message_ids WHERE sender_key=? AND message_id=?')
         .get(sender, id) as InboundIdRow | undefined;
-      if (!row || (peer !== undefined && fingerprintOfSenderKey(sender) !== peer)) return null;
-      if (row.reply_ack_decided) return storedReplyAcknowledgement(row, peer);
-      if (row.attempt !== attempt || row.disposition !== 'admitted') return null;
+      if (!row || (peer !== undefined && fingerprintOfSenderKey(sender) !== peer)) return [];
+      if (row.reply_ack_decided) return storedReplyAcknowledgements(row, peer, receiptOnly);
+      if (row.attempt !== attempt || row.disposition !== 'admitted') return [];
       // Authenticated same-peer copies can enter under different existing namespaces.
       // Share the first committed choice, including none, without changing admission.
       const keys = crossNamespaceKeys(sender);
@@ -688,11 +771,17 @@ export class InboundIdLedger {
       const unknownPrior = equivalents.some(r => !r.reply_ack_decided);
       const cutoff = prior?.reply_ack_admitted_at ?? prior?.admitted_at ?? row.admitted_at;
       // An older row/readmission has no known original choice: never choose retroactively.
-      const selected = prior ? storedReplyAcknowledgement(prior) : row.readmissions === 0 && !unknownPrior ? select(cutoff) : null;
-      db.prepare(`UPDATE inbound_message_ids SET reply_ack_decided=1, reply_ack_peer=?, reply_ack_message_id=?, reply_ack_admitted_at=?
+      const selected = prior ? storedReplyAcknowledgements(prior, prior.reply_ack_peer, receiptOnly) : row.readmissions === 0 && !unknownPrior ? select(cutoff) : [];
+      const selectedPeer = selected[0]?.peer ?? prior?.reply_ack_peer ?? peer ?? null;
+      const valid = selected.filter(choice => choice.peer === selectedPeer && isValidMessageId(choice.messageId));
+      const ids = [...new Set(valid.map(choice => choice.messageId))];
+      db.prepare(`UPDATE inbound_message_ids SET reply_ack_decided=1, reply_ack_peer=?, reply_ack_message_id=?, reply_ack_admitted_at=?, reply_ack_selections=?, reply_reference_evidence=?
         WHERE sender_key=? AND message_id=? AND attempt=? AND reply_ack_decided=0`)
-        .run(selected?.peer ?? prior?.reply_ack_peer ?? peer ?? null, selected?.messageId ?? null, cutoff, sender, id, attempt);
-      return selected && (peer === undefined || selected.peer === peer) ? selected : null;
+        .run(selectedPeer, ids[0] ?? null, cutoff, JSON.stringify(ids),
+          prior ? prior.reply_reference_evidence ?? null : row.readmissions === 0 && !unknownPrior && evidence ? JSON.stringify(evidence(cutoff)) : null,
+          sender, id, attempt);
+      return peer === undefined || selectedPeer === peer
+        ? ids.map(messageId => ({ peer: selectedPeer!, messageId, admittedAt: cutoff })) : [];
     }).immediate();
   }
 

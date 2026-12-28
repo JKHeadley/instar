@@ -125,6 +125,9 @@ describe('relay handler (src/commands/server.ts)', () => {
     expect(call).toContain('runRelayAckStage(relayAckDeps, relayAckInput)');
     expect(call).toContain('ticket: ledgerTicket');
     expect(call).toContain('recordDelivery: recordRelayDelivery');
+    expect(call).toContain('messageId: msg.messageId');
+    expect(call).toContain("trustLevel: decision.reason === 'probe' ? 'untrusted' : trustLevel");
+    expect(call).toContain('threadlineRelayClient!.sendAck(to, text, threadId, inReplyTo)');
     expect(handler).toMatch(/const recordRelayDelivery = \(\) => recordInboundAck\(/);
   });
 

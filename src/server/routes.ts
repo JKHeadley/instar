@@ -967,7 +967,7 @@ import {
 import { unpairedPlaintextNote } from '../threadline/refusalNotice.js';
 import { unreadableMessages } from '../threadline/unreadableMessages.js';
 import { assertMessageDestinationMachine, dropRelayedSenderMarker, isRelayChainLoop } from '../messaging/MessageRouter.js';
-import { buildResentNotice, isValidMessageId } from '../threadline/InboundIdLedger.js';
+import { buildResentNotice, explicitReplyReferences, isValidMessageId } from '../threadline/InboundIdLedger.js';
 import { recordDuplicateAck, projectInboundRow } from '../threadline/inboundIdLedgerWiring.js';
 import { ScopeCoherenceTracker } from '../core/ScopeCoherenceTracker.js';
 import type { ScopeCoherenceState } from '../core/ScopeCoherenceTracker.js';
@@ -50866,8 +50866,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             { threadId: envelope.message?.threadId, senderFingerprint: ackSender ?? undefined, senderName: ackSender ?? null,
               authenticatedPeerFingerprint: signedSenderFp ?? undefined,
               ...(Object.prototype.hasOwnProperty.call(envelope.message ?? {}, "inReplyTo") ? { inReplyTo: envelope.message.inReplyTo } : {}),
+            ...(Object.prototype.hasOwnProperty.call(envelope.message ?? {}, "inReplyToIds") ? { inReplyToIds: envelope.message.inReplyToIds } : {}),
             },
-            { admission: ledgerTicket, localVerificationOff: sigMode === 'off' },
+            { admission: ledgerTicket, localVerificationOff: sigMode === 'off', receiptOnly: true },
           );
         }
         ledgerTicket?.recordNoReply();
@@ -50950,6 +50951,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             senderName: senderAgent ?? null,
             authenticatedPeerFingerprint: signedSenderFp ?? undefined,
             ...(Object.prototype.hasOwnProperty.call(envelope.message ?? {}, "inReplyTo") ? { inReplyTo: envelope.message.inReplyTo } : {}),
+            ...(Object.prototype.hasOwnProperty.call(envelope.message ?? {}, "inReplyToIds") ? { inReplyToIds: envelope.message.inReplyToIds } : {}),
           },
           { admission: ledgerTicket, localVerificationOff: sigMode === 'off' },
         );
@@ -52374,7 +52376,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       purpose,
       priority,
     } = req.body;
-    const exactReplyReference = suppliedReference;
+    let exactReplyReference = suppliedReference;
     const inReplyTo = suppliedReference ?? authorizationReference;
     const originSessionName = isStandingRequest(req.body) ? undefined : providedOriginSessionName;
 
@@ -52446,6 +52448,23 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       ? req.body.forwardedFromMachine as string : undefined;
     const forwardedResolvedFp = forwardedRequest && isForwardedFingerprint(req.body?.resolvedFp)
       ? (req.body.resolvedFp as string).toLowerCase() : null;
+    // Only the authenticated forwarding path can carry recording metadata without
+    // re-running the sending session's authorization on the relay holder.
+    if (forwardedRequest && Object.prototype.hasOwnProperty.call(req.body ?? {}, 'forwardedInReplyTo')) {
+      exactReplyReference = req.body.forwardedInReplyTo;
+      if (!isValidMessageId(exactReplyReference)) {
+        respond({ success: false, error: 'Invalid forwarded reply reference.' }, 400);
+        return answerResult;
+      }
+    }
+    const listSupplied = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'inReplyToIds')
+      || forwardedRequest && Object.prototype.hasOwnProperty.call(req.body ?? {}, 'forwardedInReplyToIds');
+    const listInput = forwardedRequest ? req.body.forwardedInReplyToIds : req.body.inReplyToIds;
+    const exactReplyReferences = listSupplied ? explicitReplyReferences(exactReplyReference, listInput) : undefined;
+    if (listSupplied && !exactReplyReferences) {
+      respond({ success: false, error: 'inReplyToIds must be message IDs including the explicit inReplyTo anchor.' }, 400);
+      return answerResult;
+    }
     if (chat?.fingerprint && forwardedResolvedFp && forwardedResolvedFp !== chat.fingerprint) return recipientChanged();
     if (Object.prototype.hasOwnProperty.call(req.body ?? {}, 'inReplyTo') && !isValidMessageId(inReplyTo)) {
       respond({ success: false, error: 'inReplyTo must be one nonempty printable message ID.' }, 400);
@@ -52487,6 +52506,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           return answerResult;
         }
       }
+    }
+    if (exactReplyReferences && !forwardedRequest && exactReplyReferences.some(reference => !isAuthenticatedThreadlineInbound(
+      { listenerManager: ctx.listenerManager, threadLog: ctx.threadLog }, threadId, reference,
+    ))) {
+      respond({ success: false, error: 'Every reply-list ID must name an authenticated inbound on the anchor thread.' }, 400);
+      return answerResult;
     }
     if (typeof inReplyTo === 'string' && ctx.listenerManager
       && !ctx.listenerManager.tryClaimReply(inReplyTo, replyClaimOwner)) {
@@ -53166,6 +53191,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                     body: message,
                     threadId: effectiveThreadId,
                     ...(exactReplyReference !== undefined ? { inReplyTo: exactReplyReference } : {}),
+                    ...(exactReplyReferences ? { inReplyToIds: exactReplyReferences } : {}),
                     createdAt: now,
                     // Signed with the message: this server understands a handoff receipt.
                     ...(ctx.a2aDeliveryTracker ? { localHandoffReceiptVersion: LOCAL_HANDOFF_RECEIPT_VERSION } : {}),
@@ -53311,6 +53337,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                         text: message,
                         messageId: msgId,
                         inReplyTo: typeof exactReplyReference === 'string' ? exactReplyReference : undefined,
+            ...(exactReplyReferences ? { inReplyToIds: exactReplyReferences } : {}),
                         ...(exactReplyReference === undefined && authorizationReference ? { authorizationReplyTo: authorizationReference } : {}),
                         outcome,
                       });
@@ -53447,6 +53474,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             body: message,
             messageId: msgId,
             ...(forwardThreadId ? { threadId: forwardThreadId } : {}),
+            ...(exactReplyReference !== undefined ? { inReplyTo: exactReplyReference } : {}),
+            ...(exactReplyReferences ? { inReplyToIds: exactReplyReferences } : {}),
             resend: ft?.marked === true,
             ...(resolvedOriginTopicId !== undefined ? { originTopicId: resolvedOriginTopicId } : {}),
             ...(resolvedPurpose ? { purpose: resolvedPurpose } : {}),
@@ -53488,6 +53517,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                   text: message,
                   messageId: msgId,
                   inReplyTo: exactReplyReference,
+                  ...(exactReplyReferences ? { inReplyToIds: exactReplyReferences } : {}),
                   ...(exactReplyReference === undefined && authorizationReference ? { authorizationReplyTo: authorizationReference } : {}),
                   outcome: answer.settlementOutcome,
                 });
@@ -53595,7 +53625,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         return answerResult;
       }
       // A send without a reply reference keeps the exact call it always had.
-      const exactReplyArgs: [] | [string] = exactReplyReference === undefined ? [] : [exactReplyReference];
+      const exactReplyArgs: [string?, string[]?] = exactReplyReference === undefined ? []
+        : exactReplyReferences ? [exactReplyReference, exactReplyReferences] : [exactReplyReference];
       let sent: { messageId: string; threadId: string; plaintext?: true };
       try {
         sent = pinnedForCredential
@@ -53604,7 +53635,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             ? relayClient.sendAutoWithThread(resolvedId, message, relayLegThreadId, msgId, true, ...exactReplyArgs)
             : exactReplyReference === undefined
               ? relayClient.sendAutoWithThread(resolvedId, message, relayLegThreadId, msgId)
-              : relayClient.sendAutoWithThread(resolvedId, message, relayLegThreadId, msgId, undefined, exactReplyReference);
+              : relayClient.sendAutoWithThread(resolvedId, message, relayLegThreadId, msgId, undefined, ...exactReplyArgs);
       } catch (err) {
         // Encrypt-to-pinned (spec threadline-standalone-pairing D9): the peer must be sent
         // encrypted to its pinned key and that send failed. Nothing went on the wire and
@@ -53730,6 +53761,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             text: message,
             messageId: relayMsgId,
             inReplyTo: typeof exactReplyReference === 'string' ? exactReplyReference : undefined,
+            ...(exactReplyReferences ? { inReplyToIds: exactReplyReferences } : {}),
                         ...(exactReplyReference === undefined && authorizationReference ? { authorizationReplyTo: authorizationReference } : {}),
             outcome: outboxOutcome,
           });
@@ -53981,6 +54013,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const sendBodyInput = {
           targetAgent: target, message: text, threadId,
           ...(hasExplicitReference ? { inReplyTo: req.body.inReplyTo } : {}),
+          ...(Object.prototype.hasOwnProperty.call(req.body ?? {}, 'inReplyToIds') ? { inReplyToIds: req.body.inReplyToIds } : {}),
           ...(sessionName ? { originSessionName: sessionName } : {}),
         };
         if (authorizationReference !== undefined) {

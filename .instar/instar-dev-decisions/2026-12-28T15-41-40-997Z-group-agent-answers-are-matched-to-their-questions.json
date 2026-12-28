@@ -1,0 +1,250 @@
+{
+  "ts": "2026-12-28T15:41:40.997Z",
+  "slug": "group-agent-answers-are-matched-to-their-questions",
+  "headCommit": "716c29074a5c519d1ccbc78f2c75baf37aa468c3",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/threadline/relayForward.ts matches relay / delivery path",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 21,
+  "loc": 666,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/monitoring/A2ARedeliverySentinel.ts",
+      "src/scaffold/templates.ts",
+      "src/server/routes.ts",
+      "src/threadline/A2ADeliveryTracker.ts",
+      "src/threadline/InboundIdLedger.ts",
+      "src/threadline/ListenerSessionManager.ts",
+      "src/threadline/StandingPeerSend.ts",
+      "src/threadline/ThreadReplyReconciler.ts",
+      "src/threadline/ThreadlineBootstrap.ts",
+      "src/threadline/ThreadlineEndpoints.ts",
+      "src/threadline/ThreadlineMCPServer.ts",
+      "src/threadline/autoAck.ts",
+      "src/threadline/client/MessageEncryptor.ts",
+      "src/threadline/client/ThreadlineClient.ts",
+      "src/threadline/inboundIdLedgerWiring.ts",
+      "src/threadline/mcp-http-client.ts",
+      "src/threadline/recordInboundAck.ts",
+      "src/threadline/relayForward.ts"
+    ],
+    "addedLines": 575,
+    "deletedLines": 91
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "028e4915a96d5708ac3a6041f83ed45d5d7d0bd19a27d092d068f81280dc8834",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One optional value of the send tool, one reading of records before a repeat, and one reference in the automatic receipt.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T15-41-10-795Z-group-agent-answers-are-matched-to-their-questions-fbb9a4eb.json",
+      "hash": "e7dc8584ded8fc180ecc5118abf8a0479a20c5ac",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-agent-answers-are-matched-to-their-questions.md",
+      "hash": "75223fe007d0bbe6c12541d91b3ef2d8b64513ed",
+      "stagedHash": "75223fe007d0bbe6c12541d91b3ef2d8b64513ed"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 86
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "01d3dc0381c3ba5af3cc2cc584a86cb431d15620",
+        "stagedBlob": "f90ba7b881ad0393a999ab2d8b497c3ea89118fc"
+      },
+      {
+        "path": "src/core/MeshRpc.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "b19b8ce1aa6a9ba5d33bbcf78c718db6567f521f",
+        "stagedBlob": "52e8dfb3f93896f3c564829a23461346c2230f86"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": "6e103dbc78f1d638b09068ebeda4f99a439d77d8",
+        "stagedBlob": "b9085d64cf4a13cee4066a59714daef72b2957a8"
+      },
+      {
+        "path": "src/monitoring/A2ARedeliverySentinel.ts",
+        "added": 43,
+        "deleted": 9,
+        "baseBlob": "da9165e049f972b61e80c12ed1091f1e3931efc0",
+        "stagedBlob": "ec81bed22a21ace149f0830d4c0cdd78f9679d96"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "fd12c3b04d749ab46c19d6b65bfa4d2c62ac1918",
+        "stagedBlob": "b0686c59977f49a5a124925381ed7bd150ae4b2e"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 38,
+        "deleted": 5,
+        "baseBlob": "a89a9602293fa069c9e650d0d0e5fc8452a693a4",
+        "stagedBlob": "27530be2deceb8f74c30b2c3daf2d699aa8b7b8d"
+      },
+      {
+        "path": "src/threadline/A2ADeliveryTracker.ts",
+        "added": 122,
+        "deleted": 26,
+        "baseBlob": "ea788601e2957478d10aa5473d1849bbae26c7b2",
+        "stagedBlob": "f5c80dd750ee1066af7fe683402ff6038caefdc3"
+      },
+      {
+        "path": "src/threadline/InboundIdLedger.ts",
+        "added": 98,
+        "deleted": 9,
+        "baseBlob": "f6843adaa4867cfa8586366bd7cb9df50ed2c2c2",
+        "stagedBlob": "c3239b3419626ca34f7f29d9b0a6a644c60ab85b"
+      },
+      {
+        "path": "src/threadline/ListenerSessionManager.ts",
+        "added": 13,
+        "deleted": 4,
+        "baseBlob": "74b1c0cc34b5fa03e94cc23121952bd6af82b0c8",
+        "stagedBlob": "bbadf1d43ba5953ef94c58b1a716ee64d35aba67"
+      },
+      {
+        "path": "src/threadline/StandingPeerSend.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "3f20bab3cd2e02b14aa810da8bc5a7ba2e03640a",
+        "stagedBlob": "c3340eff27a649d5fd6cd246200418eb95817323"
+      },
+      {
+        "path": "src/threadline/ThreadReplyReconciler.ts",
+        "added": 118,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e9a8fb13dd4e22653e5515a55bd1b1b7803904e4"
+      },
+      {
+        "path": "src/threadline/ThreadlineBootstrap.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "41f096377d74cc47ed4a3662efd2ba1010a6cc8a",
+        "stagedBlob": "ca63de6ea9bd94495fd01902fca36872b11a3a38"
+      },
+      {
+        "path": "src/threadline/ThreadlineEndpoints.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "2bf772225a3efb9ebce037a4302f3636cc544328",
+        "stagedBlob": "bcf7027872c38a197200319dc15ffb2726424d01"
+      },
+      {
+        "path": "src/threadline/ThreadlineMCPServer.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "db2926816ce6b009d3e5928582c39cafdffdd7c0",
+        "stagedBlob": "8a894305082fb78fe6aa284a43f92e9addb9badf"
+      },
+      {
+        "path": "src/threadline/autoAck.ts",
+        "added": 13,
+        "deleted": 4,
+        "baseBlob": "5edc3168de5ca752e0e5bd45e70ee26147d68a1d",
+        "stagedBlob": "d7c7b70ae8841f2c779b612ecf0fd8f74da18531"
+      },
+      {
+        "path": "src/threadline/client/MessageEncryptor.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "49db63a7ed983a925ec182af5b33aa197fea44d6",
+        "stagedBlob": "dc7efa345e77f5c1185058af5548efaeb32aa57d"
+      },
+      {
+        "path": "src/threadline/client/ThreadlineClient.ts",
+        "added": 11,
+        "deleted": 6,
+        "baseBlob": "524a1dd1bb90421b2a5af41972ba3f8d1bef770b",
+        "stagedBlob": "16ebb415745e0a3d9d51731656e7fa102e7bd5b4"
+      },
+      {
+        "path": "src/threadline/inboundIdLedgerWiring.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "fd2466c09864e9e04fa04d71499969b5fdf17fc3",
+        "stagedBlob": "bcda7ac3698f5026c4d2fedbe124037848cf72e3"
+      },
+      {
+        "path": "src/threadline/mcp-http-client.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "e27b5ba767d76c46b14ea554a043f1cf08c54d35",
+        "stagedBlob": "3c319da790f907c10bb52a924e91c476615a8831"
+      },
+      {
+        "path": "src/threadline/recordInboundAck.ts",
+        "added": 50,
+        "deleted": 11,
+        "baseBlob": "a307a491b8bb704dc191b04cc75a6a2b30a4b615",
+        "stagedBlob": "a1353d4540709151c96e91e6526d56dec9795c19"
+      },
+      {
+        "path": "src/threadline/relayForward.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "7c8c2de6a127e6ae01538397e6d01bcab099cc97",
+        "stagedBlob": "bf13870d660e311d6ed989a01c333f069f03ccfe"
+      }
+    ]
+  }
+}

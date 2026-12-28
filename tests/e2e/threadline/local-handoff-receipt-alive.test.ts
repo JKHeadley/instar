@@ -247,22 +247,25 @@ describe('handoff receipt between two agents on one machine', () => {
     expect(asks.tracker.get(old.message.id)?.handedOffAt).toBeNull();
   });
 
-  it('three messages taken and none answered: not sent again, and the warning comes as before', async () => {
+  it('three taken messages stay awaiting an answer without delivery recovery', async () => {
     const taken = [await sends(asks, works), await sends(asks, works), await sends(asks, works)];
     for (const m of taken) await confirmed(asks, m.messageId);
     const again: string[] = [];
     const warned: string[] = [];
+    const thisCase = new Set(taken.map(message => message.messageId));
     let now = Date.now();
-    const sentinel = new A2ARedeliverySentinel({
+    const sentinel = new A2ARedeliverySentinel({ reconcileReply: entry => thisCase.has(entry.messageId) ? { kind: 'pending', reason: 'complete-history' } : { kind: 'unknown', reason: 'history-unavailable' }, peerMayBeReportedSilent: () => true,
       tracker: asks.tracker, now: () => now,
       redeliver: (e) => { again.push(e.messageId); return true; },
-      raiseAttention: (i) => { warned.push(i.source ?? ''); },
+      raiseAttention: item => { warned.push(item.body); },
     }, { enabled: true, ttlMs: 60_000, maxAttempts: 3, backoffBaseMs: 1000 });
     for (let i = 0; i < 3; i++) { now += 3_600_000; await sentinel.tick(); }
     for (const m of taken) {
       expect(again).not.toContain(m.messageId);
-      expect(asks.tracker.get(m.messageId)?.state).toBe('escalated');
+      expect(asks.tracker.get(m.messageId)?.state).toBe('awaiting-ack');
+      expect(asks.tracker.get(m.messageId)?.attempts).toBe(1);
+      expect(asks.tracker.get(m.messageId)?.escalatedAt).toBeNull();
     }
-    expect(warned).toContain(`a2a-redelivery:${works.identity.fingerprint}`);
+    expect(warned).toEqual([]);
   });
 });

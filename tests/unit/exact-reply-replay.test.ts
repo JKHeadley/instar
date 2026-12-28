@@ -31,6 +31,32 @@ function accepted(id: string, thread = 'work', reference?: string, peer = PEER) 
   admission.ticket.finish();
 }
 describe('reply selection boundaries', () => {
+  it('restart replays the saved list, not an extra question that became eligible later', () => {
+    ledger.close(); tracker.close();
+    temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'reply-list-'));
+    const open = () => {
+      ledger = InboundIdLedger.open('fictional', temporary!, { now: () => Date.parse(ADMITTED), startTimers: false });
+      tracker = A2ADeliveryTracker.open('fictional', temporary!);
+    };
+    open(); sent('first'); sent('second', PEER, 'work', 1);
+    const a = ledger.admit({ senderKey: PEER, messageId: 'combined', ingress: 'relay', threadId: 'work' });
+    if (a.kind !== 'admitted') throw new Error('fixture admission failed');
+    const crash = vi.spyOn(tracker, 'recordSelectedReplyAck').mockImplementation(() => { throw new Error('fixture tracker stopped'); });
+    recordInboundAck({ a2aDeliveryTracker: tracker }, { threadId: 'work', authenticatedPeerFingerprint: PEER,
+      inReplyTo: 'first', inReplyToIds: ['first', 'second', 'not-yet'] }, { admission: a.ticket });
+    crash.mockRestore();
+    // The tracker has not been changed: a crash here must preserve both intended choices.
+    a.ticket.recordHandoffFailed(); a.ticket.finish();
+    ledger.close(); tracker.close(); open(); sent('not-yet', PEER, 'work', 2);
+    const retry = ledger.admit({ senderKey: PEER, messageId: 'combined', ingress: 'relay', threadId: 'work' });
+    if (retry.kind !== 'admitted') throw new Error('fixture readmission failed');
+    recordInboundAck({ a2aDeliveryTracker: tracker }, { threadId: 'work', authenticatedPeerFingerprint: PEER,
+      inReplyTo: 'first', inReplyToIds: ['first', 'second', 'not-yet'] }, { admission: retry.ticket });
+    expect(tracker.get('first')?.state).toBe('acked');
+    expect(tracker.get('second')?.state).toBe('acked');
+    expect(tracker.get('not-yet')?.state).toBe('awaiting-ack');
+    retry.ticket.recordHandoff('listener'); retry.ticket.finish();
+  });
   it.each(['missing-row', '', 'x'.repeat(129), ['first'], null, 7])('a supplied unresolved or malformed reference never selects by thread (%j)', reference => {
     sent('first'); sent('second', PEER, 'work', 1);
     const a = ledger.admit({ senderKey: PEER, messageId: 'answer', ingress: 'relay', threadId: 'work' });
@@ -60,14 +86,14 @@ describe('reply selection boundaries', () => {
     expect(tracker.get('pending')?.state).toBe('awaiting-ack');
     expect(tracker.get('future')?.state).toBe('awaiting-ack');
   });
-  it('a local-to-relay copy of one authenticated inbound reuses its selection', () => {
+  it('a local-to-relay unreferenced copy never invents a selection', () => {
     sent('first'); sent('second', PEER, 'work', 1);
     const a = ledger.admit({ senderKey: `registry:${PEER}`, messageId: 'answer', ingress: 'relay-agent', threadId: 'work' });
     if (a.kind !== 'admitted') throw new Error('fixture admission failed');
     recordInboundAck({ a2aDeliveryTracker: tracker }, { threadId: 'work', authenticatedPeerFingerprint: PEER }, { admission: a.ticket });
     a.ticket.recordHandoff('listener'); a.ticket.finish();
     accepted('answer');
-    expect(tracker.get('first')?.state).toBe('acked');
+    expect(tracker.get('first')?.state).toBe('awaiting-ack');
     expect(tracker.get('second')?.state).toBe('awaiting-ack');
   });
   it('a changed reference on readmission cannot replace the committed choice', () => {

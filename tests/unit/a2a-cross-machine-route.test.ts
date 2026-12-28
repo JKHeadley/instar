@@ -375,10 +375,11 @@ describe('handleRelayForwardCommand — the holder', () => {
     });
     expect(counters.holderHandled).toBe(1);
   });
-  it('inReplyTo and originSessionName are NEVER sent, even if a peer puts them in the command', async () => {
+  it('reply references cross the holder as recording metadata, never a session authorization', async () => {
     const { deps, calls } = mk();
-    await handleRelayForwardCommand({ ...cmd, inReplyTo: 'in-1', originSessionName: 'sess', waitForReply: true, forwardedFromMachine: 'm_liar' } as never, 'm_standby', deps);
+    await handleRelayForwardCommand({ ...cmd, inReplyTo: 'in-1', inReplyToIds: ['in-1', 'in-2'], originSessionName: 'sess', waitForReply: true, forwardedFromMachine: 'm_liar' } as never, 'm_standby', deps);
     expect(calls[0].body).not.toHaveProperty('inReplyTo');
+    expect(calls[0].body).toMatchObject({ forwardedInReplyTo: 'in-1', forwardedInReplyToIds: ['in-1', 'in-2'] });
     expect(calls[0].body).not.toHaveProperty('originSessionName');
     expect(calls[0].body.waitForReply).toBe(false);
     // forwardedFromMachine is the AUTHENTICATED mesh sender, never a payload field.
@@ -523,7 +524,7 @@ describe('askTopicOwner — the holder\'s ask', () => {
 
 const TOKEN = 'relay-forward-unit-token';
 
-interface RelayCall { recipient: string; message: string; threadId: string | undefined; messageId: string | undefined; resend: unknown; argc: number }
+interface RelayCall { recipient: string; message: string; threadId: string | undefined; messageId: string | undefined; resend: unknown; argc: number; inReplyTo?: string; inReplyToIds?: string[] }
 
 interface Harness {
   port: number;
@@ -575,9 +576,10 @@ async function startHarness(opts: { relay: 'none' | 'connected' | 'disconnected'
   const relayStub = {
     connectionState: opts.relay === 'connected' ? 'connected' : 'disconnected',
     resolveAgent: async () => 'e4'.repeat(16),
-    sendAutoWithThread(recipient: string, message: string, threadId?: string, messageId?: string, resend?: boolean) {
+    sendAutoWithThread(recipient: string, message: string, threadId?: string, messageId?: string, resend?: boolean, inReplyTo?: string, inReplyToIds?: string[]) {
       // eslint-disable-next-line prefer-rest-params
-      h.relayCalls.push({ recipient, message, threadId, messageId, resend, argc: arguments.length });
+      h.relayCalls.push({ recipient, message, threadId, messageId, resend, argc: arguments.length,
+        ...(inReplyTo !== undefined ? { inReplyTo } : {}), ...(inReplyToIds !== undefined ? { inReplyToIds } : {}) });
       return { messageId: messageId ?? 'msg-stub', threadId: threadId ?? 'thread-minted-by-client' };
     },
     awaitRelayAck: async () => ({ status: 'delivered' }),
@@ -826,10 +828,20 @@ describe('/threadline/relay-send on a STANDBY — when a forward is tried and wh
     inbound();
     const r = await reply();
     expect(r.status).toBe(200);
-    expect(forwarded[0]).not.toHaveProperty('inReplyTo');
+    expect(forwarded[0].inReplyTo).toBe('in-1');
     expect(h.listener!.outbox).toHaveLength(1);
     expect(h.listener!.outbox[0]).toMatchObject({ inReplyTo: 'in-1', threadId: 'thread-caller', outcome: 'relay-sent', messageId: forwarded[0].messageId, recipientName: 'Dawn', text: 'my answer', to: OTHER_FP });
     expect(h.listener!.claims.has('in-1')).toBe(false);
+  });
+
+  it('the standby keeps the exact same-thread reply list through forwarding and its outbox', async () => {
+    inbound();
+    h.listener!.inbox.set('in-2', { id: 'in-2', threadId: 'thread-caller', text: 'another fictional question' });
+    const r = await post(h, { targetAgent: 'Dawn', message: 'a fictional combined answer', threadId: 'thread-caller',
+      inReplyTo: 'in-1', inReplyToIds: ['in-1', 'in-2'], originSessionName: 'echo-topic-4242' });
+    expect(r.status).toBe(200);
+    expect(forwarded[0]).toMatchObject({ inReplyTo: 'in-1', inReplyToIds: ['in-1', 'in-2'] });
+    expect(h.listener!.outbox[0]).toMatchObject({ inReplyTo: 'in-1', inReplyToIds: ['in-1', 'in-2'] });
   });
 
   it('a queued verdict settles as relay-queued', async () => {
@@ -942,6 +954,17 @@ describe('/threadline/relay-send on the HOLDER — the §3 table', () => {
     expect(h.captures[0]).toMatchObject({ machineOrigin: 'm_standby', originTopicId: 4242, remoteAgent: OTHER_FP, remoteAgentDisplayName: 'Dawn' });
     expect(h.threadLegs).toHaveLength(1);
     expect(h.threadLegs[0]).toMatchObject({ direction: 'outbound', messageId: 'msg-from-standby-1', author: { machineId: 'm_standby' } });
+  });
+
+  it('only authenticated forwarding metadata reaches the holder relay as explicit references', async () => {
+    const metadata = { forwardedInReplyTo: 'in-1', forwardedInReplyToIds: ['in-1', 'in-2'] };
+    const accepted = await post(h, { ...forwardedBody, ...metadata }, secret());
+    expect(accepted.status).toBe(200);
+    expect(h.relayCalls[0]).toMatchObject({ inReplyTo: 'in-1', inReplyToIds: ['in-1', 'in-2'], argc: 7 });
+    const ordinary = await post(h, { ...forwardedBody, ...metadata, message: 'a separate fictional ordinary send' });
+    expect(ordinary.status).toBe(200);
+    expect(h.relayCalls.at(-1)).not.toHaveProperty('inReplyTo');
+    expect(h.relayCalls.at(-1)).not.toHaveProperty('inReplyToIds');
   });
 
   it('with the secret and no resolvedFp: the holder resolves the name itself', async () => {

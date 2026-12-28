@@ -18,6 +18,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import express from 'express';
 import request from 'supertest';
+import { expectNoReceiptRetryOrSilence } from '../../helpers/replyRecoveryAssertions.js';
 import { createRelayAckNode, type RelayAckNode, type AckWire } from '../../helpers/relayAckNode.js';
 import { decodePlaintextPayload, encodePlaintextPayload, DEFAULT_AUTO_ACK_MESSAGE } from '../../../src/threadline/autoAck.js';
 import { HandshakeManager } from '../../../src/threadline/HandshakeManager.js';
@@ -25,6 +26,8 @@ import { createThreadlineRoutes } from '../../../src/threadline/ThreadlineEndpoi
 import { sign, generateIdentityKeyPair } from '../../../src/threadline/ThreadlineCrypto.js';
 import { computeFingerprint } from '../../../src/threadline/client/MessageEncryptor.js';
 import { InboundIdLedger } from '../../../src/threadline/InboundIdLedger.js';
+import { ThreadLog } from '../../../src/threadline/ThreadLog.js';
+import { A2ARedeliverySentinel } from '../../../src/monitoring/A2ARedeliverySentinel.js';
 import { A2ADeliveryTracker } from '../../../src/threadline/A2ADeliveryTracker.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { AgentServer } from '../../../src/server/AgentServer.js';
@@ -65,20 +68,20 @@ class Pair {
   static fp(name: 'A' | 'B'): string { return (name === 'A' ? 'a' : 'b').repeat(32); }
 
   private wire(self: 'A' | 'B', other: 'A' | 'B'): AckWire {
-    const push = (type: string) => (_to: string, text: string, threadId?: string) => this.send(self, other, text, type, threadId);
+    const push = (type: string) => (_to: string, text: string, threadId?: string, inReplyTo?: string) => this.send(self, other, text, type, threadId, inReplyTo);
     return { sendAck: push('ack'), sendPlaintext: push('chat') };
   }
 
-  send(from: 'A' | 'B', to: 'A' | 'B', text: string, type: string, threadId?: string): string {
+  send(from: 'A' | 'B', to: 'A' | 'B', text: string, type: string, threadId?: string, inReplyTo?: string): string {
     const messageId = crypto.randomUUID();
-    const payload = encodePlaintextPayload(text, type);
+    const payload = encodePlaintextPayload(text, type, undefined, inReplyTo ? { inReplyTo } : undefined);
     this.queue.push(async () => {
       const decoded = decodePlaintextPayload(payload)!;
       this.delivered++;
       await this.nodes[to].handle({
         reason: 'relay-authenticated',
         trustLevel: 'verified',
-        message: { from: Pair.fp(from), threadId, messageId, content: { content: decoded.text, type: decoded.type } },
+        message: { from: Pair.fp(from), threadId, messageId, content: { content: decoded.text, type: decoded.type, ...(decoded.inReplyTo ? { inReplyTo: decoded.inReplyTo } : {}) } },
       });
     });
     return messageId;
@@ -150,8 +153,8 @@ describe('A. two relay handlers back to back, ONE message sent', () => {
   it('with the fix: at most one ack per side, at most one session in total', async () => {
     pair = new Pair();
     // A started the thread: its message is awaiting B's delivery ack.
-    pair.nodes.A.tracker.recordSent({ messageId: 'a-sent', peerFp: Pair.fp('B'), threadId: 'thread-new' });
-    pair.send('A', 'B', REAL, 'chat', 'thread-new');
+    const sentId = pair.send('A', 'B', REAL, 'chat', 'thread-new');
+    pair.nodes.A.tracker.recordSent({ messageId: sentId, peerFp: Pair.fp('B'), threadId: 'thread-new' });
     await pair.drain();
 
     const { A, B } = pair.nodes;
@@ -165,10 +168,53 @@ describe('A. two relay handlers back to back, ONE message sent', () => {
     expect(A.routed.length + B.routed.length).toBeLessThanOrEqual(1);
 
     // The ack did its one job on A: delivery recorded, ledger row terminal no-reply.
-    expect(A.tracker.get('a-sent')?.state).toBe('acked');
+    expect(A.tracker.get(sentId)?.state).toBe('awaiting-ack');
+    expect(A.tracker.get(sentId)?.handedOffAt).toBeTruthy();
+    await expectNoReceiptRetryOrSilence(A.tracker, A.ledger, [sentId], 'received');
     expect(pair.rows('A')).toEqual([{ disposition: 'no-reply', thread_id: 'thread-new' }]);
     expect(pair.rows('B')).toEqual([{ disposition: 'handed-off', thread_id: 'thread-new' }]);
     expect(A.store.get('thread-new')).toBeNull(); // no conversation turn recorded for an ack
+  });
+
+  it('two pending questions: only the admitted second gets its automatic receipt, the lost first can retry', async () => {
+    pair = new Pair();
+    const thread = 'two-pending-exact-receipt';
+    const { A, B } = pair.nodes;
+    A.tracker.recordSent({ messageId: 'lost-first', peerFp: Pair.fp('B'), threadId: thread, sentAt: '2020-01-01T00:00:00.000Z' });
+    const second = pair.send('A', 'B', REAL, 'chat', thread);
+    A.tracker.recordSent({ messageId: second, peerFp: Pair.fp('B'), threadId: thread, sentAt: '2020-01-01T00:00:01.000Z' });
+    await pair.drain();
+    expect(B.routed).toHaveLength(1);
+    expect(B.acksSent).toHaveLength(1);
+    expect(A.acksSent).toHaveLength(0);
+    expect(A.routed).toHaveLength(0);
+    expect(A.tracker.get('lost-first')?.handedOffAt).toBeNull();
+    expect(A.tracker.get('lost-first')?.receiptUncertainAt).toBeNull();
+    expect(A.tracker.get(second)?.handedOffAt).toBeTruthy();
+    expect([A.tracker.get('lost-first')?.state, A.tracker.get(second)?.state]).toEqual(['awaiting-ack', 'awaiting-ack']);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'two-receipt-history-'));
+    try {
+      const history = new ThreadLog(dir);
+      for (const id of ['lost-first', second]) {
+        const row = A.tracker.get(id)!;
+        history.append({ threadId: thread, messageId: id, direction: 'outbound', peerFingerprint: Pair.fp('B'),
+          contentDigest: id, textRef: { kind: 'inline', text: 'Invented pending question.' }, createdAt: row.sentAt });
+      }
+      const readerModule = '../../../src/threadline/' + 'ThreadReplyReconciler.js';
+      const { ThreadReplyReconciler } = await import(readerModule);
+      const reader = new ThreadReplyReconciler({ tracker: A.tracker, inboundLedger: A.ledger, threadLog: history });
+      expect(reader.read(A.tracker.get('lost-first')!)).toMatchObject({ kind: 'pending', reason: 'complete-history' });
+      expect(reader.read(A.tracker.get(second)!)).toMatchObject({ kind: 'received' });
+      const retried: string[] = [], notices: string[] = [];
+      await new A2ARedeliverySentinel({ tracker: A.tracker, reconcileReply: entry => reader.read(entry),
+        peerMayBeReportedSilent: peer => reader.peerMayBeReportedSilent(peer), now: () => Date.now() + 3600_000,
+        redeliver: entry => { retried.push(entry.messageId); return true; },
+        raiseAttention: item => { notices.push(item.body); } }, { enabled: true, ttlMs: 1, maxAttempts: 2 }).tick();
+      expect(retried).toEqual(['lost-first']);
+      expect(notices).toEqual([]);
+    } finally {
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: OP });
+    }
   });
 
   it('new side ↔ older peer: the older peer\'s text-only ack is still recognised, and the exchange goes quiet', async () => {
@@ -317,12 +363,14 @@ describe('B. POST /messages/relay-agent — an inbound ack records no-reply and 
     await tick(); await tick();
     expect(handleInboundMessage).not.toHaveBeenCalled();
     expect(ledgerOf().getRow('local:relay-agent:codey', 'ack-b1')?.disposition).toBe('no-reply');
-    expect(tracker.get('ours-b1')?.state).toBe('acked');
+    expect(tracker.get('ours-b1')?.state).toBe('awaiting-ack');
+    expect(tracker.get('ours-b1')?.handedOffAt).toBeNull(); // a display name supplies no exact authenticated receipt
+    await expectNoReceiptRetryOrSilence(tracker, ledgerOf(), ['ours-b1']);
     // …and it is not left in the message store as an undelivered message.
     expect(await messageStore.exists('ack-b1')).toBe(false);
   });
 
-  it('two genuine acks on one thread inside the content window each clear a delivery row', async () => {
+  it('two unreferenced legacy acks on one thread identify neither pending delivery', async () => {
     handleInboundMessage.mockClear();
     tracker.recordSent({ messageId: 'ours-two-1', peerFp: 'codey', threadId: 'thread-two', sentAt: '2026-10-08T10:00:00.000Z' });
     tracker.recordSent({ messageId: 'ours-two-2', peerFp: 'codey', threadId: 'thread-two', sentAt: '2026-10-08T10:00:05.000Z' });
@@ -331,8 +379,11 @@ describe('B. POST /messages/relay-agent — an inbound ack records no-reply and 
     expect(r1.body.threadline).toMatchObject({ signal: 'auto-ack' });
     expect(r2.body.deduped).toBeUndefined();
     expect(r2.body.threadline).toMatchObject({ signal: 'auto-ack' });
-    expect(tracker.get('ours-two-1')?.state).toBe('acked');
-    expect(tracker.get('ours-two-2')?.state).toBe('acked');
+    for (const id of ['ours-two-1', 'ours-two-2']) {
+      expect(tracker.get(id)?.state).toBe('awaiting-ack');
+      expect(tracker.get(id)?.handedOffAt).toBeNull();
+    }
+    await expectNoReceiptRetryOrSilence(tracker, ledgerOf(), ['ours-two-1', 'ours-two-2']);
     expect(handleInboundMessage).not.toHaveBeenCalled();
   });
 
@@ -472,7 +523,9 @@ describe('C. POST /threadline/messages/receive — an inbound ack records no-rep
     expect(router.handleInboundMessage).not.toHaveBeenCalled();
     expect(ledger.getRow(aFp, 'ack-c1')?.disposition).toBe('no-reply');
     expect(ledger.getRow(aFp, 'ack-c2')?.disposition).toBe('no-reply');
-    expect(tracker.get('ours-c')?.state).toBe('acked');
+    expect(tracker.get('ours-c')?.state).toBe('awaiting-ack');
+    expect(tracker.get('ours-c')?.receiptUncertainAt).toBeTruthy();
+    await expectNoReceiptRetryOrSilence(tracker, ledger, ['ours-c']);
   });
 
   it('a refusal notice: accepted, no row, no router, no sign of life', async () => {
