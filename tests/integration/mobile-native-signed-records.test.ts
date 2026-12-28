@@ -8,7 +8,7 @@
  * (and is still returned from the store after the Telegram row rotates away); and a revocation
  * written ledger-first that leaves earlier messages verified.
  */
-import { describe, it, expect, afterAll, beforeAll } from 'vitest';
+import { describe, it, expect, afterAll, beforeAll, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -209,6 +209,60 @@ describe('signed records — native conversations', () => {
 });
 
 describe('signed records — a ledger revocation takes effect at once', () => {
+  function remove(e: Env) {
+    return request(e.app).post(`/mobile/devices/${e.deviceId}/revoke`).set('Authorization', 'Bearer tok-1').set('X-Instar-AgentId', 'echo').send({});
+  }
+
+  it('denies the phone immediately and reports a missing revocation after a failed write', async () => {
+    const e = await setup();
+    vi.spyOn(e.keyLedger, 'recordRevocation').mockImplementationOnce(() => { throw new Error('disk full'); });
+    const response = await remove(e);
+    expect(e.pairing.devices.get(e.deviceId)?.status).toBe('revoked');
+    expect((await signed(e, 'POST', '/mobile/conversations', { title: 'Plans', requestId: rid() })).status).toBe(401);
+    expect(response.status).toBe(202);
+    expect(response.body).toMatchObject({ revoked: false, pending: 'pending-revocation-record',
+      detail: 'Removed here. The record was not saved yet; Instar tries again.' });
+  });
+
+  it('repairs a failed write on repeat with the original removal time', async () => {
+    const e = await setup();
+    vi.spyOn(e.keyLedger, 'recordRevocation').mockImplementationOnce(() => { throw new Error('disk full'); });
+    await remove(e);
+    const at = e.pairing.devices.get(e.deviceId)!.revokedAt;
+    expect((await remove(e)).body.revoked).toBe(true);
+    expect(e.keyLedger.rows().filter(r => r.type === 'revocation')).toEqual([
+      expect.objectContaining({ deviceId: e.deviceId, revokedAt: at }),
+    ]);
+  });
+
+  it('removes a legacy entry without a key without waiting for an impossible ledger row', async () => {
+    const e = await setup();
+    const file = path.join(e.dir, 'state', 'mobile-devices.json');
+    const registry = JSON.parse(fs.readFileSync(file, 'utf8'));
+    registry.devices.push({ id: 'legacy-phone-01', pairedAt: new Date().toISOString() });
+    fs.writeFileSync(file, JSON.stringify(registry));
+    const response = await remove({ ...e, deviceId: 'legacy-phone-01' });
+    expect(response.status).toBe(200);
+    expect(response.body.revoked).toBe(true);
+    expect(e.pairing.devices.get('legacy-phone-01')?.status).toBe('revoked');
+  });
+
+  it('keeps an already recorded removal idempotent', async () => {
+    const e = await setup();
+    expect((await remove(e)).body.revoked).toBe(true);
+    const before = e.keyLedger.rows();
+    expect((await remove(e)).body.revoked).toBe(true);
+    expect(e.keyLedger.rows()).toEqual(before);
+  });
+
+  it('keeps a registry-only removal pending when another pairing has the same key', async () => {
+    const e = await setup();
+    e.pairing.devices.revoke(e.deviceId);
+    e.keyLedger.recordRevocation({ id: 'another-pairing-01', publicKey: e.dev.publicKey }, new Date().toISOString());
+    vi.spyOn(e.keyLedger, 'recordRevocation').mockReturnValueOnce(null);
+    expect((await remove(e)).status).toBe(202);
+  });
+
   it('refuses the device through the production auth middleware when only the ledger row landed', async () => {
     const e = await setup();
     const key = (await signed(e, 'POST', '/mobile/conversations', { title: 'Plans', requestId: rid() })).body.conversationKey as string;

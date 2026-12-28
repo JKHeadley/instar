@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-phone-removal-says-when-its-record-is-missing",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T02:07:40.759Z",
+  "artifactPath": "upgrades/side-effects/group-phone-removal-says-when-its-record-is-missing.md",
+  "artifactSha256": "daf26a1e8a9845b6f4567cc2e8e4fd188c7414c38e6df58c605a618144af9c54",
+  "coveredFiles": [
+    "src/server/mobilePairingRoutes.ts",
+    "tests/integration/mobile-native-signed-records.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About 25 lines in one route. Sessions that did not write it read what counts as recorded and that the phone is locked out in every case.",
+  "eli16Path": "upgrades/side-effects/phone-removal-says-when-its-record-is-missing.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-phone-removal-says-when-its-record-is-missing.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "de4b53c981becc5955ebab80b8d5414d8b73d9ee161fb2aef2adfef5539fa213",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T02:07:41.007Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
