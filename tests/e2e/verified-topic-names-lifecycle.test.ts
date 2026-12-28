@@ -1,5 +1,5 @@
 /** The production HTTP route and Telegram adapter keep a verified title alive. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -49,7 +49,23 @@ describe('verified topic names on the live HTTP path', () => {
       expect(statusResponse.status).toBe(200);
       const status = await statusResponse.json() as { sessions: { list: Array<{ name: string }> } };
       expect(status.sessions.list.map(s => s.name)).toEqual(['Instar dashboard makeover', 'Conversation name unavailable']);
+      // A rename through the server: one call to Telegram, then every list shows the new name.
+      const asked: string[] = [];
+      const realFetch = globalThis.fetch;
+      vi.stubGlobal('fetch', (async (url: string, init?: RequestInit) => {
+        if (!String(url).startsWith('https://api.telegram.org/')) return realFetch(url, init);
+        asked.push(`${String(url).split('/').pop()} ${String(init?.body)}`);
+        return Response.json({ ok: true, result: true });
+      }) as typeof fetch);
+      const headers = { Authorization: 'Bearer fixture-auth', 'Content-Type': 'application/json' };
+      const renamed = await realFetch(`http://127.0.0.1:${port}/telegram/topics/127504`, { method: 'PATCH', headers, body: JSON.stringify({ name: 'Garden plans' }) });
+      expect(renamed.status).toBe(200);
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toContain('editForumTopic');
+      const after = await (await realFetch(`http://127.0.0.1:${port}/telegram/topics?scope=pool`, { headers })).json() as { topics: Array<{ topicId: number; topicName: string }> };
+      expect(after.topics).toContainEqual(expect.objectContaining({ topicId: 127504, topicName: 'Garden plans' }));
     } finally {
+      vi.unstubAllGlobals();
       await new Promise<void>(resolve => server.close(() => resolve()));
       await telegram.stop();
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/e2e/verified-topic-names-lifecycle.test.ts:cleanup' });

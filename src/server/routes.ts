@@ -569,6 +569,7 @@ import { routeActionClaim, type ClaimClauseArbitration } from '../monitoring/Cla
 import { HumanAsDetectorLog, LEARNING_DETERMINISTIC_THRESHOLD } from '../monitoring/HumanAsDetectorLog.js';
 import { APPRENTICESHIP_CYCLE_CHANNELS } from '../monitoring/ApprenticeshipCycleStore.js';
 import { getTelegramInboundDir } from '../messaging/shared/telegramInboundFiles.js';
+import { MAX_TOPIC_NAME_CHARS } from '../messaging/TelegramTopicNameReplication.js';
 import { hasNoVisibleCharacters } from '../messaging/invisible-payload.js';
 import { parseVersion, compareVersions } from '../lifeline/versionHandshake.js';
 import { readLatestCodexUsage } from '../providers/adapters/openai-codex/observability/codexRateLimitReader.js';
@@ -24737,6 +24738,32 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (!Number.isSafeInteger(id) || id <= 0) { res.status(400).json({ error: 'topicId must be a positive integer' }); return; }
     // Ids and times only, never message text: the owner opens the source message in their own Telegram.
     res.json({ topicId: id, provenance: creationProvenance.get(id) });
+  });
+
+  // Give an existing topic another name. Telegram is asked first; the new name reaches the other
+  // machines the way every observed rename does (TelegramAdapter.editForumTopic).
+  router.patch('/telegram/topics/:topicId', async (req, res) => {
+    if (ctx.coordinator?.enabled && !ctx.coordinator.holdsLease()) {
+      return void res.status(409).json({ error: 'not-lease-holder', holderMachineId: ctx.coordinator.getSyncStatus().leaseHolder ?? null,
+        detail: 'Another machine speaks for this agent on Telegram. Ask that machine; nothing was renamed here.' });
+    }
+    if (!ctx.telegram) return void res.status(503).json({ error: 'Telegram not configured' });
+    const topicId = Number(req.params.topicId);
+    if (!Number.isSafeInteger(topicId) || topicId <= 0) return void res.status(400).json({ error: 'topicId must be a positive integer' });
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (!name || name.length > MAX_TOPIC_NAME_CHARS || hasNoVisibleCharacters(name)) {
+      return void res.status(400).json({ error: `"name" must be 1 to ${MAX_TOPIC_NAME_CHARS} characters with something visible in it` });
+    }
+    const previousName = ctx.telegram.getTopicName(topicId);
+    if (previousName === null) return void res.status(404).json({ error: 'topic-unknown', topicId });
+    if (previousName === name) return void res.json({ topicId, name, previousName, renamed: false });
+    // Opening a topic by name reuses the first one that has it, so two topics must not share a name.
+    const holder = ctx.telegram.findTopicIdByName(name);
+    if (holder !== undefined && holder !== topicId) return void res.status(409).json({ error: 'topic-name-taken', topicId: holder });
+    if (!await ctx.telegram.editForumTopic(topicId, name)) {
+      return void res.status(502).json({ error: 'topic-rename-not-confirmed', detail: 'Telegram did not confirm the new name, so nothing changed here. The reason is in the server log.' });
+    }
+    res.json({ topicId, name, previousName, renamed: true });
   });
 
   const projectTopicCreates = new Set<string>();
