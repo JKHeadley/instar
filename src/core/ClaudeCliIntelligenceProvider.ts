@@ -147,6 +147,7 @@ export function buildFoldCallArgs(model: string): string[] {
 }
 
 export class ClaudeCliIntelligenceProvider implements IntelligenceProvider {
+  readonly singleSubscription = true;
   readonly frameworkId = CLAUDE_CODE_FRAMEWORK;
   private claudePath: string;
 
@@ -163,6 +164,7 @@ export class ClaudeCliIntelligenceProvider implements IntelligenceProvider {
   }
 
   async evaluate(prompt: string, options?: IntelligenceOptions): Promise<string> {
+    if (options?.singleSubscription) return this.evaluateFoldCall(prompt, options, null);
     const foldKind = foldCallKind(options);
     if (foldKind) return this.evaluateFoldCall(prompt, options, foldKind);
     // Reviewer inbound-safety hardening (REVIEWER-DOOR-REWIRING §1.4): the CONCRETE
@@ -255,14 +257,14 @@ export class ClaudeCliIntelligenceProvider implements IntelligenceProvider {
   }
 
   /** One of the fold's three calls (spec internal-call-pool-login §2.2, §3). */
-  private evaluateFoldCall(prompt: string, options: IntelligenceOptions | undefined, kind: FoldCallKind): Promise<string> {
+  private evaluateFoldCall(prompt: string, options: IntelligenceOptions | undefined, kind: FoldCallKind | null): Promise<string> {
     const model = resolveCliFlag(options?.model ?? DEFAULT_MODEL);
     try { options?.onModel?.({ model, framework: CLAUDE_CODE_FRAMEWORK }); } catch { /* @silent-fallback-ok: onModel is pure observability */ }
     let launch: FoldCallLaunch;
     try {
       launch = planFoldCallLaunch(model);
     } catch (err) {
-      if (err instanceof NoEligibleLoginError) recordFoldCallLogin({ kind, source: 'none', accountId: null, outcome: null, skippedReason: null, refusedReason: err.reason });
+      if (kind && err instanceof NoEligibleLoginError) recordFoldCallLogin({ kind, source: 'none', accountId: null, outcome: null, skippedReason: null, refusedReason: err.reason });
       return Promise.reject(err);
     }
     const { resolution } = launch;
@@ -272,7 +274,7 @@ export class ClaudeCliIntelligenceProvider implements IntelligenceProvider {
     const callContext = { configHome: launch.env.CLAUDE_CONFIG_DIR || null, source: 'internal-call' as const };
     const finish = (outcome: FoldCallOutcome): void => {
       if (resolution && resolver) resolver.noteOutcome(resolution, outcome, launchedAt);
-      recordFoldCallLogin({
+      if (kind) recordFoldCallLogin({
         kind,
         source: resolution ? resolution.source : 'inherited',
         accountId: resolution?.accountId ?? null,

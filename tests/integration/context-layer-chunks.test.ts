@@ -38,7 +38,7 @@ describe('context layer chunks — real AgentServer', () => {
     for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: OP });
   });
 
-  async function boot(o: { layers?: boolean; recovery?: boolean } = {}) {
+  async function boot(o: { layers?: boolean; recovery?: boolean; summary?: string } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chunks-it-')); dirs.push(root);
     const stateDir = path.join(root, '.instar');
     const configHome = path.join(root, 'claude-home');
@@ -66,7 +66,10 @@ describe('context layer chunks — real AgentServer', () => {
     const calls: string[] = [];
     const chunkBuilder = layers ? new ChunkBuilder({
       store: layers.store, archive: layers.archive, budget: layers.budget, machine: 'm_it',
-      intelligence: { evaluate: async (p: string) => { calls.push(p); return REPLY; } },
+      intelligence: { singleSubscription: true, evaluate: async (p, options) => {
+        calls.push(p);
+        return options?.singleSubscription ? (o.summary ?? 'Version 1.3.27 is installed. The change is in chats.js.') : REPLY;
+      } },
     }) : undefined;
     const server = new AgentServer({
       config, sessionManager: sessionManager as never, state: new StateManager(stateDir),
@@ -83,6 +86,35 @@ describe('context layer chunks — real AgentServer', () => {
   const postCompact = (s: AgentServer) => auth(request(s.getApp()).post('/hooks/post-compact')).set('X-Instar-Session-Id', 'inst-topic')
     .send({ hook_event_name: 'PostCompact', session_id: CS, trigger: 'auto', compact_summary: 'we added the route' });
   const settle = async (b: ChunkBuilder) => { await new Promise((r) => setImmediate(r)); await b.idle(); };
+
+  it('keeps an UNKNOWN summary out of the answer and the cache', async () => {
+    const b = await boot({ summary: 'UNKNOWN' });
+    const send = () => auth(request(b.server.getApp()).post('/inbox/summary')).send({
+      ref: 'telegram:4', viewer: 'reader', start: { atMs: 1, id: 'out:1' }, end: 2, count: 1,
+      rows: [{ atMs: 2, id: 'out:2', text: 'Maybe tomorrow' }],
+    });
+    expect((await send()).status).toBe(503);
+    expect(b.calls[0]).toContain('return only UNKNOWN');
+    expect((await send()).status).toBe(503);
+    expect(b.calls).toHaveLength(2);
+  });
+
+  it('shares one call for the exact unread interval and rejects partial or oversized input', async () => {
+    const b = await boot();
+    const send = (body: object) => auth(request(b.server.getApp()).post('/inbox/summary')).send(body);
+    const range = { ref: 'telegram:4', viewer: 'reader', start: { atMs: 1, id: 'out:1' }, end: 3, count: 2,
+      rows: [{ atMs: 2, id: 'out:2', text: 'Installed version 1.3.27' }, { atMs: 3, id: 'out:3', text: 'Changed chats.js' }] };
+    const responses = await Promise.all([send(range), send(range)]);
+    expect(responses.map(r => r.status)).toEqual([200, 200]);
+    expect(responses[0].body.summary).toBe('Version 1.3.27 is installed. The change is in chats.js.');
+    expect(b.calls[0]).toContain('\n' + JSON.stringify(range.rows.map(row => row.text)));
+    expect((await send(range)).body).toEqual(responses[0].body);
+    expect((await send({ ...range, count: 3 })).status).toBe(422);
+    expect((await send({ ...range, rows: range.rows.map(r => ({ ...r, text: 'x'.repeat(9000) })) })).status).toBe(422);
+    expect(b.calls).toHaveLength(1);
+    expect((await send({ ...range, viewer: 'another' })).status).toBe(200);
+    expect(b.calls).toHaveLength(2);
+  });
 
   it('a PostCompact enqueues exactly one build; the fixture span is archived, chunked and served by the routes', async () => {
     const b = await boot();

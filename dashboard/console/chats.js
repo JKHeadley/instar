@@ -1988,7 +1988,46 @@ class ChatsPage {
       } catch { info.textContent = 'Couldn’t load earlier messages. Try again.'; }
       finally { jump.disabled = false; }
     });
-    v.since.append(el('div', { class: 'chat-list-actions' }, el('span', { text: count + ' since your last visit' }), jump), info);
+    const countLabel = el('span', { text: count + ' since your last visit' });
+    const actions = el('div', { class: 'chat-list-actions' }, countLabel, jump);
+    v.since.append(actions, info);
+    const end = Date.parse(row.lastActivity);
+    if (row.unread > 0 && row.unread <= 50 && !row.unreadMore && Number.isFinite(end)) {
+      v.since.prepend(countLabel);
+      const toggle = el('button', { type: 'button', class: 'btn-quiet chat-catch-up', text: 'Catch me up' });
+      const summary = el('p', { class: 'card-line chat-summary', role: 'status', hidden: true });
+      actions.append(toggle);
+      v.since.append(summary);
+      const device = this.device.record;
+      const current = () => this.live && v.live && this.view === v && device === this.device.record && signInFenceMatches(this.authFence);
+      let ready = false;
+      toggle.addEventListener('click', async () => {
+        if (toggle.disabled || !current()) return;
+        if (ready) {
+          summary.hidden = !summary.hidden;
+          toggle.textContent = summary.hidden ? 'Catch me up' : 'Hide summary';
+          return;
+        }
+        summary.hidden = false;
+        summary.textContent = 'The summary is unavailable. You can still jump to the first new message.';
+        if (!v.historyReady || !device?.deviceId) return;
+        const messages = v.list.filter(b => b.pos && !b.id.startsWith('local:') && after(b.pos) && b.pos.atMs <= end)
+          .sort((a, b) => a.pos.atMs - b.pos.atMs || (a.pos.id < b.pos.id ? -1 : a.pos.id > b.pos.id ? 1 : 0));
+        if (messages.length !== row.unread || messages.at(-1)?.pos.atMs !== end ||
+            messages.some(b => !b.text.trim() || b.attachments?.length || b.own)) return;
+        toggle.disabled = true;
+        summary.textContent = 'Summarizing new messages…';
+        const r = await this.ctx.post('/inbox/summary', {
+          viewer: device.deviceId, machine: row.machine, ref: row.key, start: cursor, end, count: row.unread,
+          rows: messages.map(b => ({ ...b.pos, text: b.text })),
+        });
+        if (!current()) return;
+        toggle.disabled = false;
+        ready = r.ok && typeof r.data?.summary === 'string' && !!r.data.summary.trim();
+        summary.textContent = ready ? r.data.summary : 'The summary is unavailable. You can still jump to the first new message.';
+        if (ready) toggle.textContent = 'Hide summary';
+      });
+    }
     jump.disabled = !v.historyReady;
     v.since.hidden = false;
   }

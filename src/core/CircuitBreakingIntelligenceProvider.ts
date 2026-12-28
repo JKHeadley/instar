@@ -180,6 +180,7 @@ export function _resetUnlabeledEmissionForTest(): void {
 const SHORT_CALL_MS = 10_000;
 
 export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider {
+  get singleSubscription(): boolean { return this.inner.singleSubscription === true; }
   get frameworkId(): string | undefined { return this.inner.frameworkId; }
   constructor(
     private readonly inner: IntelligenceProvider,

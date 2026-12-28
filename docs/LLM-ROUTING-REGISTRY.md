@@ -206,6 +206,7 @@ Legend: **OC(tier)** = off-Claude via `codex-cli→pi-cli→gemini-cli→claude-
 | **Usher** | src/core/Usher.ts:96 | route a turn to topics | A | **codex-cli (override)** | ✅ overridden off-Claude in Echo (would be ⚠ by default) |
 | **TopicIntentExtractor** | src/core/TopicIntentExtractor.ts:284 | extract topic intent | A | **codex-cli (override)** | ✅ overridden (default would be ⚠) |
 | **PreCompactionFlush** ⚠ | src/core/PreCompactionFlush.ts:162 | extract durable facts pre-compaction | D | **AD(default) → Claude** | ❌ not in map |
+| InboxCatchUp | src/monitoring/contextLayers/chunkBuilder.ts | On demand summary of the complete unread interval | D | reflector (fast), queued background lane, one subscription attempt | ✅ in map (reflector), bench pending |
 | ContextLayerChunk | src/monitoring/contextLayers/chunkBuilder.ts | chunk (C) and range (C2) summaries of an archived transcript span (context-budget §6.5) | D | reflector (fast), queued background lane | ✅ in map (reflector); bench pending |
 | ContextLayerH3 | src/monitoring/contextLayers/h3Builder.ts | H3, the long-term view rebuilt from a bounded chunk/C2 selection; the topic summary table's single writer (context-budget §6, §6.5) | D | reflector (fast), queued background lane | ✅ in map (reflector); bench pending |
 | FoldAudit | src/monitoring/foldAudit.ts | checks a session's handoff note in a practice fold (context-budget §7.4) | D | **pinned to the conversation's provider family (Claude), no swap** (§9) | ✅ in map (reflector); bench pending |

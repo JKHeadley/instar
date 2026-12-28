@@ -13,6 +13,7 @@
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import express from 'express';
+import { authMiddleware } from '../../src/server/middleware.js';
 import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -45,7 +46,10 @@ describe('context layer chunks — alive on the production init path', () => {
     const _contextLayers: ContextLayers | null = contextLayersEnabled(config, config.contextBudget?.enabled) ? buildContextLayers({ stateDir: sd, authToken: 'e2e-auth-token-0123456789' }) : null;
     // server.ts: the chunk builder, over the queued shared intelligence (a fake provider; a pass-through queue).
     const calls: string[] = [];
-    const sharedIntelligence = { evaluate: async (p: string) => { calls.push(p); return REPLY; } };
+    const sharedIntelligence = { singleSubscription: true, evaluate: async (p: string, options?: { singleSubscription?: boolean }) => {
+      calls.push(p);
+      return options?.singleSubscription ? 'The bridge reopened. No date was given.' : REPLY;
+    } };
     const _chunkBuilder = _contextLayers ? new ChunkBuilder({
       store: _contextLayers.store, archive: _contextLayers.archive, budget: _contextLayers.budget,
       intelligence: createQueuedIntelligence(sharedIntelligence, (_lane, fn) => fn()),
@@ -67,12 +71,25 @@ describe('context layer chunks — alive on the production init path', () => {
     } as unknown as RouteContext;
     const app = express();
     app.use(express.json());
+    app.use('/inbox/summary', authMiddleware('e2e-auth-token-0123456789'));
     app.use('/', createRoutes(ctx));
     return { sd, app, layers: _contextLayers, builder: _chunkBuilder, calls };
   }
 
   const postCompact = (app: express.Express) => request(app).post('/hooks/post-compact').set('X-Instar-Session-Id', 'inst-1')
     .send({ hook_event_name: 'PostCompact', session_id: CS, trigger: 'auto', compact_summary: 'summary' });
+
+  it('serves an authenticated inbox summary through the queued context provider', async () => {
+    const b = boot({ developmentAgent: true });
+    const path = '/inbox/summary';
+    expect((await request(b.app).post(path).send({})).status).toBe(401);
+    const r = await request(b.app).post(path).set('Authorization', 'Bearer e2e-auth-token-0123456789')
+      .send({ ref: 'telegram:4', viewer: 'reader', start: { atMs: 1, id: 'out:1' }, end: 2, count: 1,
+        rows: [{ atMs: 2, id: 'out:2', text: 'Bridge open' }] });
+    expect(r.status).toBe(200);
+    expect(r.body.summary).toContain('bridge reopened');
+    expect(b.calls).toHaveLength(1);
+  });
 
   it('dev agent: a PostCompact produces an archive entry and a chunk that GET /topic/:id/chunks returns', async () => {
     const b = boot({ developmentAgent: true });

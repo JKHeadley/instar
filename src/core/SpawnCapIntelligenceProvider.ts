@@ -129,6 +129,7 @@ export function _resetSpawnPollersForTest(): void {
 }
 
 export class SpawnCapIntelligenceProvider implements IntelligenceProvider {
+  get singleSubscription(): boolean { return this.inner.singleSubscription === true; }
   get frameworkId(): string | undefined { return this.inner.frameworkId; }
   private readonly semaphore: HostSpawnSemaphore;
   private readonly acquireMs: number;

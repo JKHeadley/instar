@@ -439,6 +439,7 @@ describe('Feature Delivery Completeness', () => {
       'What are we working on?',                           // migrator patch for the initiatives Registry-First row, not a capability section
       '/context-budget/delta-shadow',                      // migrator patch for the Context Budget delta-shadow Registry-First row (template carries the same row), not a capability section
       '/context-budget/sentinel',                          // migrator patch for the Context Budget sentinel Registry-First row (template carries the same row), not a capability section
+      '/inbox/summary',                                    // migrator patch: the Catch me up line under Dashboard (template carries the same line), not a capability section
       '/user-corpus',                                      // migrator patch for the Context Budget user-corpus Registry-First row (template carries the same row), not a capability section
       '/topic/N/anchor',                                   // migrator patch for the Context Budget anchor-ledger Registry-First row (template carries the same row), not a capability section
       'anchors.backfill',                                  // migrator patch for the Context Budget backfill Registry-First row (template carries the same row), not a capability section
