@@ -7626,7 +7626,8 @@ export class LocalVerifyService {
 
   private secondLane(): string | null {
     if (this.pairs.active || !this.mergeLineOn()) return null;
-    return this.outsideProgram() ? this.cfg.machineId : this.readRoutineMainDispatch()?.secondLaneMachineId ?? null;
+    const policy = this.readRoutineMainDispatch();
+    return policy?.reserveOrdinaryForPreferredPeer && this.outsideProgram() ? this.cfg.machineId : policy?.secondLaneMachineId ?? null;
   }
 
   /** The last outside runs, newest last: a red there that the first lane found green is a false one. */
@@ -7666,7 +7667,7 @@ export class LocalVerifyService {
    *  A full disk, short memory or a busy machine has its own line. */
   private noteSecondLaneIdle(): void {
     const policy = this.readRoutineMainDispatch();
-    const outside = !!policy?.secondLaneOutside;
+    const outside = !!policy?.reserveOrdinaryForPreferredPeer && !!policy.secondLaneOutside;
     const second = outside ? this.cfg.machineId : policy?.secondLaneMachineId;
     const runs = this.ordinaryRuns(0);
     let reason: string | null = null;
@@ -13356,9 +13357,11 @@ export class LocalVerifyService {
       delete entry.mainFailureFiles;
       this.voidMainCreditReceiptForMustRun(entry.headSha);
     }
-    // Its bulk is tested outside when the second lane is this machine by that setting, and only then.
+    // Its bulk is tested outside when the second lane is this machine by that setting, or while the preferred peer rests
+    // and this machine tests every change: then each change that needs no Mac goes out, once.
     const outside = entry.kind !== 'main' && !entry.stack && !entry.peerAttempt && !local && this.mainIsHealthy()
-      && this.triedOutside.get(entry.pr) !== entry.headSha && this.givenToSecondLane(entry, this.cfg.machineId) ? this.outsideProgram() : null;
+      && this.triedOutside.get(entry.pr) !== entry.headSha && (this.givenToSecondLane(entry, this.cfg.machineId)
+        || (!this.readRoutineMainDispatch()?.reserveOrdinaryForPreferredPeer && mayTestOutside(entry.files))) ? this.outsideProgram() : null;
     if (outside) this.triedOutside.set(entry.pr, entry.headSha);
     const outsideMac = outside ? this.readRoutineMainDispatch()?.secondLaneOutsideMac : undefined;
     const input: VerifyRunInput = {
