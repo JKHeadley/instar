@@ -50,6 +50,8 @@ export interface ProjectMomentumWriteDeps {
    * holds; absent or false refuses the field (an older peer's validator would not keep it).
    */
   purposeGateOpen?: () => boolean;
+  /** A node checked by `metric-reached` needs every pool machine on a build that knows the type. Absent: closed. */
+  metricGateOpen?: () => boolean;
   now?: () => number;
   /** The S12b version gate (every pool machine advertises `stateSync.projectMomentumS12b`); a session's `resource` evidence needs it. Absent: closed. */
   s12GateOpen?: () => boolean;
@@ -142,6 +144,7 @@ export function mountProjectMomentumWriteRoutes(router: Router, deps: ProjectMom
       if (kind === 'node') {
         const n = validateNodeRevision(withKey);
         if (n.purposeDeliverableId !== undefined && deps.purposeGateOpen?.() !== true) { res.status(400).json({ error: 'momentum-record-invalid', field: 'purposeDeliverableId', limit: 'accepted only while every pool machine runs the purpose review' }); return; }
+        if (n.check.type === 'metric-reached' && deps.metricGateOpen?.() !== true) { res.status(400).json({ error: 'momentum-record-invalid', field: 'check.type', limit: 'metric-reached is accepted only while every pool machine knows it' }); return; }
         const edges = deps.projectEdges(bound.conversationKey);
         if (!edges) { res.status(503).json({ error: 'project-tree-unreadable', retryable: true }); return; }
         const missing = n.dependsOn.filter((d) => d !== n.nodeId && !edges.has(d));
