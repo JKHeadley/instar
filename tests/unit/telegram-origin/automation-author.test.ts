@@ -25,11 +25,11 @@ function harness(evaluate: (prompt: string, options: IntelligenceOptions) => Pro
   const fire = async (topicId: number) => {
     const state = { topicId, sessionName: 'session', userMessageAt: Date.now() - 5000,
       userMessageText: `Task for ${topicId}`, userMessageBaselineSnapshot: null,
-      tier1FiredAt: null, tier1Snapshot: null, tier1SnapshotHash: null, tier2FiredAt: null,
+      tier1FiredAt: Date.now() - 1000, tier1Snapshot: null, tier1SnapshotHash: null, tier2FiredAt: null,
       tier2Snapshot: null, tier2SnapshotHash: null, tier3FiredAt: null, tier3Assessment: null,
       tier3Summary: null, tier3RecheckCount: 0, silencedUntil: null, cancelled: false,
       llmCallCount: 0, lastLlmCallAt: 0, conversationHistory: [], lastAckText: null, lastAckAt: null };
-    await (proxy as any).fireTier1(topicId, state);
+    await (proxy as any).fireTier2(topicId, state);
   };
   return { fire, sent };
 }

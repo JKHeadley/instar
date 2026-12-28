@@ -5,7 +5,8 @@
  * last-known files per machine, a real Ed25519 identity pair per machine, and the peer fetch seam
  * injected so a multi-machine pool is driven in one process (each peer answers from its OWN routes).
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { installPoolRouteGet } from '../../src/server/poolPeerFetch.js';
 import express from 'express';
 import request from 'supertest';
 import crypto from 'node:crypto';
@@ -105,6 +106,48 @@ describe('passkey pool read path routes (integration)', () => {
     expect(pool.status).toBe(200);
     expect(pool.body).toMatchObject({ scope: 'pool', singleMachine: true, degraded: false, peers: [], ageMs: expect.any(Number) });
     expect(JSON.stringify(pool.body)).not.toMatch(/portable|privateKey|emailKey|signature/);
+  });
+
+  it('the live passkey reader observes a paired endpoint without a previous address', async () => {
+    const m1 = machine('m1', world);
+    const m2 = machine('m2', world);
+    const server = m2.app.listen(0, '127.0.0.1');
+    try {
+      await new Promise<void>((resolve, reject) => server.once('listening', resolve).once('error', reject));
+      const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      m1.ctx.listPoolMachines = () => [{ machineId: 'm2', lastKnownUrl: null }];
+      m1.ctx.resolvePeerUrls = () => [{ machineId: 'm2', url, kind: 'lan' }];
+      delete m1.ctx.fetchPasskeyPeerState;
+      const tick = () => request(m1.app).post('/passkeys/pool-state/tick').set(auth()).expect(200);
+      expect((await tick()).body.peers).toMatchObject([{ machineId: 'm2', condition: 'observed', fetch: 'ok' }]);
+      m1.ctx.resolvePeerUrls = () => [];
+      expect((await tick()).body.peers).toMatchObject([{ machineId: 'm2', fetch: 'no-known-url' }]);
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('reads endpoint-only passkey state by signature and never sends a bearer after refusal', async () => {
+    const m1 = machine('m1', world);
+    const m2 = machine('m2', world);
+    m1.ctx.listPoolMachines = () => [{ machineId: 'm2', lastKnownUrl: null }];
+    m1.ctx.resolvePeerUrls = () => [{ machineId: 'm2', url: 'https://unlisted.invalid', kind: 'cloudflare' }];
+    delete m1.ctx.fetchPasskeyPeerState;
+    const state = await request(m2.app).get('/passkeys/pool-state').set(auth()).set('X-Instar-Machine-Id', 'm1').expect(200);
+    const dial = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected credential request'));
+    const reads: string[] = [];
+    installPoolRouteGet(async (id, path) => {
+      reads.push(id + path);
+      if (reads.length > 1) return { ok: false, status: 403 };
+      return { ok: true, status: 200, result: { ok: true, status: 200, body: JSON.stringify(state.body) } };
+    });
+    try {
+      const tick = () => request(m1.app).post('/passkeys/pool-state/tick').set(auth()).expect(200);
+      expect((await tick()).body.peers).toMatchObject([{ machineId: 'm2', condition: 'observed', fetch: 'ok' }]);
+      expect((await tick()).body.peers).toMatchObject([{ machineId: 'm2', condition: 'partitioned', fetch: 'unreachable' }]);
+      expect(reads).toEqual(['m2/passkeys/pool-state', 'm2/passkeys/pool-state']);
+      expect(dial).not.toHaveBeenCalled();
+    } finally { installPoolRouteGet(null); dial.mockRestore(); }
   });
 
   it('two machines: the pool view merges an observed peer\'s rows; the peer\'s rate-limit rows bound THIS machine\'s enrollment admission', async () => {

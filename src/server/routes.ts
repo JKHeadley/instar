@@ -1,3 +1,4 @@
+import { poolAddresses, fetchPoolAddress, type PoolAddress } from './poolAddresses.js';
 import { poolList, ListFailure } from './poolListRead.js';
 import { hostname } from 'node:os';
 import { tappedCard } from '../messaging/settledCard.js';
@@ -2610,6 +2611,7 @@ export interface RouteContext {
         machineId: string;
         url: string;
         kind: PeerEndpointKind;
+        ropes?: Array<{ url: string; kind: PeerEndpointKind }>;
         ropeRefusals?: Array<{ url: string; kind: PeerEndpointKind; reason?: string }>;
       }>)
     | null;
@@ -14287,6 +14289,10 @@ export function createRoutes(ctx: RouteContext): Router {
   // guard-visibility surface would itself be an invisible disabled guard
   // (always-on read-only observability; reap-log/TokenLedger precedent).
   const guardsPoolLimiter = rateLimiter(60_000, 6);
+  const addressAllowlist = () => (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
+  const addresses = () => poolAddresses(ctx, addressAllowlist());
+  const requestPeer = (peer: PoolAddress, path: string, init: RequestInit) =>
+    fetchPoolAddress(ctx.recordRopeResult, peer, path, init, addressAllowlist());
   const guardPages = poolList<Record<string, unknown>>(5000);
   router.get('/guards', async (req, res) => {
     const stateDir = ctx.config.stateDir;
@@ -14330,7 +14336,7 @@ export function createRoutes(ctx: RouteContext): Router {
     // at the pool level (spec §2.3). Non-recursive (peers get plain /guards),
     // rate-limited (anti-amplification, spec §3(d)).
     guardsPoolLimiter(req, res, async () => {
-      const known = (ctx.listPoolMachines?.() ?? []).filter((m) => m.machineId !== selfMachineId);
+      const known = addresses().filter(m => m.machineId !== selfMachineId);
       const read = guardPages(known, req.query.waiting === '1');
       if (known.length === 0) {
         res.json({ ...body, pool: { enabled: false, peersQueried: 0, knownMachines: 0, machines: [], failed: [] } });
@@ -14344,7 +14350,7 @@ export function createRoutes(ctx: RouteContext): Router {
       await Promise.all(known.map(async (m) => {
         const capacity = ctx.machinePoolRegistry?.getCapacity(m.machineId) ?? null;
         const peerVersion = capacity?.hardware?.instarVersion;
-        if (!m.lastKnownUrl) {
+        if (!m.url) {
           failed.push({ machineId: m.machineId, reason: 'no-known-url' });
           return;
         }
@@ -14354,7 +14360,7 @@ export function createRoutes(ctx: RouteContext): Router {
           failed.push({ machineId: m.machineId, reason: 'offline' });
           return;
         }
-        const verdict = isPeerUrlAllowedForCredentials({ url: m.lastKnownUrl, kind: 'last-known-url' }, extraAllowlist);
+        const verdict = isPeerUrlAllowedForCredentials(m, extraAllowlist);
         if (!verdict.ok) {
           // The Bearer token was NEVER attached (spec §3(c)) — visible, named.
           read.forget(m.machineId);
@@ -14364,7 +14370,7 @@ export function createRoutes(ctx: RouteContext): Router {
         peersQueried++;
         try {
           const peerBody = await read.read(m.machineId, '/guards', async () => {
-            const r = await fetch(`${m.lastKnownUrl}/guards`, {
+            const r = await requestPeer(m, '/guards', {
               headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(5000),
             });
             if (!r.ok) throw new ListFailure(r.status === 404 ? 'route-missing' : r.status === 401 || r.status === 403 ? 'unauthorized' : 'error', r.status >= 500);
@@ -16911,8 +16917,8 @@ export function createRoutes(ctx: RouteContext): Router {
       return;
     }
     const sessionName = SESSION_NAME_RE.test(req.params.name) ? req.params.name : undefined;
-    const machine = (ctx.listPoolMachines?.() ?? []).find((m) => m.machineId === machineId);
-    if (!machine || !machine.lastKnownUrl) {
+    const machine = addresses().find(m => m.machineId === machineId);
+    if (!machine?.url) {
       // Unknown or unresolvable machine: 404 with ZERO outbound request.
       res.status(404).json({ error: 'unknown machine', machineId });
       return;
@@ -16921,7 +16927,7 @@ export function createRoutes(ctx: RouteContext): Router {
       ?? verifiedEntityName(machineId, machine.nickname) ?? undefined;
     const extraAllowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)
       ?.peerUrlAllowlist;
-    if (!isPeerUrlAllowedForCredentials({ url: machine.lastKnownUrl, kind: 'last-known-url' }, extraAllowlist).ok) {
+    if (!isPeerUrlAllowedForCredentials(machine, extraAllowlist).ok) {
       // The pool Bearer token NEVER travels to a non-allowlisted URL —
       // stronger here than on the read fan-out because this verb is
       // destructive (§2.1 shipping dependency).
@@ -16938,7 +16944,7 @@ export function createRoutes(ctx: RouteContext): Router {
       // UUID-first, so on a ghost-bearing peer this closes exactly the tile
       // the operator saw). The via header is the UNTRUSTED §2.3 claim the
       // peer records as viaClaim.
-      const r = await fetch(`${machine.lastKnownUrl}/sessions/${encodeURIComponent(sessionUuid)}`, {
+      const r = await requestPeer(machine, `/sessions/${encodeURIComponent(sessionUuid)}`, {
         method: 'DELETE',
         headers: {
           Authorization: `Bearer ${ctx.config.authToken}`,
@@ -19111,20 +19117,20 @@ export function createRoutes(ctx: RouteContext): Router {
     // counters stay machine-local. Non-recursive (peers get the plain route),
     // rate-limited (anti-amplification).
     selfActionPoolLimiter(req, res, async () => {
-      const known = (ctx.listPoolMachines?.() ?? []).filter((m) => m.machineId !== selfMachineId);
+      const known = addresses().filter(m => m.machineId !== selfMachineId);
       const machines: Record<string, unknown>[] = [];
       const failed: Array<{ machineId: string; reason: string }> = [];
       let peersQueried = 0;
       await Promise.all(known.map(async (m) => {
         const capacity = ctx.machinePoolRegistry?.getCapacity(m.machineId) ?? null;
-        if (!m.lastKnownUrl) { failed.push({ machineId: m.machineId, reason: 'no-known-url' }); return; }
+        if (!m.url) { failed.push({ machineId: m.machineId, reason: 'no-known-url' }); return; }
         if (capacity && capacity.online === false) { failed.push({ machineId: m.machineId, reason: 'offline' }); return; }
         const extraAllowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
-        const verdict = isPeerUrlAllowedForCredentials({ url: m.lastKnownUrl, kind: 'last-known-url' }, extraAllowlist);
+        const verdict = isPeerUrlAllowedForCredentials(m, extraAllowlist);
         if (!verdict.ok) { failed.push({ machineId: m.machineId, reason: 'url-rejected' }); return; }
         peersQueried++;
         try {
-          const r = await fetch(`${m.lastKnownUrl}/self-action-governor`, {
+          const r = await requestPeer(m, '/self-action-governor', {
             headers: { Authorization: `Bearer ${ctx.config.authToken}` },
             signal: AbortSignal.timeout(5000),
           });
@@ -23186,7 +23192,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   // One owner request to a registered peer, with the same credential boundary as remote close.
   // The caller supplies identifiers, never a URL, method, or destination path.
-  function dashboardPeer(req: ExpressRequest, res: ExpressResponse, machineId: unknown): string | null {
+  function dashboardPeer(req: ExpressRequest, res: ExpressResponse, machineId: unknown): PoolAddress | null {
     if (!ctx.config.authToken || !bearerMatches(req, ctx.config.authToken)) {
       res.status(403).json({ error: 'Owner access is required.' });
       return null;
@@ -23195,17 +23201,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(400).json({ error: 'Choose another machine.' });
       return null;
     }
-    const machine = ctx.listPoolMachines?.().find(m => m.machineId === machineId);
-    if (!machine?.lastKnownUrl || !ctx.resolvePeerUrls?.().some(p => p.machineId === machineId)) {
+    const machine = ctx.listPoolMachines && ctx.resolvePeerUrls && addresses().find(m => m.machineId === machineId);
+    if (!machine?.url) {
       res.status(404).json({ error: 'The machine is no longer available.' });
       return null;
     }
     const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
-    if (!isPeerUrlAllowedForCredentials({ url: machine.lastKnownUrl, kind: 'last-known-url' }, allow).ok) {
+    if (!isPeerUrlAllowedForCredentials(machine, allow).ok) {
       res.status(502).json({ error: 'This machine cannot be reached at its registered address.' });
       return null;
     }
-    return machine.lastKnownUrl;
+    return machine;
   }
 
   const remoteJobLimiter = rateLimiter(60_000, 10);
@@ -23217,8 +23223,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(400).json({ error: 'Choose a job and a supported action.' });
       return;
     }
-    const url = dashboardPeer(req, res, machineId);
-    if (!url) return;
+    const peer = dashboardPeer(req, res, machineId);
+    if (!peer) return;
     const run = action === 'run';
     const enabled = action === 'enable';
     const forget = () => {
@@ -23226,7 +23232,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       ctx.poolPollCache?.invalidate(machineId, '/jobs');
     };
     try {
-      const reply = await fetch(`${url}/jobs/${encodeURIComponent(slug)}${run ? '/run' : ''}`, {
+      const reply = await requestPeer(peer, `/jobs/${encodeURIComponent(slug)}${run ? '/run' : ''}`, {
         method: run ? 'POST' : 'PATCH', redirect: 'error',
         headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(run ? {} : { enabled }), signal: AbortSignal.timeout(5000),
@@ -28445,12 +28451,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   async function deliverRemoteAck(
     intent: { itemId: string; targetMachineId: string; status: string; operatorUid: string; operatorDisplayName?: string },
   ): Promise<'delivered' | 'stale-superseded' | 'queued'> {
-    const machine = (ctx.listPoolMachines?.() ?? []).find((m) => m.machineId === intent.targetMachineId);
-    if (!machine || !machine.lastKnownUrl) return 'queued';
+    const machine = addresses().find(m => m.machineId === intent.targetMachineId);
+    if (!machine?.url) return 'queued';
     const extraAllowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
-    if (!isPeerUrlAllowedForCredentials({ url: machine.lastKnownUrl, kind: 'last-known-url' }, extraAllowlist).ok) return 'queued';
+    if (!isPeerUrlAllowedForCredentials(machine, extraAllowlist).ok) return 'queued';
     try {
-      const r = await fetch(`${machine.lastKnownUrl}/attention/${encodeURIComponent(intent.itemId)}`, {
+      const r = await requestPeer(machine, `/attention/${encodeURIComponent(intent.itemId)}`, {
         method: 'PATCH',
         headers: {
           Authorization: `Bearer ${ctx.config.authToken}`,
@@ -39499,21 +39505,20 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   };
   const passkeyPeers = (): PasskeyPoolPeer[] => {
     const self = passkeySelfMachineId();
-    return (ctx.listPoolMachines?.() ?? []).filter((m) => m.machineId !== self).map((m) => ({
+    return addresses().filter(m => m.machineId !== self).map((m) => ({
       machineId: m.machineId, nickname: verifiedEntityName(m.machineId, m.nickname)
         ?? verifiedEntityName(m.machineId, ctx.machinePoolRegistry?.getCapacity(m.machineId)?.nickname) ?? null,
-      url: m.lastKnownUrl ?? null, online: ctx.machinePoolRegistry?.getCapacity(m.machineId)?.online ?? null,
+      url: m.url || null, online: ctx.machinePoolRegistry?.getCapacity(m.machineId)?.online ?? null,
     }));
   };
   const fetchPasskeyPeerState = async (peer: PasskeyPoolPeer, timeoutMs: number): Promise<PeerStateFetch> => {
     if (ctx.fetchPasskeyPeerState) return ctx.fetchPasskeyPeerState(peer, timeoutMs);
-    if (!peer.url) return { ok: false, reason: 'no-known-url' };
-    const extraAllowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
-    // pool-route-get: signed when the mesh is wired (machine tokens are not shared); no token, so no URL guard.
-    if (!poolRouteGoesSigned('/passkeys/pool-state') && !isPeerUrlAllowedForCredentials({ url: peer.url, kind: 'last-known-url' }, extraAllowlist).ok) return { ok: false, reason: 'url-rejected' };
+    const target = addresses().find(p => p.machineId === peer.machineId);
+    if (!target?.url) return { ok: false, reason: 'no-known-url' };
+    if (!peerReadAllowed(target, '/passkeys/pool-state', addressAllowlist())) return { ok: false, reason: 'url-rejected' };
     try {
       const signal = AbortSignal.timeout(timeoutMs);
-      const r = (await signedPoolRouteGet(peer.machineId, '/passkeys/pool-state', signal)) ?? await fetch(`${peer.url.replace(/\/$/, '')}/passkeys/pool-state`, {
+      const r = (await signedPoolRouteGet(peer.machineId, '/passkeys/pool-state', signal)) ?? await requestPeer(target, '/passkeys/pool-state', {
         headers: { Authorization: `Bearer ${ctx.config.authToken ?? ''}`, 'X-Instar-Machine-Id': passkeySelfMachineId() },
         signal,
       });
@@ -40069,15 +40074,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // serves the raw `learning` text under any condition (CorrectionLedger.toApiView).
   // Failure evidence remains on its origin disk; the authenticated read and
   // mutation proxies keep the case usable after its conversation changes owner.
-  const correctionPoolPeers = () => {
-    const peers = new Map((ctx.resolvePeerUrls?.() ?? []).filter(p => p.machineId !== ctx.meshSelfId).map(p => [p.machineId, p]));
-    for (const machine of ctx.listPoolMachines?.() ?? []) {
-      if (machine.machineId !== ctx.meshSelfId && !peers.has(machine.machineId)) {
-        peers.set(machine.machineId, { machineId: machine.machineId, url: machine.lastKnownUrl ?? '', kind: 'last-known-url' });
-      }
-    }
-    return [...peers.values()];
-  };
+  const correctionPoolPeers = addresses;
   const correctionPeerUnavailable = (peer: ReturnType<typeof correctionPoolPeers>[number]): string | null => {
     if (!peer.url) return 'no-known-url';
     return ctx.machinePoolRegistry?.getCapacity(peer.machineId)?.online === false ? 'offline' : null;
@@ -40094,7 +40091,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (signed) return signed;
     const allowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
     if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind }, allowlist).ok) throw new PoolPeerAdmissionError('url-rejected');
-    return poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, path, {
+    return requestPeer(peer, path, {
       headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'X-Instar-AgentId': ctx.config.projectName,
         ...(write ? { 'Content-Type': 'application/json', 'X-Instar-Request': '1' } : {}) },
       ...(write ? { method: write.method, body: JSON.stringify(write.body) } : {}),

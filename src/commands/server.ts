@@ -20630,6 +20630,10 @@ export async function startServer(options: StartOptions): Promise<void> {
           },
           confirmSessionUsageLimit: (name) => sessionManager.confirmSessionUsageLimit(name),
           captureSessionOutput: (name, lines) => sessionManager.captureOutput(name, lines),
+          standsInInput: (name, beginning) => {
+            const pane = sessionManager.captureOutput(name, 30);
+            return pane ? sessionManager.isMarkerStuckAtPrompt(pane, beginning, sessionManager.frameworkForSession(name)) : null;
+          },
           getSessionForTopic: (topicId) => {
             // Check if this is a Slack synthetic ID
             const slackChId = slackProxyChannelMap.get(topicId);
@@ -21388,6 +21392,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         }
 
         presenceProxy.start();
+        sessionManager.on('telegramMessageDelivered', (e: { tmuxSession: string; topicId: number; messageId: number }) => presenceProxy?.noteHandedOver(e.topicId, e.messageId, e.tmuxSession));
 
         // ── PromiseBeacon ────────────────────────────────────────────────
         // Watches beacon-enabled commitments and emits ⏳ heartbeats so the
@@ -38690,8 +38695,11 @@ export async function startServer(options: StartOptions): Promise<void> {
         const { PasskeyPoolReader, PasskeyPeerExclusions, PasskeyAttemptLedger, buildLocalPasskeyMachineState, PASSKEY_POOL_STATE_MAX_BYTES } = await import('../core/PasskeyPoolState.js');
         const { PasskeyGrantStore } = await import('../core/PasskeyGrantStore.js');
         const { PasskeyCredentialStore, PASSKEY_DIR } = await import('../core/PasskeyCredentialStore.js');
-        const { isPeerUrlAllowedForCredentials } = await import('../server/peerUrlGuard.js');
+        const { peerReadAllowed, signedPoolRouteGet } = await import('../server/poolPeerFetch.js');
         const pkSelfId = _meshSelfId ?? coordinator?.identity?.machineId ?? machineHeartbeat.config.machineId;
+        const { poolAddresses, fetchPoolAddress } = await import('../server/poolAddresses.js');
+        const pkAllow = (config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
+        const pkAddresses = () => poolAddresses({ listPoolMachines: _listPoolMachines, resolvePeerUrls: _resolvePeerUrls, meshSelfId: pkSelfId }, pkAllow);
         const outboxRef = _passkeyRevokeOutbox;
         _passkeyPoolReader = new PasskeyPoolReader({
           stateDir: config.stateDir, selfMachineId: pkSelfId,
@@ -38722,17 +38730,19 @@ export async function startServer(options: StartOptions): Promise<void> {
               pushEnabled: config.multiMachine?.secretSync?.pushEnabled === true,
             });
           },
-          listPeers: () => (_listPoolMachines?.() ?? []).filter((m) => m.machineId !== pkSelfId).map((m) => ({
-            machineId: m.machineId, nickname: m.nickname ?? null, url: m.lastKnownUrl ?? null,
+          listPeers: () => pkAddresses().map(m => ({
+            machineId: m.machineId, nickname: m.nickname ?? null, url: m.url || null,
             online: machinePoolRegistry?.getCapacity(m.machineId)?.online ?? null,
           })),
           fetchPeerState: async (peer, timeoutMs) => {
-            if (!peer.url) return { ok: false, reason: 'no-known-url' };
-            if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: 'last-known-url' }, (config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist).ok) return { ok: false, reason: 'url-rejected' };
+            const target = pkAddresses().find(p => p.machineId === peer.machineId);
+            if (!target?.url) return { ok: false, reason: 'no-known-url' };
+            if (!peerReadAllowed(target, '/passkeys/pool-state', pkAllow)) return { ok: false, reason: 'url-rejected' };
             try {
-              const r = await fetch(`${peer.url.replace(/\/$/, '')}/passkeys/pool-state`, {
-                headers: { Authorization: `Bearer ${config.authToken ?? ''}`, 'X-Instar-Machine-Id': pkSelfId }, signal: AbortSignal.timeout(timeoutMs),
-              });
+              const signal = AbortSignal.timeout(timeoutMs);
+              const r = (await signedPoolRouteGet(peer.machineId, '/passkeys/pool-state', signal)) ?? await fetchPoolAddress(_recordRopeResult, target, '/passkeys/pool-state', {
+                headers: { Authorization: `Bearer ${config.authToken ?? ''}`, 'X-Instar-Machine-Id': pkSelfId }, signal,
+              }, pkAllow);
               if (r.status === 404 || r.status === 503) return { ok: false, reason: 'route-missing' };
               if (r.status === 401 || r.status === 403) return { ok: false, reason: 'unauthorized' };
               if (!r.ok) return { ok: false, reason: r.status >= 500 ? 'error' : 'refused' };

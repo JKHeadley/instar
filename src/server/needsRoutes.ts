@@ -410,6 +410,7 @@ export interface NeedsComposer {
 
 type Composed = Omit<NeedsAnswer, 'viewer'>;
 type ComposerDeps = Pick<NeedsDeps, 'read' | 'consoleDir' | 'agentName' | 'machineId' | 'now' | 'ownerCardCandidate' | 'pendingActionApprovals'> & {
+  repairs?: RepairMemory;
   /** The replay's observer (§9): every verdict the gate reaches, with the row it read. Never set on the live composer. */
   onVerdict?: (v: { mode: 'filtered' | 'strict'; source: string; id: string; row: Rec; floor: boolean; result: OwnerNeedsSourceResult | 'provider-failed' }) => void;
   /** The replay's observer for schema 2 rows that leave the list after their verdict (diverted, held, or covered by their card). */
@@ -427,25 +428,63 @@ const AGENT_WORK_FLAG_SOURCES = new Set(['workBoard', 'repos', 'context', 'healt
 /** The floor alone, for a grace copy: the row's own stored flag is a known negative, so it needs no fresh read. */
 // A card the board marks with-person is never agent work, whatever else the row says (needs-you-with-person-never-hidden).
 const flaggedAgentWork = (source: string, row: Rec): boolean => AGENT_WORK_FLAG_SOURCES.has(source) && row.ownerAction === false && !isWithPersonBoardRow(row);
-// Use this answer's source rows only. The ownerAction floor runs before either contract's provider.
-function automaticRepairNotice(row: Rec, accounts: Rec[], reads: Readonly<Record<string, Rec>> | undefined, self: string | null): boolean {
-  if (!/^subscription-relogin[|]/i.test(String(row.key)) || !Array.isArray(row.repairOrigins) || !row.repairOrigins.length) return false;
-  if (!reads?.pool?.ok || !reads.relogin?.ok) return false;
-  const pool = reads.pool.data as Rec;
-  const repair = reads.relogin.data as Rec;
-  if (!Array.isArray(pool?.accounts) || !Array.isArray(repair?.episodes) || !Array.isArray(repair.blockers)) return false;
-  const coverage = repair.pool as Rec;
-  const gaps = [(pool.pool as Rec)?.failed, coverage?.failed, coverage?.unavailable, coverage?.configsMissing,
-    coverage?.episodesUnknown, coverage?.blockersUnknown];
-  return row.repairOrigins.every(id => {
-    if (typeof id !== 'string' || !id.trim()) return false;
-    if (gaps.some(list => list != null && (!Array.isArray(list) || list.some(entry => {
-      const missing = typeof entry === 'string' ? entry : entry?.machineId;
-      return !missing || missing === id || (missing === 'self' && id === self);
-    })))) return false;
-    const matching = accounts.filter(a => (a.relogin as Rec)?.machineId === id);
-    return matching.length > 0 && matching.every(a => flaggedAgentWork('accounts', a));
-  });
+// Only machine ids and times survive an owner read. A replay gets a private snapshot.
+type RepairMemory = { started: number; applied: number; removed: number; automatic: Map<string, number> };
+const repairMemory = (): RepairMemory => ({ started: 0, applied: 0, removed: 0, automatic: new Map() });
+const REPAIR_GRACE_MS = 30 * 60_000;
+
+function repairAnswers(memory: RepairMemory, seq: number, startedAt: number, now: number,
+  notices: Rec[], accounts: Rec[], reads: Record<string, Rec>, self: string | null) {
+  const pool = reads.pool?.ok ? reads.pool.data as Rec : null;
+  const repair = reads.relogin?.ok ? reads.relogin.data as Rec : null;
+  const coverage = repair?.pool as Rec | undefined;
+  const missing = new Set<string>();
+  const disabled = (read: Rec) => read?.reason === 'switched off on this agent' || (read?.data as Rec)?.enabled === false;
+  const off = disabled(reads.pool) || disabled(reads.relogin);
+  let incomplete = !off && (!Array.isArray(pool?.accounts) || !Array.isArray(repair?.episodes) || !Array.isArray(repair?.blockers));
+  // A disabled repair feature is not a failed accounts read. It still cannot confirm a repair.
+  const unverified = new Set<string>();
+  for (const [target, list] of [
+    [missing, (pool?.pool as Rec)?.failed], [missing, coverage?.failed],
+    [missing, coverage?.episodesUnknown], [missing, coverage?.blockersUnknown],
+    [unverified, coverage?.unavailable], [unverified, coverage?.configsMissing],
+  ] as const) {
+    if (list == null) continue;
+    if (!Array.isArray(list)) { incomplete = true; continue; }
+    for (const entry of list) {
+      if (entry?.error === 'peer-pool-unconfigured') continue;
+      const id = typeof entry === 'string' ? entry : entry?.machineId;
+      if (typeof id !== 'string' || !id.trim()) incomplete = true;
+      else target.add(id === 'self' && self ? self : id);
+    }
+  }
+  const named = new Set<string>();
+  for (const row of notices) {
+    if (!row.stale && /^subscription-relogin[|]/i.test(String(row.key)) && Array.isArray(row.repairOrigins)) {
+      for (const id of row.repairOrigins) if (typeof id === 'string' && id.trim()) named.add(id);
+    }
+  }
+  // Even without an attention row, a newer complete answer can revoke an earlier decision.
+  const current = seq > memory.applied;
+  const ages = new Map<string, number>();
+  for (const id of new Set([...memory.automatic.keys(), ...named])) {
+    if (incomplete) missing.add(id);
+    const rows = accounts.filter(a => (a.relogin as Rec)?.machineId === id);
+    const contrary = off || Array.isArray(coverage?.configs) && coverage.configs.some(c => c?.machineId === id && c.mode !== 'unattended');
+    const prior = memory.automatic.get(id);
+    const gap = missing.has(id) || unverified.has(id);
+    const confirmed = !gap && rows.length > 0 && rows.every(a => flaggedAgentWork('accounts', a));
+    // An already named machine can confirm its own policy even if attention is temporarily unreadable.
+    const at = contrary ? undefined : gap ? prior : confirmed ? startedAt : undefined;
+    if (at === undefined || now < at || now - at > REPAIR_GRACE_MS) {
+      if (current && memory.automatic.delete(id)) memory.removed = seq;
+      continue;
+    }
+    if (current) memory.automatic.set(id, at);
+    if (current || prior !== undefined) ages.set(id, gap ? Math.floor((now - at) / 60_000) : -1);
+  }
+  if (current) memory.applied = seq;
+  return { missing, incomplete, ages };
 }
 
 /** A Work Board row whose card waits on the person to act (work-model.js `board.withPerson`). */
@@ -525,10 +564,12 @@ export function createNeedsComposer(deps: ComposerDeps): NeedsComposer {
 }
 
 function createFullComposer(deps: ComposerDeps): NeedsComposer {
+  const repairs = deps.repairs ?? repairMemory();
   const now = () => (deps.now ? deps.now() : Date.now());
   const dir = deps.consoleDir ?? resolveConsoleDir();
   // Kept across reads so a failed source keeps its last good rows for the grace period (needs-model.js).
   const legacyKnown: Record<string, Rec> = {};
+  let legacyApplied = 0;
   // Schema 2's own last good raw rows (its rows differ from schema 1's), per owner principal (§4), so a source whose
   // read fails after a good read keeps its rows for the same grace period: served as legacy rows only, never admitted
   // (no real ask is lost). Each read works in its own store; only a built source's rows are committed back here, newest
@@ -664,7 +705,9 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
 
   const compose = async (mode: ComposeMode, request?: Request, origin?: NeedsReadOrigin, principalKey = '', seq = 0) => {
     const strict = mode === 'strict';
-    const known = strict ? {} as Record<string, Rec> : legacyKnown;
+    const order = ++repairs.started;
+    const startedAt = now();
+    const known: Record<string, Rec> = strict ? {} : mode === 'legacy' ? legacyKnown : { ...legacyKnown };
     const { needs: N, home: H } = await loadModels(dir);
     const t = now();
     const cache = new Map<string, Promise<Rec>>();
@@ -720,6 +763,12 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     const builtResults: Record<string, Readonly<Record<string, Rec>>> = {};
     for (const id of surfaced.built) { const k = known[id]; if (k && k.results && typeof k.results === 'object') builtResults[id] = k.results as Record<string, Rec>; }
     if (mode === 'filtered') {
+      // Overlapping reads keep their own account results even while a provider is awaiting a reply.
+      if (order > legacyApplied) {
+        legacyApplied = order;
+        for (const key of Object.keys(legacyKnown)) if (!known[key]) delete legacyKnown[key];
+        Object.assign(legacyKnown, known);
+      }
       // The schema 1 noise filter (§1): the provider runs on each source row BEFORE rows are linked and combined, so a
       // merged row is made only of rows that are not hidden and never keeps a hidden row's words or link. A row merged
       // with a kept row therefore stays. Folded repair notices are checked separately below.
@@ -749,11 +798,21 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     const promised = H.buildPromised(commitments, t, peers);
     // Legacy clients with the filter off retain the console's original duplicate rule. With it on,
     // an unrelated visible account cannot stand in for a repair on a different machine.
-    if (mode !== 'legacy' && Array.isArray(queue.all)) {
+    let answers: ReturnType<typeof repairAnswers> | undefined;
+    if (mode !== 'legacy') {
+      // Accounts can confirm or revoke a known repair even when attention has no list.
+      const notices = Array.isArray(queue.all) ? queue.all : [];
       const accounts = freshRows.filter(r => r.source === 'accounts').map(r => r.row);
-      queue.all = queue.all.filter((row: Rec) => {
-        if (row.stale || !automaticRepairNotice(row, accounts, builtResults.accounts, deps.machineId())) return true;
-        deps.onVerdict?.({ mode, source: 'attention', id: toItem(row, 'attention').id, row, floor: false, result: undefined });
+      const result = repairAnswers(repairs, order, startedAt, now(), notices, accounts,
+        (known.accounts?.results ?? {}) as Record<string, Rec>, deps.machineId());
+      answers = result;
+      if (Array.isArray(queue.all)) queue.all = notices.filter((row: Rec) => {
+        const ids = row.repairOrigins;
+        if (row.stale || !/^subscription-relogin[|]/i.test(String(row.key)) || !Array.isArray(ids) || !ids.length ||
+          !ids.every(id => result.ages.has(id))) return true;
+        const minutes = ids.reduce((age, id) => Math.max(age, result.ages.get(id)!), -1);
+        deps.onVerdict?.({ mode, source: 'attention', id: toItem(row, 'attention').id,
+          row: { ...row, repairMinutes: minutes }, floor: false, result: undefined });
         return false;
       });
     }
@@ -810,6 +869,15 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
       const label = `${NEED_SOURCE_LABELS[id]} on ${machines.join(', ')}`;
       const i = sources.findIndex((x) => x.id === id);
       if (i >= 0 && sources[i].state === 'ok') sources[i] = { ...sources[i], state: 'failed', label };
+    }
+    if (answers && (answers.missing.size || answers.incomplete)) {
+      const source = sources.find(s => s.id === 'accounts');
+      if (source) {
+        const labels = [...answers.missing].map(machineId => machineId === deps.machineId() || machineId === 'self'
+          ? 'this machine' : clean(H.machineLabel({ machineId }, names), 60));
+        source.state = 'failed';
+        source.label = labels.length ? 'the accounts on ' + [...new Set(labels)].join(', ') : NEED_SOURCE_LABELS.accounts;
+      }
     }
     if (promised?.coverage === 'partial view' && (strict || combined.coverage === 'partial view')) {
       const i = sources.findIndex((x) => x.id === 'promises');
@@ -898,7 +966,7 @@ const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 export async function composeOwnerAdmissionReplay(deps: ComposerDeps & { replayCandidate: NonNullable<NeedsDeps['ownerCardCandidate']>; flagOn: boolean }): Promise<ReplayAnswer> {
   const reads = new Map<string, Promise<NeedsSelfRead>>();
   const read = (p: string) => { let r = reads.get(p); if (!r) { r = deps.read(p); reads.set(p, r); } return r; };
-  const shared = { read, consoleDir: deps.consoleDir, agentName: deps.agentName, machineId: deps.machineId, now: deps.now, pendingActionApprovals: deps.pendingActionApprovals };
+  const shared = { read, repairs: { ...repairMemory(), automatic: new Map(deps.repairs?.automatic) }, consoleDir: deps.consoleDir, agentName: deps.agentName, machineId: deps.machineId, now: deps.now, pendingActionApprovals: deps.pendingActionApprovals };
   const verdicts = new Map<string, { mode: 'filtered' | 'strict'; row: Rec; floor: boolean; result: OwnerNeedsSourceResult | 'provider-failed' }[]>();
   const onVerdict: ComposerDeps['onVerdict'] = (v) => { const k = JSON.stringify([v.source, v.id]); verdicts.set(k, [...(verdicts.get(k) ?? []), v]); };
   const placements = new Map<string, { placement: 'diverted' | 'held' | 'covered' | 'merged'; reason: string }>();
@@ -944,7 +1012,8 @@ export async function composeOwnerAdmissionReplay(deps: ComposerDeps & { replayC
     }
     for (const v of vs) {
       const verdict = source === 'attention' && v.result === undefined && Array.isArray(v.row.repairOrigins)
-        ? 'hidden: every named machine repairs this sign-in automatically'
+        ? 'hidden: every named machine repairs this sign-in automatically' +
+          (Number(v.row.repairMinutes) >= 0 ? ', last read ' + v.row.repairMinutes + ' min ago' : '')
         : v.floor ? 'hidden: the source flagged it agent work (ownerAction false)'
         : v.result === 'provider-failed' ? 'kept: the provider could not answer'
         : v.result === undefined ? 'hidden: a known negative from the source record'
@@ -1143,7 +1212,8 @@ export function inboxPageSource(answer: Composed, store: NeedsDeps['inboxMarkers
 }
 
 export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: NeedsCanary }): void {
-  const composer = createFullComposer(deps);
+  const repairs = repairMemory();
+  const composer = createFullComposer({ ...deps, repairs });
   const now = () => (deps.now ? deps.now() : Date.now());
   const signingKey = randomBytes(32);
   const snapshot = (answer: Composed) => {
@@ -1160,7 +1230,7 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
   type Snapshot = ReturnType<typeof snapshot>;
   // Keep only the first page and its digest after a build. Concurrent fresh reads share the build.
   let inFlight: Promise<Snapshot> | null = null;
-  let last: { at: number; first: Snapshot } | null = null;
+  let last: { at: number; first: Snapshot; order: number } | null = null;
   const ownerFresh = (origin: NeedsReadOrigin) => {
     if (!inFlight) {
       // Schema 1 (gate off, or the gate's noise filter) is the same for every owner: whether a row is hidden
@@ -1170,8 +1240,9 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
       // reads the device principal (who is asking, which device, which person) must bypass this cache and compose
       // per request, as the in-place-v2 path does; otherwise one reader's verdict would be served to another.
       // E2E-PAIRING: EXEMPT — comment only at this seam; the cache behaviour is proven in tests/unit/needs-owner-source-adapters.test.ts.
+      const order = repairs.started + 1;
       inFlight = composer.owner(undefined, 'v1', origin).then(snapshot).then((full) => {
-        last = { at: now(), first: { ...full, answer: page(full.answer, 0) } };
+        last = { at: now(), order, first: { ...full, answer: page(full.answer, 0) } };
         return full;
       }).finally(() => { inFlight = null; });
     }
@@ -1201,7 +1272,8 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
       let full = role === 'owner'
         ? strict
           ? snapshot(await composer.owner(req, 'v2', origin))
-          : (!inbox && !cursorBytes && !canaryRow && last && now() - last.at < NEEDS_CACHE_MS ? last.first : await ownerFresh(origin))
+          : (!inbox && !cursorBytes && !canaryRow && last && last.order >= repairs.removed &&
+            now() - last.at < NEEDS_CACHE_MS && [...repairs.automatic.values()].every(at => now() >= at && now() - at <= REPAIR_GRACE_MS) ? last.first : await ownerFresh(origin))
         : snapshot(await composer.team(teamMayReadBoard(req) ? deps.boardFor(req) : null));
       if (inbox) {
         full = snapshot(inboxPageSource(full.answer, deps.inboxMarkers, req.query.inbox === 'later', now()));
@@ -1318,7 +1390,7 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
     if (!deps.bearerOk(req)) { res.status(403).json({ error: 'needs-replay-bearer-only', detail: "Only this agent's own token may run the replay." }); return; }
     if (!deps.replayCandidate) { res.status(503).json({ error: 'needs-replay-unavailable', detail: 'The owner-admission provider is not built on this server.' }); return; }
     try {
-      res.json(await composeOwnerAdmissionReplay({ ...deps, replayCandidate: deps.replayCandidate, flagOn: !!deps.ownerCardCandidate }));
+      res.json(await composeOwnerAdmissionReplay({ ...deps, repairs, replayCandidate: deps.replayCandidate, flagOn: !!deps.ownerCardCandidate }));
     } catch (err) {
       res.status(500).json({ error: 'needs-replay-failed', detail: clean(operatorError(err), 200) });
     }

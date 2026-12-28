@@ -232,6 +232,27 @@ describe('GET /guards?scope=pool (integration, mocked peers)', () => {
     expect(res.body.pool).toEqual({ enabled: false, peersQueried: 0, knownMachines: 0, machines: [], failed: [] });
   });
 
+  it('reads an endpoint-only peer on the next admitted kind within one deadline', async () => {
+    const url = await startPeer((_req, res) => res.json({ machineId: 'peer', guards: [], summary: {} }));
+    const ctx = ctxFor({
+      listPoolMachines: () => [{ machineId: 'peer' }],
+      resolvePeerUrls: () => [{ machineId: 'peer', url: url + '/first', kind: 'tailscale', ropes: [
+        { url: url + '/same', kind: 'tailscale' }, { url: 'https://unlisted.invalid', kind: 'cloudflare' }, { url, kind: 'lan' },
+      ] }],
+    });
+    const original = globalThis.fetch;
+    const dial = vi.spyOn(globalThis, 'fetch').mockImplementation(async (address, init) => {
+      if (address !== url + '/guards') throw new TypeError('connection failed');
+      return original(address, init);
+    });
+    try {
+      const { body } = await request(appWith(ctx)).get('/guards?scope=pool').set(auth()).expect(200);
+      expect(body.pool.machines).toMatchObject([{ machineId: 'peer' }]);
+      expect(dial.mock.calls.map(([target]) => target)).toEqual([url + '/first/guards', url + '/guards']);
+      expect(dial.mock.calls[1][1]?.signal).toBe(dial.mock.calls[0][1]?.signal);
+    } finally { dial.mockRestore(); }
+  });
+
   it('peer success: row keyed on REGISTRY identity, identity mismatch flagged, peer guards merged', async () => {
     const peerUrl = await startPeer((req, res) => {
       expect(req.headers.authorization).toBe(`Bearer ${AUTH}`);

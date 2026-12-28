@@ -161,7 +161,7 @@ describe('the replay predicts the live list (§9 fidelity)', () => {
 });
 
 describe('automatic sign-in repairs', () => {
-  function sample(origins: string[], automatic: string[], present: string[], failed: string[] = [], off = false, error = false) {
+  function fixture(origins: string[], automatic: string[], present: string[], failed: string[] = [], off = false, error = false) {
     const accounts = present.map(machineId => ({ id: 'a' + machineId, nickname: 'Example ' + machineId, framework: 'claude-code', status: 'active',
       loginCheck: 'missing', machineId, machineNickname: 'Station ' + machineId, identityDrifted: true,
       identityDrift: { actualAccountId: 'missing-local-login', repairState: 'owner-relogin-required', detectedAt: iso(-5) } }));
@@ -177,8 +177,100 @@ describe('automatic sign-in repairs', () => {
           machineId, mode: automatic.includes(machineId) ? 'unattended' : 'approval',
         })) } } },
     };
-    return mount({ ownerCardCandidate: off ? undefined : provider(), read: async p => feeds[p] ?? live()[p] ?? { status: 503, body: {} } });
+    let time = NOW;
+    feeds['/pool'] = { status: 200, body: { machines: origins.map(machineId => ({ machineId, nickname: 'Station ' + machineId })) } };
+    const app = mount({ now: () => time, ownerCardCandidate: off ? undefined : provider(), read: async p => feeds[p] ?? live()[p] ?? { status: 503, body: {} } });
+    return { app, feeds, at: (minutes: number) => { time = NOW + minutes * 60_000; } };
   }
+  const sample = (...args: Parameters<typeof fixture>) => fixture(...args).app;
+  const accountPath = '/subscription-pool?scope=pool';
+  const repairPath = '/subscription-relogin?scope=pool';
+  const gap = (failed = ['m1']) => ({ status: 200, body: { enabled: true, accounts: [], pool: { failed } } });
+  it('reuses the first page after a second format read that changed no automatic decision', async () => {
+    let starts = 0;
+    const app = mount({ ownerCardCandidate: provider(), read: async path => {
+      if (path === '/attention?scope=pool&status=OPEN') starts++;
+      return live()[path] ?? { status: 503, body: { error: 'off' } };
+    } });
+    await liveIds(app);
+    await liveIds(app, 'in-place-v2');
+    await liveIds(app);
+    expect(starts).toBe(2);
+  });
+  it('renews an already confirmed repair when accounts answer but the attention queue cannot', async () => {
+    const { app, feeds, at } = fixture(['m1'], ['m1'], ['m1']);
+    await check(app, false);
+    const path = '/attention?scope=pool&status=OPEN';
+    const notice = feeds[path];
+    at(25);
+    feeds[path] = { status: 500, body: {} };
+    await liveIds(app, 'in-place-v2');
+    at(40);
+    feeds[path] = notice;
+    feeds[accountPath] = gap();
+    await check(app, false);
+    const row = (await replayOf(app)).rows.find(r => r.title === 'Repair');
+    expect(row?.facts.v2Verdict).toContain('last read 15 min ago');
+    at(60);
+    await check(app, true);
+  });
+  it('reports the age of automatic repair during gaps without extending the half hour', async () => {
+    const { app, feeds, at } = fixture(['m1'], ['m1'], ['m1']);
+    await check(app, false);
+    feeds[accountPath] = gap();
+    at(11);
+    const answer = await liveIds(app);
+    expect(answer.body.couldNotCheck).toContain('the accounts on Station m1');
+    expect(answer.body.complete).toBe(false);
+    await check(app, false);
+    const row = (await replayOf(app)).rows.find(r => r.title === 'Repair');
+    expect(row?.facts).toMatchObject({ v1Verdict: expect.stringContaining('last read 11 min ago'), v2Verdict: expect.stringContaining('last read 11 min ago') });
+    at(30);
+    await check(app, false);
+    at(31);
+    await check(app, true);
+  });
+  it('forgets the automatic answer immediately on approval or an absent account without a gap', async () => {
+    for (const missing of [true, false]) {
+      const { app, feeds, at } = fixture(['m1'], ['m1'], ['m1']);
+      await check(app, false);
+      const original = feeds[accountPath];
+      feeds[accountPath] = gap();
+      at(1);
+      await check(app, false);
+      at(2);
+      feeds[accountPath] = missing ? gap([]) : original;
+      if (!missing) feeds[repairPath] = fixture(['m1'], [], ['m1']).feeds[repairPath];
+      await check(app, true);
+      feeds[accountPath] = gap();
+      feeds[repairPath] = { status: 500, body: {} };
+      at(3);
+      await check(app, true);
+    }
+  });
+  it('names unread sign-ins without hiding an unverified second machine or changing the unfiltered list', async () => {
+    const { app, feeds, at } = fixture(['m1'], ['m1'], ['m1']);
+    await check(app, false);
+    feeds[repairPath] = { status: 500, body: {} };
+    at(1);
+    await check(app, false);
+    const both = fixture(['m1', 'm2'], ['m1'], ['m1']);
+    const path = '/attention?scope=pool&status=OPEN';
+    feeds[path] = both.feeds[path];
+    feeds['/pool'] = both.feeds['/pool'];
+    feeds[accountPath] = gap(['m1', 'm2']);
+    at(2);
+    await check(app, true);
+    expect((await liveIds(app)).body.couldNotCheck).toContain('the accounts on Station m1, Station m2');
+    const cold = fixture(['m1'], [], [], ['m1']);
+    await check(cold.app, true);
+    expect((await liveIds(cold.app)).body.couldNotCheck).toContain('the accounts on Station m1');
+    const off = fixture(['m1'], ['m1'], ['m1'], [], true);
+    await check(off.app, false, true);
+    off.at(1);
+    off.feeds[accountPath] = gap();
+    await check(off.app, true);
+  });
   async function check(app: express.Express, visible: boolean, named = false) {
     for (const contract of [undefined, 'in-place-v1', 'in-place-v2']) {
       const { ids } = await liveIds(app, contract);

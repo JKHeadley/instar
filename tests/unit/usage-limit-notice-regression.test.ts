@@ -74,7 +74,9 @@ describe('usage-limit ownership and current state', () => {
     const { proxy, sendMessage } = setup({ intelligence: { evaluate },
       captureSessionOutput: () => '⏺ Agent(builder)\n  ⎿  Usage limit reached · limit resets 8am',
       confirmSessionUsageLimit: () => false });
-    await proxy.fireTier1(123, inbound(proxy));
+    const state = inbound(proxy);
+    state.tier1FiredAt = Date.now();
+    await proxy.fireTier2(123, state);
     expect(evaluate).toHaveBeenCalledOnce();
     expect(sendMessage).toHaveBeenCalledOnce();
     expect(sendMessage.mock.calls.flat().join(' ')).toContain('reviewing the helper output');

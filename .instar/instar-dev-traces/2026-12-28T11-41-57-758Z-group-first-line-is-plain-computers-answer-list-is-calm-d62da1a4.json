@@ -1,0 +1,53 @@
+{
+  "version": 2,
+  "slug": "group-first-line-is-plain-computers-answer-list-is-calm",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T11:41:57.758Z",
+  "artifactPath": "upgrades/side-effects/group-first-line-is-plain-computers-answer-list-is-calm.md",
+  "artifactSha256": "f4f969dec510eb31abfd34bb3ddb33ea04b160b89d7ed466a9688143d5bfffa7",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/monitoring/PresenceProxy.ts",
+    "src/server/needsRoutes.ts",
+    "src/server/poolAddresses.ts",
+    "src/server/routes.ts",
+    "tests/e2e/attention-remote-ack-alive.test.ts",
+    "tests/e2e/needs-read-alive.test.ts",
+    "tests/e2e/presence-proxy.test.ts",
+    "tests/e2e/remote-session-close-lifecycle.test.ts",
+    "tests/e2e/standby-honesty-flag-default.test.ts",
+    "tests/integration/guards-route.test.ts",
+    "tests/integration/jobs-pool-scope.test.ts",
+    "tests/integration/needs-owner-admission-replay-fidelity.test.ts",
+    "tests/integration/passkeys-pool-read-path-routes.test.ts",
+    "tests/integration/pool-views-signed.test.ts",
+    "tests/unit/PresenceProxy-standby-honesty.test.ts",
+    "tests/unit/needs-read.test.ts",
+    "tests/unit/pool-addresses.test.ts",
+    "tests/unit/presence-proxy-ack-and-baseline.test.ts",
+    "tests/unit/presence-proxy-cancel-race.test.ts",
+    "tests/unit/presence-proxy-quota.test.ts",
+    "tests/unit/telegram-origin/automation-author.test.ts",
+    "tests/unit/usage-limit-notice-regression.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three fixed sentences instead of a model, one choice of an address that exists already, and one time remembered for each computer.",
+  "eli16Path": "upgrades/side-effects/first-line-is-plain-computers-answer-list-is-calm.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-first-line-is-plain-computers-answer-list-is-calm.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "eb99d290d78a2bac1e7636f8f38adc037693810589e74bd75b7b8254e6a83506",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T11:41:59.011Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

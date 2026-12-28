@@ -288,7 +288,7 @@ describe('Needs-you in-place action floor — dark runtime', () => {
 });
 
 describe('Needs-you on an ordinary agent — production wiring, no setting written', () => {
-  it('omits a repair notice when the machine handles every sign-in', async () => {
+  it('keeps a verified automatic repair hidden when the next accounts request fails', async () => {
     const { server, config } = await boot(undefined, undefined, { developmentAgent: false });
     const app = server.getApp();
     const answers: Record<string, { status: number; body: unknown }> = {
@@ -314,6 +314,11 @@ describe('Needs-you on an ordinary agent — production wiring, no setting writt
       expect(result.body.sources).toContainEqual(expect.objectContaining({ id, state: 'ok' }));
       expect(result.body.items.some((item: { source: string }) => item.source === id)).toBe(false);
     }
+    answers['/subscription-pool?scope=pool'] = { status: 500, body: {} };
+    const later = await request(app).get('/needs').set('Authorization', 'Bearer e2e-token')
+      .set('X-Instar-AgentId', 'needs-e2e').set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
+    expect(later.body.items.some((item: { title: string }) => item.title === 'Repair')).toBe(false);
+    expect(later.body.couldNotCheck).toContain('the accounts on a machine with no name on file');
   });
 
   it('filters by default and still shows a question, an approval and a sign-in; an unreadable source is named', async () => {
