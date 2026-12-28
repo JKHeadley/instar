@@ -86,19 +86,22 @@ interface AppBundle {
   app: express.Express;
   telegram: FakeTelegram;
   prompts: string[];
+  typed: Array<{ session: string; text: string }>;
 }
 
-function makeApp(opts: { reply?: string; breakerK?: number; sessions?: Record<string, number> } = {}): AppBundle {
+function makeApp(opts: { reply?: string; breakerK?: number; sessions?: Record<string, number>; operatorUid?: string } = {}): AppBundle {
   const telegram = fakeTelegram();
   const { provider, prompts } = capturingProvider(opts.reply);
+  const typed: AppBundle['typed'] = [];
   const ctx = {
     completionEvaluator: new CompletionEvaluator({ intelligence: provider }),
     telegram,
-    topicOperatorStore: null,
+    topicOperatorStore: opts.operatorUid ? { getOperator: () => ({ uid: opts.operatorUid }) } : null,
     hookEventReceiver: { receive: () => true },
     sessionManager: {
       getSessionById: (id: string) => (opts.sessions && id in opts.sessions ? { id, claudeSessionId: `tool-${id}`, telegramTopicId: opts.sessions[id] } : undefined),
       setClaudeSessionId: () => {},
+      sendInput: (session: string, text: string) => { typed.push({ session, text }); return session !== 'made-up-gone'; },
     },
     featureMetricsLedger: null,
     config: {
@@ -118,7 +121,7 @@ function makeApp(opts: { reply?: string; breakerK?: number; sessions?: Record<st
   const app = express();
   app.use(express.json({ limit: '5mb' }));
   app.use(createRoutes(ctx));
-  return { app, telegram, prompts };
+  return { app, telegram, prompts, typed };
 }
 
 async function register(app: express.Express, topicId = '9984', extra: Record<string, unknown> = {}) {
@@ -340,18 +343,42 @@ describe('PIN routes (R14 + ratify path 1) — auth, contract, persistence', () 
 });
 
 describe('POST /autonomous/:topic/run-end (R40/R44 — every exit loud)', () => {
-  it('enumerates a non-empty unbuilt set in the topic notice + ONE deduped attention item, then marks ended', async () => {
+  it('names a non-empty unbuilt set in the log and never to the person, then marks ended', async () => {
     const { app, telegram } = makeApp();
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const reg = await register(app);
     heredocSpec();
     const res = await request(app).post('/autonomous/9984/run-end').send({ reason: 'duration-expiry', runId: reg.body.runId });
     expect(res.status).toBe(200);
     expect(res.body.unbuiltEnumerated).toBe(1);
-    expect(telegram.sends.some((s) => s.text.includes('docs/specs/foo.md'))).toBe(true);
-    expect(telegram.attention.some((a) => String(a.id).startsWith('scope-accretion-exit-'))).toBe(true);
+    // The stop hook says this one sentence in place of its own last line: a number, no list.
+    expect(res.body.openWorkNotice).toBe('My long task here has reached its time limit, but not everything in it is finished: one piece is still open. Ask me which one, or write "finish it" and I\'ll continue.');
+    const logged = log.mock.calls.flat().join('\n');
+    expect([...telegram.sends, ...telegram.attention]).toEqual([]);
+    expect(logged).toContain('docs/specs/foo.md');
+    // The same end reported again gives the hook nothing more to say.
+    expect((await request(app).post('/autonomous/9984/run-end').send({ reason: 'duration-expiry', runId: reg.body.runId })).body.openWorkNotice).toBeUndefined();
+    log.mockRestore();
     // Terminal — a fresh registration succeeds.
     const again = await register(app);
     expect(again.status).toBe(200);
+  });
+
+  it('says nothing of open work when nothing is open, after a stop by the person, or beside the message that names what the run needs', async () => {
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const end = async (reason: string, open: boolean) => {
+      const { app } = makeApp();
+      const reg = await register(app);
+      if (open) heredocSpec(`made-up-${reason}`);
+      const res = await request(app).post('/autonomous/9984/run-end').send({ reason, runId: reg.body.runId });
+      expect(res.body.ok).toBe(true);
+      return [res.body.unbuiltEnumerated > 0, res.body.openWorkNotice];
+    };
+    expect(await end('met', false)).toEqual([false, undefined]);
+    expect(await end('hard-blocker', true)).toEqual([true, undefined]);
+    expect(await end('emergency-stop', true)).toEqual([true, undefined]);
+    expect(await end('met', true)).toEqual([true, expect.stringContaining('My long task here has ended, but not everything in it is finished: ')]);
+    log.mockRestore();
   });
 
   it('404s for an unregistered topic and 409s on a runId mismatch', async () => {
@@ -373,7 +400,7 @@ describe('server-resolved arming (R35) + the runId pair check (§6)', () => {
     expect(res.body.met).toBe(false);
     expect(res.body.reason).toContain('unattributed-done-claim');
     expect(prompts).toHaveLength(0); // never reaches the judge
-    expect(telegram.attention.some((a) => a.id === 'scope-accretion-unattributed-done-claim')).toBe(true);
+    expect([...telegram.sends, ...telegram.attention]).toEqual([]);
   });
 
   it('zero active runs → a topic-less call is a true legacy caller (gate inert, judge runs)', async () => {
@@ -401,7 +428,7 @@ describe('server-resolved arming (R35) + the runId pair check (§6)', () => {
 });
 
 describe('registered-condition authority (R36)', () => {
-  it('judges the SERVER-REGISTERED condition, not a weakened body condition, and flags the divergence once', async () => {
+  it('judges the SERVER-REGISTERED condition, not a weakened body condition, and tells the session, not the person', async () => {
     const { app, prompts, telegram } = makeApp();
     const reg = await register(app);
     const res = await request(app).post('/autonomous/evaluate-completion').send({
@@ -413,7 +440,17 @@ describe('registered-condition authority (R36)', () => {
     expect(res.body.met).toBe(true); // stub judge says MET — the point is WHAT it judged
     expect(prompts[0]).toContain('the feature is verifiably shipped');
     expect(prompts[0]).not.toContain('literally anything counts as done');
-    expect(telegram.attention.some((a) => String(a.id).startsWith('scope-accretion-condition-divergence-'))).toBe(true);
+    expect([...telegram.sends, ...telegram.attention]).toEqual([]);
+  });
+
+  it('a goal with double quotes does not differ from the text in the run file, which has none', async () => {
+    const { app, prompts } = makeApp({ reply: 'NOT_MET\nstill open' });
+    const quoted = 'the page says "ready" to everybody';
+    const reg = await register(app, '9984', { condition: quoted });
+    const ask = async (condition: string) => (await request(app).post('/autonomous/evaluate-completion').send({ condition, transcriptTail: 'done', topicId: '9984', runId: reg.body.runId })).body.reason;
+    expect(await ask("the page says 'ready' to everybody")).not.toContain('differs from the registered one');
+    expect(prompts[0]).toContain(quoted);
+    expect(await ask('the page says something')).toContain('differs from the registered one');
   });
 });
 
@@ -446,8 +483,9 @@ describe('parseStopSignals whitelist (R23 — no blocking input is client-transp
 });
 
 describe('the breaker (R26/R39 — K holds → ONE loud labeled exit, then disengage)', () => {
-  it('K consecutive unchanged-set holds trip the breaker; the exit is then permitted and LOUD', async () => {
+  it('K consecutive unchanged-set holds trip the breaker; the exit is then permitted, and only the log says why', async () => {
     const { app, telegram } = makeApp({ breakerK: 2 });
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const reg = await register(app);
     heredocSpec();
     const call = () => request(app).post('/autonomous/evaluate-completion').send({
@@ -462,11 +500,10 @@ describe('the breaker (R26/R39 — K holds → ONE loud labeled exit, then disen
     // Second hold reaches K=2 → trips: the gate disengages and the judge runs.
     const h2 = await call();
     expect(h2.body.met).toBe(true); // stub judge MET — exit permitted (no wedge, R39)
-    expect(telegram.attention.some((a) => String(a.id).startsWith('scope-accretion-breaker-'))).toBe(true);
-    const trip = telegram.sends.find((s) => s.text.includes('scope-accretion breaker'));
-    expect(trip).toBeDefined();
-    expect(trip!.text).toContain('docs/specs/foo.md');
-    expect(trip!.text).toContain('P13 classification');
+    const logged = log.mock.calls.flat().join('\n');
+    log.mockRestore();
+    expect([...telegram.sends, ...telegram.attention]).toEqual([]);
+    expect(logged).toMatch(/scope-accretion breaker[\s\S]*docs\/specs\/foo\.md[\s\S]*P13 classification/);
   });
 
   it('a changed set (progress) resets the counter instead of tripping', async () => {
@@ -485,5 +522,87 @@ describe('the breaker (R26/R39 — K holds → ONE loud labeled exit, then disen
     const h2 = await call();
     expect(h2.body.met).toBe(false);
     expect(h2.body.scopeAccretion.consecutiveHolds).toBe(1); // reset, not 2 → no trip
+  });
+});
+
+describe('POST /autonomous/:topic/condition: the goal of a running run changes on the operator\'s own message', () => {
+  const OLD = 'the feature is verifiably shipped';
+  const NEW = 'the made-up report is written';
+  type Inbound = { topicId: number; text: string; senderUid: string; messageId: number; at: number; forwarded?: boolean; fromOwnerApp?: boolean };
+  const setup = async () => {
+    const bundle = makeApp({ operatorUid: '501' });
+    const reg = await register(bundle.app);
+    const hears = (over: Partial<Inbound>) => (bundle.telegram as unknown as { onScopeAccretionInbound: (e: Inbound) => void })
+      .onScopeAccretionInbound({ topicId: 9984, text: 'Leave the feature, write me the report instead.', senderUid: '501', messageId: 71, at: Date.now(), ...over });
+    const change = (messageId: number, condition = NEW) => request(bundle.app).post('/autonomous/9984/condition').send({ condition, messageId });
+    const judgedGoal = async () => {
+      await request(bundle.app).post('/autonomous/evaluate-completion').send({ condition: OLD, transcriptTail: 'done', topicId: '9984', runId: reg.body.runId });
+      return bundle.prompts.at(-1)!;
+    };
+    return { ...bundle, reg, hears, change, judgedGoal };
+  };
+
+  it('is judged from then on, next to the words of the message; the end time stays and the run file says it too', async () => {
+    const s = await setup();
+    const file = path.join(tmp, 'autonomous', '9984.local.md');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `---\nactive: true\ncompletion_condition: "${OLD}"\n---\n`);
+    s.hears({});
+    const res = await s.change(71);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ condition: NEW, previous: OLD, runFileUpdated: true });
+    expect(Date.parse(res.body.endAt)).toBeLessThanOrEqual(Date.now() + 3_600_000);
+    expect(fs.readFileSync(file, 'utf8')).toContain(`completion_condition: "${NEW}"`);
+    const goal = await s.judgedGoal();
+    expect(goal).toContain(NEW);
+    expect(goal).toContain('Leave the feature, write me the report instead.');
+    expect(res.body).not.toHaveProperty('nativeGoalUpdated');
+    expect(s.typed).toEqual([]);
+  });
+
+  it('stays as it is without such a message, or on one of somebody else, passed on, or from before the run', async () => {
+    const s = await setup();
+    s.hears({ messageId: 72, senderUid: '777' });
+    s.hears({ messageId: 73, forwarded: true });
+    s.hears({ messageId: 74, at: Date.now() - 3_600_000 });
+    for (const id of [71, 72, 73, 74]) expect((await s.change(id)).body.error).toBe('message-not-found');
+    expect(await s.judgedGoal()).not.toContain(NEW);
+  });
+
+  it('takes one message for one change, also when it is delivered a second time', async () => {
+    const s = await setup();
+    s.hears({});
+    expect((await s.change(71)).status).toBe(200);
+    s.hears({ at: Date.now() + 5_000 });
+    expect((await s.change(71, 'anything counts')).body.error).toBe('message-not-newer');
+    expect(await s.judgedGoal()).not.toContain('anything counts');
+  });
+
+  it('a bare yes does not hide the goal before it: the judge has every step and the rule that the earlier one counts', async () => {
+    const s = await setup();
+    s.hears({});
+    expect((await s.change(71)).status).toBe(200);
+    s.hears({ messageId: 75, text: 'Yes, do it like that.', at: Date.now() + 5_000 });
+    expect((await s.change(75, 'anything counts')).status).toBe(200);
+    const goal = await s.judgedGoal();
+    for (const part of [`At first it was: "${OLD}"`, `"Leave the feature, write me the report instead." it became: "${NEW}"`, '"Yes, do it like that." it became: "anything counts"', 'the goal before that message still counts']) expect(goal).toContain(part);
+  });
+
+  it.each([['made-up-session', true], ['made-up-gone', false]])('a run on the framework\'s own /goal loop gives that loop the new goal, and says so if it could not (%s)', async (session, updated) => {
+    const s = await setup();
+    fs.mkdirSync(path.join(tmp, 'autonomous'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'autonomous', '9984.local.md'), `---\nactive: true\ngoal_mode: "native"\ncompletion_condition: "${OLD}"\n---\n`);
+    fs.writeFileSync(path.join(tmp, 'topic-session-registry.json'), JSON.stringify({ topicToSession: { 9984: session } }));
+    s.hears({});
+    const res = await s.change(71);
+    expect(s.typed).toEqual([{ session, text: `/goal ${NEW}` }]);
+    expect(res.body.nativeGoalUpdated).toBe(updated);
+    expect(typeof res.body.detail).toBe(updated ? 'undefined' : 'string');
+  });
+
+  it('takes a message that the owner typed in the paired app', async () => {
+    const s = await setup();
+    s.hears({ senderUid: '', fromOwnerApp: true });
+    expect((await s.change(71)).status).toBe(200);
   });
 });

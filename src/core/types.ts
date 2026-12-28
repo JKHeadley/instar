@@ -7364,6 +7364,8 @@ export interface MonitoringConfig {
     silenceThresholdMinutes?: number;
     /** Check cadence, ms (default 60_000; at least 30_000). */
     tickIntervalMs?: number;
+    /** Conversations of helper sessions: topic number -> session that hears what is finished. There a session writes only to answer a person. No default. */
+    helperTopics?: Record<string, string>;
   };
   /**
    * Periodic Goal Re-Alignment Phase 1 ("see it"). Dev-gated and dry-run

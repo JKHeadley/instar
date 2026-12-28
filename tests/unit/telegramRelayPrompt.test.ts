@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { buildTelegramRelayBlock } from '../../src/messaging/shared/telegramRelayPrompt.js';
+import { buildTelegramRelayBlock, helperReportsTo } from '../../src/messaging/shared/telegramRelayPrompt.js';
 
 describe('buildTelegramRelayBlock', () => {
   it('emits the MANDATORY directive verbatim for claude-code', () => {
@@ -52,5 +52,12 @@ describe('buildTelegramRelayBlock', () => {
   it('demands an ACK before the long reply', () => {
     const block = buildTelegramRelayBlock({ topicId: 1, framework: 'codex-cli' });
     expect(block).toContain('Send a short ACK first');
+  });
+
+  it('names the listed session only for the listed conversation, and never a name that is no session name', () => {
+    const list = { '4711': 'example-project', '4712': 'two words; $(id)', '4713': 7 };
+    expect(helperReportsTo(list, 4711)).toBe('example-project');
+    for (const topic of [4712, 4713, 4714, 'constructor']) expect(helperReportsTo(list, topic)).toBeUndefined();
+    for (const broken of [undefined, null, 'x', [], 5]) expect(helperReportsTo(broken, 4711)).toBeUndefined();
   });
 });

@@ -145,6 +145,12 @@ describe('E2E: Messaging lifecycle', () => {
     expect(res.body.volume).toBeDefined();
   });
 
+  it('a list that shows all it has says since when it reaches', async () => {
+    const res = await request(app).get('/messages/outbox').set('Authorization', `Bearer ${AUTH_TOKEN}`);
+    expect(res.status).toBe(200);
+    expect([res.body.truncated, Number.isFinite(Date.parse(res.body.since))]).toEqual([false, true]);
+  });
+
   it('messaging ack endpoint returns 200, not 503', async () => {
     // First send a message
     const sendRes = await request(app)

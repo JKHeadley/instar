@@ -855,6 +855,21 @@ export class MessageRouter implements IMessageRouter {
     return this.store.queryOutbox(agentName, filter);
   }
 
+  /**
+   * One page of a list, as the routes answer it. A page that is not full says `since` when it reaches;
+   * older messages are read by their number. null: the list knows no message; it does not mean that none is stored.
+   */
+  async listPage(list: 'inbox' | 'outbox', agentName: string, filter: MessageFilter, pageLimit: number):
+    Promise<{ messages: MessageEnvelope[]; count: number; truncated: boolean; since?: string | null }> {
+    let stoppedAt = null as string | null;
+    const asked = { ...filter, limit: pageLimit + 1, lookedBackTo: (createdAt: string) => { stoppedAt = createdAt; } };
+    const found = await (list === 'inbox' ? this.getInbox(agentName, asked) : this.getOutbox(agentName, asked));
+    const full = found.length > pageLimit;
+    const messages = found.slice(0, pageLimit);
+    return { messages, count: messages.length, truncated: full || stoppedAt !== null,
+      ...(full ? {} : { since: stoppedAt ?? await this.store.indexedSince() }) };
+  }
+
   async getDeadLetters(filter?: MessageFilter): Promise<MessageEnvelope[]> {
     return this.store.queryDeadLetters(filter);
   }
