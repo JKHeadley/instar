@@ -126,7 +126,10 @@ import { planSelfJudgment } from '../core/MomentumSelfJudge.js';
 import { checkResultsFor, latestOutageRecord } from '../core/MomentumJudgeService.js';
 import { writeEnvAllowlist } from './projectMomentumChecksRuntime.js';
 import { mountProjectMomentumStopgapRoutes } from './projectMomentumStopgapRoutes.js';
+import { metricCheckGateOpen } from './projectMomentumMetricCheck.js';
 import { getProjectMomentumS10, getMomentumMeshSend } from './projectMomentumS10Handle.js';
+import { getProjectMetrics } from './projectMetricsWiring.js';
+import { mountProjectMetricsRoutes } from './projectMetricsRoutes.js';
 import { legacyStopgapExecute } from './projectMomentumS10Runtime.js';
 import { readPurposeReview } from '../core/MomentumPurposeReview.js';
 import { purposeReviewHub } from './purposeReviewRuntime.js';
@@ -154,7 +157,7 @@ import { customProjectAppsEnabled } from './ProjectAppSandbox.js';
 import { projectAppsEnabled } from '../core/ProjectAppStore.js';
 import { projectAppsLog, projectAppsOpens } from './projectAppsLog.js';
 import { createOwnerNeedsSourceProvider } from './ownerNeedsSources.js';
-import { mountNeedsRoutes, NeedsCanary, NEEDS_CONTRACT_V2, NEEDS_READ_TIMEOUT_MS, NEEDS_CANARY_INTERVAL_MS, NEEDS_CANARY_FIRST_DELAY_MS, NEEDS_CANARY_READ_TIMEOUT_MS } from './needsRoutes.js';
+import { mountNeedsRoutes, needsViewer, NeedsCanary, NEEDS_CONTRACT_V2, NEEDS_READ_TIMEOUT_MS, NEEDS_CANARY_INTERVAL_MS, NEEDS_CANARY_FIRST_DELAY_MS, NEEDS_CANARY_READ_TIMEOUT_MS } from './needsRoutes.js';
 import { workBoardEnabled, requestCardId as requestCardIdFor } from '../core/WorkCardStore.js';
 import { resolveWorkBoardSettings, agentArchivePeersFrom } from '../core/WorkBoardService.js';
 import { mountMobileSessionControlsRoutes, runSessionAction, type RouteAnswer } from './mobileSessionControlsRoutes.js';
@@ -3864,6 +3867,11 @@ export function createRoutes(ctx: RouteContext): Router {
     ...(ctx.chiefOfStaffLoop ? { checkNow: (key: string, by: 'owner-tap' | 'chief-of-staff') => ctx.chiefOfStaffLoop!.checkNow(key, by) } : {}),
   });
   ctx.projectAppsRuntime?.()?.setWorkInvalidator(_projectsRoute.invalidate);
+  // Project metrics (read only): `/work/projects/metrics` stands before every `:key` route. Same audience as the momentum view.
+  mountProjectMetricsRoutes(router, {
+    service: getProjectMetrics,
+    ownerOk: (req, res) => res.locals.dashboardScopedSession === true || needsViewer(req, (r) => !!ctx.config.authToken && bearerMatches(r, ctx.config.authToken)) === 'owner',
+  });
   // Project Momentum stopgap routes (§5.3, §7), mounted BEFORE the `:key` routes so `momentum` is never a project key.
   mountProjectMomentumStopgapRoutes(router, {
     enabled: () => projectMomentumEnabled(ctx.config),
@@ -3995,6 +4003,7 @@ export function createRoutes(ctx: RouteContext): Router {
     s12GateOpen: () => (ctx.projectMomentumS12bGateOpen ? ctx.projectMomentumS12bGateOpen() === true : false),
     // S11 §8: `purposeDeliverableId` on a node only while every pool machine runs the purpose review.
     purposeGateOpen: () => purposeReviewHub.gateOpen(),
+    metricGateOpen: metricCheckGateOpen,
     lookups: {
       verifyBindToken: (token) => (ctx.conversationBindAuth ? ctx.conversationBindAuth.verify(token) : null),
       runningSession: (tmux) => { const s = ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux); return s ? { startedAt: s.startedAt } : null; },
@@ -4040,7 +4049,7 @@ export function createRoutes(ctx: RouteContext): Router {
       const revOf = (id: string) => view.waits.find((w) => w.waitId === id)?.revision ?? null;
       return planSelfJudgment({
         // Waits the fold derives (a dependency, a root with nothing runnable) are never self-judged: only the judge looks at them (§3).
-        view: { waits: view.waits.filter((w) => !w.synthetic).map((w) => ({ waitId: w.waitId, revision: w.revision, holds: w.holds })), nodes: view.nodes.map((n) => ({ nodeId: n.nodeId, parentId: n.parentId, checkAccepted: n.checkAccepted, checkAcceptedAt: n.checkAcceptedAt, acceptanceHash: n.acceptanceHash, doneItemId: n.doneItemId })) },
+        view: { waits: view.waits.filter((w) => !w.synthetic).map((w) => ({ waitId: w.waitId, revision: w.revision, holds: w.holds })), nodes: view.nodes.map((n) => ({ nodeId: n.nodeId, parentId: n.parentId, checkAccepted: n.checkAccepted, checkAcceptedAt: n.checkAcceptedAt, check: n.check, acceptanceHash: n.acceptanceHash, doneItemId: n.doneItemId })) },
         req: sjReq,
         outage,
         now,

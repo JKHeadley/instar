@@ -17,7 +17,7 @@ Some projects are much easier to follow as a page than as chat. The Feature matu
 
 The real danger is a hijacked agent: someone tricks the agent into doing something the owner did not want. So:
 
-- **The agent can only suggest an app, never attach one.** Attaching, declining and removing need the owner's own tap. The server checks a proof that only a human unlocking the dashboard (or the owner's own phone) has. The agent's ordinary key is refused. One tap is enough for a custom app: once you approved a version of it on your phone, the app stands on its project without a second tap, until you remove it.
+- **The agent can only suggest an app, never attach one.** Attaching, declining and removing need the owner's own tap. The server checks a proof that only a human unlocking the dashboard (or the owner's own phone) has. The agent's ordinary key is refused. One tap is enough for a custom app: once you approved a version of it on your phone, the app stands on its project without a second tap, until you remove it. Instar's own Metrics page stands on every project without a tap in the same way.
 - **It asks once.** An app is suggested once per project. A "no" (or a later "remove") is remembered on every machine, so no machine asks again.
 - **No hidden addresses.** Records never carry web links. Instar works out every address itself, so a record cannot send the owner to a fake site.
 - **The numbers say when they were read.** If the board can't be read, the row says so and why. It never shows zeros.
