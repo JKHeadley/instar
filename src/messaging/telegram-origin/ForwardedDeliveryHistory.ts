@@ -9,7 +9,8 @@
 // dedupes rows by direction + Telegram message id, so recording the same
 // delivery on both machines shows it once.
 import type { OriginPreparedBotOperation } from './TelegramOriginService.js';
-import { lateRecoveredReplyNotice } from './SessionDeliveryNotice.js';
+import { followedMessage, lateRecoveredReplyNotice, sentLateLine } from './SessionDeliveryNotice.js';
+import type { FollowedMessage, FollowedRow } from './SessionDeliveryNotice.js';
 import { escapeOriginFooter } from './OriginPresentation.js';
 
 /** History consumes the retained authored representation, never Telegram's formatted
@@ -19,7 +20,8 @@ export function originMessageHistoryText(request: { policy?: { text?: unknown };
   timing?: { firstPreparedAt: number; lateMarkedAt: number | null; footer?: string | null }): string | null {
   if (typeof request.policy?.text === 'string') {
     const late = timing?.lateMarkedAt != null
-      ? lateRecoveredReplyNotice(timing.firstPreparedAt, timing.lateMarkedAt) : null;
+      ? sentLateLine(request, timing.firstPreparedAt, timing.lateMarkedAt)
+        ?? lateRecoveredReplyNotice(timing.firstPreparedAt, timing.lateMarkedAt) : null;
     if (!late) return request.policy.text;
     // Older late replacements may have retained the entire already-marked
     // wire body as their policy. Compare exact sealed representations and the
@@ -75,4 +77,21 @@ export function forwardedDeliveryHistoryTopic(row: Pick<ForwardedDeliveryRow, 'c
   if (chats.mainChatId !== undefined && chats.mainChatId !== null && row.chatId === String(chats.mainChatId)) return row.threadId;
   if (chats.issuesChatId !== undefined && chats.issuesChatId !== null && row.chatId === String(chats.issuesChatId)) return 10_000_000_000 + row.threadId;
   return null;
+}
+
+const FOLLOWED_ROWS = 200;
+
+/** The person's message a late reply was written after, looked up in this machine's own log of
+ * that one conversation. No log, another chat or an unreadable log: null, never a question to
+ * another machine. */
+export function followedMessageInLog(log: { getTopicHistory(topicId: number, limit: number): ReadonlyArray<FollowedRow> } | null | undefined,
+  chats: { mainChatId?: unknown; issuesChatId?: unknown }, destination: { chatId?: string | null; topicId?: string | null },
+  firstPreparedAt: number, timeZone?: string): FollowedMessage | null {
+  if (!log || !destination.chatId || !destination.topicId) return null;
+  const topicId = forwardedDeliveryHistoryTopic({ chatId: destination.chatId, threadId: Number(destination.topicId) }, chats);
+  if (topicId === null || !Number.isSafeInteger(topicId)) return null;
+  try {
+    const rows = log.getTopicHistory(topicId, FOLLOWED_ROWS);
+    return followedMessage(rows, firstPreparedAt, { complete: rows.length < FOLLOWED_ROWS, timeZone });
+  } catch { return null; /* @silent-fallback-ok: an unreadable log keeps the late line without a message. */ }
 }

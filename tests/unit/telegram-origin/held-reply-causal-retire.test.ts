@@ -239,6 +239,34 @@ describe('recoverForwardedHold — the late first line (native-conversation-base
   });
 });
 
+describe('the late first line names the message the reply was written after', () => {
+  const followed = { words: 'Please check the new page', at: NOW - 21 * MIN };
+  const textOf = (call: unknown[]) => (call[1] as { text: string }).text;
+  it('is looked up once, with the time the reply was first written', async () => {
+    const followedMessage = vi.fn(() => followed), h = rdeps({ followedMessage } as never);
+    expect(await recoverForwardedHold(h.d, row({}, { preparedAt: NOW - 20 * MIN }), sessionOperation('holder'))).toBe('sent');
+    expect(textOf(h.prepare.mock.calls[0])).toBe('Late reply, written more than 20 minutes ago and held up in delivery. It follows the message \u201cPlease check the new page\u201d:\n\nThe answer.');
+    expect(followedMessage.mock.calls).toEqual([[NOW - 20 * MIN]]);
+  });
+  it('a line that does not fit is replaced by the short one, never by none', async () => {
+    const h = rdeps({ followedMessage: () => followed } as never);
+    h.prepare.mockImplementationOnce(async () => { throw new Error('replacement-part-limit'); });
+    expect(await recoverForwardedHold(h.d, row({}, { preparedAt: NOW - 20 * MIN }), sessionOperation('holder'))).toBe('sent');
+    expect(h.prepare.mock.calls.map(textOf)).toEqual([expect.stringContaining('It follows the message'), expect.stringContaining('It answers an earlier message:')]);
+    expect(h.supersede.mock.calls[0][3]).toMatchObject({ lateMarkedAt: NOW });
+    expect(h.onLateUnmarked).not.toHaveBeenCalled();
+  });
+  it('a later copy repeats the sent line and does not look again, whatever the log holds by then', async () => {
+    const followedMessage = vi.fn(() => ({ words: 'Something else', at: NOW })), h = rdeps({ lease: lease({ leaseHolder: () => 'holder-2' }), followedMessage } as never);
+    const sent = 'Late reply, written more than 6 minutes ago and held up in delivery. It follows the message \u201cPlease check the new page\u201d:\n\nThe answer.';
+    const operation = sessionOperation('holder');
+    operation.admission.children[0].materializations[0].requestJson = JSON.stringify({ method: 'sendMessage', policy: { text: 'The answer.' }, body: JSON.stringify({ text: sent }) });
+    expect(await recoverForwardedHold(h.d, row({}, { preparedAt: NOW - MIN, firstPreparedAt: NOW - 20 * MIN, lateMarkedAt: NOW - 14 * MIN }), operation)).toBe('sent');
+    expect(textOf(h.prepare.mock.calls[0])).toBe(sent);
+    expect(followedMessage).not.toHaveBeenCalled();
+  });
+});
+
 describe('a marked reply keeps its line on every successor (second-pass review finding)', () => {
   it('marked on H1, refused, lease moves to H2: the new copy carries the same line and stays marked', async () => {
     const h = rdeps({ lease: lease({ leaseHolder: () => 'holder-2' }) });
