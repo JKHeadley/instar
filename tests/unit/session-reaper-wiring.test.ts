@@ -66,6 +66,15 @@ describe('SessionReaper wiring integrity', () => {
     expect(/busyOrphanDetection:\s*resolveDevAgentGate\(\s*rcfg\.busyOrphanDetection,\s*config\s*\)/.test(src)).toBe(true);
   });
 
+  it('both regular passes over all sessions are given the non-blocking read of the process table', () => {
+    const src = read('src/commands/server.ts');
+    const deps = (start: string) => src.slice(src.indexOf(start), src.indexOf(start) + 5_000);
+    for (const start of ['new SessionReaper(', 'new StaleSessionBackstop(']) {
+      expect(src).toContain(start);
+      expect(deps(start)).toContain('warmProcessTable: () => sessionManager.warmProcessTable()');
+    }
+  });
+
   it('server wiring captures the terminate authority at manager birth and gives it to the reaper', () => {
     const src = read('src/commands/server.ts');
     expect(src).toContain('bindTerminateAuthority: (authority) => { boundTerminateAuthority = authority; }');
