@@ -102,6 +102,21 @@ describe('route-start record — production wiring', () => {
     expect(kept).not.toContain('made-up');
   });
 
+  it('the started server packs a large JSON answer for a caller that accepts it, and the timing still sees it end', async () => {
+    const { server, file } = await boot();
+    const ask = (encoding: string) => request(server.getApp()).get('/capabilities').set('Authorization', 'Bearer e2e-token').set('Accept-Encoding', encoding);
+    const packed = await ask('gzip').expect(200);
+    const plain = await ask('identity').expect(200);
+    expect(packed.headers['content-encoding']).toBe('gzip');
+    expect(plain.headers['content-encoding']).toBeUndefined();
+    expect(Number(packed.headers['content-length'])).toBeLessThan(Number(plain.headers['content-length']) / 2);
+    expect(Object.keys(packed.body)).toEqual(Object.keys(plain.body));
+    const { events } = parseRouteStartRecord(await readWhen(file, (t) => (t.match(/^F /gm) ?? []).length >= 2));
+    const starts = events.filter((e) => e.kind === 'S' && e.detail === 'GET /capabilities');
+    expect(starts).toHaveLength(2);
+    for (const s of starts) expect(events.find((e) => e.kind === 'F' && e.request === s.request)?.detail).toMatch(/^200 \d+$/);
+  });
+
   it('is off when monitoring.routeStartRecord is false', async () => {
     const { server, file } = await boot({ monitoring: { routeStartRecord: false } });
     await request(server.getApp()).get('/health').expect(200);

@@ -27,9 +27,19 @@ describe('the link page words', () => {
       'Open Instar on your iPhone. If you see a list of agents, choose the one for this document.',
       'Tap “Conversations”, then the computer icon at the top right.',
       'Scan the code on this screen.',
-      'If the codes match, confirm with Face ID.',
+      'If the codes match, approve with Face ID. If you see “The keys match.”, turn it on and tap “Link documents only”.',
     ]);
     expect(LINK_WORDS.steps.filter((s) => s.button).map((s) => s.button)).toEqual(['Conversations']);
+  });
+  it('uses the iPhone approval labels on the linking page and camera fallback', () => {
+    const camera = fs.readFileSync(path.resolve(__dirname, '../../site/src/lib/computer-link-fallback.html'), 'utf8');
+    const step = linkStepText(LINK_WORDS.steps[3]);
+    expect(step).toContain('If the codes match, approve with Face ID.');
+    for (const label of ['Codes match — approve with Face ID', 'Approve with Face ID', 'Link documents only']) {
+      const guide = label === 'Link documents only' ? step : LINK_WORDS.bothLead;
+      expect(guide).toContain('“' + label + '”');
+      expect(camera).toContain('<strong>' + label + '</strong>');
+    }
   });
   it('names the list of agents by what it is: the app shows no title over it', () => {
     const camera = fs.readFileSync(path.resolve(__dirname, '../../site/src/lib/computer-link-fallback.html'), 'utf8');
