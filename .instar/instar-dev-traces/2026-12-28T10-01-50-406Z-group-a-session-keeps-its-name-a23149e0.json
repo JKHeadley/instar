@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-a-session-keeps-its-name",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T10:01:50.406Z",
+  "artifactPath": "upgrades/side-effects/group-a-session-keeps-its-name.md",
+  "artifactSha256": "2ce10005fb37fc0fcfae1d0fed4cb97277189ea3e6f4afbcf194b75e2d40ef55",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "tests/unit/session-manager-behavioral.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One function decides which of two written-down names a session starts under. No stored data, access or setting changes, no session is stopped, and a revert restores the old behaviour.",
+  "eli16Path": "upgrades/side-effects/a-session-keeps-its-name.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-session-keeps-its-name.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "01dc750ca49118ad2d83fc2a693afc5bf9c67a89a30da3141afcd6a24216ff4d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T10:01:50.632Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or start is added; the change only chooses the name of a session that starts anyway."
+  }
+}
