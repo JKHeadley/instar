@@ -254,7 +254,7 @@ describe('the order start path hands the brief over as an internal notice (serve
   const block = src.slice(src.indexOf('buildTopicStartPath({'), src.indexOf('buildTopicStartPath({') + 2500);
 
   it('a restart passes no latest message and the brief as internalNotice, silently', () => {
-    expect(block).toContain('respawnSessionForTopic(sessionManager, tg, session, topicId, undefined, topicMemory, undefined, undefined, { silent: true, internalNotice: brief })');
+    expect(block).toContain('respawnSessionForTopic(sessionManager, tg, session, topicId, undefined, topicMemory, undefined, undefined, { internalNotice: brief })');
   });
 
   it('a fresh start passes no latest message and the brief as internalNotice', () => {

@@ -1091,7 +1091,8 @@ export function inboxSections(rows, projects, chiefKey, tree = null) {
 }
 
 /** A project may precede its first loaded message page. Project membership is
- * by conversation key, then by a real parent, then by a known graph group. */
+ * by conversation key, then by a real parent. A Chief child with one card
+ * project on a complete read takes that project before a known graph group. */
 export function projectChatTree(rows, data, hierarchy, chiefKey, sort, source) {
   const projects = trackedProjects(data) || new Map();
   projects.delete(chiefKey);
@@ -1099,6 +1100,7 @@ export function projectChatTree(rows, data, hierarchy, chiefKey, sort, source) {
   const index = new Map(hierarchy);
   const effortRoots = new Map();
   const links = new Map();
+  const chiefChildren = new Map();
   const cards = new Map();
   for (const p of data?.projects || []) {
     const id = p?.conversationKey || p?.key;
@@ -1109,6 +1111,11 @@ export function projectChatTree(rows, data, hierarchy, chiefKey, sort, source) {
       cards.set(c.id, cards.has(c.id) ? null : root);
       const key = UUID.test(c.conversationKey) ? 'app:' + c.conversationKey : c.conversationKey;
       const row = byKey.get(key);
+      // Chief is a real parent but is never a project. Keep the parent for navigation.
+      if (data.complete === true && chiefKey && row?.parent === chiefKey && key !== chiefKey && !projects.has(key)) {
+        const prior = chiefChildren.get(key);
+        chiefChildren.set(key, prior === undefined || prior === root ? root : null);
+      }
       if (row && key !== root && !row.parent && !projects.has(key)) byKey.set(key, { ...row, parent: root });
     }
   }
@@ -1138,7 +1145,8 @@ export function projectChatTree(rows, data, hierarchy, chiefKey, sort, source) {
       if (projects.has(root.key)) break;
     }
     const effort = hierarchy?.get(row.key) || hierarchy?.get(root.key);
-    const group = projects.has(root.key) ? index.get(root.key) : effortRoots.get(effort?.key) || effort;
+    const projectKey = projects.has(root.key) ? root.key : chiefChildren.get(root.key);
+    const group = projectKey ? index.get(projectKey) : effortRoots.get(effort?.key) || effort;
     if (group) index.set(row.key, group);
     else if (root !== row && !visited.has(root.key)) {
       const family = { key: 'family/' + root.key, title: root.title };

@@ -44889,11 +44889,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   });
 
   /**
-   * GET /autonomous-heartbeat — read-only status for the AutonomousProgressHeartbeat
-   * (autonomous-progress-heartbeat spec §Status route). Bearer-auth (inherited),
-   * 503 when dark (the dev-gate left it dark / the silence backstop isn't wired).
-   * `lastEmits` is a ring buffer (last ~50); each `focus` stored here is the
-   * ALREADY-SCRUBBED value (never raw attacker content). Observe-only.
+   * GET /autonomous-heartbeat — read-only status of the message that an autonomous run has stopped.
+   * 503 without Telegram.
    */
   router.get('/autonomous-heartbeat', (_req, res) => {
     const hb = (globalThis as Record<string, unknown>).__instarAutonomousHeartbeat as
@@ -44908,7 +44905,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
               topicId: number;
               at: number;
               minutesSilent: number;
-              focus: string | null;
               dryRun: boolean;
               suppressedReason?: string;
             }>;
@@ -44916,7 +44912,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
       | undefined;
     if (!hb || typeof hb.status !== 'function') {
-      res.status(503).json({ error: 'autonomous-heartbeat not configured (dark on this agent or silence backstop unwired)' });
+      res.status(503).json({ error: 'autonomous-heartbeat not running on this agent' });
       return;
     }
     res.json(hb.status());

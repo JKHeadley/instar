@@ -588,11 +588,12 @@ describe('Fleet autonomous reporting awareness parity', () => {
     const heading = '## Autonomous-run silence backstop (AutonomousProgressHeartbeat)';
     const section = renderedTemplate.split(heading)[1]?.split('\n## ')[0];
     expect(section).toContain('Autonomous-run reporting is live on every machine');
-    expect(section).toContain('30 minutes');
+    expect(section).toContain('speaks only when a run has stopped');
     expect(section).toContain('owner machine');
     expect(section).not.toContain('Ships dark');
     expect(section).not.toContain('hard cap');
-    expect(migratorSource).toContain('Autonomous-run reporting is live on every machine');
+    // The same text word for word, so that an updated agent does not keep the older promise.
+    expect(migratorSource).toContain(section!.trim().replace(/`/g, '\\`'));
   });
 });
 

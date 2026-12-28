@@ -804,9 +804,9 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
   {
     key: 'autonomousHeartbeat',
     prefixes: ['/autonomous-heartbeat'],
-    description: 'AutonomousProgressHeartbeat — a hedged, change-gated, sparse liveness BACKSTOP that posts ONE purely-observational line when an autonomous run has gone silent on the user for a long stretch while its terminal output is STILL changing. NOT the suppressed PromiseBeacon "still on it" filler that HONEST-PROGRESS-MESSAGING removed — it fires only on a long user-silence gate (≥25m) AND a corroborated recent output change (read from ActiveWorkSilenceSentinel\'s already-computed snapshot — a liveness signal, NOT a progress claim), with a per-topic cooldown, a widening per-run backoff + hard cap, and the shared one-voice lease. Signal-only; never gates. Dev-gated dark + dryRun-first → 503 on the fleet.',
+    description: 'Says once in a conversation that its autonomous run has stopped, when its session ended and no restart brought it back. Nothing is sent while the run works. Read-only status; monitoring.autonomousHeartbeat.enabled false turns it off, dryRun true only logs.',
     build: ({ ctx }) => ({
-      enabled: resolveDevAgentGate(ctx.config.monitoring?.autonomousHeartbeat?.enabled, ctx.config),
+      enabled: ctx.config.monitoring?.autonomousHeartbeat?.enabled !== false,
       endpoints: ['GET /autonomous-heartbeat'],
     }),
   },

@@ -183,8 +183,6 @@ export interface AutonomousLivenessReconcilerDeps {
    * duplicate live session appeared. NEVER routes through the revival path.
    */
   settleKill: (topicId: number) => Promise<void>;
-  /** Post one honest self-heal line to the topic. */
-  notifyTopic: (topicId: number, text: string) => Promise<void>;
   /** Raise ONE coalesced attention item (the loop-brake "give up loudly" surface). */
   raiseAggregated: (kind: string, detail: string) => void;
   /** Append one audit entry (logs/autonomous-liveness.jsonl). */
@@ -222,7 +220,6 @@ export interface AutonomousLivenessReconcilerConfig {
   maxPressureBlockedSec?: number;
   allowFreshFallback?: boolean;
   inflightSpawnTtlMs?: number;
-  notifyUser?: boolean;
 }
 
 interface Observation {
@@ -253,7 +250,6 @@ const DEFAULTS = {
   maxPressureBlockedTicks: 10,
   maxPressureBlockedSec: 1_800, // 30m
   allowFreshFallback: false,
-  notifyUser: true,
 } as const;
 
 export class AutonomousLivenessReconciler {
@@ -302,7 +298,6 @@ export class AutonomousLivenessReconciler {
       maxPressureBlockedSec: config.maxPressureBlockedSec ?? DEFAULTS.maxPressureBlockedSec,
       allowFreshFallback: config.allowFreshFallback ?? DEFAULTS.allowFreshFallback,
       inflightSpawnTtlMs: config.inflightSpawnTtlMs ?? respawnTimeoutMs + 30_000,
-      notifyUser: config.notifyUser ?? DEFAULTS.notifyUser,
     };
     this.inflightTtlMs = this.cfg.inflightSpawnTtlMs;
     // Restore durable cap state if provided (so a crash-loop across restarts stays bounded).
@@ -728,7 +723,6 @@ export class AutonomousLivenessReconciler {
         this.respawnTotal += 1;
         this.setCondition(topicId, 'turn-revived', now);
         this.deps.audit({ ts: new Date(now).toISOString(), event: 'idle-turn-revived', topicId });
-        if (this.cfg.notifyUser) void this.deps.notifyTopic(topicId, 'My autonomous run had reached a completed turn while work remained, so I started a fresh continuation session.').catch(() => {});
         this.observed.delete(topicId);
         return true;
       } catch (err) {
@@ -867,18 +861,6 @@ export class AutonomousLivenessReconciler {
         topicId,
         remainingSeconds: run.remainingSeconds,
       });
-      if (this.cfg.notifyUser) {
-        void this.deps
-          .notifyTopic(
-            topicId,
-            `I noticed my run here had no live session and brought it back — picking it up.`,
-          )
-          .catch(() => {
-            /* @silent-fallback-ok — the self-heal notice is best-effort; a send
-               failure must never endanger the reconcile (the run is already alive,
-               which is the goal — a missed courtesy line is not a regression). */
-          });
-      }
       // Reset debounce after a successful respawn; the next tick re-evaluates liveness.
       this.observed.delete(topicId);
       return true;

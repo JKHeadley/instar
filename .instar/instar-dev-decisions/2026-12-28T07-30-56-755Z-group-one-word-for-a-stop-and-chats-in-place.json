@@ -1,0 +1,218 @@
+{
+  "ts": "2026-12-28T07:30:56.755Z",
+  "slug": "group-one-word-for-a-stop-and-chats-in-place",
+  "headCommit": "ce044864139b16a6b737d1d092454f168e17584c",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/durableSecretScrub.ts matches SecretDrop / never-on-disk invariant",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 17,
+  "loc": 872,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "src/commands/server.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/durableSecretScrub.ts",
+      "src/core/types.ts",
+      "src/data/state-coherence-registry.json",
+      "src/messaging/userNotices.ts",
+      "src/monitoring/AutonomousLivenessReconciler.ts",
+      "src/monitoring/AutonomousProgressHeartbeat.ts",
+      "src/monitoring/ReapNotifier.ts",
+      "src/monitoring/sentinelWiring.ts",
+      "src/scaffold/templates.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/routes.ts",
+      "src/monitoring/autonomousHeartbeatScrub.ts"
+    ],
+    "addedLines": 286,
+    "deletedLines": 586
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c87c1e2a7fd58f782981d9b35247457beb00f0e716bd9daace351670cc76d0e5",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One check that exists says less, and one list that exists looks at the cards; no timer, store or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T07-30-23-128Z-group-one-word-for-a-stop-and-chats-in-place-1e63909f.json",
+      "hash": "473e725d7c25d82b0e72046ae217fc35b390edf8",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-word-for-a-stop-and-chats-in-place.md",
+      "hash": "8f21ebafd8c2bcc518e2e3d98c025881d936b14a",
+      "stagedHash": "8f21ebafd8c2bcc518e2e3d98c025881d936b14a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 103
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 442
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 717
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "ef3b4de9815525a634f6d450ceb336db342622fd",
+        "stagedBlob": "4a4e6bc80e203f110b0faae86754e88bdf7d8a24"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 37,
+        "deleted": 127,
+        "baseBlob": "0931da60ad55ed810b75220b302752ce0d1c2c99",
+        "stagedBlob": "b54a96ae21423630105a442e1a09c0a45f4d6660"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 4,
+        "deleted": 6,
+        "baseBlob": "97a9b520e21cfbfbc5f4ec262e21f7c97b7b9679",
+        "stagedBlob": "018a7e74229b115d00ea6da2fab949337ddab1d4"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 26,
+        "deleted": 26,
+        "baseBlob": "9e42543fc79856f692143848c76120de0acac49f",
+        "stagedBlob": "667382205c9c5e201f6e50280950044b1c51fee0"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 6,
+        "baseBlob": "99869850a730074e584abc7a5886fd641e708e32",
+        "stagedBlob": "3d6cda02da0b0a657cb372004559063b2440d3af"
+      },
+      {
+        "path": "src/core/durableSecretScrub.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1c569271475e611eca43c55821be943db2f1503f",
+        "stagedBlob": "35d8e76409089a2e1d45288b22ff683793cf37cf"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 5,
+        "deleted": 14,
+        "baseBlob": "5b5af0cb3c52a5eeb4b0a22049a284f2cdc86956",
+        "stagedBlob": "94eb524d84d950fa9f388bb273ed2d8fddc3ac23"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "7ca0ad615043cf2ccd5494f68c61cc9c824ddd71",
+        "stagedBlob": "ab2abddc5fa04ba04f6b0cdcdfc56e4ea6b0a730"
+      },
+      {
+        "path": "src/messaging/userNotices.ts",
+        "added": 13,
+        "deleted": 3,
+        "baseBlob": "0aad8de8189e9ea3243426828ba09a161ac16ef0",
+        "stagedBlob": "cac3e6c0d2a417dd896fc6c2c615c7031bb58def"
+      },
+      {
+        "path": "src/monitoring/AutonomousLivenessReconciler.ts",
+        "added": 0,
+        "deleted": 18,
+        "baseBlob": "604941b5119595db4bb357b12d1ec4609769e59f",
+        "stagedBlob": "c4cc7fba1f8a7eafcc7c43c6faa3cad7e0eda292"
+      },
+      {
+        "path": "src/monitoring/AutonomousProgressHeartbeat.ts",
+        "added": 145,
+        "deleted": 251,
+        "baseBlob": "eb0be60d97999eb3dd0daf4ac9942c1e17327ec4",
+        "stagedBlob": "471e4d8d174908b378854763b670719347c5ebba"
+      },
+      {
+        "path": "src/monitoring/ReapNotifier.ts",
+        "added": 38,
+        "deleted": 12,
+        "baseBlob": "0e74aec6c1d3c9cc8a3e3b4e31658269f935c9ee",
+        "stagedBlob": "2c4a6ca9a3b0ac0482c3997ba06f770223179f6f"
+      },
+      {
+        "path": "src/monitoring/autonomousHeartbeatScrub.ts",
+        "added": 0,
+        "deleted": 90,
+        "baseBlob": "4dd29b7d4f48d3e9d46b6ca94e20ad057e82a212",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/monitoring/sentinelWiring.ts",
+        "added": 0,
+        "deleted": 19,
+        "baseBlob": "ef831d7d821f1803f20d0fd747407b143dd0866f",
+        "stagedBlob": "c27b6a321bd2d15e940e57a4c482f36a1541bbbb"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "fa466f19fdc50156362c53778d15ca304d2320e1",
+        "stagedBlob": "62a103850122cc73a89c8e0dcd93928440c871ae"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "8b830e6277ef5432502cb7ffb82c3208b961ffa6",
+        "stagedBlob": "aad905e4d30527738c640d9ff66f9d156867663d"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 3,
+        "deleted": 7,
+        "baseBlob": "19a06e71c20f4b9d35b44cde43db5ae1b0c708d5",
+        "stagedBlob": "ec392138fc3e1ee519c8a1e03c053f63d8053110"
+      }
+    ]
+  }
+}

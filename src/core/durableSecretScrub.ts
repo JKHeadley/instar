@@ -6,7 +6,7 @@
  *
  * WHY this module exists (spec §2, round-1 MATERIAL finding): "the existing
  * scrubber" was ≥3 diverged inline copies — `scrubSecrets` (src/monitoring/
- * scrubSecrets.ts), `autonomousHeartbeatScrub` (src/monitoring/), and
+ * scrubSecrets.ts), one of the autonomous heartbeat (gone since), and
  * `SecretRedactor.BUILTIN_PATTERNS` (src/core/) — already drifted on the
  * Anthropic key prefix (`sk-ant-api…` vs `sk-ant-…`). Building a FOURTH copy for
  * the durable-output safety floor would bake Class-1 drift into the floor

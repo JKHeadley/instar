@@ -4520,16 +4520,10 @@ export class PostUpdateMigrator {
   }
 
   /**
-   * Backfill the AutonomousProgressHeartbeat config defaults into an EXISTING
-   * agent's config.json (Migration Parity item 2 + the spec's §Migration parity).
-   * Writes ONLY `dryRun` / `silenceThresholdMinutes` / `tickIntervalMs` /
-   * `maxHeartbeatsPerRun` / `recentOutputChangeWindowMs` with existence checks —
-   * it must NEVER write `enabled` (that would pin existing dev agents DARK and
-   * defeat the resolveDevAgentGate dev-gate). Idempotent (marker + per-key
-   * existence-checked; operator overrides preserved). Pairs with the CLAUDE.md
-   * section added in migrateClaudeMd and the framework-shadow marker carried by
-   * migrateFrameworkShadowCapabilities (the new CLAUDE.md heading is copied into
-   * any framework-shadow CLAUDE.md automatically by that pass).
+   * Older versions wrote a block for `monitoring.autonomousHeartbeat` with `dryRun: true` into every agent's
+   * config.json. The setting is obeyed again, so exactly that written block is removed once: left in place it would
+   * silence the one message that a run has stopped. A block that differs anywhere is the owner's and stays. A block
+   * left at the written values cannot be told from a choice. Also backfills `throughputFloor`, once.
    */
   private migrateAutonomousHeartbeatDefaults(result: MigrationResult): void {
     const configPath = path.join(this.config.stateDir, 'config.json');
@@ -4548,7 +4542,9 @@ export class PostUpdateMigrator {
 
     const migrations = (config._instar_migrations ?? []) as string[];
     const marker = 'autonomous-heartbeat-defaults';
-    if (migrations.some(m => m.startsWith(marker))) {
+    const retired = 'autonomous-heartbeat-written-default-removed';
+    const backfillDone = migrations.some(m => m.startsWith(marker));
+    if (migrations.some(m => m.startsWith(retired)) && backfillDone) {
       result.skipped.push('autonomous-heartbeat-defaults: already migrated');
       return;
     }
@@ -4569,21 +4565,25 @@ export class PostUpdateMigrator {
     };
 
     const monitoring = ensureObj(config, 'monitoring');
-    const hb = ensureObj(monitoring, 'autonomousHeartbeat');
-    // NEVER write `enabled` — the dev-gate (resolveDevAgentGate) decides it.
-    setIfAbsent(hb, 'dryRun', true, 'monitoring.autonomousHeartbeat.dryRun');
-    setIfAbsent(hb, 'silenceThresholdMinutes', 25, 'monitoring.autonomousHeartbeat.silenceThresholdMinutes');
-    setIfAbsent(hb, 'tickIntervalMs', 60_000, 'monitoring.autonomousHeartbeat.tickIntervalMs');
-    setIfAbsent(hb, 'maxHeartbeatsPerRun', 6, 'monitoring.autonomousHeartbeat.maxHeartbeatsPerRun');
-    setIfAbsent(hb, 'recentOutputChangeWindowMs', 300_000, 'monitoring.autonomousHeartbeat.recentOutputChangeWindowMs');
+    if (!migrations.some(m => m.startsWith(retired))) {
+      const written: Record<string, unknown> = {
+        dryRun: true, silenceThresholdMinutes: 25, tickIntervalMs: 60_000, maxHeartbeatsPerRun: 6, recentOutputChangeWindowMs: 300_000,
+      };
+      // `enabled: true` is today's default, which another step of the same update may already have added.
+      const { enabled, ...block } = (monitoring.autonomousHeartbeat ?? {}) as Record<string, unknown>;
+      if ((enabled === undefined || enabled === true) && Object.keys(block).length === Object.keys(written).length
+        && Object.keys(written).every((key) => block[key] === written[key])) {
+        delete monitoring.autonomousHeartbeat;
+        result.upgraded.push('autonomous-heartbeat-defaults: removed our own written dryRun default; a run that stops says so once again');
+      } else if (block.dryRun === true) {
+        result.upgraded.push('autonomous-heartbeat-defaults: the message that a run has stopped is off here because monitoring.autonomousHeartbeat.dryRun is true; false turns it on');
+      }
+      migrations.push(`${retired}-${new Date().toISOString()}`);
+    }
     const throughputFloor = ensureObj(monitoring, 'throughputFloor');
     setIfAbsent(throughputFloor, 'flatlineMs', 4_500_000, 'monitoring.throughputFloor.flatlineMs');
     setIfAbsent(throughputFloor, 'tickMs', 900_000, 'monitoring.throughputFloor.tickMs');
-    // Defensive: an operator who hand-disabled by writing `enabled:false` keeps
-    // it; we never ADD enabled, but we must not strip an explicit operator value.
-
-    const now = new Date().toISOString();
-    migrations.push(`${marker}-${now}`);
+    if (!backfillDone) migrations.push(`${marker}-${new Date().toISOString()}`);
     config._instar_migrations = migrations;
     try {
       fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
@@ -4593,7 +4593,7 @@ export class PostUpdateMigrator {
     }
 
     if (backfilled.length > 0) {
-      result.upgraded.push(`autonomous-heartbeat-defaults: backfilled ${backfilled.join(', ')} (existence-checked, NEVER enabled — dev-gate decides)`);
+      result.upgraded.push(`autonomous-heartbeat-defaults: backfilled ${backfilled.join(', ')} (existence-checked)`);
     } else {
       result.skipped.push('autonomous-heartbeat-defaults: all keys already present (marker set)');
     }
@@ -13625,10 +13625,10 @@ setTimeout(() => process.exit(0), 2000);
     // agents as well as the newly generated section above.
     const runReportingHeading = '## Autonomous-run silence backstop (AutonomousProgressHeartbeat)';
     const reportingStart = content.indexOf(runReportingHeading);
-    if (reportingStart >= 0 && !content.includes('Autonomous-run reporting is live on every machine')) {
+    if (reportingStart >= 0 && !content.includes('Autonomous-run reporting is live on every machine and speaks only when a run has stopped')) {
       const nextHeading = content.indexOf('\n## ', reportingStart + runReportingHeading.length);
       const reportingEnd = nextHeading < 0 ? content.length : nextHeading;
-      const newSection = `${runReportingHeading}\n\nAutonomous-run reporting is live on every machine. After 30 minutes without a message, the owner machine posts a brief status. Recent session output is described as observed activity, not task progress. A paused run, suspended move, missing session, or missing output is reported plainly rather than going silent. Messages use a durable per-run cooldown and the shared one-voice lease; a normal outbound message resets the silence clock. The legacy monitoring.autonomousHeartbeat enabled, dryRun, silenceThresholdMinutes, and maxHeartbeatsPerRun settings no longer suppress these reports. See GET /autonomous-heartbeat for the local reporter status.\n`;
+      const newSection = `${runReportingHeading}\n\nAutonomous-run reporting is live on every machine and speaks only when a run has stopped. A working run sends its own news; being alive without news is never a message. If the session of an open run ended and no restart brought it back (10 minutes as a rule, 40 while a restart is being tried), the owner machine says so once in the conversation, in plain words. It speaks again only after the run was alive in between; a pause somebody asked for is not announced. A restarted session says nothing about itself: the answer shows it. \`monitoring.autonomousHeartbeat.enabled: false\` turns the message off and \`dryRun: true\` only logs it, without a restart. See GET /autonomous-heartbeat.\n`;
       content = content.slice(0, reportingStart) + newSection + content.slice(reportingEnd);
       patched = true;
       result.upgraded.push('CLAUDE.md: updated autonomous-run reporting contract');

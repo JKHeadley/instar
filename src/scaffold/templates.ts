@@ -2196,7 +2196,7 @@ Progress monitoring must not manufacture user-facing narration. These systems ar
 
 ## Autonomous-run silence backstop (AutonomousProgressHeartbeat)
 
-Autonomous-run reporting is live on every machine. After 30 minutes without a message, the owner machine posts a brief status. Later updates use a widening cooldown capped at 90 minutes. Recent session output is described as observed activity, not task progress. A paused run, suspended move, missing session, or missing output is reported plainly rather than going silent. Messages use a durable per-run cooldown and the shared one-voice lease; a normal outbound message resets the silence clock. The legacy monitoring.autonomousHeartbeat enabled, dryRun, silenceThresholdMinutes, and maxHeartbeatsPerRun settings no longer suppress these reports. See GET /autonomous-heartbeat for the local reporter status.
+Autonomous-run reporting is live on every machine and speaks only when a run has stopped. A working run sends its own news; being alive without news is never a message. If the session of an open run ended and no restart brought it back (10 minutes as a rule, 40 while a restart is being tried), the owner machine says so once in the conversation, in plain words. It speaks again only after the run was alive in between; a pause somebody asked for is not announced. A restarted session says nothing about itself: the answer shows it. \`monitoring.autonomousHeartbeat.enabled: false\` turns the message off and \`dryRun: true\` only logs it, without a restart. See GET /autonomous-heartbeat.
 
 ## Autonomous Throughput Floor
 

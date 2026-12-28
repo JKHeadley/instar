@@ -56,7 +56,6 @@ function liveReconciler(): AutonomousLivenessReconciler {
     claimInflight: () => true,
     releaseClaim: () => {},
     settleKill: async () => {},
-    notifyTopic: async () => {},
     raiseAggregated: () => {},
     audit: () => {},
   };
@@ -88,7 +87,7 @@ describe('GET /autonomous/liveness (integration)', () => {
       resolveResumeUuid: () => 'uuid', resolveCwd: () => t.tmpDir, bindingUnambiguous: () => true,
       respawn: async () => {},
       recoverIdle: async ({ topicId }) => { recovered.push(topicId); idle.delete(topicId); return true; },
-      claimInflight: () => true, releaseClaim: () => {}, settleKill: async () => {}, notifyTopic: async () => {},
+      claimInflight: () => true, releaseClaim: () => {}, settleKill: async () => {},
       raiseAggregated: () => {}, audit: () => {},
     };
     const reconciler = new AutonomousLivenessReconciler(deps, { enabled: true, dryRun: false, debounceTicks: 1, debounceWindowSec: 0 });

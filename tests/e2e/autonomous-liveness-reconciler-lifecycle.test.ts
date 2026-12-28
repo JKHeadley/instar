@@ -86,7 +86,6 @@ function liveReconciler(k: Knobs, now: { v: number }): AutonomousLivenessReconci
     claimInflight: () => true,
     releaseClaim: () => {},
     settleKill: async () => {},
-    notifyTopic: async () => {},
     raiseAggregated: () => {},
     audit: () => {},
   };
@@ -292,7 +291,7 @@ describe('AutonomousLivenessReconciler lifecycle (e2e)', () => {
       pressureTier: () => 'normal', inflightSpawnStatus: () => ({ state: 'none' }),
       resolveResumeUuid: () => 'u', resolveCwd: () => '/x', bindingUnambiguous: () => true,
       respawn: async ({ topicId }) => { k.respawned.push(topicId); }, claimInflight: () => true,
-      releaseClaim: () => {}, settleKill: async () => {}, notifyTopic: async () => {},
+      releaseClaim: () => {}, settleKill: async () => {},
       raiseAggregated: (kind) => aggregated.push({ kind }), audit: () => {},
     };
     const r = new AutonomousLivenessReconciler(deps, { enabled: true, dryRun: false, respawnCapPerWindow: 2, respawnCapWindowSec: 3600, debounceTicks: 1, debounceWindowSec: 0 });

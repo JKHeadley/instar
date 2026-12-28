@@ -1,26 +1,25 @@
 ---
 title: Autonomous Liveness Backstops
-description: The two structural guards that keep a long autonomous run legible and alive — AutonomousProgressHeartbeat ("alive but quiet") and AutonomousLivenessReconciler ("dead but marked active").
+description: The two structural guards that keep a long autonomous run legible and alive — AutonomousProgressHeartbeat (says once that a run stopped) and AutonomousLivenessReconciler (starts a dead run again).
 ---
 
-A long autonomous run can fail the user in two distinct ways that look identical
-from the outside (silence). Two complementary background guards close both —
-each ships dark on the fleet (dev-agent gate) and dryRun-first on a development
-agent.
+When the session of an autonomous run ends early, two background guards work one
+after the other: the reconciler tries to start the run again, and only when that
+does not bring it back is the person told, once.
 
-## AutonomousProgressHeartbeat — "alive but quiet"
+## AutonomousProgressHeartbeat — "it has stopped"
 
 `AutonomousProgressHeartbeat` (`src/monitoring/AutonomousProgressHeartbeat.ts`)
-is a hedged, change-gated, sparse liveness backstop. When an autonomous run has
-gone silent to the user for a long stretch **while its terminal output is still
-moving**, it posts ONE purely-observational line ("I haven't posted here in a
-while — last observed activity was …"). It never claims "still working", never
-fires on a bare timer, and is bounded by a long user-silence gate + a
-corroborated recent output change + a per-topic cooldown + a widening per-run
-backoff + a hard per-run cap + the shared one-voice lease. Signal-only.
+sends one plain message when the session of an open run ended and no restart
+brought it back: what happened, that nothing is being done, and that writing
+anything starts the work again. It waits 10 minutes, or 40 while a restart is
+still being tried, and until the last message to the person is 30 minutes old.
+It speaks again only after the run was alive in between, also across a restart
+of the server. A working run is never reported on, however quiet it is, and a
+pause somebody asked for is not announced.
 
-- Read surface: `GET /autonomous-heartbeat` (503 when dark).
-- Config: `monitoring.autonomousHeartbeat` (`enabled` omitted → dev-gate decides; `dryRun` defaults true).
+- Read surface: `GET /autonomous-heartbeat` (503 without Telegram).
+- Config: `monitoring.autonomousHeartbeat` (`enabled` defaults true; `dryRun` true only logs), read at every check.
 
 ## AutonomousLivenessReconciler — "dead but marked active"
 
@@ -28,8 +27,7 @@ backoff + a hard per-run cap + the shared one-voice lease. Signal-only.
 is a level-triggered control loop (the Kubernetes-reconciler pattern): it
 continuously compares desired state (a run whose state file says active with time
 remaining) against actual state (a live session is executing it) and converges by
-respawning the orphaned run. It is the twin of the heartbeat — the heartbeat
-covers "alive but quiet"; the reconciler covers the worse "gone, but the records
+respawning the orphaned run. It says nothing to the person. It covers "gone, but the records
 say I'm here" (the 2026-06-16 incident, where a topic-lookup returned null at the
 reap instant and the active run silently died).
 

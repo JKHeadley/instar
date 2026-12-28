@@ -1,33 +1,19 @@
 /**
- * AutonomousProgressHeartbeat — a hedged, change-gated, sparse liveness BACKSTOP
- * for an autonomous run that has gone silent on the user for a long stretch
- * while its terminal output is STILL changing.
+ * AutonomousProgressHeartbeat: says ONCE that an autonomous run has stopped, and nothing else.
  *
- * Spec: docs/specs/autonomous-progress-heartbeat.md (ELI16: .eli16.md).
- *
- * The incident this closes (2026-06-16, topic 12476): during a 24h autonomous
- * run the agent finished a milestone, said "PR is armed", then went heads-down
- * for ~an hour fixing CI — real work the whole time, but emitted ZERO
- * user-facing message. An hour of silence is indistinguishable from a stall.
- *
- * This is NOT the suppressed PromiseBeacon §B1 "still on it, no new output"
- * filler (HONEST-PROGRESS-MESSAGING removed that). It is a structurally higher
- * bar: it fires ONLY on a LONG user-silence gate (≥25m) AND a corroborated
- * recent output change (read from ActiveWorkSilenceSentinel's already-computed
- * `lastOutputAt` snapshot — predicate #8 captures NOTHING of its own), with
- * purely-observational wording, a per-topic cooldown, a widening per-run backoff
- * + hard cap, and the shared one-voice ProxyCoordinator lease.
- *
- * The fleet wiring uses guaranteedReporting: output evidence determines honest
- * wording, while missing output, a missing session, and a paused local record
- * still produce a bounded status message. The old gated mode remains for
- * compatibility with direct callers. This component never blocks a run.
+ * A run that works reports its own news. This component only speaks when the run is still open but no
+ * session on this machine serves its conversation any more, a restart had its chance, and nobody was told.
+ * It may speak again only after the run was alive in between. Being alive without news is never a message.
+ * Spec: docs/specs/autonomous-progress-heartbeat.md. This component never blocks a run.
  */
 
 import { EventEmitter } from 'node:events';
 import { DegradationReporter } from './DegradationReporter.js';
 import type { ProxyCoordinator } from './ProxyCoordinator.js';
-import { scrubFocus } from './autonomousHeartbeatScrub.js';
+import { reportableAutonomousJobs } from '../core/AutonomousSessions.js';
+import { resolveLocalTopicSessions, type LocalTopicSessionRecord } from './localTopicSessions.js';
+import { MAX_SEPARATE_NOTICES, STOPPED_EARLY_TEXT } from './ReapNotifier.js';
+import { RUN_MOVE_UNFINISHED_NOTICE, RUN_STOPPED_NOTICE } from '../messaging/userNotices.js';
 import type {
   AutonomousHeartbeatRunState,
   AutonomousHeartbeatRunStateStoreLike,
@@ -36,30 +22,45 @@ import type {
 // ─── Config & types ─────────────────────────────────────────────────────────
 
 export interface AutonomousHeartbeatConfig {
-  /** Fleet reporting contract: observe every local autonomous run, including pauses. */
-  guaranteedReporting?: boolean;
-  /** Master switch (resolved by the dev-gate; refreshed at each tick). */
+  /** Off only when explicitly false; read again at each tick. */
   enabled?: boolean;
-  /** dryRun: log the intended heartbeat instead of sending. Default true. */
+  /** true: log the message instead of sending it. Default false. */
   dryRun?: boolean;
-  /** User-silence gate, in minutes. Default 25, floor-clamped to ~5. */
+  /** No message within this many minutes of our last one. Default 30, at least 5. */
   silenceThresholdMinutes?: number;
-  /** Tick cadence, ms. Default 60_000, floor-clamped to ~30_000. */
+  /** Tick cadence, ms. Default 60_000, at least 30_000. */
   tickIntervalMs?: number;
-  /** Hard per-run heartbeat cap. Default 6. */
-  maxHeartbeatsPerRun?: number;
-  /** How recently the shared snapshot's lastOutputAt must have advanced. Default 5m. */
-  recentOutputChangeWindowMs?: number;
 }
 
 /** A topic with a live autonomous run, surfaced for the per-topic predicate. */
 export interface ActiveAutonomousRun {
   topicId: number;
+  /** Somebody asked for the pause, so nobody has to be told. */
   paused?: boolean;
-  /** The tmux session bound to the topic (for #4 alive + #8 snapshot lookup). */
+  /** The running session that serves the topic, under whatever name; else the one on record. */
   sessionName: string | null;
   /** Seconds remaining on a bounded run; zero for unbounded or expired paused runs. */
   remainingSeconds: number;
+}
+
+/**
+ * The open runs, each with the session that serves its topic. The topic may still name a closed session while
+ * another one does the work: the running sessions are asked first, and one clear match corrects the topic's record.
+ */
+export function openRunsWithSession(stateDir: string, running: readonly LocalTopicSessionRecord[], topics: {
+  getTopicForSession: (sessionName: string) => number | null;
+  getSessionForTopic: (topicId: number) => string | null;
+  registerTopicSession: (topicId: number, sessionName: string) => void;
+}): ActiveAutonomousRun[] {
+  const { sessions } = resolveLocalTopicSessions(running, (name) => topics.getTopicForSession(name),
+    (topicId) => topics.getSessionForTopic(topicId), (topicId, name) => topics.registerTopicSession(topicId, name));
+  const out: ActiveAutonomousRun[] = [];
+  for (const { job, remainingSeconds } of reportableAutonomousJobs(stateDir)) {
+    const topicId = Number(job.topic);
+    if (job.topic == null || !Number.isFinite(topicId)) continue;
+    out.push({ topicId, sessionName: sessions.get(topicId) ?? topics.getSessionForTopic(topicId) ?? null, remainingSeconds, paused: job.paused });
+  }
+  return out;
 }
 
 /** Run-state markers (predicate #2 mid-move + #3 warmup). */
@@ -78,6 +79,7 @@ export interface OutboundHistoryEntry {
   fromUser: boolean;
   /** epoch ms of the entry. */
   at: number;
+  text?: string;
 }
 
 export interface AutonomousHeartbeatDeps {
@@ -97,18 +99,12 @@ export interface AutonomousHeartbeatDeps {
   isSessionAlive: (sessionName: string) => boolean;
   /** Predicate #5: the topic's recent outbound history (most-recent first or any order). */
   getTopicHistory: (topicId: number) => OutboundHistoryEntry[];
-  /**
-   * Predicate #8: ActiveWorkSilenceSentinel's ALREADY-COMPUTED lastOutputAt for
-   * a session (the shared OutputActivityTracker snapshot — NOT a capture). Return
-   * the lastOutputAt epoch ms, or null/undefined when the snapshot is unavailable
-   * or the session is absent (fails CLOSED — never an own capture).
-   */
-  getSharedLastOutputAt: (sessionName: string) => number | null | undefined;
-  /**
-   * The matching topic's one-line `focus` from ParallelActivityIndex.activities().
-   * Indexed by topic ONCE per tick by the caller. Null when unavailable.
-   */
-  getFocusForTopic: (topicId: number) => string | null;
+  /** True while the part that restarts dead runs is still at it for this topic. */
+  restartPending?: (topicId: number) => boolean;
+  /** Several stops in ONE message in the main conversation, naming each. */
+  tellTogether?: (topicIds: number[]) => Promise<void>;
+  /** When the notifier last told, there or in the main conversation, that this conversation's session was ended. */
+  toldAt?: (topicId: number) => number | null;
   /** Predicate #9: the shared one-voice lease. */
   proxyCoordinator: ProxyCoordinator;
   /** The SAME canonical funnel PromiseBeacon uses (POST /telegram/reply/:topicId). */
@@ -133,39 +129,36 @@ export interface HeartbeatEmit {
   topicId: number;
   at: number;
   minutesSilent: number;
-  /** The ALREADY-SCRUBBED focus (never raw attacker content), or null when generic. */
-  focus: string | null;
   dryRun: boolean;
   /** Set when this record is a SUPPRESSION (no emit) rather than an emit. */
   suppressedReason?: string;
 }
 
 const DEFAULTS = {
-  silenceThresholdMinutes: 25,
+  silenceThresholdMinutes: 30,
   silenceThresholdFloorMinutes: 5,
   tickIntervalMs: 60_000,
   tickIntervalFloorMs: 30_000,
-  maxHeartbeatsPerRun: 6,
-  recentOutputChangeWindowMs: 5 * 60_000,
 };
 
-/** Widening per-run backoff (minutes). Floor = silenceThresholdMinutes; the
- *  ladder widens 25→40→60→90 (then holds at the last value, capped by the
- *  per-run budget). */
-const BACKOFF_LADDER_MINUTES = [25, 40, 60, 90];
+/** A restart has its chance first: this long as a rule, and this long while one is still being tried. */
+const DOWN_BEFORE_TELLING_MS = 10 * 60_000;
+const DOWN_WHILE_RESTARTING_MS = 40 * 60_000;
 
 type RunState = AutonomousHeartbeatRunState;
+
+/** A stop that is to be told now. */
+interface DueStop { topicId: number; state: RunState; text: string; minutesSilent: number }
 
 export class AutonomousProgressHeartbeat extends EventEmitter {
   private cfg: {
     enabled: boolean;
     dryRun: boolean;
-    guaranteedReporting: boolean;
     silenceThresholdMs: number;
     tickIntervalMs: number;
-    maxHeartbeatsPerRun: number;
-    recentOutputChangeWindowMs: number;
   };
+  /** Since when each stopped run is seen without a session. */
+  private readonly downSince = new Map<string, number>();
   private readonly runState = new Map<string, RunState>();
   private readonly lastEmits: HeartbeatEmit[] = [];
   private static readonly LAST_EMITS_CAP = 50;
@@ -191,13 +184,6 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
     const configuredTickMs = typeof raw.tickIntervalMs === 'number' && Number.isFinite(raw.tickIntervalMs)
       ? raw.tickIntervalMs
       : DEFAULTS.tickIntervalMs;
-    const configuredMax = typeof raw.maxHeartbeatsPerRun === 'number' && Number.isFinite(raw.maxHeartbeatsPerRun)
-      ? Math.max(0, Math.floor(raw.maxHeartbeatsPerRun))
-      : DEFAULTS.maxHeartbeatsPerRun;
-    const configuredOutputWindowMs = typeof raw.recentOutputChangeWindowMs === 'number'
-      && Number.isFinite(raw.recentOutputChangeWindowMs)
-      ? Math.max(0, raw.recentOutputChangeWindowMs)
-      : DEFAULTS.recentOutputChangeWindowMs;
     const silenceMin = Math.max(
       DEFAULTS.silenceThresholdFloorMinutes,
       configuredSilenceMinutes,
@@ -207,20 +193,16 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
       configuredTickMs,
     );
     return {
-      enabled: raw.enabled === true,
-      // default true: dryRun unless explicitly false (the graduated-rollout ladder).
-      dryRun: raw.dryRun !== false,
+      enabled: raw.enabled !== false,
+      dryRun: raw.dryRun === true,
       silenceThresholdMs: silenceMin * 60_000,
       tickIntervalMs: tickMs,
-      maxHeartbeatsPerRun: configuredMax,
-      recentOutputChangeWindowMs: configuredOutputWindowMs,
-      guaranteedReporting: raw.guaranteedReporting === true,
     };
   }
 
   start(): void {
-    if (!this.cfg.enabled || this.tickHandle) return;
-    this.armTimer();
+    // Also when switched off: the setting is read at each tick, so switching it on needs no restart.
+    if (!this.tickHandle) this.armTimer();
   }
 
   private armTimer(): void {
@@ -241,6 +223,7 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
       this.tickHandle = null;
     }
     this.runState.clear();
+    this.downSince.clear();
     this.armedTickIntervalMs = 0;
   }
 
@@ -248,11 +231,8 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
   status(): {
     enabled: boolean;
     dryRun: boolean;
-    guaranteedReporting: boolean;
     silenceThresholdMinutes: number;
     tickIntervalMs: number;
-    maxHeartbeatsPerRun: number;
-    recentOutputChangeWindowMs: number;
     persistenceConfigured: boolean;
     persistenceHealthy: boolean;
     persistenceErrorAt: number;
@@ -263,11 +243,8 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
     return {
       enabled: this.cfg.enabled,
       dryRun: this.cfg.dryRun,
-      guaranteedReporting: this.cfg.guaranteedReporting,
       silenceThresholdMinutes: Math.round(this.cfg.silenceThresholdMs / 60_000),
       tickIntervalMs: this.cfg.tickIntervalMs,
-      maxHeartbeatsPerRun: this.cfg.maxHeartbeatsPerRun,
-      recentOutputChangeWindowMs: this.cfg.recentOutputChangeWindowMs,
       persistenceConfigured: this.deps.runStateStore != null,
       persistenceHealthy: this.persistenceHealthy,
       persistenceErrorAt: this.persistenceErrorAt,
@@ -304,13 +281,20 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
       const runs = this.deps.listActiveAutonomousRuns();
       this.topicsConsidered = runs.length;
       const activeRunIds = new Set<string>();
+      const due: DueStop[] = [];
       for (const run of runs) {
         const markers = this.deps.getRunMarkers(run.topicId);
         if (markers?.runId) activeRunIds.add(markers.runId);
-        await this.evaluateTopic(run, now, markers);
+        const stop = this.evaluateTopic(run, now, markers);
+        if (stop) due.push(stop);
       }
+      if (due.length > MAX_SEPARATE_NOTICES && this.deps.tellTogether) await this.tell(due, now);
+      else for (const stop of due) await this.tellAlone(stop, now);
       for (const runId of [...this.runState.keys()]) {
         if (!activeRunIds.has(runId)) this.runState.delete(runId);
+      }
+      for (const runId of [...this.downSince.keys()]) {
+        if (!activeRunIds.has(runId)) this.downSince.delete(runId);
       }
       this.retainActiveRuns(activeRunIds, now);
     } finally {
@@ -318,213 +302,138 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
     }
   }
 
-  /**
-   * The per-topic predicate, evaluated strictly cheapest-first, short-circuiting
-   * on the first failure. Predicate #1 (run active) is implied by `run` being in
-   * the active set. Predicates are in-memory reads except the bounded durable
-   * run-throttle lookup, which is cached after first access for the tick/process.
-   */
-  private async evaluateTopic(run: ActiveAutonomousRun, now: number, markers: RunMarkers | null): Promise<void> {
+  /** The stop to tell for this run, or null when there is nothing to say. */
+  private evaluateTopic(run: ActiveAutonomousRun, now: number, markers: RunMarkers | null): DueStop | null {
     const topicId = run.topicId;
 
     const localOwner = this.deps.isLocalTopicOwner?.(topicId) ?? null;
-    if (this.cfg.guaranteedReporting && localOwner === false) {
+    if (localOwner === false) {
       this.recordSuppressed(topicId, now, 'owned-by-another-machine');
-      return;
+      return null;
     }
 
     if (this.deps.cosSuppress) {
       let cos: string | null = null;
       try { cos = this.deps.cosSuppress(topicId); } catch { /* @silent-fallback-ok: a throwing Chief of Staff dep leaves the heartbeat unchanged */ cos = null; }
-      if (cos) { this.recordSuppressed(topicId, now, 'cos-lease-expired'); return; }
+      if (cos) { this.recordSuppressed(topicId, now, 'cos-lease-expired'); return null; }
     }
-    // #2 Not mid-handoff + #3 destination warmup elapsed (markers fail closed).
     if (!markers || !markers.runId || markers.stopped) {
       this.recordSuppressed(topicId, now, 'run-markers-unreadable');
-      return;
+      return null;
     }
-    if (markers.movedTo && !(markers.moveSuspended && this.cfg.guaranteedReporting && localOwner === true)) {
+    if (markers.movedTo && !(markers.moveSuspended && localOwner === true)) {
       this.recordSuppressed(topicId, now, 'mid-move-marker');
-      return;
+      return null;
     }
-    if (markers.moveSuspended && !this.cfg.guaranteedReporting) {
-      this.recordSuppressed(topicId, now, 'mid-move-marker');
-      return;
+    if (run.paused) {
+      this.recordSuppressed(topicId, now, 'paused-on-request');
+      return null;
     }
-    // #3 warmup: the run must have been active on THIS machine ≥ one full window.
-    if (markers.startedAtMs == null || now - markers.startedAtMs < this.cfg.silenceThresholdMs) {
-      this.recordSuppressed(topicId, now, 'warmup-not-elapsed');
-      return;
-    }
-
-    // #4 Session alive.
-    let sessionAlive = false;
+    let sessionAlive: boolean;
     try {
       sessionAlive = !!run.sessionName && this.deps.isSessionAlive(run.sessionName);
     } catch {
-      // A failed liveness read must be described as unavailable, not let one
-      // topic abort the entire fleet tick.
+      // @silent-fallback-ok: a failed look proves no stop; the next tick looks again.
+      this.recordSuppressed(topicId, now, 'liveness-unreadable');
+      return null;
     }
-    if (!sessionAlive && !this.cfg.guaranteedReporting) {
-      this.recordSuppressed(topicId, now, 'session-not-alive');
-      return;
+    const state = this.ensureRunState(markers.runId, topicId, markers.startedAtMs ?? 0, now);
+    if (!state) return null;
+    if (sessionAlive && !markers.moveSuspended) {
+      this.downSince.delete(markers.runId);
+      // Alive again: a later stop is a new one.
+      if (state.count > 0) this.commitRunState({ ...state, count: 0 }, topicId, now);
+      this.recordSuppressed(topicId, now, 'running');
+      return null;
     }
-
-    // #5 Silent-to-user ≥ threshold (minutes since most-recent fromUser===false).
-    const lastOutboundAt = this.mostRecentOutboundAt(topicId);
-    if (lastOutboundAt != null && now - lastOutboundAt < this.cfg.silenceThresholdMs) {
+    if (state.count > 0) {
+      this.recordSuppressed(topicId, now, 'already-told');
+      return null;
+    }
+    const downSince = this.downSince.get(markers.runId) ?? now;
+    this.downSince.set(markers.runId, downSince);
+    let restartPending = false;
+    try { restartPending = !markers.moveSuspended && (this.deps.restartPending?.(topicId) ?? false); } catch { /* @silent-fallback-ok: unknown = the shorter wait */ }
+    if (now - downSince < (restartPending ? DOWN_WHILE_RESTARTING_MS : DOWN_BEFORE_TELLING_MS)) {
+      this.recordSuppressed(topicId, now, 'restart-has-its-chance');
+      return null;
+    }
+    const lastOutbound = this.mostRecentOutbound(topicId);
+    if (lastOutbound?.text?.startsWith(STOPPED_EARLY_TEXT)) {
+      this.recordSuppressed(topicId, now, 'already-told');
+      return null;
+    }
+    // The notifier can have told this same stop up to one look before we first saw it.
+    if ((this.deps.toldAt?.(topicId) ?? 0) > downSince - this.cfg.tickIntervalMs) {
+      this.recordSuppressed(topicId, now, 'already-told');
+      return null;
+    }
+    if (lastOutbound && now - lastOutbound.at < this.cfg.silenceThresholdMs) {
       this.recordSuppressed(topicId, now, 'spoke-recently');
-      return;
+      return null;
     }
-    const silenceAnchor = lastOutboundAt ?? markers.startedAtMs;
-    const minutesSilent = Math.max(1, Math.round((now - silenceAnchor) / 60_000));
+    const minutesSilent = Math.max(1, Math.round((now - (lastOutbound?.at ?? markers.startedAtMs ?? downSince)) / 60_000));
+    return { topicId, state, text: markers.moveSuspended ? RUN_MOVE_UNFINISHED_NOTICE : RUN_STOPPED_NOTICE, minutesSilent };
+  }
 
-    // #6 Per-run emit-cooldown elapsed (durable ledger). A new run gets a new key.
-    const state = this.ensureRunState(markers.runId, topicId, markers.startedAtMs, now);
-    if (!state) return;
-    const cooldownMs = this.currentBackoffMs(state.count);
-    if (state.lastHeartbeatAt > 0 && now - state.lastHeartbeatAt < cooldownMs) {
-      this.recordSuppressed(topicId, now, 'cooldown-not-elapsed');
-      return;
-    }
-
-    // #7 Per-run heartbeat budget not exhausted.
-    if (!this.cfg.guaranteedReporting && state.count >= this.cfg.maxHeartbeatsPerRun) {
-      this.recordSuppressed(topicId, now, 'budget-exhausted');
-      return;
-    }
-
-    // #8 Recent output change — from the SHARED snapshot (no own capture).
-    let lastOutputAt: number | null | undefined = null;
-    try {
-      lastOutputAt = sessionAlive && run.sessionName
-        ? this.deps.getSharedLastOutputAt(run.sessionName) : null;
-    } catch {
-      // Unknown output selects the honest uncertainty message below.
-    }
-    if (!this.cfg.guaranteedReporting && (lastOutputAt == null || lastOutputAt <= 0)) {
-      // Snapshot unavailable / lastOutputAt absent → fail CLOSED, never capture.
-      this.recordSuppressed(topicId, now, 'shared-snapshot-unavailable');
-      return;
-    }
-    if (!this.cfg.guaranteedReporting && lastOutputAt != null && now - lastOutputAt > this.cfg.recentOutputChangeWindowMs) {
-      // Output has NOT advanced recently (e.g. frozen spinner) → suppress.
-      this.recordSuppressed(topicId, now, 'no-recent-output-change');
-      return;
-    }
-
-    // #9 One-voice free: acquire the shared lease; release UNCONDITIONALLY here.
-    if (!this.deps.proxyCoordinator.tryAcquire(topicId, 'autonomous-heartbeat')) {
-      this.recordSuppressed(topicId, now, 'lease-held');
+  /** One voice at a time in a conversation: the shared lease is always given back. */
+  private async tellAlone(stop: DueStop, now: number): Promise<void> {
+    if (!this.deps.proxyCoordinator.tryAcquire(stop.topicId, 'autonomous-heartbeat')) {
+      this.recordSuppressed(stop.topicId, now, 'lease-held');
       return;
     }
     try {
-      const outputFresh = lastOutputAt != null && lastOutputAt > 0
-        && now - lastOutputAt <= this.cfg.recentOutputChangeWindowMs;
-      let rawFocus: string | null = null;
-      if (outputFresh) {
-        try { rawFocus = this.deps.getFocusForTopic(topicId); } catch { /* generic wording */ }
+      await this.tell([stop], now);
+    } finally {
+      this.deps.proxyCoordinator.release(stop.topicId, 'autonomous-heartbeat');
+    }
+  }
+
+  /** Written down as told first, so that a restart cannot say it twice; taken back when the send failed. */
+  private async tell(stops: DueStop[], now: number): Promise<void> {
+    const reserved = stops.filter(({ topicId, state }) => this.commitRunState({ ...state, lastHeartbeatAt: now, count: state.count + 1 }, topicId, now));
+    if (reserved.length === 0) return;
+    try {
+      // A dry run counts once per stop like a live one, so the next tick does not log it again.
+      if (!this.cfg.dryRun) {
+        if (stops.length > 1) await this.deps.tellTogether!(reserved.map((s) => s.topicId));
+        else await this.deps.sendMessage(reserved[0].topicId, reserved[0].text, { source: 'autonomous-heartbeat', isProxy: true, tier: 1 });
       }
-      const scrub = scrubFocus(rawFocus);
-      const text = this.cfg.guaranteedReporting
-        ? this.buildRunStatusMessage(run, markers, sessionAlive, outputFresh, scrub.focus)
-        : this.buildMessage(scrub.focus);
-
-      const previousState = { ...state };
-      const reservedState: RunState = {
-        ...state,
-        lastHeartbeatAt: now,
-        count: state.count + 1,
-      };
-      if (!this.commitRunState(reservedState, topicId, now)) return;
-
-      if (this.cfg.dryRun) {
-        // dryRun gates on the SAME cooldown/budget as live (it only swaps the
-        // final send for a log). Advance state so the next tick doesn't re-log.
-        this.recordEmit({ topicId, at: now, minutesSilent, focus: scrub.focus, dryRun: true });
-        this.emit('would-emit', { topicId, minutesSilent, focus: scrub.focus });
-        return;
+      for (const { topicId, minutesSilent } of reserved) {
+        this.recordEmit({ topicId, at: now, minutesSilent, dryRun: this.cfg.dryRun });
+        this.emit(this.cfg.dryRun ? 'would-emit' : 'emitted', { topicId, minutesSilent });
       }
-
-      try {
-        await this.deps.sendMessage(topicId, text, {
-          source: 'autonomous-heartbeat',
-          isProxy: true,
-          tier: 1,
-        });
-        this.recordEmit({ topicId, at: now, minutesSilent, focus: scrub.focus, dryRun: false });
-        this.emit('emitted', { topicId, minutesSilent, focus: scrub.focus });
-      } catch (err) {
-        // @silent-fallback-ok: NOT silent — a failed heartbeat send is surfaced via
-        // recordSuppressed('send-failed') + the 'send-error' event.
-        // Roll the pre-send reservation back so a confirmed failed send does not
-        // consume budget. If rollback persistence fails, KEEP the reservation:
-        // under-counting is the unsafe direction because a restart could spam.
-        const rolledBack = this.commitRunState(previousState, topicId, now, false);
+    } catch (err) {
+      // @silent-fallback-ok: NOT silent, a failed send is recorded and emitted per conversation. If taking the
+      // reservation back fails too, it is KEPT: a restart must not be able to repeat a message.
+      for (const { topicId, state } of reserved) {
+        const rolledBack = this.commitRunState({ ...state }, topicId, now, false);
         this.recordSuppressed(topicId, now, rolledBack ? 'send-failed' : 'send-failed-reservation-retained');
         this.emit('send-error', { topicId, err });
       }
-    } finally {
-      this.deps.proxyCoordinator.release(topicId, 'autonomous-heartbeat');
     }
-  }
-
-  /**
-   * The purely-observational, untrusted-framed line. NEVER an assertive "still
-   * working"/"still going" claim. `focus` is already scrubbed + HTML-escaped;
-   * null → the generic fallback.
-   */
-  buildMessage(focus: string | null): string {
-    if (focus) {
-      return `I haven't posted here in a while — last observed activity was «${focus}». Message me if you need me.`;
-    }
-    return `I haven't posted here in a while on this autonomous run. Message me if you need me.`;
-  }
-
-  private buildRunStatusMessage(
-    run: ActiveAutonomousRun,
-    markers: RunMarkers,
-    sessionAlive: boolean,
-    outputFresh: boolean,
-    focus: string | null,
-  ): string {
-    if (run.paused) return 'This autonomous run is paused in its local run state. This reporter has no recorded pause reason; it needs a resume before work can continue.';
-    if (markers.moveSuspended) return 'This autonomous run is paused because its move to another machine was suspended. It needs the move resumed or cancelled before work can continue.';
-    if (!sessionAlive) return 'This autonomous run is still registered, but its session is not running on this machine. Work is paused until the session is recovered.';
-    if (!outputFresh) return 'This autonomous run is still registered, but I cannot verify recent session activity. Work may be paused; the session needs checking.';
-    return focus
-      ? `Autonomous run update: recent session activity was observed around «${focus}». This confirms activity, not task progress.`
-      : 'Autonomous run update: recent session activity was observed. This confirms activity, not task progress.';
   }
 
   // ─── Internals ──────────────────────────────────────────────────────────────
 
-  /** Most-recent outbound (fromUser===false) entry time, or null when none. */
-  private mostRecentOutboundAt(topicId: number): number | null {
+  /** The most recent message from our side in the topic, or null when none can be read. */
+  private mostRecentOutbound(topicId: number): OutboundHistoryEntry | null {
     let history: OutboundHistoryEntry[];
     try {
       history = this.deps.getTopicHistory(topicId) ?? [];
     } catch (err) {
       DegradationReporter.getInstance().report({
         feature: 'AutonomousProgressHeartbeat.history',
-        primary: 'Read recent outbound messages to measure topic silence',
-        fallback: this.cfg.guaranteedReporting ? 'Use durable cooldown and run-start anchor' : 'Suppress this heartbeat',
+        primary: 'Read recent outbound messages of the topic',
+        fallback: 'Tell the stop without knowing what was said last; still once',
         reason: err instanceof Error ? err.message : String(err),
         impact: 'The most recent topic reply cannot be verified for this tick',
         internalOnly: true,
       });
-      // In guaranteed mode, the durable cooldown and run-start anchor bound a
-      // possible repeat if history is temporarily unreadable. Legacy mode keeps
-      // its fail-closed behavior.
-      return this.cfg.guaranteedReporting ? null : Number.MAX_SAFE_INTEGER;
+      return null;
     }
-    let latest: number | null = null;
-    for (const e of history) {
-      if (e.fromUser === false && typeof e.at === 'number') {
-        if (latest === null || e.at > latest) latest = e.at;
-      }
-    }
-    return latest;
+    return history.reduce<OutboundHistoryEntry | null>((latest, e) =>
+      e.fromUser === false && Number.isFinite(e.at) && (!latest || e.at > latest.at) ? e : latest, null);
   }
 
   private refreshConfig(): void {
@@ -601,21 +510,6 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
     this.persistenceErrorAt = now;
     if (suppressedReason) this.recordSuppressed(topicId, now, suppressedReason);
     this.emit('persistence-error', { topicId, err });
-  }
-
-  /**
-   * The cooldown (ms) that must elapse before the NEXT heartbeat, given how many
-   * have already fired on this run (`count`). The gap WIDENS with each heartbeat:
-   * the 1st→2nd gap is ladder[0] (25m), the 2nd→3rd gap is ladder[1] (40m), …
-   * (then holds at the last ladder value). So the index is `count-1` (the number
-   * of gaps already opened). Floored at silenceThresholdMinutes — the ladder
-   * never goes below the user-silence gate.
-   */
-  private currentBackoffMs(count: number): number {
-    const gapIdx = Math.min(Math.max(count - 1, 0), BACKOFF_LADDER_MINUTES.length - 1);
-    const ladderMin = BACKOFF_LADDER_MINUTES[gapIdx];
-    const floorMin = this.cfg.silenceThresholdMs / 60_000;
-    return Math.max(ladderMin, floorMin) * 60_000;
   }
 
   private recordEmit(e: HeartbeatEmit): void {

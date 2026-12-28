@@ -690,7 +690,7 @@
     },
     {
       "category": "autonomous-heartbeat-throttle",
-      "description": "Machine-local durable per-run AutonomousProgressHeartbeat count and backoff anchor. The stable autonomous run id prevents server restarts on one machine from reopening the cap; cross-machine coordination remains the heartbeat spec's explicitly deferred substrate.",
+      "description": "Machine-local durable per-run record that the person was told the run has stopped. The stable autonomous run id prevents server restarts on one machine from telling it twice; cross-machine coordination remains the heartbeat spec's explicitly deferred substrate.",
       "scope": "machine-local",
       "freshness": "live",
       "conflictShape": "single-writer",
