@@ -397,12 +397,12 @@ const untrackedTopics = (rows: readonly Pick<CosProjectRow, 'conversationKey'>[]
   return registry.topics.filter((t) => !tracked.has(t.conversationKey));
 };
 
-/** Every project with a Metrics page: the tracked ones and the registry's active topics, each once. None while the tracked ones cannot be read. */
-export function metricsProjects(cos: readonly Pick<CosProjectRow, 'conversationKey' | 'title'>[] | null, registry: () => RegistryTopics): Array<{ key: string; title: string }> | null {
+/** Every project with a Metrics page: the tracked ones and the registry's topics, each once. A paused one keeps its page, so its pinned link still opens. None while the tracked ones cannot be read. */
+export function metricsProjects(cos: readonly Pick<CosProjectRow, 'conversationKey' | 'title'>[] | null, registry: () => RegistryTopics): Array<{ key: string; title: string; paused?: boolean }> | null {
   if (!cos) return null;
   let others: RegistryTopics['topics'] = [];
-  try { others = untrackedTopics(cos, registry()).filter((t) => !t.paused); } catch { /* @silent-fallback-ok — the Work list names an unreadable registry; the tracked projects keep their page */ }
-  return [...cos.map((p) => ({ key: p.conversationKey, title: p.title })), ...others.map((t) => ({ key: t.conversationKey, title: t.title ?? '' }))];
+  try { others = untrackedTopics(cos, registry()); } catch { /* @silent-fallback-ok — the Work list names an unreadable registry; the tracked projects keep their page */ }
+  return [...cos.map((p) => ({ key: p.conversationKey, title: p.title })), ...others.map((t) => ({ key: t.conversationKey, title: t.title ?? '', ...(t.paused ? { paused: true } : {}) }))];
 }
 
 /**
