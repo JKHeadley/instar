@@ -37,7 +37,6 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import net from 'node:net';
 import crypto from 'node:crypto';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -45,6 +44,7 @@ import { detectTmuxPath } from '../../src/core/Config.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { routeEngineClisToFixtures, type FixtureEngineClis } from '../helpers/fixtureEngineClis.js';
 import { removeTempTree, stopChildAndWait } from '../helpers/stopAndRemove.js';
+import { startOwnServer } from '../helpers/freePort.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CLI = path.join(ROOT, 'dist', 'cli.js');
@@ -60,14 +60,6 @@ type Launch = { cliVersion: string; requested: { thinkingMode?: string }; applie
 type Row = Record<string, unknown> & { runId: string; launch?: Launch };
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function freePort(): Promise<number> {
-  const srv = net.createServer();
-  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
-  const addr = srv.address();
-  if (!addr || typeof addr === 'string') throw new Error('fixture-port');
-  await new Promise<void>((r) => srv.close(() => r()));
-  return addr.port;
-}
 async function until<T>(fn: () => Promise<T | undefined>, ms: number): Promise<T | undefined> {
   const start = Date.now();
   while (Date.now() - start < ms) {
@@ -151,10 +143,8 @@ sleep 120
     fs.writeFileSync(path.join(stateDir, 'state', 'memory-thresholds.json'), JSON.stringify({
       warning: UNREACHABLE_MEMORY_LIMIT, elevated: UNREACHABLE_MEMORY_LIMIT, critical: UNREACHABLE_MEMORY_LIMIT,
     }));
-    const port = await freePort();
-    base = `http://127.0.0.1:${port}`;
-    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({
-      projectName, projectDir: project, host: '127.0.0.1', port, authToken: token, dashboardPin: `synthetic-${crypto.randomUUID()}`,
+    const config = {
+      projectName, projectDir: project, host: '127.0.0.1', authToken: token, dashboardPin: `synthetic-${crypto.randomUUID()}`,
       secrets: { forceFileKey: true }, developmentAgent: false,
       threadline: { relayEnabled: false, spawn: { drainEnabled: false } },
       // Ten slots, not two: a boot on a five-minute mark starts built-in jobs too, and two of them held both
@@ -170,7 +160,7 @@ sleep 120
         orphanedWorkSentinel: { enabled: false }, mcpProcessReaper: { enabled: false }, codexArmSessionSweeper: { enabled: false },
         bootHealthBeacon: { enabled: false }, rateLimitSentinel: { enabled: false }, socketDisconnectSentinel: { enabled: false },
       },
-    }, null, 2));
+    };
     // Same crypto initializer as normal init.
     await new MachineIdentityManager(stateDir).generateIdentity({ role: 'awake' });
 
@@ -186,15 +176,17 @@ sleep 120
     // No real engine CLI from the server or its panes, whichever way the code looks one up.
     clis = routeEngineClisToFixtures(env, temporary);
     childEnv = env;
-    child = spawn(process.execPath, [CLI, 'server', 'start', '--foreground', '--no-telegram', '--dir', project], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    child.stdout!.on('data', (c) => { output += String(c); });
-    child.stderr!.on('data', (c) => { output += String(c); });
-    const up = await until(async () => {
-      if (child!.exitCode !== null) throw new Error('exited');
-      const r = await fetch(`${base}/health`, { signal: AbortSignal.timeout(2000) });
-      return r.status === 200 ? true : undefined;
-    }, 60_000);
-    expect(up, `the real server did not come up (exit ${child.exitCode}):\n${output.slice(-4000)}`).toBe(true);
+    const port = await startOwnServer({
+      token, project: projectName, output: () => output, withinMs: 60_000,
+      launch: (chosen) => {
+        fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ ...config, port: chosen }, null, 2));
+        child = spawn(process.execPath, [CLI, 'server', 'start', '--foreground', '--no-telegram', '--dir', project], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'] });
+        child.stdout!.on('data', (c) => { output += String(c); });
+        child.stderr!.on('data', (c) => { output += String(c); });
+        return child;
+      },
+    });
+    base = `http://127.0.0.1:${port}`;
   }, 90_000);
 
   afterAll(async () => {

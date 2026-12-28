@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-28T01:10:27.929Z",
+  "slug": "group-silent-machine-chat-and-own-server",
+  "headCommit": "11a158300c7094f84e2f323d9f338e8d49742546",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 147,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/conversationPeerDeadline.ts",
+      "src/server/conversationPeerPages.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 102,
+    "deletedLines": 45
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "14e547cc9ed99cbd430ec77bf71c23fea51c451ec9e02d4e97ac62e36de1db65",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two reads use a memory that the chat list already has, and twelve test files share one helper; no new route or setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T01-09-58-664Z-group-silent-machine-chat-and-own-server-83b5fd70.json",
+      "hash": "488a34785d1877684c4274a3924cfa7c64c1d364",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-silent-machine-chat-and-own-server.md",
+      "hash": "57bd2debfdb4f27e3cfa97bc2fcee76b91c0c2c5",
+      "stagedHash": "57bd2debfdb4f27e3cfa97bc2fcee76b91c0c2c5"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 141
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/conversationPeerDeadline.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "a64a9759b17db03330c535c10a2ca4c0892dff57",
+        "stagedBlob": "35454389e4495784d72e191cac43b703cf39532f"
+      },
+      {
+        "path": "src/server/conversationPeerPages.ts",
+        "added": 13,
+        "deleted": 3,
+        "baseBlob": "1d4e2333c7aa16be7492fae43d1895f646a16ac5",
+        "stagedBlob": "589ec10adbbf80e3fe359b5b848341eb4cc02b07"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 1,
+        "deleted": 6,
+        "baseBlob": "9ecc978d745aec16f5a253cef823178fb6274d86",
+        "stagedBlob": "3176c6466bc120ff318466fd356c1088c8068fd1"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 84,
+        "deleted": 32,
+        "baseBlob": "ec43afa6e2ce6a18086ae3971827ab4143dc822a",
+        "stagedBlob": "c9819a87e9344970e04ed8b8a26ddedb030a0ae3"
+      }
+    ]
+  }
+}

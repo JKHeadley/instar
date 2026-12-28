@@ -12,6 +12,7 @@ import path from 'node:path';
 import { SameNetworkListener, SAME_NETWORK_PER_ADDRESS_OPEN, SAME_NETWORK_FORWARDER_OPEN, SAME_NETWORK_STATE_FILE } from '../../src/server/sameNetworkListener.js';
 import type { NetworkObservation, WslModeReading, WslNetworkingMode } from '../../src/core/SameNetworkNetwork.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { freePort } from '../helpers/freePort.js';
 
 const HOME: NetworkObservation = { kind: 'observed', network: { iface: 'eth0', router: '192.168.1.1', address: '192.168.1.20', range: '192.168.1.0/24' } };
 const dirs: string[] = [];
@@ -137,13 +138,6 @@ describe('the same-network listener inside WSL', () => {
 });
 
 describe('owner actions run one at a time', () => {
-  async function freePort(): Promise<number> {
-    const s = net.createServer();
-    await new Promise<void>((r) => s.listen(0, '127.0.0.1', () => r()));
-    const p = (s.address() as net.AddressInfo).port;
-    await new Promise((r) => s.close(() => r(undefined)));
-    return p;
-  }
   function lan(): SameNetworkListener {
     const l = new SameNetworkListener({
       stateDir: newDir(), agentName: 'Serial', machineName: 'box', mainPort: 4040, port: 0,

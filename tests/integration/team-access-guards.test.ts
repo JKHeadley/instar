@@ -6,6 +6,7 @@
 import { describe, it, expect, afterAll, beforeAll, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
@@ -44,7 +45,7 @@ afterAll(() => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/team-access-guards.test.ts' });
 });
 
-async function setup(opts: { machine?: string; pool?: AppPoolHandle } = {}) {
+async function setup(opts: { machine?: string; pool?: AppPoolHandle; peerUrl?: string } = {}) {
   const machine = opts.machine ?? 'm1';
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-guard-'));
   dirs.push(dir);
@@ -83,6 +84,7 @@ async function setup(opts: { machine?: string; pool?: AppPoolHandle } = {}) {
   ];
   const ctx = {
     config, startTime: new Date(), scheduler: null, meshSelfId: 'm1', mobilePairingService: pairing,
+    ...(opts.peerUrl ? { resolvePeerUrls: () => [{ machineId: 'm2', url: opts.peerUrl, kind: 'lan' }] } : {}),
     sessionManager: { listRunningSessions: () => running, killSession: () => true, isSessionAlive: () => true, captureOutput: () => '' },
     sentinel: { decideInboundDisposition: async () => ({ disposition: 'route-through', category: 'normal' }) },
     state: { getJobState: () => null, getSession: () => null, queryEvents: () => [], getCoherenceJournal: () => undefined, listSessions: () => running, get: () => undefined },
@@ -165,6 +167,36 @@ describe('reading a Telegram topic', () => {
     const { e, owner, msp } = await withMember();
     expect((await send(e, owner, 'GET', `/telegram/topics/${OTHER}/messages`)).status).toBe(200);
     expect((await send(e, msp, 'GET', `/telegram/topics/${OTHER}/messages`)).status).toBe(200);
+  });
+});
+
+describe('reading over all machines while one of them is silent', () => {
+  it('gives a member no topic and no message from what the owner has just read', async () => {
+    let silent = false;
+    const other = http.createServer((req, res) => {
+      if (silent) return; // never answers
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(req.url === '/telegram/topics' ? { topics: [GRANTED, OTHER].map((topicId) => ({ topicId, topicName: `Elsewhere ${topicId}` })) }
+        : { messages: [{ messageId: 7, text: `elsewhere ${/\d+/.exec(req.url!)![0]}`, fromUser: true, timestamp: new Date().toISOString() }] }));
+    });
+    await new Promise<void>((r) => { other.listen(0, '127.0.0.1', () => r()); });
+    try {
+      const { e, owner, mia } = await withMember('use', { peerUrl: `http://127.0.0.1:${(other.address() as { port: number }).port}` });
+      const list = '/telegram/topics?scope=pool';
+      const chat = (id: number) => `/telegram/topics/${id}/messages?scope=pool`;
+      for (const url of [list, chat(GRANTED), chat(OTHER)]) await send(e, owner, 'GET', url);
+      silent = true;
+      expect(JSON.stringify((await send(e, owner, 'GET', chat(OTHER))).body)).toContain(`elsewhere ${OTHER}`);
+
+      const names = JSON.stringify((await send(e, mia, 'GET', list)).body);
+      expect(names).toContain(`${GRANTED}`);
+      expect(names).not.toContain(`${OTHER}`);
+      expect(JSON.stringify((await send(e, mia, 'GET', chat(GRANTED))).body)).toContain(`elsewhere ${GRANTED}`);
+      const refused = await send(e, mia, 'GET', chat(OTHER));
+      expect(refused.status).toBe(404);
+      expect(refused.body.error).toBe('unknown-conversation');
+      expect(JSON.stringify(refused.body)).not.toContain('elsewhere');
+    } finally { other.closeAllConnections(); await new Promise((r) => other.close(r)); }
   });
 });
 
