@@ -261,6 +261,24 @@ describe('conversational reply-anchor arm', () => {
     expect(store.hasWholeSetAcceptance('inst-1', HASH_A)).toBe(false);
   });
 
+  it('an answer in other words binds only when it is read as a clear yes', async () => {
+    const ch = mintPosted();
+    const evt = { topicId: 42, text: 'ok go ahead', senderUid: '1001', messageId: 900, replyToMessageId: 777 };
+    await store.observeInbound(evt, { ...deps('1001'), judgeYes: async () => false });
+    expect(store.getChallenge(ch.challengeId)?.used).toBe(false);
+    await store.observeInbound(evt, { ...deps('1001'), judgeYes: async (question) => question.includes(ch.challengeId) });
+    expect(store.getChallenge(ch.challengeId)?.used).toBe(true);
+  });
+
+  it("a refusal that holds the word approve binds nothing: I don't approve.", async () => {
+    const ch = mintPosted();
+    await store.observeInbound(
+      { topicId: 42, text: "I don't approve.", senderUid: '1001', messageId: 900, replyToMessageId: 777 },
+      deps('1001'),
+    );
+    expect(store.getChallenge(ch.challengeId)?.used).toBe(false);
+  });
+
   it('ignores a bare affirmative that is NOT reply-anchored', async () => {
     const ch = mintPosted();
     await store.observeInbound(

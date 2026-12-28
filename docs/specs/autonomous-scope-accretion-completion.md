@@ -351,8 +351,10 @@ Two ratification paths, both terminating in server-owned records:
      re-sends (bounded by the K=3 breaker regardless).
    - ONLY a confirmation from the verified operator that is **reply-anchored** —
      a Telegram reply (`reply_to_message_id`) to the recorded enumeration message,
-     or a message containing the explicit token "ratify" — with affirmative content
-     ("yes", "approve", "confirm", "👍") binds; it binds exactly the enumerated set
+     or a message containing the explicit token "ratify" — that is a clear yes
+     binds. One plain yes ("yes", "approve", "confirm", "👍" and nothing else) counts
+     by itself; every other answer is read by its meaning by a model, and a refusal, a
+     condition, a delay, an unclear answer or no verdict leaves the question open; it binds exactly the enumerated set
      (message-id chain). A bare affirmative NOT reply-anchored resolves to the EMPTY
      set (R38 — round 3 caught that a busy topic's unrelated "yes" post-dating the
      enumeration would otherwise ratify silently; this is the one path that pushes

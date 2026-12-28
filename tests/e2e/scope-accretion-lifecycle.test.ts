@@ -32,6 +32,7 @@ import path from 'node:path';
 import { createRoutes } from '../../src/server/routes.js';
 import { resolveStandardsRegistryFromPath } from '../../src/core/standardsRegistryPath.js';
 import { createSpecReviewRoutes } from '../../src/server/specReviewRoutes.js';
+import { AutonomousRunStore } from '../../src/core/AutonomousRunStore.js';
 import { CompletionEvaluator } from '../../src/core/CompletionEvaluator.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 
@@ -45,6 +46,7 @@ let base: string;
 let heardFromOperator: (evt: object) => void;
 const sends: Array<{ topicId: number; text: string }> = [];
 const attention: Array<Record<string, unknown>> = [];
+const answersJudged: string[] = [];
 
 const stubJudge: IntelligenceProvider = {
   async evaluate(prompt: string) {
@@ -94,6 +96,8 @@ beforeAll(async () => {
   };
   heardFromOperator = (e) => (telegram.onScopeAccretionInbound as (evt: object) => void)(e);
   const ctx = {
+    // Stands in for the model that reads an answer by its meaning.
+    intelligence: { evaluate: async (prompt: string) => { answersJudged.push(prompt); return JSON.stringify({ permission: prompt.includes('"answer":"ok, go ahead"') ? 'yes' : 'no' }); } },
     completionEvaluator: new CompletionEvaluator({ intelligence: stubJudge }),
     telegram,
     topicOperatorStore: { getOperator: () => ({ uid: '501' }) },
@@ -266,5 +270,26 @@ describe('E2E: the goal of a running run', () => {
     const changed = await change();
     expect(changed.status).toBe(200);
     expect(changed.body).toMatchObject({ previous: 'the first made-up goal', condition: 'the second made-up goal' });
+  });
+});
+
+describe('E2E: the answer to the list of unbuilt work', () => {
+  it('"I don\'t approve." leaves the list open, and a clear yes in other words settles it', async () => {
+    const reg = await post('/autonomous/register', { topicId: '9990', condition: CONDITION, workDir: repo, startedAt: new Date(Date.now() - 60_000).toISOString() });
+    expect(reg.status).toBe(200);
+    const store = new AutonomousRunStore(stateDir);
+    store.update('9990', String(reg.body.runId), (r) => {
+      r.enumerations.push({ setHash: 'H', messageId: 501, at: new Date().toISOString(), artifacts: ['docs/specs/a.md'] });
+      r.enumerations.push({ setHash: 'I', messageId: 502, at: new Date().toISOString(), artifacts: ['docs/specs/b.md'] });
+    });
+    const ratified = () => new AutonomousRunStore(stateDir).getRecord('9990')!.ratifiedArtifacts;
+    const answer = { topicId: 9990, senderUid: '501', replyToMessageId: 501, at: Date.now() };
+    heardFromOperator({ ...answer, text: "I don't approve.", messageId: 601 });
+    // The later yes to the second list is through: the earlier no was read before it, and it settled nothing.
+    heardFromOperator({ ...answer, replyToMessageId: 502, text: 'ok, go ahead', messageId: 602 });
+    await expect.poll(ratified).toEqual(['docs/specs/b.md']);
+    expect(answersJudged).toHaveLength(2);
+    heardFromOperator({ ...answer, text: 'ok, go ahead', messageId: 603 });
+    await expect.poll(ratified).toEqual(['docs/specs/b.md', 'docs/specs/a.md']);
   });
 });

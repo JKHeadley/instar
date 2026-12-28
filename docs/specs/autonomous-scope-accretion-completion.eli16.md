@@ -44,7 +44,9 @@ that can be edited afterward).
 - **Deferral needs YOU, verifiably.** The session can ask to defer; the server then
   sends you a message listing exactly which artifacts, and only your reply to that
   message (or one tap on the PIN-gated dashboard) grants it. Your words are matched
-  as they arrive from Telegram — there is no file a session could forge a "yes" into.
+  as they arrive from Telegram — there is no file a session could forge a "yes" into. Your reply is
+  read by its meaning: "I don't approve" or "ok, but wait till Friday" is not a yes,
+  and when it is unclear the question simply stays open.
 - **Every exit is loud.** Breaker, hard blocker, running out the clock, even the
   emergency stop: any way a run ends with unbuilt accreted work produces one clear
   notice naming what was left undone. The silent clock-out is gone.

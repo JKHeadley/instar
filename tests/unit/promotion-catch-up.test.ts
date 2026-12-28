@@ -49,6 +49,69 @@ describe('promotion catch-up policy', () => {
     expect(store.get(promotionId, 'run-once-explicit')?.status).toBe('triggered');
   });
 
+  describe('a run-once job bound to this machine alone', () => {
+    const here = 'm_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const minutes = (n: number) => vi.advanceTimersByTimeAsync(n * 60_000);
+    const bound = (slug: string, machines = [here]): JobDefinition => ({ ...job(slug, 'run-once'), schedule: '0 7 * * *', machines });
+    let runs: string[];
+    let epoch: number;
+    beforeEach(() => { vi.useFakeTimers({ now: Date.parse('2031-03-04T12:20:00Z') }); runs = []; epoch = 3; });
+    afterEach(() => { scheduler?.stop(); vi.useRealTimers(); });
+    const takeover = async (jobs: JobDefinition[], onRun: (slug: string) => void) => {
+      scheduler?.stop();
+      const jobsFile = createSampleJobsFile(project.stateDir, jobs);
+      await requestRoleRestart({ stateDir: project.stateDir, leaseEpoch: epoch, machineId: here }, true);
+      scheduler = new JobScheduler({ jobsFile, enabled: true, startupGraceMs: 1000, maxParallelJobs: 1, gateRetries: 1,
+        quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } }, mockSM as any, project.state, project.stateDir);
+      scheduler.setMachineIdentity(here, 'this-machine');
+      scheduler.setPromotionLeaseProvider(() => ({ leaseEpoch: epoch, machineId: here, holdsLease: true, runOnceWitness: false }));
+      vi.spyOn(scheduler, 'triggerJob').mockImplementation(async slug => { runs.push(slug); onRun(slug); return 'triggered'; });
+      scheduler.start();
+    };
+    const ranAt = (slug: string, lastRun: number, lastResult: 'success' | 'pending' = 'success') =>
+      project.state.saveJobState({ slug, consecutiveFailures: 0, lastRun: new Date(lastRun).toISOString(), lastResult });
+
+    it('runs its missed time once, written down first, after the takeover has settled', async () => {
+      const jobs = [bound('first'), bound('second'), bound('two-machines', [here, 'm_cccccccccccccccccccccccccccccccc'])];
+      for (const row of jobs) ranAt(row.slug, Date.now() - 40 * 3_600_000);
+      const written: Array<string | undefined> = [];
+      const onRun = (slug: string) => {
+        written.push(new PromotionCatchUpStore(project.stateDir).latestBlocked(slug)?.status);
+        ranAt(slug, Date.now(), 'pending');
+      };
+      await takeover(jobs, onRun);
+      await minutes(4);
+      expect(runs).toEqual([]);
+      await minutes(4);
+      expect(runs).toEqual(['first']); // the second one waits while the first is still running
+      ranAt('first', Date.now());
+      await minutes(1);
+      expect(runs).toEqual(['first', 'second']);
+      expect(written).toEqual(['requested', 'requested']);
+      ranAt('second', Date.now());
+      vi.setSystemTime(Date.now() + 16 * 60_000);
+      epoch = 4;
+      await takeover(jobs, onRun);
+      await minutes(8);
+      expect(runs).toEqual(['first', 'second']);
+    });
+
+    it('is not started again by a later takeover when the first start may have been cut off', async () => {
+      const jobs = [bound('cut-off')];
+      ranAt('cut-off', Date.now() - 40 * 3_600_000);
+      await takeover(jobs, () => undefined); // it ends before the run is booked
+      await minutes(7);
+      expect(runs).toEqual(['cut-off']);
+      for (epoch = 4; epoch < 6; epoch++) {
+        vi.setSystemTime(Date.now() + 16 * 60_000);
+        await takeover(jobs, () => undefined);
+        await minutes(7);
+      }
+      expect(runs).toEqual(['cut-off']);
+      expect(new PromotionCatchUpStore(project.stateDir).latestBlocked('cut-off')?.status).toBe('uncertain');
+    });
+  });
+
   it('asks for run-once when another holder could have launched the job', async () => {
     const jobs = [job('run-once-explicit', 'run-once')];
     const jobsFile = createSampleJobsFile(project.stateDir, jobs);

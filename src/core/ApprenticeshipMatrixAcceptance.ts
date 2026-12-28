@@ -42,7 +42,7 @@ import {
   rowIntegrityHash,
   type AcceptanceChecker,
 } from './ApprenticeshipStallGate.js';
-import { parseRatificationConfirmation } from './ScopeAccretionRatifier.js';
+import { isClearYes, parseRatificationConfirmation, type YesJudge } from './ScopeAccretionRatifier.js';
 
 export type AcceptanceScope = 'whole-set' | 'rows' | 'override' | 'degraded';
 
@@ -269,6 +269,8 @@ export class MatrixAcceptanceStore implements AcceptanceChecker {
     deps: {
       getOperatorUid: (topicId: number) => string | null;
       resolveCurrentContentHash: (challenge: MatrixAcceptanceChallenge) => string | null;
+      /** Reads an answer that is more than one plain yes. Absent = such an answer binds nothing. */
+      judgeYes?: YesJudge;
       ack?: (topicId: number, text: string) => Promise<unknown>;
     },
   ): Promise<void> {
@@ -285,9 +287,10 @@ export class MatrixAcceptanceStore implements AcceptanceChecker {
         { text: evt.text, replyToMessageId: evt.replyToMessageId },
         candidates.map((c) => ({ setHash: c.challengeId, messageId: c.messageId! })),
       );
-      if (!match.boundSetHash || !match.replyAnchored) return;
-      const challenge = candidates.find((c) => c.challengeId === match.boundSetHash);
+      if (!match.answersSetHash || !match.replyAnchored) return;
+      const challenge = candidates.find((c) => c.challengeId === match.answersSetHash);
       if (!challenge) return;
+      if (!await isClearYes(match, this.renderEnumeration(challenge), evt.text, deps.judgeYes)) return;
       const bound = this.bind({
         challengeId: challenge.challengeId,
         principal: {

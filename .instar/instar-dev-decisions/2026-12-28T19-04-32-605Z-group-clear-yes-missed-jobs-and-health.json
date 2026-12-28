@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-28T19:04:32.605Z",
+  "slug": "group-clear-yes-missed-jobs-and-health",
+  "headCommit": "72ddcd20bc895c416e9b502bda7e8127a87c758f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 238,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ApprenticeshipMatrixAcceptance.ts",
+      "src/core/ScopeAccretionRatifier.ts",
+      "src/core/componentCategories.ts",
+      "src/data/awareness/job-failure-owner.md",
+      "src/data/llmBenchCoverage.ts",
+      "src/data/provenanceCoverage.ts",
+      "src/monitoring/healthIssues.ts",
+      "src/scheduler/JobScheduler.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 180,
+    "deletedLines": 58
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "26b9c7f4d797d9ade7734707595cba18559567448eb6d6479ae394aadc8c2ee6",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The one new timer runs only after a takeover, asks for each missed time at most once and ends by itself."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One shared function that has a typed answer read by a model, one bounded look after a takeover, and one mark on an entry of the health list.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T19-04-04-336Z-group-clear-yes-missed-jobs-and-health-6645b265.json",
+      "hash": "24c09024b1e285e49aa0388db0460aa0a69981ec",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-clear-yes-missed-jobs-and-health.md",
+      "hash": "f5ee20e7dc1d1bc098bbbf1f6a5871a936b2c441",
+      "stagedHash": "f5ee20e7dc1d1bc098bbbf1f6a5871a936b2c441"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 190
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 104
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ApprenticeshipMatrixAcceptance.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "94da75967caa665b5306193691507e1eba740388",
+        "stagedBlob": "de84a1b54871910bcc1239f8480774a1738b60a4"
+      },
+      {
+        "path": "src/core/ScopeAccretionRatifier.ts",
+        "added": 66,
+        "deleted": 39,
+        "baseBlob": "382cae83e49c0b009b9aed089cc20adbaf6952e7",
+        "stagedBlob": "afb646ad9bc155c78369d1e757757205800d0f87"
+      },
+      {
+        "path": "src/core/componentCategories.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "2b2b4ae4448721575bfd300a2b46f94e42bdd9c8",
+        "stagedBlob": "0abae8801134c0429488e4ac971093181e6e5d01"
+      },
+      {
+        "path": "src/data/awareness/job-failure-owner.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ef9f735a08bbc05b9d8ac9d385581aae17d532fc",
+        "stagedBlob": "89210439d3f20f042cb3c7f3501417bf3b291aba"
+      },
+      {
+        "path": "src/data/llmBenchCoverage.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "964dd37e8f8bee2d3004b27a651738f32339c169",
+        "stagedBlob": "4826a4ca4f515bd8a9cb6ae3e9458f2689475672"
+      },
+      {
+        "path": "src/data/provenanceCoverage.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "f06f0109ad33ed7d8326358da2ce249c9d315f4a",
+        "stagedBlob": "3c948a18ebe922d6987a0d800684d791a1fe8c22"
+      },
+      {
+        "path": "src/monitoring/healthIssues.ts",
+        "added": 2,
+        "deleted": 3,
+        "baseBlob": "5067fc719b774149f2a4a5886663838d30a36701",
+        "stagedBlob": "eae67fe3f010bffa63ab8670673ef748e262fb5f"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 87,
+        "deleted": 11,
+        "baseBlob": "9f183cd77604e9ffcca5d9bf2db1f8cf7bc458f5",
+        "stagedBlob": "00d1eb7ef9ebd96edfd478480f9f8454081e13e3"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "79ac1b5f084457b7819fcbc915aee9dff791feac",
+        "stagedBlob": "4a1f784e354aa9aab9e5da38d5c6015129f57aea"
+      }
+    ]
+  }
+}

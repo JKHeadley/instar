@@ -841,7 +841,7 @@ import {
 } from '../core/ScopeAccretionSweep.js';
 import { FileWriterRecord } from '../core/FileWriterRecord.js';
 import { resolveCorroboration } from '../core/ScopeAccretionCorroboration.js';
-import { ScopeAccretionRatifier } from '../core/ScopeAccretionRatifier.js';
+import { ScopeAccretionRatifier, judgeClearYes } from '../core/ScopeAccretionRatifier.js';
 import {
   runStallGateValidation,
   readInstallProvenance,
@@ -10669,6 +10669,7 @@ export function createRoutes(ctx: RouteContext): Router {
 
   // Conversational ratification (R37/R38/R45) — trigger + confirmation matched
   // ONLY at the live receive path; server-authored enumeration; server-owned records.
+  const judgePermissionAnswer = (question: string, answer: string): Promise<boolean> => judgeClearYes(ctx.intelligence ?? null, question, answer);
   const scopeAccretionRatifier = new ScopeAccretionRatifier({
     store: autonomousRunStore,
     getOperatorUid: (topicId: number) => ctx.topicOperatorStore?.getOperator(topicId)?.uid ?? null,
@@ -10687,6 +10688,7 @@ export function createRoutes(ctx: RouteContext): Router {
         return origin ? `${origin}/dashboard?ratify-deferral=${encodeURIComponent(topicId)}` : null;
       };
     })(),
+    judgeYes: judgePermissionAnswer,
     recordMetric: (o) => scopeAccretionMetric(o, 'ratification'),
     log: (m) => console.warn(m),
   });
@@ -10764,6 +10766,7 @@ export function createRoutes(ctx: RouteContext): Router {
     void store.observeInbound(evt, {
       getOperatorUid: (topicId: number) => ctx.topicOperatorStore?.getOperator(topicId)?.uid ?? null,
       resolveCurrentContentHash: (challenge) => resolveChallengeCurrentHash(challenge),
+      judgeYes: judgePermissionAnswer,
       ack: async (topicId: number, text: string) => {
         if (ctx.telegram) await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topicId, text));
       },
