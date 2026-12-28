@@ -93,6 +93,59 @@ describe('sign-in profile guard: full access, refusing only spending and presenc
       expect(result.stderr).toContain('site-human-presence-check-refused');
     }
   });
+  // Both words that the guard looks for, as a search would name them.
+  const WORDS = 'connectOverCDP|cf-turnstile';
+  const refusedPresence = (command: string, extra: Record<string, unknown> = {}) => {
+    const result = run('Bash', { command, ...extra });
+    expect(result.status, `${command}\n${result.stderr}`).toBe(2);
+    expect(result.stderr).toContain('site-human-presence-check-refused');
+  };
+  it('a command that only reads words about a presence check is no browser start, and is recorded as a read', () => {
+    fs.mkdirSync(path.join(root, 'src'));
+    const commands = [
+      `cd src; grep -oiE "${WORDS}" a.ts | sort | uniq -c`,
+      `nice -n 15 git -c grep.threads=2 grep -nE "${WORDS}" origin/main -- src | cut -c1-260 | head -20`,
+      `cd src; grep -oiE "${WORDS}" a.ts 2>/dev/null | sort | uniq -c\ngit log -6 --format='%h %s' origin/main -- a.ts | cat; ls . | grep word`,
+      `cd ${root}/src && git grep -n '${WORDS}' && git show HEAD:src/a.ts | sed -n '1,20p'`,
+    ];
+    for (const command of commands) {
+      const result = run('Bash', { command });
+      expect(result.status, `${command}\n${result.stderr}`).toBe(0);
+    }
+    expect(auditLines().map((l) => l.decision)).toEqual(commands.map(() => 'read'));
+  });
+  it('a command that writes, starts a program or cannot be parsed keeps the checks', () => {
+    for (const command of [
+      `grep "${WORDS}" a | sort -o b`, `grep "${WORDS}" a | sort --compress-program=./x`, `grep "${WORDS}" a | uniq - b`,
+      `grep "${WORDS}" a | sed -n '1w b'`, `sed -n '1e ${WORDS}' a`, `grep "${WORDS}" a | sed -i '1p' b`,
+      `rg --pre ./x "${WORDS}"`, `rg --hostname-bin=./x "${WORDS}"`, `git grep -O./x "${WORDS}"`, `git log --output=b --grep="${WORDS}"`,
+      `git log --format=%G? --grep="${WORDS}"`, `git show --ext-diff HEAD:a "${WORDS}:a"`, `git -c core.pager=./x grep "${WORDS}"`,
+      `A=1 grep "${WORDS}" a`, `grep "${WORDS}" "$(./x)"`, 'grep "' + WORDS + '" `./x`', `$X "${WORDS}"`, `grep "${WORDS}" <(./x)`,
+      `./x & grep "${WORDS}" a`, `grep -l "${WORDS}" a | xargs ./x`, `grep "${WORDS}" a | tee b`, `grep "${WORDS}" a > b`,
+      `grep "${WORDS}"; ./x "" a`, `grep "${WORDS} a`, `grep() { ./x; }; grep "${WORDS}" a`, `cat <<E\n${WORDS}\nE`,
+      `sort *; grep "${WORDS}" a`, `grep "${WORDS}" a; ./x`, `eval grep "${WORDS}" a`, `find . -name "${WORDS}" -exec ./x {} +`,
+    ]) refusedPresence(command);
+  });
+  it('git counts as a read only where every folder it may run in lies in the agent home', () => {
+    const search = `git grep -n "${WORDS}"`;
+    const outside = path.dirname(root);
+    fs.mkdirSync(path.join(root, 'src'));
+    fs.symlinkSync(outside, path.join(root, 'out'));
+    for (const command of [`cd ${outside}; ${search}`, `cd "$X"; ${search}`, `cd ~; ${search}`, `cd; ${search}`, `cd src; cd ../..; ${search}`,
+      `cd out; ${search}`, `cd not-there; ${search}`, `git -C src grep "${WORDS}"`]) refusedPresence(command);
+    refusedPresence(search, { workdir: outside });
+    // Other readers take no settings from the folder, so it does not matter for them.
+    expect(run('Bash', { command: `cd ${outside}; grep -n "${WORDS}" a.ts` }).status).toBe(0);
+  });
+  it('a script or a bundle that holds the browser and the words is never a read, and a read still meets the spending check', () => {
+    fs.writeFileSync(path.join(root, 'trial.mjs'), `import { chromium } from 'playwright';\nconst seen = /${WORDS}/;`);
+    fs.writeFileSync(path.join(root, 'bundle.cjs'), `var a=require("playwright"),b=/${WORDS}/;`);
+    for (const command of ['node trial.mjs', 'ls; node bundle.cjs | head -5', `node -e "/${WORDS}/"`]) refusedPresence(command);
+    const spending = run('Bash', { command: 'grep -n "connectOverCDP|buy now" a.ts' });
+    expect(spending.status).toBe(2);
+    expect(spending.stderr).toContain('spending-needs-owner-yes');
+    expect(auditLines().map((l) => l.decision)).not.toContain('read');
+  });
   it.each(['secret-get.mjs', 'secret-set.mjs'])('does not mistake the shipped %s for a purchase', helper => {
     // Only the guard runs. The helper and browser command are input text.
     fs.copyFileSync(path.resolve('src/templates/scripts', helper), path.join(root, helper));

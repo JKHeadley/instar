@@ -155,7 +155,8 @@ export const DEFAULT_TIER_ESCALATION_CONFIG: TierEscalationConfig = {
     llmIntentCheck: false,
   },
   frameworks: {
-    'claude-code': { default: 'claude-opus-5-6', escalated: 'claude-fable-5' },
+    // The same model twice: nothing is escalated until a config names a stronger one.
+    'claude-code': { default: 'claude-opus-5-6', escalated: 'claude-opus-5-6' },
     'codex-cli': { default: null, escalated: null },
     'gemini-cli': { default: null, escalated: null },
     'pi-cli': { default: null, escalated: null },
@@ -179,7 +180,7 @@ export const DEFAULT_TIER_ESCALATION_CONFIG: TierEscalationConfig = {
  *
  * claude-code: concrete ids the Claude CLI accepts via `--model`, plus the
  * CLI tier aliases it documents (haiku/sonnet/opus). Includes the ultra
- * model `claude-fable-5` — the first populated escalation target.
+ * model `claude-fable-5`, which a config may name as the escalated one.
  * codex-cli: THE codex list. The spawn route reads it through
  * spawnModelAllowlist() (routes.ts) rather than restating it — it used to
  * carry a hand-typed duplicate, and nothing enforced the agreement.

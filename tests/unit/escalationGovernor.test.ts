@@ -30,7 +30,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 const BASE = Date.parse('2026-06-10T12:00:00Z');
 
 function enabledCfg(overrides?: Partial<TierEscalationConfig['costGuards']>): TierEscalationConfig {
-  const cfg = normalizeTierEscalationConfig({ ...DEFAULT_TIER_ESCALATION_CONFIG, enabled: true });
+  const cfg = normalizeTierEscalationConfig({ ...DEFAULT_TIER_ESCALATION_CONFIG, frameworks: { ...DEFAULT_TIER_ESCALATION_CONFIG.frameworks, 'claude-code': { default: 'claude-opus-5-6', escalated: 'claude-fable-5' } }, enabled: true });
   // Default unit posture: no quota requirement unless the test opts in.
   cfg.costGuards = { ...cfg.costGuards, requireQuotaHeadroom: false, ...(overrides ?? {}) };
   return cfg;

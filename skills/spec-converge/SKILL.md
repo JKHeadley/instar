@@ -139,7 +139,7 @@ The external "cross-model" pass is a set of independent non-Claude reads that si
    Check `recorded` separately. If the session ID is missing or the server is unavailable, the answers still count and only the record is missing. Do not repeat the whole review to save it. To repeat just one reviewer, replace `--all --record` with its family option, for example `--family claude-code`. A single repeat makes no record.
 <!-- /INSTAR:RECORDED_DESIGN_REVIEW -->
 
-**D7 per-round-model disclosure:** the six INTERNAL reviewers run on the authoring session's model (opus, or `claude-fable-5` under tier-escalation — a quota-refused escalation silently drops them to opus-via-harness); record the ACTUAL per-round session/subagent model in the iteration log so a silent drop to opus is VISIBLE, not assumed.
+**D7 per-round-model disclosure:** the six INTERNAL reviewers run on the authoring session's model (the default model, or the escalated one under tier-escalation — a quota-refused escalation silently drops them to the default); record the ACTUAL per-round session/subagent model in the iteration log so a silent drop is VISIBLE, not assumed.
 
 Two structural guards on the pass:
 

@@ -7,7 +7,7 @@ import {
 const assembled = { promptText: 'review this', truncated: false } as never;
 const available = (framework: string, model: string) => ({ available: true, framework, model, crossFamily: framework !== 'claude-code' }) as never;
 const detectAll = (id: string) =>
-  id === 'claude-code' ? available(id, 'claude-fable-5-2')
+  id === 'claude-code' ? available(id, 'claude-opus-5-6')
     : id === 'codex-cli' ? available(id, 'gpt-6-astra')
       : id === 'gemini-cli' ? available(id, 'gemini-3.1-pro-preview')
         : available(id, 'grok-4.6');
@@ -21,7 +21,7 @@ describe('runRecordedDesignReview', () => {
     const review = vi.fn(async (a: any) => ok(a.family, a.detectionOverride.model));
     const out = await runRecordedDesignReview({ framework: 'claude-code', assembled, config: DEV, review: review as never, detectFor: detectAll });
     const by = Object.fromEntries(out.passes.map((p) => [p.family, p]));
-    expect(by.claude).toMatchObject({ status: 'ok', model: 'claude-fable-5-2', attempts: [{ askedModel: 'claude-fable-5-2', outcome: 'ok' }], verdict: 'CLEAN' });
+    expect(by.claude).toMatchObject({ status: 'ok', model: 'claude-opus-5-6', attempts: [{ askedModel: 'claude-opus-5-6', outcome: 'ok' }], verdict: 'CLEAN' });
     expect(by.codex).toMatchObject({ status: 'ok', model: 'gpt-6-astra' });
     // Signed in on the machine but not one of the agent's frameworks (decision 10).
     expect(by.gemini).toMatchObject({ status: 'unavailable', reason: 'disabled', attempts: [] });
@@ -29,36 +29,36 @@ describe('runRecordedDesignReview', () => {
     expect(out.runId).toMatch(/^[0-9a-f]{32}$/);
     // The same-door pass sets the design model only; whether the reviewer is on stays the agent's own setting.
     const claudeCall = review.mock.calls.find((c: any) => c[0].family === 'claude-code')![0] as any;
-    expect(claudeCall.config.specConverge.reviewers.anthropic).toEqual({ model: 'claude-fable-5-2' });
+    expect(claudeCall.config.specConverge.reviewers.anthropic).toEqual({ model: 'claude-opus-5-6' });
   });
 
   it('asks for the design model whatever the reviewer-model override says', async () => {
     const review = vi.fn(async (a: any) => ok(a.family, a.config?.specConverge?.reviewers?.anthropic?.model ?? a.detectionOverride.model));
     const cfg = { ...DEV, specConverge: { reviewers: { anthropic: { model: 'claude-opus-5-5' } } } };
     const out = await runRecordedDesignReview({ framework: 'claude-code', assembled, config: cfg, review: review as never, detectFor: detectAll });
-    expect(out.passes.find((p) => p.family === 'claude')!.model).toBe('claude-fable-5-2');
+    expect(out.passes.find((p) => p.family === 'claude')!.model).toBe('claude-opus-5-6');
   });
 
   it('a refused design model falls back once to the door default; the refusal stays on record', async () => {
     const review = vi.fn(async (a: any) => {
       const m = a.config?.specConverge?.reviewers?.anthropic?.model;
-      if (a.family === 'claude-code') return m === 'claude-fable-5-2' ? degraded(a.family, m, 'model-not-on-plan') : ok(a.family, m, 'MINOR ISSUES');
+      if (a.family === 'claude-code') return m === 'claude-opus-5-6' ? degraded(a.family, m, 'model-not-on-plan') : ok(a.family, m, 'MINOR ISSUES');
       return ok(a.family, a.detectionOverride.model);
     });
     const out = await runRecordedDesignReview({ framework: 'claude-code', assembled, config: { ...DEV, sessions: { frameworkDefaultModels: { 'claude-code': 'claude-opus-5-5' } } }, review: review as never, detectFor: detectAll });
     const claude = out.passes.find((p) => p.family === 'claude')!;
     expect(claude.attempts).toEqual([
-      { askedModel: 'claude-fable-5-2', outcome: 'refused', reason: 'not-on-plan' },
+      { askedModel: 'claude-opus-5-6', outcome: 'refused', reason: 'not-on-plan' },
       { askedModel: 'claude-opus-5-5', outcome: 'ok' },
     ]);
     expect(claude).toMatchObject({ status: 'ok', model: 'claude-opus-5-5', verdict: 'MINOR ISSUES' });
   });
 
   it('a transient failure is not a refusal: no fallback, the pass is degraded with the reason', async () => {
-    const review = vi.fn(async (a: any) => a.family === 'claude-code' ? degraded(a.family, 'claude-fable-5-2', 'timeout') : ok(a.family, a.detectionOverride.model));
+    const review = vi.fn(async (a: any) => a.family === 'claude-code' ? degraded(a.family, 'claude-opus-5-6', 'timeout') : ok(a.family, a.detectionOverride.model));
     const out = await runRecordedDesignReview({ framework: 'claude-code', assembled, config: DEV, review: review as never, detectFor: detectAll });
     const claude = out.passes.find((p) => p.family === 'claude')!;
-    expect(claude).toMatchObject({ status: 'degraded', reason: 'timed-out', attempts: [{ askedModel: 'claude-fable-5-2', outcome: 'failed', reason: 'timed-out' }] });
+    expect(claude).toMatchObject({ status: 'degraded', reason: 'timed-out', attempts: [{ askedModel: 'claude-opus-5-6', outcome: 'failed', reason: 'timed-out' }] });
     expect(review.mock.calls.filter((c: any) => c[0].family === 'claude-code')).toHaveLength(1);
   });
 
@@ -93,9 +93,9 @@ describe('runRecordedDesignReview', () => {
 
 describe('claudeFallbackReviewModel', () => {
   it('uses the configured default when it is an accepted concrete id, else the door fallback', () => {
-    expect(claudeFallbackReviewModel({ sessions: { frameworkDefaultModels: { 'claude-code': 'claude-opus-5-5' } } }, 'claude-fable-5-2')).toBe('claude-opus-5-5');
-    expect(claudeFallbackReviewModel({ sessions: { frameworkDefaultModels: { 'claude-code': 'opus' } } }, 'claude-fable-5-2')).toBe('claude-opus-5-5');
-    expect(claudeFallbackReviewModel({ sessions: { frameworkDefaultModels: { 'claude-code': 'claude-fable-5-2' } } }, 'claude-fable-5-2')).toBe('claude-opus-5-5');
+    expect(claudeFallbackReviewModel({ sessions: { frameworkDefaultModels: { 'claude-code': 'claude-opus-5-5' } } }, 'claude-opus-5-6')).toBe('claude-opus-5-5');
+    expect(claudeFallbackReviewModel({ sessions: { frameworkDefaultModels: { 'claude-code': 'opus' } } }, 'claude-opus-5-6')).toBe('claude-opus-5-5');
+    expect(claudeFallbackReviewModel({ sessions: { frameworkDefaultModels: { 'claude-code': 'claude-opus-5-6' } } }, 'claude-opus-5-6')).toBe('claude-opus-5-5');
   });
 });
 

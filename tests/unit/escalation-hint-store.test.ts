@@ -173,7 +173,7 @@ describe('WS5.3 destination re-admit safety invariant (via ModelSwapService)', (
   });
 
   function enabledCfg(): TierEscalationConfig {
-    const cfg = normalizeTierEscalationConfig({ ...DEFAULT_TIER_ESCALATION_CONFIG, enabled: true, dryRun: false, ridesTopic: true });
+    const cfg = normalizeTierEscalationConfig({ ...DEFAULT_TIER_ESCALATION_CONFIG, frameworks: { ...DEFAULT_TIER_ESCALATION_CONFIG.frameworks, 'claude-code': { default: 'claude-opus-5-6', escalated: 'claude-fable-5' } }, enabled: true, dryRun: false, ridesTopic: true });
     cfg.costGuards = { ...cfg.costGuards, requireQuotaHeadroom: false, minTierDwellMs: 300_000 };
     return cfg;
   }

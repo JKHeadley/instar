@@ -16,7 +16,7 @@ import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK, CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK, GEMINI_CLI_FRAMEWORK, GROK_BUILD_FRAMEWORK, PI_CLI_FRAMEWORK } from './frameworkFacts.js';
 
 /** The Claude door's design model (pinned: design-lane-claude-code). */
-export const DESIGN_LANE_CLAUDE_CODE = 'claude-fable-5-2';
+export const DESIGN_LANE_CLAUDE_CODE = 'claude-opus-5-6';
 /** The Codex door's design model (pinned: design-lane-codex-cli). */
 export const DESIGN_LANE_CODEX_CLI = 'gpt-6.3-astra';
 /** The Gemini door's design model (pinned: design-lane-gemini-cli). */

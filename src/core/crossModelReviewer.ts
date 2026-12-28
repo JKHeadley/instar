@@ -1242,9 +1242,10 @@ export const GROK_REVIEWER_MODEL = 'grok-4.6';
 
 /**
  * The concrete default model the Anthropic clean-door reviewer pins
- * (REVIEWER-DOOR-REWIRING §1.3). NEVER the tier word `'capable'` — that resolves
- * to opus (`src/core/models.ts`), the measured-penalized `opus × coding-harness`
- * pair this reviewer family exists to move OFF. Registered in
+ * (REVIEWER-DOOR-REWIRING §1.3). NEVER the tier word `'capable'`: a tier may
+ * change its model without anyone deciding it for reviews. This family was built
+ * to move reviews off an older Opus that measured worse in a coding harness; the
+ * operator's word of 2026-12-27 replaced that with Opus 5.6. Registered in
  * `scripts/model-registry-freshness.manifest.json` under the strict (CI-gating)
  * freshness lint, so a rotted pin fails CI (the anti-rot ratchet); the
  * degraded-loud no-silent-fallback path (§1.3) is the second, runtime guarantee.
@@ -1272,15 +1273,16 @@ export const CLAUDE_REVIEWER_PREVIOUS_DEFAULT_MODEL = 'claude-fable-5';
 export const CLAUDE_REVIEWER_FRONTIER_MODELS: readonly string[] = [CLAUDE_REVIEWER_DEFAULT_MODEL, CLAUDE_REVIEWER_PREVIOUS_DEFAULT_MODEL];
 
 /**
- * Operator-authorized concrete review pins. Never a default or fallback.
+ * Operator-authorized concrete review pins.
  * - `claude-opus-5-6`: the operator's 2026-12-21 request that sessions on Opus 5.5
- *   move to Opus 5.6; live-verified the same day.
+ *   move to Opus 5.6; live-verified the same day. The default since the operator's
+ *   word of 2026-12-27; named here so the pin outlives the next default.
  * - `claude-opus-5-5`: the operator's 2026-09-24 feedback-routing decision. Kept
  *   so a pin that has not moved yet still works.
  * - `claude-fable-5-2`: the operator's 2026-11-09 request (topic 141133) that
  *   Fable 5.2 take part in spec design and review; live-verified the same day
  *   (`claude --model claude-fable-5-2 -p`, modelUsage `claude-fable-5-2`). It is
- *   accepted as an explicit pin only; the default reviewer pin is unchanged.
+ *   accepted as an explicit pin only; it was the default until 2026-12-27.
  */
 export const CLAUDE_REVIEWER_EXPLICIT_MODELS: readonly string[] = ['claude-opus-5-6', 'claude-opus-5-5', 'claude-fable-5-2'];
 

@@ -340,6 +340,29 @@ export class DocumentService {
     return out;
   }
 
+  /** A saved version may add references but cannot undo a person's removal or replace a manual reason. */
+  linkSavedReferences(docId: string, caller: Caller, markdown: string, visible: (to: NodeRef) => boolean): void {
+    if (!markdown.includes('/docs/')) return;
+    const f = this.facts(docId);
+    if (!f || !mayDoDocument(caller.principal, f, 'link', this.team).ok) return;
+    const blocked = new Set<string>(['doc:' + docId]);
+    for (const row of this.store.rowsOf(docId)) {
+      if ((row.eventKind === 'link' || row.eventKind === 'unlink') && row.kind === 'references') blocked.add(row.to);
+    }
+    const header = this.header(caller, this.ownerState(docId).primaryRowKey);
+    let checks = 0;
+    for (const match of markdown.matchAll(/\/docs\/([a-f0-9-]{36})(?![\p{L}\p{N}/-]|[_.][\p{L}\p{N}])/gu)) {
+      if (!isUuid(match[1])) continue;
+      const to: NodeRef = `doc:${match[1]}`;
+      if (blocked.has(to)) continue;
+      blocked.add(to);
+      // Reading targets is synchronous. Already linked addresses cost no checks on a later save.
+      if (++checks > 50) break;
+      if (!visible(to)) continue;
+      this.store.append(docId, { eventKind: 'link', to, kind: 'references' }, header);
+    }
+  }
+
   link(docId: string, caller: Caller, input: { to: NodeRef; kind: LinkKind; reason?: string }, targetVisible: (to: NodeRef) => boolean): void {
     this.requireAccess(docId, caller, 'link');
     if (!isNodeRef(input.to) || !targetVisible(input.to)) throw notFound();

@@ -6,6 +6,7 @@ priority: low
 expectedDurationMinutes: 3
 model: haiku
 enabled: true
+gate: node "$INSTAR_STATE_DIR/jobs/instar/scripts/relationship-maintenance.mjs"
 tags:
   - cat:relationships
   - role:worker

@@ -34,8 +34,12 @@ function cfgWith(overrides: Partial<TierEscalationConfig>): TierEscalationConfig
 describe('resolveTierModel — §5.1', () => {
   const cfg = DEFAULT_TIER_ESCALATION_CONFIG;
 
-  it('resolves claude-code escalated → claude-fable-5 (first populated entry)', () => {
-    expect(resolveTierModel('claude-code', 'escalated', cfg)).toBe('claude-fable-5');
+  it('as shipped nothing is escalated: both tiers are the same model; a config that names a stronger one is followed', () => {
+    expect(resolveTierModel('claude-code', 'escalated', cfg)).toBe('claude-opus-5-6');
+    expect(escalatedModelIds(cfg)).toEqual(new Set());
+    const named = cfgWith({ frameworks: { 'claude-code': { default: 'claude-opus-5-6', escalated: 'claude-fable-5' } } });
+    expect(resolveTierModel('claude-code', 'escalated', named)).toBe('claude-fable-5');
+    expect(escalatedModelIds(named)).toEqual(new Set(['claude-fable-5']));
   });
 
   it('resolves claude-code default → claude-opus-5-6', () => {
@@ -262,7 +266,7 @@ describe('normalizeTierEscalationConfig', () => {
       expect(c.enabled).toBe(false);
       expect(c.dryRun).toBe(true);
       expect(c.costGuards.maxEscalationsPerHour).toBe(8);
-      expect(c.frameworks['claude-code']?.escalated).toBe('claude-fable-5');
+      expect(c.frameworks['claude-code']?.escalated).toBe('claude-opus-5-6');
     }
   });
 

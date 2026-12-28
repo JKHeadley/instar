@@ -171,3 +171,47 @@ describe('DocumentService', () => {
     expect(svc.listForConversation(SHARED, bearer)[0].title).toBeNull();
   });
 });
+
+it('keeps one reference per target and never restores an explicitly removed reference', () => {
+  const { svc, store } = setup();
+  const { id } = svc.create(bearer, { title: 'Source', markdown: MD, primary: OWN });
+  const target = svc.create(bearer, { title: 'Target', markdown: MD, primary: OWN }).id;
+  const to = `doc:${target}` as const;
+  const text = `/docs/${target}?a=1 and /docs/${target}. Also /docs/${id} and /docs/${target}extra`;
+  expect(typeof svc.linkSavedReferences).toBe('function');
+  const save = () => svc.linkSavedReferences(id, bearer, text, () => true);
+  save();
+  save();
+  expect(store.rowsOf(id).filter(r => r.eventKind === 'link')).toHaveLength(1);
+  store.append(id, { eventKind: 'unlink', kind: 'references', to }, {
+    actor: bearer.actor, access: bearer.access, primaryRow: svc.read(id, bearer).state.primaryRowKey,
+  });
+  save();
+  expect(svc.read(id, bearer).state.links.size).toBe(0);
+  expect(store.rowsOf(id).filter(r => r.eventKind === 'link')).toHaveLength(1);
+});
+
+it('finds bold, table, HTML, quoted and ellipsis addresses without matching longer paths', () => {
+  const { svc, store } = setup();
+  const { id } = svc.create(bearer, { title: 'Source', markdown: MD, primary: OWN });
+  const ids = Array.from({ length: 6 }, (_, i) => '00000000-0000-4000-8000-00000000000' + i);
+  const [a, b, c, d, e, f] = ids.map(x => '/docs/' + x);
+  const text = '**https://example.org' + a + '** |' + b + '| <b>' + c + '</b> “' + d + '” ' + e + '… ' +
+    [f + 'extra', f + '.html', f + '/data', f + '-extra', f + '_extra'].join(' ');
+  expect(typeof svc.linkSavedReferences).toBe('function');
+  svc.linkSavedReferences(id, bearer, text, () => true);
+  expect(store.rowsOf(id).flatMap(row => row.eventKind === 'link' ? [row.to] : []).sort()).toEqual(ids.slice(0, 5).map(x => 'doc:' + x));
+});
+
+it('checks at most fifty new targets per save and continues past existing links on the next save', () => {
+  const { svc } = setup();
+  const { id } = svc.create(bearer, { title: 'Index', markdown: MD, primary: OWN });
+  const text = Array.from({ length: 51 }, (_, i) => '/docs/00000000-0000-4000-8000-' + String(i).padStart(12, '0')).join(' ');
+  expect(typeof svc.linkSavedReferences).toBe('function');
+  for (const size of [50, 51]) {
+    let checks = 0;
+    svc.linkSavedReferences(id, bearer, text, () => { checks++; return true; });
+    expect(checks).toBe(size === 50 ? 50 : 1);
+    expect(svc.read(id, bearer).state.links.size).toBe(size);
+  }
+});
