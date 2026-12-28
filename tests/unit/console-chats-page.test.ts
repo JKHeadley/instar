@@ -1035,6 +1035,22 @@ describe('Conversations page', () => {
     await vi.waitFor(() => expect(location.hash).toBe(link(3)), { timeout: 5000 });
   });
 
+  it('does not show zero working chats when the session list fails', async () => {
+    const { idb } = await seeded();
+    const { doc } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: LIST() };
+      if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [{ conversationKey: 'telegram:2', chatActivity: null }] } };
+      if (c.url === '/sessions?scope=pool') return { status: 503 };
+    }, '#/work/chats', idb);
+    const chip = () => [...doc.querySelectorAll<HTMLButtonElement>('.chat-view-toggle button')].find(b => b.textContent === 'Inbox');
+    await vi.waitFor(() => expect(chip()?.hidden).toBe(false));
+    chip()!.click();
+    await vi.waitFor(() => expect(doc.body.textContent).toContain('Activity not checked.'));
+    expect(doc.querySelector('[data-section="working"]')).toBeNull();
+    expect(doc.querySelector('[data-section="other"]')).not.toBeNull();
+  });
+
   it('Inbox keeps the Chief visible and folds Working and Waiting without creating another needs strip', async () => {
     const { idb } = await seeded();
     const list = LIST();
@@ -1043,6 +1059,10 @@ describe('Conversations page', () => {
       if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
       if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { ...list, pool: { failed: [{ machineId: "m_12345678901234" }] } } };
       if (c.url === '/pool') return { status: 200, body: { machines: [{ machineId: 'm_12345678901234', nickname: 'Laptop' }] } };
+      if (c.url === '/sessions?scope=pool') return { status: 200, body: {
+        sessions: [{ conversationRef: 'telegram:2', status: 'running', remote: true, telemetry: { lastActivity: new Date().toISOString() } }],
+        pool: { failed: [{ machineId: 'm_12345678901234' }], machines: [{ machineId: 'm_12345678901234', nickname: 'Laptop' }] },
+      } };
       if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [
         { conversationKey: 'telegram:2', state: 'moving', chatActivity: 'working' },
         { conversationKey: 'telegram:4', state: 'moving', chatActivity: 'waiting' },
@@ -1057,6 +1077,8 @@ describe('Conversations page', () => {
     const titles = () => [...doc.querySelectorAll('.chat-row .chat-row-title')].map(n => n.textContent);
     expect(titles()).toEqual(['Chief of Staff']);
     const click = (key: string) => doc.querySelector<HTMLButtonElement>('.chat-inbox-toggle[data-section="' + key + '"]')!.click();
+    await vi.waitFor(() => expect(doc.body.textContent).toContain('Activity not checked on Laptop'), { interval: 10 });
+    expect(doc.body.textContent).toContain('Last 5 minutes');
     expect(doc.querySelector('[data-section="working"] .chat-unread[aria-label="3 unread"]')?.textContent).toBe('3');
     click('working');
     expect(titles()).toEqual(['Chief of Staff', LIST().conversations[1].title]);

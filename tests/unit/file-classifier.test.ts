@@ -284,6 +284,17 @@ describe('FileClassifier', () => {
     });
   });
 
+  it('keeps every copy of the settings file local, and only those', () => {
+    const classify = (p: string) => makeClassifier(tmpDir).classify(path.join(tmpDir, p)).strategy;
+    for (const name of ['config.json.bak', 'config.before-1234.json', 'config-backup-made-up.json', 'config.backup-made-up.json', 'config.bak.json', 'config.json~', 'state/config.before-made-up.json', 'state/config-pre-made-up.json']) {
+      expect(classify(`.instar/${name}`), name).toBe('never-sync');
+    }
+    for (const name of ['configuration-notes.md', 'config-notes.md', 'skills/made-up/config-map.json', 'state/github-monitor-config.json', 'config-tools/docs.json', 'state/config.d/docs.json']) {
+      expect(classify(`.instar/${name}`), name).not.toBe('never-sync');
+    }
+    expect(classify('other/.instar/config.json')).toBe('never-sync');
+  });
+
   // ── Structured Data Classification ───────────────────────────────
 
   describe('structured data', () => {

@@ -13,7 +13,7 @@ import { ORIGIN_LOCAL_PROJECT_GLOBS } from '../messaging/telegram-origin/OriginL
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { KEY_MATERIAL_SECRET_PATTERNS } from './keyMaterialPaths.js';
+import { KEY_MATERIAL_SECRET_PATTERNS, isProjectSettingsFile } from './keyMaterialPaths.js';
 import { SafeGitExecutor } from './SafeGitExecutor.js';
 import { IDENTITY_AUTO_ACCEPT_PROTECTED_PATHS, isRemoteIdentityAuthorityPath } from './IdentityStore.js';
 import { mergeDefaults } from './mergeDefaults.js';
@@ -321,7 +321,7 @@ export class FileClassifier {
     // Check in priority order (most specific → most general)
 
     // 1. Secrets — never sync
-    if (isRemoteIdentityAuthorityPath(relPath) || this.isSecret(relPath, basename)) {
+    if (isRemoteIdentityAuthorityPath(relPath) || isProjectSettingsFile(relPath) || this.isSecret(relPath, basename)) {
       return {
         fileClass: 'secret',
         strategy: 'never-sync',

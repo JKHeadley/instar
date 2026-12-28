@@ -719,6 +719,33 @@ it('does not let an older history response overwrite a newer reaction revision',
 });
 
 describe('conversation inbox', () => {
+  it('counts a remote working chat once with an open agent card and ages it out after five minutes', () => {
+    const key = 'telegram:73';
+    const data = { complete: true, projects: [{ conversationKey: key, title: 'Hill', chatActivity: null, cards: [{ lane: 'with-agent' }] }] };
+    const at = Date.parse('2026-12-01T09:00:00Z');
+    const times = new Map([[key, at]]);
+    expect(m.inboxSections([], data, null, null, times, new Map(), at + 299999).working.map(r => r.key)).toEqual([key]);
+    expect(m.inboxSections([], data, null, null, times, new Map(), at + 300000).working).toEqual([]);
+  });
+
+  it('keeps a live owner question out of both folded sections even with an older moving verdict', () => {
+    const key = 'telegram:73';
+    const data = { complete: true, projects: [{ conversationKey: key, title: 'Hill', chatActivity: 'working' }] };
+    const result = m.inboxSections([], data, null, null, new Map([[key, Date.now()]]), new Map([[key, 'card']]));
+    expect([...result.working, ...result.waiting]).toEqual([]);
+  });
+
+  it('discards far future and missing readings and retains the newest valid sighting across machines', () => {
+    const now = Date.parse('2026-12-01T09:00:00Z');
+    const sessions = [null, now + 120001, now + 120000, now - 400000].map((at, i) => ({
+      conversationRef: i < 2 ? 'telegram:7' : 'telegram:8', status: 'running', machineId: 'desk',
+      telemetry: at ? { lastActivity: new Date(at).toISOString() } : {},
+    }));
+    const result = m.inboxActivity({ sessions, pool: { machines: [{ machineId: 'desk', nickname: 'Desk', isSelf: true }], failed: [], truncated: ['other'] } }, now);
+    expect([...result.times]).toEqual([['telegram:8', now]]);
+    expect(result.unchecked).toEqual(expect.arrayContaining(['Desk', 'another machine']));
+  });
+
   it('counts one working and three waiting projects beyond fifty newer chats and fills the row once', () => {
     const newer = m.listRows({ conversations: Array.from({ length: 50 }, (_, i) => ({
       platform: 'telegram', id: i + 1, title: 'Walk ' + i, lastActivity: '2026-10-05T12:00:00Z',
@@ -727,13 +754,13 @@ describe('conversation inbox', () => {
       conversationKey: 'telegram:' + (51 + i), title, conversationName: title, chatActivity: i ? 'waiting' : 'working',
     }));
     const data = { complete: true, projects };
-    const before = m.inboxSections(newer, data, null);
+    const before = m.inboxSections(newer, data, null, null, new Map([['telegram:51', Date.now()]]));
     expect(before.working.map(r => r.key)).toEqual(['telegram:51']);
     expect(before.waiting.map(r => r.title)).toEqual(['Canal', 'Lake', 'Wharf']);
     expect(before.other).toEqual(newer);
     const loaded = m.listRows({ conversations: [{ platform: 'telegram', id: 52, title: 'Wharf',
       lastActivity: '2026-10-01T12:00:00Z', lastPreview: 'On the pier', unreadCount: 2 }] });
-    const after = m.inboxSections([...newer, ...loaded], data, null);
+    const after = m.inboxSections([...newer, ...loaded], data, null, null, new Map([['telegram:51', Date.now()]]));
     expect(after.waiting.map(r => r.title)).toEqual(['Wharf', 'Canal', 'Lake']);
     expect(after.waiting[0]).toEqual(loaded[0]);
   });
@@ -742,7 +769,7 @@ describe('conversation inbox', () => {
     const projects = ['telegram:8', 'telegram:8', 'telegram:9', UUID].map(conversationKey => ({
       conversationKey, title: 'River', conversationName: 'River', chatActivity: 'working',
     }));
-    const split = m.inboxSections([], { complete: true, projects }, 'telegram:9');
+    const split = m.inboxSections([], { complete: true, projects }, 'telegram:9', null, new Map([['app:' + UUID, Date.now()]]));
     expect(split.working.map(r => r.key)).toEqual(['app:' + UUID]);
     expect(split.other).toEqual([]);
     expect(m.inboxSections([], { complete: false, projects }, null)).toEqual({ working: [], waiting: [], other: [] });
@@ -757,7 +784,7 @@ describe('conversation inbox', () => {
     Object.assign(projects[7], { chatActivity: undefined });
     projects.push({ ...projects[8] });
     const data = { complete: true, projects };
-    const split = m.inboxSections(rows, data, rows[0].key);
+    const split = m.inboxSections(rows, data, rows[0].key, null, new Map([[rows[1].key, Date.now()]]));
     expect(split.working).toEqual([rows[1]]);
     expect(split.waiting).toEqual([rows[2]]);
     expect(split.other).toEqual([rows[0], ...rows.slice(3)]);

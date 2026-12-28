@@ -101,7 +101,8 @@ export interface ProjectRow {
   stateSince: string | null;
   /** s12 §1: the Momentum wait facet behind a `moving` state ("all steps waiting"), or null. Never progress. */
   waitFacet: ProjectWaitFacet | null;
-  /** Only positively identified background work can fold in the chat inbox. Decided here alone; the page reads it. */
+  chatNeedsOwner?: boolean;
+  /** Project progress still supplies Waiting. Working comes from the session's last activity. */
   chatActivity?: 'working' | 'waiting' | null;
   /** What the project's conversation last worked on, as its own summary says (a model wrote it: never the owner's words). */
   lastWork?: { text: string; at: string };
@@ -437,6 +438,7 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
   const untrackedRows: UntrackedProjectRow[] = untracked.map((t) => ({ ...t, ...(t.paused ? { state: 'paused' as const, stateWords: pausedWords(t.paused.at), stateSince: null } : untrackedState(t.conversationKey, t.lastMessageAt)) })).map((t) => ({
     key: t.conversationKey, conversationName: t.name ?? null, title: t.title ?? '', goal: t.goal ?? '', state: t.state, stateWords: withRestart(t.stateWords, t.state, t.conversationKey, ctx), stateSince: t.stateSince, lastCheckAt: null,
     waitFacet: null, paused: null, why: t.state === 'unknown' || t.state === 'paused' ? null : UNTRACKED_WHY, done: { items: [], met: 0, total: 0, checkedByYou: 0, waitingForYou: 0 },
+    chatNeedsOwner: byKey.get(t.conversationKey)?.some(c => c.lane === 'waiting-on-you') ?? false,
     ...cardsOf(t.conversationKey), conversationKey: t.conversationKey,
   }));
   // A pause in the project's own record is a pause, also when the check only sees that nothing happens.
@@ -467,6 +469,9 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
       why: state === 'unknown' && r.lastNote ? shortNote(r.lastNote) : null,
       // `met` stays the count of passing items: an owner's check is shown in `checkedByYou`, never as a pass.
       done: { items, met: items.filter((i) => i.state === 'pass').length, total: items.length, checkedByYou: items.filter((i) => i.checkedByYou).length, waitingForYou },
+      // Use every card here, including those beyond the display limit.
+      chatNeedsOwner: !!extras.waitingOnYou || r.lastWaitFacet === 'owner' || onlyYoursLeft
+        || !!byKey.get(r.conversationKey)?.some(c => c.lane === 'waiting-on-you'),
       ...cards, chatActivity,
       conversationKey: r.conversationKey,
       ...extras,

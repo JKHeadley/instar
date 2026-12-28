@@ -93,6 +93,17 @@ describe('what counts as sent', () => {
     expect(visibility.mock.calls).toEqual([[REPO]]);
   });
 
+  it.each([
+    ['a copy of the settings file counts as settings', 'config-backup-made-up.json', 'sent'],
+    ['a folder with a similar name is nothing private', 'config-tools/docs.json', 'nothing'],
+  ])('%s', async (_what, file, expected) => {
+    commit('AGENT.md', file);
+    found(commit('later.md'));
+    await pass();
+    expect(note()).toBe(expected);
+    expect(said.map((n) => n.text)).toEqual(expected === 'sent' ? [expect.stringContaining('backup included settings.')] : []);
+  });
+
   it('Git\'s own record of a push is enough, but no address is claimed', async () => {
     const other = path.join(root, 'other.git');
     git(root, 'init', '--bare', '-b', 'main', other);

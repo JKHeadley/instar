@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseGitHubRepo } from '../recommended/githubBackup.js';
 import { LOCAL_ONLY_HISTORY, LOCAL_ONLY_PATTERNS } from './GitStateManager.js';
+import { isSettingsFile } from './keyMaterialPaths.js';
 import { SafeGitExecutor } from './SafeGitExecutor.js';
 
 /** In the order they are named in the message. */
@@ -38,7 +39,7 @@ const KEY_FILES = [
   'state/inbound-delivery.hmac-key', 'state/lifeline-ingress-secret', 'state/local-mcp-secret', 'state/same-network-tls.key', 'state/telegram-test-groups.key',
 ];
 function kindOf(name: string): Kind | null {
-  if (name.startsWith('config.json')) return 'settings';
+  if (isSettingsFile(name)) return 'settings';
   if (name.startsWith('secrets/')) return 'secrets';
   if (/^machine-ssh\/.*-ed25519-/.test(name) && !name.endsWith('.pub')) return 'keys';
   return KEY_FILES.some((prefix) => name.startsWith(prefix)) && !name.endsWith('.guard.json') ? 'keys' : null;

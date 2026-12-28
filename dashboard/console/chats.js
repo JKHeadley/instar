@@ -30,7 +30,7 @@ import {
   setupRefusal, approvalWords, privateChatWords, blobTypeFor, attachmentView, readAttachmentBrowsePage, listPinned, orderWithTree,
   pinsFrom, pinBarText, nextPinIndex, pinIdOf, pinsPathOf, pinOutcomeWords,
   listPinnedRows, listPinRefOf, splitPinned, listPinOutcomeWords, messageTime, messagePieces,
-  LIST_VIEW_KEY, listViewFrom, inboxSections, projectChatTree, projectRequest, HIERARCHY_MAX_PAGES, hierarchyIndex, groupRows, groupCountWords,
+  LIST_VIEW_KEY, listViewFrom, inboxActivity, inboxSections, projectChatTree, projectRequest, HIERARCHY_MAX_PAGES, hierarchyIndex, groupRows, groupCountWords,
   effortMembers, trackedProjects, projectHref, projectsForGroups, groupSections, rebuildQuickPage,
 } from './chats-model.js';
 
@@ -145,6 +145,7 @@ class ChatsPage {
     this.openGroups = new Set();
     this.inboxOpen = new Set();
     this.inboxProjects = null;
+    this.activitySample = null;
     this.projectsOpen = (() => {
       try {
         const raw = localStorage.getItem(PROJECTS_OPEN_KEY);
@@ -636,6 +637,7 @@ class ChatsPage {
     this.chiefRow = null;
     this.pageEl = null;
     this.inboxProjects = null;
+    this.activitySample = null;
     this.inboxOpen.clear();
     this.settleNotice = null;
     this.settledQuery = '';
@@ -820,7 +822,22 @@ class ChatsPage {
     }
     return { ok: true, pages };
   }
+  async loadInboxActivity() {
+    if (this.listView !== 'inbox' || !this.live || !signInFenceMatches(this.authFence)) return;
+    if (this.activitySample && now() - this.activitySample.at < PROJECTS_TTL_MS) return;
+    const sample = this.activitySample = { at: now(), result: this.activitySample?.result };
+    try {
+      const response = await fetch('/sessions?scope=pool', {
+        headers: { Authorization: `Bearer ${bearer()}`, ...cardProofHeaders() }, cache: 'no-store', signal: AbortSignal.timeout(15000),
+      });
+      sample.result = inboxActivity(response.ok ? await response.json() : null);
+    } catch {
+      sample.result = inboxActivity(null); // The Inbox reports the missing reading.
+    }
+    if (this.live && this.activitySample === sample && this.listView === 'inbox' && signInFenceMatches(this.authFence)) this.paintList(true);
+  }
   async loadInboxProjects(background = false) {
+    void this.loadInboxActivity();
     const page = this.pageEl;
     const revision = this.listRevision;
     const projects = await projectsForStrip();
@@ -858,6 +875,7 @@ class ChatsPage {
   setListView(view) {
     this.settleNotice = null;
     this.listView = listViewFrom(view);
+    void this.loadInboxActivity();
     setInboxMode(this.requestHost, this.listView === 'inbox');
     try { localStorage.setItem(LIST_VIEW_KEY, this.listView); } catch { /* blocked: the choice lasts for this page */ }
     this.paintList();
@@ -979,9 +997,15 @@ class ChatsPage {
         if (!grouped) kids.push(el('div', { class: 'chat-group-label', text: 'All conversations' }));
       }
       if (inbox) {
-        const sections = inboxSections([...pinned, ...rest].filter(r => r.key !== this.pinnedKey), this.inboxProjects, this.pinnedKey, tree);
+        const sample = this.activitySample?.result;
+        const sections = inboxSections([...pinned, ...rest].filter(r => r.key !== this.pinnedKey), this.inboxProjects, this.pinnedKey, tree, sample?.times, questions);
         const known = this.inboxProjects?.complete === true && Array.isArray(this.inboxProjects.projects);
         if (!known) kids.push(el('p', { class: 'card-line chat-muted', text: 'Project updates are incomplete. Loaded chats are in Recent.' }));
+        if (known) {
+          const note = !sample ? 'Checking activity…' : !sample.unchecked ? 'Activity not checked.'
+            : sample.unchecked.length ? 'Activity not checked on ' + sample.unchecked.join(', ') + '.' : '';
+          kids.push(el('p', { class: 'card-line chat-muted chat-activity-note', text: 'Working · Last 5 minutes' + (note ? ' · ' + note : '') }));
+        }
         const buttons = [];
         const expandedRows = [];
         const choices = new Map();
@@ -1009,6 +1033,7 @@ class ChatsPage {
         for (const [key, name] of [['working', 'Working'], ['waiting', 'Waiting'], ['done', 'Done'], ['settled', 'Settled'], ['other', 'Recent']]) {
           if ((key === 'done' || key === 'settled') && !sections[key].length) continue;
           if (!known && key !== 'other') continue;
+          if (key === 'working' && !sample?.unchecked) continue;
           const rows = sections[key];
           if (rows.some(r => r.key === open || hashFor(r.ref) === focusedHref)) this.inboxOpen.add(key);
           const unread = rows.reduce((n, row) => n + (row.unread || 0), 0);

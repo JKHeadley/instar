@@ -93,7 +93,7 @@ import { transcriptCopiesAwareness, TRANSCRIPT_COPIES_AWARENESS_MARKER } from '.
 import { migrateTelegramOriginDisplay } from '../messaging/telegram-origin/OriginConfig.js';
 import { dashboardInputAwareness, DASHBOARD_INPUT_AWARENESS_MARKER } from '../server/dashboardInputAwareness.js';
 import path from 'node:path';
-import { KEY_MATERIAL_GITIGNORE_PROJECT, KEY_MATERIAL_GITIGNORE_STATE } from './keyMaterialPaths.js';
+import { KEY_MATERIAL_GITIGNORE_PROJECT, KEY_MATERIAL_GITIGNORE_STATE, SETTINGS_GITIGNORE_STATE, SETTINGS_PROJECT_GLOBS } from './keyMaterialPaths.js';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -3832,6 +3832,7 @@ export class PostUpdateMigrator {
     this.migrateApprovalWhereRequired(result);
     this.migrateJudgmentWithinFloorsReviewQuestions(result);
     this.migrateJudgmentProvenanceGitignore(result);
+    this.migrateSettingsCopiesGitignore(result);
     this.migrateHookTelemetryGitignore(result);
     this.migrateDeviceLimitProvenanceGitignore(result);
     this.migrateSkillLearningGitignore(result);
@@ -5272,6 +5273,18 @@ export class PostUpdateMigrator {
       for (const entry of ['machine/', 'state/machine-local/']) {
         this.addGitignoreEntry(instarGitignore, entry, result, '.instar/.gitignore');
       }
+    }
+  }
+
+  /** Copies of the settings file (they hold the agent's token): keep them out of git, where an ignore file exists. Idempotent; no file is moved or deleted. */
+  private migrateSettingsCopiesGitignore(result: MigrationResult): void {
+    const projectGitignore = path.join(this.config.projectDir, '.gitignore');
+    if (fs.existsSync(projectGitignore)) {
+      for (const entry of SETTINGS_PROJECT_GLOBS) this.addGitignoreEntry(projectGitignore, entry, result, 'project .gitignore');
+    }
+    const instarGitignore = path.join(this.config.stateDir, '.gitignore');
+    if (fs.existsSync(instarGitignore)) {
+      for (const entry of SETTINGS_GITIGNORE_STATE) this.addGitignoreEntry(instarGitignore, entry, result, '.instar/.gitignore');
     }
   }
 

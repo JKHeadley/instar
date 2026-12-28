@@ -48,6 +48,15 @@ function loopWithOneProject(carried?: { lastMessageAt: string }, unreadable = fa
     mirrorInitiativeStatus: () => {}, sendNote: async () => {}, sendImmediate: async () => {}, statusUrl: () => null, localHour: () => 3,
   };
   emit(`binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: 'Rows that say something.', checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }, { id: 'feel', kind: 'judgment', text: 'Feels right' }], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: new Date().toISOString() } as never));
+  if (includeQuestion) {
+    const key = 'telegram:723';
+    emit('binding:' + key, buildBindingPut({ conversationKey: key, goal: 'Choose a pot.', checkCadenceHours: 24,
+      doneDefinition: [{ id: 'pot', kind: 'deterministic', text: 'A pot is selected' }], linked: { repos: ['o/r'], branches: ['b'] },
+      confirmedBy: 'owner', confirmedAt: new Date().toISOString() } as never));
+    emit('check:' + key + ':1', buildCheckEvent({ conversationKey: key, verdict: 'waiting-on-user',
+      evidenceHash: 'b'.repeat(64), evidenceIds: ['pot'], progressSeen: false, netDiffHighWater: 0,
+      machine: 'm_e2e', at: new Date().toISOString(), note: 'Which pot should I use?' }));
+  }
   // Two checks that read the same evidence, the newer one carrying `moving` forward.
   if (carried) for (const hours of [20, 1]) {
     const at = new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -77,7 +86,22 @@ async function boot(chiefOfStaffLoop: ChiefOfStaffLoop | null, pausedAt?: string
   return server.getApp();
 }
 
+// Set by the one case that needs a second project with an open question.
+let includeQuestion = false;
 describe('project rows — production wiring', () => {
+  it('keeps a project waiting for the owner out of the working group in the Inbox response', async () => {
+    includeQuestion = true;
+    const loop = loopWithOneProject();
+    includeQuestion = false;
+    const app = await boot(loop);
+    const read = await request(app).get('/work/projects').set('Authorization', 'Bearer e2e-token')
+      .set('X-Instar-AgentId', 'wdpr-e2e').set('X-Instar-Inbox', '1').expect(200);
+    expect(read.body.projects).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'telegram:723', chatNeedsOwner: true }),
+      expect.objectContaining({ key: CK, chatNeedsOwner: false }),
+    ]));
+  });
+
   it('is alive: the row fields, Ask for an update, and the phone routes are mounted', async () => {
     const app = await boot(loopWithOneProject());
     const bearer = (r: request.Test) => r.set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'wdpr-e2e');

@@ -9745,8 +9745,16 @@ export function createRoutes(ctx: RouteContext): Router {
         ctx.config.backup,
         () => ctx.sessionManager.listRunningSessions().length > 0,
       );
-      manager.restoreSnapshot(id);
-      res.json({ restored: id });
+      const { trustCreated, ...report } = manager.restoreSnapshot(id);
+      if (trustCreated) {
+        try {
+          ctx.unifiedTrust?.trustManager.reload();
+        } catch {
+          report.warning = 'The trust list was written, but the running server could not load it. Restart the server before contacting other agents.';
+          console.warn(report.warning);
+        }
+      }
+      res.json({ restored: id, ...report });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Restore failed' });
     }
@@ -14900,6 +14908,7 @@ export function createRoutes(ctx: RouteContext): Router {
       // allowlist above, so it is URL-safe by construction.
       const peerQuery = includeAll ? '?include=all' : explicitStatus ? `?status=${explicitStatus}` : '';
       const listVia: Record<string, 'signed' | 'bearer'> = {};
+      const truncatedLists: string[] = [];
       const listAsleep: Array<Record<string, unknown>> = [];
       const sessionParts: PeerPart<unknown>[] = [];
       sessionWaits.retain(peers.map(p => p.machineId));
@@ -14912,7 +14921,8 @@ export function createRoutes(ctx: RouteContext): Router {
             machineId: p.machineId, kind: 'list', peerVersion: peerVersionOf(p.machineId), capability: signedReads, versionFloor: versionFloorOf(p.machineId), onFallbackRefused: onSignedReadFallbackRefused(p.machineId, 'list'),
             signed: ctx.meshSignedRead ? () => ctx.meshSignedRead!(p.machineId, listCommand, limitMs) : null,
             accept: (result) => {
-              const b = result as { ok?: unknown; sessions?: unknown; reason?: unknown } | null;
+              const b = result as { ok?: unknown; sessions?: unknown; reason?: unknown; truncated?: boolean } | null;
+              if (b?.truncated === true) truncatedLists.push(p.machineId);
               return b && b.ok === true && Array.isArray(b.sessions) ? b.sessions as Record<string, unknown>[] : String(b?.reason ?? 'refused');
             },
             bearer: async () => {
@@ -15131,6 +15141,7 @@ export function createRoutes(ctx: RouteContext): Router {
           // machine that did not answer, named with its last-seen time.
           ...(req.query.waiting === '1' ? waitingFields(sessionParts) : {}),
           via: listVia,
+          ...(truncatedLists.length ? { truncated: truncatedLists } : {}),
           asleepOrUnreachable: listAsleep,
           // WS4.2: every registered machine with its session count and, when
           // idle, an explicit classified empty-state. >=2 machines is the

@@ -75,7 +75,8 @@ export async function restoreBackup(id: string | undefined, opts: BackupOptions)
   }
 
   try {
-    manager.restoreSnapshot(id);
+    const { trustCreated } = manager.restoreSnapshot(id);
+    if (trustCreated) console.log('The trust list was restored. Restart the server before contacting other agents.');
     console.log(pc.green(`Restored from backup: ${id}`));
     console.log(pc.dim('A pre-restore backup was automatically created.'));
   } catch (err) {

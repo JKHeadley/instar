@@ -1073,15 +1073,40 @@ export function messagePieces(text) {
   return out;
 }
 
+// Keep only the newest reading per conversation and names for incomplete coverage.
+export function inboxActivity(data, now = Date.now()) {
+  const times = new Map();
+  const pool = data?.pool;
+  if (!Array.isArray(data?.sessions) || !Array.isArray(pool?.failed)) return { times, unchecked: null };
+  const machines = new Map((pool.machines || []).map(m => [m.machineId, m]));
+  const missing = new Set([...pool.failed.map(f => f.machineId), ...(pool.truncated || [])]);
+  for (const m of machines.values()) {
+    if (!m.isSelf && !pool.via?.[m.machineId]) missing.add(m.machineId);
+  }
+  for (const session of data.sessions) {
+    const key = session?.conversationRef;
+    if (!parseConversationRef(key) || !['running', 'starting'].includes(session.status)) continue;
+    const at = Date.parse(session.telemetry?.lastActivity);
+    if (!Number.isFinite(at) || at > now + 120_000) missing.add(session.machineId ?? pool.selfMachineId);
+    else if (at > (times.get(key) ?? 0)) times.set(key, Math.min(at, now));
+  }
+  const unchecked = [...missing].map(id => verifiedDisplayName(machines.get(id)?.nickname, id)
+    || (id === pool.selfMachineId ? 'this machine' : 'another machine'));
+  return { times, unchecked };
+}
+
 /** Count unique project conversations, including those beyond the loaded message page. */
-export function inboxSections(rows, projects, chiefKey, tree = null) {
+export function inboxSections(rows, projects, chiefKey, tree = null, times = new Map(), questions = new Map(), now = Date.now()) {
   const activity = new Map();
   if (projects?.complete === true && Array.isArray(projects.projects)) {
     for (const p of projects.projects) {
       if (typeof p?.conversationKey !== 'string') continue;
       const key = UUID.test(p.conversationKey) ? 'app:' + p.conversationKey : p.conversationKey;
-      // The server decided it from the whole project (workProjectsRoutes.ts, chatActivity); two rows for one chat decide nothing.
-      activity.set(key, activity.has(key) ? null : p.chatActivity);
+      const age = now - times.get(key);
+      const needsOwner = questions.has(key) || p.chatNeedsOwner || p.waitingOnYou || p.state === 'waiting-on-you'
+        || p.waitFacet === 'owner' || p.cards?.some(c => c.lane === 'waiting-on-you');
+      activity.set(key, activity.has(key) || needsOwner ? null
+        : age >= 0 && age < 5 * 60_000 ? 'working' : p.chatActivity === 'waiting' ? 'waiting' : null);
     }
   }
   const result = { working: [], waiting: [], other: [] };
