@@ -110,6 +110,36 @@ export function setAutonomousPreparationState(
   }
 }
 
+/** The goal text as the run's file holds it: one line, without double quotes. */
+export function autonomousConditionText(text: string): string {
+  return text.replace(/"/g, "'").replace(/\\/g, '/').replace(/\s+/g, ' ').trim();
+}
+
+/** Write a changed goal into the run's file, so that the session reads the new one at its next step. */
+export function setAutonomousCondition(stateDir: string, topic: string, condition: string): boolean {
+  const file = path.join(autonomousDir(stateDir), `${topic}.local.md`);
+  try {
+    const content = fs.readFileSync(file, 'utf8');
+    if (!/^completion_condition:/m.test(content)) return false;
+    const next = content.replace(/^completion_condition:.*$/m, () => `completion_condition: "${autonomousConditionText(condition)}"`);
+    SafeFsExecutor.atomicWriteFileSync(file, next, { operation: 'AutonomousSessions.setCondition', mode: 0o600 });
+    return true;
+  } catch {
+    // @silent-fallback-ok: the caller says that the file still holds the old goal.
+    return false;
+  }
+}
+
+/** Whether the framework's own /goal loop decides the end of this run (the run's file says so). */
+export function autonomousGoalIsNative(stateDir: string, topic: string): boolean {
+  try {
+    return /^goal_mode:\s*"?native"?\s*$/m.test(fs.readFileSync(path.join(autonomousDir(stateDir), `${topic}.local.md`), 'utf8'));
+  } catch {
+    // @silent-fallback-ok: no file, no loop of the framework; `runFileUpdated: false` in the answer says it.
+    return false;
+  }
+}
+
 /** All autonomous jobs (per-topic files + a legacy single file if present). */
 export function listAutonomousJobs(stateDir: string): AutonomousJobSummary[] {
   const out: AutonomousJobSummary[] = [];

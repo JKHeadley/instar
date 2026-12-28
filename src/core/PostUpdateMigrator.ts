@@ -9342,6 +9342,11 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       'skills/autonomous/hooks/autonomous-stop-hook.sh (explicit run deadline)',
       ['a7193fff6de4134653b7eb7658814f5e7cea222ea610a4cccd3b7a9318d9e486'],
     );
+    upgradeStockStopHook(
+      'ONE_STOP_MESSAGE',
+      'skills/autonomous/hooks/autonomous-stop-hook.sh (one message for a stuck run, naming one need)',
+      ['d7b6eea54c16629ee8a2b23b64a4b3cf56cc5c70034da138550108e3d046bd1d'],
+    );
     // setup-autonomous.sh marker bumped through `W32_PREPARING_LIVENESS`: the bundled
     // setup now ALSO auto-delegates to native /goal for CODEX agents (the prior native /goal
     // wiring was gated on `claude --version >= 2.1.139`, which is empty for a codex agent, so
@@ -9502,6 +9507,7 @@ if [[ "$ACTIVE" != "true" ]]; then`;
           ['description: Enter autonomous development mode with STRUCTURAL enforcement. Uses a stop hook to prevent premature exit. Generates stop conditions and confirms with user before starting. Work independently for a specified duration with progress reporting.', 'description: Enter autonomous development mode with STRUCTURAL enforcement. Uses a stop hook to prevent premature exit. Starts a direct, bounded request at once; otherwise asks the user to confirm. Work independently for a specified duration with progress reporting.'],
           ["4. **Wait for user confirmation** before activating the hook", "4. **Use the confirmation gate below.** A direct operator request with a clear scope and bounded duration satisfies it; an agent proposal, incomplete instructions, quoted or forwarded order, or explicit request to ask first does not."],
           ['After user confirmation:', 'After the confirmation gate is satisfied:'],
+          ['If the server is unreachable, leave `run_id` empty and continue — the gate degrades honestly.', 'If the server is unreachable, leave `run_id` empty and continue — the gate degrades honestly. When the person changes the goal while the run is going, send their new goal to `POST /autonomous/TOPIC_ID/condition` with `condition` and `messageId` (the number of their message): "done" is judged by the registered goal, so editing this file alone changes nothing.'],
           ['Shall I proceed? (The stop hook will prevent me from exiting until all tasks are done)', 'Starting now. The stop hook keeps me working until all tasks are done or the 8 hours are over.'],
           ['**The user must confirm before the hook activates.** This is the safety gate.', '**The user must confirm before the hook activates unless their current message is a direct autonomous-work request with a clear scope and bounded duration.** This is the safety gate. A direct request with both fields is the confirmation. The work this conversation is already about counts as a clear scope. If several pieces of work are open and it is unclear which one is meant, the question stays. An agent proposal, missing scope or duration, quoted or forwarded text, or an explicit request to ask first is not confirmation.'],
         ];
@@ -13702,10 +13708,10 @@ setTimeout(() => process.exit(0), 2000);
     // agents as well as the newly generated section above.
     const runReportingHeading = '## Autonomous-run silence backstop (AutonomousProgressHeartbeat)';
     const reportingStart = content.indexOf(runReportingHeading);
-    if (reportingStart >= 0 && !content.includes('Autonomous-run reporting is live on every machine and speaks only when a run has stopped')) {
+    if (reportingStart >= 0 && !content.includes('its session gets one notice and writes a sentence or two itself')) {
       const nextHeading = content.indexOf('\n## ', reportingStart + runReportingHeading.length);
       const reportingEnd = nextHeading < 0 ? content.length : nextHeading;
-      const newSection = `${runReportingHeading}\n\nAutonomous-run reporting is live on every machine and speaks only when a run has stopped. A working run sends its own news; being alive without news is never a message. If the session of an open run ended and no restart brought it back (10 minutes as a rule, 40 while a restart is being tried), the owner machine says so once in the conversation, in plain words. It speaks again only after the run was alive in between; a pause somebody asked for is not announced. A restarted session says nothing about itself: the answer shows it. \`monitoring.autonomousHeartbeat.enabled: false\` turns the message off and \`dryRun: true\` only logs it, without a restart. See GET /autonomous-heartbeat.\n`;
+      const newSection = `${runReportingHeading}\n\nAutonomous-run reporting is live on every machine and speaks only when a run has stopped. A working run sends its own news; being alive without news is never a message. If the session of an open run ended and no restart brought it back (10 minutes as a rule, 40 while a restart is being tried), the owner machine says so once in the conversation, in plain words. It speaks again only after the run was alive in between; a pause somebody asked for is not announced. When a working run has told the person nothing for 3 hours by day (8 to 21 h), its session gets one notice and writes a sentence or two itself: what is done and what comes next. A restarted session says nothing about itself: the answer shows it. \`monitoring.autonomousHeartbeat.enabled: false\` turns the message off and \`dryRun: true\` only logs it, without a restart. See GET /autonomous-heartbeat.\n`;
       content = content.slice(0, reportingStart) + newSection + content.slice(reportingEnd);
       patched = true;
       result.upgraded.push('CLAUDE.md: updated autonomous-run reporting contract');
