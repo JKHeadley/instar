@@ -61,6 +61,12 @@ describe('the review reads two project lists', () => {
     const views = projectViews(registry, { projects: [{ key: 'telegram:102', conversationKey: 'telegram:102', title: 'Kites', state: 'moving', actions: {} }] });
     expect(views.find((p) => p.key === 'telegram:102')).toMatchObject({ active: true, conversationKey: 'telegram:102' });
   });
+  it('a project carries the first line of what it is for; one of a confined conversation carries none', () => {
+    const items = [{ id: 'lights', title: 'Lights', description: 'Aim: Every lamp is seen from the sea.\nTarget: by spring', telegramTopicId: 101 }, { id: 'private', title: 'Private', description: 'Aim: Hidden.', telegramTopicId: 103 }];
+    const work = { projects: [{ key: 'telegram:102', conversationKey: 'telegram:102', title: 'Kites', goal: 'Kites fly by themselves.', actions: {} }, { key: 'telegram:104', conversationKey: 'telegram:104', title: 'Quiet', goal: 'Hidden too.', actions: {} }] };
+    const goals = projectViews({ items }, work, (ck) => ck === 'telegram:103' || ck === 'telegram:104').map((p) => [p.key, p.goal]);
+    expect(goals).toEqual([['lights', 'Every lamp is seen from the sea.'], ['private', null], ['telegram:102', 'Kites fly by themselves.'], ['telegram:104', null]]);
+  });
 });
 
 describe('mesh verb', () => {

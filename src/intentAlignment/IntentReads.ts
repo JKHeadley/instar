@@ -44,7 +44,22 @@ export interface ReadSeams {
   documentsIn: (conversationKey: string, sinceIso: string) => Array<{ id: string; title: string; createdAt: string }>;
   /** The title of one of this agent's documents, wherever it is filed; null when there is none. */
   documentTitle: (id: string) => string | null;
+  /** The text of the file of checked proofs; null when there is none or it can't be read. */
+  checkedProofs?: () => string | null;
 }
+
+/** One request whose parts somebody opened the proofs of (docs/specs/user-intent-alignment.eli16.md, "Closed by an opened proof"). */
+export interface CheckedRequest {
+  request: string;
+  verdict: 'finished' | 'lasting-rule';
+  reader: string;
+  /** Who did the work: never the reader. */
+  worker: string;
+  day: string;
+  rows: Array<{ finished: boolean; proof: string; at: string }>;
+}
+/** Something a reader can open again: a link, a pull request (#1234) or the number of a message. */
+const OPENS = /^(?:https:\/\/\S+|#\d{2,7}|(?:[a-z]+:-?\d+\/)?\d{1,20})$/;
 
 const sha = (v: unknown): string => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
 
@@ -55,7 +70,41 @@ export class IntentReads {
   private guardsCache: { at: number; body: unknown } | null = null;
   /** A pull request or a release could not be read since the pass set this to false. */
   releasesUnread = false;
+  private checkedText: { raw: string; v: Map<string, CheckedRequest> | null } | null = null;
   constructor(private readonly s: ReadSeams, private readonly now: () => number = Date.now) {}
+
+  /** The checked requests by id. Null when the file is missing, broken or says `"on": false`: then nothing is closed by it and nothing it closed is reopened. */
+  checked(): Map<string, CheckedRequest> | null {
+    const raw = this.s.checkedProofs?.() ?? null;
+    if (raw === null) return null;
+    if (this.checkedText?.raw !== raw) {
+      let v: Map<string, CheckedRequest> | null = null;
+      try {
+        const file = JSON.parse(raw) as { on?: unknown; requests?: unknown };
+        if (file.on !== false && Array.isArray(file.requests)) v = new Map(file.requests.filter((r): r is CheckedRequest => typeof r?.request === 'string').map((r) => [r.request, r]));
+      } catch { v = null; /* @silent-fallback-ok — a broken file closes nothing and reopens nothing */ }
+      this.checkedText = { raw, v };
+    }
+    return this.checkedText.v;
+  }
+
+  /**
+   * The checked result for one request, if it holds. A merged request has several ids, and each needs its own entry:
+   * nobody opened a proof for the part that came in later. An entry is read by somebody else than who did the work; for
+   * `finished` every part is finished, with a proof that opens and is newer than `lastSaidAt` and not from the future.
+   */
+  checkedResult(ids: string[], lastSaidAt: string): { verdict: CheckedRequest['verdict']; words: string; proofs: string } | null {
+    const all = this.checked();
+    const entries = ids.map((id) => all?.get(id));
+    const name = (x: unknown) => (typeof x === 'string' ? x.trim() : '');
+    const rowsOf = (c: CheckedRequest) => (Array.isArray(c.rows) ? c.rows : []);
+    const newEnough = (at: string) => Date.parse(at) > Date.parse(lastSaidAt) && Date.parse(at) <= this.now();
+    const holds = (c: CheckedRequest | undefined): c is CheckedRequest => !!c && !!name(c.reader) && !!name(c.worker) && !!name(c.day) && name(c.reader).toLowerCase() !== name(c.worker).toLowerCase()
+      && (c.verdict === 'lasting-rule' || (c.verdict === 'finished' && rowsOf(c).length > 0 && rowsOf(c).every((r) => r?.finished === true && OPENS.test(name(r.proof)) && newEnough(r.at))));
+    if (!entries.every(holds) || new Set(entries.map((c) => c.verdict)).size !== 1) return null;
+    const words = [...new Set(entries.map((c) => `checked by ${name(c.reader)} on ${name(c.day)}`))].join(' and ');
+    return { verdict: entries[0].verdict, words, proofs: [...new Set(entries.flatMap((c) => rowsOf(c).map((r) => name(r.proof))))].join(', ') };
+  }
 
   /** False when this server has no way to read pull requests or releases at all. */
   get canReadReleases(): boolean { return !!this.s.gh && !!this.s.latestRelease; }

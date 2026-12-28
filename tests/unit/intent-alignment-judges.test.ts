@@ -78,6 +78,14 @@ describe('checkState floors', () => {
     const r = checkState({ state: 'open', cite: [], expectedHours: 500 }, { allowed: ['open'], reads });
     expect(r.ok && r.expectedHours).toBe(72);
   });
+  it('takes a project only from the ones offered; any other answer is no project and keeps the state', () => {
+    const projects = [{ key: 'harbour', title: 'Harbour', goal: 'Boats find a free berth.' }];
+    const pick = (project: unknown, offered = projects) => checkState({ state: 'open', cite: [], project }, { allowed: ['open'], reads, projects: offered });
+    expect(pick('harbour')).toMatchObject({ ok: true, state: 'open', project: 'harbour' });
+    for (const answer of ['none', 'Harbour', 'made-up', undefined, 7, ['harbour']]) expect(pick(answer)).toMatchObject({ ok: true, state: 'open', project: null });
+    expect(pick('harbour', [])).toMatchObject({ ok: true, project: null });
+    expect(checkState({ state: 'open', cite: [], project: 'harbour' }, { allowed: ['open'], reads })).toMatchObject({ ok: true, project: null });
+  });
 });
 
 describe('checkRank and checkMerge', () => {
