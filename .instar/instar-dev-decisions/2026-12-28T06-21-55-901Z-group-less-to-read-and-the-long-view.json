@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-28T06:21:55.901Z",
+  "slug": "group-less-to-read-and-the-long-view",
+  "headCommit": "243d66c5bb6816ce1047451c5778e9978f0a6355",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 132,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/monitoring/contextLayers/h3Builder.ts",
+      "src/monitoring/contextLayers/layerProjection.ts",
+      "src/monitoring/contextLayers/standingPacket.ts"
+    ],
+    "addedLines": 105,
+    "deletedLines": 27
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c4ecd376e5674e48e206042b819cfdc843dd388d7a89785b3fe39941f3d4725e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of two gaps in one text that an agent reads after a shortening; no route, setting, timer or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T06-21-32-387Z-group-less-to-read-and-the-long-view-92a9ead8.json",
+      "hash": "bd3b8a05bd4738d259ab04c0529c177d52ffdeb5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-less-to-read-and-the-long-view.md",
+      "hash": "5ec1acea02f6c7a24cfbd922583c63d837680b6c",
+      "stagedHash": "5ec1acea02f6c7a24cfbd922583c63d837680b6c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 78
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 12,
+        "deleted": 3,
+        "baseBlob": "c946eb5cbc6d098fca80c899eab2ef35af0802d2",
+        "stagedBlob": "a285c343c17be8ecef92b95db7ac10b9aa137a95"
+      },
+      {
+        "path": "src/monitoring/contextLayers/h3Builder.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "def40bd90ce4b70586552d28c887868a9db93074",
+        "stagedBlob": "99d99980845f2ade03863c07213f2d49b4eda20d"
+      },
+      {
+        "path": "src/monitoring/contextLayers/layerProjection.ts",
+        "added": 12,
+        "deleted": 12,
+        "baseBlob": "57d745906abedbffdff19252c666a5ad86d5b129",
+        "stagedBlob": "7a06a4598ba9feb1e1003106fbadf5b8797b7eff"
+      },
+      {
+        "path": "src/monitoring/contextLayers/standingPacket.ts",
+        "added": 61,
+        "deleted": 12,
+        "baseBlob": "de34935902251825b645f2a5e3d751e823b08e9c",
+        "stagedBlob": "aa65ef7d95aaba9380bc171135f45a12c2d5f141"
+      }
+    ]
+  }
+}

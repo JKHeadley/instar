@@ -60,7 +60,7 @@ import { rowRefMatches, type LayerStore, type RowRef, type StoredRecord } from '
 import { RECENT_OPERATOR_TURNS, anchorLedgerView, entryView } from './anchorLedger.js';
 import { LASTING_WORDS_MAX_CHARS, entryKeyFor, lastingMarks, lastingWordsOf, stubFor } from './userCorpus.js';
 import { layerFreshness } from './layerProjection.js';
-import { H3_KEY, renderH3 } from './h3Builder.js';
+import { H3_KEY, h3Opening, renderH3 } from './h3Builder.js';
 
 // ── Bounds ──────────────────────────────────────────────────────────────────
 
@@ -105,6 +105,8 @@ export const STANDING_PACKET_MAX_AGE_MS = 7 * 86_400_000;
  * page from its own hook entry (`lasting-words.mjs 2`), never a longer page.
  */
 export const LASTING_TEXT_MAX_CHARS = 9_500;
+/** The beginning of the long-term view on the first page (the whole of it is over 10,000 characters). */
+export const H3_OPENING_MAX_CHARS = 1_500;
 /** As many pages as the topic needs, at most this many (the hook entries: LASTING_WORDS_SETTINGS_HOOKS). */
 export const LASTING_TEXT_PAGES = 6;
 /** What the operator wrote in this time is never left out: it is the likeliest to be still running. */
@@ -358,10 +360,10 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
   }
   const h2 = store.read(topicKey, 'h2', 'current');
   if (!h2) notes.h2.push('absent: the phase layer has not been evaluated yet.');
-  else if (h2.status !== 'live') notes.h2.push(`absent: no current phase (as of ${iso(h2.asOf.at)}; the topic is a stream of separate requests).`);
+  else if (h2.status !== 'live' && h2.status !== 'initial') notes.h2.push(`absent: no current phase yet (as of ${iso(h2.asOf.at)}; too few turns since it began).`);
   else {
     const d = h2.data;
-    parts.push({ id: 'h2', section: 'h2', kind: 'derived', text: [`${stamp(h2)} · ${authorLine(h2)}`, `Phase goal: ${cut(String(d.goal ?? ''), DERIVED_FIELD_MAX_CHARS)}`, ...(d.trend ? [`Trend: ${cut(String(d.trend), DERIVED_FIELD_MAX_CHARS)}`] : [])].join('\n'), spans: [], omitLabel: 'H2' });
+    parts.push({ id: 'h2', section: 'h2', kind: 'derived', text: [`${stamp(h2)} · ${authorLine(h2)}`, `Phase goal${h2.status === 'initial' ? ' (since the start of this conversation)' : ''}: ${cut(String(d.goal ?? ''), DERIVED_FIELD_MAX_CHARS)}`, ...(d.trend ? [`Trend: ${cut(String(d.trend), DERIVED_FIELD_MAX_CHARS)}`] : [])].join('\n'), spans: [], omitLabel: 'H2' });
     parts[parts.length - 1].text = neutralizeDerived(parts[parts.length - 1].text);
   }
 
@@ -534,6 +536,23 @@ function shortenForFull(topicKey: string, parts: Part[], notes: BuiltParts['note
 }
 
 /**
+ * The line that sends the agent to the full packet. Reading it at once is asked only when a message of the
+ * operator is missing from the short text; what the layers derived can wait until it is needed.
+ */
+function fullPacketLine(path: string, missing: number[], linesLeftOut: boolean): string {
+  if (missing.length === 0 && !linesLeftOut) return `The rest, when you need it: ${path}`;
+  const more = missing.length > 6 ? ` and ${missing.length - 6} more` : '';
+  const which = missing.length ? ` It holds messages of the operator that are not shown here: ${missing.slice(0, 6).map((m) => `#${m}`).join(', ')}${more}.` : '';
+  return `READ THE FULL PACKET NOW with the Read tool before continuing: ${path}${which && `\n${which.trim()}`}`;
+}
+
+/** Operator messages whose words stand in the full packet but not in the short one, newest first. */
+function missingFrom(all: ProtectedSpan[], shown: ProtectedSpan[]): number[] {
+  const here = new Set(shown.map((x) => x.messageId));
+  return [...new Set(all.map((x) => x.messageId))].filter((m) => !here.has(m)).sort((a, b) => b - a);
+}
+
+/**
  * Assemble the standing packet for one topic: the full packet, and the
  * delivered variant bounded to the hook's budget (reduced in the spec's
  * order, every omission disclosed, the Read line inside the budget).
@@ -549,12 +568,15 @@ export function assembleStandingPacket(store: LayerStore, rows: PacketRowSource,
   const older = leftOut === 0 ? [] : [`${leftOut} older operator message${leftOut === 1 ? '' : 's'} in the available history ${leftOut === 1 ? 'was' : 'were'} left out by selection. Before you say that the operator never said or decided something, search them: GET /topic/search?topic=${topicKey}&q=WORDS on your agent server (bearer token); all WORDS must occur, so use one or two. No hit does not prove that it was never said.`];
   const shown = shortenForFull(topicKey, parts, notes, protectedPriority, lastingIds, (ps) => renderFull(ps, notes, older).text.length, STANDING_PACKET_FULL_TARGET_CHARS);
   const full = renderFull(shown.parts, shown.notes, shown.parts === parts ? older : [...older, 'Every operator message this packet would quote is here whole, or as one line at the end of the operator\'s messages, or counted there.']);
-  const readLine = `READ THE FULL PACKET NOW with the Read tool before continuing: ${o.fullPacketPath}`;
   // A line that only points at a quote elsewhere says nothing in the short text, and is wrong when that quote is left out.
   // Such a line of the ledger also carries a kind and a status, so it is counted among what was left out.
   const words = parts.filter((p) => p.quotes === undefined || p.section === 'ledger');
   const showable = new Set(words.filter((p) => p.quotes === undefined).map((p) => p.id));
-  const render = (inc: Set<string>) => renderPackets(topicKey, topicName, builtAt, words, notes, inc, SECTION_ORDER, { readLine, extra: [] });
+  const render = (inc: Set<string>) => {
+    const here = words.filter((p) => inc.has(p.id)).flatMap((p) => p.spans);
+    const readLine = fullPacketLine(o.fullPacketPath, missingFrom(full.spans, here), words.some((p) => p.id === 'row-lines' && !inc.has(p.id)));
+    return renderPackets(topicKey, topicName, builtAt, words, notes, inc, SECTION_ORDER, { readLine, extra: [] });
+  };
   let delivered = full;
   let inc = all;
   if (full.text.length > budget) {
@@ -710,7 +732,9 @@ export function verifyStandingPacket(p: StandingPacket, rows: PacketRowSource, o
   if (p.delivered.includes('\u0000')) problems.push({ problem: 'unsafe-character', detail: 'NUL in the delivered packet' });
   checkVariant('delivered', p.delivered, p.deliveredSpans, REQUIRED_SECTIONS, rows, topicId, problems);
   checkVariant('full', p.full, p.fullSpans, REQUIRED_FULL_SECTIONS, rows, topicId, problems);
-  if (p.reduced && !p.delivered.includes(`READ THE FULL PACKET NOW with the Read tool before continuing: ${p.fullPacketPath}`)) problems.push({ problem: 'read-line-missing', detail: 'reduced packet without its Read line' });
+  const gone = missingFrom(p.fullSpans, p.deliveredSpans).length > 0;
+  if (p.reduced && !(p.delivered.includes(`READ THE FULL PACKET NOW with the Read tool before continuing: ${p.fullPacketPath}`)
+    || (!gone && p.delivered.includes(`The rest, when you need it: ${p.fullPacketPath}`)))) problems.push({ problem: 'read-line-missing', detail: 'reduced packet without its Read line' });
   return { ok: problems.length === 0, problems };
 }
 
@@ -807,9 +831,9 @@ export function readStandingPacketPointer(stateDir: string, topicKey: string): S
  * The operator's lasting decisions that the short text does not show, and every message of the last 7 days, newest first,
  * one line each: the words chosen when the message was recorded, or the whole message when it is short. A long message
  * of the last 7 days without chosen words shows its beginning; any other that does not fit is counted, never shortened
- * by rule. One text per page; none when there is nothing to add.
+ * by rule. One text per page; none when there is nothing to add. `levels` (renderLevels) stand at the end of the first page.
  */
-export function renderLastingPages(store: LayerStore, rows: PacketRowSource, p: StandingPacket, lastingMessages: readonly number[], restoredIsOperators: (topicId: number, messageId: number) => boolean = () => false, pages: number = LASTING_TEXT_PAGES): string[] {
+export function renderLastingPages(store: LayerStore, rows: PacketRowSource, p: StandingPacket, lastingMessages: readonly number[], restoredIsOperators: (topicId: number, messageId: number) => boolean = () => false, pages: number = LASTING_TEXT_PAGES, levels = ''): string[] {
   const shown = new Set(p.deliveredSpans.map((s) => s.messageId));
   const head = '=== WHAT THE OPERATOR SAID TO LAST, AND ALL OF HIS LAST 7 DAYS (his own words, newest first; the newer one counts; … = left out, see the number; [ ] = what he answered, in words of the agent) ===';
   // The pages reach the session in any order, so each names its place, and where the next one stands.
@@ -827,6 +851,7 @@ export function renderLastingPages(store: LayerStore, rows: PacketRowSource, p: 
   const room = LASTING_TEXT_MAX_CHARS - head.length - place(1, LASTING_TEXT_PAGES).length - tail(wanted.length).length - 2;
   const filled: { lines: string[]; used: number }[] = [];
   let left = 0;
+  let full = false;
   for (const m of wanted) {
     if (shown.has(m)) continue;
     const row = rows.getRow(Number(p.topicKey), m);
@@ -842,12 +867,36 @@ export function renderLastingPages(store: LayerStore, rows: PacketRowSource, p: 
     const line = `- #${m} ${(row?.timestamp ?? '').slice(0, 10)}${u?.data.label === 'recovered' ? ' (restored from an older record)' : ''}${over.has(m) ? ' (replaced or withdrawn since)' : ''}${u?.data.mayHoldPaste === true ? ' (may hold pasted text)' : ''}${answers ? ` ${answers}` : ''}: ${said}`;
     // Newest first and in order: a line that does not fit starts the next page.
     let page = filled.at(-1);
-    if (said && (!page || page.used + line.length + 1 > room) && filled.length < pages) filled.push(page = { lines: [], used: 0 });
-    if (!said || !page || page.used + line.length + 1 > room) { left++; continue; }
+    if (said && (!page || page.used + line.length + 1 > room) && filled.length < pages) filled.push(page = { lines: [], used: filled.length === 0 && levels ? levels.length + 1 : 0 });
+    if (!said || !page || page.used + line.length + 1 > room) { left++; full ||= Boolean(said); continue; }
     page.lines.push(line); page.used += line.length + 1;
   }
+  // His words come first: when the last page is full and one of them found no room, the levels give theirs back.
+  if (full && levels) return renderLastingPages(store, rows, p, lastingMessages, restoredIsOperators, pages);
   if (filled.length === 0 && left > 0) filled.push({ lines: [], used: 0 });
-  return filled.map((f, i) => [head, ...f.lines, place(i + 1, filled.length) + tail(i + 1 === filled.length ? left : 0)].join('\n'));
+  if (filled.length === 0) return levels ? [levels] : [];
+  return filled.map((f, i) => [head, ...f.lines, place(i + 1, filled.length) + tail(i + 1 === filled.length ? left : 0), ...(i === 0 && levels ? [levels] : [])].join('\n'));
+}
+
+/**
+ * The derived levels that the short text had no room for: the current work, the phase, and the beginning of the long-term
+ * view. They stand on the first page after his words, so they take no room from any message of his. An agent seldom opens
+ * the full packet, so what stands only there is in practice not known. A level that is missing is said in the short text.
+ */
+export function renderLevels(store: LayerStore, p: StandingPacket, parts: readonly Part[]): string {
+  const goal = (key: string) => String(store.read(p.topicKey, key, 'current')?.data.goal ?? '');
+  const shown = (id: string) => parts.some((x) => x.id === id && p.delivered.includes(x.text));
+  const lines: string[] = [];
+  for (const [id, title] of [['h1', 'CURRENT WORK'], ['h2', 'CURRENT PHASE']] as const) {
+    const part = parts.find((x) => x.id === id);
+    if (part && !shown(id) && !(id === 'h2' && goal('h2') === goal('h1'))) lines.push(`${title}:`, part.text);
+  }
+  const h3 = store.read(p.topicKey, 'h3', H3_KEY);
+  const opening = h3 ? neutralizeDerived(h3Opening(h3, H3_OPENING_MAX_CHARS)) : '';
+  if (h3 && opening && !shown('h3')) {
+    lines.push(`LONG-TERM VIEW, its beginning, as of ${iso(h3.asOf.at)} (all of it: .instar/state/context-layers/${p.topicKey}/h3/${H3_KEY}.json):`, opening);
+  }
+  return lines.length === 0 ? '' : ['=== THIS CONVERSATION IN SHORT (derived by a model, may be stale; the words of the operator count) ===', ...lines, '=== END THIS CONVERSATION IN SHORT ==='].join('\n');
 }
 
 /** Write a VERIFIED packet: full file first (when reduced), then the delivered text, then the pointer. */
@@ -991,7 +1040,7 @@ export class StandingPacketStager {
     }
     let pointer: StandingPacketPointer;
     try {
-      pointer = stageStandingPacket(this.d.stateDir, packet, this.now(), renderLastingPages(this.d.store, this.d.rows, packet, built.lastingMessages, this.d.restoredIsOperators));
+      pointer = stageStandingPacket(this.d.stateDir, packet, this.now(), renderLastingPages(this.d.store, this.d.rows, packet, built.lastingMessages, this.d.restoredIsOperators, LASTING_TEXT_PAGES, renderLevels(this.d.store, packet, built.parts)));
     } catch (e) {
       this.st.stageErrors++;
       this.unstage(topicKey);

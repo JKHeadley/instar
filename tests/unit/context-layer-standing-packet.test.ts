@@ -167,7 +167,9 @@ describe('assembleStandingPacket', () => {
     expect(p.delivered).not.toContain('H3-BODY');
     expect(p.delivered).toContain('chunk span-4');                      // the chunk list survives this rung
     expect(p.deliveredSpans).toHaveLength(p.fullSpans.length);          // every protected row survives
-    expect(p.delivered).toContain(`READ THE FULL PACKET NOW with the Read tool before continuing: ${fullPacketPathFor(t.stateDir, T)}`);
+    // Every word of the operator is here, so the rest can wait.
+    expect(p.delivered).toContain(`\nThe rest, when you need it: ${fullPacketPathFor(t.stateDir, T)}\n`);
+    expect(p.delivered).not.toContain('READ THE FULL PACKET NOW');
     expect(verifyStandingPacket(p, t.src).ok).toBe(true);
   });
 
@@ -188,6 +190,9 @@ describe('assembleStandingPacket', () => {
     expect(delivered.has(4)).toBe(false);   // the oldest turn is the first protected row to go
     expect(p.delivered).toMatch(/Left out here for size \(\d+\), by section: [^\n]*h3 1/);
     expect(p.delivered).toContain('READ THE FULL PACKET NOW');
+    const gone = [...new Set(p.fullSpans.map((s) => s.messageId))].filter((m) => !delivered.has(m)).sort((a, b) => b - a);
+    expect(gone).toContain(4);
+    expect(p.delivered).toContain(`It holds messages of the operator that are not shown here: ${gone.slice(0, 6).map((m) => `#${m}`).join(', ')}${gone.length > 6 ? ` and ${gone.length - 6} more` : ''}.\n`);
     expect(p.delivered).toMatch(/\(left out for size here: \d+ of \d+; see the full packet\)/);   // counted in place, never silent
     expect(p.full).toContain(t.rows.get(4)!.text);
     expect(verifyStandingPacket(p, t.src).ok).toBe(true);
@@ -204,7 +209,11 @@ describe('assembleStandingPacket', () => {
     expect(p.delivered).not.toContain('FRAME x');
     expect(p.omitted).toContain('operator message #1 (8006 characters)');
     expect(p.delivered).toContain('small newest turn');
+    expect(p.delivered).toContain(`READ THE FULL PACKET NOW with the Read tool before continuing: ${fullPacketPathFor(t.stateDir, T)}\nIt holds messages of the operator that are not shown here: #1.\n`);
     expect(verifyStandingPacket(p, t.src).ok).toBe(true);
+    // A text that lacks his words and says that the rest can wait is never handed over.
+    const calm = { ...p, delivered: p.delivered.replace('READ THE FULL PACKET NOW with the Read tool before continuing: ', 'The rest, when you need it: ') };
+    expect(verifyStandingPacket(calm, t.src).problems.map((x) => x.problem)).toContain('read-line-missing');
   });
 
   it('a section header quoted inside an operator message does not confuse the verifier', () => {
@@ -443,7 +452,7 @@ describe('the agent\'s last reply and unsafe characters', () => {
     expect(p.omitted.every((x) => x.startsWith('ledger entry '))).toBe(true);
     expect(p.reduced).toBe(true);
     expect(p.delivered).not.toContain('this is the whole packet');
-    expect(p.delivered).toContain('READ THE FULL PACKET NOW');
+    expect(p.delivered).toContain('The rest, when you need it: ');
     expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
   });
 
@@ -525,7 +534,7 @@ describe('verifyStandingPacket refuses a wrong packet', () => {
     expect(verifyStandingPacket({ ...p, delivered: p.delivered + 'x'.repeat(STANDING_PACKET_DELIVERED_MAX_CHARS) }, t.src).problems.map((x) => x.problem)).toContain('delivered-oversize');
     expect(verifyStandingPacket({ ...p, delivered: p.delivered.replace(SECTION.ledger, '--- gone ---') }, t.src).problems.map((x) => x.problem)).toContain('section-missing');
     expect(verifyStandingPacket({ ...p, delivered: p.delivered.replace(/as of 2026-11-10T12:00:00\.000Z, 2 messages behind · author: derived, machine m1, session s1, model opus\nGoal/, 'Goal') }, t.src).problems.map((x) => x.problem)).toContain('freshness-stamp-missing');
-    expect(verifyStandingPacket({ ...p, delivered: p.delivered.replace('READ THE FULL PACKET NOW', 'read it maybe') }, t.src).problems.map((x) => x.problem)).toContain('read-line-missing');
+    expect(verifyStandingPacket({ ...p, delivered: p.delivered.replaceAll(p.fullPacketPath, '/elsewhere') }, t.src).problems.map((x) => x.problem)).toContain('read-line-missing');
   });
 });
 

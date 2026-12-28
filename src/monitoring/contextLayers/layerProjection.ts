@@ -3,11 +3,10 @@
  * (context-budget-layered-summaries §6 rows H1/H2, §6.3, §6.4).
  *
  * H1 (recent effort) is the awareness "current work" level; H2 (the current
- * phase) is the active arc's level, PRESENT ONLY WHEN A PHASE EXISTS (§6.3):
- * deterministic on the extractor's arc structure — the active arc has been
- * updated across more than one milestone (at least `PHASE_MIN_TURNS` turns
- * since it started). A topic that is a stream of unrelated small requests has
- * no H2, and its record is removed so the packet can say so.
+ * phase) is the active arc's level, present once that arc has run across at
+ * least `PHASE_MIN_TURNS` turns; before that its record says `absent`. The
+ * first arc of a conversation has the status `initial`: it is shown, but it is
+ * no boundary (a reader that asks for `live` finds none).
  *
  * Each record carries `author` and `asOf` (§6), and `origin: tool` with the
  * sampled count when the update came from a transcript-growth tick (§6.4).
@@ -46,14 +45,13 @@ function layerData(l: AwarenessLayer, ctx: ProjectionContext, extra: Record<stri
 
 /**
  * §6.3: a phase is a stretch of work with its own goal spanning more than one
- * milestone. Deterministic on the arc structure: the active arc was opened by
- * a real boundary (explicit or detected, never the topic's initial arc — a
- * stream of unrelated small requests stays on its initial arc and has no H2)
- * and has run across at least PHASE_MIN_TURNS turns.
+ * milestone. Deterministic on the arc structure: the active arc has run across
+ * at least PHASE_MIN_TURNS turns. The first arc counts too, or most
+ * conversations would have no middle view.
  */
 export function phasePresent(a: TopicAwarenessState): boolean {
   const arc = a.arcs.find((x) => x.arcId === a.currentArcId);
-  if (!arc || arc.status !== 'active' || arc.boundaryKind === 'initial') return false;
+  if (!arc || arc.status !== 'active') return false;
   return a.turnAtUpdate - arc.startedTurn >= PHASE_MIN_TURNS;
 }
 
@@ -76,12 +74,14 @@ export function projectAwareness(store: LayerStore, topicKey: string, a: TopicAw
     const arc = a.arcs.find((x) => x.arcId === a.currentArcId);
     const prev = store.read(topicKey, 'h2', 'current');
     if (arc && phasePresent(a)) {
+      // Nothing began at the first arc. As `live` it would mark the whole conversation as the stretch that is kept whole.
+      const status = arc.boundaryKind === 'initial' ? 'initial' : 'live';
       // §6 "Updated: every arc change": rewritten (and re-replicated) only when the phase moved.
-      const same = prev?.status === 'live' && prev.data.arcId === arc.arcId && prev.data.goal === arc.layer.goal
+      const same = prev?.status === status && prev.data.arcId === arc.arcId && prev.data.goal === arc.layer.goal
         && prev.data.trend === arc.layer.trend && JSON.stringify(prev.data.themes) === JSON.stringify(arc.layer.themes);
       if (same) { out.h2 = 'written'; }
       else {
-        const r = store.writeDerived(topicKey, 'h2', 'current', layerData(arc.layer, ctx, { arcId: arc.arcId, startedTurn: arc.startedTurn, sequence: arc.sequence, ...(arc.boundaryMessageId ? { boundaryMessageId: arc.boundaryMessageId } : {}) }), { author, asOf, status: 'live' });
+        const r = store.writeDerived(topicKey, 'h2', 'current', layerData(arc.layer, ctx, { arcId: arc.arcId, startedTurn: arc.startedTurn, sequence: arc.sequence, ...(arc.boundaryMessageId ? { boundaryMessageId: arc.boundaryMessageId } : {}) }), { author, asOf, status });
         out.h2 = r.written ? 'written' : 'failed';
       }
     } else {

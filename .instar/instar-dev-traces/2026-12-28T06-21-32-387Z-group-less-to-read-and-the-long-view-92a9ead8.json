@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-less-to-read-and-the-long-view",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T06:21:32.387Z",
+  "artifactPath": "upgrades/side-effects/group-less-to-read-and-the-long-view.md",
+  "artifactSha256": "6f0c028eab1d3d138112849e4fe06e0619a25293aedf65fa0281d0f89a620886",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/monitoring/contextLayers/h3Builder.ts",
+    "src/monitoring/contextLayers/layerProjection.ts",
+    "src/monitoring/contextLayers/standingPacket.ts",
+    "tests/unit/context-layer-cadence.test.ts",
+    "tests/unit/context-layer-h3.test.ts",
+    "tests/unit/context-layer-standing-packet.test.ts",
+    "tests/unit/recovery-output-fit.test.ts",
+    "tests/unit/standing-packet-hook.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of two gaps in one text that an agent reads after a shortening; no route, setting, timer or right is added.",
+  "eli16Path": "upgrades/side-effects/less-to-read-and-the-long-view.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-less-to-read-and-the-long-view.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c4ecd376e5674e48e206042b819cfdc843dd388d7a89785b3fe39941f3d4725e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T06:21:32.928Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

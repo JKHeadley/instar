@@ -17,7 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LayerStore, type LayerMeta, type ReplicateLayer } from '../../src/monitoring/contextLayers/LayerStore.js';
 import { TopicLayerBudget } from '../../src/monitoring/contextLayers/layerCadence.js';
-import { H3Builder, selectH3Inputs, validateH3Json, renderH3, phaseBoundaryFrom, rangeBlock, H3_KEY, H3_LEGACY_KEY, type H3Event } from '../../src/monitoring/contextLayers/h3Builder.js';
+import { H3Builder, h3Opening, selectH3Inputs, validateH3Json, renderH3, phaseBoundaryFrom, rangeBlock, H3_KEY, H3_LEGACY_KEY, type H3Event } from '../../src/monitoring/contextLayers/h3Builder.js';
 import { TopicSummaryTable, H3_OWNS_REASON } from '../../src/memory/TopicSummaryTable.js';
 import { TopicSummarizer } from '../../src/memory/TopicSummarizer.js';
 import { TopicMemory } from '../../src/memory/TopicMemory.js';
@@ -158,6 +158,19 @@ describe('selectH3Inputs — the bounded selection (§6.5)', () => {
     s.writeDerived(T, 'h2', 'current', { present: false }, meta('absent'));
     expect(phaseBoundaryFrom(s, T)).toBeNull();
   });
+});
+
+describe('h3Opening — the beginning of the long-term view', () => {
+  const opening = (summary: string, max = 60) => h3Opening({ data: { summary } }, max);
+  it.each([
+    ['whole paragraphs while they fit', 'The garden was planned.\n\nThe beds were dug.\n\nA third paragraph that no longer fits in here.', 'The garden was planned.\nThe beds were dug.'],
+    ['a heading alone is passed over', '## Overview\n\nThe garden was planned.', 'The garden was planned.'],
+    ['a heading on the line above too', '**Overview**\nThe garden was planned.', 'The garden was planned.'],
+    ['a long first paragraph ends at a sentence', 'The garden was planned in spring. The beds were dug by hand and then left alone.', 'The garden was planned in spring.'],
+    ['a quote is not cut at a sentence inside it', 'It was planned. He said "Plant it. But never before the last frost has gone away."', 'It was planned.'],
+    ['no sentence that fits: nothing, instead of half a sentence', 'The garden was planned and dug and watered and weeded and left alone', ''],
+    ['nothing', '', ''],
+  ])('%s', (_what, summary, expected) => { expect(opening(summary)).toBe(expected); });
 });
 
 describe('validateH3Json — strict output', () => {
