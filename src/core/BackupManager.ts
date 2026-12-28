@@ -23,6 +23,7 @@ import { JOB_FOLDERS, describeJobFiles, inJobFolder, planJobFiles } from './jobF
 import { writeRestoreMarker } from './restoreMarker.js';
 import { mergeDefaults } from './mergeDefaults.js';
 import { resolveDevAgentGate } from './devAgentGate.js';
+import { askForDocuments, copyDocuments } from '../documents/backup.js';
 
 const SNAPSHOT_ID_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{6}Z(-\d+)?$/;
 const BLOCKED_FILES = new Set(['config.json', 'secrets', 'machine']);
@@ -60,7 +61,7 @@ const BLOCKED_PATH_PREFIXES = new Set([
   '.instar/state/team-access/',
   '.instar/state/team-access-last-good/',
   // Instar Documents (instar-document-viewer §3.4): snapshots would copy every version synchronously and a
-  // restore could bring purged text back or undo a move. The document export plus POST /docs/restore is the way back.
+  // restore could bring purged text back or undo a move. The copy beside the snapshots is the way back (documents/backup.ts).
   'documents/',
   '.instar/documents/',
   'backups/documents/',
@@ -347,6 +348,12 @@ const DEFAULT_CONFIG: BackupConfig = {
     'state/intent-alignment/ledger.jsonl',
     'users.json',
     'relationships/',
+    // Projects, promises, tasks and open notices. The side file of the promises stays out: restoreSnapshot writes
+    // one that gives the store a new identity, so other machines read it anew.
+    'initiatives.json',
+    'state/commitments.json',
+    'state/evolution/action-queue.json',
+    'state/attention-items.json',
     // A person's choices, so a no survives restoring a lone machine.
     'state/recommended-services/',
     'state/offer-prerequisites/',
@@ -680,6 +687,7 @@ export class BackupManager {
       } catch { /* @silent-fallback-ok: the original error is rethrown; sweepAbandonedSnapshots removes what is left */ }
       throw error;
     }
+    copyDocuments(this.stateDir);
     // After the manifest is written the snapshot is complete: nothing below may remove it.
     this.pruneSnapshots(opts?.keep);
     this.sweepAbandonedSnapshots();
@@ -1158,6 +1166,10 @@ export class BackupManager {
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.copyFileSync(src, dest);
       jobFilesBack ||= inJobFolder(file);
+      // Promises that come back older than they were: with this number the next start takes a new identity
+      // (CommitmentTracker, rewind detection). In an empty home no side file would say so, and the other machines
+      // would never ask for what is promised next. The first save writes the real number.
+      if (stagedKey(file) === 'state/commitments.json') fs.writeFileSync(`${dest}.meta.json`, JSON.stringify({ highWaterSeq: Number.MAX_SAFE_INTEGER }));
     }
 
     // Built-in job files and scripts came back as old as the snapshot. The next start renews them only when it
@@ -1169,6 +1181,8 @@ export class BackupManager {
         console.warn(`[BackupManager] Built-in job files may stay as old as the snapshot until the next update: ${err instanceof Error ? err.message : String(err)}`); // @silent-fallback-ok — the restore itself succeeded
       }
     }
+
+    askForDocuments(this.stateDir, id);
 
     // The server reads this at its next start (recommended-services.md, `state-loss-risk`). After the copy, so a
     // marker inside the snapshot never wins. A marker that can't be written never fails the restore.

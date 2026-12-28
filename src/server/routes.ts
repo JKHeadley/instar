@@ -9598,7 +9598,8 @@ export function createRoutes(ctx: RouteContext): Router {
       const { BackupManager } = await import('../core/BackupManager.js');
       const manager = new BackupManager(ctx.config.stateDir, ctx.config.backup);
       const { activeBackupSecondCopy } = await import('../core/BackupSecondCopy.js');
-      res.json({ snapshots: manager.listSnapshots(), secondCopy: activeBackupSecondCopy()?.status() ?? null });
+      const { documentsCopyStatus } = await import('../documents/backup.js');
+      res.json({ snapshots: manager.listSnapshots(), secondCopy: activeBackupSecondCopy()?.status() ?? null, documents: documentsCopyStatus(ctx.config.stateDir) });
     } catch {
       res.status(500).json(storageErrorResponse({ error: 'Failed to list backups' }, ctx.config.stateDir));
     }
@@ -9668,7 +9669,7 @@ export function createRoutes(ctx: RouteContext): Router {
         () => ctx.sessionManager.listRunningSessions().length > 0,
       );
       manager.restoreSnapshot(id);
-      res.json({ restored: id });
+      res.json({ restored: id, restartNeeded: true, next: 'Restart the agent now. What it writes before the restart replaces the restored files.' });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Restore failed' });
     }
