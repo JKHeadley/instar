@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { AutonomousProgressHeartbeat, openRunsWithSession } from '../../src/monitoring/AutonomousProgressHeartbeat.js';
+import { StateManager } from '../../src/core/StateManager.js';
+import { AutonomousProgressHeartbeat, endedByAPerson, openRunsWithSession } from '../../src/monitoring/AutonomousProgressHeartbeat.js';
 import { ProxyCoordinator } from '../../src/monitoring/ProxyCoordinator.js';
 import { AutonomousHeartbeatRunStateStore } from '../../src/monitoring/AutonomousHeartbeatRunStateStore.js';
 import { readAutonomousRunMarkers } from '../../src/core/AutonomousSessions.js';
@@ -17,8 +18,8 @@ const MIN = 60_000;
 const TOPIC = 7777;
 
 describe('an open run in the files of the agent', () => {
-  let stateDir: string, now: number, running: Array<{ tmuxSession: string; telegramTopicId?: number }>;
-  let recorded: string, sent: Array<{ topicId: number; text: string }>, hb: AutonomousProgressHeartbeat;
+  let stateDir: string, now: number, hour: number, running: Array<{ tmuxSession: string; telegramTopicId?: number }>;
+  let state: StateManager, recorded: string, sent: Array<{ topicId: number; text: string }>, hb: AutonomousProgressHeartbeat;
 
   const runFile = (extra: string[] = [], startedMinutesAgo = 120) => {
     fs.mkdirSync(path.join(stateDir, 'autonomous'), { recursive: true });
@@ -26,17 +27,22 @@ describe('an open run in the files of the agent', () => {
       `report_topic: ${TOPIC}`, 'goal: "a made-up goal"', `started_at: "${new Date(now - startedMinutesAgo * MIN).toISOString()}"`,
       'duration_seconds: 86400', ...extra, '---', ''].join('\n'));
   };
+  const ended = (id: string, startedMinutesAgo: number, endedReason: string) => state.saveSession({ id, name: id, status: 'killed',
+    tmuxSession: 'demo-closed', telegramTopicId: TOPIC, startedAt: new Date(now - startedMinutesAgo * MIN).toISOString(), endedReason });
   /** What a start of the server builds. */
   const serverStarts = () => {
+    state = new StateManager(stateDir);
     hb = new AutonomousProgressHeartbeat({
-      listActiveAutonomousRuns: () => openRunsWithSession(stateDir, running as never, {
+      listActiveAutonomousRuns: (heldStop) => openRunsWithSession(stateDir, running as never, {
         getTopicForSession: (name) => (name === recorded ? TOPIC : null),
         getSessionForTopic: () => recorded,
         registerTopicSession: (_topic, name) => { recorded = name; },
-      }),
+      }, heldStop),
       getRunMarkers: (topicId) => readAutonomousRunMarkers(stateDir, topicId),
       isSessionAlive: (name) => running.some((s) => s.tmuxSession === name),
+      endedByPerson: (topicId, name) => endedByAPerson(state.listSessions(), topicId, name),
       getTopicHistory: () => [],
+      localHour: () => hour,
       proxyCoordinator: new ProxyCoordinator(),
       runStateStore: new AutonomousHeartbeatRunStateStore(path.join(stateDir, 'state', 'autonomous-heartbeat.json'), () => now),
       sendMessage: async (topicId, text) => { sent.push({ topicId, text }); },
@@ -47,7 +53,7 @@ describe('an open run in the files of the agent', () => {
 
   beforeEach(() => {
     stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-stopped-'));
-    now = Date.now(); sent = []; recorded = 'demo-closed'; running = [];
+    now = Date.now(); hour = 12; sent = []; recorded = 'demo-closed'; running = [];
     runFile(); serverStarts();
   });
   afterEach(() => {
@@ -57,6 +63,45 @@ describe('an open run in the files of the agent', () => {
   it('whose session is gone is told once, also across a start of the server', async () => {
     await minutes(30);
     serverStarts();
+    await minutes(30);
+    expect(sent).toEqual([{ topicId: TOPIC, text: RUN_STOPPED_NOTICE }]);
+  });
+
+  it('that stops at night is told in the morning also when its own time is over by then, but not when it worked again', async () => {
+    const night = async (worksAgain: boolean) => {
+      runFile();
+      hour = 22;
+      await minutes(30);
+      serverStarts();
+      if (worksAgain) running = [{ tmuxSession: 'demo-closed', telegramTopicId: TOPIC }];
+      await minutes(5);
+      // The files are read by the real clock, so the end of its time comes by a shorter time: started two hours ago, one allowed.
+      const file = path.join(stateDir, 'autonomous', `${TOPIC}.local.md`);
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('duration_seconds: 86400', 'duration_seconds: 3600'));
+      running = [];
+      await minutes(90);
+      expect(sent).toEqual([]);
+      hour = 8;
+      await minutes(60);
+    };
+    await night(true);
+    expect(sent).toEqual([]);
+    await night(false);
+    expect(sent).toEqual([{ topicId: TOPIC, text: RUN_STOPPED_NOTICE }]);
+  });
+
+  it('whose session a person ended is never told, also after the record of that session is gone; a later one that breaks off is', async () => {
+    ended('demo-by-hand', 60, 'operator-kill');
+    await minutes(30);
+    state.removeSession('demo-by-hand');
+    serverStarts();
+    await minutes(60);
+    expect(sent).toEqual([]);
+    running = [{ tmuxSession: 'demo-closed', telegramTopicId: TOPIC }];
+    await minutes(5);
+    running = [];
+    ended('demo-by-hand', 60, 'operator-kill');
+    ended('demo-broke-off', 5, 'process-exited');
     await minutes(30);
     expect(sent).toEqual([{ topicId: TOPIC, text: RUN_STOPPED_NOTICE }]);
   });
