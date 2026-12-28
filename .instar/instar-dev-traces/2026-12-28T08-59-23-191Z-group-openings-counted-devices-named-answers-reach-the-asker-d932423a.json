@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "slug": "group-openings-counted-devices-named-answers-reach-the-asker",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T08:59:23.191Z",
+  "artifactPath": "upgrades/side-effects/group-openings-counted-devices-named-answers-reach-the-asker.md",
+  "artifactSha256": "41bebc3e1e2800fd8311713231433c1aaa3b1d3049e052d54f77ff4519c8d426",
+  "coveredFiles": [
+    "dashboard/index.html",
+    "src/messaging/ownerChatTap.ts",
+    "src/server/legacyDashboardDays.ts",
+    "src/server/mobileBrowserDevices.ts",
+    "src/server/mobileOwnerPresenceRoutes.ts",
+    "src/server/mobilePairingApproval.ts",
+    "src/server/mobilePairingRoutes.ts",
+    "src/server/phoneSetupRoutes.ts",
+    "src/server/routes.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/e2e/dashboard-scoped-session-token-alive.test.ts",
+    "tests/e2e/mobile-pairing-approve-alive.test.ts",
+    "tests/e2e/threadline/a2a-local-route-signed-envelope-alive.test.ts",
+    "tests/integration/dashboard-scoped-session-token.test.ts",
+    "tests/integration/reaper-open-work-revival-routes.test.ts",
+    "tests/integration/threadline-relay-send-paired-name.test.ts",
+    "tests/unit/browser-device-taps.test.ts",
+    "tests/unit/legacy-dashboard-opening.test.ts",
+    "tests/unit/throwawayOwnerChat.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One daily number in a reading that exists, the words of notices that exist, and one note before a direct letter leaves.",
+  "eli16Path": "upgrades/side-effects/openings-counted-devices-named-answers-reach-the-asker.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-openings-counted-devices-named-answers-reach-the-asker.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5c7957456315c06108d693b6f3ec17fe25e27fcbf3d9b2f8f63610a184310b12",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T08:59:24.121Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

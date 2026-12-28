@@ -1,0 +1,159 @@
+{
+  "ts": "2026-12-28T08:59:50.440Z",
+  "slug": "group-openings-counted-devices-named-answers-reach-the-asker",
+  "headCommit": "eca0ca7b380eeb69324bda237527a4ab4c254daa",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 10,
+  "loc": 193,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/index.html",
+      "src/messaging/ownerChatTap.ts",
+      "src/server/legacyDashboardDays.ts",
+      "src/server/mobileBrowserDevices.ts",
+      "src/server/mobileOwnerPresenceRoutes.ts",
+      "src/server/mobilePairingApproval.ts",
+      "src/server/mobilePairingRoutes.ts",
+      "src/server/phoneSetupRoutes.ts",
+      "src/server/routes.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 171,
+    "deletedLines": 22
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5c7957456315c06108d693b6f3ec17fe25e27fcbf3d9b2f8f63610a184310b12",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One daily number in a reading that exists, the words of notices that exist, and one note before a direct letter leaves.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T08-59-23-191Z-group-openings-counted-devices-named-answers-reach-the-asker-d932423a.json",
+      "hash": "e35239e2d7a05911a22e7f2265599f923b83206e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-openings-counted-devices-named-answers-reach-the-asker.md",
+      "hash": "9ffb8926901f2e403fad3c1c83a4b8aeffdc7cf3",
+      "stagedHash": "9ffb8926901f2e403fad3c1c83a4b8aeffdc7cf3"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 142
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 262
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/index.html",
+        "added": 21,
+        "deleted": 1,
+        "baseBlob": "35198e0889dd877552fbe9ca303ff7fffe2d9753",
+        "stagedBlob": "493497f9d43cac833481d862cb82f2837516af2b"
+      },
+      {
+        "path": "src/messaging/ownerChatTap.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "831f4e2e8fb3fc9e6e2f5d751e51d2a36de5af07",
+        "stagedBlob": "2d6ecb2c92f018714a631724a39d7f7debca6c65"
+      },
+      {
+        "path": "src/server/legacyDashboardDays.ts",
+        "added": 77,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "99c3016c493129c472ce377a4ad6e47183b5fd40"
+      },
+      {
+        "path": "src/server/mobileBrowserDevices.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "0ef08c0e72ec84304271c17bd20cfc92d710e1bf",
+        "stagedBlob": "f587a49c434b9ca05103102b8363f4171cb3d2b8"
+      },
+      {
+        "path": "src/server/mobileOwnerPresenceRoutes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f1d6bec3f14f32c470493b6cdfe00ae2fd19c563",
+        "stagedBlob": "859850582dfc591555c9d7bb3aea0017e64d2a7e"
+      },
+      {
+        "path": "src/server/mobilePairingApproval.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f6232b91b3da84b86fdd9c47b947fd9f620335a5",
+        "stagedBlob": "f08659d2848112bc532e9c46bc69b0b47af939d4"
+      },
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 7,
+        "deleted": 7,
+        "baseBlob": "f592d23a1d773e060a82f32c0781ddaf9dfedc6c",
+        "stagedBlob": "679580ef41ed72b0b7bc424bc6bff0d376cf7bad"
+      },
+      {
+        "path": "src/server/phoneSetupRoutes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "f94861c167f74e65ed50e05ce2e0ccd6c525782b",
+        "stagedBlob": "282db52c7ef3194c428ffef9be2720a26dbba6b2"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 55,
+        "deleted": 3,
+        "baseBlob": "215113731d0eebdaee53e226a59ac0cddce48a4d",
+        "stagedBlob": "3369d3ab3dbe61dbdaad7d57f467b0341d53817d"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "acb2a47b6c5dc07c3c0786560aecbec9e340a4f3",
+        "stagedBlob": "f664ea3924bd8d71c0e83e9c014b642bfb465089"
+      }
+    ]
+  }
+}

@@ -34,6 +34,8 @@ import { MessageDelivery } from '../../../src/messaging/MessageDelivery.js';
 import { MessageRouter } from '../../../src/messaging/MessageRouter.js';
 import { generateAgentToken, deleteAgentToken } from '../../../src/messaging/AgentTokenManager.js';
 import { createAgentLocalEnvelopeSigner } from '../../../src/threadline/localEnvelopeSignature.js';
+import { AgentTrustManager } from '../../../src/threadline/AgentTrustManager.js';
+import { ThreadResumeMap } from '../../../src/threadline/ThreadResumeMap.js';
 import { createTempProject, createMockSessionManager } from '../../helpers/setup.js';
 import type { TempProject } from '../../helpers/setup.js';
 import type { InstarConfig } from '../../../src/core/types.js';
@@ -83,6 +85,8 @@ describe('Local-route signed envelope — production path is alive', () => {
   let recvUrl: string;
   let sendUrl: string;
   let recvToken: string;
+  let sendTrust: AgentTrustManager;
+  let sendThreads: ThreadResumeMap;
   let routerSpy: ReturnType<typeof vi.fn>;
   const RECV = `lse-e2e-recv-${process.pid}`;
   const SEND = `lse-e2e-send-${process.pid}`;
@@ -146,6 +150,8 @@ describe('Local-route signed envelope — production path is alive', () => {
       localAgent: SEND, localMachine: 'test-machine', serverUrl: 'http://localhost:0',
       envelopeSigner: createAgentLocalEnvelopeSigner(SEND, sendProject.stateDir),
     });
+    sendTrust = new AgentTrustManager({ stateDir: sendProject.stateDir });
+    sendThreads = new ThreadResumeMap(sendProject.stateDir, sendProject.dir);
     sendServer = new AgentServer({
       config: configFor(sendProject, SEND, SEND_AUTH),
       sessionManager: createMockSessionManager() as never,
@@ -153,6 +159,8 @@ describe('Local-route signed envelope — production path is alive', () => {
       messageRouter: sendRouter,
       handshakeManager: new HandshakeManager(sendProject.stateDir, SEND),
       threadlineRelayClient: sendBoot.relayClient!,
+      threadResumeMap: sendThreads,
+      unifiedTrust: { trustManager: sendTrust },
     } as never);
     await sendServer.start();
     sendUrl = `http://127.0.0.1:${portOf(sendServer)}`;
@@ -275,5 +283,25 @@ describe('Local-route signed envelope — production path is alive', () => {
     const dry = await handRolled({ 'X-Instar-Require-Signature': 'v1' });
     expect(dry.status).toBe(401);
     expect(dry.body.reason).toBe('not-enforcing');
+  });
+
+  it('a direct letter to an agent whose pairing was verified keeps its thread for that agent, so the answer finds the asker', async () => {
+    const peer = recvBoot.relayClient!.fingerprint!.toLowerCase();
+    let letters = 0;
+    const letter = async () => {
+      const r = await fetch(`${sendUrl}/messages/send`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${SEND_AUTH}` },
+        body: JSON.stringify({
+          from: { agent: SEND, session: 's', machine: 'test-machine' }, to: { agent: RECV, session: 'best', machine: 'local' },
+          type: 'handoff', priority: 'medium', subject: 'a question', body: 'a made-up question', options: { threadId: `letter-${++letters}` },
+        }),
+      });
+      expect(r.status).toBe(201);
+      return (await r.json() as { threadId: string }).threadId;
+    };
+    expect(sendThreads.ownership(await letter()).owner).toBeNull(); // not paired yet
+    const { identityPub } = await (await fetch(`${recvUrl}/threadline/health`)).json() as { identityPub: string };
+    expect(sendTrust.markInviteVerified(peer, { peerIdentityPub: identityPub, displayName: RECV, via: 'test' })).toBe(true);
+    expect(sendThreads.ownership(await letter()).owner).toBe(peer);
   });
 });

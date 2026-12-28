@@ -562,8 +562,8 @@ export class MobilePairingService {
 
   /** A pairing approved on an introducer's word: the record in the owner's private chat, when there is one. */
   tellOwnerIntroduced(introducerName: string, d: DeviceRecord): void {
-    const text = `A phone was added to ${this.deps.config.projectName} with Face ID, vouched for by ${introducerName}: ${d.deviceName ?? 'unnamed'} (key ${d.fingerprint ?? 'unknown'}). If that was not you, remove it on the Phones page.`;
-    void Promise.resolve(this.deps.ownerDM?.(text, '')).catch(() => { /* @silent-fallback-ok — a courtesy record; the activation already happened and shows on the Phones page */ });
+    const text = `A phone was added to ${this.deps.config.projectName} with Face ID, vouched for by ${introducerName}: ${d.deviceName ?? 'unnamed'} (key ${d.fingerprint ?? 'unknown'}). If that was not you, remove it on the Devices page.`;
+    void Promise.resolve(this.deps.ownerDM?.(text, '')).catch(() => { /* @silent-fallback-ok — a courtesy record; the activation already happened and shows on the Devices page */ });
   }
 
   /** Record a dashboard-path pending device's code (memory only). */
@@ -1014,7 +1014,7 @@ export class MobilePairingService {
     if (d.status === 'pending') this.contested.add(t.deviceId);
     featureEvidence.record('mobilePairing', { kind: 'held', reason: 'pairing link used by two phones', context: { deviceId: t.deviceId, status: d.status } });
     const text = d.status === 'active'
-      ? `Two phones tried to use the same pairing link, and the first is now paired: ${d.deviceName ?? 'unnamed'} (key ${d.fingerprint ?? 'unknown'}). If that is not your phone, remove it on the Phones page now.`
+      ? `Two phones tried to use the same pairing link, and the first is now paired: ${d.deviceName ?? 'unnamed'} (key ${d.fingerprint ?? 'unknown'}). If that is not your phone, remove it on the Devices page now.`
       : d.status === 'pending'
         ? 'Two phones tried to use the same pairing link, so that pairing now needs its code. If you did not expect this, decline it and ask me for a new link.'
         : null;
@@ -1200,14 +1200,14 @@ export class MobilePairingService {
   tellOwnerPhoneApproved(approverId: string, d: DeviceRecord): void {
     const approver = this.devices.get(approverId);
     const text = isBrowserDevice(d)
-      ? `${approver?.deviceName ?? 'Your paired phone'} approved a new browser with Face ID: ${d.deviceName ?? 'unnamed'} (key ${d.fingerprint ?? 'unknown'}). If that was not you, remove the browser and that phone on the Phones page.`
-      : `${approver?.deviceName ?? 'Your paired phone'} approved a new phone with Face ID: ${d.deviceName ?? 'unnamed'} (key ${d.fingerprint ?? 'unknown'}). If that was not you, remove both phones on the Phones page.`;
+      ? `${approver?.deviceName ?? 'Your paired phone'} approved a new browser with Face ID: ${d.deviceName ?? 'unnamed'} (key ${d.fingerprint ?? 'unknown'}). If that was not you, remove the browser and that phone on the Devices page.`
+      : `${approver?.deviceName ?? 'Your paired phone'} approved a new phone with Face ID: ${d.deviceName ?? 'unnamed'} (key ${d.fingerprint ?? 'unknown'}). If that was not you, remove both phones on the Devices page.`;
     this.tellOwner(text);
   }
 
   /** A courtesy record in the owner's private chat, when there is one. */
   tellOwner(text: string): void {
-    void Promise.resolve(this.deps.ownerDM?.(text, '')).catch(() => { /* @silent-fallback-ok — a courtesy record; the activation already happened and shows on the Phones page */ });
+    void Promise.resolve(this.deps.ownerDM?.(text, '')).catch(() => { /* @silent-fallback-ok — a courtesy record; the activation already happened and shows on the Devices page */ });
   }
 
   enabled(): boolean { return isMobilePairingEnabled(this.deps.config); }
@@ -1832,7 +1832,7 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     try { outcome = svc.devices.decline(id); } catch (err) { // @silent-fallback-ok — the code is gone, so the device can never confirm; reported
       deps.reportDegradation?.('MobilePairing.declineWrite', err);
     }
-    if (outcome === 'already-approved') { res.status(409).json({ error: 'already-approved', detail: 'This device was already approved. Remove it on the Phones page if this wasn\'t you.' }); return; }
+    if (outcome === 'already-approved') { res.status(409).json({ error: 'already-approved', detail: 'This device was already approved. Remove it on the Devices page if this wasn\'t you.' }); return; }
     res.json({ declined: true });
   });
 

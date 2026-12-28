@@ -30,7 +30,7 @@ function boot(tmpDir: string, enabled: boolean): express.Express {
   const config: InstarConfig = {
     projectName: 'e2e', projectDir: tmpDir, stateDir, port: 4042, authToken: AUTH, dashboardPin: PIN,
     security: { dashboardScopedToken: { enabled } },
-    sessions: { tmuxPath: '/usr/bin/tmux', claudePath: '/usr/bin/echo', projectDir: tmpDir, maxSessions: 3, protectedSessions: [], completionPatterns: [] },
+    sessions: { projectName: 'test', tmuxPath: '/usr/bin/tmux', claudePath: '/usr/bin/echo', projectDir: tmpDir, maxSessions: 3, protectedSessions: [], completionPatterns: [] },
     scheduler: { jobsFile: '', enabled: false, maxParallelJobs: 2, quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } },
     users: [], messaging: [], monitoring: { quotaTracking: false, memoryMonitoring: false, healthCheckIntervalMs: 30000 },
   } as InstarConfig;
@@ -58,5 +58,18 @@ describe('dashboard scoped session token — E2E lifecycle (feature is alive)', 
     const r = await request(app).post('/dashboard/unlock').send({ pin: PIN });
     expect(r.status).toBe(200);
     expect(r.body.token).toBe(AUTH);
+  });
+
+  it('counts one legacy open for an unlocked browser and ignores ordinary refreshes', async () => {
+    const dir = path.join(tmpDir, 'legacy-count');
+    const app = boot(dir, true);
+    const unlocked = await request(app).post('/dashboard/unlock').send({ pin: PIN });
+    const poll = () => request(app).get('/sessions?scope=pool')
+      .set('Authorization', 'Bearer ' + unlocked.body.token).set('Sec-Fetch-Site', 'same-origin');
+    expect((await poll().set('X-Instar-Legacy-Open', '1')).status).toBe(200);
+    await poll();
+    const file = path.join(dir, '.instar', 'local', 'legacy-dashboard-days.json');
+    const daily = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+    expect(Object.values(daily).reduce<number>((sum, n) => sum + Number(n), 0)).toBe(1);
   });
 });

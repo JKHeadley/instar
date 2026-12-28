@@ -6091,9 +6091,29 @@
     let poolPollTimer = null;
     // Callable outside the poll loop too: a remote close triggers an immediate
     // refresh so the list shows OBSERVED state (REMOTE-SESSION-CLOSE-SPEC §2.2).
+    // One opening per document, even across sign-in renewal and repeated polls.
+    let legacyOpeningSent = false;
+    let legacyOpeningPending = false;
+    async function fetchPoolSessions() {
+      const opening = !legacyOpeningSent && !legacyOpeningPending && document.visibilityState === 'visible' &&
+        !navigator.webdriver && location.pathname === '/dashboard/legacy' && (isScopedToken() || !!operatorSessionToken);
+      const headers = { Authorization: 'Bearer ' + token };
+      if (opening) {
+        legacyOpeningPending = true;
+        headers['X-Instar-Legacy-Open'] = '1';
+        if (operatorSessionToken) headers['X-Instar-Operator-Session'] = operatorSessionToken;
+      }
+      try {
+        const response = await fetch('/sessions?scope=pool', { headers, cache: 'no-store' });
+        if (opening && response.ok) legacyOpeningSent = true;
+        return response;
+      } finally {
+        if (opening) legacyOpeningPending = false;
+      }
+    }
     async function refreshPoolSessions() {
       try {
-        const r = await fetch('/sessions?scope=pool', { headers: { 'Authorization': `Bearer ${token}` } });
+        const r = await fetchPoolSessions();
         if (!r.ok) return;
         const j = await r.json();
         selfMachineNickname = (j.pool && j.pool.selfMachineNickname) || null;
