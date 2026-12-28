@@ -392,6 +392,58 @@ describe('Conversations page', () => {
     expect(JSON.parse(sent!.body!).requestId).toMatch(/^\d{13}-/);
   });
 
+  it('opens earlier notices from the current conversation and preserves the missing computer warning', async () => {
+    const { idb } = await seeded();
+    const { doc } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) {
+        return { status: 200, body: {
+          conversations: [77, 55, 44].map(id => ({ id, platform: 'telegram', title: id === 77 ? 'Renamed' : 'Attention' })),
+          attention: { current: 'telegram:77', earlier: ['telegram:55'] },
+          pool: { failed: [{ machineId: 'missing' }] },
+        } };
+      }
+      return undefined;
+    }, '#/work/chats', idb);
+    await vi.waitFor(() => expect(doc.querySelector('.chat-row-title')).toBeTruthy());
+    expect(doc.querySelector('.chat-row[href$="77"]')?.textContent).toContain('Current notices');
+    expect(doc.querySelectorAll('.chat-row[href$="55"]')).toHaveLength(1);
+    const details = doc.querySelector<HTMLDetailsElement>('details.chat-earlier')!;
+    expect(details.open).toBe(false);
+    details.querySelector('summary')!.click();
+    expect(details.open).toBe(true);
+    expect(details.querySelector('.chat-row')?.getAttribute('href')).toBe('#/work/chats?c=telegram%3A55');
+    expect(doc.querySelector('.chat-row[href$="44"]')?.closest('details')).toBeNull();
+    expect(doc.body.textContent).toContain('Could not check');
+  });
+
+  it('keeps the unread count and question visible when earlier notices are closed', async () => {
+    const { idb } = await seeded();
+    const href = '#/work/chats?c=telegram%3A55';
+    const { doc } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: {
+        conversations: [77, 55, 44].map(id => ({
+          id, platform: 'telegram', title: 'Attention', unreadCount: id === 55 ? 2 : 1,
+        })),
+        attention: { current: 'telegram:77', earlier: ['telegram:55'] },
+      } };
+      if (c.url.split('?')[0] === '/needs') return { status: 200, body: { complete: true, count: 1,
+        items: [{ title: 'Which day?', action: { kind: 'href', href } }] } };
+    }, '#/work/chats', idb);
+    await vi.waitFor(() => expect(doc.querySelector('.chat-row-title')).toBeTruthy());
+    const badge = '.chat-earlier summary .chat-unread[aria-label="2 unread"]';
+    expect(doc.querySelector(badge)?.textContent).toBe('2');
+    await vi.waitFor(() => expect(doc.querySelector('.chat-earlier + .chat-question-link')?.getAttribute('href')).toBe(href));
+    const details = doc.querySelector<HTMLDetailsElement>('.chat-earlier')!;
+    expect(details.open).toBe(false);
+    details.querySelector('summary')!.click();
+    details.querySelector('summary')!.click();
+    expect(details.open).toBe(false);
+    expect(doc.querySelector(badge)?.textContent).toBe('2');
+    expect(details.nextElementSibling?.textContent).toBe('View question');
+  });
+
   it('shows an unnamed Telegram conversation without leaking its topic number in its title', async () => {
     const idb = fakeIndexedDB();
     const bd = await import('../../dashboard/console/browser-device.js');

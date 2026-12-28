@@ -8862,6 +8862,10 @@ export class AgentServer {
           for (const [k, n] of loop.tree()) parents.set(k, n.parentConversationKey);
           return { pinnedKey: typeof t === 'number' && t > 1 ? `telegram:${t}` : null, parents };
         } : undefined,
+        attentionTopics: options.telegram ? () => ({
+          current: this.state.get<number>('agent-attention-topic'),
+          earlier: this.state.get<unknown>('agent-attention-history'),
+        }) : undefined,
         telegramTopics: options.telegram ? () => {
           const mappings = options.telegram!.getAllTopicMappings();
           // Previews read only the tail cache or the background index, never the log itself: a

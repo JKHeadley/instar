@@ -45,7 +45,7 @@ afterAll(() => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/mobile-native-conversations-gaps.test.ts' });
 });
 
-interface Opts { topics?: Array<{ topicId: number; topicName: string; lastActivity: string | null }>; peerUrls?: string[]; nativeOff?: boolean; attachmentBrowse?: boolean; mediaOff?: boolean; beforeRoutes?: express.RequestHandler; meshSignedRead?: RouteContext['meshSignedRead'] }
+interface Opts { attention?: { current: number; earlier: Array<{ topicId: number; evidence: string }> }; topics?: Array<{ topicId: number; topicName: string; lastActivity: string | null }>; peerUrls?: string[]; nativeOff?: boolean; attachmentBrowse?: boolean; mediaOff?: boolean; beforeRoutes?: express.RequestHandler; meshSignedRead?: RouteContext['meshSignedRead'] }
 
 async function setup(opts: Opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mgaps-'));
@@ -96,6 +96,7 @@ async function setup(opts: Opts = {}) {
   app.use(createRoutes(ctx));
   app.use(createMobileConversationRouter({
     config: config as never, pairing, service: svc, mediaEnabled: !opts.mediaOff, machineId: () => 'm1', pool: { config: config as never, resolvePeerUrls } as never,
+    ...(opts.attention ? { attentionTopics: () => opts.attention! } : {}),
     telegramTopics: () => topics.map((t) => ({ topicId: t.topicId, topicName: t.topicName, lastActivity: t.lastActivity, lastPreview: null })),
   }));
   app.use(createMobilePairingRouter(pairing, deps, ctx));
@@ -177,6 +178,20 @@ describe('gap 1 — the list pages losslessly across app conversations and Teleg
 });
 
 describe('gap 2 — scope=pool on the list and the browse read', () => {
+  it('discloses no row, count or history reference for a denied topic', async () => {
+    const e = await setup({ topics: [77, 55].map(topicId => ({ topicId, topicName: 'Attention', lastActivity: null })),
+      attention: { current: 77, earlier: [{ topicId: 55, evidence: 'hub record' }] } });
+    const read = () => signed(e, 'GET', '/mobile/conversations?scope=pool');
+    expect((await read()).body.attention).toEqual({ current: 'telegram:77', earlier: ['telegram:55'] });
+    const allowed = e.pairing.mayUse.bind(e.pairing);
+    e.pairing.mayUse = (who, ref, op) => ref !== 'telegram:55' && allowed(who, ref, op);
+    const result = await read();
+    expect(result.status).toBe(200);
+    expect(result.body.conversations.map((r: { id: number }) => r.id)).toEqual([77]);
+    expect(result.body.attention).toBeUndefined();
+    expect(result.text).not.toContain('telegram:55');
+  });
+
   it('retains local and fast peer rows when another peer exceeds its deadline', async () => {
     const fast = express();
     const slow = express();

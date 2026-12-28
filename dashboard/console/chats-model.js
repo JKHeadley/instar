@@ -113,12 +113,26 @@ export function listPinnedRows(body) {
 /** The ref the pin route takes for a list row: `app:<uuid>`, `telegram:<topic>`, `slack:<machine>:<id>`. */
 export function listPinRefOf(row) { return row ? readRefOf(row.ref, row.machine) : null; }
 /** Splits the list: the pinned rows first (pin order), then every other row in the list's own order. */
-export function splitPinned(rows, pinnedRows) {
+export function splitPinned(rows, pinnedRows, attention = null) {
   const pins = Array.isArray(pinnedRows) ? pinnedRows : [];
   const keys = new Set(pins.map((r) => r.key));
   // The list's own copy of a pinned row is newer (it refreshes with every page), so it is shown when there is one.
   const byKey = new Map((rows || []).map((r) => [r.key, r]));
-  return { pinned: pins.map((p) => byKey.get(p.key) || p), rest: (rows || []).filter((r) => !keys.has(r.key)) };
+  const pinned = pins.map((p) => byKey.get(p.key) || p);
+  const rest = (rows || []).filter((r) => !keys.has(r.key));
+  // Never tuck a chat under a row that has not arrived. The server names only
+  // authorized history, so even older pages can be reached from the first one.
+  const current = attention?.current;
+  if (parseConversationRef(current)?.kind !== 'telegram' || (!keys.has(current) && !byKey.has(current))) return { pinned, rest };
+  const older = new Set(Array.isArray(attention.earlier) ? attention.earlier : []);
+  const history = [];
+  for (const key of older) {
+    const ref = parseConversationRef(key);
+    if (ref?.kind !== 'telegram' || key === current) { older.delete(key); continue; }
+    history.push({ ref, key, row: byKey.get(key) || pinned.find(p => p.key === key), pinned: keys.has(key) });
+  }
+  const separate = r => !older.has(r.key);
+  return { pinned: pinned.filter(separate), rest: rest.filter(separate), current, history };
 }
 /** Plain words for a refused pin. */
 export function listPinOutcomeWords(r) {
@@ -134,8 +148,13 @@ export function listMeta(body) {
 }
 /** Appends a later page, keeping the first copy of each conversation. */
 export function mergeListPages(prev, next) {
-  const seen = new Set(prev.map((r) => r.key));
-  return [...prev, ...next.filter((r) => !seen.has(r.key))];
+  const seen = new Set();
+  const merged = [];
+  for (const row of [...prev, ...next]) if (!seen.has(row.key)) {
+    seen.add(row.key);
+    merged.push(row);
+  }
+  return merged;
 }
 export function validTitle(t) {
   const s = String(t || '').trim();

@@ -389,6 +389,8 @@ export interface MobileConversationRouteDeps {
   chiefOfStaffCheckIn?: (principal: string) => { ok: true; lease: unknown } | { ok: false; reason: string };
   /** Telegram topics for the unified list (absent when Telegram is not configured). */
   /** `partial: true` on the returned array = some previews are not known yet (the page is marked partial). */
+  /** Explicit local topic registrations. A title, preview or peer cannot establish provenance. */
+  attentionTopics?: () => { current: unknown; earlier: unknown };
   telegramTopics?: () => Array<{ topicId: number; topicName: string | null; lastActivity: string | null; lastPreview: string | null }> & { partial?: boolean };
   /**
    * Slack conversations for the unified list (§4.9). Absent when Slack is not configured; returns
@@ -475,7 +477,7 @@ export function historyRow(m: BrowsedMessage, verify: (m: BrowsedMessage) => Ori
 }
 
 /** The existing flat-row producer, shared by the owner graph inventory. */
-export function localConversationListPage(deps: MobileConversationRouteDeps, limit: number, cursor: string | null): {
+export function localConversationListPage(deps: MobileConversationRouteDeps, limit: number, cursor: string | null, mapped?: Set<number>): {
   rows: ConversationListRow[]; more: boolean; slackOwnerUnset: boolean; partial: boolean;
 } {
   const svc = deps.service;
@@ -492,6 +494,7 @@ export function localConversationListPage(deps: MobileConversationRouteDeps, lim
     if (deps.telegramTopics) {
       try {
         const topics = deps.telegramTopics();
+        if (mapped) for (const t of topics) mapped.add(t.topicId);
         // Previews still being indexed: show every topic, but say the page is incomplete so no
         // reader records a missing preview as "no activity".
         if (topics.partial) partial = true;
@@ -718,7 +721,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
    * cursor has the same shape and order) and every Telegram topic, merged on ONE cursor so paging
    * never drops a row of either kind.
    */
-  const localListPage = (limit: number, cursor: string | null) => localConversationListPage(deps, limit, cursor);
+  const localListPage = (limit: number, cursor: string | null, mapped?: Set<number>) => localConversationListPage(deps, limit, cursor, mapped);
 
   /** Every local row strictly after a cursor (the pre-filter for `unreadBeyondPage`, §3.5): in-memory rows plus one app page. */
   const localRowsAfter = (cursor: string | null): ConversationListRow[] => {
@@ -817,7 +820,22 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     if (req.query.scope !== undefined && req.query.scope !== 'pool') { res.status(400).json({ error: 'invalid-scope' }); return; }
     const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));
     const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : null;
-    const local = localListPage(limit, cursor);
+    const mapped = !cursor && ownerMetadata(req) && deps.attentionTopics ? new Set<number>() : undefined;
+    const local = localListPage(limit, cursor, mapped);
+    // Use only mapped, readable ids from this machine. Evidence is for local audit only.
+    const attentionOut = () => {
+      if (!mapped?.size || !deps.attentionTopics) return {};
+      const { current, earlier } = deps.attentionTopics();
+      const readable = (id: unknown) => typeof id === 'number' && Number.isSafeInteger(id) && id > 1
+        && mapped.has(id) && deviceMayUse(deps.pairing, req, `telegram:${id}`);
+      if (!readable(current)) return {};
+      const history = new Set<string>();
+      if (Array.isArray(earlier)) for (const item of earlier.slice(0, 128)) {
+        if (typeof item?.evidence !== 'string' || !item.evidence.trim() || item.topicId === current || !readable(item.topicId)) continue;
+        history.add(`telegram:${item.topicId}`);
+      }
+      return history.size ? { attention: { current: `telegram:${current}`, earlier: [...history] } } : {};
+    };
     const ownerNote = local.slackOwnerUnset && deviceMayUse(deps.pairing, req, 'slack:') ? { slackOwnerUnset: true } : {};
     // People and roles §3.4: an MSP phone sees Telegram topics and its own app conversations only
     // (filtered after the merge, so the cursor still advances over rows it does not see).
@@ -936,7 +954,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     if (req.query.scope !== 'pool' || person?.role === 'team') {
       const m = mergeConversationPages([local], limit);
       const rows = withTree(withFields(visible(m.rows), false));
-      res.json({ ownerProjectionVersion: 1, ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: rows, nextCursor: m.nextCursor, listCoverageComplete: !local.partial, ...pinnedOut(rows), ...listPinsOut(rows, []), ...ownerNote, ...totals(rows, beyondLocal(m.rows, m.nextCursor !== null)) });
+      res.json({ ownerProjectionVersion: 1, ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: rows, nextCursor: m.nextCursor, listCoverageComplete: !local.partial, ...pinnedOut(rows), ...listPinsOut(rows, []), ...ownerNote, ...attentionOut(), ...totals(rows, beyondLocal(m.rows, m.nextCursor !== null)) });
       return;
     }
     // Pool read (§4.8): every answering machine's own page after the same cursor, merged on the
@@ -1000,7 +1018,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     // The URL resolver can omit registered computers that have no usable endpoint.
     const registeredComputersCovered = deps.pool?.listPoolMachines?.().every((p) => p.machineId === self || peers.answered.has(p.machineId)) ?? true;
     const listCoverageComplete = !local.partial && peers.allAnswered && registeredComputersCovered && peers.results.every((p) => p.complete);
-    res.json({ ownerProjectionVersion: 1, ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor: m.nextCursor, listCoverageComplete, ...ownerNote, pool: { failed: peers.failed, ...(req.query.waiting === '1' ? waitingOut(peers, first?.waiting) : {}) }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
+    res.json({ ownerProjectionVersion: 1, ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor: m.nextCursor, listCoverageComplete, ...ownerNote, ...attentionOut(), pool: { failed: peers.failed, ...(req.query.waiting === '1' ? waitingOut(peers, first?.waiting) : {}) }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
     } catch (error) {
       if (error instanceof Error && error.message === 'work-card-visibility-unavailable') {
         res.status(503).json({ error: 'work-card-visibility-unavailable', detail: 'Work card visibility is not ready. Try this read again.' });

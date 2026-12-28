@@ -37,7 +37,7 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/mobile-native-conversations-alive.test.ts' });
 });
 
-async function boot(developmentAgent: boolean) {
+async function boot(developmentAgent: boolean, telegram?: object) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'native-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -62,7 +62,7 @@ async function boot(developmentAgent: boolean) {
   };
   sessionManager.injectMessage = () => true;
   const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
-  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), tunnel, workBoard: () => null });
+  const server = new AgentServer({ config, sessionManager, telegram: telegram as never, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), tunnel, workBoard: () => null });
   servers.push(server);
   return { server, stateDir, spawned };
 }
@@ -172,6 +172,40 @@ describe('native app conversations — production wiring', () => {
     expect(server.mobilePairing!.devices.get(deviceId)!.status).toBe('active');
     const refused = await send('GET', `/mobile/chat/app/${key}/messages`);
     expect(refused.status).toBe(401);
+  });
+
+  it('uses only mapped Attention history with local evidence and respects a changed current topic', async () => {
+    const telegram = {
+      getAllTopicMappings: () => [77, 55, 44, 66].map(topicId => ({ topicId, topicName: topicId === 77 ? 'Renamed' : 'Attention' })),
+      getTopicHistory: () => [],
+    };
+    const { server, stateDir } = await boot(true, telegram);
+    const state = new StateManager(stateDir);
+    const read = () => request(server.getApp()).get('/mobile/conversations')
+      .set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'native-e2e');
+    state.set('agent-attention-topic', 77);
+    const before = await read();
+    expect(before.status).toBe(200);
+    expect(before.body.attention).toBeUndefined();
+    fs.writeFileSync(path.join(stateDir, 'state', 'agent-attention-history.json'), '{');
+    const damaged = await read();
+    expect(damaged.status).toBe(200);
+    expect(damaged.body.attention).toBeUndefined();
+    expect(damaged.body.conversations).toEqual(before.body.conversations);
+    state.set('agent-attention-history', [
+      { topicId: 55, evidence: 'original greeting' }, { topicId: 66, evidence: 'archived hub' },
+      { topicId: 55, evidence: 'duplicate' }, { topicId: 44, evidence: ' ' },
+      { topicId: 77, evidence: 'active' }, { topicId: 88, evidence: 'unmapped' },
+    ]);
+    const result = await read();
+    expect(result.status).toBe(200);
+    expect(result.body.attention).toEqual({ current: 'telegram:77', earlier: ['telegram:55', 'telegram:66'] });
+    expect(result.body.conversations).toEqual(before.body.conversations);
+    expect(result.text).not.toContain('original greeting');
+    state.set('agent-attention-topic', 66);
+    expect((await read()).body.attention).toEqual({ current: 'telegram:66', earlier: ['telegram:55', 'telegram:77'] });
+    state.set('agent-attention-topic', 88);
+    expect((await read()).body.attention).toBeUndefined();
   });
 
   it('is off on a fleet agent: the routes answer 503', async () => {
