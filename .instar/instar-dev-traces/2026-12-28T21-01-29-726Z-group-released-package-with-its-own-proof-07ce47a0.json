@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "slug": "group-released-package-with-its-own-proof",
+  "sessionId": "1d70348d-301c-4813-ab3e-4c238d4c0cd3",
+  "timestamp": "2026-12-28T21:01:29.726Z",
+  "artifactPath": "upgrades/side-effects/group-released-package-with-its-own-proof.md",
+  "artifactSha256": "7b927ed101a5adda33d62e0f73111fcae07e28b8a4c00c33da7878e9f5dccfb8",
+  "coveredFiles": [
+    ".github/workflows/publish.yml",
+    "scripts/publish-npm-release.sh",
+    "scripts/released-package.mjs",
+    "src/core/AutoUpdater.ts",
+    "src/core/UpdateChecker.ts",
+    "src/core/releasedPackage.ts",
+    "src/data/awareness/update-to-a-named-release.md",
+    "src/localVerify/lineSteward/lineStewardRoutes.ts",
+    "src/localVerify/lineSteward/wiring.ts",
+    "tests/integration/line-steward-routes.test.ts",
+    "tests/unit/AutoUpdater-development-artifact.test.ts",
+    "tests/unit/development-artifact-update.test.ts",
+    "tests/unit/npm-publish-hold-hint.test.ts",
+    "tests/unit/publish-job-npm-version.test.ts",
+    "tests/unit/release-commit-before-smoke.test.ts",
+    "tests/unit/release-install-retry.test.ts",
+    "tests/unit/release-local-parity.test.ts",
+    "tests/unit/released-package.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It adds a second source for the same bytes in front of an install that keeps all its guards; a missing proof falls back to npm, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/released-package-with-its-own-proof.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-released-package-with-its-own-proof.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "eb23a121eb20d23065f2d31bb292d62a6a6bab9e941aa35b2e67d8efe2f3b75b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T21:01:30.643Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -23,3 +23,33 @@ A recipient uses the evidence to obtain `instar@<exact-version>` and checks its 
 The offline workflow and provenance-policy checks are `tests/unit/signed-candidate-release.test.ts`, which runs in the unit lane.
 
 [npm provenance requirements](https://docs.npmjs.com/generating-provenance-statements/)
+
+## An ordinary release before npm lists it
+
+npm accepts a release and then keeps it invisible, as a rule for minutes and at times for close to an hour. The
+machines of one owner need not wait for that. The release job packs once: npm, the smoke test and those machines all get
+the same file. When npm has accepted it, the smoke test has passed and main has the release commit, the job signs one
+statement and puts both on the standing pre-release `machine-packages`. That pre-release only stores files, the newest
+100 versions. Everybody else installs from npm.
+
+If packing fails, the release does not stop: npm gets the folder as before, the release run warns "Release not packed
+once", and that version is not offered early.
+
+`node scripts/released-package.mjs fetch VERSION SOURCE_COMMIT FOLDER` gives the file with its proof:
+
+| Exit | Meaning | What an installer does |
+| --- | --- | --- |
+| 0 | proven; the last line is JSON with version, commits, run, sum and file | installs exactly that file |
+| 3 | not there yet, or the network failed | waits for npm, as before |
+| 4 | there, but the proof does not fit; the reason is one word | installs nothing and tells a person |
+
+The proof never takes its own word for anything. Workflow, trigger, hosted runner, source commit, run and attempt are read
+from the signing certificate, which Sigstore fills from the code host's token. They are compared with the tag, its parent
+and the run whose publishing job succeeded, as the code host shows them. A signed candidate started by hand carries another trigger and is
+refused. Only then the file's sum is compared, and only then the archive is opened.
+
+`compare VERSION SHA512` says later whether npm serves the same bytes: 0 = the same, 3 = not listed yet, 5 = different.
+On 5 stop and let a person decide.
+
+`POST /updates/apply-exact` takes the same source commit as `sourceSha`. It uses the file only to go upwards; without the
+field, and for the same or an older version, it installs from npm.

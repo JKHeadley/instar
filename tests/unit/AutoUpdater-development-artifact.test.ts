@@ -78,4 +78,38 @@ describe('AutoUpdater.applyExactVersion with a development artifact', () => {
     expect(await first).toMatchObject({ ok: false, reason: 'install-failed' });
     expect(applyDevelopmentArtifact).toHaveBeenCalledTimes(1);
   });
+
+  describe('a release with its source commit', () => {
+    const LANDING = 'a'.repeat(40);
+    async function install(version: string, found: Awaited<ReturnType<AutoUpdater['fetchReleased']>>) {
+      const installExactVersion = vi.fn().mockResolvedValue(failed);
+      const u = updater({ installExactVersion });
+      u.fetchReleased = vi.fn().mockResolvedValue(found);
+      return { r: await u.applyExactVersion(version, { reason: 'apply-exact', sourceSha: LANDING }), installExactVersion, u };
+    }
+
+    it('installs the proven file and clears it away; "not there yet" takes the registry as before', async () => {
+      const file = { path: '/made-up/instar.tgz', sha512: 'f'.repeat(128), dispose: vi.fn() };
+      const { installExactVersion, u } = await install('1.3.1720', file);
+      expect(u.fetchReleased).toHaveBeenCalledWith('1.3.1720', LANDING);
+      expect(installExactVersion).toHaveBeenCalledWith('1.3.1720', { file });
+      expect(file.dispose).toHaveBeenCalledTimes(1);
+      expect((await install('1.3.1720', null)).installExactVersion).toHaveBeenCalledWith('1.3.1720');
+    });
+
+    it('installs nothing when the proof does not fit, and the next install is free to run', async () => {
+      const { r, installExactVersion, u } = await install('1.3.1720', { invalid: 'sum' });
+      expect(r).toEqual({ ok: false, reason: 'released-package-invalid', detail: 'sum' });
+      expect(installExactVersion).not.toHaveBeenCalled();
+      expect(await u.applyExactVersion('1.3.1720', { reason: 'apply-exact' })).toMatchObject({ reason: 'install-failed' });
+    });
+
+    it('never takes the file for the same or an older version', async () => {
+      for (const version of ['1.3.1719', '1.3.1718']) {
+        const { installExactVersion, u } = await install(version, { invalid: 'sum' });
+        expect(u.fetchReleased).not.toHaveBeenCalled();
+        expect(installExactVersion).toHaveBeenCalledWith(version);
+      }
+    });
+  });
 });

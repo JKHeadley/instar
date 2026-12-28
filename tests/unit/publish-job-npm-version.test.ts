@@ -70,6 +70,6 @@ describe('ordinary release job', () => {
     const keyed = job.steps.filter((step) => /NPM_TOKEN|NODE_AUTH_TOKEN/.test(JSON.stringify(step)));
     expect(keyed).toEqual([job.steps[release]]);
     expect(keyed[0].env?.NODE_AUTH_TOKEN).toBe('${{ secrets.NPM_TOKEN }}');
-    expect(keyed[0].run).toBe('bash scripts/publish-npm-release.sh');
+    expect(keyed[0].run).toBe('bash scripts/publish-npm-release.sh "${{ steps.package.outputs.file }}"');
   });
 });

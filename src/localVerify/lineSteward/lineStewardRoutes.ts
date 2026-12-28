@@ -58,7 +58,7 @@ export interface LineStewardRouteDeps {
   /** The lead's advertised running version (verified advert) and this machine's installed version. */
   leadRunningVersion: () => string | null;
   installedVersion: () => string | null;
-  applyExact?: (version: string, opts: { reason: string; episodeId?: string }) => Promise<unknown>;
+  applyExact?: (version: string, opts: { reason: string; episodeId?: string; sourceSha?: string }) => Promise<unknown>;
   /** The signed pool read of another machine's lead state; null when unreadable. */
   poolRead?: (machineId: string) => Promise<{ skew: SkewFile; episodes: LineEpisodesFile } | null>;
   poolMachines: () => string[];
@@ -240,6 +240,9 @@ export function registerLineStewardRoutes(router: Router, d: LineStewardRouteDep
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const version = typeof body.version === 'string' ? body.version : '';
     if (!VERSION_RE.test(version)) { res.status(400).json({ ok: false, reason: 'bad-version' }); return; }
+    // The landing this release was built from. With it, this machine takes the package with its signed proof and need not wait for npm.
+    const sourceSha = body.sourceSha;
+    if (sourceSha !== undefined && (typeof sourceSha !== 'string' || !/^[0-9a-f]{40}$/.test(sourceSha))) { res.status(400).json({ ok: false, reason: 'bad-source-sha' }); return; }
     const reason = typeof body.reason === 'string' && FENCE_LABEL_RE.test(body.reason) ? body.reason : 'apply-exact';
     const episodeId = typeof body.episodeId === 'string' && FENCE_LABEL_RE.test(body.episodeId) ? body.episodeId : undefined;
     let holds = true;
@@ -258,10 +261,10 @@ export function registerLineStewardRoutes(router: Router, d: LineStewardRouteDep
     }
     d.audit({ event: 'apply-exact-route', version, reason, episodeId: episodeId ?? null, holdsLease: holds });
     try {
-      const r = await d.applyExact(version, { reason, ...(episodeId ? { episodeId } : {}) });
+      const r = await d.applyExact(version, { reason, ...(episodeId ? { episodeId } : {}), ...(sourceSha ? { sourceSha } : {}) });
       const ok = !!(r && typeof r === 'object' && (r as { ok?: unknown }).ok === true);
       const why = r && typeof r === 'object' ? (r as { reason?: unknown }).reason : undefined;
-      res.status(ok ? 200 : why === 'applier-busy' || why === 'custody-hold' ? 409 : why === 'bad-version' ? 400 : 500).json(r);
+      res.status(ok ? 200 : why === 'applier-busy' || why === 'custody-hold' ? 409 : why === 'bad-version' ? 400 : why === 'released-package-invalid' ? 422 : 500).json(r);
     } catch (err) {
       res.status(500).json({ ok: false, reason: 'install-failed', detail: err instanceof Error ? err.constructor.name : 'Error' });
     }

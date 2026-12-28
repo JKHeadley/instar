@@ -68,7 +68,7 @@ export interface LineStewardWiringOpts {
   /** The signed mesh read to a peer; null when the mesh is off. */
   meshSignedRead: ((machineId: string, command: MeshCommand, timeoutMs: number) => Promise<MeshRpcClientResult>) | null;
   poolMachines: () => string[];
-  applyExact?: (version: string, opts: { reason: string; episodeId?: string }) => Promise<unknown>;
+  applyExact?: (version: string, opts: { reason: string; episodeId?: string; sourceSha?: string }) => Promise<unknown>;
   verifyOperatorSession?: (token: string | undefined) => boolean;
   fetchImpl?: typeof fetch;
   now?: () => number;
