@@ -1,5 +1,6 @@
 import { readdirSync } from 'node:fs';
 import { CONVERSATION_PEER_DEADLINE_MS } from './conversationPeerDeadline.js';
+import { ConversationPeerPages, type PeerAnswer, type PeerPart } from './conversationPeerPages.js';
 import {DegradationReporter} from '../monitoring/DegradationReporter.js';
 /**
  * Native app conversations — the device routes (docs/specs/mobile-native-conversations.md,
@@ -9,7 +10,9 @@ import {DegradationReporter} from '../monitoring/DegradationReporter.js';
  * the Telegram chat route is unchanged).
  *
  *   POST   /mobile/conversations                     create   {title, requestId}
- *   GET    /mobile/conversations?cursor=&limit=      list (app conversations + Telegram topics + Slack conversations)
+ *   GET    /mobile/conversations?cursor=&limit=      list (app conversations + Telegram topics + Slack conversations);
+ *                                                    with scope=pool a first page of up to 50 rows does not wait for a silent
+ *                                                    machine: its last page stands in, and waiting=1 names it in pool.waiting
  *   PATCH  /mobile/conversations/:key                rename   {title, requestId}
  *   DELETE /mobile/conversations/:key                delete   {requestId}
  *   POST   /mobile/chat/app/:key                     send     {text, requestId}
@@ -73,7 +76,7 @@ import { peerReadAllowed, poolPeerFetch, signedReadUnauthorized } from './poolPe
 import { deviceTextForRow } from '../core/appPlatformMedia.js';
 import { isConversationPinsEnabled, pinRowsFor } from '../core/ConversationPins.js';
 import { ConversationUnreadService, type Reader, type UnreadFields } from '../core/ConversationUnreadService.js';
-import { isMessagePosition, isReaderKey, CATCH_UP_PAGE, accessRefOf, canonicalConversationRef, readerKeyFor } from '../core/ConversationReadMarkers.js';
+import { atMsOf, comparePositions, isMessagePosition, isReaderKey, CATCH_UP_PAGE, accessRefOf, canonicalConversationRef, readerKeyFor, type MessagePosition } from '../core/ConversationReadMarkers.js';
 import { isConversationListPinsEnabled, MAX_LIST_PINS_PER_READER, type ConversationListPinStore, type PinnedRef } from '../core/ConversationListPins.js';
 import type { ResolvedPerson } from '../core/MobilePeople.js';
 import { mediaOffBody } from './mobileMediaOff.js';
@@ -250,44 +253,115 @@ const MAX_POOL_LIST_BYTES = 512 * 1024;
 const MAX_POOL_BROWSE_BYTES = 2 * 1024 * 1024;
 type PoolReadCtx = Pick<RouteContext, 'resolvePeerUrls' | 'recordRopeResult' | 'listPoolMachines'> & { config: InstarConfig };
 
-/** GET a peer's own (non-pool) read. A 404 is "nothing there", not a failure. */
+/** Whether a failed read means that no answer came from the machine itself: only then may its last page stand in. */
+function silentPeerFailure(err: unknown, reason: string): boolean {
+  return reason === 'deadline' || reason === 'unreachable' || (err instanceof Error && /^signed pool read refused: HTTP 5\d\d$/.test(err.message));
+}
+
+/** One GET of a peer's own (non-pool) read. A 404 is "nothing there", not a failure. */
+async function askPeer<T>(
+  ctx: PoolReadCtx, p: PoolPeer, pathFor: string, maxBytes: number, limitMs: number, take: (body: Record<string, unknown>, machineId: string) => T,
+): Promise<PeerAnswer<T>> {
+  const failed = (reason: string, silent = false): PeerAnswer<T> => ({ kind: 'failed', reason, silent });
+  try {
+    const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, pathFor, {
+      headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(limitMs), redirect: 'manual',
+    });
+    if (r.status === 404) return { kind: 'absent' };
+    if (r.status === 503 && pathFor.startsWith('/mobile/conversations?')) {
+      const body = await r.text();
+      if (Buffer.byteLength(body) > maxBytes) return failed('too-large');
+      let details: { error?: unknown; emptyLocalList?: unknown } | null;
+      try { details = JSON.parse(body || '{}'); } catch { return failed('invalid-response', true); } // @silent-fallback-ok — not the machine's own answer; it is named in pool.failed
+      if (details?.error === 'native-conversations-off') return details.emptyLocalList === true ? { kind: 'empty' } : failed('off');
+    }
+    if (!r.ok) return failed(r.status === 503 && !pathFor.startsWith('/mobile/conversations?') ? 'off' : `http-${r.status}`, r.status >= 500);
+    const text = await r.text();
+    const bytes = Buffer.byteLength(text);
+    if (bytes > maxBytes) return failed('too-large');
+    return { kind: 'page', value: take(JSON.parse(text) as Record<string, unknown>, p.machineId), bytes };
+  } catch (err) { // @silent-fallback-ok — a dark peer is a visible pool.failed row naming the machine
+    const reason = conversationPeerFailure(err);
+    return failed(reason, silentPeerFailure(err, reason));
+  }
+}
+
+type PoolPeer = NonNullable<ReturnType<NonNullable<PoolReadCtx['resolvePeerUrls']>>>[number];
+const MAX_POOL_PEERS = 16;
+/** The peers a read may ask, and those it may not send this machine's token to. */
+function peersFor(ctx: PoolReadCtx, pathFor: string): { known: PoolPeer[]; asked: PoolPeer[]; refused: PoolPeer[] } {
+  const known = ctx.resolvePeerUrls?.() ?? [];
+  const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
+  const asked: PoolPeer[] = [];
+  const refused: PoolPeer[] = [];
+  for (const p of known.slice(0, MAX_POOL_PEERS)) (peerReadAllowed(p, pathFor, allow) ? asked : refused).push(p);
+  return { known, asked, refused };
+}
+
+interface PeerReads<T> { results: T[]; failed: Array<{ machineId: string; reason: string }>; answered: Set<string>; allAnswered: boolean }
+
+/** GET every peer's own read and wait for all of them, each up to the normal limit. */
 async function fetchPeers<T>(
   ctx: PoolReadCtx, pathFor: string, maxBytes: number, take: (body: Record<string, unknown>, machineId: string) => T,
-): Promise<{ results: T[]; failed: Array<{ machineId: string; reason: string }>; answered: Set<string>; allAnswered: boolean }> {
+): Promise<PeerReads<T>> {
+  const { known, asked, refused } = peersFor(ctx, pathFor);
   const results: T[] = [];
-  const failed: Array<{ machineId: string; reason: string }> = [];
+  const failed = refused.map((p) => ({ machineId: p.machineId, reason: 'peer-url-refused' }));
   const answered = new Set<string>();
-  const knownPeers = ctx.resolvePeerUrls?.() ?? [];
-  const peers = knownPeers.slice(0, 16);
-  const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
-  await Promise.all(peers.map(async (p) => {
-    if (!peerReadAllowed(p, pathFor, allow)) { failed.push({ machineId: p.machineId, reason: 'peer-url-refused' }); return; }
-    try {
-      const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, pathFor, {
-        headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(CONVERSATION_PEER_DEADLINE_MS), redirect: 'manual',
-      });
-      if (r.status === 404) return;
-      if (r.status === 503 && pathFor.startsWith('/mobile/conversations?')) {
-        const body = await r.text();
-        if (Buffer.byteLength(body) > maxBytes) { failed.push({ machineId: p.machineId, reason: 'too-large' }); return; }
-        const details = JSON.parse(body || '{}');
-        if (details?.error === 'native-conversations-off') {
-          if (details.emptyLocalList === true) answered.add(p.machineId);
-          else failed.push({ machineId: p.machineId, reason: 'off' });
-          return;
-        }
-      }
-      if (!r.ok) { failed.push({ machineId: p.machineId, reason: r.status === 503 && !pathFor.startsWith('/mobile/conversations?') ? 'off' : `http-${r.status}` }); return; }
-      const text = await r.text();
-      if (Buffer.byteLength(text) > maxBytes) { failed.push({ machineId: p.machineId, reason: 'too-large' }); return; }
-      results.push(take(JSON.parse(text) as Record<string, unknown>, p.machineId));
-      answered.add(p.machineId);
-    } catch (err) { // @silent-fallback-ok — a dark peer is a visible pool.failed row naming the machine
-      failed.push({ machineId: p.machineId, reason: conversationPeerFailure(err) });
-    }
+  await Promise.all(asked.map(async (p) => {
+    const a = await askPeer(ctx, p, pathFor, maxBytes, CONVERSATION_PEER_DEADLINE_MS, take);
+    if (a.kind === 'failed') failed.push({ machineId: p.machineId, reason: a.reason });
+    else if (a.kind !== 'absent') answered.add(p.machineId);
+    if (a.kind === 'page') results.push(a.value);
   }));
-  return { results, failed, answered, allAnswered: knownPeers.every((p) => answered.has(p.machineId)) };
+  return { results, failed, answered, allAnswered: known.every((p) => answered.has(p.machineId)) };
 }
+
+/** A machine whose rows are not fresh in an answer, for an app that asked with `waiting=1`. */
+interface WaitingMachine { machineId: string; state: 'answering' | 'failed'; rowsAt: string | null }
+/** An app may ask the same question again after this time, while a machine is still answering. */
+const READ_AGAIN_MS = 1000;
+
+/** The first page of every peer without standing still for a silent one: its last page stands in, see ConversationPeerPages. */
+async function firstPeerPages<T>(
+  ctx: PoolReadCtx, pages: ConversationPeerPages<T>, pathFor: string, maxBytes: number, take: (body: Record<string, unknown>, machineId: string) => T,
+): Promise<PeerReads<T> & { remembered: T[]; waiting: WaitingMachine[] }> {
+  const { known, asked, refused } = peersFor(ctx, pathFor);
+  pages.retain(known.map((p) => p.machineId));
+  for (const p of refused) pages.forget(p.machineId);
+  const parts: PeerPart<T>[] = [
+    ...refused.map((p) => ({ machineId: p.machineId, state: 'failed' as const, reason: 'peer-url-refused', page: null })),
+    ...await Promise.all(asked.map((p) => pages.read(p.machineId, pathFor, (limitMs) => askPeer(ctx, p, pathFor, maxBytes, limitMs, take)))),
+  ];
+  const results: T[] = [];
+  const remembered: T[] = [];
+  const failed: Array<{ machineId: string; reason: string }> = [];
+  const waiting: WaitingMachine[] = [];
+  const answered = new Set<string>();
+  for (const part of parts) {
+    if ('fresh' in part) {
+      if (part.fresh.kind === 'page') results.push(part.fresh.value);
+      if (part.fresh.kind !== 'absent') answered.add(part.machineId);
+      continue;
+    }
+    if (part.page) remembered.push(part.page.value);
+    // An app that takes an empty `failed` as complete must not drop a machine's rows: a late machine is missing only while its rows are.
+    if (part.state === 'failed' || !part.page) failed.push({ machineId: part.machineId, reason: part.reason });
+    waiting.push({ machineId: part.machineId, state: part.state, rowsAt: part.page ? new Date(part.page.at).toISOString() : null });
+  }
+  return { results, remembered, failed, waiting, answered, allAnswered: known.every((p) => answered.has(p.machineId)) };
+}
+
+/** The fields for an app that asked with `waiting=1`: every machine that is not fresh; none = absent. */
+function waitingOut(peers: PeerReads<unknown>, first: WaitingMachine[] | undefined): { waiting?: WaitingMachine[]; readAgainMs?: number } {
+  // A read that waited for every machine holds no older rows and asks nobody in the background.
+  const waiting = first ?? peers.failed.map((f) => ({ machineId: f.machineId, state: f.reason === 'deadline' ? 'answering' as const : 'failed' as const, rowsAt: null }));
+  if (waiting.length === 0) return {};
+  return { waiting, ...(first?.some((w) => w.state === 'answering') ? { readAgainMs: READ_AGAIN_MS } : {}) };
+}
+
+/** A peer's first list page as it was checked; what it said about unread rows after it is only good while fresh. */
+interface PeerListPage { rows: ConversationListRow[]; more: boolean; complete: boolean; beyond: boolean; projectionIncomplete: boolean }
 
 export interface MobileConversationRouteDeps {
   historyAcquisition?: import('./historyAcquisitionRoutes.js').HistoryAcquisitionChat;
@@ -483,6 +557,9 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
   const sendRate = new Map<string, number[]>();
   const mutationRate = new Map<string, number[]>();
   const svc = deps.service;
+  const peerListPages = new ConversationPeerPages<PeerListPage>();
+  /** What a reader reported as read here for topics another machine holds: its remembered count may be older. */
+  const reportedRead = new Map<string, MessagePosition>();
   const creationProjection = deps.creationHierarchyProjection ?? (svc ? new AppCreationHierarchyProjection(svc.store, () => deps.creationHierarchySource?.()) : null);
   const ownerMetadata = (req: Request): boolean => {
     const principal = principalOf(req);
@@ -866,26 +943,44 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     // same order (lossless), duplicates collapsed; a dark machine is a `pool.failed` row.
     const readerQ = reader ? `&reader=${encodeURIComponent(reader.key)}` : '';
     const q = `/mobile/conversations?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}${readerQ}`;
-    let peerBeyond = false;
-    let unreadProjectionIncomplete = false;
-    const peers = deps.pool
-      ? await fetchPeers(deps.pool, q, MAX_POOL_LIST_BYTES, (body, machineId) => {
-        if (body.ownerProjectionVersion === 1) {
-          if (body.unreadBeyondPage === true) peerBeyond = true;
-        } else if (body.unreadBeyondPage === true) unreadProjectionIncomplete = true;
-        const raw = Array.isArray(body.conversations) ? body.conversations : null;
-        const sanitized = (raw ?? []).slice(0, limit).map((r) => sanitizePeerConversation(r, machineId));
-        const rows = sanitized.filter((r): r is ConversationListRow => r !== null && isAfterListCursor(r, parseListCursor(cursor)));
-        const more = typeof body.nextCursor === 'string' && body.nextCursor.length > 0;
-        return { rows, more, complete: body.ownerProjectionVersion === 1 && body.listCoverageComplete === true && raw !== null
-          && raw.length === rows.length && (body.nextCursor === null || more) };
-      })
-      : { results: [], failed: [], answered: new Set<string>(), allAnswered: true };
+    const take = (body: Record<string, unknown>, machineId: string): PeerListPage => {
+      const raw = Array.isArray(body.conversations) ? body.conversations : null;
+      const sanitized = (raw ?? []).slice(0, limit).map((r) => sanitizePeerConversation(r, machineId));
+      const rows = sanitized.filter((r): r is ConversationListRow => r !== null && isAfterListCursor(r, parseListCursor(cursor)));
+      const more = typeof body.nextCursor === 'string' && body.nextCursor.length > 0;
+      const projected = body.ownerProjectionVersion === 1;
+      return { rows, more, complete: projected && body.listCoverageComplete === true && raw !== null
+        && raw.length === rows.length && (body.nextCursor === null || more),
+      beyond: projected && body.unreadBeyondPage === true, projectionIncomplete: !projected && body.unreadBeyondPage === true };
+    };
+    // Only the first page does without a silent machine; a later page or a long one must be whole and waits for every machine.
+    const first = deps.pool && cursor === null && limit <= 50 ? await firstPeerPages(deps.pool, peerListPages, q, MAX_POOL_LIST_BYTES, take) : null;
+    const peers: PeerReads<PeerListPage> = first ?? (deps.pool
+      ? await fetchPeers(deps.pool, q, MAX_POOL_LIST_BYTES, take)
+      : { results: [], failed: [], answered: new Set<string>(), allAnswered: true });
+    const peerBeyond = peers.results.some((p) => p.beyond);
+    const unreadProjectionIncomplete = peers.results.some((p) => p.projectionIncomplete);
+    /** A remembered row's count is as old as its page: what the reader has read since then is taken off. */
+    const readSince = (r: ConversationListRow): ConversationListRow => {
+      if (!unread || !reader || r.platform !== 'telegram' || r.hasUnread !== true) return r;
+      const ref = `telegram:${String(r.id)}`;
+      const here = unread.readUpTo(reader, ref);
+      const stored = here?.id ? here : null; // without an id it is only the day counting began here, not a message read
+      const reported = reportedRead.get(`${reader.key}\n${ref}`) ?? null;
+      const mark = stored && reported ? (comparePositions(reported, stored) > 0 ? reported : stored) : stored ?? reported;
+      if (!mark || (r.readUpTo && comparePositions(mark, r.readUpTo) <= 0)) return r;
+      const { unreadCount: _count, unreadMore: _more, ...rest } = r;
+      return (atMsOf(r.lastActivity) ?? 0) <= mark.atMs ? { ...rest, hasUnread: false, unreadCount: 0, readUpTo: mark } : { ...rest, readUpTo: mark };
+    };
+    // This machine's own copy of an app conversation is newer than a remembered one.
+    const remembered = (first?.remembered ?? []).map((p) => ({
+      ...p, rows: p.rows.filter((r) => r.platform !== 'app' || !svc!.store.getConversation(String(r.id))).map(readSince),
+    }));
     // A peer's Slack rows are never listed: a Slack conversation id is local to the machine that
     // minted it, and the Slack routes on this machine look ids up here, so a peer row could name a
     // different conversation that shares the number (and would otherwise collapse onto this
     // machine's row of the same id). Only this machine's own Slack rows are listed.
-    const peerPages = peers.results.map((p) => ({
+    const peerPages = [...peers.results, ...remembered].map((p) => ({
       ...p,
       rows: p.rows.filter(r => r.platform !== 'slack' && !deletedAppConversation(svc!, r.platform, String(r.id))),
     }));
@@ -905,7 +1000,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     // The URL resolver can omit registered computers that have no usable endpoint.
     const registeredComputersCovered = deps.pool?.listPoolMachines?.().every((p) => p.machineId === self || peers.answered.has(p.machineId)) ?? true;
     const listCoverageComplete = !local.partial && peers.allAnswered && registeredComputersCovered && peers.results.every((p) => p.complete);
-    res.json({ ownerProjectionVersion: 1, conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor: m.nextCursor, listCoverageComplete, ...ownerNote, pool: { failed: peers.failed }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
+    res.json({ ownerProjectionVersion: 1, conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor: m.nextCursor, listCoverageComplete, ...ownerNote, pool: { failed: peers.failed, ...(req.query.waiting === '1' ? waitingOut(peers, first?.waiting) : {}) }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
     } catch (error) {
       if (error instanceof Error && error.message === 'work-card-visibility-unavailable') {
         res.status(503).json({ error: 'work-card-visibility-unavailable', detail: 'Work card visibility is not ready. Try this read again.' });
@@ -933,6 +1028,15 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     if (reader.viaDevice) unread.touchBaseline(reader);
     // A request that carries `reader=` is never forwarded again (no loops, no pool-wide fan-out).
     const results = await unread.report(reader, marks, { forwarded: p.kind === 'token' });
+    marks.forEach((mark, i) => {
+      if (!mark.ref.startsWith('telegram:') || !(results[i]?.ok || results[i]?.error === 'pending')) return;
+      const key = `${reader.key}\n${mark.ref}`;
+      const pos = { atMs: Math.min(mark.atMs, now()), id: mark.id };
+      const before = reportedRead.get(key);
+      reportedRead.delete(key);
+      reportedRead.set(key, before && comparePositions(before, pos) > 0 ? before : pos);
+      if (reportedRead.size > 1000) reportedRead.delete(reportedRead.keys().next().value!);
+    });
     if (p.kind === 'device' && reader.key === 'owner' && marks.some(m => m.ref.startsWith('app:'))) {
       noteAppDisplay(svc, deps.pairing, req, marks, results);
     }

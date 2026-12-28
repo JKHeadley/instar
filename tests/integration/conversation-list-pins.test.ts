@@ -7,7 +7,7 @@
  * must name `reader=` and then acts for that person; the cap answers 409; the off switch answers 503
  * and removes the fields.
  */
-import { describe, it, expect, afterAll, beforeAll } from 'vitest';
+import { describe, it, expect, afterAll, beforeAll, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -324,5 +324,207 @@ describe('Internal work from an older peer', () => {
       expect(next.body.conversations.map((c:{id:string})=>c.id)).toEqual([requestedKey]);
       expect(e.svc.store.getConversation(key)).not.toBeNull();
     } finally { await new Promise<void>((resolve, reject) => peer.close(error => error ? reject(error) : resolve())); }
+  });
+});
+
+describe('a silent machine does not hold up the first page', () => {
+  type Row = { id: string | number; platform: 'app' | 'telegram'; title: string; lastActivity: string; hasUnread?: boolean; unreadCount?: number; readUpTo?: { atMs: number; id: string } };
+  const at = (n: number) => new Date(Date.UTC(2031, 0, 1, 0, n)).toISOString();
+  const topic = (id: number, n: number, more: Partial<Row> = {}): Row => ({ id, platform: 'telegram', title: `Topic ${id}`, lastActivity: at(n), ...more });
+
+  /** Another machine with rows of its own: it answers, answers late, refuses, or drops the connection. */
+  async function otherMachine(rows: Row[]) {
+    const m = { rows, mode: 'ok' as 'ok' | 'drop' | 'hang' | 403, delayMs: 0, asked: 0, urls: [] as string[], url: '', rowsFor: null as ((reader: string | null) => Row[]) | null, close: () => { server.closeAllConnections(); server.close(); } };
+    const server = http.createServer((req, res) => {
+      m.asked += 1; m.urls.push(String(req.url));
+      if (m.mode === 'drop') { req.socket.destroy(); return; }
+      if (m.mode === 'hang') return;
+      if (m.mode === 403) { res.statusCode = 403; res.end('{}'); return; }
+      const q = new URL(req.url!, 'http://localhost').searchParams;
+      const limit = Number(q.get('limit')); const cursor = q.get('cursor');
+      const all = [...(m.rowsFor?.(q.get('reader')) ?? m.rows)].sort((a, b) => (a.lastActivity < b.lastActivity ? 1 : -1))
+        .filter((x) => !cursor || x.lastActivity < cursor.split('|')[0]!);
+      const page = all.slice(0, limit); const last = page[page.length - 1];
+      setTimeout(() => {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ ownerProjectionVersion: 1, listCoverageComplete: true, conversations: page.map((x) => ({ lastPreview: null, ...x })), nextCursor: all.length > limit && last ? `${last.lastActivity}|${last.platform}:${last.id}` : null }));
+      }, m.delayMs);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    m.url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    cleanups.push(m.close);
+    return m;
+  }
+  const LIST = '/mobile/conversations?scope=pool&limit=50';
+  const ids = (body: { conversations: Array<{ id: string | number }> }) => body.conversations.map((c) => c.id);
+
+  it('keeps its rows and pins from its last page, and says which machine is not fresh', async () => {
+    const other = await otherMachine([topic(900, 5)]);
+    const e = setup({ peerUrl: other.url });
+    const owner = phone(e);
+    const mine = await create(e, owner, 'Mine');
+    expect((await signed(e, owner, 'POST', '/mobile/conversations/pins', { ref: 'telegram:900', pinned: true })).status).toBe(200);
+    const fresh = await signed(e, owner, 'GET', `${LIST}&waiting=1`);
+    expect(fresh.body).toMatchObject({ listCoverageComplete: true, pool: { failed: [] } });
+    expect(Object.keys(fresh.body.pool)).toEqual(['failed']); // every machine fresh: no new field
+    const freshIds = ids(fresh.body);
+    expect(freshIds).toEqual(expect.arrayContaining([900, mine]));
+
+    // It does not answer: its rows stand in, and only an app that asks for it is told that they are older.
+    other.mode = 'hang';
+    const late = await signed(e, owner, 'GET', `${LIST}&waiting=1`);
+    expect(ids(late.body)).toEqual(freshIds);
+    expect(late.body.pinnedRows).toEqual(fresh.body.pinnedRows);
+    expect(late.body.pinnedRows.map((r: { id: number }) => r.id)).toEqual([900]);
+    expect(late.body).toMatchObject({ listCoverageComplete: false, pool: { failed: [], waiting: [{ machineId: 'm2', state: 'answering', rowsAt: expect.stringMatching(/^\d{4}-/) }], readAgainMs: expect.any(Number) } });
+    const asked = other.asked;
+    const plain = await Promise.all(Array.from({ length: 20 }, () => signed(e, owner, 'GET', LIST)));
+    for (const r of plain) {
+      expect(ids(r.body)).toEqual(freshIds);
+      expect(r.body.pool).toEqual({ failed: [] });
+      expect(r.body.listCoverageComplete).toBe(false);
+    }
+    expect(other.asked).toBe(asked); // twenty reads, no second request beside the running one
+
+    // A machine that fails is named, also while its rows are shown.
+    const down = await otherMachine([topic(901, 6)]);
+    const e2 = setup({ peerUrl: down.url });
+    const owner2 = phone(e2);
+    await signed(e2, owner2, 'GET', LIST);
+    down.mode = 'drop';
+    const failed = await signed(e2, owner2, 'GET', `${LIST}&waiting=1`);
+    expect(ids(failed.body)).toContain(901);
+    expect(failed.body.pool).toEqual({ failed: [{ machineId: 'm2', reason: 'unreachable' }], waiting: [{ machineId: 'm2', state: 'failed', rowsAt: expect.any(String) }] });
+  });
+
+  it('an answer that comes after the read was served is in the next one', async () => {
+    const other = await otherMachine([topic(900, 5)]);
+    const e = setup({ peerUrl: other.url });
+    const owner = phone(e);
+    await signed(e, owner, 'GET', LIST);
+    other.rows = [topic(900, 5), topic(902, 9)]; other.delayMs = 900;
+    expect(ids((await signed(e, owner, 'GET', LIST)).body)).not.toContain(902);
+    await vi.waitFor(async () => { expect(ids((await signed(e, owner, 'GET', LIST)).body)).toContain(902); }, { timeout: 8_000, interval: 25 });
+  }, 15_000);
+
+  it('a machine that is back after two silences is missing in one read only, with its pins', async () => {
+    const other = await otherMachine([topic(900, 5)]);
+    const e = setup({ peerUrl: other.url });
+    const owner = phone(e);
+    await signed(e, owner, 'POST', '/mobile/conversations/pins', { ref: 'telegram:900', pinned: true });
+    other.mode = 'drop';
+    for (let i = 0; i < 2; i++) expect((await signed(e, owner, 'GET', LIST)).body.pool.failed).toEqual([{ machineId: 'm2', reason: 'unreachable' }]);
+    other.mode = 'ok'; other.delayMs = 650;
+    const asking: Array<{ conversations: Array<{ id: string | number }>; pool: unknown }> = [];
+    await vi.waitFor(async () => { const r = await signed(e, owner, 'GET', LIST); expect(other.asked).toBe(3); asking.push(r.body); }, { timeout: 8_000, interval: 25 });
+    expect(ids(asking[0]!)).not.toContain(900);
+    expect(asking[0]!.pool).toEqual({ failed: [{ machineId: 'm2', reason: 'unreachable' }] }); // missing rows always have a name
+    const next = (await signed(e, owner, 'GET', LIST)).body;
+    expect(ids(next)).toContain(900);
+    expect(next.pinnedRows.map((r: { id: number }) => r.id)).toEqual([900]);
+    expect(next.pool.failed).toEqual([]);
+  }, 15_000);
+
+  it('checks remembered rows as of now: read, renamed here, deleted, hidden or no longer allowed', async () => {
+    const other = await otherMachine([]);
+    const e = setup({ peerUrl: other.url, unread: true });
+    const owner = phone(e);
+    const renamed = await create(e, owner, 'Title of now');
+    const deleted = await create(e, owner, 'To delete');
+    const onlyThere = crypto.randomUUID();
+    const app = (id: string, n: number): Row => ({ id, platform: 'app', title: 'Older title', lastActivity: at(n) });
+    const unread = { hasUnread: true, unreadCount: 2, readUpTo: { atMs: 1, id: 'out:1' } };
+    other.rows = [app(renamed, 1), app(deleted, 2), app(onlyThere, 3), topic(900, 5, unread), topic(901, 6, unread), topic(902, 7)];
+    const fresh = (await signed(e, owner, 'GET', LIST)).body;
+    expect(ids(fresh)).toEqual(expect.arrayContaining([renamed, deleted, onlyThere, 900, 901, 902]));
+    expect(fresh.unreadTotal).toBe(4);
+
+    other.mode = 'drop';
+    e.svc.applyDelete(owner.deviceId, rid(), deleted);
+    // Read on this phone while the machine that holds the topic cannot be told.
+    const mark = await signed(e, owner, 'POST', '/mobile/conversations/read', { marks: [{ ref: 'telegram:900', id: 'out:9', atMs: Date.now(), machine: 'm2' }] });
+    expect(mark.body.results[0]).toMatchObject({ ok: false, error: 'pending' });
+    other.rows = [];
+    const later = (await signed(e, owner, 'GET', LIST)).body;
+    expect(ids(later)).not.toContain(deleted);
+    expect(ids(later)).toEqual(expect.arrayContaining([renamed, onlyThere, 900, 901, 902]));
+    expect(later.conversations.find((c: Row) => c.id === renamed).title).toBe('Title of now');
+
+    const may = e.pairing.mayUse.bind(e.pairing);
+    vi.spyOn(e.pairing, 'mayUse').mockImplementation((person, ref, op) => ref !== 'telegram:902' && may(person, ref, op));
+    e.svc.store.hiddenConversationKeys = () => new Set([onlyThere]);
+    const after = ids((await signed(e, owner, 'GET', LIST)).body);
+    expect(after).not.toContain(902);
+    expect(after).not.toContain(onlyThere);
+    expect(after).toContain(901);
+  });
+
+  it('takes a remembered unread count off once the topic was read here', async () => {
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const unread = { hasUnread: true, unreadCount: 2, readUpTo: { atMs: 1, id: 'out:1' } };
+    const other = await otherMachine([topic(900, 5, { ...unread, lastActivity: past }), topic(901, 6, unread)]);
+    const e = setup({ peerUrl: other.url, unread: true });
+    const owner = phone(e);
+    expect((await signed(e, owner, 'GET', LIST)).body.unreadTotal).toBe(4);
+    other.mode = 'drop';
+    await signed(e, owner, 'POST', '/mobile/conversations/read', { marks: [{ ref: 'telegram:900', id: 'out:9', atMs: Date.now(), machine: 'm2' }] });
+    const list = (await signed(e, owner, 'GET', LIST)).body;
+    expect(list.conversations.find((c: Row) => c.id === 900)).toMatchObject({ hasUnread: false, unreadCount: 0 });
+    expect(list.conversations.find((c: Row) => c.id === 901)).toMatchObject({ hasUnread: true, unreadCount: 2 });
+    expect(list.unreadTotal).toBe(2);
+  });
+
+  it('a refusal drops the last page at once', async () => {
+    const other = await otherMachine([topic(900, 5)]);
+    const e = setup({ peerUrl: other.url });
+    const owner = phone(e);
+    expect(ids((await signed(e, owner, 'GET', LIST)).body)).toContain(900);
+    other.mode = 403;
+    const refused = (await signed(e, owner, 'GET', LIST)).body;
+    expect(ids(refused)).not.toContain(900);
+    expect(refused.pool.failed).toEqual([{ machineId: 'm2', reason: 'http-403' }]);
+    other.mode = 'drop';
+    expect(ids((await signed(e, owner, 'GET', LIST)).body)).not.toContain(900);
+  });
+
+  it('two people never share a remembered page', async () => {
+    const other = await otherMachine([]);
+    other.rowsFor = (reader) => [topic(900, 5, { title: `for ${reader}` })];
+    const e = setup({ peerUrl: other.url, unread: true });
+    const owner = phone(e);
+    const msp = phone(e, { userId: 'justin', role: 'msp' });
+    const title = async (p: ReturnType<typeof phone>) => (await signed(e, p, 'GET', LIST)).body.conversations.find((c: Row) => c.id === 900)?.title;
+    const first = [await title(owner), await title(msp)];
+    expect(first[0]).toBe('for owner');
+    expect(first[1]).toMatch(/^for msp:/);
+    other.mode = 'drop';
+    expect([await title(owner), await title(msp)]).toEqual(first);
+  });
+
+  it('scrolling past a remembered first page loses and doubles no row', async () => {
+    const other = await otherMachine([1, 2, 3, 4, 5].map((n) => topic(900 + n, n)));
+    const e = setup({ peerUrl: other.url });
+    const owner = phone(e);
+    await signed(e, owner, 'GET', '/mobile/conversations?scope=pool&limit=2');
+    other.delayMs = 800; // late for the first page, in time for the next ones
+    const seen: Array<string | number> = [];
+    let cursor: string | null = null;
+    do {
+      const r = (await signed(e, owner, 'GET', `/mobile/conversations?scope=pool&limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)).body;
+      seen.push(...ids(r));
+      cursor = r.nextCursor;
+    } while (cursor);
+    expect(seen).toEqual([905, 904, 903, 902, 901, TOPIC]);
+  }, 15_000);
+
+  it('a long first page still waits for every machine and shows no older rows', async () => {
+    const other = await otherMachine([topic(900, 5)]);
+    const e = setup({ peerUrl: other.url });
+    const owner = phone(e);
+    expect(ids((await signed(e, owner, 'GET', LIST.replace('50', '100'))).body)).toContain(900);
+    other.mode = 'drop';
+    const r = (await signed(e, owner, 'GET', `${LIST.replace('50', '100')}&waiting=1`)).body;
+    expect(ids(r)).not.toContain(900);
+    expect(r.pool).toEqual({ failed: [{ machineId: 'm2', reason: 'unreachable' }], waiting: [{ machineId: 'm2', state: 'failed', rowsAt: null }] });
   });
 });

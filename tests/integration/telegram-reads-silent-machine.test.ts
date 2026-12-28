@@ -1,0 +1,230 @@
+/**
+ * The topic list and the newest page of a chat over all machines, when one machine is slow, silent or refuses:
+ * the rows it gave last stand at once, are named as such, and are renewed in the background.
+ */
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import express from 'express';
+import { createRoutes, type RouteContext } from '../../src/server/routes.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+
+type Row = Record<string, unknown>;
+type Body = { topics?: Row[]; messages?: Row[]; pool: { failed: Array<{ machineId: string; error: string }>; waiting?: Array<{ machineId: string; state: string; rowsAt: string | null }>; readAgainMs?: number } };
+
+const servers: http.Server[] = [];
+const dirs: string[] = [];
+afterEach(async () => { vi.useRealTimers(); for (const s of servers.splice(0)) { s.closeAllConnections(); await new Promise((r) => s.close(r)); } });
+afterAll(() => { for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/telegram-reads-silent-machine.test.ts' }); });
+
+async function listen(app: http.RequestListener): Promise<string> {
+  const s = http.createServer(app);
+  servers.push(s);
+  await new Promise<void>((r) => { s.listen(0, '127.0.0.1', () => r()); });
+  return `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+}
+
+/** Another machine. `hold` keeps every answer back until release(). */
+async function machine(machineId: string, first: { topics?: Row[]; serving?: boolean; messages?: Record<string, Row[]> } = {}) {
+  const m = { machineId, url: '', topics: first.topics ?? [], serving: first.serving === true, messages: first.messages ?? {}, status: 200, delayMs: 0, hold: false, asked: [] as string[], release: () => { m.hold = false; for (const go of held.splice(0)) go(); } };
+  const held: Array<() => void> = [];
+  m.url = await listen((req, res) => {
+    m.asked.push(req.url!);
+    const answer = () => {
+      const chat = /^\/telegram\/topics\/(\d+)\/messages/.exec(req.url!);
+      res.writeHead(m.status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(m.status !== 200 ? { error: 'refused' } : chat ? { messages: m.messages[chat[1]] ?? [], historyCursorVersion: 2 } : { topics: m.topics, serving: m.serving }));
+    };
+    if (m.hold) held.push(answer); else if (m.delayMs) setTimeout(answer, m.delayMs); else answer();
+  });
+  return m;
+}
+type Machine = Awaited<ReturnType<typeof machine>>;
+
+async function here(machines: Machine[], own: { topics?: Row[]; holdsLease?: boolean; messages?: Row[] } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'silent-machine-'));
+  dirs.push(dir);
+  const pool = [...machines];
+  const app = express();
+  app.use(createRoutes({
+    config: { projectName: 'echo', authToken: 'tok-1', stateDir: dir, projectDir: dir, port: 0, sessions: {} }, startTime: new Date(), scheduler: null, meshSelfId: 'm_here',
+    resolvePeerUrls: () => pool.map(({ machineId, url }) => ({ machineId, url, kind: 'lan' })),
+    telegramOrigin: { options: { bot: { chatId: '-1001' }, holdsLease: () => own.holdsLease === true }, attachSendPolicy: () => undefined },
+    sessionManager: { listRunningSessions: () => [] }, state: { listSessions: () => [], getSession: () => null },
+    telegram: { getAllTopicMappings: () => own.topics ?? [], getTopicHistory: () => own.messages ?? [], getTopicHistoryBefore: () => [] },
+  } as unknown as RouteContext));
+  const url = await listen(app);
+  const read = async (p: string): Promise<{ body: Body; ms: number }> => {
+    const from = performance.now();
+    const r = await fetch(url + p);
+    const body = await r.json() as Body;
+    return { body, ms: performance.now() - from };
+  };
+  return { pool, topics: (q = '') => read(`/telegram/topics?scope=pool${q}`), chat: (id: number, q = '') => read(`/telegram/topics/${id}/messages?scope=pool&limit=30${q}`) };
+}
+
+const topic = (topicId: number, topicName: string) => ({ topicId, topicName, sessionName: null });
+const nameOf = (b: Body, id: number) => b.topics!.find((t) => t.topicId === id)?.topicName;
+const message = (messageId: number, text: string, minute: number) => ({ messageId, text, fromUser: true, timestamp: new Date(Date.UTC(2026, 0, 5, 9, minute)).toISOString() });
+const texts = (b: Body) => b.messages!.map((m) => m.text);
+const until = async (ok: () => Promise<boolean>) => { for (let i = 0; i < 40; i++) { if (await ok()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error('never came'); };
+
+describe('the topic list while a machine is silent', () => {
+  it('keeps the names it gave last, at once, and takes the new ones when it is back', async () => {
+    const quiet = await machine('m_quiet', { topics: [topic(1234, 'Garden')] });
+    const at = await here([quiet], { topics: [topic(42, 'Kitchen')] });
+    expect((await at.topics('&waiting=1')).body.pool).toEqual({ failed: [], unresolved: [] });
+
+    quiet.hold = true;
+    quiet.topics = [topic(1234, 'Garden and shed')];
+    await at.topics();
+    const { body, ms } = await at.topics('&waiting=1');
+    expect(ms).toBeLessThan(1000);
+    expect(nameOf(body, 1234)).toBe('Garden');
+    expect(nameOf(body, 42)).toBe('Kitchen');
+    expect(body.pool.waiting).toEqual([{ machineId: 'm_quiet', state: 'answering', rowsAt: expect.any(String) }]);
+    expect(body.pool.readAgainMs).toBeGreaterThan(0);
+    // One request on its way, however often the list is read.
+    expect(quiet.asked).toHaveLength(2);
+
+    quiet.release();
+    await until(async () => nameOf((await at.topics()).body, 1234) === 'Garden and shed');
+    quiet.topics = []; // closed there: the new answer replaces the old one, it adds nothing to it
+    expect(nameOf((await at.topics()).body, 1234)).toBeUndefined();
+  });
+
+  it('names a machine whose rows are missing to an app that does not know the new field', async () => {
+    const quiet = await machine('m_quiet');
+    quiet.hold = true;
+    const at = await here([quiet], { topics: [topic(42, 'Kitchen')] });
+    const { body } = await at.topics();
+    expect(nameOf(body, 42)).toBe('Kitchen');
+    expect(body.pool.failed).toEqual([{ machineId: 'm_quiet', error: expect.any(String) }]);
+    expect(body.pool).not.toHaveProperty('waiting');
+  });
+
+  it('waits as before for a machine that failed once and now needs a moment', async () => {
+    const back = await machine('m_back', { topics: [topic(1234, 'Garden')] });
+    const at = await here([back]);
+    back.status = 503;
+    await at.topics();
+    back.status = 200;
+    back.delayMs = 300;
+    const { body } = await at.topics();
+    expect(nameOf(body, 1234)).toBe('Garden');
+    expect(body.pool.failed).toEqual([]);
+  });
+
+  it('lets a slow machine be missing, by name, for one read after it failed twice', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const back = await machine('m_back', { topics: [topic(1234, 'Garden')] });
+    const at = await here([back]);
+    back.status = 503;
+    await at.topics();
+    await at.topics();
+    vi.setSystemTime(Date.now() + 2_001); // the pause before a silent machine is asked again
+    back.status = 200;
+    back.delayMs = 650;
+    const missing = await at.topics();
+    expect(missing.body.topics).toEqual([]);
+    expect(missing.body.pool.failed).toEqual([{ machineId: 'm_back', error: expect.any(String) }]);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(nameOf((await at.topics()).body, 1234)).toBe('Garden');
+  });
+
+  it('gives the name of the machine that serves Telegram, also from its last answer', async () => {
+    const serving = await machine('m_serving', { topics: [topic(1234, 'New name')], serving: true });
+    const standby = await machine('m_standby', { topics: [topic(1234, 'Old name')] });
+    const at = await here([serving, standby]);
+    await at.topics();
+    serving.hold = true;
+    expect(nameOf((await at.topics()).body, 1234)).toBe('New name');
+  });
+
+  it('does not let the last answer of a former serving machine beat this machine, which serves now', async () => {
+    const own = { topics: [] as Row[], holdsLease: false };
+    const former = await machine('m_former', { topics: [topic(1234, 'Old name')], serving: true });
+    const at = await here([former], own);
+    await at.topics();
+    former.hold = true;
+    own.topics = [topic(1234, 'New name')];
+    own.holdsLease = true;
+    expect(nameOf((await at.topics()).body, 1234)).toBe('New name');
+  });
+
+  it('forgets the names of a machine that refuses', async () => {
+    const other = await machine('m_other', { topics: [topic(1234, 'Garden')] });
+    const at = await here([other]);
+    await at.topics();
+    other.status = 401;
+    const { body } = await at.topics('&waiting=1');
+    expect(body.topics).toEqual([]);
+    expect(body.pool.waiting).toEqual([{ machineId: 'm_other', state: 'failed', rowsAt: null }]);
+  });
+});
+
+describe('the newest page of a chat while a machine is silent', () => {
+  it('opens at once with the rows known last, and the message that lives only there comes with the next read', async () => {
+    const quiet = await machine('m_quiet', { messages: { 1234: [message(1, 'first', 1)] } });
+    const at = await here([quiet], { messages: [message(2, 'mine', 2)] });
+    await at.chat(1234);
+
+    quiet.hold = true;
+    quiet.messages[1234] = [message(1, 'first', 1), message(3, 'only there', 3)];
+    await at.chat(1234);
+    const { body, ms } = await at.chat(1234, '&waiting=1');
+    expect(ms).toBeLessThan(1000);
+    expect(texts(body)).toEqual(['first', 'mine']);
+    // Named although its rows are here: an app replaces its screen by an answer that names nobody.
+    expect(body.pool.failed).toEqual([{ machineId: 'm_quiet', error: expect.any(String) }]);
+    expect(body.pool.waiting).toMatchObject([{ machineId: 'm_quiet', state: 'answering' }]);
+    expect(body.pool.readAgainMs).toBeGreaterThan(0);
+
+    quiet.release();
+    await until(async () => texts((await at.chat(1234)).body).join() === 'first,mine,only there');
+  });
+
+  it('waits for a machine that is only busy, so its newest message is there and nobody is named', async () => {
+    const busy = await machine('m_busy', { messages: { 1234: [message(1, 'first', 1)] } });
+    const at = await here([busy]);
+    await at.chat(1234);
+    busy.messages[1234].push(message(3, 'new there', 3));
+    busy.delayMs = 700;
+    const { body } = await at.chat(1234);
+    expect(texts(body)).toEqual(['first', 'new there']);
+    expect(body.pool.failed).toEqual([]);
+  });
+
+  it('asks the machine itself for older rows, and never answers those from memory', async () => {
+    const other = await machine('m_other', { messages: { 1234: [message(1, 'first', 1)] } });
+    const at = await here([other]);
+    await at.chat(1234);
+    other.status = 503;
+    const { body } = await at.chat(1234, `&before=${Date.UTC(2026, 0, 5, 10)}`);
+    expect(body.messages).toEqual([]);
+    expect(body.pool.failed).toEqual([{ machineId: 'm_other', error: 'HTTP 503' }]);
+  });
+
+  it('keeps the 32 pages used last, and no more', async () => {
+    const other = await machine('m_other', { messages: Object.fromEntries(Array.from({ length: 33 }, (_, i) => [i + 1, [message(i + 1, `chat ${i + 1}`, i + 1)]])) });
+    const at = await here([other]);
+    for (let id = 1; id <= 33; id++) await at.chat(id);
+    other.status = 503;
+    expect(texts((await at.chat(33)).body)).toEqual(['chat 33']);
+    expect(texts((await at.chat(1)).body)).toEqual([]);
+  });
+
+  it('leaves out the rows of a machine that is no longer one of ours', async () => {
+    const other = await machine('m_other', { messages: { 1234: [message(1, 'first', 1)] } });
+    const at = await here([other]);
+    await at.chat(1234);
+    at.pool.length = 0;
+    expect((await at.chat(1234)).body.messages).toEqual([]);
+    at.pool.push(other);
+    other.status = 503;
+    expect((await at.chat(1234)).body.messages).toEqual([]);
+  });
+});
