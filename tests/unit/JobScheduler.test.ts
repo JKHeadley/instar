@@ -772,6 +772,55 @@ describe('JobScheduler', () => {
       return { file, state: project.state.getJobState('health-check') };
     }
 
+    // A restart empties the scheduler's memory of which run a job session belongs to.
+    function afterRestart(sessions: Record<string, 'running' | 'starting' | 'killed'>) {
+      createScheduler({ startupGraceMs: 0 });
+      const runs = scheduler.getRunHistory();
+      const run = (name: string) => runs.recordStart({ slug: 'health-check', sessionId: `job-health-check-${name}`, trigger: 'scheduled' });
+      for (const [name, status] of Object.entries(sessions)) {
+        project.state.saveSession({ id: name, name: `job-health-check-${name}`, status, tmuxSession: `test-${name}`, jobSlug: 'health-check', startedAt: new Date().toISOString() });
+      }
+      return { runs, run };
+    }
+
+    it('closes the run of a job session that a restart ended, and leaves every other run alone', () => {
+      const { runs, run } = afterRestart({ alive: 'running', unknown: 'starting', ended: 'killed' });
+      runs.setMachineId('m_other');
+      const elsewhere = run('elsewhere');
+      scheduler.setMachineIdentity('m_here', 'here');
+      const [gone, ended, alive, unknown, finished] = ['gone', 'ended', 'alive', 'unknown', 'finished'].map(run);
+      runs.recordCompletion({ runId: finished, result: 'success' });
+      const script = runs.recordStart({ slug: 'health-check', sessionId: 'script-health-check-1', trigger: 'scheduled' });
+      const jobs = JSON.parse(fs.readFileSync(jobsFile, 'utf8')) as JobDefinition[];
+      fs.writeFileSync(jobsFile, JSON.stringify(jobs.map(job => ({ ...job, deliver: ['email'] }))));
+      const emailed: string[] = [];
+      scheduler.emailReports = { submitReport: ({ executionId }) => { emailed.push(executionId); return 'em-1'; } };
+      const spawn = vi.spyOn(mockSM, 'spawnSession');
+      const before = project.state.getJobState('health-check');
+
+      scheduler.start();
+
+      for (const id of [gone, ended]) {
+        expect(runs.findRun(id)).toMatchObject({ result: 'failure', error: expect.stringContaining('cut off by a restart') });
+      }
+      for (const id of [alive, unknown, elsewhere, script]) expect(runs.findRun(id)?.result).toBe('pending');
+      expect(runs.findRun(finished)?.result).toBe('success');
+      expect(project.state.getJobState('health-check')).toEqual(before);
+      expect(spawn).not.toHaveBeenCalled();
+      // The hourly email sweep reports the finished run and says nothing about a restart of ours.
+      expect(scheduler.reconcileEmailReports(0)).toBe(1);
+      expect(emailed).toEqual([finished]);
+    });
+
+    it('a job session that outlived a restart closes its run with its own result', async () => {
+      const { runs, run } = afterRestart({ alive: 'running' });
+      const alive = run('alive');
+      scheduler.start();
+      project.state.saveSession({ ...project.state.getSession('alive')!, status: 'completed' });
+      await scheduler.notifyJobComplete('alive', 'test-alive');
+      expect(runs.findRun(alive)).toMatchObject({ result: 'success', outputSummary: 'mock output' });
+    });
+
     it('a declared-failure file records the run as failure with the reason, and is removed', async () => {
       const { file, state } = await completeWithDeclaredFailure('drain posture unavailable: enabled-missing-operated-host-owner\n');
       expect(state?.lastResult).toBe('failure');
