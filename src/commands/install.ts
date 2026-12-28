@@ -213,7 +213,7 @@ export interface InstallEnv {
   processStamp: (pid: number) => string | null;
   stopProcess: (pid: number) => void;
   initAgent: (answers: WizardAnswers) => Promise<void>;
-  serverHealthy: (port: number) => Promise<boolean>;
+  serverHealthy: (port: number, stateDir: string, previousReadyAt?: string) => Promise<boolean>;
   installAutostart: (agentDir: string) => { installed: boolean; detail?: string };
   /**
    * Gives the agent its own copy of this instar version (.instar/shadow-install), which the
@@ -227,6 +227,31 @@ export interface InstallEnv {
   askSecret?: (prompt: string) => Promise<string>;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
+}
+
+function localBoot(stateDir: string) {
+  try {
+    const row = JSON.parse(fs.readFileSync(path.join(stateDir, 'state', 'boot-readiness.json'), 'utf8'));
+    if (row?.v === 1 &&
+        Number.isSafeInteger(row.bootMs) && row.bootMs >= 0 && typeof row.readyAt === 'string' &&
+        Number.isFinite(Date.parse(row.readyAt))) return row as { readyAt: string; bootMs: number };
+  } catch { /* @silent-fallback-ok: a missing or incomplete boot record never proves startup */ }
+  return null;
+}
+
+/** Match the public answer to the boot recorded by the agent being installed.
+ * No credentials are sent to the unverified listener. */
+export async function installedServerHealthy(port: number, stateDir: string, previousReadyAt?: string): Promise<boolean> {
+  try {
+    const res = await fetch('http://127.0.0.1:' + port + '/health', { redirect: 'error', signal: AbortSignal.timeout(2000) });
+    if (res.status !== 200) return false;
+    const { bootReadiness: boot } = await res.json() as { bootReadiness?: import('../server/BootReadiness.js').BootReadinessSnapshot };
+    const local = localBoot(stateDir);
+    if (!local || local.readyAt === previousReadyAt ||
+        boot?.state !== 'ready' || boot.readyAt !== local.readyAt || boot.elapsedMs !== local.bootMs ||
+        Date.parse(boot.startedAt) !== Date.parse(local.readyAt) - local.bootMs) return false;
+    return true;
+  } catch { return false; } // @silent-fallback-ok: refused, gone or unreadable means the installer keeps waiting
 }
 
 function agentConfigFile(answers: WizardAnswers): string {
@@ -469,12 +494,13 @@ export function buildInstallHandlers(env: InstallEnv): Partial<Record<import('./
     },
 
     'start-server': async (answers) => {
+      const stateDir = path.dirname(agentConfigFile(answers));
       const port = Number(readAgentConfig(answers).port);
-      if (await env.serverHealthy(port)) return { kind: 'done' };
+      if (await env.serverHealthy(port, stateDir)) return { kind: 'done' };
       env.runLogged(env.cli[0], [...env.cli.slice(1), 'server', 'start', '--dir', agentDirFor(answers.agentName!)]);
       const deadline = env.now() + SERVER_READY_TIMEOUT_MS;
       while (env.now() < deadline) {
-        if (await env.serverHealthy(port)) return { kind: 'done' };
+        if (await env.serverHealthy(port, stateDir)) return { kind: 'done' };
         await env.sleep(1000);
       }
       return { kind: 'failed', message: `Your agent didn't start. Details are in ${env.logFile}.`, nextStep: resume };
@@ -497,18 +523,27 @@ export function buildInstallHandlers(env: InstallEnv): Partial<Record<import('./
       // Hand the agent to the service, and see it answer. While the installer's own server runs,
       // it holds the agent's single-instance lock, so a service that can't start looks the same
       // as one that works until the next reboot (Cirrus, 2026-11-03).
+      const stateDir = path.dirname(agentConfigFile(answers));
+      const previous = localBoot(stateDir)?.readyAt;
       const port = Number(readAgentConfig(answers).port);
       env.runLogged(env.cli[0], [...env.cli.slice(1), 'server', 'stop', '--dir', agentDir]);
       const deadline = env.now() + HANDOVER_TIMEOUT_MS;
       while (env.now() < deadline) {
-        if (await env.serverHealthy(port)) return { kind: 'done', ...(result.detail ? { note: result.detail } : {}) };
+        if (await env.serverHealthy(port, stateDir, previous)) return { kind: 'done', ...(result.detail ? { note: result.detail } : {}) };
         await env.sleep(2000);
       }
       // Take the service out before starting our own server again, so the two never fight over
       // the agent's lock, and the note below stays true.
       env.runLogged(env.cli[0], [...env.cli.slice(1), 'autostart', 'uninstall', '--dir', agentDir]);
       env.runLogged(env.cli[0], [...env.cli.slice(1), 'server', 'start', '--dir', agentDir]);
-      return { kind: 'done', note: `Your agent is running, but its automatic start didn't work, so it won't come back after a reboot. Details are in ${env.logFile}.` };
+      const retryUntil = env.now() + SERVER_READY_TIMEOUT_MS;
+      while (env.now() < retryUntil) {
+        if (await env.serverHealthy(port, stateDir, previous)) {
+          return { kind: 'done', note: `Your agent is running, but its automatic start didn't work, so it won't come back after a reboot. Details are in ${env.logFile}.` };
+        }
+        await env.sleep(1000);
+      }
+      return { kind: 'failed', message: 'Your agent could not be reached after restarting. See ' + env.logFile, nextStep: resume };
     },
 
     'owner-slot': async (answers, progress) => {
@@ -727,14 +762,7 @@ function defaultEnv(interactive: boolean): InstallEnv {
       const { initProject } = await import('./init.js');
       await initProject(installInitOptions(answers));
     }),
-    serverHealthy: async (port) => {
-      try {
-        const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(2000) });
-        return res.ok;
-      } catch {
-        return false;
-      }
-    },
+    serverHealthy: installedServerHealthy,
     installAutostart: (agentDir) => {
       const result = spawnSync(process.execPath, [process.argv[1], 'autostart', 'install', '--dir', agentDir], { encoding: 'utf-8' });
       fs.mkdirSync(path.dirname(logFile), { recursive: true, mode: 0o700 });

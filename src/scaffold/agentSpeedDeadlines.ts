@@ -18,6 +18,12 @@ function frontMatterEnd(content: string): number {
   return frontMatter.exec(content)?.[0].length ?? (content.startsWith('\uFEFF') ? 1 : 0);
 }
 
+/** Where the text begins: behind leading metadata and the generated banner. */
+export function afterLeadingBanner(content: string): number {
+  const afterMetadata = frontMatterEnd(content);
+  return afterMetadata + (leadingBanner.exec(content.slice(afterMetadata))?.[0].length ?? 0);
+}
+
 function hasDeadlineHeading(content: string): boolean {
   return lexer(content.slice(frontMatterEnd(content))).some(token => token.type === 'heading'
     && typeof token.text === 'string' && normaliseTitle(token.text) === deadlineTitle);
@@ -38,9 +44,7 @@ export function addAgentSpeedDeadlines(content: string, { appendOnly = false } =
 
   // EOF may be inside an unfinished example. Insert after leading metadata
   // and the generated banner so both keep their original position.
-  const afterMetadata = frontMatterEnd(content);
-  const banner = leadingBanner.exec(content.slice(afterMetadata))?.[0] ?? '';
-  const prefix = content.slice(0, afterMetadata + banner.length);
+  const prefix = content.slice(0, afterLeadingBanner(content));
   const prefixGap = prefix && !prefix.endsWith(lineEnd) ? lineEnd + lineEnd : '';
   return prefix + prefixGap + section + lineEnd + content.slice(prefix.length);
 }

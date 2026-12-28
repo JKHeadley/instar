@@ -621,8 +621,17 @@ describe('auto-start handover and phone pairing', () => {
     } finally { restore(); }
   });
 
+  it('does not report success if the service and the replacement both fail to answer', async () => {
+    const { env, restore } = setup({});
+    try {
+      const result = await buildInstallHandlers(env)['install-autostart']!(answers, newInstallProgress('no-listener'));
+      expect(result.kind).toBe('failed');
+    } finally { restore(); }
+  });
+
   it('says so when the service never answers, and starts the agent again itself', async () => {
     const { env, ran, restore } = setup({});
+    env.serverHealthy = async () => ran.some(args => args.slice(1, 3).join(' ') === 'server start');
     try {
       const r = await buildInstallHandlers(env)['install-autostart']!(answers, newInstallProgress('do-autostart'));
       expect(r.kind).toBe('done');
