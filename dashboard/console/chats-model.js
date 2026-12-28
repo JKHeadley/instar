@@ -69,6 +69,11 @@ export function listRows(body) {
       } : {}),
       // Chief of Staff tree (chief-of-staff-topic.md §1.4): the parent conversation key, owner-only; absent ⇒ Unfiled.
       parent: typeof r.parentConversationKey === 'string' ? r.parentConversationKey : null,
+      ...(r.agentWorkOnly === true && !r.projectConversationKey && !r.ownerPerson && kind !== 'slack'
+        && (r.hasUnread !== true || r.unreadCount > 0) && !r.unreadMore
+        && (!r.creationSource || r.creationSource.kind === 'session') ? { agentWorkOnly: true } : {}),
+      ...(r.hierarchyState === 'unplaced' || r.hierarchyState === 'unknown'
+        || (r.agentWorkOnly === true && r.parentConversationKey === undefined) ? { parentUnknown: true } : {}),
     });
   }
   return out;
@@ -150,13 +155,14 @@ export function listMeta(body) {
 }
 /** Appends a later page, keeping the first copy of each conversation. */
 export function mergeListPages(prev, next) {
-  const seen = new Set();
-  const merged = [];
-  for (const row of [...prev, ...next]) if (!seen.has(row.key)) {
-    seen.add(row.key);
-    merged.push(row);
+  const merged = new Map();
+  for (const row of [...prev, ...next]) {
+    const first = merged.get(row.key);
+    if (!first) merged.set(row.key, row);
+    else if (first.agentWorkOnly && (!row.agentWorkOnly || first.lastActivity !== row.lastActivity))
+      merged.set(row.key, { ...first, agentWorkOnly: false });
   }
-  return merged;
+  return [...merged.values()];
 }
 export function validTitle(t) {
   const s = String(t || '').trim();
@@ -1147,7 +1153,7 @@ export function projectChatTree(rows, data, hierarchy, chiefKey, sort, source) {
         const prior = chiefChildren.get(key);
         chiefChildren.set(key, prior === undefined || prior === root ? root : null);
       }
-      if (row && key !== root && !row.parent && !projects.has(key)) byKey.set(key, { ...row, parent: root });
+      if (row && key !== root && !row.parent && !row.parentUnknown && !projects.has(key)) byKey.set(key, { ...row, parent: root });
     }
   }
   for (const [key, project] of projects) {
@@ -1192,6 +1198,45 @@ export function projectChatTree(rows, data, hierarchy, chiefKey, sort, source) {
   };
   const visible = [...byKey.values()].filter(r => r.key === chiefKey || !source || r.kind === source).sort(order);
   return { visible, index, links, byKey, cards };
+}
+
+/** A child may have been placed by a person. Only a verified delegation
+ * names an App worker. A graph node never grants access to its chat. */
+export function delegatedWorkers(pages) {
+  const workers = new Set();
+  const seen = new Set();
+  if (!pages?.length || pages.at(-1)?.nextCursor !== null) return workers;
+  for (const page of pages) {
+    const model = listModel(page, 'all');
+    if (!model.ok || page.partial !== false) return new Set();
+    for (const item of model.items) {
+      if (item.source?.platform !== 'app') continue;
+      const key = 'app:' + item.source.conversationId;
+      if (seen.has(key)) workers.delete(key);
+      else if (item.ref.platform === 'app' && item.ref.conversationKey === item.source.conversationId
+        && item.role === 'worker' && item.placedBy === 'delegation' && item.visibleChildCount === 0) workers.add(key);
+      seen.add(key);
+    }
+  }
+  return workers;
+}
+
+/** Partition already visible rows only. Never pull an unseen child out of
+ * a graph or count a project, person, pending question or open conversation. */
+export function agentWorkRows(rows, tree, pins, workers, links, open, chief, current) {
+  const keep = new Set([open, chief, current, ...pins]);
+  for (const row of tree.byKey.values()) if (row.parent) keep.add(row.parent);
+  for (const { chat, target } of links) {
+    for (const path of [chat, target]) {
+      if (!path.startsWith('#/work/chats?')) continue;
+      const ref = refFromQuery(path.slice(path.indexOf('?')));
+      if (!ref) return [];
+      keep.add(refString(ref));
+    }
+  }
+  return rows.filter(row => row.agentWorkOnly && !keep.has(row.key)
+    && (row.kind === 'telegram' || (row.kind === 'app' && workers?.has(row.key)))
+    && !tree.links.has(tree.index.get(row.key)?.key));
 }
 
 /** Only a link already offered by Needs you may reappear beside a project. */

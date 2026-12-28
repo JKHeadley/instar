@@ -22,7 +22,7 @@ import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 import { authMiddleware, buildRequestTimeoutOverrides, requestTimeout, resolveRequestTimeout, MOBILE_MEDIA_TIMEOUT_MS } from '../../src/server/middleware.js';
 import { MobilePairingService, createMobilePairingRouter, deviceAuthenticator, type MobilePairingDeps } from '../../src/server/mobilePairingRoutes.js';
-import { createMobileConversationRouter } from '../../src/server/mobileConversationRoutes.js';
+import { createMobileConversationRouter, type MobileConversationRouteDeps } from '../../src/server/mobileConversationRoutes.js';
 import { attachmentIdFor } from '../../src/core/appMediaTypes.js';
 import { AppConversationService } from '../../src/core/AppConversationService.js';
 import { ConversationRegistry } from '../../src/core/ConversationRegistry.js';
@@ -45,7 +45,9 @@ afterAll(() => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/mobile-native-conversations-gaps.test.ts' });
 });
 
-interface Opts { attention?: { current: number; earlier: Array<{ topicId: number; evidence: string }> }; topics?: Array<{ topicId: number; topicName: string; lastActivity: string | null }>; peerUrls?: string[]; nativeOff?: boolean; attachmentBrowse?: boolean; mediaOff?: boolean; beforeRoutes?: express.RequestHandler; meshSignedRead?: RouteContext['meshSignedRead'] }
+interface Opts {
+  work?: Pick<MobileConversationRouteDeps, 'telegramAgentWork' | 'telegramLeader' | 'telegramHumanHistory' | 'telegramHuman' | 'creationHierarchySource'>;
+  attention?: { current: number; earlier: Array<{ topicId: number; evidence: string }> }; topics?: Array<{ topicId: number; topicName: string; lastActivity: string | null }>; peerUrls?: string[]; nativeOff?: boolean; attachmentBrowse?: boolean; mediaOff?: boolean; beforeRoutes?: express.RequestHandler; meshSignedRead?: RouteContext['meshSignedRead'] }
 
 async function setup(opts: Opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mgaps-'));
@@ -96,6 +98,7 @@ async function setup(opts: Opts = {}) {
   app.use(createRoutes(ctx));
   app.use(createMobileConversationRouter({
     config: config as never, pairing, service: svc, mediaEnabled: !opts.mediaOff, machineId: () => 'm1', pool: { config: config as never, resolvePeerUrls } as never,
+    ...opts.work,
     ...(opts.attention ? { attentionTopics: () => opts.attention! } : {}),
     telegramTopics: () => topics.map((t) => ({ topicId: t.topicId, topicName: t.topicName, lastActivity: t.lastActivity, lastPreview: null })),
   }));
@@ -240,6 +243,100 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
       expect(rows.map((x) => `${x.machine}:${x.id}`)).toEqual([`m_peer0:${TOPIC}`, `m_peer0:${peerKey}`, `m1:${mine}`]);
       expect(r.body.pool.failed.map((f: { machineId: string }) => f.machineId)).toEqual(['m_peer1']);
       expect((await bearer(e, '/mobile/conversations?scope=everything')).status).toBe(400);
+    } finally { server.close(); }
+  });
+
+  it('uses the leader history through a silence and remembers a returning human report across restarts', async () => {
+    const peer = express();
+    let state = 'silent';
+    const at = '2026-12-28T12:00:00.000Z';
+    peer.get('/mobile/conversations', (_req, res) => {
+      if (state === 'silent') { res.sendStatus(500); return; }
+      const agentWorkHuman = state === 'human';
+      res.json({ conversations: [TOPIC, 78].map(id => ({ platform: 'telegram', id, title: 'Ridge',
+        lastActivity: '2026-12-27T12:00:00.000Z', agentWorkHuman })), nextCursor: null, listCoverageComplete: true, ownerProjectionVersion: 1 });
+    });
+    const server = await listen(peer);
+    try {
+      const known = new Map<number, string>();
+      const start = () => setup({ peerUrls: [urlOf(server)], topics: [{ topicId: TOPIC, topicName: 'Trail', lastActivity: at }],
+        work: {
+          telegramLeader: () => true, telegramAgentWork: () => () => true,
+          telegramHumanHistory: { has: id => known.has(id), remember: rows => rows.forEach(({ id, machine }) => known.set(id, machine)) },
+          creationHierarchySource: () => ({ version: 'first', complete: true, parents: new Map(), confirmedProjects: new Set(),
+            cardEvidence: [], resolveRef: raw => raw === 'telegram:77' ? raw : null }),
+        } });
+      const read = async (env: Env) => {
+        const answer = await signed(env, 'GET', '/mobile/conversations?scope=pool');
+        expect(answer.status).toBe(200);
+        expect(JSON.stringify(answer.body)).not.toContain('agentWorkHuman');
+        const row = answer.body.conversations.find((r: { id: number }) => r.id === TOPIC);
+        expect(row).toBeDefined();
+        return row.agentWorkOnly;
+      };
+      const e = await start();
+      expect(await read(e)).toBe(true);
+      state = 'older';
+      expect(await read(e)).toBe(true);
+      state = 'human';
+      expect(await read(e)).toBeUndefined();
+      expect([...known]).toEqual([[TOPIC, 'm_peer0']]);
+      state = 'silent';
+      expect(await read(e)).toBeUndefined();
+      expect(await read(await start())).toBeUndefined();
+    } finally { server.close(); }
+  });
+
+  it('keeps a native chat visible when the nonleading machine accepting a message goes silent', async () => {
+    const peer = await setup({ topics: [] });
+    const key = crypto.randomUUID();
+    const base = { conversationKey: key, machineId: 'm1', at: '2026-01-02T00:00:00.000Z' };
+    peer.svc.store.append({ ...base, kind: 'created', eventId: crypto.randomUUID(), title: 'Trail' });
+    peer.svc.deps.holdsLease = () => false;
+    const saved = await signed(peer, 'POST', '/mobile/chat/app/' + key, { requestId: rid(), text: 'Check the trail' });
+    expect(saved.body.error).toBe('owner-unavailable');
+    expect(peer.svc.store.browseMessages(key, null).messages.some(m => m.role === 'operator')).toBe(true);
+    const dark = express();
+    dark.get('/mobile/conversations', (_req, res) => res.sendStatus(500));
+    const server = await listen(dark);
+    try {
+      const e = await setup({ topics: [], peerUrls: [urlOf(server)] });
+      e.svc.store.append({ ...base, kind: 'created', eventId: crypto.randomUUID(), title: 'Trail' });
+      e.svc.store.append({ ...base, kind: 'message', role: 'agent', eventId: crypto.randomUUID(), messageId: crypto.randomUUID(), text: 'Checked.' });
+      const answer = await signed(e, 'GET', '/mobile/conversations?scope=pool');
+      expect(answer.body.conversations[0].id).toBe(key);
+      expect(answer.body.conversations[0].agentWorkOnly).toBeUndefined();
+    } finally { server.close(); }
+  });
+
+  it('requires every peer to confirm the same agent history and never takes a peer hint by itself', async () => {
+    const peer = express();
+    let body: Record<string, unknown> = {};
+    peer.get('/mobile/conversations', (_req, res) => res.json(body));
+    const server = await listen(peer);
+    try {
+      const e = await setup({ peerUrls: [urlOf(server)], topics: [] });
+      const key = crypto.randomUUID();
+      const at = '2026-12-28T12:00:00.000Z';
+      const base = { conversationKey: key, machineId: 'm1', at };
+      e.svc.store.append({ ...base, kind: 'created', eventId: crypto.randomUUID(), title: 'Trail' });
+      const add = (role: 'agent' | 'operator') => e.svc.store.append({ ...base, role, kind: 'message',
+        eventId: crypto.randomUUID(), messageId: crypto.randomUUID(), text: 'Checking.' });
+      add('agent');
+      const row = { id: key, platform: 'app', title: 'Trail', lastActivity: at, agentWorkOnly: true };
+      const read = async (conversations: unknown[], complete = true) => {
+        body = { ownerProjectionVersion: 1, listCoverageComplete: complete, conversations, nextCursor: null };
+        const result = await signed(e, 'GET', '/mobile/conversations?scope=pool');
+        expect(result.status).toBe(200);
+        expect(result.body.conversations[0].id).toBe(key);
+        return result.body.conversations[0].agentWorkOnly;
+      };
+      expect(await read([row])).toBe(true);
+      expect(await read([{ ...row, agentWorkOnly: false }])).toBeUndefined();
+      expect(await read([])).toBeUndefined();
+      expect(await read([row], false)).toBeUndefined();
+      add('operator');
+      expect(await read([row])).toBeUndefined();
     } finally { server.close(); }
   });
 

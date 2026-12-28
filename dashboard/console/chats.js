@@ -1,4 +1,4 @@
-import { chatRequestLinks, setInboxMode } from './needs-strip.js';
+import { chatRequestLinks, chatRequestsComplete, setInboxMode } from './needs-strip.js';
 import { machineNames } from './home-model.js';
 // Conversations (docs/specs/dashboard-conversations-browser-device.md §4.8): the iPhone app's chats
 // in the dashboard — app conversations, Telegram topics and Slack conversations, newest first; the
@@ -32,7 +32,7 @@ import {
   listPinnedRows, listPinRefOf, splitPinned, listPinOutcomeWords, messageTime, messagePieces,
   LIST_VIEW_KEY, listViewFrom, inboxActivity, inboxSections, projectChatTree, projectRequest, HIERARCHY_MAX_PAGES, hierarchyIndex, groupRows, groupCountWords,
   effortMembers, trackedProjects, projectHref, projectsForGroups, groupSections, rebuildQuickPage,
-  nestedMembers, groupExpanded,
+  nestedMembers, groupExpanded, delegatedWorkers, agentWorkRows,
 } from './chats-model.js';
 
 /**
@@ -154,6 +154,7 @@ class ChatsPage {
       }
     } catch { /* blocked or unreadable: use the default view */ }
     this.inboxOpen = new Set();
+    this.agentWorkOpen = false;
     this.inboxProjects = null;
     this.activitySample = null;
     this.projectsOpen = (() => {
@@ -727,7 +728,11 @@ class ChatsPage {
         } else if (this.listRevision === request.revision) {
           if ([401, 403, 410].includes(result.status)) this.saved?.end(true);
           this.listError = { more, unreadable: result.unreadable, off: result.status === 503 && result.data?.error === 'native-conversations-off' };
-          if (this.listError.off) { this.listFeatureOff = true; this.paintList(); }
+          if (this.listError.off) this.listFeatureOff = true;
+          if (this.listError.off || this.meta.workFresh) {
+            this.meta.workFresh = false;
+            this.paintList(background);
+          }
         }
         return result;
       } finally {
@@ -748,6 +753,7 @@ class ChatsPage {
   applyList(data, more, limit = LIST_PAGE_SIZE, background = false) {
     if (!this.listReadable(data)) { this.listError = { more, unreadable: true }; this.paintListReadState(); return; }
     const meta = listMeta(data);
+    meta.workFresh = !more || this.meta.workFresh;
     meta.partial = data.listCoverageComplete === false;
     if (meta.failed.length && this.ctx.get && now() - this.peerNamesAt >= 60000) {
       this.peerNamesAt = now();
@@ -782,6 +788,7 @@ class ChatsPage {
     const firstPageOnly = !more && limit < this.listDepth;
     this.rows = more ? mergeListPages(this.rows, rows) : firstPageOnly ? mergeListPages(rows, this.rows) : mergeListPages([], rows);
     if (this.view?.live) this.captureVisit(this.view, rows.find(r => r.key === refString(this.view.ref)));
+    if (firstPageOnly) meta.workFresh = false;
     if (more || firstPageOnly) {
       meta.partial ||= this.meta.partial;
       meta.failed = [...new Map([...this.meta.failed, ...meta.failed].map(f => [f.machineId, f])).values()];
@@ -823,6 +830,7 @@ class ChatsPage {
       if (!r.ok && r.status === 403 && cardProofHeaders()) r = await this.readHierarchy((path) => dashboardRead(path));
       if (!this.live) return;
       this.hierarchyAt = now();
+      if (!r.ok) this.workers = null;
       if (r.ok) {
         // Build the complete snapshot first, then publish hierarchy, membership counts, and projects together.
         // A repaint during the project read must never combine a new tree with old counts.
@@ -831,6 +839,7 @@ class ChatsPage {
         const projects = nextHierarchy ? trackedProjects(await projectsForStrip()) : null;
         if (!this.live) return;
         this.hierarchy = nextHierarchy;
+        this.workers = delegatedWorkers(r.pages);
         this.groupMemberCounts = members ? new Map([...members].map(([key, rows]) => [key, rows.length])) : new Map();
         this.groupProjects = projectsForGroups(members, projects);
       } else if ([403, 404, 503].includes(r.status)) { this.hierarchy = null; this.groupProjects = new Map(); this.groupMemberCounts = new Map(); }
@@ -968,8 +977,13 @@ class ChatsPage {
       const tree = ready ? projectChatTree([...split.pinned, ...split.rest], this.inboxProjects, this.hierarchy,
         this.pinnedKey, this.sortSelect.value, this.sourceSelect.value) : null;
       const structured = tree && grouped;
-      const { pinned, rest } = !tree ? split : structured ? { pinned: [], rest: tree.visible }
+      const { pinned, rest: ordinary } = !tree ? split : structured ? { pinned: [], rest: tree.visible }
         : splitPinned(tree.visible.filter(r => !r.summaryOnly), split.pinned.filter(p => tree.visible.some(r => r.key === p.key)));
+      const work = !inbox && tree && this.inboxProjects.complete === true && this.meta.workFresh
+        && !this.listError && chatRequestsComplete(this.requestHost)
+        ? agentWorkRows(ordinary, tree, pinKeys, this.workers, chatRequestLinks(this.requestHost), open, this.pinnedKey, split.current) : [];
+      const workKeys = new Set(work.map(row => row.key));
+      const rest = work.length ? ordinary.filter(row => !workKeys.has(row.key)) : ordinary;
       const questions = new Map();
       this.requestHost?.querySelectorAll('.chat-request-path').forEach(n => n.remove());
       if (tree) for (const { chat, target, first } of chatRequestLinks(this.requestHost)) {
@@ -991,6 +1005,7 @@ class ChatsPage {
             r.lastActivity ? el('span', { class: 'chat-row-time', text: shortTime(r.lastActivity) }) : null,
             // The conversation on screen is being read (and reported read, which clears the count on the phone too): no badge for it.
             r.unread > 0 && r.key !== open ? el('span', { class: 'chat-unread', text: String(r.unread), 'aria-label': `${r.unread} unread` }) : null));
+        if (r.parentUnknown && !project) link.querySelector('.chat-row-main').append(el('span', { class: 'chat-row-preview', text: 'Parent unknown' }));
         if (!pinsOn || r.summaryOnly || !listPinRefOf(r)) return link;
         const btn = el('button', { class: `btn-quiet chat-list-pin${isPinned ? ' chat-list-unpin' : ''}`, type: 'button', disabled: this.listFeatureOff, text: isPinned ? 'Unpin' : 'Pin', 'aria-label': `${isPinned ? 'Unpin' : 'Pin'} ${r.title}` });
         btn.addEventListener('click', () => this.setListPin(r, !isPinned, btn));
@@ -1196,6 +1211,17 @@ class ChatsPage {
       } else for (const r of tree ? rest.filter(r => r.key !== this.pinnedKey) : orderWithTree(rest, this.pinnedKey)) kids.push(rowEl(r, false));
       if (tree && this.sourceSelect.value && !tree.visible.some(r => r.key !== this.pinnedKey))
         kids.push(el('p', { class: 'card-line', text: 'No other loaded chats match this source.' }));
+      if (work.length) {
+        const unread = work.reduce((sum, row) => sum + (row.unread || 0), 0);
+        kids.push(el('button', { class: 'chat-effort-row chat-section-toggle' + (this.agentWorkOpen ? ' expanded' : ''),
+          type: 'button', 'data-section': 'agent-work', 'aria-expanded': String(this.agentWorkOpen),
+          onclick: () => { this.agentWorkOpen = !this.agentWorkOpen; this.paintList(); } },
+          el('span', { class: 'chat-row-main' }, el('span', { class: 'chat-row-title', text: 'Agent work' }),
+            el('span', { class: 'chat-row-preview', text: groupCountWords(work.length) })),
+          unread && !this.agentWorkOpen ? el('span', { class: 'chat-unread', text: String(unread), 'aria-label': unread + ' unread' }) : null,
+          el('span', { class: 'chat-effort-chev', 'aria-hidden': 'true', text: '›' })));
+        if (this.agentWorkOpen) for (const row of work) kids.push(rowEl(row, false));
+      }
       setKids(this.listEl, kids);
     }
     this.moreBtn.hidden = this.listFeatureOff || !this.meta.nextCursor;

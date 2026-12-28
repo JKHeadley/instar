@@ -130,6 +130,8 @@ let stopPrevious;
 // Chats may point to a request already admitted by this strip. Never copy the
 // count or start another read. A change of shell also changes the host.
 const chatLinks = new WeakMap();
+const completeLinks = new WeakSet();
+export function chatRequestsComplete(host) { return completeLinks.has(host); }
 export function chatRequestLinks(host) { return chatLinks.get(host) || []; }
 // Open or closed, kept across page changes in this tab (closed by default).
 let rememberedOpen = false;
@@ -230,13 +232,27 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
     if (!home && hrefFor) {
       const all = stripModel(answer, { expanded: true });
       const rows = all.strict ? drawableStrictRows(all.rows, signedAdapters) : all.rows;
+      const namedTopics = new Set();
       const links = later ? [] : rows.flatMap((row, i) => {
         if (all.strict && !isLegacyRow(row)) return [];
         const target = hrefFor(row.action);
         const chat = row.alsoOpens?.href ? hrefFor({ kind: 'href', href: row.alsoOpens.href }) : target;
-        return typeof target === 'string' && typeof chat === 'string' ? [{ target, chat, first: i === 0, question: row.title?.trim().slice(0, 120), ...(row.reminder ? { requestKey: row.reminder.ref } : {}) }] : [];
+        if (typeof target !== 'string' || typeof chat !== 'string') return [];
+        if (row.action.kind === 'topic' && target.startsWith('#/work/chats?')) {
+          const refs = new URLSearchParams(target.slice(target.indexOf('?'))).getAll('c');
+          const id = row.action.topicId;
+          if (Number.isSafeInteger(id) && id > 0 && refs.length === 1 && refs[0] === `telegram:${id}`) namedTopics.add(row);
+        }
+        return [{ target, chat, first: i === 0, question: row.title?.trim().slice(0, 120), ...(row.reminder ? { requestKey: row.reminder.ref } : {}) }];
       });
       chatLinks.set(host, links);
+      // A missing source keeps its warning. Only the returned requests can name
+      // chats, so an unrelated sign-in need not have a link. Check every topic
+      // before filtering for what this device can draw.
+      if (!later && answer?.ok && all.badge !== '?' && !all.truncated && all.rows.length === answer.data.count
+        && !all.page?.previousCursor && !all.page?.nextCursor
+        && all.rows.every(row => row.action.kind !== 'topic' || namedTopics.has(row))) completeLinks.add(host);
+      else completeLinks.delete(host);
       queueMicrotask(() => {
         if (active && host.isConnected && chatLinks.get(host) === links)
           host.dispatchEvent(new host.ownerDocument.defaultView.Event('chat-requests'));
