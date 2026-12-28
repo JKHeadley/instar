@@ -12,6 +12,7 @@ import { SourceKeyStore } from '../../src/intentAlignment/SealedQuotes.js';
 import { IntentIntake } from '../../src/intentAlignment/IntentIntake.js';
 import { IntentReads, type SurfaceId } from '../../src/intentAlignment/IntentReads.js';
 import { IntentReview, type ReviewSeams, type ProjectView } from '../../src/intentAlignment/IntentReview.js';
+import { isOpen } from '../../src/intentAlignment/IntentLedger.js';
 import { fromTelegram, IntentCatchUp } from '../../src/intentAlignment/IntentCatchUp.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -21,14 +22,14 @@ const firstCandidate = (p: string): string | null => /<<<CANDIDATES\n(ir-[0-9a-f
 let dir: string; let now: number; let store: IntentStore; let intake: IntentIntake; let review: IntentReview;
 let stateAnswer: (p: string) => string; let compareStatus: string; let release: string; let githubDown: boolean; let prState: string; let sent: Array<{ session: string; body: string; ep: string }>; let accept: boolean;
 let ownerKey: string | null; let cosLines: string[]; let effort: Map<string, number>; let mayJudgeOld: () => boolean; let judged: string[]; let read: string[];
-let summaries: string[]; let confinedRoom: boolean; let projectList: ProjectView[]; let filed: Array<{ id: string; title: string; createdAt: string }> = [];
+let summaries: string[]; let confinedRoom: boolean; let checkedFile: string | null; let projectList: ProjectView[]; let filed: Array<{ id: string; title: string; createdAt: string }> = [];
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uia-review-'));
   now = Date.parse('2026-12-02T18:00:00.000Z');
   store = new IntentStore({ stateDir: dir, machineId: 'm1', now: () => now });
   const keys = new SourceKeyStore(dir);
-  compareStatus = 'behind'; release = '1.3.2215'; githubDown = false; prState = 'MERGED'; sent = []; accept = true; summaries = []; confinedRoom = false; projectList = [];
+  compareStatus = 'behind'; release = '1.3.2215'; githubDown = false; prState = 'MERGED'; sent = []; accept = true; summaries = []; confinedRoom = false; checkedFile = null; projectList = [];
   ownerKey = 'owner-p'; cosLines = []; effort = new Map(); mayJudgeOld = () => true; judged = []; read = [];
   stateAnswer = () => JSON.stringify({ state: 'in-progress', cite: [], expectedHours: 24, reason: 'working' });
   const ask = async (p: string, _tier: string, component: string): Promise<string> => {
@@ -50,7 +51,7 @@ beforeEach(() => {
   const reads = new IntentReads({
     getLocal: async () => ({ status: 200, body: {} }),
     gh: async (args) => githubDown ? JSON.parse('') : args[1] === 'graphql' ? { data: { repository: { p4321: { number: 4321, state: prState, title: 'Devices rename', mergeCommit: { oid: 'abc123' } } } } } : { status: compareStatus },
-    latestRelease: async () => release, repo: 'JKHeadley/instar', devicesOf: () => [], documentsIn: () => filed, ...{ documentTitle: (id: string) => (id.startsWith('0') ? null : `Plan ${id.slice(0, 8)}`) },
+    latestRelease: async () => release, repo: 'JKHeadley/instar', devicesOf: () => [], documentsIn: () => filed, ...{ checkedProofs: () => checkedFile }, ...{ documentTitle: (id: string) => (id.startsWith('0') ? null : `Plan ${id.slice(0, 8)}`) },
   }, () => now);
   const seams: ReviewSeams & { mayJudgeOld: () => boolean } = {
     store, intake, keys, reads, ask, now: () => now, holdsLease: () => true, enabled: () => true, repo: 'JKHeadley/instar',
@@ -788,5 +789,120 @@ describe('IntentReview — a new request gets its owner and its project without 
     await review.run('full');
     expect(judged).toHaveLength(2);
     expect(judged[1]).not.toContain('<<<PROJECTS');
+  });
+});
+
+describe('IntentReview — a request closes by a proof that somebody opened', () => {
+  const get = (id: string) => store.fold(false).requests.get(id)!;
+  const ask = async (n: number, text: string): Promise<string> => {
+    const before = new Set(store.fold(false).requests.keys());
+    intake.receipt(row(n, text)); await intake.queue.drain();
+    return [...store.fold(false).requests.keys()].find((id) => !before.has(id))!;
+  };
+  const part = (over: object = {}) => ({ finished: true, proof: '#4321', at: new Date(now - 60_000).toISOString(), ...over });
+  const entry = (request: string, over: object = {}) => ({ request, verdict: 'finished', reader: 'echo-harbour', worker: 'echo-tiles', day: '2026-12-02', rows: [part(), part({ proof: 'https://example.invalid/tide' })], ...over });
+  const file = (requests: unknown[], over: object = {}) => { checkedFile = JSON.stringify({ requests, ...over }); };
+  const night = async () => { now += 24 * 60 * 60_000; await review.run('full'); };
+
+  it('closes without a judge, says who checked it and that the person has not confirmed it, and tells the person that day', async () => {
+    const id = await ask(3, 'Show the tide on the tile');
+    file([entry(id)]);
+    await review.run('full');
+    const words = 'checked by echo-harbour on 2026-12-02, not yet confirmed by the person; proof: #4321, https://example.invalid/tide';
+    expect(get(id)).toMatchObject({ state: 'done', confirmedAt: null, rankReason: words });
+    expect(get(id).evidence[0]).toMatchObject({ readId: 'checked-proof', measured: true, summary: `[cited] ${words}` });
+    expect(judged).toHaveLength(0);
+    expect(summaries.at(-1)).toContain('checked by echo-harbour on 2026-12-02, not yet confirmed by you; proof: #4321');
+  });
+
+  it('stays open when a part is unfinished, a proof is older than the last word or from the future or opens nothing, or the reader did the work', async () => {
+    const id = await ask(3, 'Show the tide on the tile');
+    const old = new Date(now - 48 * 60 * 60_000).toISOString();
+    for (const over of [{ rows: [part(), part({ finished: false })] }, { rows: [part(), part({ at: old })] }, { rows: [part({ at: 'soon' })] }, { rows: [part({ at: '2027-12-02T18:00:00.000Z' })] }, { rows: [part({ proof: 'our own record' })] },
+      { rows: [] }, { rows: undefined }, { reader: 'Echo-Tiles ' }, { reader: '' }, { worker: undefined }, { verdict: 'fine' }]) {
+      file([entry(id, over)]);
+      await night();
+      expect(get(id).state, JSON.stringify(over)).not.toBe('done');
+      expect(get(id).evidence.some((e) => e.readId === 'checked-proof')).toBe(false);
+    }
+  });
+
+  it('a missing, broken or switched-off file closes nothing and reopens nothing; an entry taken out reopens the request with its old date', async () => {
+    const closed = await ask(3, 'Show the tide on the tile');
+    const createdAt = get(closed).createdAt;
+    file([entry(closed)]);
+    await review.run('full');
+    const open = await ask(4, 'Paint the harbour wall');
+    for (const content of [null, '{"requests":[', '[]', JSON.stringify({ on: false, requests: [entry(open)] })]) {
+      checkedFile = content;
+      await night();
+      expect([get(closed).state, get(open).state === 'done'], String(content)).toEqual(['done', false]);
+    }
+    file([]);
+    await night();
+    expect(isOpen(get(closed))).toBe(true);
+    expect(get(closed).createdAt).toBe(createdAt);
+  });
+
+  it('a later word of the person opens it again, whatever the file says', async () => {
+    const id = await ask(3, 'Show the tide on the tile');
+    file([entry(id)]);
+    await review.run('full');
+    now += 2 * 60 * 60_000;
+    intake.receipt(row(5, 'The tide is still not right')); await intake.queue.drain();
+    expect(get(id).challengedAt).not.toBeNull();
+    checkedFile = null;
+    await night();
+    expect(get(id).state).not.toBe('done');
+    file([entry(id, { rows: [part({ at: '2026-12-02T18:01:00.000Z' })] })]);
+    await night();
+    expect(get(id).state).not.toBe('done');
+  });
+
+  it('a word of the person that was read late reopens it although the file can\'t be read', async () => {
+    const id = await ask(3, 'Show the tide on the tile');
+    file([entry(id)]);
+    await review.run('full');
+    checkedFile = null;
+    await night();
+    expect(get(id).state).toBe('done');
+    // Written before the check, read after it.
+    const late = store.fold(false).receipts.find((r) => r.nativeId === '3')!;
+    store.put({ ...late, sourceKey: `${late.sourceKey}9`, nativeId: '39', at: new Date(Date.parse(late.at) + 60_000).toISOString(), asks: [{ ...late.asks[0], kind: 'more-of', requestId: undefined, targetId: id }] } as never);
+    await night();
+    expect(get(id).sources).toHaveLength(2);
+    expect(get(id).state).not.toBe('done');
+  });
+
+  it('a request merged into it, or a promise of further work after the proof, needs a proof of its own', async () => {
+    const first = await ask(3, 'Show the battery level');
+    file([entry(first)]);
+    await review.run('full');
+    expect(get(first).state).toBe('done');
+    const second = await ask(4, 'Print the harbour map');
+    store.put({ t: 'merge', fromId: second, intoId: first, at: new Date(now).toISOString(), reason: 'same' });
+    await night();
+    expect(get(first).aliases).toContain(second);
+    expect(get(first).state).not.toBe('done');
+    file([entry(first), entry(second)]);
+    await night();
+    expect(get(first).state).toBe('done');
+    const reply = { t: 'reply', provider: 'telegram', textHash: 'h', attempts: 1, sourceKey: 'telegram:m1:42:40', conversationKey: 'telegram:42', nativeId: '40', at: new Date(now).toISOString(), status: 'judged', promises: [{ requestId: first, dueAt: null, claim: false }] };
+    store.put(reply as never);
+    await night();
+    expect(get(first).promises).toHaveLength(1);
+    expect(get(first).state).not.toBe('done');
+  });
+
+  it('a lasting rule leaves the open requests and is never done; taken out of the file it is open again', async () => {
+    const id = await ask(3, 'Always show the tide in feet');
+    file([entry(id, { verdict: 'lasting-rule', rows: [] })]);
+    await review.run('full');
+    expect(get(id).state).toBe('standing-rule');
+    await night(); await night(); await night(); await night();
+    expect(get(id).state).toBe('standing-rule');
+    file([]);
+    await night();
+    expect(isOpen(get(id))).toBe(true);
   });
 });

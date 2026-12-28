@@ -216,6 +216,20 @@ describe('the owner without a team record, through the server start', () => {
     expect(listed.map((r) => r.sources.map((s) => s.nativeId))).toEqual([['10']]);
   });
 
+  it('a request whose proof somebody opened closes in the review the server started, and the list says who checked it', async () => {
+    const rt = await waitFor(() => getIntentAlignmentRuntime());
+    telegram.onMessageLogged!(row(11, 'Tell me why the lamp blinks', { timestamp: at(0.001) }));
+    await waitFor(() => rt.store.fold(false).receipts.find((r) => r.nativeId === '11') ?? null);
+    await rt.intake.queue.drain();
+    const id = [...rt.store.fold(false).requests.values()].find((r) => r.sources.some((s) => s.sourceKey.endsWith(':11')))!.id;
+    const proofAt = new Date().toISOString();
+    fs.writeFileSync(path.join(tmp, '.instar', 'state', 'intent-alignment', 'checked-proofs.json'), JSON.stringify({ on: true, requests: [
+      { request: id, verdict: 'finished', reader: 'echo-harbour', worker: 'echo-lamps', day: '2026-12-29', rows: [{ finished: true, proof: '12', at: proofAt }] }] }));
+    expect((await rt.review.run('full')).ok).toBe(true);
+    const seen = (await request(server.getApp()).get(`/intent/requests/${id}`).set({ Authorization: `Bearer ${AUTH}` })).body as Record<string, unknown>;
+    expect((seen.request ?? seen)).toMatchObject({ state: 'done', confirmedAt: null, rankReason: 'checked by echo-harbour on 2026-12-29, not yet confirmed by the person; proof: 12' });
+  });
+
   // The review reads GitHub with the server's own reader, which runs the agent's own `gh`: here a small program in its place.
   it.skipIf(process.platform === 'win32')('the review the server started reads the pull request and the release, and closes the request', async () => {
     const rt = await waitFor(() => getIntentAlignmentRuntime());

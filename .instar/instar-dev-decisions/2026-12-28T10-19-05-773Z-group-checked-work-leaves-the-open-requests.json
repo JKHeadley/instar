@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-28T10:19:05.773Z",
+  "slug": "group-checked-work-leaves-the-open-requests",
+  "headCommit": "e670111ebd7e4617e6d3ed82af84c13d3840c2ff",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 216,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/attribution/attributionRuntime.ts",
+      "src/core/standingEngineRule.ts",
+      "src/core/topicProfileWriteSurface.ts",
+      "src/core/types.ts",
+      "src/data/awareness/user-intent-alignment.md",
+      "src/intentAlignment/IntentReads.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/intentAlignment/runtime.ts"
+    ],
+    "addedLines": 187,
+    "deletedLines": 29
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f90156f9305485ec79ac366232488f2f6b63a8928eec0895ed990d0c8de51ba4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more read in a review that exists, one narrow table of two ordered changes, and one filter in front of a check that exists.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T10-18-26-781Z-group-checked-work-leaves-the-open-requests-45d0274f.json",
+      "hash": "d44be6683672f31b3862f64caa5e163c7d89bc88",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-checked-work-leaves-the-open-requests.md",
+      "hash": "16b4c173916007144ab107e4b8252aacfa4f357b",
+      "stagedHash": "16b4c173916007144ab107e4b8252aacfa4f357b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 134
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "b46d5fbbc2764055c6d587457c5e58583ebb299c",
+        "stagedBlob": "31524cace9205d79e8679be5da8b664bdf5fdbf8"
+      },
+      {
+        "path": "src/core/attribution/attributionRuntime.ts",
+        "added": 18,
+        "deleted": 10,
+        "baseBlob": "1b755535bbdf0188a5a85b02f96a98fe75403329",
+        "stagedBlob": "c6e864cce6f5bbf02107ad64161eee1dabab4bd8"
+      },
+      {
+        "path": "src/core/standingEngineRule.ts",
+        "added": 89,
+        "deleted": 8,
+        "baseBlob": "5bc543b13e5a7cb99d0f08dc61e2c17ea6504d95",
+        "stagedBlob": "57d73192c8008914867302902720c6e52474029e"
+      },
+      {
+        "path": "src/core/topicProfileWriteSurface.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "3d195bdbbe2db02021d146b45f616f1365099890",
+        "stagedBlob": "05abaf3a076fb0b587d92dc6c28be8237e25826c"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "fdf311d8d4f820e4a6e7556601ef54239cbb9b3d",
+        "stagedBlob": "414974f713af56a6c5c1c92d6fa59f3b905b8aac"
+      },
+      {
+        "path": "src/data/awareness/user-intent-alignment.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1807ccd6a6b7d3d38a865e26f4374c7b11b8ea64",
+        "stagedBlob": "4b865644ae5d7e75b16a781b688223478126afef"
+      },
+      {
+        "path": "src/intentAlignment/IntentReads.ts",
+        "added": 49,
+        "deleted": 0,
+        "baseBlob": "a347ecb1d92956139fea8833e80330e350be572f",
+        "stagedBlob": "251dbeace8bf43e12f91d747dd22bc3746149db4"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 21,
+        "deleted": 7,
+        "baseBlob": "0381910b3b6433b0bc59c4a89c14ffa9c33c495e",
+        "stagedBlob": "9222f93e1ef7ac81042c2b186189a4bc5bd4b627"
+      },
+      {
+        "path": "src/intentAlignment/runtime.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "bf8279244300e405a7a6a0a89c216b114dd72b82",
+        "stagedBlob": "926b718f14884f644882729492f1879214a4d853"
+      }
+    ]
+  }
+}

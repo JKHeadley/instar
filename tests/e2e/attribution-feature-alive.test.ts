@@ -155,8 +155,19 @@ describe('attribution paper trail: feature alive, dark on the fleet', () => {
     expect((await writeNote(fleet, 'Justin corrected me: never spawn on the laptop.')).code).toBe(0);
   });
 
-  it('a dev agent in record mode passes it too, and writes the would-refuse to the ledger', async () => {
+  it('the installed hook skips unmarked notes in record mode without queuing a later retry', async () => {
+    const status = async () => (await request(dev.server.getApp()).get('/attribution/status').set(auth).expect(200)).body;
+    const before = await status();
     expect((await writeNote(dev, 'Justin corrected me: never spawn on the laptop.')).code).toBe(0);
+    const after = await status();
+    expect(after.counters.prefilterSkipped).toBe(before.counters.prefilterSkipped + 1);
+    expect(after.counters.judgeCalls).toBe(before.counters.judgeCalls);
+    expect(after.uncheckedRows).toBe(before.uncheckedRows);
+    expect(after.ledgerRows).toBe(before.ledgerRows);
+  });
+
+  it('a dev agent in record mode still records a would-refuse for a labelled block', async () => {
+    expect((await writeNote(dev, '# Notes [my inference]\nJustin corrected me: never spawn on the laptop.')).code).toBe(0);
     const ledger = path.join(dev.stateDir, 'attribution', 'ledger.jsonl');
     await expect.poll(() => fs.existsSync(ledger) && fs.readFileSync(ledger, 'utf8').includes('Justin corrected me')).toBe(true);
     expect(fs.readFileSync(ledger, 'utf8')).toContain('"enforced":false');
@@ -214,11 +225,11 @@ describe('attribution paper trail: feature alive, dark on the fleet', () => {
   it('the laptop-rule chain: a note, a firmer note and a message read as one visible chain', async () => {
     const app = dev.server.getApp();
     const ledger = path.join(dev.stateDir, 'attribution', 'ledger.jsonl');
-    // "Justin corrected me", with no pointer. Refused in enforce; recorded here.
-    await writeNote(dev, 'Justin corrected me: never spawn on the laptop.');
+    // These labelled blocks still enter the recorded check. The later explicit check links them.
+    await writeNote(dev, '# Notes [my inference]\nJustin corrected me: never spawn on the laptop.');
     await expect.poll(() => fs.existsSync(ledger) && fs.readFileSync(ledger, 'utf8').includes('Justin corrected me')).toBe(true);
     // Later: the copy reads as his standing rule, in another note.
-    await runHook(dev, { tool_name: 'Write', tool_input: { file_path: path.join(dev.stateDir, 'agent-memory', 'laptop.md'), content: "# Justin's standing rules\n- never spawn on the laptop" } });
+    await runHook(dev, { tool_name: 'Write', tool_input: { file_path: path.join(dev.stateDir, 'agent-memory', 'laptop.md'), content: "# Justin's standing rules\n- never spawn on the laptop [source unknown]" } });
     await expect.poll(() => fs.readFileSync(ledger, 'utf8').includes("# Justin's standing rules")).toBe(true);
     // Then the message to him.
     await request(app).post('/attribution/check').set(auth).send({ text: 'I broke your rule about the laptop.', surface: 'send' });

@@ -25,6 +25,8 @@ export const LIGHT_PASS_MS = 4 * 3_600_000;
 export const FULL_PASS_MS = 24 * 3_600_000;
 /** Ceiling on judge-set expected times only (Fixed limits). */
 export const MAX_EXPECTED_HOURS = 72;
+/** The read of the checked proofs. */
+const CHECKED = 'checked-proof';
 /** Ten summary items (the Chief of Staff's 2 December brief). */
 export const SUMMARY_ITEMS = 10;
 /** Identity still unresolved after two full passes ages to unknown. */
@@ -194,7 +196,7 @@ export class IntentReview {
     const link = this.linkCommitments(fold);
     const isOld = oldRequests(fold);
     // New ones first; then the ones checked longest ago, so a day's share for old ones reaches all of them in turn.
-    const toCheck = [...fold.requests.values()].filter((r) => isOpen(r) || r.state === 'done')
+    const toCheck = [...fold.requests.values()].filter((r) => isOpen(r) || r.state === 'done' || (r.state === 'standing-rule' && !r.standingRule))
       .sort((a, b) => Number(isOld(a)) - Number(isOld(b)) || Date.parse(a.checkedAt ?? '1970-01-01') - Date.parse(b.checkedAt ?? '1970-01-01'));
     for (const r of toCheck) {
       if (isOld(r) && this.s.mayJudgeOld && !this.s.mayJudgeOld()) break; // only old ones are left
@@ -334,10 +336,19 @@ export class IntentReview {
     const lastFurtherPromise = req.promises.filter((p) => !p.claim).map((p) => p.at).sort().pop() ?? null;
     const confirmed = !!req.confirmedAt && (!req.challengedAt || req.confirmedAt > req.challengedAt) && (!lastFurtherPromise || req.confirmedAt > lastFurtherPromise);
     if (confirmed) reads.push({ readId: 'person-confirmed', kind: 'outcome', measured: true, summary: 'the person confirmed it is done' });
+    // Somebody who did not do the work opened the proof of every part. It is never called the person's own word. A later word of theirs, or a later promise of further work, ends it.
+    const lastSaidAt = [req.createdAt, ...req.sources.map((s) => s.at), ...(lastFurtherPromise ? [lastFurtherPromise] : [])].sort().pop()!;
+    const checked = confirmed || req.withdrawnAt ? null : this.s.reads.checkedResult([req.id, ...req.aliases], lastSaidAt);
+    // What the check knew of: a message that was read late changes this number, whatever time it carries.
+    const said = `said-${req.sources.length}-${req.promises.length}`;
+    if (checked) reads.unshift({ readId: CHECKED, kind: checked.verdict === 'finished' ? 'outcome' : 'movement', measured: true, summary: checked.verdict === 'finished' ? `${checked.words}, not yet confirmed by the person; proof: ${checked.proofs}` : `a lasting rule, ${checked.words}` },
+      { readId: said, kind: 'movement', measured: true, summary: `messages of the person about it: ${req.sources.length}; promises to them: ${req.promises.length}` });
+    // The file itself can't be read: what it settled stays, as long as nothing more was said.
+    if (prev && !confirmed && !req.withdrawnAt && [CHECKED, said].every((id) => prev.evidence.some((e) => e.readId === id)) && !this.s.reads.checked()) { this.stats.carried++; return; }
 
     // A read that answered before and fails now leaves the state as it is, unless the person has spoken since.
     const lost = prev?.evidence.some((e) => e.measured && /^(release-)?pr\d+$/.test(e.readId) && !reads.some((r) => r.readId === e.readId && r.measured));
-    if (prev && lost && this.s.reads.releasesUnread && !confirmed && !req.withdrawnAt && !(req.challengedAt && req.challengedAt > prev.checkedAt)) { this.stats.carried++; return; }
+    if (prev && lost && this.s.reads.releasesUnread && !confirmed && !checked && !req.withdrawnAt && !(req.challengedAt && req.challengedAt > prev.checkedAt)) { this.stats.carried++; return; }
 
     // Hashes: input (this request's own items) and outcome (outcome reads only, never ages, so movement never resets it).
     // A message is no change of anything asked for: it may answer a question, it never keeps a request from stalling.
@@ -361,7 +372,8 @@ export class IntentReview {
     const anyMeasuredOutcome = outcomeReads.length > 0;
     let allowed: RequestState[];
     if (req.withdrawnAt) allowed = ['withdrawn'];
-    else if (confirmed) allowed = ['done'];
+    else if (confirmed || checked?.verdict === 'finished') allowed = ['done'];
+    else if (checked) allowed = ['standing-rule'];
     else {
       allowed = ['open', 'in-progress'];
       if (merged.length || measuredMiss) allowed.push('landed-not-live');
@@ -372,7 +384,7 @@ export class IntentReview {
       if (surfaceIncomplete) allowed = allowed.filter((s) => s !== 'done');
     }
     // A challenge holds the request stalled until a read of what he challenged changes after it (or his later confirmation).
-    const challengeOpen = !!req.challengedAt && !confirmed;
+    const challengeOpen = !!req.challengedAt && !confirmed && !checked;
     let challengeHoldHash: string | null = prev?.challengeHoldHash ?? null;
     // The first answer of GitHub about a pull request is no change of what he challenged: a hold that stood, stands on.
     const firstRead = prev?.evidence.some((e) => !e.measured && /^(release-)?pr\d+$/.test(e.readId) && reads.some((r) => r.readId === e.readId && r.measured)) && prev.challengeHoldHash === (prev.outcomeHash ?? 'none');
@@ -383,7 +395,7 @@ export class IntentReview {
     if (holdStands) allowed = allowed.filter((s) => s !== 'done');
 
     let state: RequestState; let cite: string[] = []; let expectedHours: number | null = null; let reason = ''; let fallback = false; let picked: string | null = null;
-    if (allowed.length === 1) { state = allowed[0]; reason = state === 'withdrawn' ? 'withdrawn by the person' : 'confirmed done by the person'; cite = confirmed ? ['person-confirmed'] : []; }
+    if (allowed.length === 1) { state = allowed[0]; reason = state === 'withdrawn' ? 'withdrawn by the person' : checked ? reads.find((r) => r.readId === CHECKED)!.summary : 'confirmed done by the person'; cite = confirmed ? ['person-confirmed'] : checked ? [CHECKED] : []; }
     else {
       const facts = [
         `requester role: ${req.role}`, `asked in: ${req.conversationKey}`, `created: ${req.createdAt}`,
@@ -414,7 +426,7 @@ export class IntentReview {
     // Stalled: no outcome change since the oldest unmet promise, repeat or check-in, past the expected time.
     const brokenPromise = req.promises.some((p) => !p.claim && p.dueAt && Date.parse(p.dueAt) <= now && (!lastOutcomeChangeAt || lastOutcomeChangeAt < p.at));
     const noChangeSinceAnchor = !lastOutcomeChangeAt || lastOutcomeChangeAt < anchor;
-    if (state !== 'done' && state !== 'withdrawn') {
+    if (state !== 'done' && state !== 'withdrawn' && state !== 'standing-rule') {
       if (holdStands) state = 'stalled';
       else if ((Date.parse(expectedAt) <= now && noChangeSinceAnchor && state !== 'landed-not-live') || brokenPromise) state = state === 'landed-not-live' && !brokenPromise ? state : 'stalled';
     }
@@ -733,7 +745,9 @@ export class IntentReview {
     lines.push('', '## Stuck, no handler', noHandler.length ? `${noHandler.reduce((n, e) => n + e.requestIds.length, 0)} request(s) were sent to their session once and nothing moved; Project Momentum could not take them yet.` : 'None.');
     const withdrawn = owner.filter((r) => r.state === 'withdrawn' && r.withdrawnAt && r.withdrawnAt >= changedFloor);
     lines.push('', '## Withdrawn', withdrawn.length ? withdrawn.map((r) => `- ${linkOf(r)}`).join('\n') : 'None today.');
-    const rules = owner.filter((r) => r.standingRule && r.state === 'standing-rule');
+    const byProof = owner.filter((r) => r.state === 'done' && r.lastOutcomeChangeAt && r.lastOutcomeChangeAt >= changedFloor && r.evidence.some((e) => e.readId === CHECKED));
+    if (byProof.length) lines.push('', '## Closed today by a proof somebody opened', 'Is one of these not finished? Say so in its conversation, and it is open again.', byProof.slice(0, 20).map((r) => `- ${linkOf(r)}: ${r.evidence.find((e) => e.readId === CHECKED)!.summary.replace(/^\[cited\] /, '').replace('by the person', 'by you')}`).join('\n'), ...(byProof.length > 20 ? [`${byProof.length - 20} more are in the full list.`] : []));
+    const rules = owner.filter((r) => r.state === 'standing-rule');
     lines.push('', '## Standing rules', rules.length ? rules.slice(0, 20).map((r) => `- ${linkOf(r)}`).join('\n') : 'None recorded.');
     const c = this.counts(fold);
     const silent = this.coverageGaps(fold);

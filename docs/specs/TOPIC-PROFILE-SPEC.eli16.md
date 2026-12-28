@@ -89,6 +89,8 @@ recorded with who made it and announced in the topic, so a change you didn't mak
   message that only a switched-off machine has seen can be missed.
 - In those worker conversations I may also set the model, the thinking mode and the effort myself, on the
   engine they have. Nobody writes there, so there is nobody I could ask. Anything a person chose stays.
+- If you once told me to replace a model everywhere, I may make exactly that change in a conversation where only I
+  write, if the model there was set before you said it. A model chosen later stays. Nothing else opens by it.
 - Rapidly toggling settings won't thrash your sessions — changes coalesce and at most one respawn
   fires, inside the existing rate guard.
 - It ships **off for everyone else, on for me** (the dev agent), behind a flag, with a dry-run

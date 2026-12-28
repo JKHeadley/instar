@@ -216,7 +216,9 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
     return { status: res.status, body };
   };
   const repo = cfg().repo ?? 'JKHeadley/instar';
-  const reads = new IntentReads({ getLocal, gh: d.gh, latestRelease: d.latestRelease, repo, devicesOf: d.devicesOf ?? (() => []), documentsIn: d.documentsIn ?? (() => []), documentTitle: d.documentTitle ?? (() => null) }, now);
+  // Written by the sessions that open the proofs, never by this server; it never leaves the machine.
+  const checkedProofs = (): string | null => { try { return fs.readFileSync(path.join(d.config.stateDir, 'state', 'intent-alignment', 'checked-proofs.json'), 'utf8'); } catch { return null; /* @silent-fallback-ok — no file: nothing is closed by it */ } };
+  const reads = new IntentReads({ getLocal, gh: d.gh, latestRelease: d.latestRelease, repo, devicesOf: d.devicesOf ?? (() => []), documentsIn: d.documentsIn ?? (() => []), documentTitle: d.documentTitle ?? (() => null), checkedProofs }, now);
 
   // Cached snapshots refreshed before each pass (the review's seams are synchronous).
   let projects: ProjectView[] = []; let commitments: { rows: CommitmentView[]; fresh: boolean } = { rows: [], fresh: false };
