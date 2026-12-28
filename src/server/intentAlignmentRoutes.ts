@@ -105,14 +105,25 @@ export function mountIntentAlignmentRoutes(router: Router, get: () => IntentAlig
     const project = typeof q.project === 'string' ? q.project : null;
     const conversation = typeof q.conversation === 'string' ? q.conversation : null;
     const openOnly = q.open === '1';
-    const limit = Math.min(500, Math.max(1, Number(q.limit) || 200));
+    const limit = Math.floor(Math.min(500, Math.max(1, Number(q.limit) || 200)));
+    if (q.offset !== undefined && !/^\d{1,9}$/.test(String(q.offset))) { res.status(400).json({ error: 'bad-offset', detail: 'offset is a whole number, 0 or more' }); return; }
+    const offset = Number(q.offset ?? 0);
     let list = [...fold.requests.values()].filter((x) => readerSees(reader, x));
     if (stateFilter?.length) list = list.filter((x) => stateFilter.includes(x.state));
     if (openOnly) list = list.filter((x) => isOpen(x));
     if (project) list = list.filter((x) => x.link.project === project || x.projectTag === project);
     if (conversation) list = list.filter((x) => x.places.includes(conversation));
     list.sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || (a.createdAt < b.createdAt ? 1 : -1));
-    const body: Record<string, unknown> = { count: list.length, requests: list.slice(0, limit).map((x) => requestJson(x, r, false)) };
+    const body: Record<string, unknown> = { count: list.length, requests: list.slice(offset, offset + limit).map((x) => requestJson(x, r, false)) };
+    // A list that is cut says so, and names the question that gives the following ones.
+    const end = offset + limit;
+    if (list.length > end) {
+      const next = new URLSearchParams();
+      for (const k of ['state', 'open', 'project', 'conversation']) if (typeof q[k] === 'string') next.set(k, q[k] as string);
+      next.set('limit', String(limit)); next.set('offset', String(end));
+      body.notShown = list.length - end;
+      body.next = `/intent/requests?${next}`;
+    }
     // Project Alignment (149932): a project's non-request receipts too, the owner's only, never a confined place.
     if (q.includeMessages === '1' && (project || conversation) && reader.kind === 'agent-wide') {
       const places = new Set<string>(conversation ? [conversation] : []);
