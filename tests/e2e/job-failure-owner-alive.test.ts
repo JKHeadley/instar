@@ -24,7 +24,7 @@ const job: JobDefinition = {
   expectedDurationMinutes: 1, model: 'haiku', execute: { type: 'script', value: 'false' }, tags: ['owner:echo-momentum'],
 };
 
-async function boot(reached: boolean) {
+async function boot(reached: boolean, scheduled = job) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'job-owner-e2e-'));
   cleanups.push(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/e2e/job-failure-owner-alive.test.ts' }));
   const stateDir = path.join(dir, '.instar');
@@ -41,16 +41,17 @@ async function boot(reached: boolean) {
   } as unknown as InstarConfig;
   const state = new StateManager(stateDir);
   const sessionManager = createMockSessionManager() as any;
+  sessionManager.listRunningSessions = () => [{ tmuxSession: 'echo-momentum', name: 'echo-momentum', id: 'repair', status: 'running', startedAt: new Date().toISOString() }];
   sessionManager.on = () => undefined;
   const scheduler = new JobScheduler(config.scheduler, sessionManager, state, stateDir);
-  (scheduler as unknown as { jobs: JobDefinition[] }).jobs = [job];
+  (scheduler as unknown as { jobs: JobDefinition[] }).jobs = [scheduled];
   const send = vi.fn(async (_session: string, _subject: string, _body: string) => reached);
   scheduler.setFailureOwnerNotifier({ fallbackSession: () => null, send });
   scheduler.setMessenger({ send: async () => ({ delivered: false, recorded: true, quietId: 'q' }) } as never);
   for (let n = 1; n <= 6; n++) {
     state.saveJobState({ slug: job.slug, lastRun: new Date().toISOString(), lastResult: 'failure', consecutiveFailures: n } as never);
     await (scheduler as unknown as { alertOnConsecutiveFailures(j: JobDefinition, n: number, e: string): Promise<void> })
-      .alertOnConsecutiveFailures(job, n, 'script failed');
+      .alertOnConsecutiveFailures(scheduled, n, 'script failed');
   }
   const server = new AgentServer({ config, sessionManager, state, scheduler });
   cleanups.push(() => server.stop());
@@ -82,6 +83,12 @@ describe('a job that keeps failing', () => {
     const needs = await get('/needs');
     expect(needs.status).toBe(200);
     expect(needs.body.items.some((i: { title: string }) => i.title === 'Scheduled jobs keep failing')).toBe(true);
+  });
+
+  it('keeps an unassigned outage in Health after the running agent accepts it once', async () => {
+    const { get, send } = await boot(true, { ...job, tags: [] });
+    expect(send.mock.calls.map(c => c[0])).toEqual(['echo-momentum']);
+    expect((await get('/mobile/health-issues')).body.issues).toContainEqual(expect.objectContaining({ id: 'health:job-failures', requiresUserAction: false }));
   });
 
   it('the production boot hands the scheduler the agent message router', () => {

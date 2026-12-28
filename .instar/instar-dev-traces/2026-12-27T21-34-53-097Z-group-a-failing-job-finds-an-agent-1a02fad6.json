@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-a-failing-job-finds-an-agent",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T21:34:53.097Z",
+  "artifactPath": "upgrades/side-effects/group-a-failing-job-finds-an-agent.md",
+  "artifactSha256": "df57fe1984c8e16e56928c5095c5d3b1a2785e4216f29ed643068dda2a41542c",
+  "coveredFiles": [
+    "src/data/awareness/job-failure-owner.md",
+    "src/scheduler/JobScheduler.ts",
+    "tests/e2e/job-failure-owner-alive.test.ts",
+    "tests/unit/job-failure-alert-escalation.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One place in src/scheduler/JobScheduler.ts and the guide src/data/awareness/job-failure-owner.md, with cases in two existing test files. No new state, route or timer; one fixed order that finds a reader for a message that is already sent.",
+  "eli16Path": "upgrades/side-effects/a-failing-job-finds-an-agent.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-failing-job-finds-an-agent.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8623a92c16c5dad1e62c5a22e2733d62af04c7f8bb28607cd17a9ea89d82e877",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T21:34:53.445Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The message is sent once per outage, as before; a failed delivery waits for the next notice."
+  }
+}
