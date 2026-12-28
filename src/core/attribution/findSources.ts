@@ -11,17 +11,21 @@ import { formatMarker, type SourceChannel, type SourceRef } from './marker.js';
 import { checkEligibility, type IdentityMap } from './recordEligibility.js';
 
 export interface FindOptions {
+  before?: string;
+  phrases?: string[];
+  automatic?: boolean;
   person: string;
   claim: string;
   around?: { date?: string; topicId?: number };
 }
 
-export interface FindCandidate { ref: SourceRef; text: string; marker: string; strength: string; machine: string }
+export interface FindCandidate { ref: SourceRef; text: string; marker: string; strength: string; machine: string; notice?: string; timestamp?: string }
 
 export interface FindResult {
   suggestions: FindCandidate[];
   note: 'found' | 'no-literal-match';
   failed: string[];
+  warnings?: string[];
 }
 
 const SEARCHED_CHANNELS: SourceChannel[] = ['slack', 'imessage', 'whatsapp'];
@@ -36,7 +40,7 @@ export function searchWords(claim: string, person: string): string[] {
   return [...new Set(words)].filter((word) => !COMMON.has(word) && word !== name).slice(0, 6);
 }
 
-function refFor(channel: SourceChannel, key: string, timestamp: unknown): SourceRef | null {
+export function refFor(channel: SourceChannel, key: string, timestamp: unknown): SourceRef | null {
   const at = key.indexOf('/');
   if (at < 0 || typeof timestamp !== 'string') return null;
   return { channel, conversation: key.slice(0, at), message: key.slice(at + 1), date: timestamp.slice(0, 10) };

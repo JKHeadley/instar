@@ -87,6 +87,7 @@ const DEFAULT_EXPECTED_MINUTES = 30;
 const CENSUS_HOLD_REASON = 'independent-history-mismatch';
 /** History error for a script run whose process ended without settling (restart/crash). */
 const INTERRUPTED_RUN_ERROR = 'interrupted: the server stopped before this script finished';
+const CUT_OFF_RUN_ERROR = 'cut off by a restart: the session ended and its result was not recorded';
 
 interface QueuedJob {
   slug: string;
@@ -1031,6 +1032,7 @@ export class JobScheduler {
         this.missedJobStartupTimer = setTimeout(evaluateWhenReady, 1000);
         return;
       }
+      this.closeRunsCutOffByRestart();
       this.checkMissedJobs(scopedJobs).catch((err) => {
         console.error(`[scheduler] Missed-job startup evaluation failed: ${err}`);
       });
@@ -2639,6 +2641,27 @@ export class JobScheduler {
     return this.machineId !== null && run.machineId === this.machineId;
   }
 
+  /**
+   * Close the run of a job session that a server restart ended: nothing else would, and it would read
+   * `pending` for good. Only the record is closed: no alarm or email, no failure streak, no new run. A session
+   * still on record as running (alive, or not yet known) keeps its run; its own end closes it.
+   */
+  private closeRunsCutOffByRestart(): void {
+    if (this.state.readOnly) return;
+    try {
+      const running = new Set(this.state.listSessions().filter(s => s.status === 'running' || s.status === 'starting').map(s => s.name));
+      for (const run of this.runHistory.query({ result: 'pending', limit: Number.MAX_SAFE_INTEGER }).runs) {
+        if (!run.sessionId.startsWith('job-') || (run.machineId ?? null) !== this.machineId) continue;
+        if (this.activeRunIds.has(run.sessionId) || running.has(run.sessionId)) continue;
+        // `quiet`: the hourly email sweep would otherwise send the owner a "Failed" for our own restart.
+        this.runHistory.recordCompletion({ runId: run.runId, result: 'failure', error: CUT_OFF_RUN_ERROR, emailOutboxId: 'quiet' });
+      }
+    } catch (error) {
+      // @silent-fallback-ok — the runs stay pending, as before, and the next start tries again.
+      console.error('[scheduler] could not close runs cut off by a restart:', error);
+    }
+  }
+
   /** Settle both ledgers for an interrupted run; false when either write did not hold. */
   private settleInterruptedScriptRun(store: JobSupervisionStore, run: JobRun): boolean {
     try {
@@ -3855,7 +3878,9 @@ export class JobScheduler {
     this.state.saveJobState(jobState);
 
     // Record completion in run history (with output summary)
-    const runId = this.activeRunIds.get(session.name);
+    // A session that outlived a server restart is in no map any more; the run history still names its run.
+    const runId = this.activeRunIds.get(session.name)
+      ?? this.runHistory.localRunsForSlug(job.slug, 20).find(r => r.sessionId === session.name && r.result === 'pending')?.runId;
     // Email (docs/specs/backup-email-sending.md): the outbox row is durable intent, written in the same bookkeeping
     // step as the completion and named on the run record, so a crash between the two is found by the reconciliation
     // sweep and a marked run is never reconciled again.

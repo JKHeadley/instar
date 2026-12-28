@@ -288,7 +288,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
       const rt = getIntentAlignmentRuntime();
       return {
         enabled: !!rt && rt.enabled(),
-        endpoints: ['GET /intent/requests (?open=1, ?state=, ?project=, ?conversation=, ?includeMessages=1)', 'GET /intent/requests/:id', 'GET /intent/watchlist', 'GET /intent/review/latest'],
+        endpoints: ['GET /intent/requests (?open=1, ?state=, ?project=, ?conversation=, ?includeMessages=1, ?limit=, ?offset=)', 'GET /intent/requests/:id', 'GET /intent/watchlist', 'GET /intent/review/latest'],
       };
     },
   },

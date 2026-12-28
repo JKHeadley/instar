@@ -148,6 +148,18 @@ describe('AttributionAudit', () => {
     expect(check).not.toHaveBeenCalled();
   });
 
+  it('leaves an import out of retries but retries a different unresolved finding', async () => {
+    const imported = { span: 'saplings', person: 'Mira', verdict: 'unchecked', relation: 'unconfirmed', strength: 'imported' } as const;
+    const audit = make(async () => ({ verdict: 'unchecked', malformed: [], findings: [imported] }));
+    await audit.run();
+    expect(audit.snapshot().retries).toBe(0);
+    fs.writeFileSync(note, 'Mira said greenhouse seedlings.');
+    const mixed = make(async () => ({ verdict: 'unchecked', malformed: [], findings: [imported,
+      { span: 'greenhouse', person: 'Mira', verdict: 'unchecked', relation: 'unconfirmed' }] }), { knownPeople: () => ['Mira'] });
+    await mixed.run();
+    expect(mixed.snapshot().retries).toBe(1);
+  });
+
   it('retries an unreachable claim whatever its hash, its interval doubling', async () => {
     const check = vi.fn(async (): Promise<CheckResult> => ({ verdict: 'pass', malformed: [], findings: [{ span: 'x', person: 'J', verdict: 'pass', outcome: 'unreachable', relation: 'unconfirmed', failed: ['laptop'] }] }));
     const audit = make(check);

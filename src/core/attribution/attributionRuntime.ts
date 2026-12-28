@@ -31,6 +31,7 @@ import { isInScope, listScopeFiles, realpathLoose, withoutManagedRegion, type Sc
 import { ChannelReaders } from './channelReaders.js';
 import type { SourceChannel } from './marker.js';
 import { ownerWordsHere, ownerWordsPage, parseOwnerWordsPage, type OwnerWordRow, type OwnerWordsPage } from './ownerWords.js';
+import { lookupLocal, lookupSources, importedReader } from './sourceLookup.js';
 import { findLocal, findSources, type FindCandidate, type FindOptions, type FindResult } from './findSources.js';
 import { AttributionIdentity } from './identity.js';
 import { findLabels, parseMarkers, quoteIsInRecord, type SourceRef } from './marker.js';
@@ -112,6 +113,7 @@ function meteredProvider(options: {
   onFailure: (message: string) => void;
 }): IntelligenceProvider {
   return {
+    singleSubscription: options.base.singleSubscription === true,
     evaluate: async (prompt: string, intelligenceOptions?: IntelligenceOptions) => {
       if (!options.take()) throw new Error('attribution-over-budget');
       options.budget.count('judgeCalls');
@@ -119,7 +121,7 @@ function meteredProvider(options: {
         return await options.queue.enqueue(options.lane, (signal) => options.base.evaluate(prompt, { ...intelligenceOptions, signal }));
       } catch (err) {
         options.budget.count('judgeErrors');
-        options.onFailure(err instanceof Error ? err.message : String(err));
+        options.onFailure(intelligenceOptions?.singleSubscription ? 'Source lookup failed' : err instanceof Error ? err.message : String(err));
         throw err;
       }
     },
@@ -211,6 +213,7 @@ export class AttributionRuntime {
     this.resolver = new SourceResolver({
       machineName: deps.machineName,
       readLocal: this.readers.readLocal,
+      readImported: importedReader(this.identity.map, deps.topicMemory),
       askPeers: deps.peers ? (ref) => this.peers.askResolve(ref) : undefined,
       readPin: (ref) => this.pins.read(ref),
       dropPin: (ref) => this.pins.drop(ref),
@@ -356,12 +359,14 @@ export class AttributionRuntime {
   private async checkAndCount(text: string, context: CheckContext): Promise<CheckResult> {
     this.budget.count('checks');
     const result = await this.service.check(text, context);
-    if (result.verdict === 'unchecked') {
+    const missed = result.verdict === 'unchecked' && (result.findings.length === 0 ||
+      result.findings.some(f => f.verdict === 'unchecked' && f.strength !== 'imported'));
+    if (missed) {
       this.budget.count('unchecked');
       this.reportDegradationOnce('A check ran with no model or over budget', 'Claims were written or sent unchecked. The daily audit will re-check them.');
     }
     if (result.verdict === 'refuse' && context.enforced === false) this.budget.count('wouldRefuse');
-    featureEvidence.record('attribution.paper-trail', { kind: result.verdict === 'unchecked' ? 'error' : 'fired', reason: result.verdict, context: { surface: context.surface } });
+    featureEvidence.record('attribution.paper-trail', { kind: missed ? 'error' : 'fired', reason: result.verdict, context: { surface: context.surface } });
     // Seeded rows are roots for later claims to link to. Linking each one would outrun the audit's budget.
     if (context.surface !== 'audit') void this.linkLineage(result.written ?? [], context.surface).catch(() => {});
     return result;
@@ -372,7 +377,7 @@ export class AttributionRuntime {
     if (!finding?.person) return [];
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<FindCandidate[]>((resolve) => { timer = setTimeout(() => resolve([]), budgetMs); });
-    const found = this.find({ person: finding.person, claim: finding.span }, 'write').then((result) => result.suggestions.slice(0, 3)).catch(() => []);
+    const found = this.find({ automatic: true, person: finding.person, claim: finding.span }, 'write').then((result) => result.suggestions.slice(0, 3)).catch(() => []);
     return Promise.race([found, late]).finally(() => { if (timer) clearTimeout(timer); });
   }
 
@@ -491,11 +496,11 @@ export class AttributionRuntime {
   }
 
   findLocal(options: FindOptions): Promise<FindCandidate[]> {
-    return findLocal({ readers: this.readers, identity: this.identity.map, topicMemory: this.deps.topicMemory, machine: this.deps.machineName }, options);
+    return (options.automatic ? findLocal : lookupLocal)({ readers: this.readers, identity: this.identity.map, topicMemory: this.deps.topicMemory, machine: this.deps.machineName }, options);
   }
 
   find(options: FindOptions, use: BudgetUse = 'write'): Promise<FindResult> {
-    return findSources({
+    return (options.automatic ? findSources : lookupSources)({
       readers: this.readers,
       identity: this.identity.map,
       topicMemory: this.deps.topicMemory,
@@ -507,6 +512,9 @@ export class AttributionRuntime {
 
   private async askPeersFind(options: FindOptions) {
     const query = new URLSearchParams({ scope: 'local', person: options.person, claim: boundedHead(options.claim, 500) });
+    if (options.before !== undefined) query.set('before', options.before);
+    if (options.automatic) query.set('automatic', '1');
+    for (const phrase of options.phrases ?? []) query.append('phrase', phrase);
     if (options.around?.date) query.set('date', options.around.date);
     if (options.around?.topicId !== undefined) query.set('topicId', String(options.around.topicId));
     const answers = await this.peers.getAll(`/attribution/find?${query.toString()}`);
@@ -793,7 +801,7 @@ export class AttributionRuntime {
       topicMemory: this.deps.topicMemory,
       machine: this.deps.machineName,
       judge: this.auditJudges.retries,
-      askPeers: this.deps.peers ? (query) => this.askPeersFind(query) : undefined,
+      askPeers: this.deps.peers ? (query) => this.askPeersFind({ ...query, automatic: true }) : undefined,
     }, { person: item.person, claim: item.claim });
     // These land in report.json, so the logged text is scrubbed like everything else this feature stores.
     return found.suggestions.map((candidate) => ({ marker: candidate.marker, text: scrubString(candidate.text), strength: candidate.strength }));
