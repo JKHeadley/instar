@@ -22,7 +22,7 @@ import {
   materialHashOf, cardConversationKey, sameValue, sha256Hex, isCardId, isRecordId, mintRecordKey, isRestrictingTap, foldOrder, compareHlc, workCardRecordStoreSchema,
   normalizeRequestText, isAgentInternalCard, agentArchiveBar, AGENT_WRITER_BINDING_MAX, boundPolicyAt, cohortDigestOf, BOUND_KEY_PREFIX, voidedConsumptions, isPlainStrictBase, BOUND_COHORT_MAX, type BoundInForce,
   MATERIAL_FIELDS, WORK_BOARD_STORE_KEY, CLOSE_AS, SCHEMA_MAX, GATE_ONLY_FIELDS, MAX_REFS, NOTE_EVENT_PREFIX,
-  type UnionEntry, type FoldRecord, type CardFold, type CardStatus, type Lane, type PickupState, type TapAction,
+  type UnionEntry, type FoldRecord, type CardFold, type EvidenceState, type CardStatus, type Lane, type PickupState, type TapAction,
   type WorkRecordType, type SystemRecordType, type By, type ApprovalPolicy, type DoneWhenItem, type CardLink, type Carrier, type Principal, type CardRef, type HoldLiftReason, type QuestionWriter,
   type PersonWriteBy, isAskKind, ASK_KIND_MIN, ASK_KIND_MAX, ASK_KIND_ACTS, type StopAskingState,
 } from './WorkCardStore.js';
@@ -1092,7 +1092,24 @@ export class WorkBoardService {
     return { ok: true, evidenceId: w.recordId };
   }
 
-  claimDone(p: WorkPrincipal, cardId: string, opts: { recordKey?: string } = {}): Result<{ claimId: string; needsConfirm: boolean }> {
+  /**
+   * Whether a piece of evidence can show the result of the approved work: it comes after the approval in force in the
+   * record order. A machine whose clock runs behind may have to record a result once more, when it wrote it inside that gap.
+   * A card approved by the request that created it, or one that needs no approval, has no evidence from before.
+   */
+  resultTest(card: CardFold): (e: EvidenceState) => boolean {
+    const a = card.approvedBy;
+    if (!a || a.source === 'requester-message' || (a.source === 'tap' && !card.approvalRequired)) return () => true;
+    const recs = this.recordsOf(card.cardId);
+    const approved = (a.source === 'bound-policy' ? this.policies : recs).find((r) => r.id === a.id)?.hlc;
+    return (e) => {
+      const written = recs.find((r) => r.id === e.id)?.hlc;
+      return !!approved && !!written && compareHlc(written, approved) > 0;
+    };
+  }
+
+  /** `verified`: a server writer that has itself just checked the result, so the order of the records decides nothing. */
+  claimDone(p: WorkPrincipal, cardId: string, opts: { recordKey?: string; verified?: boolean } = {}): Result<{ claimId: string; needsConfirm: boolean }> {
     if (p.kind === 'person') return refuse(403, 'agent-only');
     const g = this.guardCard(p, cardId); if ('ok' in g) return g;
     const card = g.v.card;
@@ -1109,7 +1126,13 @@ export class WorkBoardService {
       const stale = card.evidence.some((e) => !e.counts && missing.includes(e.itemId) && e.materialHash === card.materialHash);
       return refuse(409, stale ? 'reopened-since' : 'evidence-missing', { items: missing });
     }
-    const evidenceIds = [...latestPerItem.values()];
+    // A server writer with its own record key closes on a recorded verdict of its source, not on approved work.
+    const isResult = key || opts.verified ? () => true : this.resultTest(card);
+    const results = new Map<string, string>();
+    for (const e of card.evidence) if (e.counts && isResult(e)) results.set(e.itemId, e.id);
+    const early = card.doneWhen.filter((d) => !results.has(d.id)).map((d) => d.id);
+    if (early.length) return refuse(409, 'result-not-recorded', { items: early, message: 'The evidence on these items is older than the approval of this card. Check the result of the approved work, record it as new evidence on each of these items, then claim done again.' });
+    const evidenceIds = [...results.values()];
     const w = this.write('claimed-done', cardId, { materialHash: card.materialHash, reopens: card.reopens, evidenceIds, by: this.byOf(p), at: new Date(this.deps.now()).toISOString() }, key || undefined);
     if (!w.ok) return w;
     const after = this.view(cardId);

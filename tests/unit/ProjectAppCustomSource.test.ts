@@ -302,6 +302,30 @@ describe('ProjectAppCustomSource — the version card closes once the phone\'s a
     expect(h.source.settleApprovedCards()).toEqual({ closed: [cardId], refused: [] });
   });
 
+  it('evidence from before the approval does not keep the version card open: the closer writes its own', () => {
+    const { h, appId } = created();
+    const cardId = versionCardId(appId, 'serve');
+    h.source.writeSource(appId, HTML1, 'v1');
+    const itemId = h.svc.view(cardId)!.card.doneWhen[0]!.id;
+    expect(h.svc.addEvidence({ kind: 'agent' }, cardId, { itemId, text: 'built and waiting' }).ok).toBe(true);
+    phoneApprove(h, cardId);
+    expect(h.source.settleApprovedCards()).toEqual({ closed: [cardId], refused: [] });
+    expect(h.svc.view(cardId)!.card.evidence).toHaveLength(2);
+    expect(h.svc.view(cardId)!.status).toBe('done');
+  });
+
+  it('an approval from a machine whose clock runs ahead does not keep the version card open', () => {
+    const { h, appId } = created();
+    const cardId = versionCardId(appId, 'serve');
+    h.source.writeSource(appId, HTML1, 'v1');
+    phoneApprove(h, cardId);
+    const tap = h.board.find((e) => e.data.recordType === 'tap')!;
+    tap.data.hlc = { ...(tap.data.hlc as { physical: number; logical: number; node: string }), physical: (tap.data.hlc as { physical: number }).physical + 60_000 };
+    h.svc.rebuild(); h.source.invalidate();
+    expect(h.source.settleApprovedCards()).toEqual({ closed: [cardId], refused: [] });
+    expect(h.svc.view(cardId)!.status).toBe('done');
+  });
+
   it('a refusal is logged once and not retried for the same approval; releasing the hold earns one more try', () => {
     const logs: Array<Record<string, unknown>> = [];
     const h0 = makeHarness({ dirs });

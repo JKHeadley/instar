@@ -801,6 +801,31 @@ describe('governed effects over HTTP', () => {
     expect((await evaluate('mcp__newsvc__send_note', { to: 'a', body: 'changed' })).body.action).toBe('ask');
   });
 
+  it('with the approval queue full, a standing approval and an earlier one-time approval still run', async () => {
+    await accept();
+    const approve = async (requestId: string) => {
+      const { code } = runtime.store.request(requestId)!;
+      const card = sent.find((m) => m.text.includes(`approve ${code}`))!;
+      expect((await forward(`approve ${code}`, card.messageId)).body.trustAccountPath).toBe('approved');
+    };
+    const standing = await request(app).post('/trust/requests').set('Authorization', `Bearer ${AUTH}`)
+      .send({ change: { kind: 'trust-grant', service: 'codex_apps', operation: 'write', level: 'log' } });
+    expect(standing.status).toBe(202);
+    await approve(standing.body.requestId);
+    const note = (to: string) => evaluate('mcp__newsvc__send_note', { to, body: 'hi' });
+    expect((await note('a')).body.action).toBe('ask');
+    await approve(runtime.store.openRequests()[0]!.requestId);
+
+    for (const to of ['b', 'c', 'd']) expect((await note(to)).body.action).toBe('ask');
+    expect((await note('e')).body.action).toBe('block'); // full: a new request is refused
+    expect(runtime.store.openRequests()).toHaveLength(3);
+
+    const create = await evaluate('mcp__codex_apps__github__create_pull_request', { repository_full_name: 'JKHeadley/instar', head: 'feature', base: 'main', title: 'Proposed change' });
+    expect(create.body).toMatchObject({ action: 'proceed', trust: { verdict: 'proceed', why: 'grant' } });
+    expect((await note('a')).body).toMatchObject({ action: 'proceed', trust: { verdict: 'proceed-once' } });
+    expect(runtime.store.openRequests()).toHaveLength(3);
+  });
+
   it('an owner-blocked operation remains refused and explains unavailable local trace storage', async () => {
     trust.grantTrust('newsvc', 'write', 'blocked', 'owner restriction');
     vi.spyOn(fs, 'appendFileSync').mockImplementation(() => { throw new Error('trace disk unavailable'); });

@@ -41,6 +41,7 @@
  * network, and a deterministic clock in tests.
  */
 
+import { resolveMacTarget, resolveMacTargetAsync, type MacTarget, type MacItem } from './macKeychainTarget.js';
 import { execFile, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -77,7 +78,7 @@ export type RefreshFailReason =
   | 'exchange-failed' // the OAuth token endpoint rejected / was unreachable
   | 'malformed-response' // 200 but the response wasn't a usable credential
   | 'write-failed' // exchange ok but the new credential couldn't be persisted
-  | 'write-skipped'; // exchange ok but the per-slot funnel lock was busy — transient, RETRY (never needs-reauth)
+  | 'write-skipped'; // exchange ok but the lock was busy or a successful store remains unconfirmed — transient, RETRY (never needs-reauth)
 
 export type RefreshResult =
   | { ok: true; accessToken: string; expiresAt: number; rotated: boolean }
@@ -119,7 +120,7 @@ export interface CredentialStore {
    * this so the write yields the loop instead of freezing it. Optional so existing mocks that only
    * implement the sync `write` keep compiling; the refresher falls back to `write` when omitted.
    */
-  writeAsync?(configHome: string, rawJson: string): Promise<boolean>;
+  writeAsync?(configHome: string, rawJson: string): Promise<boolean | 'unconfirmed'>;
 }
 
 /** POST-capable fetch surface (distinct from QuotaPoller's GET-only FetchImpl). */
@@ -196,7 +197,7 @@ export function claudeKeychainAccount(): string {
 }
 
 // Scope routine reads only. A swap or merge must still read from the same
-// search list as its unchanged writer, including temporary staging services.
+// search list as its writer, including temporary staging services.
 type KeychainReadScope = 'login' | 'before-write';
 
 export function loginKeychainPath(): string {
@@ -256,6 +257,47 @@ export function claudeCredentialFilePath(configHome: string): string {
   return path.join(expandHome(configHome), '.credentials.json');
 }
 
+function renewalItem(configHome: string) {
+  return { service: claudeCredentialService(configHome), account: claudeKeychainAccount(), legacy: true, requiredFile: loginKeychainPath() };
+}
+
+function credentialCommands(service: string, target: MacTarget, value: string) {
+  const selector = ['-a', target.account, '-s', service];
+  return {
+    save: ['add-generic-password', '-U', ...selector, '-w', value, target.file],
+    read: ['find-generic-password', ...selector, '-w', target.file],
+  };
+}
+
+class UnconfirmedRenewal extends Error {}
+
+function unconfirmedRenewal(): never {
+  console.warn('The Mac saved a renewed login but could not read it back. The next usage check will try to read it again.');
+  throw new UnconfirmedRenewal();
+}
+
+/** A swap may create a staging item. A renewal must still find the item it read. */
+export async function saveMacCredential(item: MacItem, value: string, timeout: number): Promise<void> {
+  const target = await resolveMacTargetAsync(item, timeout);
+  const commands = credentialCommands(item.service, target, value);
+  try {
+    await execFileAsync('security', commands.save, { timeout });
+  } catch {
+    throw new Error('Could not save the Mac login.');
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { stdout } = await execFileAsync('security', commands.read, { encoding: 'utf8', timeout });
+      if (stdout.trimEnd() === value) return;
+      break;
+    } catch {
+      if (!item.requiredFile) break; // Staging must be confirmed before moving an active slot.
+      if (attempt === 1) unconfirmedRenewal();
+    }
+  }
+  throw new Error('Could not confirm the saved Mac login.');
+}
+
 /** Default store: macOS keychain, else a per-config-home credentials file. */
 export const defaultCredentialStore: CredentialStore = {
   read(configHome: string): string | null {
@@ -291,21 +333,12 @@ export const defaultCredentialStore: CredentialStore = {
   write(configHome: string, rawJson: string): boolean {
     if (process.platform === 'darwin') {
       try {
-        execFileSync(
-          'security',
-          [
-            'add-generic-password',
-            '-U', // update the existing entry in place
-            '-a',
-            claudeKeychainAccount(),
-            '-s',
-            claudeCredentialService(configHome),
-            '-w',
-            rawJson,
-          ],
-          { stdio: ['ignore', 'ignore', 'ignore'], timeout: KEYCHAIN_TIMEOUT_MS },
-        );
-        return true;
+        const item = renewalItem(configHome);
+        const commands = credentialCommands(item.service, resolveMacTarget(item), rawJson);
+        withSyncOp(() => execFileSync('security', commands.save, { stdio: 'ignore', timeout: KEYCHAIN_TIMEOUT_MS }));
+        return withSyncOp(() => execFileSync('security', commands.read, {
+          encoding: 'utf8', timeout: KEYCHAIN_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'],
+        })).trimEnd() === rawJson;
       } catch {
         return false; // @silent-fallback-ok: keychain write failed / timeout → caller falls to needs-reauth
       }
@@ -325,25 +358,13 @@ export const defaultCredentialStore: CredentialStore = {
    * same false-on-error semantics. Lets the refresh write yield a slow `securityd` instead of freezing
    * the loop — the write half of the read-merge-write the QuotaPoller's refresher runs per cycle.
    */
-  async writeAsync(configHome: string, rawJson: string): Promise<boolean> {
+  async writeAsync(configHome: string, rawJson: string): Promise<boolean | 'unconfirmed'> {
     if (process.platform === 'darwin') {
       try {
-        await execFileAsync(
-          'security',
-          [
-            'add-generic-password',
-            '-U', // update the existing entry in place
-            '-a',
-            claudeKeychainAccount(),
-            '-s',
-            claudeCredentialService(configHome),
-            '-w',
-            rawJson,
-          ],
-          { timeout: KEYCHAIN_TIMEOUT_MS },
-        );
+        await saveMacCredential(renewalItem(configHome), rawJson, KEYCHAIN_TIMEOUT_MS);
         return true;
-      } catch {
+      } catch (error) {
+        if (error instanceof UnconfirmedRenewal) return 'unconfirmed';
         return false; // @silent-fallback-ok: keychain write failed / timeout → caller falls to needs-reauth
       }
     }
@@ -512,7 +533,7 @@ export async function refreshClaudeToken(
       ? store.writeAsync(configHome, JSON.stringify(updatedRaw))
       : store.write(configHome, JSON.stringify(updatedRaw)),
   );
-  if (!writeOutcome.ran) {
+  if (!writeOutcome.ran || writeOutcome.value === 'unconfirmed') {
     return { ok: false, reason: 'write-skipped' };
   }
   if (!writeOutcome.value) {

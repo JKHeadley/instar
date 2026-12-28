@@ -63,8 +63,9 @@
  * through `redactToken` before it reaches any persisted/served/notified surface.
  */
 
+import { resolveMacTargetAsync } from './macKeychainTarget.js';
 import { execFile } from 'node:child_process';
-import { credentialSlotKey, claudeCredentialService, claudeKeychainAccount, readClaudeKeychainItem, expandHome, type ClaudeOauth } from './OAuthRefresher.js';
+import { saveMacCredential, credentialSlotKey, claudeCredentialService, claudeKeychainAccount, readClaudeKeychainItem, expandHome, type ClaudeOauth } from './OAuthRefresher.js';
 import type { CredentialWriteFunnel } from './CredentialWriteFunnel.js';
 import type { CredentialLocationLedger } from './CredentialLocationLedger.js';
 import { redactToken } from '../monitoring/CredentialProvider.js';
@@ -105,31 +106,17 @@ export const defaultKeychainExec: KeychainCredentialExec = {
     return readClaudeKeychainItem(service, SECURITY_CALL_TIMEOUT_MS, 'before-write');
   },
   writeService(service: string, rawJson: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-      try {
-        execFile(
-          'security',
-          ['add-generic-password', '-U', '-a', claudeKeychainAccount(), '-s', service, '-w', rawJson],
-          { timeout: SECURITY_CALL_TIMEOUT_MS },
-          (err) => (err ? reject(err) : resolve()),
-        );
-      } catch (err) {
-        reject(err as Error);
-      }
-    });
+    return saveMacCredential({ service, account: claudeKeychainAccount(), legacy: true }, rawJson, SECURITY_CALL_TIMEOUT_MS);
   },
-  deleteService(service: string): Promise<void> {
-    return new Promise((resolve) => {
-      try {
-        execFile(
-          'security',
-          ['delete-generic-password', '-s', service],
-          { timeout: SECURITY_CALL_TIMEOUT_MS },
-          () => resolve(), // delete is best-effort: a missing entry is success (idempotent cleanup)
-        );
-      } catch {
-        resolve(); // @silent-fallback-ok: spawn failed on a best-effort delete → leave the (harmless, disjoint) staging entry for the boot-recovery orphan sweep
-      }
+  async deleteService(service: string): Promise<void> {
+    const target = await resolveMacTargetAsync({ service, account: claudeKeychainAccount(), legacy: true }, SECURITY_CALL_TIMEOUT_MS);
+    if (!target.exists) return;
+    return new Promise((resolve, reject) => {
+      execFile('security', ['delete-generic-password', '-s', service, '-a', target.account, target.file],
+        { timeout: SECURITY_CALL_TIMEOUT_MS }, error => {
+          if (!error || error.code === 44) resolve();
+          else reject(new Error('Could not remove the Mac login entry.'));
+        });
     });
   },
 };
@@ -406,13 +393,13 @@ export class CredentialSwapExecutor {
         if ('unavailable' in retainedAfter || retainedAfter.accountId !== accountId || impostorAfter !== null) {
           await this.keychain.writeService(claudeCredentialService(impostorSlot), blob.raw);
           this.ledger.appendJournal({ op: 'swap', phase: 'aborted', slots: [impostorSlot, retainedSlot], detail: `swapId=${swapId} duplicate-vacate restored-after-failed-verify` });
-          await this.keychain.deleteService(staging);
+          await this.cleanupStaging(staging);
           this.ledger.quarantineSlot(impostorSlot, 'duplicate vacate post-write verification failed');
           return { outcome: 'quarantined', reason: 'duplicate vacate post-write verification failed; impostor restored and quarantined', swapId, quarantinedSlots: [impostorSlot] } as SwapResult;
         }
         this.ledger.quarantineSlot(impostorSlot, `duplicate of ${accountId} vacated; owner re-login slot`);
         this.ledger.appendJournal({ op: 'swap', phase: 'done', slots: [impostorSlot, retainedSlot], detail: `swapId=${swapId} duplicate-vacated account=${accountId}` });
-        await this.keychain.deleteService(staging);
+        await this.cleanupStaging(staging);
         this.notifySlotsChanged([impostorSlot, retainedSlot]);
         this.audit(swapId, 'duplicate-vacated', impostorSlot, retainedSlot, `account=${accountId}`);
         featureEvidence.record('subscriptionPool.credentialRepointing', { kind: 'fired', reason: 'duplicate-vacated', context: { swapId, slotA: impostorSlot, slotB: retainedSlot, dryRun: false } });
@@ -672,9 +659,9 @@ export class CredentialSwapExecutor {
       // Both slots still correct → delete staging, journal `done`. Staging is the heal source ONLY
       // through this point (retaining it past `done` would orphan it; the sweep predicate protects
       // any non-`done` row).
-      await this.keychain.deleteService(staging);
+      const cleared = await this.cleanupStaging(staging);
       this.ledger.appendJournal({ op: 'swap', phase: 'done', slots: [slotA, slotB], detail: `swapId=${swapId} reverified` });
-      this.audit(swapId, 'done', slotA, slotB, 'delayed re-verify passed; staging deleted');
+      this.audit(swapId, 'done', slotA, slotB, cleared ? 'delayed re-verify passed; staging deleted' : 'delayed re-verify passed; staging removal unconfirmed');
     }
   }
 
@@ -780,7 +767,7 @@ export class CredentialSwapExecutor {
         this.ledger.quarantineSlot(slotA, 'boot-recovery: duplicate-vacate restore unverified');
         return;
       }
-      await this.keychain.deleteService(staging);
+      await this.cleanupStaging(staging);
       this.ledger.appendJournal({ op: 'swap', phase: 'aborted', slots: entry.slots, detail: `swapId=${entry.swapId} duplicate-vacate recovered-restored` });
       this.audit(entry.swapId, 'duplicate-vacate-recovered', slotA, slotB, `account=${restored.accountId}`);
       return;
@@ -796,7 +783,7 @@ export class CredentialSwapExecutor {
     }
     if (allConfirmed) {
       // Both slots carry a confirmable tenant → the exchange is coherent; clean up staging + close.
-      await this.keychain.deleteService(staging);
+      await this.cleanupStaging(staging);
       this.ledger.appendJournal({ op: 'swap', phase: 'done', slots: entry.slots, detail: `swapId=${entry.swapId} recovered` });
       this.audit(entry.swapId, 'recovered', slotA, slotB, 'boot-recovery confirmed both slots');
     } else {
@@ -828,10 +815,26 @@ export class CredentialSwapExecutor {
       if (!service.startsWith(STAGING_SERVICE_PREFIX)) continue;
       const id = service.slice(STAGING_SERVICE_PREFIX.length);
       if (inFlightIds.has(id)) continue;
-      await this.keychain.deleteService(service);
-      deleted.push(service);
+      if (await this.cleanupStaging(service)) deleted.push(service);
     }
     return deleted;
+  }
+
+  private async cleanupStaging(service: string): Promise<boolean> {
+    try {
+      await this.keychain.deleteService(service);
+      return true;
+    } catch {
+      // @silent-fallback-ok: Retry removal once before reporting a possible leftover copy.
+      try {
+        await this.keychain.deleteService(service);
+        return true;
+      } catch {
+        // @silent-fallback-ok: Warn and return the unconfirmed cleanup so swap bookkeeping can finish.
+        console.warn('A temporary copy of the login may remain after two attempts to remove it.');
+        return false;
+      }
+    }
   }
 
   // ── Blob read + validation ────────────────────────────────────────────────────────────────────

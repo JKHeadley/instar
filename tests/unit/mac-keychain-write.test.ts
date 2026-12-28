@@ -10,19 +10,23 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 it('passes only options in argv and confirms the exact secret through fresh readback', () => {
   const key = Buffer.alloc(32, 7);
   const encoded = key.toString('base64');
-  const run = vi.fn((_binary: string, args: string[]) => (args[0] === 'default-keychain' ? `    "${process.execPath}"\n` : ''));
+  const run = vi.fn((_binary: string, args: string[]) => {
+    if (args[0] === 'find-generic-password') throw Object.assign(new Error('missing'), { status: 44 });
+    return args[0] === 'default-keychain' ? `    "${process.execPath}"\n` : '';
+  });
   const read = vi.fn().mockReturnValueOnce(Buffer.alloc(32, 1)).mockReturnValueOnce(Buffer.from(key));
   const exec = run as unknown as typeof execFileSync;
   expect(writeMacKeychainKey(exec, read, 'fixture-service', 'fixture account', key)).toBe(false);
   expect(writeMacKeychainKey(exec, read, 'fixture-service', 'fixture account', key)).toBe(true);
   expect(read).toHaveBeenCalledTimes(2);
   const stores = (run.mock.calls as unknown as Array<[string, string[], { input: string; stdio: string[]; timeout: number; killSignal: string }]>)
-    .filter(([, args]) => args[0] !== 'default-keychain');
+    .filter(([, args]) => args[0] === '-q');
   expect(stores).toHaveLength(2);
   for (const [binary, args, options] of stores) {
     expect(binary).toBe('/usr/bin/security');
     expect(args).toEqual(['-q', '-i']);
-    expect(options.input).toContain(encoded);
+    expect(options.input.includes(encoded)).toBe(true);
+    expect(options.input.endsWith(` "${process.execPath}"\n`)).toBe(true);
     expect(options.stdio).toEqual(['pipe', 'ignore', 'ignore']);
     expect(options.timeout).toBe(5000);
     expect(options.killSignal).toBe('SIGKILL');
@@ -35,13 +39,15 @@ it.each<[string, () => string]>([
   ['a default keychain that is a folder', () => '    "/"\n'],
 ])('stores nothing with %s, so macOS opens no dialog', (_case, answer) => {
   const asked: string[] = [];
-  const run = vi.fn((_binary: string, args: string[]) => { asked.push(args[0]); return args[0] === 'default-keychain' ? answer() : ''; });
+  const run = vi.fn((_binary: string, args: string[]) => { asked.push(args[0]);
+    if (args[0] === 'find-generic-password') throw Object.assign(new Error('missing'), { status: 44 });
+    return args[0] === 'default-keychain' ? answer() : ''; });
   const key = Buffer.alloc(32, 7);
   let stored = false;
   // Both callers treat a throw and `false` alike: the store was refused.
   try { stored = writeMacKeychainKey(run as unknown as typeof execFileSync, () => key, 'fixture-service', 'fixture account', key); } catch { /* refused */ }
   expect(stored).toBe(false);
-  expect(asked).toEqual(['default-keychain']);
+  expect(asked).toEqual(['find-generic-password', 'default-keychain']);
 });
 
 it('refuses command delimiters, control characters, oversized input and invalid key length', () => {

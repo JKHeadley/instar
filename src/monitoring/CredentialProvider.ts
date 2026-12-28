@@ -8,6 +8,8 @@
  * Part of the Instar Quota Migration spec (Phase 1).
  */
 
+import { resolveMacTarget, quotedKeychainField } from '../core/macKeychainTarget.js';
+import { withSyncOp } from '../core/InFlightSyncOpMarker.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,7 +20,7 @@ import {
   type CredentialWriteFunnel,
   type FunnelResult,
 } from '../core/CredentialWriteFunnel.js';
-import { credentialSlotKey, claudeKeychainAccount, readClaudeKeychainItem, readClaudeKeychainItemSync } from '../core/OAuthRefresher.js';
+import { credentialSlotKey, claudeKeychainAccount, readClaudeKeychainItem } from '../core/OAuthRefresher.js';
 
 // ── Interfaces ──────────────────────────────────────────────────────
 
@@ -124,13 +126,18 @@ export class KeychainCredentialProvider implements CredentialProvider {
   }
 
   async writeCredentials(creds: ClaudeCredentials): Promise<void> {
-    // Read existing data to preserve non-credential fields
+    const target = resolveMacTarget({ service: KEYCHAIN_SERVICE, account: this.keychainAccount, legacy: true });
+    const read = () => withSyncOp(() => execFileSync('security', [
+      'find-generic-password', '-a', target.account, '-s', KEYCHAIN_SERVICE, '-w', target.file,
+    ], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] }).trimEnd());
     let existingData: Record<string, unknown> = {};
-    try {
-      const result = readClaudeKeychainItemSync(KEYCHAIN_SERVICE, 10000, 'before-write');
-      if (result) existingData = JSON.parse(result.trim());
-    } catch {
-      // @silent-fallback-ok — no existing Keychain entry; start fresh
+    if (target.exists) {
+      try {
+        existingData = JSON.parse(read());
+        if (!existingData || typeof existingData !== 'object' || Array.isArray(existingData)) throw new Error();
+      } catch {
+        throw new Error('Could not read the existing Mac login. It was left untouched.');
+      }
     }
 
     const newData = {
@@ -146,23 +153,25 @@ export class KeychainCredentialProvider implements CredentialProvider {
 
     const jsonStr = JSON.stringify(newData);
     const hexStr = Buffer.from(jsonStr).toString('hex');
-    execFileSync('security', ['-i'], {
-      input: `add-generic-password -U -a "${this.keychainAccount}" -s "${KEYCHAIN_SERVICE}" -X "${hexStr}"\n`,
-      encoding: 'utf-8',
-      timeout: 10000,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    const input = `add-generic-password -U -a ${quotedKeychainField(target.account)} -s "${KEYCHAIN_SERVICE}" -X "${hexStr}" ${quotedKeychainField(target.file)}\n`;
+    if (Buffer.byteLength(input) > 4000) throw new Error('The Mac login is too long for a safe update.');
+    try {
+      withSyncOp(() => execFileSync('security', ['-i'], {
+        input, encoding: 'utf8', timeout: 10000, stdio: ['pipe', 'ignore', 'ignore'],
+      }));
+      if (read() === jsonStr) return;
+    } catch {
+      throw new Error('Could not save or check the Mac login.');
+    }
+    throw new Error('Could not confirm the saved Mac login.');
   }
 
   async deleteCredentials(_email: string): Promise<void> {
-    try {
-      execFileSync(
-        'security',
-        ['delete-generic-password', '-s', KEYCHAIN_SERVICE],
-        { encoding: 'utf-8', timeout: 10000, stdio: ['pipe', 'pipe', 'pipe'] }
-      );
-    } catch {
-      // @silent-fallback-ok — Keychain entry already deleted or never existed
+    const target = resolveMacTarget({ service: KEYCHAIN_SERVICE, account: this.keychainAccount, legacy: true });
+    if (target.exists) {
+      withSyncOp(() => execFileSync('security', [
+        'delete-generic-password', '-s', KEYCHAIN_SERVICE, '-a', target.account, target.file,
+      ], { timeout: 10000, stdio: 'ignore' }));
     }
   }
 }

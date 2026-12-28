@@ -332,13 +332,14 @@ describe('GlobalSecretStore keychain generation guard', () => {
       if (cmd === '/usr/bin/security' && a[0] === 'find-generic-password') {
         const account = a[a.indexOf('-a') + 1];
         const found = entries.get(account);
-        if (!found) throw new Error('not found');
+        if (!found) throw Object.assign(new Error('not found'), { status: 44 });
+        if (!a.includes('-w')) return `keychain: "${process.execPath}"`;
         return found.toString('base64');
       }
       if (cmd === '/usr/bin/security' && a[0] === 'default-keychain') return `    "${process.execPath}"\n`;
       if (cmd === '/usr/bin/security' && a.join(' ') === '-q -i') {
         const input = String(opts?.input ?? '');
-        const parsed = /^add-generic-password -U -s "[^"]+" -a "([^"]+)" -w ([A-Za-z0-9+/=]+)\n$/.exec(input);
+        const parsed = /^add-generic-password -s "[^"]+" -a "([^"]+)" -w ([A-Za-z0-9+/=]+) "[^"]+"\n$/.exec(input);
         if (!parsed) throw new Error('unsupported keychain input');
         entries.set(parsed[1], Buffer.from(parsed[2], 'base64'));
         return '';

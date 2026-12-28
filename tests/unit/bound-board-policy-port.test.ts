@@ -76,6 +76,17 @@ describe('build: the card names exactly the waiting inward agent cards', () => {
     expect(u.workable(u.card())).toBe(true);
     expect(u.workable(u.card({ outward: true }))).toBe(false);
   });
+  it('evidence from before the board-wide approval does not close a card it releases', async () => {
+    const t = rig(); const id = t.card({ recommendation: 'Keep them short.', whyYou: 'You know the readers.' });
+    expect(t.svc.addEvidence(AGENT, id, { itemId: 'd1', text: 'read the old notes' }).ok).toBe(true);
+    const r = t.port.build(FACTS); if (!r.ok) throw new Error(r.message);
+    t.tick();
+    expect((await t.port.apply(r.change, { requestId: 'r1', consumptionId: 'c1' })).ok).toBe(true);
+    expect(t.workable(id)).toBe(true);
+    expect(t.svc.claimDone(AGENT, id)).toMatchObject({ ok: false, error: 'result-not-recorded' });
+    expect(t.svc.addEvidence(AGENT, id, { itemId: 'd1', text: 'rewrote the notes' }).ok).toBe(true);
+    expect(t.svc.claimDone(AGENT, id).ok).toBe(true);
+  });
   it('clamps the window to the ceiling', () => {
     const t = rig(); t.card();
     expect(t.port.build({ ...FACTS, ttlMinutes: 99_999 }).ok).toBe(true);

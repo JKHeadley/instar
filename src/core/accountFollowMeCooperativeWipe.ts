@@ -27,7 +27,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
-import { claudeCredentialService, expandHome } from './OAuthRefresher.js';
+import { resolveMacTarget } from './macKeychainTarget.js';
+import { withSyncOp } from './InFlightSyncOpMarker.js';
+import { claudeKeychainAccount, claudeCredentialService, expandHome } from './OAuthRefresher.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
 import { agySlotFolderOf } from '../providers/adapters/antigravity-cli/config.js';
 
@@ -157,10 +159,14 @@ function defaultDeleteSlot(args: { configHome: string; framework: string; narrow
   if (args.framework === 'claude-code') {
     try {
       const service = claudeCredentialService(args.configHome);
-      execFileSync('security', ['delete-generic-password', '-s', service], {
-        timeout: 5_000,
-        stdio: 'ignore',
-      });
+      if (process.platform === 'darwin') {
+        const target = resolveMacTarget({ service, account: claudeKeychainAccount(), legacy: true });
+        if (target.exists) {
+          withSyncOp(() => execFileSync('security', [
+            'delete-generic-password', '-s', service, '-a', target.account, target.file,
+          ], { timeout: 5000, stdio: 'ignore' }));
+        }
+      }
     } catch {
       // @silent-fallback-ok: a missing keychain entry (or non-darwin) is a no-op; the directory
       // delete is the authoritative slot-gone signal, so this never flips the result false on its own.

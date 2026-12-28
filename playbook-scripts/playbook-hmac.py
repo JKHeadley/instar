@@ -23,6 +23,8 @@ Usage:
 """
 
 import hashlib
+import re
+import tempfile
 import hmac as hmac_mod
 import json
 import os
@@ -38,53 +40,69 @@ KEY_VERSION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 def _run_security_cmd(args):
     cmd = ["/usr/bin/security"] + args
-    proc = subprocess.run(cmd, capture_output=True, text=True)
-    return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=None if "-w" in args else 10)
+        return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
+    except (OSError, subprocess.TimeoutExpired, UnicodeError):
+        return 1, "", ""
+
+
+def _versions():
+    try:
+        with open(KEY_VERSION_FILE, "r") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
 
 
 def _get_current_key_version():
-    if os.path.exists(KEY_VERSION_FILE):
-        with open(KEY_VERSION_FILE, "r") as f:
-            data = json.load(f)
-            return data.get("current_version", 1)
-    return 1
+    return _versions().get("current_version", 1)
 
 
-def _set_key_version(version, rotated_at=None):
-    data = {
-        "current_version": version,
-        "rotated_at": rotated_at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "version_history": [],
-    }
-    if os.path.exists(KEY_VERSION_FILE):
-        with open(KEY_VERSION_FILE, "r") as f:
-            existing = json.load(f)
-            data["version_history"] = existing.get("version_history", [])
-
-    data["version_history"].append({
-        "version": version,
-        "created_at": data["rotated_at"],
-    })
-
-    with open(KEY_VERSION_FILE, "w") as f:
+def _save_versions(data):
+    with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(KEY_VERSION_FILE), delete=False) as f:
         json.dump(data, f, indent=2)
         f.write("\n")
+    os.replace(f.name, KEY_VERSION_FILE)
+
+
+def _set_key_version(version, rotated_at=None, previous=None):
+    data = _versions()
+    data["current_version"] = version
+    data["rotated_at"] = rotated_at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    data.setdefault("version_history", []).append({
+        "version": version, "created_at": data["rotated_at"],
+    })
+    if previous is not None:
+        data["first_use_fallback"] = previous
+    _save_versions(data)
 
 
 def get_key(version=None):
-    if version is None:
+    current = version is None
+    if current:
         version = _get_current_key_version()
-
     account = f"{KEYCHAIN_ACCOUNT_PREFIX}{version}"
-    rc, stdout, stderr = _run_security_cmd([
+    rc, stdout, _ = _run_security_cmd([
         "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w",
     ])
-
-    if rc != 0:
-        print(f"Error: Key '{account}' not found in Keychain.", file=sys.stderr)
-        print(f"Run: python3 {__file__} init", file=sys.stderr)
+    valid = rc == 0 and re.fullmatch(r"[0-9a-fA-F]{64}", stdout)
+    if current:
+        data = _versions()
+        if data.get("current_version") == version and "first_use_fallback" in data:
+            prior = data.pop("first_use_fallback")
+            if not valid:
+                data["current_version"] = prior
+            _save_versions(data)
+            if not valid:
+                print("Could not read the new key. Instar restored the previous version.", file=sys.stderr)
+                sys.exit(1)
+        if data.get("current_version", 1) != version:
+            print("The active playbook version changed. Try again.", file=sys.stderr)
+            sys.exit(1)
+    if not valid:
+        print("Could not read the playbook key. Check keychain access and try again.", file=sys.stderr)
         sys.exit(1)
-
     return bytes.fromhex(stdout)
 
 
@@ -93,16 +111,16 @@ def get_key(version=None):
 KEYCHAIN_STDIN_MAX_LINE = 4096
 
 
-def _keychain_add_line(service, account, secret):
+def _keychain_add_line(service, account, secret, target):
     """The one `security -i` input line that adds the key, never trusting any app (-T "").
 
     SEC-171: the key goes on standard input, hex-encoded behind -X (the same bytes -w stored), never in the
     process arguments, which `ps` shows to every account on the Mac.
     """
-    for name in (service, account):
+    for name in (service, account, target):
         if not name or any(c in name for c in '"\\$`') or any(ord(c) < 32 or ord(c) == 127 for c in name):
             raise ValueError("keychain name cannot be passed safely")
-    line = f'add-generic-password -s "{service}" -a "{account}" -X "{secret.encode("utf-8").hex()}" -T ""\n'
+    line = f'add-generic-password -s "{service}" -a "{account}" -X "{secret.encode("utf-8").hex()}" -T "" "{target}"\n'
     if len(line.encode("utf-8")) > KEYCHAIN_STDIN_MAX_LINE:
         raise ValueError("key too long for a safe stdin write")
     return line
@@ -110,15 +128,33 @@ def _keychain_add_line(service, account, secret):
 
 def store_key(key_hex, version):
     account = f"{KEYCHAIN_ACCOUNT_PREFIX}{version}"
-    _run_security_cmd(["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account])
+    rc, answer, _ = _run_security_cmd(["default-keychain"])
+    match = re.fullmatch(r'"(/[^"]+)"', answer)
+    if rc or not match or not os.path.isfile(match[1]):
+        print("Error storing key. No default keychain is available.", file=sys.stderr)
+        sys.exit(1)
+    target = match[1]
     try:
-        line = _keychain_add_line(KEYCHAIN_SERVICE, account, key_hex)
+        line = _keychain_add_line(KEYCHAIN_SERVICE, account, key_hex, target)
     except ValueError as e:
         print(f"Error storing key: {e}", file=sys.stderr)
         sys.exit(1)
-    proc = subprocess.run(["/usr/bin/security", "-i"], input=line, capture_output=True, text=True)
-    if proc.returncode != 0:
-        print(f"Error storing key: {proc.stderr.strip()}", file=sys.stderr)
+    query = ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account]
+    status = _run_security_cmd(query)[0]
+    if status != 44:
+        if status == 0 and version == 1:
+            print("An initial key exists. Restore the version record before using it. No key was replaced.", file=sys.stderr)
+        else:
+            print("Error storing key. The version already exists or could not be checked.", file=sys.stderr)
+        sys.exit(1)
+    try:
+        proc = subprocess.run(["/usr/bin/security", "-i"], input=line, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired, UnicodeError):
+        print("Error storing key. The keychain did not respond.", file=sys.stderr)
+        sys.exit(1)
+    # The creator is explicitly untrusted. Confirm presence only to avoid prompting.
+    if proc.returncode != 0 or _run_security_cmd(query + [target])[0] != 0:
+        print("Error storing key. Could not confirm the new entry.", file=sys.stderr)
         sys.exit(1)
 
 
@@ -175,6 +211,9 @@ def main():
     cmd = sys.argv[1]
 
     if cmd == "init":
+        if os.path.exists(KEY_VERSION_FILE):
+            print("The playbook has already been initialized.", file=sys.stderr)
+            sys.exit(1)
         version = 1
         key_hex = generate_key()
         store_key(key_hex, version)
@@ -216,10 +255,25 @@ def main():
 
     elif cmd == "rotate":
         old_v = _get_current_key_version()
-        new_v = old_v + 1
+        data = _versions()
+        if "first_use_fallback" in data:
+            print("Use the current playbook key before rotating it again.", file=sys.stderr)
+            sys.exit(1)
+        new_v = max([old_v] + [entry["version"] for entry in data.get("version_history", [])]) + 1
+        # An earlier add could have succeeded before confirmation or publication failed.
+        for _ in range(16):
+            rc, _, _ = _run_security_cmd(["find-generic-password", "-s", KEYCHAIN_SERVICE,
+                                          "-a", f"{KEYCHAIN_ACCOUNT_PREFIX}{new_v}"])
+            if rc == 44:
+                break
+            if rc != 0:
+                sys.exit("Could not check for a free playbook version.")
+            new_v += 1
+        else:
+            sys.exit("Could not find a free playbook version. Check the version history.")
         key_hex = generate_key()
         store_key(key_hex, new_v)
-        _set_key_version(new_v)
+        _set_key_version(new_v, previous=old_v)
         print(f"Rotated: v{old_v} -> v{new_v}")
         print("Old key retained. Re-sign all active manifest items with new key.")
 
@@ -244,4 +298,11 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    # Serialize the first-use decision with rotation, across CLI processes.
+    if sys.platform == "darwin":
+        import fcntl
+        with open(__file__, "rb") as script:
+            fcntl.flock(script, fcntl.LOCK_EX)
+            main()
+    else:
+        main()
