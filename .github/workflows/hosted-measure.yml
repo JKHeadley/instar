@@ -1,0 +1,52 @@
+# TRIAL, lives only on its own branch and is never merged. Every test file once without and once with the record of files read,
+# on the same machine, and then every case compared. Holds no secret and reports nothing to a pull request.
+name: Hosted measurements
+on:
+  push:
+    branches: ['echo/hosted-measure-*']
+permissions:
+  contents: read
+jobs:
+  measure:
+    name: part ${{ matrix.part }}
+    runs-on: ${{ matrix.part == 'mac' && 'macos-26' || 'ubuntu-latest' }}
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 9 # 20 machines run at once for this repository, and main's own checks go first
+      matrix:
+        part: [mac, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    env:
+      HEAD: 2b31b065471e474b63231b1c582ad13966e80aa4
+      BASE: f73fb1aaf8b4afbbaba802c766a5cbc3b86bbdb4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Keep the tools, then take the joined commit
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"; cp -R .github/hosted-measure "$RUNNER_TEMP/tools"
+          git checkout -q --detach "$HEAD"
+          git branch -f main "$BASE"; git update-ref refs/remotes/origin/main "$BASE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.14.1
+      - run: if [ "$RUNNER_OS" = macOS ]; then command -v tmux || HOMEBREW_NO_AUTO_UPDATE=1 brew install tmux; sw_vers; else bash .github/scripts/setup-ci-tmux.sh; fi
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm run build
+      - name: Both ways
+        env:
+          AUDIT_CHANGE_KIND: pull_request
+          AUDIT_CHANGE_BASE_SHA: f73fb1aaf8b4afbbaba802c766a5cbc3b86bbdb4
+          AUDIT_CHANGE_HEAD_SHA: 2b31b065471e474b63231b1c582ad13966e80aa4
+        run: bash "$RUNNER_TEMP/tools/pair.sh" ${{ matrix.part == 'mac' && '1 0' || format('{0} 16', matrix.part) }} "$RUNNER_TEMP/tools"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: all-${{ matrix.part }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
