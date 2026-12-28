@@ -41,6 +41,7 @@ describe('custom project apps wiring', () => {
     expect(src).toContain('paCustom.scheduleSettle();');
     // The row carries whether the app runs, and folds counts past three instead of cutting them (§3.3).
     expect(src).toContain('customApp: (appRef) => (_projectAppCustom ? customAppRow(_projectAppCustom, appRef) : null),');
+    expect(src).toContain('customAppsOf: (ck) => (_projectAppCustom?.apps() ?? []).filter((a) => a.conversationKey === ck)');
     expect(src).not.toMatch(/sum\.counts[^\n]*\.slice\(0, 3\)/);
     const rt = read('src/server/ProjectAppsRuntime.ts');
     expect(rt).toContain('runState: customAppRunState(src.servedVersion(a.appId).state)');

@@ -40,7 +40,7 @@ import { notificationStamper, responseNotificationStamper, withNotificationEnvel
 const stampNotification = notificationStamper('src/commands/server.ts');
 const stampReapNotification = notificationStamper('src/commands/server.ts', 'reap-notifier');
 const stampResponse = responseNotificationStamper('src/commands/server.ts');
-import { NotificationSelectivityGate, QuietRecordedError, requireTelegramDelivery, verifiedReplyEnvelope, verifiedJobEnvelope, notificationContext } from '../messaging/NotificationSelectivityGate.js';
+import { NotificationSelectivityGate, projectLinkEnvelope, QuietRecordedError, requireTelegramDelivery, verifiedReplyEnvelope, verifiedJobEnvelope, notificationContext } from '../messaging/NotificationSelectivityGate.js';
 import type { SelectivityConfig } from '../messaging/NotificationSelectivityGate.js';
 import { resolveFailureReplicationTransport, isFailureReplicationKindAllowed, filterFailureReplicationBatch } from '../core/FailureCalloutReplicatedStore.js';
 import { CHIEF_OF_STAFF_TOPIC_STATE_KEY } from '../messaging/ChiefOfStaffTopic.js';
@@ -34306,8 +34306,10 @@ export async function startServer(options: StartOptions): Promise<void> {
                   const t = topicOf(ck);
                   if (t === null || !paTelegram) return null;
                   return { platform: 'telegram', ops: {
-                    send: async (_ck, text) => {
-                      const r = await withNotificationEnvelope(stampNotification(), async () => paTelegram.sendToTopic(t, text, { silent: true }));
+                    send: async (_ck, text, ref) => {
+                      const requested = ref === 'builtin:maturation-board' || ref === 'builtin:project-metrics';
+                      const envelope = requested ? projectLinkEnvelope(t, text) : stampNotification();
+                      const r = await withNotificationEnvelope(envelope, async () => paTelegram.sendToTopic(t, text, { silent: true }));
                       const id = (r as { messageId?: unknown }).messageId;
                       return typeof id === 'number' && id > 0 ? String(id) : null;
                     },
@@ -34319,6 +34321,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 builtinAvailable: (appId) => appId === 'maturation-board' && isMaturationBoardEnabled(config),
                 // Part 2: a custom app by its ref (null when custom apps are off or there is no such app).
                 customApp: (appRef) => (_projectAppCustom ? customAppRow(_projectAppCustom, appRef) : null),
+                customAppsOf: (ck) => (_projectAppCustom?.apps() ?? []).filter((a) => a.conversationKey === ck).map((a) => `custom:${a.appId}`),
                 log: (entry) => {
                   projectAppsLog(config.stateDir, entry);
                   // The maturation ladder's evidence (src/data/feature-ladders.json → projectApps.builtin).
