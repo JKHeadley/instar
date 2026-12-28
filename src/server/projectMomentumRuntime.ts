@@ -472,7 +472,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   const { priorityCardOps } = await import('./momentumPriorityCard.js');
   const { readPurposeReview } = await import('../core/MomentumPurposeReview.js');
   const { foldProjectMomentum } = await import('../core/ProjectMomentumFold.js');
-  const { latestFreshness } = await import('../core/MomentumCaptureService.js');
+  const { latestFreshness, momentumRetryObservation } = await import('../core/MomentumCaptureService.js');
   const pacific = (fmt: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-CA', { timeZone: (d.config as { timezone?: string }).timezone || 'America/Los_Angeles', ...fmt });
   const suggestions = new MomentumPrioritySuggestionService({
     enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
@@ -559,8 +559,11 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     if (!pmOn()) return null;
     const r = union();
     if (!r.complete) return 'unknown';
-    if (!enrolledKeys(r.entries, Date.now()).includes(key)) return d.enrollmentAbsenceConfirmed?.() ? null : 'unknown';
+    const now = Date.now();
+    if (!enrolledKeys(r.entries, now).includes(key)) return d.enrollmentAbsenceConfirmed?.() ? null : 'unknown';
+    const observation = momentumRetryObservation(r.entries, key, now);
     return {
+      ...(observation ? { observation } : {}),
       repeatWakeFloorHours: d.liveConfig.get<unknown>('projectMomentum.repeatWakeFloorHours', undefined),
       floorWakesPerWeek: d.liveConfig.get<unknown>('projectMomentum.floorWakesPerWeek', undefined),
       fixWakesPerWeek: d.liveConfig.get<unknown>('projectMomentum.fixWakesPerWeek', undefined),

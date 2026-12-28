@@ -45,7 +45,7 @@ afterAll(() => {
 const ASK = { recommendation: 'Venue A: closest to everyone.', whyYou: 'Only you know who is coming.' };
 const CARD = { title: 'Pick a venue', need: 'Choose one', doneWhen: [{ id: 'd1', text: 'Booked' }], outward: false, ...ASK };
 
-function setup(opts: { testCaller?: (req: express.Request) => ResolvedCaller | null; specApprovalJudge?: WorkBoardRouteDeps['specApprovalJudge']; phoneOnlyCard?: (id: string) => boolean; phoneAsk?: WorkBoardRouteDeps['phoneAsk'] } = {}) {
+function setup(opts: { conversationAvailable?: WorkBoardRouteDeps['conversationAvailable']; testCaller?: (req: express.Request) => ResolvedCaller | null; specApprovalJudge?: WorkBoardRouteDeps['specApprovalJudge']; phoneOnlyCard?: (id: string) => boolean; phoneAsk?: WorkBoardRouteDeps['phoneAsk'] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'work-board-int-'));
   dirs.push(dir);
   fs.writeFileSync(path.join(dir, 'users.json'), JSON.stringify([{ id: 'justin', name: 'Justin', channels: [], permissions: ['user'] }, { id: 'adriana', name: 'Adriana', channels: [], permissions: ['user'] }]));
@@ -85,6 +85,7 @@ function setup(opts: { testCaller?: (req: express.Request) => ResolvedCaller | n
     ownerPersonKey: () => 'justin',
     requirePin: (req, res, message) => requirePin(req, res, { message }),
     displayName: (k) => (k === 'justin' ? 'Justin' : k),
+    conversationAvailable: opts.conversationAvailable,
     appendLine: async (_ck, _id, text) => { lines.push(text); },
     ensureConversation: async () => {}, removeConversation: async (ck) => { removed.push(ck); },
     behind: () => null, lastWrittenOn: () => null, repliedAfterQuestion: () => false, brokenAttachments: () => [], when: (iso) => iso,
@@ -503,6 +504,27 @@ describe('the page\'s sign-in instead of a PIN at every card', () => {
 });
 
 describe('visibility follows the card\'s conversation', () => {
+  it('returns only the exact card for a currently readable conversation and forgets it on revocation', async () => {
+    let shared = false, available = true;
+    const c = setup({
+      conversationAvailable: () => available,
+      testCaller: () => ({ kind: 'device', personKey: 'reader', isOwner: false, mayRead: () => shared }),
+    });
+    const source = 'ab028fff-e93b-4bde-8ec4-07a0cec130ba';
+    const made = c.svc.createCard({ kind: 'agent' }, { ...CARD, outward: true, source: { conversationKey: 'app:' + source, messageId: 'm1' } });
+    if (!made.ok) throw new Error('create');
+    const lookup = async (key: string) => (await request(c.app).get('/work-board').query({ forConversation: key }).set(bearer()).expect(200)).body;
+    expect(await lookup(made.conversationKey)).toEqual({});
+    shared = true;
+    expect(await lookup(source)).toEqual({});
+    expect(await lookup(made.conversationKey)).toEqual({ cardId: made.cardId, conversationKey: made.conversationKey });
+    available = false;
+    expect(await lookup(made.conversationKey)).toEqual({});
+    available = true;
+    shared = false;
+    expect(await lookup(made.conversationKey)).toEqual({});
+  });
+
   it('an unshared card is a 404 for a member; a shared one is readable without source or projectKey; an msp-style reader reads but cannot tap', async () => {
     const shared = new Set<string>();
     const c = setup({ testCaller: (req) => {

@@ -662,6 +662,23 @@ export function wakeBrief(ep: StopEpisode, wakeId: string, next?: { title: strin
   ].join(' ');
 }
 
+// The assessment and current wait coverage must agree on the same runnable step.
+// This reads the same enrollment snapshot as the pacing gate, even before the Chief has a verdict.
+export function momentumRetryObservation(entries: ReadonlyArray<MomentumUnionEntry>, key: string, now: number) {
+  const fresh = latestFreshness(entries, key);
+  if (!fresh || typeof fresh.at !== 'number') return undefined;
+  const ids = new Set(Array.isArray(fresh.stalledNodes) ? fresh.stalledNodes : []);
+  const step = fresh.verdict === 'stalled' && foldProjectMomentum(key, entries, now).nodes.find(n =>
+    ids.has(n.nodeId) && readyContinuationStep(n));
+  const current = now >= fresh.at && now - fresh.at <= FRESH_FOR_WAKE_MS;
+  return {
+    at: fresh.at,
+    state: fresh.verdict === 'stalled' && !step ? 'waiting' as const :
+      step && current ? 'stalled' as const : 'other' as const,
+    reason: step ? 'Momentum found no verified change on the runnable step “' + step.title.slice(0, 180) + '”.' : '',
+  };
+}
+
 function readyContinuationStep(node: FoldedNode): boolean {
   return node.runnable && node.dependenciesMet && !node.inCycle &&
     !node.heldByWait && !node.heldUnjudged && !node.idleNotReal;

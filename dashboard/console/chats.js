@@ -1276,10 +1276,12 @@ class ChatsPage {
     v.replyPreviews = new Map();
     v.pinBar = this.pinBar(v);
     v.appStrip = el('div', { class: 'chat-appstrip', hidden: true });
+    v.cardSlot = el('div', { hidden: true });
     v.projectOpen = el('a', { class: 'btn-quiet btn-inline chat-open-project-in-chat', href: '#', text: 'Open project', hidden: true, 'aria-label': 'Open project' });
     v.liveSession = el('p', { class: 'card-line chat-muted chat-live-session', role: 'status', hidden: true });
     setKids(this.viewEl, el('div', { class: 'chat-open' },
       el('div', { class: 'chat-bar' }, back, el('div', { class: 'chat-titles' }, title, el('p', { class: 'chat-sub', text: row ? row.kindLabel : ({ app: 'App', telegram: 'Telegram', slack: 'Slack' })[ref.kind] }), v.projectOpen), menu),
+      v.cardSlot,
       v.appStrip, v.liveSession, v.pinBar, v.paused, v.sourceNotice, v.since, v.earlier, v.msgs, v.newMessages, this.composer(v), v.statusLine));
     this.pageEl.classList.add('has-open');
     this.paintList();
@@ -1412,6 +1414,31 @@ class ChatsPage {
     }
   }
 
+  // Only a fresh local history request can start this lookup. Saved and peer snapshots cannot.
+  async updateCardLink(v, history) {
+    const generation = v.cardGeneration = (v.cardGeneration || 0) + 1;
+    if (history?.conversationKey !== v.ref.id || !Array.isArray(history.messages) || !this.ctx.get) {
+      v.cardSlot.hidden = true;
+      v.cardSlot.replaceChildren();
+      return;
+    }
+    const record = this.device.record;
+    const result = await this.ctx.get('/work-board?forConversation=' + encodeURIComponent(v.ref.id)).catch(() => null);
+    if (!this.live || !v.live || this.view !== v || v.cardGeneration !== generation || this.device.record !== record) return;
+    // Keep a previously verified link through a temporary outage, never through a refusal.
+    if (!result?.ok && ![401, 403, 404, 410].includes(result?.status) && result?.reason !== 'not signed in') return;
+    const card = result?.ok && result.data;
+    if (card?.conversationKey !== v.ref.id || typeof card.cardId !== 'string' || !/^wc_[0-9a-f]{16}$/.test(card.cardId)) {
+      v.cardSlot.hidden = true;
+      v.cardSlot.replaceChildren();
+      return;
+    }
+    if (v.cardSlot.firstChild?.getAttribute('href') === '#/work/board?card=' + card.cardId) return;
+    v.cardSlot.hidden = false;
+    v.cardSlot.replaceChildren(el('a', { class: 'btn-quiet btn-inline chat-open-card',
+      href: '#/work/board?card=' + card.cardId, text: 'Open card' }));
+  }
+
   /** Initial, retry, focus and scheduled reads of one view/path share one signed request. */
   readHistory(v, path) {
     if (!v.historyReads) v.historyReads = new Map();
@@ -1432,6 +1459,9 @@ class ChatsPage {
     const historyVersion = v.historyVersion || 0;
     const r = await send();
     if (!this.live || !v.live || this.view !== v || r.gone) return { ...r, gone: true, ok: false };
+    if (v.ref.kind === 'app' && ([401, 403, 404, 410].includes(r.status) || (r.ok && !events && !path.includes('before=')))) {
+      void this.updateCardLink(v, r.ok ? r.data : null);
+    }
     if ([401, 403, 410].includes(r.status)) {
       this.saved.end(true);
       return r;

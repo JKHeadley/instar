@@ -720,26 +720,30 @@ function checkRow(text, status, extra = []) {
 /** The card's conversation as a chat: read here with the page's own sign-in; replies go through the full conversation. */
 function conversationPanel(card) {
   if (!card.conversationKey || card.conversationAvailable === false) return null;
+  const path = messagesPathOf({ conversationKey: card.conversationKey });
+  if (!readFn || !path || messagesPathOf(card) !== path) return null;
+  const slot = el('div', { hidden: true });
   const href = hashFor({ kind: 'app', id: card.conversationKey });
-  const list = el('ol', { class: 'wc-chat-list', 'aria-live': 'polite' }, el('li', { class: 'wc-chat-empty', text: 'Loading the conversation…' }));
+  const list = el('ol', { class: 'wc-chat-list', 'aria-live': 'polite' });
   const panel = el('aside', { class: 'wc-chat', 'aria-label': 'Conversation' },
     el('div', { class: 'wc-chat-head' },
       el('h3', { class: 'wc-label', text: 'Conversation' }),
       el('a', { class: 'wc-chat-open', href, text: 'Open full conversation', onclick: () => closeSheet() })),
     list,
     el('a', { class: 'btn-quiet btn-inline wc-chat-reply', href, text: 'Reply in the conversation', onclick: () => closeSheet() }));
-  const path = messagesPathOf(card);
-  if (!path || !readFn) { setKids(list, el('li', { class: 'wc-chat-empty', text: 'Open the full conversation to read and reply.' })); return panel; }
-  Promise.resolve(readFn(path)).then((r) => {
-    const lines = r && r.ok ? chatLines(r.data) : null;
+  Promise.resolve(readFn(path)).catch(() => null).then((r) => {
+    if (!slot.isConnected || [401, 403, 404, 410].includes(r?.status) || r?.reason === 'not signed in') return;
+    if (r?.ok && r.data?.conversationKey !== card.conversationKey) return;
+    const lines = r?.ok ? chatLines(r.data) : null;
+    slot.replaceWith(panel);
     if (!lines) { setKids(list, el('li', { class: 'wc-chat-empty', text: 'The conversation could not be read here. Open the full conversation to see it.' })); return; }
     if (!lines.length) { setKids(list, el('li', { class: 'wc-chat-empty', text: 'No messages yet. Ask the agent about this card in its conversation.' })); return; }
     setKids(list, lines.map((m) => el('li', { class: `wc-msg wc-msg-${m.who}`, 'data-message': m.id },
       el('div', { class: 'wc-msg-meta' }, el('span', { class: 'wc-msg-name', text: m.name }), m.at ? el('span', { class: 'wc-msg-at', text: whenWords(m.at) }) : null),
       el('p', { class: 'wc-msg-text', text: m.text }))));
     list.scrollTop = list.scrollHeight;
-  }).catch(() => setKids(list, el('li', { class: 'wc-chat-empty', text: 'The conversation could not be read here. Open the full conversation to see it.' })));
-  return panel;
+  });
+  return slot;
 }
 
 // ── the need: light Markdown through the sanitizer ────────────────────────

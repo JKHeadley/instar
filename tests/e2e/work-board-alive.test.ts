@@ -249,6 +249,8 @@ describe('Work Board E2E (feature is alive)', () => {
       expect(id).toMatch(/^wc_[0-9a-f]{16}$/);
       expect(created.body.card.status).toBe('needs-approval');
       expect(rig.conversations.has(created.body.conversationKey)).toBe(true);
+      const linked = await request(app).get('/work-board').query({ forConversation: created.body.conversationKey }).set(auth()).expect(200);
+      expect(linked.body).toEqual({ cardId: id, conversationKey: created.body.conversationKey });
 
       // The source projection is mounted on the actual production server, not a test-only route.
       const source = await request(app).get('/work-board?sourceConversationKey=telegram%3A42').set(auth());

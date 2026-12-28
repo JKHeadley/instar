@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MomentumCaptureService, MomentumWakeService, sourceProgressed, authorToken, linkedSources, openEpisode, latestFreshness, wakeBrief, claimVerdict, boundSourceId, MAX_WAKE_ATTEMPTS, linkedChangeKey, unlinkedActivity, type CaptureRecord, type CaptureDeps, type WakeDeps } from '../../src/core/MomentumCaptureService.js';
+import { MomentumCaptureService, MomentumWakeService, sourceProgressed, authorToken, linkedSources, openEpisode, latestFreshness, momentumRetryObservation, wakeBrief, claimVerdict, boundSourceId, MAX_WAKE_ATTEMPTS, linkedChangeKey, unlinkedActivity, type CaptureRecord, type CaptureDeps, type WakeDeps } from '../../src/core/MomentumCaptureService.js';
 import { MomentumTurnEndQueue } from '../../src/core/MomentumTurnEndQueue.js';
 import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
 
@@ -791,4 +791,14 @@ describe('S12b N2: the resource references follow the S12b gate, carry-forward i
     await svc.reassess(KEY);
     expect([...s.written].reverse().find((w) => w.type === 'momentum-freshness')!.body).not.toHaveProperty('resourceRefs');
   });
+});
+
+it('checks the live stalled step again when a named wait arrives after assessment', () => {
+  const entries = [node({ title: 'Review sample' }), rec('momentum-freshness', { at: T0, conversationKey: KEY, verdict: 'stalled', stalledNodes: ['n1'] }, 'server')];
+  const live = momentumRetryObservation(entries, KEY, T0);
+  expect(live?.state).toBe('stalled');
+  expect(live?.reason).toContain('Review sample');
+  expect(momentumRetryObservation(entries, KEY, T0 + 16 * MIN)?.state).toBe('other');
+  entries.push(rec('momentum-wait', { conversationKey: KEY, waitId: 'w', objective: 'o', accountableParty: 'outside-party', reason: 'external', holds: ['n1'], evidence: [{ type: 'pr', ref: '1' }], reviewDeadline: '2026-12-01T00:00:00Z' }));
+  expect(momentumRetryObservation(entries, KEY, T0 + MIN)?.state).toBe('waiting');
 });

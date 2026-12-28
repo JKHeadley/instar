@@ -341,6 +341,105 @@ describe('ChiefOfStaffLoop — gates', () => {
 
 describe('ChiefOfStaffLoop — verdicts → actions (lease live)', () => {
   const live = (over: Partial<World> = {}) => { const w = world(over); bind(w); renew(w, T0 - H); return w; };
+
+  function stalledWorld() {
+    const w = live({ judge: { verdict: 'stalled', citedIds: ['run'], reason: 'No verified change' } });
+    const emit = w.j.emit('m_a');
+    const bindingHlc = boundProjects(w.j.entries)[0].binding.bindingHlc;
+    const notices: string[] = [];
+    const deps: Partial<ChiefOfStaffLoopDeps> = {
+      momentumPacing: () => ({}), momentumOwnedLocally: () => true,
+      journal: { emit, awaitDurable: async () => {}, loadUnion: () => w.j.entries.slice(), loadUnionComplete: () => w.j.entries.slice(), loadMomentumEvidence: () => w.j.entries.slice() },
+      sendStallToChief: async (text: string) => { notices.push(text); return true; },
+    };
+    const at = (h: number) => new Date(T0 + h * H).toISOString();
+    const check = (h: number, progress = false, verdict: 'stalled' | 'unknown' | 'drifting' | 'moving' = 'stalled') => emit('check:' + h, buildCheckEvent({ conversationKey: CK,
+      verdict: progress ? 'moving' : verdict, note: 'The review step has no accepted result.', evidenceHash: 'a'.repeat(64), evidenceIds: [], progressSeen: progress, machine: 'm_a', at: at(h) }));
+    function wake(s: number, h: number) {
+      const intentKey = CK + ':1:' + s;
+      const rec = { intentKey, writer: 'ownership-machine' as const, machine: 'm_a', at: at(h) };
+      emit(intentKey, buildIntent({ conversationKey: CK, action: 'restart-run', leaseEpoch: 1, sequence: s, claimedAt: at(h), machine: 'm_a', holderSignature: 's' }));
+      emit(intentKey + ':outcome:executing', buildOutcome({ ...rec, transition: 'executing', bindingHlc }));
+      emit(intentKey + ':outcome:started', buildOutcome({ ...rec, transition: 'started', runId: 'run-' + s }));
+    }
+    check(0); wake(1, 0);
+    return { w, deps, check, wake, notices, bindingHlc, at };
+  }
+  it('actually attempts a fourth wake on the two hour boundary without waiting for a daily check', async () => {
+    const { w, deps, wake } = stalledWorld();
+    wake(2, 0.5); wake(3, 1.5);
+    w.now = T0 + 3.5 * H - 1;
+    await loop(w, {}, deps).tick(); expect(w.claims).toHaveLength(0);
+    w.now++;
+    await loop(w, {}, deps).tick(); expect(w.claims).toHaveLength(1);
+  });
+  it('alerts only the Chief once at three delivered wakes across loop restarts and rearms after progress', async () => {
+    const { w, deps, check, wake, notices } = stalledWorld();
+    const tick = async (h: number) => { w.now = T0 + h * H; await loop(w, {}, deps).tick(); };
+    wake(2, 0.5); await tick(0.6); expect(notices).toHaveLength(0);
+    wake(3, 1.5); await tick(1.6); expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatch(/progress/i);
+    wake(4, 3.5); await tick(3.6); expect(notices).toHaveLength(1);
+    check(4, true); check(5); wake(5, 5); wake(6, 5.5); await tick(5.6); expect(notices).toHaveLength(1);
+    wake(7, 6.5); await tick(6.6); expect(notices).toHaveLength(2);
+    expect(w.notes.join(' ')).not.toMatch(/parked|without verified progress/i);
+    expect(w.immediates).toEqual([]);
+  });
+  it('keeps a stalled run through unknown, drifting and moving checks without asking the owner to unpark', async () => {
+    for (const verdict of ['unknown', 'drifting', 'moving'] as const) {
+      const { w, deps, check, wake } = stalledWorld();
+      wake(2, 0.5); wake(3, 1.5); wake(4, 3.5); check(4, false, verdict);
+      w.now = T0 + 4 * H;
+      const l = loop(w, {}, deps);
+      expect(l.projectsSummary()[0].parked).toBe(false);
+      await l.tick();
+      expect(w.notes.join(' ')).not.toMatch(/unpark/i);
+      check(5); w.now = T0 + 7.5 * H;
+      await loop(w, {}, deps).tick(); expect(w.claims).toHaveLength(1);
+      expect(loop(w, { restartProjects: [] }, deps).projectsSummary()[0].parked).toBe(true);
+    }
+  });
+  it('reserves the exact third wake before delivery and refuses an incomplete or stale takeover', async () => {
+    const { w, deps, wake } = stalledWorld();
+    wake(2, 0.5); wake(3, 1.5); w.now += 1.6 * H;
+    const keys: string[] = [];
+    let flushed = false;
+    const normal = deps.journal!;
+    const stale = w.j.entries.slice();
+    const sender = async (text: string, key: string) => {
+      keys.push(key);
+      if (flushed && text.includes('review step')) keys.push('reason and durable key');
+      throw new Error('crash after delivery');
+    };
+    const send = (complete: () => UnionEntry[] | null) => loop(w, {}, { ...deps, sendStallToChief: sender,
+      journal: { ...normal, loadUnion: () => stale, loadUnionComplete: complete, awaitDurable: async () => { flushed = true; } } }).tick();
+    await send(() => null); expect(keys).toEqual([]);
+    await send(() => w.j.entries.slice());
+    expect(keys).toEqual([expect.stringMatching(/^[a-f0-9]{64}$/), 'reason and durable key']);
+    await send(() => stale); await send(() => w.j.entries.slice());
+    expect(keys).toHaveLength(2);
+  });
+  it('uses live Momentum to time a delivered wake before the first useful Chief check', async () => {
+    const { w, deps, check, at } = stalledWorld();
+    check(0.1, false, 'unknown');
+    deps.momentumPacing = () => ({ observation: { state: 'stalled', at: w.now, reason: 'The review step has no accepted result.' } });
+    const l = loop(w, {}, deps);
+    w.now = T0 + H / 4;
+    expect(l.actionGate(CK).nextActionAllowedAt).toBe(at(0.5));
+    w.now += H / 4;
+    await l.tick();
+    expect(w.claims).toHaveLength(1);
+  });
+  it('keeps a named wait and an explicit pause ahead of a stalled retry', async () => {
+    const { w, deps, bindingHlc, at } = stalledWorld();
+    w.now += H;
+    await loop(w, {}, { ...deps, momentumFacet: () => ({ facet: 'all-held', coveredNodes: ['review'], uncoveredNodes: [] }) }).tick();
+    expect(checks(w).at(-1)).toBe('moving');
+    w.j.emit('m_a')('lc:pause', buildOwnerPauseEvent(CK, 'owner-pause', bindingHlc!, { who: 'owner:1', at: at(2), quote: 'pause', messageRef: 'telegram:1:2' }, 'a'.repeat(16)));
+    w.now += 30 * H;
+    await loop(w, {}, deps).tick(); expect(w.claims).toEqual([]);
+  });
+
   it('stalled with no live session ⇒ restart-run claim with the goal and remaining items', async () => {
     const w = live({ judge: { verdict: 'stalled', citedIds: ['run'], reason: 'quiet' } }); await loop(w).tick();
     expect(w.claims).toHaveLength(1); expect(w.claims[0].action).toBe('restart-run'); expect(w.claims[0].text).toContain('Ship the thing'); expect(w.claims[0].text).toContain('PR merged');

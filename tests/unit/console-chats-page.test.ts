@@ -1933,6 +1933,18 @@ describe('durable send admission', () => {
     expect(box.value).toBe('Keep my offline draft');
     expect(calls.filter((c) => c.url === `/mobile/chat/app/${UUID}` && c.method === 'POST')).toHaveLength(0);
   });
+  it('opens the exact card from a live app chat without relying on project summaries', async () => {
+    const { doc, page } = await activeDraftPage(c => {
+      if (c.url === '/work-board?forConversation=' + UUID) return { status: 200, body: { conversationKey: UUID, cardId: 'wc_0123456789abcdef' } };
+    });
+    await vi.waitFor(() => expect(doc.querySelector('.chat-open-card')?.getAttribute('href')).toBe('#/work/board?card=wc_0123456789abcdef'));
+    const events = `/mobile/chat/app/${UUID}/events?cursor=c1`;
+    await page.historyRequest(page.view, events, async () => ({ ok: false, status: 503 }));
+    expect(doc.querySelector('.chat-open-card')?.getAttribute('href')).toBe('#/work/board?card=wc_0123456789abcdef');
+    await page.historyRequest(page.view, events, async () => ({ ok: false, status: 403 }));
+    expect(doc.querySelector('.chat-open-card')).toBeNull();
+  });
+
   async function activeDraftPage(override?: (c: Call) => any) {
     const idb = fakeIndexedDB();
     const bd = await import('../../dashboard/console/browser-device.js');

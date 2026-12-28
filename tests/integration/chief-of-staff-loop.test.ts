@@ -129,6 +129,13 @@ describe('Chief of Staff loop — real journals, real protocol, two machines', (
       const stateA = foldProjectCheckState(A.loadUnion(), CK, { checkCadenceHours: 24, maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5 }, new Date(world.now));
       const stateB = foldProjectCheckState(B.loadUnion(), CK, { checkCadenceHours: 24, maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5 }, new Date(world.now));
       expect(stateB).toEqual(stateA);
+      // The same replicated attempt on an enrolled binding opens both gates in half an hour.
+      const paced = { checkCadenceHours: 24, maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5, momentum: { floorHours: 1, floorWakesPerWeek: 10 } };
+      for (const system of [A, B]) {
+        const retry = foldProjectCheckState(system.loadUnion(), CK, paced, new Date(world.now));
+        expect(retry.nextActionAllowedAt).toBe(new Date(world.now + H / 2).toISOString());
+        expect(retry.nextCheckAt).toBe(retry.nextActionAllowedAt);
+      }
       expect(stateB.lastVerdict).toBe('stalled'); expect(stateB.restartsWithoutProgress).toBe(1);
       expect([...foldIntentState(B.loadUnion()).values()].filter((s) => s.conversationKey === CK)[0]?.state).toBe('started');
       expect(B.loop.lease().live).toBe(true); // the renewal record verifies on B with A's public key
