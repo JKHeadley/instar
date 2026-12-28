@@ -1,7 +1,7 @@
 // One page per project: is it getting closer, how far, when.
 // #/work/metrics?project=<conversation key>; without a project, all of them. Words and numbers: project-metrics-model.js.
 import { el, cantTell, setKids, firstPaint } from './ui.js';
-import { alerts, amount, amountText, beside, colourOf, confirmedText, day, deciding, facts, goalText, headline, inOrder, measured, measuredValue, projectIn, sentence, share, trend, underText, verdictWords } from './project-metrics-model.js';
+import { alerts, amount, amountText, beside, casesText, colourOf, confirmedText, day, deciding, facts, goalText, headline, inOrder, measured, measuredValue, projectIn, purposeOf, sentence, share, trend, underText, verdictWords } from './project-metrics-model.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 function svg(tag, attrs = {}, ...kids) {
@@ -70,7 +70,9 @@ function sparkline(m) {
 
 const small = (m) => el('div', { class: 'pm-small', 'data-colour': colourOf(m.verdict.colour) },
   el('span', { class: 'pm-name', text: m.name }), el('strong', { class: 'pm-num', text: measuredValue(m) }),
-  el('span', { class: 'pm-state', text: m.goalFrom ? verdictWords(m) : `${verdictWords(m)} · goal ${goalText(m)}` }));
+  el('span', { class: 'pm-state', text: m.goalFrom ? verdictWords(m) : `${verdictWords(m)} · goal ${goalText(m)}` }),
+  // Only a project that names its cases gets the line: "From 33 conversations" says something, "From 33 cases" does not.
+  m.caseName && casesText(m) ? el('span', { class: 'pm-tag', text: `From ${casesText(m)}` }) : null);
 /** A number without a goal yet stands alone: no picture, no line, nothing to compare it with. */
 const alone = (m) => el('strong', { class: 'pm-alone', text: measuredValue(m) });
 
@@ -79,17 +81,22 @@ const alertList = (v) => { const a = alerts(v); return a.length ? el('ul', { cla
 /** What stands behind the tap: how each number is measured, in sentences. */
 function details(v) {
   return el('details', { class: 'pm-details' }, el('summary', { text: 'How this is measured' }),
+    v.measuredOn ? el('p', { text: 'Measured on ' + v.measuredOn + '.' }) : null,
     v.metrics.map((m) => el('p', {}, el('strong', { text: `${m.name}. ` }),
       document.createTextNode(!m.measurable ? 'No program measures this yet.' : Number.isFinite(m.verdict.measuredAt)
-        ? `Last measured ${new Date(m.verdict.measuredAt).toLocaleString()}${Number.isFinite(m.verdict.start) ? `, started at ${amountText(m.verdict.start, m.unit)}` : ''}${m.worst != null ? `, ${['ms', 's', 'min', 'h', 'hours'].includes(m.unit) ? 'slowest' : 'worst'} case ${amountText(m.worst, m.unit)}` : ''}. A reading counts for ${Math.round(m.freshForMinutes / 6) / 10} hours. ${confirmedText(m)}.`
+        ? `Last measured ${new Date(m.verdict.measuredAt).toLocaleString()}${Number.isFinite(m.verdict.start) ? `, started at ${amountText(m.verdict.start, m.unit)}` : ''}${m.worst != null ? `, ${['ms', 's', 'min', 'h', 'hours'].includes(m.unit) ? 'slowest' : 'worst'} case ${amountText(m.worst, m.unit)}` : ''}. A reading counts for ${Math.round(m.freshForMinutes / 6) / 10} hours. ${confirmedText(m)}.${m.note ? ` ${m.note}` : ''}`
         : 'Never measured so far.'))),
     el('p', { class: 'pm-note', text: 'The server measures these numbers itself. A missing or old number is grey.' }));
 }
 
 export function projectPage(v) {
-  const head = (words, colour) => el('header', { class: 'pm-head' }, el('a', { class: 'pm-back', href: '#/work/metrics', text: '‹ All projects' }), el('div', { class: 'eyebrow', text: v.title }), el('h1', { class: 'pm-verdict', 'data-colour': colour, text: words }));
+  const why = purposeOf(v);
+  const head = (words, colour) => el('header', { class: 'pm-head' }, el('a', { class: 'pm-back', href: '#/work/metrics', text: '‹ All projects' }), el('div', { class: 'eyebrow', text: v.title }),
+    why.line ? el('p', { class: 'pm-why' }, why.line, why.by ? el('span', { text: ` ${why.by}` }) : null) : null,
+    el('h1', { class: 'pm-verdict', 'data-colour': colour, text: words }),
+    why.goals.map(([label, text]) => el('details', { class: 'pm-details pm-goal' }, el('summary', { text: label }), el('p', { text }))));
   const { words, colour, lead } = headline(v);
-  if (!lead) return el('article', { class: 'pm', 'data-colour': 'grey' }, head(words, 'grey'), alertList(v), el('p', { class: 'pm-soon', text: 'This project has no measured number yet.' }));
+  if (!lead) return el('article', { class: 'pm', 'data-colour': 'grey' }, head(words, 'grey'), alertList(v), el('p', { class: 'pm-soon', text: 'This project has no measured number yet.' }), v.measuredOn ? details(v) : null);
   const c = colourOf(lead.verdict.colour); const d = deciding(v); const onTheWay = lead !== d; const top = beside(v, lead); const rest = v.metrics.filter((m) => m !== lead && m !== d && !top.includes(m)); const steps = lead.steps.filter((s) => s.reachedAt);
   const pair = top.length ? el('section', { class: 'pm-rest pm-top' }, top.map((m) => small(m))) : null;
   return el('article', { class: 'pm', 'data-colour': c }, head(words, colour), alertList(v),
@@ -112,7 +119,9 @@ export function overviewPage(projects) {
       // Only a result stands in the result's place; a number on the way stays on the project's own page.
       const m = deciding(p); const seen = m && lead === m;
       return el('a', { class: 'pm-card', 'data-colour': pc, href: `#/work/metrics?project=${encodeURIComponent(p.key)}` }, el('span', { class: 'pm-title', text: p.title }),
-        m ? el('span', { class: 'pm-name', text: m.name }) : null, el('strong', { class: 'pm-num', text: seen ? measuredValue(m) : 'Not measured' }),
+        p.state === 'not-answering' && p.measuredOn ? el('span', { class: 'pm-tag', text: 'Measured on ' + p.measuredOn }) : null,
+        m ? el('span', { class: 'pm-name', text: m.name }) : null, el('strong', { class: 'pm-num', text: seen ? measuredValue(m) : p.state === 'not-answering' ? 'No answer' : 'Not measured' }),
+        p.state === 'not-answering' ? el('span', { class: 'pm-state', text: 'The machine that measures this doesn’t answer.' }) : null,
         m && !m.goalFrom ? el('span', { class: 'pm-state', text: `Goal ${goalText(m)}` }) : null,
         seen && m.kind === 'climb' && pc !== 'grey' && !wrong.length ? el('span', { class: 'pm-bar' }, el('i', { style: `width:${Math.round(share(m) * 100)}%` })) : null,
         wrong.length ? wrong.map((x) => el('span', { class: 'pm-wrong', 'data-colour': x.colour, text: x.text })) : seen ? el('span', { class: 'pm-state', text: words }) : null); })));

@@ -131,6 +131,9 @@ export interface ProjectRow {
  * server gave: no checks and no actions, because every action needs a Chief of Staff binding.
  */
 export type UntrackedProjectRow = Omit<ProjectRow, 'latestReport' | 'waitingOnYou' | 'checks' | 'stopped' | 'bindingRef' | 'actions'>;
+/** The one app every active project has, also without tracking. */
+const METRICS_REF = 'builtin:project-metrics';
+const onlyMetrics = (list: unknown[]) => list.filter((a) => (a as { appRef?: unknown } | null)?.appRef === METRICS_REF);
 /** Nothing checks such a project, so its state goes by the last message in its conversation; the opened row says so. */
 export const UNTRACKED_WHY = "This status uses the last message and the last work in the conversation. It doesn't confirm that work was completed.";
 export const UNTRACKED_UNKNOWN_WORDS = "Couldn't check: the last message in its conversation is not known here";
@@ -383,6 +386,20 @@ function boardCards(board: { status: number; body: unknown } | null): { cards: A
   return cut ? { cards: out, state: 'failed', detail: 'some cards were cut from the read' } : { cards: out, state: 'ok' };
 }
 
+/** The registry's topics that the Chief of Staff does not track. One rule for the Work list and the Metrics page. */
+const untrackedTopics = (rows: readonly Pick<CosProjectRow, 'conversationKey'>[], registry: RegistryTopics) => {
+  const tracked = new Set(rows.map((r) => r.conversationKey));
+  return registry.topics.filter((t) => !tracked.has(t.conversationKey));
+};
+
+/** Every project with a Metrics page: the tracked ones and the registry's active topics, each once. None while the tracked ones cannot be read. */
+export function metricsProjects(cos: readonly Pick<CosProjectRow, 'conversationKey' | 'title'>[] | null, registry: () => RegistryTopics): Array<{ key: string; title: string }> | null {
+  if (!cos) return null;
+  let others: RegistryTopics['topics'] = [];
+  try { others = untrackedTopics(cos, registry()).filter((t) => !t.paused); } catch { /* @silent-fallback-ok — the Work list names an unreadable registry; the tracked projects keep their page */ }
+  return [...cos.map((p) => ({ key: p.conversationKey, title: p.title })), ...others.map((t) => ({ key: t.conversationKey, title: t.title ?? '' }))];
+}
+
 /**
  * Compose the owner's answer. `cos` is null when the Chief of Staff is off on this agent, 'failed' when its
  * record could not be read; `board` is the owner's board read (or null when the board is off).
@@ -398,7 +415,7 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
   const notInProject: ProjectCard[] = [];
   const tracked = new Set(rows.map((r) => r.conversationKey));
   // When the tracked projects cannot be read, no topic can be called untracked: the answer already says it is incomplete.
-  const untracked = cos === 'failed' ? [] : registry.topics.filter((t) => !tracked.has(t.conversationKey));
+  const untracked = cos === 'failed' ? [] : untrackedTopics(rows, registry);
   const keys = new Set([...tracked, ...untracked.map((t) => t.conversationKey)]);
   for (const c of b.cards) {
     const { projectKey, ...card } = c;
@@ -654,10 +671,12 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
       const composed = composeProjects(cos, board, ctxNow(), registry);
       if (deps.appsFor) {
         for (const p of composed.projects) {
-          if (!('actions' in p)) continue; // an app can be added only to a tracked project
+          const tracked = 'actions' in p;
+          if (!tracked && p.state === 'paused') continue;
           let v: ReturnType<NonNullable<ProjectsDeps['appsFor']>> = null;
           try { v = deps.appsFor(p.key); } catch { v = null; } // @silent-fallback-ok — apps are additive; a failed read leaves the row without them
-          if (v) Object.assign(p, v);
+          // Other apps can be added only to a tracked project.
+          if (v) Object.assign(p, tracked ? v : { apps: onlyMetrics(v.apps), offers: [], answers: onlyMetrics(v.answers), addable: onlyMetrics(v.addable) });
         }
       }
       for (const p of composed.projects) {

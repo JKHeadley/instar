@@ -1,0 +1,176 @@
+{
+  "ts": "2026-12-28T11:23:01.843Z",
+  "slug": "group-project-page-for-every-active-project",
+  "headCommit": "e670111ebd7e4617e6d3ed82af84c13d3840c2ff",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 12,
+  "loc": 367,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/project-metrics-model.js",
+      "dashboard/console/project-metrics.js",
+      "src/commands/server.ts",
+      "src/core/ProjectMetrics.ts",
+      "src/data/awareness/project-metrics.md",
+      "src/server/ProjectAppsRuntime.ts",
+      "src/server/ProjectMetricsService.ts",
+      "src/server/projectMetricsRoutes.ts",
+      "src/server/projectMetricsWiring.ts",
+      "src/server/projectPurposes.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 327,
+    "deletedLines": 40
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4f4ad46468cf0a62b595821b999ee9e7ffcb45c1a09ce01b1c0834fb98a2b2d9",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One read of the paired computers that exist, one small reader for the purpose, one function that both pages use, and one shared rule for the list of projects.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T11-22-31-262Z-group-project-page-for-every-active-project-88801146.json",
+      "hash": "2a1c04a64d946a0081208ac8b2430d7c96ecd4ff",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-project-page-for-every-active-project.md",
+      "hash": "9365d8802dde53439f4dbd0744f602a02ba208cb",
+      "stagedHash": "9365d8802dde53439f4dbd0744f602a02ba208cb"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 222
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 3025
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3544
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "85f7f8737bca59f6403795a0a7d23ab4e3e89091",
+        "stagedBlob": "a80199c4b586ee4bc18100103f5d76d2fb7763d8"
+      },
+      {
+        "path": "dashboard/console/project-metrics-model.js",
+        "added": 23,
+        "deleted": 3,
+        "baseBlob": "4b11fcb5dc0ae558630c0a9720bfb541c0100b36",
+        "stagedBlob": "6675fc4a485e741c6c5d3cc3eab99b6c7e475f45"
+      },
+      {
+        "path": "dashboard/console/project-metrics.js",
+        "added": 15,
+        "deleted": 6,
+        "baseBlob": "23b40d3bb9a9e093bb72347fec3258c06568e8dd",
+        "stagedBlob": "e4377d3e3858f3d6575d0aea7a7bc2d3df9abeec"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 12,
+        "deleted": 3,
+        "baseBlob": "b46d5fbbc2764055c6d587457c5e58583ebb299c",
+        "stagedBlob": "f64793617a3e41727cb7ee6d0525cf8b9175c45e"
+      },
+      {
+        "path": "src/core/ProjectMetrics.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "747a7a9989ac4ff0f1c477764971733c0fb8e2cc",
+        "stagedBlob": "1804e518c02c022ffc12f4bf12fd4260438d452b"
+      },
+      {
+        "path": "src/data/awareness/project-metrics.md",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "c17d9419fa1f4205892a513a1e3b2eb1a7986bb8",
+        "stagedBlob": "205a3662fe0d63b30d2f3791d605fd00b7403b05"
+      },
+      {
+        "path": "src/server/ProjectAppsRuntime.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "b44fb54f42edd3cf8b8edfe392903e5ec8b505b0",
+        "stagedBlob": "2134603af95bb2268065258b83dab667f122c8f2"
+      },
+      {
+        "path": "src/server/ProjectMetricsService.ts",
+        "added": 124,
+        "deleted": 16,
+        "baseBlob": "8cbeb7210bd718280dd5858958ef0d193c6a356d",
+        "stagedBlob": "103fdaa3eee6eb720587b66ba559e49c0c247e85"
+      },
+      {
+        "path": "src/server/projectMetricsRoutes.ts",
+        "added": 11,
+        "deleted": 4,
+        "baseBlob": "4e3947cd05c32518c9bb774bb9887553d7c42b00",
+        "stagedBlob": "a843dea5541def3c36f844614721765dd8de75da"
+      },
+      {
+        "path": "src/server/projectMetricsWiring.ts",
+        "added": 20,
+        "deleted": 1,
+        "baseBlob": "e6b029e6b0555c823ef036f657936277416ab6db",
+        "stagedBlob": "93e7322a9d49042864dc583ff75cb0794173bcad"
+      },
+      {
+        "path": "src/server/projectPurposes.ts",
+        "added": 81,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9d7beb0b121a397cb90cd5eb0218d5dd2d9ef724"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 22,
+        "deleted": 3,
+        "baseBlob": "36b8a6f6a76a115edaf6e9c56b59d44bd30006e2",
+        "stagedBlob": "bc61a296d2540c36ae25a2a79023085526af184f"
+      }
+    ]
+  }
+}

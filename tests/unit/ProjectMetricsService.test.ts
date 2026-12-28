@@ -6,20 +6,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { ProjectMetricsService, parseReaderOutput, type ProjectMetricsDeps } from '../../src/server/ProjectMetricsService.js';
 import { mountProjectMetricsRoutes } from '../../src/server/projectMetricsRoutes.js';
+import { otherMachines } from '../../src/server/projectMetricsWiring.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const KEY = 'telegram:1234'; const MIN = 60_000;
-let home: string; let now: number; let acting: boolean; let printed: Record<string, string>; let ran: string[];
+let home: string; let now: number; let printed: Record<string, string>; let ran: string[];
 const line = (value: number | null, cases = 10) => JSON.stringify({ value, at: new Date(now).toISOString(), cases, worst: 4100 });
 const metric = (o: object = {}) => ({ id: 'response', name: 'Gate opening', role: 'result', kind: 'climb', unit: 'ms', better: 'down', target: 300, freshForMinutes: 120, minCases: 8, steps: { fast: 300 }, reader: { program: 'read.py', args: ['list'] }, ...o });
 const counter = { ...metric(), id: 'missing', name: 'Missed plants', role: 'counter', kind: 'hold', unit: '%', target: 0, steps: {}, reader: { program: 'read.py', args: ['missing'] } };
 const define = (d: object = {}) => { fs.mkdirSync(path.join(home, 'state/project-metrics'), { recursive: true }); fs.writeFileSync(path.join(home, 'state/project-metrics/telegram-1234.json'), JSON.stringify({ conversationKey: KEY, picture: 'stopwatch', metrics: [metric(), counter], ...d })); };
 const make = (o: Partial<ProjectMetricsDeps> = {}) => new ProjectMetricsService({
-  stateDir: path.join(home, 'state'), projectDir: home, now: () => now, acting: () => acting,
-  projects: () => [{ key: KEY, title: 'Garden' }], milestones: () => [{ nodeId: 'fast', target: '2026-12-31T00:00:00Z', status: 'active' }],
+  stateDir: path.join(home, 'state'), projectDir: home, now: () => now,
+  ...{ acting: () => true }, projects: () => [{ key: KEY, title: 'Garden' }], milestones: () => [{ nodeId: 'fast', target: '2026-12-31T00:00:00Z', status: 'active' }],
   run: async (_f, a) => { ran.push(a[0]); return { stdout: printed[a[0]] }; }, ...o,
 });
-beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'pmetrics-')); fs.writeFileSync(path.join(home, 'read.py'), '#'); now = Date.UTC(2026, 11, 28, 12); acting = true; ran = []; printed = { list: line(2400), missing: line(0) }; });
+beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'pmetrics-')); fs.writeFileSync(path.join(home, 'read.py'), '#'); now = Date.UTC(2026, 11, 28, 12); ran = []; printed = { list: line(2400), missing: line(0) }; });
 afterEach(() => { SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'tests/unit/ProjectMetricsService.test.ts' }); });
 
 describe('readings', () => {
@@ -51,7 +52,7 @@ describe('readings', () => {
     define(); const s = make(); printed.list = JSON.stringify({ value: 5, at: new Date(now).toISOString(), cases: 9, leftOut: 2 }); await s.tick();
     expect(s.view(KEY, '').metrics.map((m) => [m.cases, m.leftOut])).toEqual([[9, 2], [10, null]]);
   });
-  it('tells whether a milestone is reached from its own readings only, and nothing on another machine', async () => {
+  it('tells whether a milestone is reached from its own readings only', async () => {
     define(); const s = make(); printed.list = line(300); await s.tick();
     expect(s.milestone).toBeTypeOf('function');
     const { definitionHash } = await import('../../src/core/ProjectMetricMilestone.js');
@@ -61,7 +62,6 @@ describe('readings', () => {
     // A changed program is run at once, and until then its earlier version's reading is no evidence.
     fs.writeFileSync(path.join(home, 'read.py'), '# changed'); expect(s.milestone(KEY, 'fast', spec)).toEqual({ ok: false, reason: 'metric-program-changed:response' });
     now += MIN; expect(await s.tick()).toBe(2); expect(await s.tick()).toBe(0); expect(s.milestone(KEY, 'fast', spec)).toMatchObject({ ok: true, state: 'reached' });
-    acting = false; expect(s.milestone(KEY, 'fast', spec)).toEqual({ ok: false, reason: 'metrics-on-another-machine' });
   });
   it('a program that fails or prints nonsense is a grey reading, not a skipped one', async () => {
     define(); const s = make(); await s.tick();
@@ -71,11 +71,10 @@ describe('readings', () => {
     const t = make({ run: async () => { throw new Error('timeout'); } }); now += 60 * MIN; expect(await t.tick()).toBe(2);
     expect(t.view(KEY, '').colour).toBe('grey');
   });
-  it('goes grey by itself when nothing runs any more; another machine writes nothing', async () => {
+  it('goes grey by itself when nothing runs any more', async () => {
     define(); const s = make(); await s.tick(); now += 121 * MIN;
     expect(s.view(KEY, '').metrics[0].verdict).toMatchObject({ colour: 'grey', why: 'stale' });
-    acting = false; expect(await s.tick()).toBe(0); expect(ran.length).toBe(2);
-    expect(s.summary('telegram:1')).toEqual({ state: 'pending' });
+    expect(s.summary('telegram:1')).toEqual({ state: 'pending', why: 'Waiting for the first measurement.' });
   });
   it('tries again sooner after a failed run, so a source that was away for a moment does not leave the number grey for long', async () => {
     define(); printed.list = line(null); const s = make(); await s.tick(); ran = [];
@@ -149,7 +148,6 @@ describe('routes', () => {
     expect((await request(app()).get('/work/projects/telegram%3A1/metrics')).status).toBe(404);
     expect((await request(app(false)).get('/work/projects/metrics')).status).toBe(403);
     expect((await request(app(true, false)).get('/work/projects/metrics')).status).toBe(503);
-    acting = false; expect((await request(app()).get('/work/projects/metrics')).body).toMatchObject({ error: 'measured-on-another-machine' });
   });
 });
 
@@ -159,4 +157,150 @@ it('names an old reading on the work page without exposing the placeholder targe
   await s.tick();
   now += 121 * MIN;
   expect(s.summary(KEY)).toMatchObject({ headline: 'Gate opening: 2400 ms. This reading is out of date.' });
+});
+
+describe('a purpose with evidence', () => {
+  const words = 'Open the garden gate faster.';
+  const timestamp = '2026-12-03T01:20:00Z';
+  const proposed = { serves: 'The garden', goal: 'Under 300 ms.' };
+  const ref = { conversation: 'telegram:9', message: '1234567890123456' };
+  const write = (row: object | string) => {
+    const dir = path.join(home, 'state/project-metrics'); fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'purposes.json'), typeof row === 'string' ? row : JSON.stringify({ [KEY]: row }));
+  };
+  const message = { topicId: 9, messageId: Number(ref.message), text: words, fromUser: true, telegramUserId: 7, timestamp, sessionName: null };
+  const withMessage = (o: object) => make({ ownerId: () => 7, purposeStore: () => ({ isReady: () => true, getMessageByNumber: () => ({ ...message, ...o }) }) });
+  const read = async (s: ProjectMetricsService) => {
+    const app = express(), router = express.Router();
+    mountProjectMetricsRoutes(router, { service: () => s, ownerOk: () => true });
+    app.use(router);
+    const r = await request(app).get('/work/projects/telegram%3A1234/metrics');
+    expect(r.status).toBe(200);
+    return r.body.purpose;
+  };
+
+  it('uses the original time and the exact owner text before a divider on imported history', async () => {
+    write({ ...ref, words, date: '1999-01-01' });
+    const s = withMessage({ origin: 'imported', text: words + '\n---\nPasted example' });
+    expect(await read(s)).toEqual({ words, date: timestamp });
+    write({ ...ref, words: 'Pasted example', ...proposed });
+    expect(await read(s)).toEqual(proposed);
+  });
+  it('keeps the proposal without crediting changed, forwarded, pasted or relayed words', async () => {
+    write({ ...proposed, ...ref, words });
+    for (const o of [{ text: 'Open the garden gate slowly.' }, { telegramUserId: 8 }, { forwarded: true }, { origin: 'relay' },
+      { origin: 'a2a' }, { fromUser: false }, { text: '[Pasted text] ' + words }, { text: '> ' + words }, { topicId: 10 }]) {
+      expect(await read(withMessage(o))).toEqual(proposed);
+    }
+    write({ words, ...proposed });
+    expect(await read(withMessage({}))).toEqual(proposed);
+  });
+  it('requires every cited goal message from the owner and keeps the separate proposed goal', async () => {
+    const goalYours = 'Under one second.';
+    const s = make({ ownerId: () => 7, purposeStore: () => ({ isReady: () => true,
+      getMessageByNumber: (topicId, messageId) => ({ ...message, topicId, messageId, telegramUserId: messageId === 4 ? 8 : 7 }) }) });
+    for (const refs of [[], [ref, { message: '4' }], [ref, {}], [ref, { message: '9007199254740993' }]]) {
+      write({ ...proposed, goalYours, goalYoursMessages: refs }); expect(await read(s)).toEqual(proposed);
+    }
+    write({ ...proposed, goalYours, goalYoursMessages: [ref, { message: '5' }] });
+    expect(await read(s)).toEqual({ ...proposed, goalYours });
+  });
+  it('retries unavailable history and remembers a successful lookup until the file changes', async () => {
+    let ready = false, calls = 0;
+    const store = { isReady: () => ready, getMessageByNumber: () => { if (++calls === 1) throw new Error('closed'); return message; } };
+    const s = make({ ownerId: () => 7, purposeStore: () => store });
+    write({ ...ref, words, ...proposed });
+    expect(await read(s)).toEqual(proposed);
+    ready = true;
+    expect(await read(s)).toEqual(proposed);
+    expect(await read(s)).toMatchObject({ words });
+    expect(await read(s)).toMatchObject({ words });
+    expect(calls).toBe(2);
+    define(); await s.tick(); write('{');
+    expect(await read(s)).toBeUndefined();
+    expect(s.project(KEY)?.metrics[0].verdict.value).toBe(2400);
+  });
+});
+
+describe('a project measured on another machine', () => {
+  const ask = (s: ProjectMetricsService, url: string) => { const a = express(); const r = express.Router(); mountProjectMetricsRoutes(r, { service: () => s, ownerOk: () => true }); a.use(r); return request(a).get(url); };
+  const one = `/work/projects/${encodeURIComponent(KEY)}/metrics`;
+  /** The machine with the file, measured once; the caller has no file. */
+  const measured = async () => { define(); const s = make({ machineName: () => 'Desk' }); await s.tick(); const views = s.overview().map((view) => ({ machineId: 'm0', view })); SafeFsExecutor.safeRmSync(path.join(home, 'state/project-metrics'), { recursive: true, force: true, operation: 'tests/unit/ProjectMetricsService.test.ts' }); return views; };
+
+  it('is shown here from that machine, starts no program here, and stands on the work page', async () => {
+    const views = await measured(); ran = []; const heard: string[] = []; let asked = 0;
+    const s = make({ elsewhere: async () => { asked++; return { views, away: [] }; }, onReading: (k) => { heard.push(k); } });
+    expect(await s.tick()).toBe(0); expect(ran).toEqual([]); expect(heard).toEqual([KEY]);
+    expect((await ask(s, one)).body).toMatchObject({ state: 'ok', measuredOn: 'Desk', metrics: [{ verdict: { value: 2400 } }, {}] });
+    expect(s.summary(KEY)).toMatchObject({ state: 'ok', headline: expect.stringContaining('2400 ms') });
+    expect(s.milestone(KEY, 'fast', 'response#0123456789abcdef')).toEqual({ ok: false, reason: 'metrics-on-another-machine' });
+    now += 5 * MIN; await s.tick(); expect([asked, heard]).toEqual([2, [KEY]]); // the same numbers are no news
+  });
+  it('a cached result that passes its freshness limit loses both the value and the green light', async () => {
+    const views = await measured();
+    const s = make({ elsewhere: async () => ({ views, away: [] }) });
+    now += 119 * MIN;
+    await s.tick();
+    expect(s.project(KEY)?.metrics[1]?.verdict.colour).toBe('green');
+    now += 2 * MIN;
+    expect(s.project(KEY)).toMatchObject({ colour: 'grey', metrics: [{ verdict: { value: null } }, { verdict: { colour: 'grey', value: null } }] });
+  });
+  it('its own file always wins, and then nobody is asked', async () => {
+    define(); let asked = 0; const s = make({ ...{ acting: () => false }, elsewhere: async () => { asked++; return { views: [], away: ['m0'] }; } });
+    expect(await s.tick()).toBe(2); expect((await ask(s, one)).status).toBe(200); expect(asked).toBe(0);
+  });
+  it('a failed round keeps its original time for fifteen minutes and expires only once', async () => {
+    const views = await measured(); let up = true; const heard: string[] = [];
+    const s = make({ elsewhere: async () => { if (up) return { views, away: [] }; throw new Error('no answer'); }, onReading: (k) => heard.push(k), report: () => {} });
+    await s.tick(); up = false;
+    now += 14 * MIN;
+    expect((await ask(s, one)).body).toMatchObject({ state: 'ok', metrics: [{ verdict: { value: 2400, measuredAt: now - 14 * MIN } }, {}] });
+    expect(s.milestone(KEY, 'fast', 'response#0123456789abcdef').ok).toBe(false);
+    now += 2 * MIN; const gone = await ask(s, one); expect([gone.status, gone.body.error]).toEqual([503, 'measured-on-another-machine']);
+    expect((await ask(s, '/work/projects/metrics')).body).toMatchObject({ projects: [{ state: 'not-answering' }] });
+    expect(s.summary(KEY)).toEqual({ state: 'pending' });
+    expect(heard).toEqual([KEY, KEY]);
+    up = true; now += MIN;
+    expect((await ask(s, one)).body).toMatchObject({ state: 'ok', measuredOn: 'Desk' });
+  });
+  it('a machine that never named this project does not make it look measured elsewhere', async () => {
+    const s = make({ elsewhere: async () => ({ views: [], away: ['m0'] }) });
+    await s.tick(); expect((await ask(s, one)).body.state).toBe('not-measured-yet');
+    expect(s.summary(KEY)).toEqual({ state: 'pending', why: 'Waiting for the first measurement.' });
+  });
+  it('removal on the measuring machine counts even while another machine is silent', async () => {
+    let views = await measured(); const s = make({ elsewhere: async () => ({ views, away: ['m1'] }) });
+    await s.tick(); expect(s.project(KEY)?.state).toBe('ok'); views = []; now += 5 * MIN; await s.tick(); expect(s.project(KEY)).toMatchObject({ state: 'not-measured-yet' });
+    expect((await ask(s, '/work/projects/metrics?scope=local')).body).toEqual({ projects: [] });
+    define(); expect((await ask(s, '/work/projects/metrics?scope=local')).body.projects).toHaveLength(1);
+  });
+  it('the newest measurement wins in either order even against a greener or empty view', async () => {
+    const [older] = await measured();
+    const fresh = { machineId: 'm2', view: { ...older.view, measuredOn: 'Shelf', colour: 'grey' as const,
+      metrics: older.view.metrics.map((m) => ({ ...m, verdict: { ...m.verdict, measuredAt: now + 1 } })) } };
+    const empty = { machineId: 'm1', view: { ...older.view, metrics: [] } };
+    for (const views of [[older, empty, fresh], [fresh, older, empty]]) {
+      const s = make({ elsewhere: async () => ({ views, away: [] }) });
+      await s.tick();
+      expect(s.project(KEY)).toMatchObject({ measuredOn: 'Shelf', colour: 'grey' });
+      expect(s.project(KEY)).not.toHaveProperty('machineId');
+    }
+  });
+  it('the measuring machine can return 503 while restarting and then recover', async () => {
+    const views = await measured();
+    const serve = (status: number, body: unknown) => new Promise<{ port: number; close: () => void }>((ok) => { const a = express(); a.get('/work/projects/metrics', (req, res) => { res.status(req.query.scope === 'local' ? status : 400).json(body); }); const h = a.listen(0, '127.0.0.1', () => ok({ port: (h.address() as { port: number }).port, close: () => { h.close(); } })); });
+    const good = await serve(200, { projects: views.map((x) => x.view) }); const off = await serve(503, { error: 'project-metrics-off' }); const odd = await serve(200, { projects: 'none' }); const dead = await serve(200, {}); dead.close();
+    const from = (...on: Array<{ port: number }>) => otherMachines({ config: { authToken: 't' } as never, recordRopeResult: null as never, resolvePeerUrls: () => on.map((o, n) => ({ machineId: `m${n}`, url: `http://127.0.0.1:${o.port}`, kind: 'tailscale' })) as never })();
+    try {
+      expect((await from(off, odd, dead)).away.sort()).toEqual(['m0', 'm1', 'm2']);
+      let source = good;
+      const s = make({ elsewhere: () => from(source) });
+      await s.tick(); source = off; now += 14 * MIN;
+      expect((await ask(s, one)).body).toMatchObject({ state: 'ok', measuredOn: 'Desk' });
+      now += 2 * MIN; expect((await ask(s, one)).status).toBe(503);
+      source = good; now += MIN;
+      expect((await ask(s, one)).body.state).toBe('ok');
+    } finally { for (const o of [good, off, odd]) o.close(); }
+  });
 });

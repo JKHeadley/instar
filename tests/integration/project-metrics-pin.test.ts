@@ -20,7 +20,7 @@ describe('the metrics link in the project\'s conversation', () => {
     const union: UnionEntry[] = []; const sent: string[] = []; const pinned: Array<[string, boolean]> = []; let t = Date.UTC(2026, 11, 28, 12); let value: number | null = null;
     let runtime: ProjectAppsRuntime | null = null;
     const service = new ProjectMetricsService({
-      stateDir: path.join(dir, 'state'), projectDir: dir, now: () => t, acting: () => true, projects: () => [{ key: CK, title: 'Garden' }], milestones: () => [],
+      stateDir: path.join(dir, 'state'), projectDir: dir, now: () => t, ...{ acting: () => false }, projects: () => [{ key: CK, title: 'Garden' }], milestones: () => [],
       run: async () => ({ stdout: JSON.stringify({ value, at: new Date(t).toISOString(), cases: 10 }) }), onReading: (k) => { runtime?.ensureMetricsPin(k); },
     });
     runtime = new ProjectAppsRuntime({

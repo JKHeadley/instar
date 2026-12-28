@@ -27,8 +27,21 @@ export const measuredValue = (m) => joined(measured(m));
 /** One plain sentence with the value: "60% of plants were missed". */
 export const sentence = (m) => (!Number.isFinite(m.verdict?.value) ? `${m.name}: not measured yet` : m.sentence ? m.sentence.replace('{value}', measuredValue(m)) : `${m.name}: ${measuredValue(m)}`);
 
-/** Every check that doesn't hold, said beside the result and never only below it. */
-export const alerts = (p) => (p.state === 'ok' ? p.metrics.filter((m) => m.role === 'counter' && colourOf(m.verdict?.colour) !== 'green') : [])
+/**
+ * The first dated step whose day has passed without being reached. A fresh value that misses it is behind; without a
+ * fresh value nobody knows. A value already past the step is waiting for its confirmation and is no alarm.
+ */
+export function missedStep(m, now = Date.now()) {
+  const known = colourOf(m.verdict?.colour) !== 'grey' && Number.isFinite(m.verdict?.value);
+  const past = (x) => known && (m.better === 'up' ? m.verdict.value >= x.value : m.verdict.value <= x.value);
+  const s = (m.steps ?? []).filter((x) => Number.isFinite(x.due) && x.due < now && !x.reachedAt && !past(x)).sort((a, b) => a.due - b.due)[0];
+  if (!s) return null;
+  return { colour: known ? 'red' : 'grey', text: `${m.name}: ${amountText(s.value, m.unit)} due ${day(s.due)}, ${known ? `now ${measuredValue({ ...m, target: s.value })}` : 'not known if reached'}` };
+}
+
+/** What needs a look, said beside the result and never only below it: missed steps first, then every check that doesn't hold. */
+export const alerts = (p, now = Date.now()) => (p.state !== 'ok' ? [] : [...p.metrics.map((m) => missedStep(m, now)).filter(Boolean), ...failing(p)]);
+const failing = (p) => p.metrics.filter((m) => m.role === 'counter' && colourOf(m.verdict?.colour) !== 'green')
   .map((m) => ({ colour: colourOf(m.verdict?.colour), text: colourOf(m.verdict?.colour) === 'grey' && Number.isFinite(m.verdict?.value) ? `${m.name}: ${verdictWords(m).toLowerCase()}` : sentence(m) }));
 
 /** The goal with its direction, so nobody has to know which way is good. */
@@ -86,10 +99,17 @@ export function headline(p) {
 
 /** Where the number comes from: counted by hand and by whom, or whether a second reader has confirmed its program. */
 export const confirmedText = (m) => (m.countedBy ? `${m.countedBy} counted this by hand on ${day(m.verdict?.measuredAt) ?? 'a day not known'}` : { yes: 'Confirmed by a second reader', changed: 'Program changed, not confirmed again' }[m.confirmed] ?? 'Not confirmed yet');
+/** What the project is for: the owner's words, or what it serves when there are none. The label of a goal says whose it is. */
+export function purposeOf(v) {
+  const p = v.purpose ?? {}; const on = p.words && p.date ? new Date(p.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : null;
+  return { line: p.words ? `“${p.words}”` : p.serves ?? null, by: p.words ? `You${on ? `, ${on}` : ''}` : null, goals: [['Goal you set', p.goalYours], ['Goal, proposed by us', p.goal]].filter(([, text]) => text) };
+}
+/** How many cases stand behind the number, and how many were left out. */
+export const casesText = (m) => (Number.isFinite(m.cases) ? `${m.cases.toLocaleString()} ${(m.caseName ?? ['case', 'cases'])[m.cases === 1 ? 0 : 1]}${m.leftOut ? `, ${m.leftOut} left out` : ''}` : null);
 /** Under the picture: when, from how many cases, and how sure. */
 export const underText = (m) => [
   m.countedBy ? confirmedText(m) : `Measured ${measuredText(m.verdict.measuredAt)}`,
-  Number.isFinite(m.cases) ? `${m.cases.toLocaleString()} ${(m.caseName ?? ['case', 'cases'])[m.cases === 1 ? 0 : 1]}${m.leftOut ? `, ${m.leftOut} left out` : ''}` : null,
+  casesText(m),
   m.countedBy || m.confirmed === 'yes' ? null : 'measurement method awaits independent review',
 ].filter(Boolean).join(' · ');
 /** The numbers that stand beside the leading one at the top. */

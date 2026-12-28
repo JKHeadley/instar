@@ -1746,6 +1746,8 @@ a.needs-row:hover { background: var(--surface-raised); }
 .pm-trend svg { width: 100%; height: auto; display: block; } .pm-line { fill: none; stroke: var(--c); stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; } .pm-dot { fill: var(--c); }
 .pm-span { display: flex; justify-content: space-between; font-size: 13px; color: var(--text-muted); } .pm-goalkey { color: var(--green-400); }
 .pm-party { padding: var(--s-3); border-radius: var(--r-md); background: var(--accent-wash); color: var(--text-strong); font-weight: 700; }
+.pm-why { margin: var(--s-1) 0 var(--s-2); max-width: 60ch; font-size: 15px; line-height: 1.4; color: var(--text); } .pm-why span { color: var(--text-muted); white-space: nowrap; }
+.pm-goal { margin: 0; }
 .pm-soon, .pm-note { margin: 0; color: var(--text-muted); }
 .pm-rest, .pm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: var(--s-3); }
 .pm-small, .pm-card { display: grid; gap: var(--s-1); padding: var(--s-4); border: 1px solid var(--hairline); border-left: 5px solid var(--c); border-radius: var(--r-lg); background: var(--surface); color: var(--text); text-decoration: none; }
