@@ -109,6 +109,11 @@ describe('verified topic names on the live HTTP path', () => {
       expect(topics).toMatchObject({ status: 200, body: { topics: [{ topicId: 1234, topicName: 'Garden' }], pool: { waiting } } });
       const messages = await read(chat);
       expect(messages).toMatchObject({ status: 200, body: { messages: [{ text: 'water the plants' }], pool: { waiting } } });
+      // A chat that was never read before has nothing kept from that machine: it opens soon all the same, and says who is outstanding.
+      const from = performance.now();
+      const first = await read('/telegram/topics/42/messages?scope=pool&waiting=1');
+      expect(performance.now() - from).toBeLessThan(1500);
+      expect(first).toMatchObject({ status: 200, body: { messages: [], pool: { waiting: [{ machineId: 'm_other', state: 'answering', rowsAt: null }], readAgainMs: expect.any(Number) } } });
     } finally {
       for (const s of [server, other]) { s.closeAllConnections(); await new Promise<void>((resolve) => s.close(() => resolve())); }
       await telegram.stop();

@@ -26527,7 +26527,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // Only silence leaves the last page in use; a machine that says no is taken at its word.
         // 'read-failed' (it could not read its own messages) and 'refused' (an answer that names no reason) are no such word.
         return { kind: 'failed', reason: outcome.error, silent: outcome.unreachable || /^(?:HTTP 5\d\d|read-failed|refused)$/.test(outcome.error) };
-      })));
+      }, req.query.waiting === '1')));
       // What a machine says now goes before a remembered copy of the same message.
       for (const p of parts) if ('fresh' in p && p.fresh.kind === 'page') takePage(p.machineId, p.fresh.value.via, p.fresh.value.page);
       for (const p of parts) {

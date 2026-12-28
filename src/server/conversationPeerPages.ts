@@ -34,7 +34,8 @@ export function waitingFields(parts: ReadonlyArray<PeerPart<unknown>>): { waitin
   return waiting.length === 0 ? {} : { waiting, ...(waiting.some((w) => w.state === 'answering') ? { readAgainMs: READ_AGAIN_MS } : {}) };
 }
 
-/** A machine with a last page is waited for this long, if it answered last time. */
+/** A machine with a last page is waited for this long, if it answered last time. Without one this holds only for a
+ *  reader that asks again by itself (`asksAgain`). */
 export const PAGE_WAIT_MS = 500;
 /** A machine without a last page is waited for this long once it was silent twice in a row. */
 export const SILENT_WAIT_MS = 400;
@@ -80,14 +81,17 @@ export class ConversationPeerPages<T> {
     this.dropPages(machineId);
   }
 
-  async read(machineId: string, path: string, ask: (limitMs: number) => Promise<PeerAnswer<T>>): Promise<PeerPart<T>> {
+  /** `asksAgain`: the reader reads once more while a machine is still answering, so it need not stand still for the first page. */
+  async read(machineId: string, path: string, ask: (limitMs: number) => Promise<PeerAnswer<T>>, asksAgain = false): Promise<PeerPart<T>> {
     let m = this.machines.get(machineId);
     if (!m) this.machines.set(machineId, m = { running: new Map(), missed: 0, fails: 0, failure: null, nextAt: 0, settledAt: 0 });
     const now = this.now();
     let run = m.running.get(path);
+    // Only the first read of a question is short. The next one has nothing to hurry for: it waits for the answer as every read does.
+    const short = asksAgain && !run;
     // The pause is never longer than its cap, also when the clock was set back.
     if (!run && (now >= m.nextAt || m.nextAt - now > MAX_PAUSE_MS)) run = this.start(m, machineId, path, ask);
-    const answer = run ? await within(run.done, this.waitFor(m, run, this.pageOf(machineId, path) !== null)) : null;
+    const answer = run ? await within(run.done, this.waitFor(m, run, this.pageOf(machineId, path) !== null, short)) : null;
     if (answer && answer.kind !== 'failed') return { machineId, fresh: answer };
     return {
       machineId,
@@ -98,10 +102,13 @@ export class ConversationPeerPages<T> {
     };
   }
 
-  private waitFor(m: Machine<T>, run: Run<T>, hasPage: boolean): number {
+  private waitFor(m: Machine<T>, run: Run<T>, hasPage: boolean, short: boolean): number {
     const missed = this.silences(m);
-    if (hasPage) return missed > 0 ? 0 : Math.max(0, (this.limits.pageWaitMs ?? PAGE_WAIT_MS) - (this.now() - run.startedAt));
-    return missed >= 2 ? SILENT_WAIT_MS : this.waitMs;
+    const pageWaitMs = this.limits.pageWaitMs ?? PAGE_WAIT_MS;
+    if (hasPage) return missed > 0 ? 0 : Math.max(0, pageWaitMs - (this.now() - run.startedAt));
+    if (missed >= 2) return SILENT_WAIT_MS;
+    // Only this wait is shorter. What counts as a silence stays the normal wait, so a machine that needs 1.1 s is not silent.
+    return short ? Math.min(pageWaitMs, this.waitMs) : this.waitMs;
   }
 
   private silences(m: { missed: number; running: ReadonlyMap<string, { startedAt: number }> }): number {
