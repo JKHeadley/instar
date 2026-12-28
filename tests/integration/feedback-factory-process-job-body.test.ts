@@ -255,19 +255,20 @@ describe('feedback-factory-process job script — honest outcomes against a drai
     expect(script).not.toContain('the next cadence observes it');
   });
 
+  // The script sleeps 3 s between two polls: 2 s of `running` costs one such sleep, and so does a 2 s poll limit.
   it('a slow run that ends degraded after polling began still fails the job', async () => {
-    const result = await runAgainst({ status: live, tick: accepted, run: { state: 'degraded', reason: 'readiness-authority-failed' }, runningForMs: 4_000 }, '12');
+    const result = await runAgainst({ status: live, tick: accepted, run: { state: 'degraded', reason: 'readiness-authority-failed' }, runningForMs: 2_000 }, '12');
     expect(result.failure).toBe('drain run degraded: readiness-authority-failed (run run:1)');
   });
 
   it('a slow succeeded run carrying the time-exhausted note is a success', async () => {
-    const result = await runAgainst({ status: live, tick: accepted, run: { state: 'succeeded', reason: 'readiness-time-exhausted-rest-due' }, runningForMs: 4_000 }, '12');
+    const result = await runAgainst({ status: live, tick: accepted, run: { state: 'succeeded', reason: 'readiness-time-exhausted-rest-due' }, runningForMs: 2_000 }, '12');
     expect(result.failure).toBeNull();
     expect(result.stdout).toContain('FEEDBACK_DRAIN_RESULT succeeded run:1');
   });
 
   it('a run still in flight when polling ends fails the job instead of passing silently', async () => {
-    const result = await runAgainst({ status: live, tick: accepted, run: { state: 'degraded' }, runningForMs: Infinity }, '4');
-    expect(result.failure).toBe('drain run run:1 still in flight after 4 s, past the drain wall clock (last seen: run:1 running)');
+    const result = await runAgainst({ status: live, tick: accepted, run: { state: 'degraded' }, runningForMs: Infinity }, '2');
+    expect(result.failure).toBe('drain run run:1 still in flight after 2 s, past the drain wall clock (last seen: run:1 running)');
   });
 });

@@ -277,7 +277,16 @@ describeMaybe('E2E: Job Run History lifecycle', () => {
   // ── Session completes → history records completion ──────────────
 
   it('records completion with output after session finishes', async () => {
-    // The monitor allows a 15-second startup grace period before detecting a vanished pane.
+    // The monitor leaves a session alone for its first 15 s. Once the job's program is really gone, move the
+    // recorded start back instead of waiting that out. A session already marked finished needs nothing.
+    const started = state.listSessions({ status: 'running' }).find(s => s.jobSlug === 'hist-test-job');
+    if (started) {
+      await waitFor(() => !sessionManager.isSessionAlive(started.tmuxSession), 20_000);
+      const exited = state.getSession(started.id);
+      if (exited?.status === 'running') {
+        state.saveSession({ ...exited, startedAt: new Date(Date.now() - 16_000).toISOString() });
+      }
+    }
     await waitFor(() => scheduler.getRunHistory().query({ slug: 'hist-test-job' }).runs
       .some(run => run.trigger === 'e2e-history-test' && run.completedAt !== undefined), 35_000);
 

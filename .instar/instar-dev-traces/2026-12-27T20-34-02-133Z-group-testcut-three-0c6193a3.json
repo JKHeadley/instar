@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-testcut-three",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T20:34:02.133Z",
+  "artifactPath": "upgrades/side-effects/group-testcut-three.md",
+  "artifactSha256": "fd4977083087bf920b1e43721f1fe7adcd81fa554f92c00bdb8018280f7e63bb",
+  "coveredFiles": [
+    "tests/e2e/job-run-history-lifecycle.test.ts",
+    "tests/e2e/lifecycle.test.ts",
+    "tests/e2e/mobile-health-issues-alive.test.ts",
+    "tests/e2e/telegram-origin-transient-config-read.test.ts",
+    "tests/e2e/threadline/OfflineQueueE2E.test.ts",
+    "tests/e2e/threadline/pairing-handshake-production-path.test.ts",
+    "tests/e2e/watchdog-test-runner-progress-alive.test.ts",
+    "tests/integration/feedback-factory-process-job-body.test.ts",
+    "tests/integration/session-lifecycle.test.ts",
+    "tests/integration/subscription-relogin-routes.test.ts",
+    "tests/integration/telegram-origin-mesh.test.ts",
+    "tests/integration/telegram-origin-test-groups.test.ts",
+    "tests/integration/telegram-origin-tokenless-forward.test.ts",
+    "tests/integration/telegram-origin-worker-recovery.test.ts",
+    "tests/unit/ProjectRoundExecution.test.ts",
+    "tests/unit/antigravity-oneshot.test.ts",
+    "tests/unit/job-cost-runner/JobScheduler-script-runner.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/org-action-check.test.ts",
+    "tests/unit/telegram-reply-no-secret-argv.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test files only, each with its named cover.",
+  "eli16Path": "upgrades/side-effects/testcut-three.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-testcut-three.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2dd1d805ee224ba645fa97bfada71b6a6dafef908a883a2e1326ee6cafcc2580",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T20:34:03.209Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only tests change; no action is added."
+  }
+}

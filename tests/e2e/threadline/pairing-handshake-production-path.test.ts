@@ -43,6 +43,8 @@ const OWNER = 7001;
 // Short timers only where a timeout is the thing under test; elsewhere they are long enough that a
 // loaded machine cannot fire a timeout the scenario does not expect.
 const FAST = { acceptResendMs: [400, 400, 400], answerTimeoutMs: 3_000, helloResendMs: [300, 300, 300], helloTimeoutMs: 3_000 };
+// As CALM, but the last resend is due 0.9 s after the first message, so a case can show nothing follows it.
+const QUICK_RESEND = { acceptResendMs: [300, 600], answerTimeoutMs: 120_000, helloResendMs: [300, 600], helloTimeoutMs: 120_000 };
 const CALM = { acceptResendMs: [2_000, 4_000], answerTimeoutMs: 120_000, helloResendMs: [2_000, 4_000], helloTimeoutMs: 120_000 };
 
 function configFor(project: TempProject, name: string, auth: string): InstarConfig {
@@ -337,8 +339,8 @@ describe('pairing handshake — production path', () => {
   });
 
   it('Approve → an immediate "finishing" message → Finish → both sides "Connected ✓" only after the hello', async () => {
-    const A = await bootSide('pp', 4091);
-    const B = await bootSide('echo', 4092);
+    const A = await bootSide('pp', 4091, QUICK_RESEND);
+    const B = await bootSide('echo', 4092, QUICK_RESEND);
     const { iid } = await inviteAndForward(A, B, 40, 50);
     expect(texts(A, 40)).toContain(OWN_AGENT_PROMPT); // offered, not tapped here
 
@@ -362,8 +364,8 @@ describe('pairing handshake — production path', () => {
     expect(A.boot.trustManager!.isCredentialShareAllowedByFingerprint(B.fp)).toBe(true);
     expect(B.boot.trustManager!.isCredentialShareAllowedByFingerprint(A.fp)).toBe(true);
     // Nothing went to Lifeline, nothing was undeliverable, and no timeout fired afterwards (resends
-    // stop once answered: a few seconds past the last scheduled one, still nothing).
-    await new Promise((r) => setTimeout(r, 7_000));
+    // stop once answered: past the last scheduled one, still nothing).
+    await new Promise((r) => setTimeout(r, 1_500));
     expect(texts(A, 1)).toEqual([]);
     expect(texts(B, 1)).toEqual([]);
     expect([...A.undelivered, ...B.undelivered]).toEqual([]);
@@ -374,8 +376,8 @@ describe('pairing handshake — production path', () => {
   }, 120_000);
 
   it('a refusal reaches BOTH people in plain words (the inviter cancelled the invite)', async () => {
-    const A = await bootSide('scout', 4093);
-    const B = await bootSide('carl', 4094);
+    const A = await bootSide('scout', 4093, QUICK_RESEND);
+    const B = await bootSide('carl', 4094, QUICK_RESEND);
     const { iid } = await inviteAndForward(A, B, 41, 51);
     expect((await call(A, 'DELETE', `/threadline/pairing/invites/${iid}`)).status).toBe(200);
     await tap(B, button(B, 'Approve').data);
@@ -384,7 +386,7 @@ describe('pairing handshake — production path', () => {
       expect(texts(A, 41)).toContain('An agent that calls itself "carl" tried to use your invite, and I turned it down: you cancelled that invite. I told it why.');
     }, { timeout: 30_000 });
     // Echo's side stops: no "hasn't answered" afterwards.
-    await new Promise((r) => setTimeout(r, 7_000));
+    await new Promise((r) => setTimeout(r, 1_500));
     expect(texts(B).some((t) => /hasn't answered/.test(t))).toBe(false);
     expect(B.boot.trustManager!.isCredentialShareAllowedByFingerprint(A.fp)).toBe(false);
   }, 120_000);

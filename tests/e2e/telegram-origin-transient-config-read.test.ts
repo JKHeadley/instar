@@ -31,12 +31,19 @@ async function boot() {
 }
 
 describe('a config read that fails, on the production boot path', () => {
-  it('keeps sending through a read that only ran out of time', async () => {
+  it('keeps sending through a read that only ran out of time, and stops once the kept snapshot passes its 30 second bound', async () => {
     const { authorize } = await boot();
     const read = vi.spyOn(OriginConfigReader.prototype, 'read').mockRejectedValue(new Error('origin-config-reader-timeout'));
     await vi.waitFor(() => expect(read).toHaveBeenCalled(), { timeout: 15_000, interval: 50 });
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(await authorize()).toBe(true);
+    // Every read still fails. Move the clock past the bound instead of waiting it out.
+    const realNow = Date.now.bind(Date);
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 31_000);
+    // Two more reads have to fail after the jump: a read that ran out of time must not make the kept snapshot young again.
+    const before = read.mock.calls.length;
+    await vi.waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(before + 1), { timeout: 30_000, interval: 50 });
+    await vi.waitFor(async () => expect(await authorize()).toBe(false), { timeout: 15_000, interval: 50 });
   }, 60_000);
   it('stops sending at once when the source refuses', async () => {
     const { authorize } = await boot();

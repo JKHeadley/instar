@@ -5319,6 +5319,16 @@ import { LOCAL_VERIFY_DEADLINES } from '../../../src/localVerify/policy.js';
 import { computeVerifierVersion } from '../../../src/localVerify/verifierVersion.js';
 import { vi } from 'vitest';
 
+/**
+ * A restart that goes ahead pauses 2 s before the AutoUpdater writes the request. Only that pause is cut;
+ * every other timer keeps its real length. Restore it when the case ends.
+ */
+function skipRestartPause() {
+  const realTimeout = globalThis.setTimeout;
+  return vi.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) =>
+    realTimeout(callback, delay === 2_000 ? 0 : delay, ...args)) as typeof setTimeout);
+}
+
 describe('restart hold', () => {
   const H = 3_600_000;
   it('holds while a verify runs, until the run ceiling (active budget + two in-place waits), capped by max deferral', async () => {
@@ -5359,6 +5369,7 @@ describe('restart hold', () => {
       dirs.push(tmp);
       fs.mkdirSync(path.join(tmp, 'state'), { recursive: true });
       const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const pause = skipRestartPause();
       try {
         const s = setup({ views: { 1: view() } });
         s.advance(Date.now() - Date.parse('2026-10-21T12:00:00.000Z')); // the AutoUpdater reads the real clock
@@ -5382,6 +5393,7 @@ describe('restart hold', () => {
         expect(fs.existsSync(path.join(tmp, 'state', 'restart-requested.json'))).toBe(true);
         m.stop();
       } finally {
+        pause.mockRestore();
         log.mockRestore();
       }
     });
@@ -5391,6 +5403,8 @@ describe('restart hold', () => {
       dirs.push(tmp);
       fs.mkdirSync(path.join(tmp, 'state'), { recursive: true });
       const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      // Only setTimeout is moved by hand: setImmediate, file work and Date stay real.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       try {
         const s = setup({ views: { 1: view() } });
         s.advance(Date.now() - Date.parse('2026-10-21T12:00:00.000Z'));
@@ -5401,7 +5415,9 @@ describe('restart hold', () => {
         await gated(u, false);
         expect(u.getStatus().restartDeferral).toMatchObject({ active: true, currentBlockers: ['local-verify:pr-1'] });
         await s.finish(0, null); // the verify ends (here as a crash; any end releases the hold)
-        await new Promise((r) => setTimeout(r, 4_500));
+        // 4.5 s of timer time in small steps, so the file work between two timers can finish.
+        for (let moved = 0; moved < 4_500; moved += 100) await vi.advanceTimersByTimeAsync(100);
+        await vi.waitFor(() => expect(fs.existsSync(path.join(tmp, 'state', 'restart-requested.json'))).toBe(true), { timeout: 5_000 });
         // The restart went ahead on the run's end, long before the 300 s re-check, exactly once.
         expect(log.mock.calls.some((c) => String(c[0]).includes('restart hold ended — attempting restart for v0.9.9'))).toBe(true);
         expect(u.getStatus().restartDeferral).toBeNull();
@@ -5410,6 +5426,7 @@ describe('restart hold', () => {
         expect(s.spawned).toHaveLength(1); // nothing new started while the update waited
         u.stop();
       } finally {
+        vi.useRealTimers();
         log.mockRestore();
       }
     }, 15_000);
@@ -6694,13 +6711,6 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     } finally { s.svc.shutdown(); }
   });
 
-  it('rechecks an open hold after reading the prospective tree and before invoking the merge watcher', async () => {
-    const s = await stackedCandidate({ holdOpensDuringProof: true, awaitEvents: ['merge-handoff-ownership-lost'] });
-    try {
-      expectReplacementHoldSurvives(s);
-    } finally { s.svc.shutdown(); }
-  });
-
   it('decideBaseRefresh and decideMergeHandoff: both sides of every rule', () => {
     const e = { baseRefName: 'main', firstQueuedAt: 1_000, baseResolvedAt: 5_000 };
     expect(decideBaseRefresh(e, { now: 6_000, mainMovedAt: null })).toBe(false);
@@ -7543,6 +7553,7 @@ describe('a deferred restart is a pending update (the applied-but-not-restarted 
     const st = { get: vi.fn().mockReturnValue(997), set: vi.fn() } as unknown as StateManager;
     const u = new AutoUpdater(checker, st, tmp, { preRestartDelaySecs: 0 });
     let restarted: AutoUpdater | null = null;
+    const pause = skipRestartPause();
     try {
       const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
       s.advance(Date.now() - T0); // the AutoUpdater reads the real clock
@@ -7585,6 +7596,7 @@ describe('a deferred restart is a pending update (the applied-but-not-restarted 
     } finally {
       restarted?.stop();
       u.stop();
+      pause.mockRestore();
       log.mockRestore();
     }
   });

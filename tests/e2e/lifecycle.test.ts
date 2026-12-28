@@ -423,8 +423,13 @@ describeMaybe('E2E: Instar lifecycle', () => {
       prompt: 'echo done',
     });
 
-    // Mock claude sleeps 2s then exits — monitoring has a 15s grace period
-    // before checking new sessions, so we need >15s + margin here
+    // Mock claude sleeps 2s then exits. Once it is really gone, move the recorded start back: the
+    // monitor leaves a session alone for its first 15 s, and that wait proves nothing here.
+    await waitFor(() => !sessionManager.isSessionAlive(session.tmuxSession), 20000);
+    const exited = state.getSession(session.id);
+    if (exited?.status === 'running') {
+      state.saveSession({ ...exited, startedAt: new Date(Date.now() - 16_000).toISOString() });
+    }
     await waitFor(
       () => {
         const saved = state.getSession(session.id);
