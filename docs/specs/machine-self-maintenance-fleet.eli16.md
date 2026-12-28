@@ -35,3 +35,5 @@ The parent design's evidence bar for the watch-only drain is 14 rehearsal nights
 Nothing. The only owner-reserved step in this area, signing a machine up, is not offered by this change.
 
 **Changed on 26 December 2026.** One part now acts on every agent: the browser sweep asks a finished browser to quit, once and never by force. Only browsers the agent opened itself and recorded count, and it keeps one that holds unsent text, a running download or a page it cannot read, or while somebody is at the machine.
+
+**Changed on 28 December 2026.** The parts kept back above now also run on a machine whose owner has set `machineMaintenance.byItself` to `on` or `dry-run`. Before, that setting did nothing on an agent that is not a development agent, because the parts that read it were never built there. A machine without the setting, or with `off`, stays as it was. Practice stays practice, and a restart still needs the owner's recorded yes for that very machine. The shared controls (Skip, Unskip, Change window) stay with development agents.
