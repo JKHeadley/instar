@@ -113,6 +113,8 @@ import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
 import { mountProjectsRoutes, readRegistryTopics } from './workProjectsRoutes.js';
 import { mountProjectMomentumRoutes } from './projectMomentumRoutes.js';
+import { resolveSessionConversations, type SessionBindingLookups } from '../core/ProjectMomentumSessionBinding.js';
+import { isOwnersOwnWords } from '../core/ownerWords.js';
 import { mountProjectMomentumWriteRoutes } from './projectMomentumWriteRoutes.js';
 import { foldProjectMomentum } from '../core/ProjectMomentumFold.js';
 import { judgmentsFor } from '../core/MomentumJudgmentFold.js';
@@ -3953,6 +3955,15 @@ export function createRoutes(ctx: RouteContext): Router {
     attribution: () => purposeReviewHub.routeOps()?.attribution() ?? null,
     routeOps: () => purposeReviewHub.routeOps(),
   });
+  // A session proves itself with its own bind token: signed, still running, minted at its start.
+  const sessionProof: Pick<SessionBindingLookups, 'verifyBindToken' | 'runningSession' | 'conversationKeyForId'> = {
+    verifyBindToken: (token) => (ctx.conversationBindAuth ? ctx.conversationBindAuth.verify(token) : null),
+    runningSession: (tmux) => { const s = ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux); return s ? { startedAt: s.startedAt } : null; },
+    conversationKeyForId: (id) => {
+      if (id > 0) return `telegram:${id}`;
+      try { const d = ctx.conversationRegistry?.resolve(id); return d && d.platform === 'app' ? d.key : null; } catch { return null; } // @silent-fallback-ok: an unresolved id is not this session's conversation
+    },
+  };
   // Project Momentum (docs/specs/project-momentum-registry-additions.md §7): the read-only momentum view, off by default.
   mountProjectMomentumRoutes(router, {
     s10: () => getProjectMomentumS10(),
@@ -3967,14 +3978,7 @@ export function createRoutes(ctx: RouteContext): Router {
     ownerFix: () => ctx.projectMomentumOwnerFix ?? null,
     s12bGateOpen: () => (ctx.projectMomentumS12bGateOpen ? ctx.projectMomentumS12bGateOpen() === true : false),
     // S1: an acknowledgement proves its session with the session's own bind token.
-    bindLookups: {
-      verifyBindToken: (token) => (ctx.conversationBindAuth ? ctx.conversationBindAuth.verify(token) : null),
-      runningSession: (tmux) => { const s = ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux); return s ? { startedAt: s.startedAt } : null; },
-      conversationKeyForId: (id) => {
-        if (id > 0) return `telegram:${id}`;
-        try { const d = ctx.conversationRegistry?.resolve(id); return d && d.platform === 'app' ? d.key : null; } catch { return null; } // @silent-fallback-ok: an unresolved id is not this session's conversation
-      },
-    },
+    bindLookups: { ...sessionProof },
   });
   // Project Momentum write routes (spec §7 Write): the session's own server-minted bind token, bound to its project.
   mountProjectMomentumWriteRoutes(router, {
@@ -39871,12 +39875,48 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.json({ episodes, nextBeforeVersion: episodes.length === limit ? episodes[episodes.length - 1].version : null });
   });
 
+  /**
+   * Who may read the owner's own words of a correction, and from which conversation. The owner may open every
+   * conversation, at an unlocked page or with the sign-in from the owner's phone. One of our own sessions must prove which one it is, serve nobody else, and gets nothing
+   * from a conversation shared with other people. Everyone else, and every read for another machine, gets null.
+   */
+  const correctionWordsAccess = async (req: ExpressRequest, res: ExpressResponse): Promise<((topicId: number) => boolean) | null> => {
+    if ((req as unknown as { instarPrincipal?: unknown }).instarPrincipal || res.locals.memorySession) return null;
+    if (pageGate.signedIn(req, 'correction.words')) return () => true;
+    const token = String(req.header('x-instar-bind-token') ?? '').trim();
+    if (!token) return null;
+    try {
+      const who = resolveSessionConversations(token, sessionProof);
+      const session = who.ok ? ctx.sessionManager.listRunningSessions().find(s => s.tmuxSession === who.tmuxSession) : undefined;
+      const { mayShowOwnSentences } = await import('../core/ownSentences.js');
+      if (!session || session.memoryScopeDir
+        || !mayShowOwnSentences((session.memoryAudience ?? '').split(':')[0]!, ctx.sessionManager.memoryPrivacyStatus?.())) return null;
+      const shared = new TeamConfinement(ctx.config.stateDir);
+      return (topicId) => {
+        const key = sessionProof.conversationKeyForId(topicId);
+        return key !== null && shared.isConfined(key.startsWith('app:') ? key.slice(4) : key) === false;
+      };
+    } catch { return null; } // @silent-fallback-ok: a session that cannot be checked gets the answer without the words
+  };
   router.get('/corrections/:id', async (req, res) => {
     if (await correctionProxy(req, res)) return;
     if (!ctx.correctionLedger) { res.status(503).json({ error: 'correction-learning disabled' }); return; }
     const rec = ctx.correctionLedger.get(req.params.id);
     if (!rec) { res.status(404).json({ error: 'not found' }); return; }
-    res.json(CorrectionLedger.toApiView(rec));
+    const mayRead = await correctionWordsAccess(req, res);
+    if (!mayRead) { res.json(CorrectionLedger.toApiView(rec)); return; }
+    const owner = ctx.telegram?.getLearningOwner?.();
+    const storedMessage = (topicId: number, messageId: number) => {
+      try { return ctx.topicMemory?.getMessageByNumber(topicId, messageId) ?? null; } catch { return null; } // @silent-fallback-ok: an unreadable store leaves the number and no text
+    };
+    const said = ctx.correctionLedger.messagesOf(rec.dedupeKey).filter(m => mayRead(m.topicId)).map(({ topicId, messageId, detectedAt }) => {
+      const row = storedMessage(topicId, messageId);
+      // Only the owner's own message: proven not forwarded, and not one that came from another agent or an import.
+      const own = row && isOwnersOwnWords(row, owner) && row.forwarded === false && !row.origin;
+      return { topicId, messageId, at: own ? row.timestamp : detectedAt, text: own ? scrubCorrectionSecrets(row.text) : null };
+    });
+    res.set('Cache-Control', 'no-store');
+    res.json({ ...CorrectionLedger.toApiView(rec), said });
   });
 
   router.patch('/corrections/:id/failure-case', async (req, res) => {

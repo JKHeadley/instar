@@ -1,0 +1,157 @@
+{
+  "ts": "2026-12-28T00:01:51.642Z",
+  "slug": "group-corrections-show-your-own-words",
+  "headCommit": "ef17e8e77514cc1944db68f55d09d8c6575690a4",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 172,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/learned-model.js",
+      "dashboard/console/learned.js",
+      "src/core/MutualSshRuntime.ts",
+      "src/monitoring/CorrectionCaptureBacklog.ts",
+      "src/monitoring/CorrectionCaptureLoop.ts",
+      "src/monitoring/CorrectionLedger.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/everydayPages.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 149,
+    "deletedLines": 23
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "16f40773cf8340142bfb2715d5e828a77ef76ed95d903a4d000b93bdf1001f11",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more number in a record, one section in a sheet, and one field less in the evidence between machines; no new route or setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T00-00-55-277Z-group-corrections-show-your-own-words-476bfbda.json",
+      "hash": "448e8c31b42c3e3aa74df0393e106c4a26769a60",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-corrections-show-your-own-words.md",
+      "hash": "7d82a16ae5a0118664d65c7f154013f395254620",
+      "stagedHash": "7d82a16ae5a0118664d65c7f154013f395254620"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 138
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1539
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1640
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "794a2d41823422ed58d22a388bebc8df7cb93a5d",
+        "stagedBlob": "95ed4c458c30b5a1ae597c4483bbb8bd6ae4fb52"
+      },
+      {
+        "path": "dashboard/console/learned-model.js",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "b221548c46831d7b13f8b99131cd5d373f3e77c9",
+        "stagedBlob": "0bac7250117ce754303809ecd92af7a34644e844"
+      },
+      {
+        "path": "dashboard/console/learned.js",
+        "added": 44,
+        "deleted": 6,
+        "baseBlob": "ad93ea96302cf3c35b42d89ee7c6b865f64910a8",
+        "stagedBlob": "34188060c51629de953709b450bc6ad4e39cae02"
+      },
+      {
+        "path": "src/core/MutualSshRuntime.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "3e6a34bdac881a334df4925bed3dca658452304b",
+        "stagedBlob": "77327b09bd2670b9223e93200c296f89da383ef8"
+      },
+      {
+        "path": "src/monitoring/CorrectionCaptureBacklog.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "3a89460d5812d1a5a779d2027a766b2797a60671",
+        "stagedBlob": "69eff57985812fcfc75b492ba6da95e46d6f3f45"
+      },
+      {
+        "path": "src/monitoring/CorrectionCaptureLoop.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "736246b71bb281871be23e568b1082a8916d7518",
+        "stagedBlob": "a33bf572f4171212c44eaaacf9d73748a93e05e5"
+      },
+      {
+        "path": "src/monitoring/CorrectionLedger.ts",
+        "added": 22,
+        "deleted": 2,
+        "baseBlob": "76a57d097e1f048e18512f9f9f6ddbd8ed130ab6",
+        "stagedBlob": "3a89d0c7c5dbfd6f29699cefc30c21e702b38035"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b18c90fd98b9a816b736f14c189a9f9dc1c07af9",
+        "stagedBlob": "6a2a2a32d60bcf7263f79d04b177880699e9a6d1"
+      },
+      {
+        "path": "src/server/everydayPages.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "37d00363c62ac97375037a93c884b616d0727252",
+        "stagedBlob": "e6c648e1b94e94a2aa739ec2a12ed0b0973a5f55"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 49,
+        "deleted": 9,
+        "baseBlob": "988e2232288afdd11b27aa8db68322bbc32d2b3c",
+        "stagedBlob": "53c47879fe666b55837883e64b1dd267fb461bf5"
+      }
+    ]
+  }
+}

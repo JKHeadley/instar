@@ -16,7 +16,7 @@ single-run-completable: true
 frontloaded-decisions: 8
 cheap-to-change-tags: 0
 contested-then-cleared: 1
-related-work-review-sha256: d42a73bfadedb6b3a6afc22636bf41e413ce3d5ec52d2a58c2303a6ecb54437c
+related-work-review-sha256: 7e533da36707eefdac2c94c6f794b847e1151804643d4eaee1429227988ffab5
 ---
 
 ## 1. Problem
@@ -86,7 +86,7 @@ The same sign-in, a PIN typed once or the proof from the phone, also counts for 
 
 | Page | Everyday: the sign-in is enough | Keeps the PIN |
 |---|---|---|
-| Learned | agree or disagree with a proposal, use or reject one new skill, unlock or restore one skill | restoring or using a skill that was stopped for harm, retiring one or all, locking |
+| Learned | reading your own words behind a correction, agree or disagree with a proposal, use or reject one new skill, unlock or restore one skill | restoring or using a skill that was stopped for harm, retiring one or all, locking |
 | Ideas | decline, later, draft a spec, split, a read-only watch entry | lowering the class of an idea, an exception from its evidence |
 | Development | taking a model's authority back, sending ignores back to practice, letting a machine's checks count again, "seen" at a machine out of line | giving or restoring authority, raising limits, going live, publishing a held fix |
 | Conversations, Messages, Fleet usage | looking at them, and the footer under messages | removing a conversation, changing groups by a proof of the browser as before |
