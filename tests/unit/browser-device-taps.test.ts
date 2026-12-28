@@ -92,7 +92,7 @@ describe('owner phone decline of a record whose approval already started', () =>
     const { a, declined } = await app({ b1: { id: 'b1', status: 'pending', fingerprint: 'ff', client: 'browser', setupState: 'awaiting', activating: { approvedVia: 'telegram-dm' } } }, 'declined');
     const r = await request(a).post('/mobile/pairing-requests/b1/decline').send({});
     expect(r.status).toBe(409);
-    expect(r.body).toEqual({ error: 'already-approved', detail: "Already approved — remove it in People > Phones if this wasn't you." });
+    expect(r.body).toEqual({ error: 'already-approved', detail: "Already approved — remove it in People > Devices if this wasn't you." });
     expect(r.body.declined).toBeUndefined();
     expect(declined).toEqual([]);
   });
