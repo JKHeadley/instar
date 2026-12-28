@@ -13,6 +13,8 @@
  * and a tick completing concurrently can never mislabel each other's content.
  */
 import fs from 'node:fs';
+import { validateCodexRolloutPath } from './codexSeed.js';
+import { CODEX_CLI_FRAMEWORK } from '../../core/frameworkFacts.js';
 import { resolveFrameworkTranscriptPath } from '../../core/FrameworkSessionStore.js';
 import { captureTick, TICK_MESSAGE_PREFIX, type CaptureLoopDeps, type CaptureTurnEntry, type CaptureOutcome } from '../../core/TopicIntentCapture.js';
 import { getFeatureMetricsRecorder } from '../../core/CircuitBreakingIntelligenceProvider.js';
@@ -28,9 +30,11 @@ import { BackfillLane, BACKFILL_FEATURE_ID, backfillStateFile, type BackfillLane
 import { featureEvidence } from '../FeatureEvidenceLog.js';
 
 export interface LayerSessionSource {
-  listRunningSessions(): Array<{ tmuxSession: string; telegramTopicId?: number | null; claudeSessionId?: string | null; framework?: string; cwd?: string }>;
+  /** SessionManager resolves CODEX_HOME on this pane, never via the Claude config lookup. */
+  getCodexMoveRollout?(session: ReturnType<LayerSessionSource['listRunningSessions']>[number]): string | null;
+  listRunningSessions(): Array<{ id?: string; subscriptionAccountId?: string; tmuxSession: string; telegramTopicId?: number | null; claudeSessionId?: string | null; framework?: string; cwd?: string }>;
   /** Event-loop-safe tri-state probe (SessionManager.checkSessionWorkState). */
-  checkSessionWorkState(tmuxSession: string): Promise<'working' | 'idle' | 'indeterminate'>;
+  checkSessionWorkState(tmuxSession: string, opts?: { residentHelpersIdle?: boolean }): Promise<'working' | 'idle' | 'indeterminate'>;
   configHomeForSession?(tmuxSession: string, opts?: { defaultWhenUnset?: boolean; defaultWhenAbsent?: boolean }): string | undefined;
 }
 
@@ -59,7 +63,7 @@ export interface LayerCaptureWiring {
     everyMs?: number;
   }): BackfillLane | null;
   /** Projection outcomes, for the status and tests. */
-  counts: { projected: number; failed: number };
+  counts: { projected: number; failed: number; codexSkipped: number };
   /** The session → transcript resolver the ticker uses (exposed for the wiring test). */
   tickSessions(): TickSession[];
   /**
@@ -89,7 +93,7 @@ export function wireLayerCapture(o: {
   /** `contextBudget.backfill.enabled` (S7), read live; absent ⇒ off. */
   backfillEnabled?: () => boolean;
 }): LayerCaptureWiring {
-  const counts = { projected: 0, failed: 0 };
+  const counts = { projected: 0, failed: 0, codexSkipped: 0 };
   const userCorpus = o.topicMemory
     ? new UserCorpus({ store: o.layers.store, rows: o.topicMemory, isOperator: o.isOperator, bindingFingerprint: o.bindingFingerprint, machine: o.machine, model: o.model ?? null })
     : null;
@@ -131,7 +135,21 @@ export function wireLayerCapture(o: {
     const out: TickSession[] = [];
     const live = new Set<string>();
     for (const s of o.sessions.listRunningSessions()) {
-      if (typeof s.telegramTopicId !== 'number' || !s.claudeSessionId || (s.framework ?? 'claude-code') !== 'claude-code') continue;
+      if (typeof s.telegramTopicId !== 'number') continue;
+      if (s.framework === CODEX_CLI_FRAMEWORK) {
+        const id = s.claudeSessionId;
+        if (!id) { counts.codexSkipped++; continue; }
+        // An account switch can move a resumed thread to another home without changing its id.
+        const key = JSON.stringify([CODEX_CLI_FRAMEWORK, s.id, s.tmuxSession, s.subscriptionAccountId, id]);
+        live.add(key);
+        const candidate = pathCache.get(key) ?? o.sessions.getCodexMoveRollout?.(s);
+        const transcriptPath = validateCodexRolloutPath(candidate, id);
+        if (!transcriptPath) { pathCache.delete(key); counts.codexSkipped++; continue; }
+        pathCache.set(key, transcriptPath);
+        out.push({ topicId: s.telegramTopicId, sessionKey: id, transcriptPath, tmuxSession: s.tmuxSession });
+        continue;
+      }
+      if (!s.claudeSessionId || (s.framework ?? 'claude-code') !== 'claude-code') continue;
       live.add(s.claudeSessionId);
       let transcriptPath = pathCache.get(s.claudeSessionId);
       if (transcriptPath === undefined) {
@@ -208,9 +226,12 @@ export function wireLayerCapture(o: {
     captureDeps: { layerBudget: o.layers.budget, onCaptured, ...(userCorpus ? { userCorpus } : {}), onLayerOutcome, ...(anchorLedger ? { anchorLedger } : {}) },
     startTicker(base, opts = {}) {
       const deps: CaptureLoopDeps = { ...base, layerBudget: o.layers.budget, onCaptured, onLayerOutcome };
-      ticker = new LayerTicker({
+      class CaptureTicker extends LayerTicker {
+        override status() { return { ...super.status(), codexSkipped: counts.codexSkipped }; }
+      }
+      ticker = new CaptureTicker({
         sessions: tickSessions,
-        midTurn: async (t) => (await o.sessions.checkSessionWorkState(t)) !== 'idle',
+        midTurn: async (t) => (await o.sessions.checkSessionWorkState(t, { residentHelpersIdle: true })) !== 'idle',
         budget: o.layers.budget,
         baseMs: opts.baseMs,
         liveSecrets: opts.liveSecrets,

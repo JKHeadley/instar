@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-28T03:51:18.515Z",
+  "slug": "group-codex-notes-and-practice-folds",
+  "headCommit": "11a158300c7094f84e2f323d9f338e8d49742546",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 183,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/contextLayers/layerCadence.ts",
+      "src/monitoring/contextLayers/layerCaptureWiring.ts",
+      "src/monitoring/foldAudit.ts",
+      "src/monitoring/foldGrade.ts",
+      "src/monitoring/foldShadowLog.ts",
+      "src/monitoring/foldShadowRunner.ts",
+      "src/monitoring/foldShadowRunnerBoot.ts"
+    ],
+    "addedLines": 148,
+    "deletedLines": 35
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "329dc8354291195a41df361c5b2cc598caff71fa9f342944c8081dbe75256d40",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two files of the running notes and five files of the practice folds and their log; no new setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T03-50-47-392Z-group-codex-notes-and-practice-folds-735dba39.json",
+      "hash": "225ddf9bf7c44bcdb598a63e014ccfacc509a7b3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-codex-notes-and-practice-folds.md",
+      "hash": "cdecd5341d08d19b0990aca6f746ac6e306e4b17",
+      "stagedHash": "cdecd5341d08d19b0990aca6f746ac6e306e4b17"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 108
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/contextLayers/layerCadence.ts",
+        "added": 25,
+        "deleted": 3,
+        "baseBlob": "921ffabf63e4e3a7be58fa831485d8a49c37f8c5",
+        "stagedBlob": "c120d2393b6ace9e0c68e20098bf29fe8e51d3a1"
+      },
+      {
+        "path": "src/monitoring/contextLayers/layerCaptureWiring.ts",
+        "added": 28,
+        "deleted": 7,
+        "baseBlob": "92d20f22eae726f40008d8b2b4caa7cbab8f7342",
+        "stagedBlob": "7680992974f5b49c53a7dda6dc1fc507eae16838"
+      },
+      {
+        "path": "src/monitoring/foldAudit.ts",
+        "added": 16,
+        "deleted": 3,
+        "baseBlob": "05d4801a5e65ea8ce278131568d31cd02b0de8c6",
+        "stagedBlob": "868ea8381283a1fa7ee0d448cf1b75b2e88607e0"
+      },
+      {
+        "path": "src/monitoring/foldGrade.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "f51fbe22b782029c7406ad7cd4a069fee8e6ecf1",
+        "stagedBlob": "87d476bf0b351560a5bbec846df4119b9c0ec8bf"
+      },
+      {
+        "path": "src/monitoring/foldShadowLog.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "1eb751266cd50d8ee2c943749c7ce80b1dc4fdb4",
+        "stagedBlob": "0631a7879bd8137b27fbe21c38f4c3db319122f1"
+      },
+      {
+        "path": "src/monitoring/foldShadowRunner.ts",
+        "added": 34,
+        "deleted": 13,
+        "baseBlob": "a36226dd1909ac352faaf6c0ba2f773b0e36be16",
+        "stagedBlob": "5acc6e37699ba6a6b354faa9ecc6a2d1acb1cc82"
+      },
+      {
+        "path": "src/monitoring/foldShadowRunnerBoot.ts",
+        "added": 34,
+        "deleted": 8,
+        "baseBlob": "5c75fa5163cbced7db8af1bd78584450119a27ce",
+        "stagedBlob": "468c54341fc1e4a490a1a50244ca5315401c804f"
+      }
+    ]
+  }
+}
