@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { directJobSupervisionQualityAwareness, generateClaudeMd } from '../../src/scaffold/templates.js';
-import { DECISION_QUALITY_CLAUDEMD_SECTION, PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { DECISION_JUDGED_SAMPLE_LINE, DECISION_QUALITY_CLAUDEMD_SECTION, PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const MARKER = 'LLM-Decision Quality Meter';
@@ -85,6 +85,25 @@ describe('migrateClaudeMd appends the decision-quality section for existing agen
     new PostUpdateMigrator({ stateDir, projectDir, version: '1.0.0' } as any).migrate();
     expect(countMarker()).toBe(1);
     expect(fs.readFileSync(claudeMdPath, 'utf-8').split(DIRECT_MARKER)).toHaveLength(2);
+  });
+
+  it('adds the judged-sample line to a section installed before it, once', () => {
+    const migrate = () => new PostUpdateMigrator({ stateDir, projectDir, version: '1.0.0' } as any).migrate();
+    const installed = `# CLAUDE.md\n${DECISION_QUALITY_CLAUDEMD_SECTION(4042).replace(`${DECISION_JUDGED_SAMPLE_LINE}\n`, '')}`;
+    expect(installed).not.toContain('/decision-quality/judged');
+    fs.writeFileSync(claudeMdPath, installed);
+    migrate(); migrate();
+    const after = fs.readFileSync(claudeMdPath, 'utf-8');
+    expect(after.split(DECISION_JUDGED_SAMPLE_LINE)).toHaveLength(2);
+    expect(countMarker()).toBe(1);
+  });
+
+  it('leaves a CLAUDE.md without that grading line as it is: no judged-sample line is put anywhere else', () => {
+    fs.writeFileSync(claudeMdPath, `# CLAUDE.md\n\nMy own words about the ${MARKER}.\n`);
+    new PostUpdateMigrator({ stateDir, projectDir, version: '1.0.0' } as any).migrate();
+    const after = fs.readFileSync(claudeMdPath, 'utf-8');
+    expect(after).toContain(`My own words about the ${MARKER}.`);
+    expect(after).not.toContain('/decision-quality/judged');
   });
 
   it('does NOT re-append when the section is already present', () => {

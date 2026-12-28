@@ -364,9 +364,42 @@ export interface DecisionQualityRecord {
   model?: string;
   framework?: string;
   promptId?: string;
+  /** Key of the conversation the decision was about, when its decision point names one. */
+  conversation?: string;
   /** Defaults to now(). The rollup bucket is THIS ts's UTC day. */
   ts?: number;
 }
+
+/**
+ * One verdict of a judged sample (S1874): somebody read a stored decision and says whether it was right.
+ * Kept apart from `decision_outcomes`, so no winning grade changes: there an automatic `unknown` outranks a
+ * later reader, and the `llm-interpreter` rung stays dormant (FD11).
+ */
+export interface JudgedSampleVerdict {
+  correlationId: string;
+  /** Name and version of the written rule the reader judged by. */
+  rule: string;
+  verdict: DecisionGrade;
+  /** False when the reader calls the case doubtful. */
+  certain: boolean;
+}
+
+export type JudgedSampleResult =
+  | { ok: true; added: number; repeated: number }
+  | { ok: false; reason: 'unknown-decisions' | 'own-conversation' | 'different-verdict'; ids: string[] }
+  | { ok: false; reason: 'closed'; ids: [] };
+
+/** A decision counts once, however many judged it; `disputed` = its judges disagree. */
+export interface JudgedSampleCounts { right: number; wrong: number; unknown: number; disputed: number; doubtful: number; judges: number }
+
+/**
+ * Two counts that are never added up. `shown`: the record names the decision's conversation and it is not the
+ * judge's. `stated`: the record names none, so the judge's own word is all there is.
+ */
+export interface JudgedSampleView { shown: JudgedSampleCounts; stated: JudgedSampleCounts }
+
+const noJudgedSample = (): JudgedSampleCounts => ({ right: 0, wrong: 0, unknown: 0, disputed: 0, doubtful: 0, judges: 0 });
+export const emptyJudgedSampleView = (): JudgedSampleView => ({ shown: noJudgedSample(), stated: noJudgedSample() });
 
 /**
  * One outcome annotation upsert (§5.5 `decision_outcomes`). The write key is
@@ -628,6 +661,28 @@ const SCHEMA = [
      UNIQUE (correlation_id, graded_by)
    )`,
   `CREATE INDEX IF NOT EXISTS idx_decision_outcomes_ts ON decision_outcomes (ts)`,
+  // Verdicts of judged samples (S1874). `judge` is the conversation, which survives a restart; `session_id` is
+  // information only. No text of a message or of a reason is ever stored here.
+  `CREATE TABLE IF NOT EXISTS decision_judged_samples (
+     correlation_id TEXT NOT NULL,
+     judge          TEXT NOT NULL,
+     session_id     TEXT,
+     rule           TEXT NOT NULL,
+     verdict        TEXT NOT NULL,
+     certain        INTEGER NOT NULL,
+     basis          TEXT NOT NULL,
+     ts             INTEGER NOT NULL,
+     UNIQUE (correlation_id, judge)
+   )`,
+  // Which conversation a decision was about, where its decision point says so. A table of its own, so the insert
+  // of the decision row never depends on a column an older database may lack.
+  `CREATE TABLE IF NOT EXISTS decision_conversations (
+     correlation_id TEXT PRIMARY KEY,
+     conversation   TEXT NOT NULL,
+     ts             INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_decision_conversations_ts ON decision_conversations (ts)`,
+  `CREATE INDEX IF NOT EXISTS idx_decision_judged_samples_ts ON decision_judged_samples (ts)`,
   // Content-free daily aggregate: decision_point × the DECISION's UTC day ×
   // winning-grade counts + event counters. Grades are MUTABLE facts (unlike the
   // spend rollup's immutable increments): each outcome upsert RECOMPUTES its
@@ -1813,6 +1868,11 @@ export class FeatureMetricsLedger {
         framework: clampLabel(rec.framework),
         promptId: clampLabel(rec.promptId),
       });
+      const conversation = clampLabel(rec.conversation, 128);
+      if (conversation) {
+        this.db.prepare(`INSERT OR IGNORE INTO decision_conversations (correlation_id, conversation, ts) VALUES (?, ?, ?)`)
+          .run(correlationId, conversation, rec.ts ?? this.now());
+      }
     } catch {
       // @silent-fallback-ok: observability must never break the path it observes;
       // a dropped decision row surfaces as joinMiss on the read surface, not a throw.
@@ -1893,6 +1953,72 @@ export class FeatureMetricsLedger {
       // from raw truth — never lost data, never a throw into the grading caller.
       return { applied: false, orphan: false, reason: 'write-failed' };
     }
+  }
+
+  /**
+   * Store the verdicts of a judged sample, all or none. Insert only: an exact repeat adds nothing, a different
+   * verdict of the same judge is refused with its ids and the first one stays. `judge` is a conversation key;
+   * a decision about that same conversation is refused.
+   */
+  addJudgedSample(judge: string, sessionId: string | null, verdicts: readonly JudgedSampleVerdict[]): JudgedSampleResult {
+    if (this.closed) return { ok: false, reason: 'closed', ids: [] };
+    const known = this.db.prepare(`SELECT 1 FROM decision_quality WHERE correlation_id = ?`);
+    const earlier = this.db.prepare(`SELECT verdict FROM decision_judged_samples WHERE correlation_id = ? AND judge = ?`);
+    const about = this.db.prepare(`SELECT conversation FROM decision_conversations WHERE correlation_id = ?`);
+    const insert = this.db.prepare(
+      `INSERT INTO decision_judged_samples (correlation_id, judge, session_id, rule, verdict, certain, basis, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+    const tx = this.db.transaction((): JudgedSampleResult => {
+      const unknown = verdicts.filter((v) => !known.get(v.correlationId)).map((v) => v.correlationId);
+      if (unknown.length) return { ok: false, reason: 'unknown-decisions', ids: unknown };
+      const conversations = verdicts.map((v) => (about.get(v.correlationId) as { conversation: string } | undefined)?.conversation);
+      const own = verdicts.filter((_, i) => conversations[i] === judge).map((v) => v.correlationId);
+      if (own.length) return { ok: false, reason: 'own-conversation', ids: own };
+      const before = verdicts.map((v) => (earlier.get(v.correlationId, judge) as { verdict: string } | undefined)?.verdict);
+      const different = verdicts.filter((v, i) => before[i] !== undefined && before[i] !== v.verdict).map((v) => v.correlationId);
+      if (different.length) return { ok: false, reason: 'different-verdict', ids: different };
+      const ts = this.now();
+      let added = 0;
+      verdicts.forEach((v, i) => {
+        if (before[i] !== undefined) return;
+        insert.run(v.correlationId, judge, sessionId, v.rule, v.verdict, v.certain ? 1 : 0, conversations[i] ? 'shown' : 'stated', ts);
+        added++;
+      });
+      return { ok: true, added, repeated: verdicts.length - added };
+    });
+    return tx.immediate();
+  }
+
+  /**
+   * Judged-sample counts by decision point, over the DECISION's time like every other count of the quality view.
+   * `currentName` maps a retired name of a point to its current one, so both count as one point.
+   */
+  judgedSampleCounts(opts: { sinceHours?: number; currentName?: (point: string) => string } = {}): Map<string, JudgedSampleView> {
+    const out = new Map<string, JudgedSampleView>();
+    if (this.closed) return out;
+    const since = opts.sinceHours && opts.sinceHours > 0 ? this.now() - opts.sinceHours * 3_600_000 : 0;
+    const rows = this.db.prepare(
+      `SELECT q.decision_point AS point, j.basis AS basis, j.correlation_id AS id, j.judge AS judge, j.verdict AS verdict, j.certain AS certain
+         FROM decision_judged_samples j JOIN decision_quality q ON q.correlation_id = j.correlation_id
+        WHERE q.ts >= ?`).all(since) as Array<{
+          point: string; basis: keyof JudgedSampleView; id: string; judge: string; verdict: DecisionGrade; certain: number }>;
+    const decisions = new Map<string, typeof rows>();
+    const judges = new Map<JudgedSampleCounts, Set<string>>();
+    for (const r of rows) {
+      r.point = opts.currentName?.(r.point) ?? r.point;
+      const view = out.get(r.point) ?? emptyJudgedSampleView();
+      out.set(r.point, view);
+      const counts = view[r.basis];
+      const seen = judges.get(counts) ?? new Set<string>();
+      judges.set(counts, seen.add(r.judge));
+      counts.judges = seen.size;
+      decisions.set(r.id, [...(decisions.get(r.id) ?? []), r]);
+    }
+    for (const own of decisions.values()) {
+      const counts = out.get(own[0]!.point)![own[0]!.basis];
+      if (own.some((r) => r.verdict !== own[0]!.verdict)) counts.disputed++; else counts[own[0]!.verdict]++;
+      if (own.some((r) => !r.certain)) counts.doubtful++;
+    }
+    return out;
   }
 
   /**
@@ -2508,6 +2634,13 @@ export class FeatureMetricsLedger {
   pruneDecisionOutcomes(retentionDays: number, opts: { maxBatches?: number } = {}): number {
     if (this.closed || retentionDays <= 0) return 0;
     const cutoff = this.now() - Math.max(30, retentionDays) * 86_400_000;
+    for (const table of ['decision_judged_samples', 'decision_conversations']) {
+      this.batchedPrune(
+        `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ts < ? LIMIT ${PRUNE_BATCH})`,
+        [cutoff],
+        opts.maxBatches ?? 20,
+      );
+    }
     return this.batchedPrune(
       `DELETE FROM decision_outcomes WHERE rowid IN
          (SELECT rowid FROM decision_outcomes WHERE ts < ? LIMIT ${PRUNE_BATCH})`,

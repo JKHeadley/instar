@@ -543,8 +543,9 @@ import { decorateWithRopeCondition, decorateWithReconnect } from './poolRopeCond
 // LLM-Decision Quality Meter (llm-decision-quality-meter §5.5) — P9/P10 routes.
 import { runGradePassWithIdleProof } from '../core/JobGradePassIdleVerifier.js';
 import { buildDirectJobSupervisionQuality } from './directJobSupervisionQuality.js';
-import { annotateDecisionOutcome, decisionQualityRecordingLive, getDecisionAnnotationRejectionCounters } from '../core/DecisionQualityRecorderImpl.js';
+import { annotateDecisionOutcome, decisionQualityRecordingLive, getDecisionAnnotationRejectionCounters, parseJudgedSample } from '../core/DecisionQualityRecorderImpl.js';
 import { annotateCompletionRealcheck } from '../core/AutonomousRealCheckAnnotator.js';
+import { emptyJudgedSampleView } from '../monitoring/FeatureMetricsLedger.js';
 import { DP_COMPLETION_EVALUATE, DP_MESSAGING_TONE_GATE, PROVENANCE_COVERAGE, backlogTrackerExists, canonicalDecisionPoint, findWiredWithoutGraders } from '../data/provenanceCoverage.js';
 import { CheckInReminderReconciler } from '../monitoring/CheckInReminderReconciler.js';
 import { buildDateMissingHint } from '../monitoring/lateNoticeCore.js';
@@ -3115,7 +3116,7 @@ const DECISION_QUALITY_POINT_FIELDS: readonly string[] = [
   // loses the two fields that say whether its rates mean anything — leaving the
   // merged view MORE misleading than the local one.
   'settledGrades', 'unknownShare',
-  'gradeDistribution', 'byStrength', 'byRule', 'byRung', 'attribution', 'counters', 'flags',
+  'gradeDistribution', 'byStrength', 'byRule', 'byRung', 'attribution', 'counters', 'flags', 'judgedSample',
 ];
 function pickDecisionQualityPointFields(row: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -29909,6 +29910,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const rollup = ledger.decisionQualityRollupDaily(rollupDays > 0 ? { sinceDays: rollupDays } : {})
       .map((r) => ({ ...r, decisionPoint: canonicalDecisionPoint(r.decisionPoint) }));
 
+    const judged = ledger.judgedSampleCounts({ sinceHours, currentName: canonicalDecisionPoint });
+
     const statByPoint = new Map(stats.map((s) => [s.decisionPoint, s]));
     const expiredByPoint = new Map<string, number>();
     for (const e of expired) expiredByPoint.set(e.decisionPoint, (expiredByPoint.get(e.decisionPoint) ?? 0) + e.expired);
@@ -30032,6 +30035,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         attribution: { models: st?.models ?? [], frameworks: st?.frameworks ?? [], promptIds: st?.promptIds ?? [] },
         counters: countersByPoint.get(entry.decisionPoint) ?? { orphanOutcomes: 0, joinMiss: 0, droppedByBudget: 0 },
         flags: { wiredButSilent, exemptButActive },
+        // Verdicts of judged samples (S1874), beside the grades above and never mixed into them.
+        judgedSample: judged.get(entry.decisionPoint) ?? emptyJudgedSampleView(),
       });
     }
 
@@ -30162,6 +30167,31 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           || remoteDirectJobSupervision.some(row => row.coverageIncomplete === true) });
     } catch (err) {
       res.status(500).json({ error: `decision-quality read failed: ${operatorError(err, res.app?.locals?.stateDir)}` });
+    }
+  });
+
+  // POST /decision-quality/judged — verdicts of a sample somebody has read and judged (S1874). They go into a table
+  // of their own: no winning grade, no decision and no message changes by them. The judge is the calling session's
+  // conversation as the server knows it, never a name in the body; the deciding parts have no session, so none of
+  // them can enter a verdict here. All or none; an exact repeat is accepted, so a lost answer can be asked again.
+  router.post('/decision-quality/judged', async (req, res) => {
+    if (!decisionQualitySeamOn() || !ctx.featureMetricsLedger) {
+      res.status(503).json({ error: 'the decision record is off on this agent' });
+      return;
+    }
+    const verdicts = parseJudgedSample(req.body);
+    if (typeof verdicts === 'string') { res.status(400).json({ error: verdicts }); return; }
+    const caller = await callerSession(req, res);
+    if (!caller?.placeKey) {
+      res.status(403).json({ error: 'send X-Instar-Session-Id and X-Session-Name of a running session that has a conversation' });
+      return;
+    }
+    try {
+      const r = ctx.featureMetricsLedger.addJudgedSample(caller.placeKey, caller.sessionId ?? null, verdicts);
+      if (r.ok) res.status(r.added ? 201 : 200).json({ judge: caller.placeKey, added: r.added, repeated: r.repeated });
+      else res.status(r.reason === 'unknown-decisions' ? 404 : r.reason === 'closed' ? 503 : 409).json({ error: r.reason, ids: r.ids });
+    } catch (err) {
+      res.status(500).json({ error: `judged sample not stored: ${operatorError(err, res.app?.locals?.stateDir)}` });
     }
   });
 
