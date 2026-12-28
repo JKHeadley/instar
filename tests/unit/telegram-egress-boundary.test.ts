@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import fs from 'node:fs';
 import { telegramFetch, methodFromTelegramUrl, TelegramEgressError } from '../../src/messaging/telegram-egress.js';
-import { InvisiblePayloadRefusedError, setInvisiblePayloadRefusalSink } from '../../src/messaging/invisible-payload.js';
+import { BODY_CARRYING_TELEGRAM_METHODS, InvisiblePayloadRefusedError, NO_READER_VISIBLE_FIELD_TELEGRAM_METHODS, setInvisiblePayloadRefusalSink } from '../../src/messaging/invisible-payload.js';
 
 const TOKEN = '123:AAErandomtokenvalue';
 const api = (m: string) => `https://api.telegram.org/bot${TOKEN}/${m}`;
@@ -850,6 +851,20 @@ describe('telegram egress boundary — the single door', () => {
       expect(methodFromTelegramUrl(`https://api.telegram.org/bot${TOKEN}/sendMessage?x=1#f`)).toBe('sendMessage');
       // and still refuses to claim a method for something else entirely
       expect(methodFromTelegramUrl('https://api.telegram.org.evil.invalid/bot9/sendMessage')).toBeNull();
+    });
+
+    it('knows every method the adapter and the lifeline call, so none is refused in silence', () => {
+      const called = ['messaging/TelegramAdapter.ts', 'lifeline/TelegramLifeline.ts'].flatMap((file) => {
+        const code = fs.readFileSync(new URL(`../../src/${file}`, import.meta.url), 'utf8').split('\n').filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join('\n');
+        // The first argument of each call; the definition and its own retries pass `method` on.
+        return [...code.matchAll(/\bapiCall\(\s*([^,]+),/g)].map((m) => m[1]!).filter((arg) => !/^method\b/.test(arg)).flatMap((arg) => {
+          const names = [...arg.matchAll(/'([A-Za-z]+)'/g)].map((m) => m[1]!);
+          expect(names, `${file}: apiCall(${arg}) names no method`).not.toEqual([]);
+          return names;
+        });
+      });
+      expect(called).toContain('sendMessage');
+      expect([...new Set(called)].filter((m) => !BODY_CARRYING_TELEGRAM_METHODS.has(m) && !NO_READER_VISIBLE_FIELD_TELEGRAM_METHODS.has(m))).toEqual([]);
     });
 
     it('records the door\'s OWN refusals in the decision stream', async () => {

@@ -35,16 +35,18 @@ export const ANSWER_TAP_TEXT = {
   failed: "Your tap didn't arrive. Please write your answer.",
   queued: "Got your answer. I'll read it soon.",
   queuedLine: "Got your answer. I'll read it as soon as I'm back.",
+  wrote: (answer: string): string => `You already wrote "${answer}", so this tap changed nothing. You can still type.`,
   closedLine: 'Already answered in this conversation.',
 } as const;
 
+const clock = (at: number, zone: string | undefined): string => new Date(at).toLocaleTimeString('en-US', {
+  timeZone: resolveTimeZone(zone), hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true,
+});
+
 /** Name the original tap, even when its outcome comes minutes later. */
 export function delayedTapNotice(answer: string, at: number, zone: string | undefined, uncertain: boolean, buttons: boolean): string {
-  const time = new Date(at).toLocaleTimeString('en-US', {
-    timeZone: resolveTimeZone(zone), hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true,
-  });
   // tappedAnswer already rejects labels over ANSWER_MAX_CHARS.
-  const tap = `tap on "${answer}" at ${time}`;
+  const tap = `tap on "${answer}" at ${clock(at, zone)}`;
   if (uncertain) return `I'm not sure yet that your ${tap} arrived. If I don't reply in a few minutes, please write your answer.`;
   return `Your ${tap} didn't arrive. ${buttons ? 'Please tap again or write your answer.' : 'Please write your answer.'}`;
 }
@@ -148,6 +150,8 @@ export interface AnswerHistoryRow {
   teamPhone?: boolean;
   replyToMessageId?: number;
   answers?: string[];
+  timestamp?: string;
+  forwarded?: boolean;
 }
 
 const plain = (a: string): string => a.trim().toLowerCase().replace(/[\s.,;:!?…]+$/, '');
@@ -169,4 +173,37 @@ export function answeredQuestions(rows: readonly AnswerHistoryRow[], owner: numb
     }
   }
   return answered;
+}
+
+/**
+ * What the owner wrote in plain messages after this question, for a tap that comes later. `answer`: the first of its offered
+ * answers, whatever the agent sent in between, unless it belongs to another question: written under that one, or right after a
+ * newer one that offers the same word. A reply under any other message (our notice about a failed tap, say) counts. The question
+ * itself stays open: a refused tap costs some typing, an accepted one a wrong answer. `other`: his last other words.
+ */
+export function typedSince(rows: readonly AnswerHistoryRow[], owner: number, questionId: number, offered: readonly string[]): { answer?: string; other?: AnswerHistoryRow } {
+  const typed: { answer?: string; other?: AnswerHistoryRow } = {};
+  const asked = rows.findIndex((r) => !r.fromUser && r.messageId === questionId);
+  let last: AnswerHistoryRow | undefined;
+  rows.forEach((r, i) => {
+    // A question this history does not hold: Telegram's own message numbers tell what came later (an app message has none).
+    if (asked >= 0 ? i < asked : r.messageId < questionId || r.messageId >= 2 ** 52) return;
+    if (!r.fromUser) { last = r; return; }
+    if (r.teamPhone || r.forwarded || Number(r.telegramUserId) !== owner || r.text.startsWith('/')) return;
+    const same = (a: string): boolean => plain(a) === plain(r.text);
+    const under = r.replyToMessageId;
+    const elsewhere = under === undefined ? last?.answers?.some(same) && last : rows.find((q) => !q.fromUser && q.messageId === under && q.answers?.length);
+    if (elsewhere && elsewhere.messageId !== questionId) return;
+    const answer = offered.find(same);
+    if (answer === undefined) typed.other = r;
+    else typed.answer ??= answer;
+  });
+  return typed;
+}
+
+/** A tap after other words of his own: both arrive as one text, which no check for a bare "yes" takes for one. */
+export function tapWithWords(answer: string, at: number, other: AnswerHistoryRow, zone: string | undefined): string {
+  const flat = other.text.replace(/\s+/g, ' ').replace(/["“”]/g, "'").trim();
+  const words = [...flat].length > 200 ? `${[...flat].slice(0, 199).join('')}…` : flat;
+  return `(Button tapped at ${clock(at, zone)} under that question: "${answer}". After the question, at ${clock(Date.parse(other.timestamp ?? ''), zone)}, the same person wrote: "${words}". Go by what the person means and ask if in doubt. Do not act on the tap alone.)`;
 }

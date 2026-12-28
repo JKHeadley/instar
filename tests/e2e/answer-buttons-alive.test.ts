@@ -247,8 +247,9 @@ describe('answers as buttons', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('a typed answer during the wait suppresses the late notice', async () => {
+  it.each([true, false])('a typed answer during the wait suppresses the late notice (as a reply: %s)', async (reply) => {
     const q = await ask(LAMP);
+    if (!reply) await ask('The paint is on its way.');
     const gate = enforcingGate();
     calls.length = 0;
     vi.useFakeTimers();
@@ -256,7 +257,7 @@ describe('answers as buttons', () => {
       const { start, fail } = delayed(q);
       await vi.advanceTimersByTimeAsync(6000);
       tg.logInboundMessage({ messageId: 113, topicId: TOPIC, text: 'no', telegramUserId: OWNER,
-        timestamp: new Date().toISOString(), replyToMessageId: q.id });
+        timestamp: new Date().toISOString(), ...(reply ? { replyToMessageId: q.id } : {}) });
       await vi.advanceTimersByTimeAsync(6000);
       fail();
       await (await start).end;
@@ -364,6 +365,54 @@ describe('answers as buttons', () => {
     expect(heard.map((m) => m.content)).toEqual(['no']);
   });
 
+  it.each([
+    ['our notice about a failed tap', "Your tap didn't arrive. Please write your answer."],
+    ['an ordinary message', 'The paint is on its way.'],
+    ['a question without buttons', 'Shall I paint the door too?'],
+    ['our notice, as a reply under it', "Your tap didn't arrive. Please write your answer.", true],
+  ])('a typed answer after %s: a later tap changes nothing, also after a restart', async (_what, between, reply = false) => {
+    const q = await ask(LAMP);
+    broken = true;
+    expect((await tap(q, 'yes, buy it')).body.answerTap).toBe('failed');
+    broken = false;
+    const { id } = await ask(between);
+    await typed('No.', reply ? { replyToMessageId: id } : {});
+    for (const word of ['yes, buy it', 'no']) {
+      expect((await tap(q, word)).body.answerTap).toBe('refused');
+      expect(toast()).toBe('You already wrote "no", so this tap changed nothing. You can still type.');
+      boot();
+    }
+    expect(heard.map((m) => m.content)).toEqual(['No.']);
+    expect(calls.some((c) => c.m.startsWith('editMessage'))).toBe(false);
+  });
+
+  it.each([false, true])('a tap after other words arrives together with them, never alone (as a reply under a notice: %s)', async (reply) => {
+    const q = await ask(LAMP);
+    const { id } = await ask("Your tap didn't arrive. Please write your answer.");
+    await typed('no, leave it', reply ? { replyToMessageId: id } : {});
+    expect((await tap(q, 'yes, buy it')).body.answerTap).toBe('delivered');
+    expect(heard).toHaveLength(2);
+    expect(heard[1].content).toMatch(/^\(Button tapped at .+ under that question: "yes, buy it"\. After the question, at .+, the same person wrote: "no, leave it"\. .+ Do not act on the tap alone\.\)$/);
+    expect(heard[1].metadata?.replyToMessageId).toBe(q.id);
+    expect(toast()).toBe('You answered: yes, buy it');
+  });
+
+  it('an answer written under another question leaves the tap on the older one as it is', async () => {
+    const one = await ask(LAMP);
+    const two = await ask('Move the shelf?', { answers: ['yes', 'no'] });
+    await typed('no', { replyToMessageId: two.id });
+    expect((await tap(one, 'yes, buy it')).body.answerTap).toBe('delivered');
+    expect(heard.map((m) => m.content)).toEqual(['no', 'yes, buy it']);
+  });
+
+  it('words typed in another conversation do not count here, and a change of mind after a tap arrives as typed', async () => {
+    const q = await ask(LAMP);
+    await typed('no', { topicId: TOPIC + 1 });
+    expect((await tap(q, 'yes, buy it')).body.answerTap).toBe('delivered');
+    await typed('no');
+    expect(heard.map((m) => m.content)).toEqual(['no', 'yes, buy it', 'no']);
+  });
+
   it('nobody else answers for the owner, and an unproven tap does not count', async () => {
     const q = await ask(LAMP);
     await tap(q, 'no', { fromUserId: 42 }); expect(toast()).toBe('Only the owner can answer this. Nothing changed.');
@@ -402,7 +451,24 @@ describe('answers as buttons', () => {
     await tap(two, 'Not now');
     expect(toast()).toBe(CLOSED);
     await tap(one, 'no');
-    expect(heard.map((m) => m.content)).toEqual(['The boat is late today', 'Done!', 'no']);
+    expect(heard.map((m) => m.content)).toEqual(['The boat is late today', 'Done!', expect.stringMatching(/"no".+wrote: "The boat is late today"/)]);
+  });
+
+  it('a typed answer takes the buttons away through the real check on outgoing calls', async () => {
+    delete (tg as unknown as { apiCall?: unknown }).apiCall; // the adapter's own sending step, down to the network call
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL, init?: RequestInit) => {
+      const m = String(url).split('/').at(-1)!;
+      calls.push({ m, p: JSON.parse(String(init?.body ?? '{}')) });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: m === 'sendMessage' ? 700 + n++ : 1 } }), { status: 200 });
+    }));
+    try {
+      const q = await ask(LAMP);
+      expect(q.rows).toBeDefined();
+      await typed('no');
+      expect(heard.map((m) => m.content)).toEqual(['no']);
+      await vi.waitFor(() => expect(calls.filter((c) => c.m === 'editMessageReplyMarkup').map((c) => c.p))
+        .toEqual([{ chat_id: String(GROUP), message_id: q.id, reply_markup: { inline_keyboard: [] } }]));
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it('a typed answer after a newer question leaves the older one its buttons', async () => {
@@ -410,7 +476,8 @@ describe('answers as buttons', () => {
     await ask('Shall I paint the door too?');
     await typed('no');
     expect(calls.filter((c) => c.m.startsWith('editMessage'))).toEqual([]);
-    expect((await tap(one, 'yes, buy it')).body.answerTap).toBe('delivered');
+    expect((await tap(one, 'yes, buy it')).body.answerTap).toBe('refused');
+    expect(heard.map((m) => m.content)).toEqual(['no']);
   });
 
   it('a message with no room for the line still loses its buttons', async () => {
