@@ -8,6 +8,7 @@ import { OriginTransportCancelledBeforeNetwork } from '../../../src/messaging/te
 import { OriginCapacityUnavailable } from '../../../src/messaging/telegram-origin/OriginEgressCapacity.js';
 import { TelegramOriginRuntime } from '../../../src/messaging/telegram-origin/TelegramOriginRuntime.js';
 import { telegramFetch } from '../../../src/messaging/telegram-egress.js';
+import { TelegramAdapter } from '../../../src/messaging/TelegramAdapter.js';
 import { compileOriginWorker, temporaryState, allowSlowOriginRecording, SLOW_DISK_STORE_REQUEST_TIMEOUT_MS } from '../../helpers/telegramOriginStore.js';
 import { fixtureOriginContentDedup } from '../../helpers/originContentDedup.js';
 
@@ -41,6 +42,29 @@ async function harness(extra: Partial<Parameters<typeof TelegramOriginRuntime.op
       method: 'POST', body: JSON.stringify({ chat_id: '-100123', message_thread_id: 42, text }), ...options }));
   return { runtime, review, network, send, token, sessionToken };
 }
+describe('a Lifeline topic that is gone, through the durable send store', () => {
+  it('the refused message arrives once in the alerts topic, and any other 400 stays refused', async () => {
+    const h = await harness(), stateDir = temporaryState();
+    let description = 'Bad Request: message thread not found';
+    const arrived: number[] = [];
+    h.network.mockImplementation(async (_url: string, init: RequestInit) => {
+      const topic = JSON.parse(init.body as string).message_thread_id;
+      if (topic === 2) return new Response(JSON.stringify({ ok: false, error_code: 400, description }), { status: 400 });
+      arrived.push(topic);
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 27, chat: { id: -100123 }, message_thread_id: topic } }));
+    });
+    const adapter = new TelegramAdapter({ token: h.token, chatId: '-100123', lifelineTopicId: 2, getAttentionHubTopicId: () => 50 } as ConstructorParameters<typeof TelegramAdapter>[0], stateDir);
+    const send = (text: string) => h.runtime.service.runWithSessionToken(h.sessionToken, () => adapter.sendToTopic(2, text));
+    description = 'Bad Request: message is too long';
+    await expect(send('A text Telegram refuses')).rejects.toMatchObject({ reason: 'telegram-400' });
+    expect(arrived).toEqual([]);
+    description = 'Bad Request: message thread not found';
+    await expect(send('Spending is high')).resolves.toMatchObject({ topicId: 50 });
+    expect(arrived).toEqual([50]);
+    const states = (await h.runtime.store.listOrigins()).records.map(record => record.attempts.at(-1)?.outcome).sort();
+    expect(states).toEqual(['accepted', 'known-failed', 'known-failed']);
+  });
+});
 describe('Telegram network deadlines after origin preparation', () => {
   it('wires the Lifeline sender to a late network duration and preserves long-poll headroom', async () => {
     const h = await harness(), projectDir = temporaryState();

@@ -5,8 +5,9 @@
  * Incident 2026-06-09: the lifeline/system topic was deleted on Telegram; every
  * `sendToTopic(lifelineTopicId)` returned `400: message thread not found`, and
  * the old `catch { return false }` swallowed it — 41 stall escalations black-holed
- * in one day. This helper de-swallows the error and self-heals via
- * ensureLifelineTopic() + one retry. Both sides of every boundary below.
+ * in one day. A deleted topic is repaired in TelegramAdapter for every message
+ * (tests/unit/TelegramAdapter.test.ts). Here: no topic set, or a closed one, is
+ * healed via ensureLifelineTopic() + one retry, and no error is swallowed.
  */
 import { describe, it, expect, vi } from 'vitest';
 import { sendConsolidatedWithSelfHeal } from '../../src/monitoring/sentinelConsolidatedSend.js';
@@ -24,6 +25,7 @@ function makeTg(opts: {
 }
 
 const THREAD_GONE = new Error('Telegram API error (400): Bad Request: message thread not found');
+const TOPIC_CLOSED = new Error('Telegram API error (400): Bad Request: TOPIC_CLOSED');
 
 describe('sendConsolidatedWithSelfHeal', () => {
   it('happy path: sends to the configured lifeline topic, never touches ensureLifelineTopic', async () => {
@@ -36,13 +38,13 @@ describe('sendConsolidatedWithSelfHeal', () => {
     expect(logs).toHaveLength(0);
   });
 
-  it('THE FIX: dead lifeline topic → self-heals (recreate) and retries on the new id', async () => {
+  it('THE FIX: closed lifeline topic → self-heals (recreate) and retries on the new id', async () => {
     let calls = 0;
     const tg = makeTg({
       lifelineTopicId: 2,
       sendToTopic: async (id) => {
         calls++;
-        if (id === 2) throw THREAD_GONE; // dead topic
+        if (id === 2) throw TOPIC_CLOSED; // closed topic
         return { message_id: 7 }; // succeeds on the recreated id
       },
       ensureLifelineTopic: async () => 99,
@@ -54,7 +56,7 @@ describe('sendConsolidatedWithSelfHeal', () => {
     expect(tg.sendToTopic).toHaveBeenNthCalledWith(1, 2, 'session X went quiet');
     expect(tg.sendToTopic).toHaveBeenNthCalledWith(2, 99, 'session X went quiet');
     // De-swallow: the original failure was logged, not silently dropped.
-    expect(logs.join('\n')).toMatch(/lifeline topic 2 failed.*message thread not found/i);
+    expect(logs.join('\n')).toMatch(/lifeline topic 2 failed.*TOPIC_CLOSED/i);
   });
 
   it('transient (non-topic-gone) send error → does NOT retry (avoids duplicate), returns false, logs, never recreates', async () => {
@@ -71,6 +73,15 @@ describe('sendConsolidatedWithSelfHeal', () => {
     expect(logs.join('\n')).toMatch(/transient.*not retrying/i);
   });
 
+  it('a deleted topic: the adapter has already looked for another one, so nothing is tried twice', async () => {
+    const tg = makeTg({ lifelineTopicId: 2, sendToTopic: async () => { throw THREAD_GONE; }, ensureLifelineTopic: async () => 99 });
+    const logs: string[] = [];
+    expect(await sendConsolidatedWithSelfHeal(tg, 'x', (l) => logs.push(l))).toBe(false);
+    expect(tg.sendToTopic).toHaveBeenCalledOnce();
+    expect(tg.ensureLifelineTopic).not.toHaveBeenCalled();
+    expect(logs.join('\n')).toMatch(/NOT delivered/);
+  });
+
   it('no lifeline topic configured → establishes one via ensureLifelineTopic, then sends', async () => {
     const tg = makeTg({
       lifelineTopicId: null,
@@ -84,7 +95,7 @@ describe('sendConsolidatedWithSelfHeal', () => {
   });
 
   it('cannot establish a lifeline topic (ensureLifelineTopic returns null) → returns false, logs', async () => {
-    const tg = makeTg({ lifelineTopicId: 2, sendToTopic: async () => { throw THREAD_GONE; }, ensureLifelineTopic: async () => null });
+    const tg = makeTg({ lifelineTopicId: 2, sendToTopic: async () => { throw TOPIC_CLOSED; }, ensureLifelineTopic: async () => null });
     const logs: string[] = [];
     const ok = await sendConsolidatedWithSelfHeal(tg, 'x', (l) => logs.push(l));
     expect(ok).toBe(false);
@@ -92,7 +103,7 @@ describe('sendConsolidatedWithSelfHeal', () => {
   });
 
   it('ensureLifelineTopic throws → returns false, logs (never throws to caller)', async () => {
-    const tg = makeTg({ lifelineTopicId: 2, sendToTopic: async () => { throw THREAD_GONE; }, ensureLifelineTopic: async () => { throw new Error('telegram down'); } });
+    const tg = makeTg({ lifelineTopicId: 2, sendToTopic: async () => { throw TOPIC_CLOSED; }, ensureLifelineTopic: async () => { throw new Error('telegram down'); } });
     const logs: string[] = [];
     const ok = await sendConsolidatedWithSelfHeal(tg, 'x', (l) => logs.push(l));
     expect(ok).toBe(false);
@@ -100,7 +111,7 @@ describe('sendConsolidatedWithSelfHeal', () => {
   });
 
   it('retry to the healed topic also fails → returns false, logs (no silent swallow)', async () => {
-    const tg = makeTg({ lifelineTopicId: 2, sendToTopic: async () => { throw THREAD_GONE; }, ensureLifelineTopic: async () => 99 });
+    const tg = makeTg({ lifelineTopicId: 2, sendToTopic: async () => { throw TOPIC_CLOSED; }, ensureLifelineTopic: async () => 99 });
     const logs: string[] = [];
     const ok = await sendConsolidatedWithSelfHeal(tg, 'x', (l) => logs.push(l));
     expect(ok).toBe(false);

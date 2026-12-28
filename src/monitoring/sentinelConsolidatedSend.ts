@@ -1,6 +1,6 @@
 import { isQuietReceipt, type QuietReceipt } from '../messaging/NotificationSelectivityGate.js';
 import { notificationStamper, withNotificationEnvelope } from '../messaging/notificationStampers.js';
-import { isTopicGoneText } from '../messaging/topicGone.js';
+import { isTopicGoneText, refusedAsGone, topicRefusal } from '../messaging/topicGone.js';
 const stampNotification = notificationStamper('src/monitoring/sentinelConsolidatedSend.ts');
 /**
  * Robust consolidated-escalation send for SentinelNotifier.
@@ -12,11 +12,10 @@ const stampNotification = notificationStamper('src/monitoring/sentinelConsolidat
  * black-holed it. 41 stall escalations in one day failed silently; the user got
  * pure silence and could not tell a stalled session from a working one.
  *
- * `TelegramAdapter.ensureLifelineTopic()` already knows how to recreate a
- * deleted lifeline topic and persist the new id — the send path just never
- * invoked it. This helper closes that gap: send to the lifeline topic; on
- * failure, self-heal via ensureLifelineTopic() and retry once; and NEVER
- * swallow the error silently (it is always logged).
+ * A deleted topic is repaired by `TelegramAdapter` itself, for every message to the
+ * Lifeline topic and not only for this one. What is left here: establish a topic when
+ * none is set, or when the known one is closed; retry once; and NEVER swallow the
+ * error silently (it is always logged).
  *
  * Pure + adapter-injected so it is unit-testable without a live Telegram.
  */
@@ -59,7 +58,12 @@ export async function sendConsolidatedWithSelfHeal(
     } catch (err) {
       // De-swallow (the original `catch { return false }` black-holed this).
       const msg = errMsg(err);
-      if (!isTopicGone(msg)) {
+      if (refusedAsGone(err)) {
+        // The adapter has looked for another topic already and found none.
+        log(`escalation send to lifeline topic ${topicId} failed (${msg}) and no other topic was found — alert NOT delivered`);
+        return false;
+      }
+      if (!isTopicGone(msg) && topicRefusal(err) === null) {
         // Not a deleted-topic error — could be transient and may have partially
         // landed. Do NOT retry (avoid a duplicate escalation); the sentinel
         // re-escalates on its next sweep if the condition persists.

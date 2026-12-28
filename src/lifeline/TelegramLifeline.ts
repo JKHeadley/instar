@@ -4,6 +4,7 @@ import { escapeTypedPathTags } from '../core/inboundMedia.js';
 /** One file the lifeline forwards to its own server (§3c). `localPath` goes to 127.0.0.1 only. */
 interface LifelineForwardMedia { kind: 'photo' | 'document'; platformMessageId: string; filename: string; localPath: string }
 import { QuietRecordedError, notificationContext, isVerifiedReplyEnvelope } from '../messaging/NotificationSelectivityGate.js';
+import { refusedAsGone, replaceLifelineTopic } from '../messaging/topicGone.js';
 import { LiveConfig } from '../config/LiveConfig.js';
 import type { SelectivityConfig } from '../messaging/NotificationSelectivityGate.js';
 import { notificationStamper, responseNotificationStamper, withNotificationEnvelope } from '../messaging/notificationStampers.js';
@@ -3576,7 +3577,7 @@ export class TelegramLifeline {
             (m: { type: string }) => m.type === 'telegram'
           );
           if (entry?.config) {
-            entry.config.lifelineTopicId = topicId;
+            replaceLifelineTopic(entry.config, topicId);
             const tmpPath = `${configPath}.${process.pid}.tmp`;
             fs.writeFileSync(tmpPath, JSON.stringify(config, null, 2));
             fs.renameSync(tmpPath, configPath);
@@ -3597,6 +3598,40 @@ export class TelegramLifeline {
       () => withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(topicId, text)));
   }
 
+  /**
+   * Where alerts go when the Lifeline topic is gone: the number the server saved since this program
+   * started, then the one alerts topic. This program creates none here; only the server does.
+   */
+  private knownAlertTopics(gone: number): number[] {
+    const read = (file: string): unknown => {
+      try { return JSON.parse(fs.readFileSync(file, 'utf-8')); }
+      catch { return null; } // @silent-fallback-ok — a missing or damaged file names no topic; the caller logs the refusal
+    };
+    const saved = read(path.join(this.projectConfig.projectDir, '.instar', 'config.json')) as { messaging?: Array<{ type?: string; config?: { lifelineTopicId?: unknown } }> } | null;
+    const entry = Array.isArray(saved?.messaging) ? saved.messaging.find((m) => m.type === 'telegram') : undefined;
+    const hub = read(path.join(this.projectConfig.stateDir, 'state', 'agent-attention-topic.json'));
+    return [...new Set([entry?.config?.lifelineTopicId, hub])]
+      .filter((id): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 1 && id !== gone);
+  }
+
+  /** A message to the Lifeline topic was refused because that topic is gone: send it once to a living one. True = handled. */
+  private async sentToOtherAlertTopic(topicId: number, refusal: unknown, deliver: (other: number) => Promise<unknown>): Promise<boolean> {
+    if (topicId !== this.lifelineTopicId || !refusedAsGone(refusal)) return false;
+    for (const other of this.knownAlertTopics(topicId)) {
+      try {
+        await deliver(other);
+      } catch (err) {
+        if (refusedAsGone(err)) continue;
+        console.error(`[Lifeline] Failed to send to topic ${other}: ${err}`);
+        return true; // @silent-fallback-ok — logged above; it may have arrived, so there is no second send
+      }
+      this.lifelineTopicId = other;
+      console.log(`[Lifeline] Topic ${topicId} is gone; its messages go to topic ${other} now`);
+      return true;
+    }
+    return false;
+  }
+
   private async sendToTopic(topicId: number, text: string): Promise<void> {
     const params: Record<string, unknown> = {
       chat_id: this.config.chatId,
@@ -3605,11 +3640,13 @@ export class TelegramLifeline {
     if (topicId > 1) {
       params.message_thread_id = topicId;
     }
+    const toTopic = (other: number) => this.apiCall('sendMessage', other > 1 ? { ...params, message_thread_id: other } : params);
 
     try {
       await this.apiCall('sendMessage', { ...params, parse_mode: 'Markdown' });
     } catch (firstErr) {
       if (firstErr instanceof QuietRecordedError) return;
+      if (await this.sentToOtherAlertTopic(topicId, firstErr, toTopic)) return;
       if (firstErr instanceof TelegramOriginHoldError) {
         console.warn(`[Lifeline] origin held topic ${topicId}: ${firstErr.reason}`);
         return;
@@ -3623,8 +3660,9 @@ export class TelegramLifeline {
       }
       // Retry without Markdown parse mode
       try {
-        await this.apiCall('sendMessage', params);
+        await toTopic(topicId);
       } catch (err) {
+        if (await this.sentToOtherAlertTopic(topicId, err, toTopic)) return;
         console.error(`[Lifeline] Failed to send to topic ${topicId}: ${err}`);
       }
     }

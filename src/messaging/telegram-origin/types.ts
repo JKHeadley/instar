@@ -1,3 +1,4 @@
+import type { TopicSendErrorClass } from '../topicGone.js';
 import type { OriginJson } from './CanonicalOrigin.js';
 
 export type OriginEvidenceStatus = 'observed' | 'configured' | 'unknown' | 'not-applicable';
@@ -199,6 +200,8 @@ export class TelegramOriginHoldError extends Error {
   /** Set on a token-less hold (standby-durable-forward-without-token §9): only this
    * machine has the reply until the sending machine is reachable. */
   custody?: 'this-machine-only';
+  /** Set when Telegram refused the message for its topic (`telegram-400`): only the class, never its words. */
+  topicRefusal?: TopicSendErrorClass;
 }
 /** native-conversation-forwarded-advisory item 5 — an answer named a handed-back reply that is no
  * longer held (it expired, or was already replaced). Nothing is admitted and nothing is sent; the
