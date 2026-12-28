@@ -36,6 +36,7 @@ import {
   type MetricReading,
   type MetricView,
   type ObservedRung,
+  type OpenCondition,
   type TargetRung,
 } from './MaturationLadder.js';
 
@@ -105,6 +106,8 @@ export interface LadderFeatureView {
   risk: LadderEntry['risk'];
   rare: boolean;
   tracking: LadderEntry['tracking'];
+  /** What the design still asks for before the next step; absent when nothing is open. */
+  openCondition?: OpenCondition;
   composedInto?: string;
   soak: { days: number; needed: number };
   metrics: MetricView[];
@@ -146,6 +149,11 @@ interface AuditRow {
 }
 
 const ABSENT = '__absent__';
+
+/** An open condition stops the step to its rung. A feature that is off may still begin its own local trial (its `start`), which is not that step. */
+function blockedByCondition(f: LadderFeatureView): boolean {
+  return f.openCondition !== undefined && !(f.state === 'not-started' && f.move?.kind === 'config');
+}
 
 /**
  * The kind of move a feature's next step really is. The view and `applyMove` both read this,
@@ -533,6 +541,7 @@ export class MaturationLadderService {
         risk: entry.risk,
         rare: entry.rare === true,
         tracking: entry.tracking,
+        ...(rungDef?.openCondition && entry.disposition === 'ladder' ? { openCondition: rungDef.openCondition } : {}),
         ...(entry.composedInto ? { composedInto: entry.composedInto } : {}),
         soak: result.soak,
         metrics: result.metrics,
@@ -605,7 +614,7 @@ export class MaturationLadderService {
         if (raised.length >= MAX_RAISES_PER_PASS) return raised;
         if (f.state !== state) continue;
         // A sensitive feature that is off stays off until its operator says otherwise; only a preference final can close it.
-        if (state === 'not-started' && f.risk === 'sensitive') continue;
+        if (state === 'not-started' && (f.risk === 'sensitive' || blockedByCondition(f))) continue;
         const key = `maturation:${f.id}`;
         if (open.has(key)) continue;
         if (!raiseDue(state, this.lastRaisedAt.get(f.id), now)) continue;
@@ -655,6 +664,7 @@ export class MaturationLadderService {
     const startable = feature.state === 'not-started';
     if (!startable && feature.state !== 'ready-to-advance') return { ok: false, refused: 'not-ready', detail: feature.state };
     if (feature.next !== input.target) return { ok: false, refused: 'not-ready', detail: `next is ${feature.next}` };
+    if (blockedByCondition(feature)) return { ok: false, refused: 'not-ready', detail: `condition open: ${feature.openCondition!.reason}` };
     const adv = nextAdvance(entry, feature.rung, entry.rungs[input.target]?.advance);
     if (!adv || adv.kind !== 'config') return { ok: false, refused: 'not-a-config-move', detail: adv?.kind };
     if (entry.risk !== 'standard') return { ok: false, refused: 'sensitive' };

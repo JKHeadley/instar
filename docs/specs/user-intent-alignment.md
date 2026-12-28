@@ -12,7 +12,7 @@ review-convergence: "2026-12-03T05:16:03.633Z"
 review-iterations: 8
 review-completed-at: "2026-12-03T05:16:03.633Z"
 review-report: "docs/specs/reports/user-intent-alignment-convergence.md"
-related-work-review-sha256: 1afd7a9118189f078412199e05c5684fb0b6b9adc7b08df3d3bf40695704a698
+related-work-review-sha256: 9ecb525b2a5342c16bb2595eda459a1947eb8cc794c220d64e06b8039b8fe14e
 cross-model-review: "codex-cli:gpt-6.2-astra"
 single-run-completable: true
 frontloaded-decisions: 6
@@ -61,7 +61,7 @@ Each request has a permanent id from creation; a merged request's id stays resol
 
 **Store.** A new replicated kind, `intent-request-record`, on the HLC replicated-store foundation (tombstones, rollback unmerge), forced on with the feature, never behind a `multiMachine.stateSync.*` flag, never pruned (`rotateKeep: 0`) and backed up; it holds request sources, promises, states and tombstones. Receipts that make no request or promise go to a rotating coverage kind. **Words are sealed:** extracted quotes are encrypted under a per-source key that the accepting machine creates and pushes, sealed to each live peer, with the receipt over the mesh (a new small verb; a machine missing one fetches it from any peer); keys stay outside the journal and backups, and deletion is a replicated revoke every machine applies, after which the key is never served. A quote no reachable machine can unseal reads "words unavailable" and is re-read from an untombstoned source if one exists; the request is kept.
 
-**Routes** (Bearer; scoped sessions see only their own place): `GET /intent/requests` (filters; `includeMessages=1` adds a project's non-request receipts for Project Alignment, 149932), `GET /intent/requests/:id`, `GET /intent/watchlist` (§9), `GET /intent/review/latest` (§10). No route lets a session set a state, close a request or edit words.
+**Routes** (Bearer; scoped sessions see only their own place): `GET /intent/requests` (filters; `waiting=1` gives the requests nobody has, §8; `includeMessages=1` adds a project's non-request receipts for Project Alignment), `GET /intent/requests/:id`, `GET /intent/watchlist` (§9), `GET /intent/review/latest` (§10). No route lets a session set a state, close a request or edit words.
 
 ### 3. Intake at acceptance
 
@@ -111,6 +111,8 @@ Rank facts: chat class (Chief of Staff, then project chats, then others); his pr
 Stuck: `stalled`, `landed-not-live` past its expected time, a broken promise or false claim, or still unlinked at the next full review.
 
 **Owner session**, in order: the linked card's carrier; the linked project's session; the session serving the chat where it was asked; for an owner request with no project, the Chief of Staff (General lane). A member's request goes only to its own chat's session. A request from a confined place goes only to the session of its single place, ahead of any card or project session; one that no session may read in full (merged across confined places) has no owner session and is not messaged, and it stays listed as stuck to its authorized readers.
+
+**Requests nobody has.** An owner's open request whose project has no live session, and neither has the chat where it was asked, and that no open card or commitment carries, stands in one list (`GET /intent/requests?waiting=1`), the longest wait first, late after three days. The Chief of Staff's chat takes requests for every project, so one asked there counts as the Chief's only when its project is the Chief's. A project that is on no list any more is named as unclear, and the letter says how many open requests have no project yet and so are not on the list. A review that cannot read the projects changes no mark and sends no list. A project whose record gives its topic as text is found for this list too, and it gives its project to a request asked in its chat that has none, when exactly one project names that chat; never in the Chief of Staff's chat. It enters when two daily reviews in a row find it so. The daily review sends the list to the Chief of Staff in one letter: ids, project and days, never the words; no session is started and nothing goes to the owner. A session that starts later does not end the wait. An open card or commitment does, and so does the owner's own message that pauses the project. When that card or commitment ends and the request is still open, the wait starts again. A commitment that cannot be read counts as open. Without a Chief of Staff the list stands at the route. A request from a confined place is not in it.
 
 **One message per session per pass** (`POST /messages/send`, type `handoff`) lists its stuck requests by id, marked data, not instructions: requester role, message reference, promises, and what the reads show and miss ("merged, not in installed build 148"); the session reads the words through `GET /intent/requests/:id`. Each episode has a stable id, recorded as pending before sending and retried by any later lease holder until accepted, so a receiver can ignore repeats. An unlinked request asks the session to record it through `POST /commitments`. A request is included once per stuck episode, which ends when an outcome read changes or it closes; backfilled requests route from the second full pass, old ones (§5) never.
 

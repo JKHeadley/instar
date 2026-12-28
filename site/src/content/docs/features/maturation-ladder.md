@@ -22,6 +22,7 @@ curl -H "Authorization: Bearer $AUTH" "http://localhost:4040/maturation/ladder?i
 | State | Meaning |
 |---|---|
 | `ready-to-advance` | Its numbers have held for the whole soak; waiting on the review |
+| `condition-open` | Its numbers have held, but its design still asks for evidence or for a decision of the operator; `openCondition` names the reason and the design line |
 | `soaking` | Numbers met, still holding them |
 | `hold` | Enough data, and a number is off target |
 | `collecting` | Not enough data yet, or a read could not be trusted |
@@ -31,6 +32,8 @@ curl -H "Authorization: Bearer $AUTH" "http://localhost:4040/maturation/ladder?i
 | `harmed` | Got worse, or went silent, after its last move |
 | `held` | This agent's operator is holding it |
 | `at-final` | On by default, or kept off by a recorded preference |
+
+A step can carry an `openCondition` in `src/data/feature-ladders.json`: `kind` (`evidence-missing` or `waits-for-operator`), `reason` and `source` (design file and line). For `waits-for-operator` a `quote` of that design line is required. Such a step is not counted as ready, not raised and not moved until the entry is removed. Its measurements stay as they are.
 
 ## Other routes
 

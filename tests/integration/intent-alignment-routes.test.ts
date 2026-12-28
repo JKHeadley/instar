@@ -145,6 +145,19 @@ describe('/intent routes', () => {
     } finally { fold.mockRestore(); }
   });
 
+  it('?waiting=1 gives the requests nobody has, the longest wait first, only to who may see them', async () => {
+    const real = rt.store.fold(); const one = [...real.requests.values()].find((x) => x.places.includes('telegram:42'))!;
+    const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    const some = [['ir-new', { waits: { since: ago(1), listed: true }, rank: 1 }], ['ir-old', { waits: { since: ago(4), listed: true }, rank: 9 }], ['ir-once', { waits: { since: ago(1), listed: false } }], ['ir-carried', { waits: null }], ['ir-closed', { waits: { since: ago(5), listed: true }, state: 'done' }], ['ir-private', { waits: { since: ago(6), listed: true }, confined: true }]] as const;
+    const fold = vi.spyOn(rt.store, 'fold').mockReturnValue({ ...real, requests: new Map(some.map(([id, over]) => [id, { ...one, state: 'open' as const, ...over, id }])) });
+    try {
+      const all = (await request(app).get('/intent/requests?waiting=1')).body;
+      expect(all.requests.map((r: { id: string; waitsLate: boolean }) => [r.id, r.waitsLate])).toEqual([['ir-old', true], ['ir-new', false]]);
+      expect((await request(app).get('/intent/requests?waiting=1&limit=1')).body.next).toContain('waiting=1');
+      expect((await request(app).get('/intent/requests?waiting=1').set('x-test-person', 'member-p')).body).toEqual({ count: 0, requests: [] });
+    } finally { fold.mockRestore(); }
+  });
+
   it('nothing is writable', async () => {
     expect((await request(app).post('/intent/requests').send({})).status).toBe(404);
     expect((await request(app).patch('/intent/requests/x').send({ state: 'done' })).status).toBe(404);

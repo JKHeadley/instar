@@ -44,6 +44,7 @@ describe('journal and replicated store', () => {
     expect(s).toContain('replicatedKindRegistry.register(INTENT_RECEIPT_KIND_REGISTRATION)');
     expect(s).toContain('withIntentAlignmentStores(');
     expect(s).toContain("'intent-source-key': async (cmd, sender) =>");
+    expect(src('src/server/AgentServer.ts')).toContain('chiefOfStaffChat: () => { const t = cosTopic(); return t ? `telegram:${t}` : null; }');
     expect(s.match(/setIntentServerSeams\(/g)?.length).toBe(2);
   });
 });
@@ -61,11 +62,18 @@ describe('the review reads two project lists', () => {
     const views = projectViews(registry, { projects: [{ key: 'telegram:102', conversationKey: 'telegram:102', title: 'Kites', state: 'moving', actions: {} }] });
     expect(views.find((p) => p.key === 'telegram:102')).toMatchObject({ active: true, conversationKey: 'telegram:102' });
   });
+  it('a project counts as paused by the owner only with the message the Work list gives, whichever list its record is in', () => {
+    const paused = { at: '2026-11-02T18:00:00.000Z', quote: 'Stop the lights for now', via: 'telegram' };
+    const row = (topic: string, over: object) => ({ key: `telegram:${topic}`, conversationKey: `telegram:${topic}`, title: 'Row', state: 'paused', actions: {}, ...over });
+    const views = projectViews(registry, { projects: [row('101', { paused }), row('103', { paused }), row('104', { paused: null })] });
+    expect(views.filter((p) => 'pausedByOwner' in p).map((p) => p.key)).toEqual(['harbour-lights', 'telegram:101', 'telegram:103']);
+    expect(views[0]).toMatchObject({ conversationKey: null, home: 'telegram:101' }); // a topic written as text is no conversation key
+  });
   it('a project carries the first line of what it is for; one of a confined conversation carries none', () => {
-    const items = [{ id: 'lights', title: 'Lights', description: 'Aim: Every lamp is seen from the sea.\nTarget: by spring', telegramTopicId: 101 }, { id: 'private', title: 'Private', description: 'Aim: Hidden.', telegramTopicId: 103 }];
+    const items = [{ id: 'lights', title: 'Lights', description: 'Aim: Every lamp is seen from the sea.\nTarget: by spring', telegramTopicId: 101 }, { id: 'private', title: 'Private', description: 'Aim: Hidden.', telegramTopicId: 103 }, { id: 'quiet', title: 'Quiet', description: 'Aim: Hidden.', telegramTopicId: '104' }];
     const work = { projects: [{ key: 'telegram:102', conversationKey: 'telegram:102', title: 'Kites', goal: 'Kites fly by themselves.', actions: {} }, { key: 'telegram:104', conversationKey: 'telegram:104', title: 'Quiet', goal: 'Hidden too.', actions: {} }] };
     const goals = projectViews({ items }, work, (ck) => ck === 'telegram:103' || ck === 'telegram:104').map((p) => [p.key, p.goal]);
-    expect(goals).toEqual([['lights', 'Every lamp is seen from the sea.'], ['private', null], ['telegram:102', 'Kites fly by themselves.'], ['telegram:104', null]]);
+    expect(goals).toEqual([['lights', 'Every lamp is seen from the sea.'], ['private', null], ['quiet', null], ['telegram:102', 'Kites fly by themselves.'], ['telegram:104', null]]);
   });
 });
 

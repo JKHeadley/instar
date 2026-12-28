@@ -65,6 +65,19 @@ describe('the shipped ladder registry', () => {
     expect(allowed('not applicable: ')).toBe(false);
   });
 
+  it('every open condition names a design file that says so', () => {
+    const plain = (s: string) => s.replace(/\s+/g, ' ');
+    const wrong: string[] = [];
+    for (const e of list) for (const rung of Object.values(e.rungs)) {
+      const c = rung.openCondition;
+      if (!c) continue;
+      const [file, at] = c.source.split(':');
+      const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf-8') : '';
+      if (text.split('\n').length < Number(at?.split('-')[0]) || (c.quote && !plain(text).includes(plain(c.quote)))) wrong.push(`${e.id} → ${c.source}`);
+    }
+    expect(wrong, 'the design no longer says this: read it again, then correct or remove the condition').toEqual([]);
+  });
+
   it('ships in the package', () => {
     const pkg = JSON.parse(fs.readFileSync('package.json', 'utf-8')) as { files: string[] };
     expect(pkg.files).toContain('src/data');

@@ -10709,6 +10709,7 @@ export class AgentServer {
         devicesOf: (personKey) => (pairing?.devices.list() ?? []).filter((d) => d.status === 'active' && (d.userId ?? 'owner') === personKey).map((d) => ({ deviceId: d.id, appBuild: (d as { appBuild?: string }).appBuild ?? null })),
         sessions,
         chiefOfStaffSession: () => { const t = cosTopic(); return t ? sessionForKey(`telegram:${t}`) : null; },
+        chiefOfStaffChat: () => { const t = cosTopic(); return t ? `telegram:${t}` : null; },
       });
     })().catch((e) => console.warn(`[intent] User Intent Alignment not started: ${e instanceof Error ? e.message : String(e)}`));
   }

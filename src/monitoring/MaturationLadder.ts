@@ -58,8 +58,21 @@ export type RungAdvance =
   | { kind: 'owner-driver'; driver: string }
   | { kind: 'code' };
 
+/** A condition of the design that no number answers. While it stands in the registry, the step to its rung is not ready. */
+export interface OpenCondition {
+  kind: 'evidence-missing' | 'waits-for-operator';
+  /** What is still missing, in one plain sentence. */
+  reason: string;
+  /** The design file with its line, for example `docs/specs/x.md:12` or `docs/specs/x.md:12-14`. */
+  source: string;
+  /** The words of the design that set the condition; without them nothing may be said to wait for the operator. A test checks that the file holds them. */
+  quote?: string;
+}
+
 export interface LadderRung {
   soakDays: number;
+  /** Absent once the condition is met. It is no part of the measured contract, so the days already held stay. */
+  openCondition?: OpenCondition;
   advance: RungAdvance;
   metrics: LadderMetric[];
   outcome?: MaturationOutcomeContract;
@@ -233,6 +246,14 @@ function rungError(raw: unknown, flagPath: string | null): string | null {
   if (!roles.has('ran')) return 'needs-a-ran-metric';
   if (!judgeRoleFromOwnBehaviour) return 'needs-a-quality-or-harm-metric';
   if (r.outcome !== undefined && !parseMaturationOutcome(r.outcome, [...ids])) return 'outcome';
+  if (r.openCondition !== undefined) {
+    const c = r.openCondition as Record<string, unknown> | null;
+    if (!c || typeof c !== 'object' || Array.isArray(c)) return 'openCondition';
+    if (c.kind !== 'evidence-missing' && c.kind !== 'waits-for-operator') return 'openCondition.kind';
+    if (!isText(c.reason, 240)) return 'openCondition.reason';
+    if (typeof c.source !== 'string' || !/^docs\/specs\/[A-Za-z0-9._-]+\.md:\d{1,5}(?:-\d{1,5})?$/.test(c.source)) return 'openCondition.source';
+    if ((c.kind === 'waits-for-operator' || c.quote !== undefined) && !isText(c.quote, 240)) return 'openCondition.quote';
+  }
   return null;
 }
 
@@ -480,7 +501,7 @@ export function projectionRef(m: LadderMetric): string {
 
 export type LadderState =
   | 'retire-pending' | 'composed' | 'held' | 'harmed' | 'at-final' | 'not-started'
-  | 'no-opportunity' | 'no-data' | 'hold' | 'collecting' | 'soaking' | 'ready-to-advance';
+  | 'no-opportunity' | 'no-data' | 'hold' | 'collecting' | 'soaking' | 'condition-open' | 'ready-to-advance';
 
 export interface MetricReading {
   metric: LadderMetric;
@@ -620,6 +641,7 @@ export function computeLadderState(input: LadderStateInput): LadderStateResult {
   if (metrics.some(m => m.pass === null)) return done('collecting');
   const latest = [...evaluations].sort((a, b) => b.dueSlotMs - a.dueSlotMs)[0];
   if (!latest || latest.contractHash !== contractHash || latest.status !== 'ready') return done('collecting');
-  if (days >= needed) return done('ready-to-advance');
+  const condition = target ? entry.rungs[target]?.openCondition : undefined;
+  if (days >= needed) return condition ? done('condition-open', condition.reason) : done('ready-to-advance');
   return done('soaking');
 }

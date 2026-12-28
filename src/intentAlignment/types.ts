@@ -101,6 +101,9 @@ export interface ReplyRecord {
 
 export interface EvidenceItem { readId: string; kind: 'movement' | 'outcome'; summary: string; measured: boolean }
 
+/** Since when nobody has a request; `listed` once a second daily review found the same. */
+export interface Waits { since: string; listed: boolean }
+
 export interface StateRecord {
   t: 'state';
   requestId: string;
@@ -119,6 +122,8 @@ export interface StateRecord {
   fallback: boolean;
   /** Set when a challenge stalls the request until a read of what he challenged changes. */
   challengeHoldHash: string | null;
+  /** Nobody has this request (see `IntentReview.markWaiting`); absent in older records. */
+  waits?: Waits | null;
 }
 
 export interface MergeRecord { t: 'merge'; fromId: string; intoId: string; at: string; reason: string }
@@ -190,6 +195,7 @@ export interface IntentRequest {
   lastOutcomeChangeAt: string | null;
   link: StateRecord['link'];
   ownerSession: string | null;
+  waits: Waits | null;
   expectedAt: string | null;
   rank: number | null;
   rankReason: string | null;
