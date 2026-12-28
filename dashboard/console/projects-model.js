@@ -47,7 +47,8 @@ function doneItemView(i) {
   const m = i.measured && typeof i.measured === 'object' ? i.measured : null;
   const met = !!(m && m.moved && m.report && m.report.met);
   const mark = judged ? (i.checkedByYou || met ? 'pass' : 'waiting') : state;
-  return { text: String(i.text), state, mark, words: i.stateWords ? String(i.stateWords) : null, judged, canMark: i.canMark === true, checked: !!i.checkedByYou, measured: m ? measuredView(m, !!i.checkedByYou) : null };
+  const checkId = typeof i.id === 'string' && i.id.trim() ? i.id : null;
+  return { checkId, text: typeof i.text === 'string' ? i.text : '', state, mark, words: i.stateWords ? String(i.stateWords) : null, judged, canMark: i.canMark === true, checked: !!i.checkedByYou, measured: m ? measuredView(m, !!i.checkedByYou) : null };
 }
 
 /** "today 14:05", "Nov 3 14:05": when a check ran or will run. */
@@ -109,6 +110,7 @@ export function projectsView(data, now = Date.now()) {
       key: String(p.key), title: verifiedDisplayName(p.title, p.key) || 'Project name unavailable', goal: String(p.goal || ''), state, stateWords: String(p.stateWords || ''), tone: TONE[state] || 'unknown',
       // Items nobody has checked yet are not "not done": say so instead of "0 of 3 done".
       doneLine: !done.total ? null : (done.items || []).every((i) => i.state !== 'pass' && i.state !== 'fail') ? `${done.total} to finish, not checked yet` : `${done.met} of ${done.total} done`,
+      checksComplete: data.complete !== false && !data.couldNotCheck?.length && done.total === done.items?.length,
       doneItems: (done.items || []).map(doneItemView),
       // A project without a done list still gets a state: its row says what that state rests on.
       whyLine: !p.why ? null : state === 'unknown' ? `Why it's not known: ${String(p.why)}` : p.actions ? null : String(p.why),
@@ -189,8 +191,18 @@ export function milestonesView(data) {
   if (data.view !== 'full') return { locked: true, note, line: `${open.length} open milestone${open.length === 1 ? '' : 's'}. ${at(open[0]) === Infinity ? 'No target recorded' : `Next target ${shortDate(open[0].target)}`}.` };
   return { locked: false, note, rows: open.map((n) => {
     const text = String(n.forecast || '').trim();
-    return { title: String(n.title || 'Milestone without a name'), target: target(n), forecast: forecastLine(text), text: text || null };
+    const checkId = data.complete === true && typeof n.doneItemId === 'string' ? n.doneItemId : null;
+    return { checkId, title: String(n.title || 'Milestone without a name'), target: target(n), forecast: forecastLine(text), text: text || null };
   }) };
+}
+
+// The milestone can outlive a refresh of the project. Resolve its link against this draw's checks.
+export function milestoneCheck(project, milestone) {
+  if (!project.checksComplete || !milestone.checkId) return null;
+  const matches = project.doneItems.filter((item) => item.checkId === milestone.checkId);
+  if (matches.length !== 1) return null;
+  const item = matches[0];
+  return item.text.trim() ? item : null;
 }
 
 // ── Project apps (docs/specs/project-apps.md §3.5) ──────────────────────────────────────────────

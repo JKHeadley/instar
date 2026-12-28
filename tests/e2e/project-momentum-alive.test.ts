@@ -46,7 +46,7 @@ function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string
   // assessment is a stall.
   const now = Date.now();
   const entries: MomentumUnionEntry[] = [
-    { origin: 'm1', data: { recordType: 'milestone-node', writerRole: 'project-session', conversationKey: KEY, recordKey: 'n', op: 'put', hlc: { physical: now - 3_600_000, logical: 0, node: 'm1' }, body: { conversationKey: KEY, nodeId: 'n1', parentId: null, title: 'Ship S7', result: 'PR merged', check: { type: 'pr-merged', spec: '4091' }, target: '2026-11-30T00:00:00Z', forecast: 'tonight', status: 'active', confidence: 'high', dependsOn: [] } } },
+    { origin: 'm1', data: { recordType: 'milestone-node', writerRole: 'project-session', conversationKey: KEY, recordKey: 'n', op: 'put', hlc: { physical: now - 3_600_000, logical: 0, node: 'm1' }, body: { conversationKey: KEY, nodeId: 'n1', parentId: null, title: 'Ship S7', result: 'PR merged', doneItemId: 'hull', check: { type: 'pr-merged', spec: '4091' }, target: '2026-11-30T00:00:00Z', forecast: 'tonight', status: 'active', confidence: 'high', dependsOn: [] } } },
     { origin: 'm1', data: { recordType: 'momentum-freshness', writerRole: 'server', conversationKey: KEY, recordKey: 'f', op: 'put', hlc: { physical: now - 300_000, logical: 0, node: 'm1' }, body: { conversationKey: KEY, at: now - 300_000, lastTurnEndAt: now - 1_500_000, verdict: 'stalled', stalledNodes: ['n1'], nextAssessmentAt: now - 60_000 } } },
   ];
   const union = () => ({ complete: true, entries });
@@ -148,15 +148,15 @@ describe('Project Momentum — production wiring', () => {
     const read = async (proof?: string) => {
       const r = await request(app).get(`/work/projects/${KEY}/momentum`).set({ ...auth, ...(proof === undefined ? {} : { 'X-Instar-Operator-Session': proof }) });
       const n = r.body.momentum.nodes[0];
-      return [r.status, r.body.view, n.title, n.forecast];
+      return [r.status, r.body.view, n.title, n.forecast, n.doneItemId];
     };
     const proof = unlocked.body.operatorSessionToken as string;
-    expect(await read(proof)).toEqual([200, 'full', 'Ship S7', 'tonight']);
-    for (const other of [undefined, '', 'an-invented-proof']) expect(await read(other)).toEqual([200, 'neutral', undefined, undefined]);
+    expect(await read(proof)).toEqual([200, 'full', 'Ship S7', 'tonight', 'hull']);
+    for (const other of [undefined, '', 'an-invented-proof']) expect(await read(other)).toEqual([200, 'neutral', undefined, undefined, undefined]);
     // No bearer, no way in: refused before the route, as for every other read.
     expect((await request(app).get(`/work/projects/${KEY}/momentum`).set('X-Instar-Operator-Session', proof)).status).toBe(401);
     config.dashboardPin = 'another-invented-pin';
-    expect(await read(proof)).toEqual([200, 'neutral', undefined, undefined]);
+    expect(await read(proof)).toEqual([200, 'neutral', undefined, undefined, undefined]);
   });
 
   it('off: the read route is 503, the enrolled list is empty, and the wake request is 503', async () => {

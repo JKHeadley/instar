@@ -208,3 +208,29 @@ describe('automatic sign-in repairs', () => {
     await check(sample(['m1'], ['m1'], ['m1'], [], true), false, true);
   });
 });
+
+it('gives a repair one exact destination without changing the original message', async () => {
+  const summary = 'Open https://sample.invalid/dashboard?tab=subscriptions to continue.';
+  const notice = { id: 'q1', status: 'OPEN', category: 'subscription-relogin', priority: 'HIGH', updatedAt: iso(-1),
+    machineId: 'm1', title: 'Sign-in repair', conditionKey: 'subscription-relogin:a+b:m1', summary, description: summary };
+  const items = [notice, { ...notice, id: 'q2', category: 'decision', title: 'Question' }];
+  // The clock is frozen. Give each fixture its own /needs cache.
+  const freshApp = () => mount({ ownerCardCandidate: provider(), read: async p => p === '/attention?scope=pool&status=OPEN'
+    ? { status: 200, body: { items } } : live()[p] ?? { status: 503, body: {} } });
+  for (const contract of [undefined, 'in-place-v1', 'in-place-v2']) {
+    const { body } = await liveIds(freshApp(), contract);
+    const rows = body.items.filter((i: { source: string }) => i.source === 'attention');
+    expect(rows).toHaveLength(2);
+    expect(rows).toContainEqual(expect.objectContaining({ title: 'Sign-in repair', detail: 'Open Accounts to continue.',
+      action: { kind: 'href', href: '#/capacity/accounts?s=needs&account=a%2Bb&machine=m1' } }));
+    expect(rows).toContainEqual(expect.objectContaining({ title: 'Question', detail: summary }));
+    expect(notice.description).toBe(summary);
+    expect(notice.summary).toBe(summary);
+  }
+  notice.description = 'Then open Subscriptions and tap Try repair again: https://sample.invalid/dashboard?tab=subscriptions';
+  expect((await liveIds(freshApp())).body.items).toContainEqual(expect.objectContaining({ detail: 'Then choose Try repair again in Accounts.' }));
+  items.push({ ...notice, id: 'q3', conditionKey: 'subscription-relogin:other:m1' });
+  expect((await liveIds(freshApp())).body.items).toContainEqual(expect.objectContaining({
+    title: 'Sign-in repair', action: { kind: 'href', href: '#/capacity/accounts?s=needs' },
+  }));
+});

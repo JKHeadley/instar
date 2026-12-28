@@ -46,6 +46,7 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
   let waiting: unknown[] = [];
   let needs: unknown = null; // Home's list; while it is set, it and the other machine's sessions are held until /release
   let held: (() => void)[] = [];
+  let longCondition = false;
   let dir = '';
   let browser: ChromeCdpReloginBrowser;
   beforeAll(async () => {
@@ -63,7 +64,8 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
       if (p.startsWith('/dashboard/') && file.startsWith(DASHBOARD) && fs.existsSync(file) && fs.statSync(file).isFile()) return send(200, TYPES[file.split('.').pop() || ''] || 'text/plain', fs.readFileSync(file));
       const answers: Record<string, unknown> = {
         '/health': { project: { name: 'demo' } }, '/sessions': { sessions: [] }, '/pool': { enabled: false, machines: [] }, '/work-board': lanes(waiting),
-        '/work/projects': { schemaVersion: 1, projects, notInProject: [], sources: [], complete: true, couldNotCheck: [] },
+        '/work/projects': { schemaVersion: 1, projects: longCondition ? [{ ...projects[0],
+          done: { total: 1, met: 1, items: [{ id: 'private-check', text: 'A'.repeat(180), state: 'pass' }] } }] : projects, notInProject: [], sources: [], complete: true, couldNotCheck: [] },
       };
       return send(p in answers ? 200 : 404, 'application/json', JSON.stringify(answers[p] ?? {}));
     });
@@ -74,7 +76,7 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
       (failed) => failed.close(), (ms) => console.info('[project-list] Chrome started a second time after ms', ms));
     browser = await start(`${origin}/phone`);
   }, 120_000);
-  afterEach(() => { waiting = []; needs = null; held.forEach((f) => f()); held = []; });
+  afterEach(() => { waiting = []; longCondition = false; needs = null; held.forEach((f) => f()); held = []; });
   afterAll(async () => {
     await browser?.close().catch(() => {});
     server.closeAllConnections();
@@ -98,6 +100,34 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
     const card = doc.querySelector('[data-card]');
     return { nav, rows, card: card ? card.getBoundingClientRect().bottom : null, sideways: doc.documentElement.scrollWidth > 390, lines: rows[2].height > rows[0].height + 10 };
   })()`);
+
+  it('wraps the linked condition inside a phone without exposing the check key', async () => {
+    longCondition = true;
+    const result = await browser.runInPage<any>(`(async () => {
+      localStorage.setItem('instar_token', 'made-up');
+      const f = document.createElement('iframe');
+      f.style.cssText = 'border:0;width:390px;height:844px';
+      f.src = '/dashboard/console/#/work/board';
+      document.body.replaceChildren(f);
+      const until = Date.now() + 15000;
+      while (!f.contentDocument?.querySelector('.project-row')) {
+        if (Date.now() > until) throw new Error('no project');
+        await new Promise(r => requestAnimationFrame(r));
+      }
+      const doc = f.contentDocument;
+      f.contentWindow.fetch = async () => new Response(JSON.stringify({ view: 'full', complete: true,
+        momentum: { nodes: [{ title: 'Plan the beds', status: 'active', doneItemId: 'private-check' }] } }));
+      const section = doc.querySelector('.projects-section');
+      section.querySelector('.project-row').open = true;
+      while (!section.querySelector('.project-milestones li')) {
+        if (Date.now() > until) throw new Error('no milestone');
+        await new Promise(r => requestAnimationFrame(r));
+      }
+      const condition = section.querySelector('.milestone-condition');
+      return [condition?.textContent, section.textContent.includes('private-check'), doc.documentElement.scrollWidth];
+    })()`);
+    expect(result).toEqual(['Check passed · ' + 'A'.repeat(180), false, 390]);
+  }, 60_000);
 
   it('shows eight whole projects above the bottom bar when nothing is to decide, each big enough to tap', async () => {
     const m = await measure();

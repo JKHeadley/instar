@@ -99,14 +99,20 @@ export async function renderAccounts(main, ctx) {
     return;
   }
   if (repairView) {
-    const repairs = repairStatusSection(page, main, currentVisit);
+    const target = want === 'needs' && query.get('account') && query.get('machine')
+      ? { account: query.get('account'), machine: query.get('machine') } : null;
+    const repairs = repairStatusSection(page, main, currentVisit, target);
     const settings = autoRepairSection(autoRepair, currentVisit);
     if (page.needs.length) markNeed(repairs, 'accounts');
     setKids(main, pageHead({ eyebrow: 'Capacity · Accounts', headline: 'Sign-in repair' }), switchView,
       page.partial ? note(page.partial) : null,
       !relogin.ok ? note(`Couldn't read sign-in repairs: ${relogin.reason}.`) : null,
       repairs, settings, legacyLink());
-    if (want === 'needs') arrivalScroll(repairs);
+    if (want === 'needs') {
+      const match = repairs?.querySelector('.acct-repair-row[aria-current="true"]');
+      if (match) arrivalScroll(match, { block: 'center' });
+      else arrivalScroll(repairs);
+    }
     if (want === 'auto-repair') arrivalScroll(settings);
     return;
   }
@@ -183,7 +189,8 @@ export async function renderAccounts(main, ctx) {
     switchView, page.partial ? note(page.partial) : null, notices, list, quotaForecastCard(get, page.accounts), legacyLink());
 }
 
-function repairStatusSection(page, main, currentVisit) {
+function repairStatusSection(page, main, currentVisit, target) {
+  const selected = row => target && row.accountId === target.account && row.machineId === target.machine;
   const expandedRepairs = repairDisclosureState.get(main) || new Set();
   repairDisclosureState.set(main, expandedRepairs);
   const machineRepairs = page.repairs.map(group => {
@@ -194,9 +201,10 @@ function repairStatusSection(page, main, currentVisit) {
       agentCount ? `${agentCount} for the agent to check or repair` : '',
       ownerCount ? `${ownerCount} ${ownerCount === 1 ? 'needs' : 'need'} your action` : '',
     ].filter(Boolean).join(', ');
-    const disclosure = el('details', { class: 'acct-repair-machine', open: ownerCount > 0 || expandedRepairs.has(group.key) },
+    const disclosure = el('details', { class: 'acct-repair-machine', open: ownerCount > 0 || group.rows.some(selected) || expandedRepairs.has(group.key) },
       el('summary', { class: 'acct-repair-summary' }, el('strong', { text: group.machine }), el('span', { text: status })),
-      el('ul', { class: 'acct-repair-rows' }, group.rows.map(row => el('li', { class: 'acct-repair-row' },
+      el('ul', { class: 'acct-repair-rows' }, group.rows.map(row => el('li', { class: 'acct-repair-row', 'aria-current': selected(row) ? 'true' : null },
+        selected(row) ? el('strong', { class: 'row-sub', text: 'From Needs you' }) : null,
         el('div', {}, el('span', { class: 'row-title', text: row.label }), el('span', { class: 'row-sub', text: row.status })),
         row.ownerAction ? el('button', { class: 'btn-quiet', type: 'button', text: row.ownerAction.buttonLabel, onclick: () => startNeed(row.ownerAction, currentVisit()) }) : null))));
     disclosure.addEventListener('toggle', () => {

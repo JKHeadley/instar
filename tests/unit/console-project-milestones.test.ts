@@ -55,7 +55,7 @@ describe('the milestones of an opened project', () => {
     ui = await import(path.join(CONSOLE, 'ui.js'));
     const { projectsSection } = await import(path.join(CONSOLE, 'projects.js'));
     if (unlocked) ui.rememberOperatorSession({ operatorSessionToken: kept, operatorSessionExpiresAt: new Date(Date.now() + lastsMs).toISOString() });
-    const s = projectsSection({ couldNotCheck: [], projects: [{ key: KEY, title: 'Boats', state: 'moving', stateWords: 'Moving' }] });
+    const s = projectsSection({ couldNotCheck: [], projects: [{ key: KEY, title: 'Boats', state: 'moving', stateWords: 'Moving', done: answers.done }] });
     document.body.replaceChildren(s);
     expect(asked).toEqual([]); // A closed row asks for nothing.
     fold(s, true);
@@ -99,6 +99,31 @@ describe('the milestones of an opened project', () => {
       expect(s.querySelector('.project-milestones').childNodes.length).toBe(0);
       vi.resetModules();
     }
+  });
+
+  it('shows only the linked check as plain text and drops it on lock', async () => {
+    answers.done = { total: 2, items: [{ id: 'private-id', text: '<b>Hull is dry</b>', state: 'fail' }, { id: 'other', text: 'Other task', state: 'pass' }] };
+    answers.owner = full([node({ doneItemId: 'private-id' }), node({ doneItemId: 'missing' })]);
+    const s = await opened();
+    expect([...s.querySelectorAll('.milestone-condition')].map(el => el.textContent)).toEqual(['Done when · <b>Hull is dry</b>']);
+    expect(s.querySelector('.project-milestones').innerHTML).not.toMatch(/private-id|<b>|Other task/);
+    ui.forgetOperatorSession();
+    expect(s.querySelector('.milestone-condition')).toBeNull();
+  });
+
+  it('reads the current check on a redraw and never guesses at a duplicate or an incomplete view', async () => {
+    const { projectsView, milestonesView, milestoneCheck } = await model();
+    const source = full([node({ doneItemId: 'link' })]);
+    const old = milestonesView(source).rows[0];
+    const row = (items, over = {}) => projectsView({ projects: [{ key: KEY, done: { total: items.length, items } }], ...over }).active[0];
+    const item = { id: 'link', text: 'Hull is dry', state: 'pass' };
+    expect(old.checkId).toBe('link');
+    expect(milestoneCheck(row([item]), old).mark).toBe('pass');
+    expect(milestoneCheck(row([{ ...item, text: 'Ready', state: 'unknown' }]), old)).toMatchObject({ text: 'Ready', mark: 'unknown' });
+    expect(milestoneCheck(row([item, item]), old)).toBeNull();
+    expect(milestoneCheck(row([item], { couldNotCheck: ['projects'] }), old)).toBeNull();
+    expect(milestoneCheck(row([item]), milestonesView({ ...source, complete: false }).rows[0])).toBeNull();
+    expect(milestonesView({ ...source, view: 'neutral' }).rows).toBeUndefined();
   });
 
   const LOCKED = '1 open milestone. Next target Dec 29.Forecast: unlock to see';

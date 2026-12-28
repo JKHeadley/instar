@@ -745,7 +745,7 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     const names = pool.ok ? H.machineNames(pool) : {};
     const pd = pool.ok ? (pool.data as Rec) : null;
     const peers = pd && Array.isArray(pd.machines) ? (pd.machines as Rec[]).filter((m) => m && !m.isSelf && m.machineId !== pd.selfMachineId).length : null;
-    const queue = H.buildNeeds(attention, t, names);
+    const queue = H.buildNeeds(attention, t, names, N.repairNotice);
     const promised = H.buildPromised(commitments, t, peers);
     // Legacy clients with the filter off retain the console's original duplicate rule. With it on,
     // an unrelated visible account cannot stand in for a repair on a different machine.

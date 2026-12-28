@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-sign-in-notice-and-milestone-condition",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T03:11:28.429Z",
+  "artifactPath": "upgrades/side-effects/group-sign-in-notice-and-milestone-condition.md",
+  "artifactSha256": "751d7ff10068318fe0a721bead38cd4d78f42f933cba26cb67b83c2020bf9612",
+  "coveredFiles": [
+    "dashboard/console/accounts.js",
+    "dashboard/console/home-model.js",
+    "dashboard/console/needs-model.js",
+    "dashboard/console/projects-model.js",
+    "dashboard/console/projects.js",
+    "src/server/needsRoutes.ts",
+    "tests/e2e/needs-read-alive.test.ts",
+    "tests/e2e/project-momentum-alive.test.ts",
+    "tests/integration/console-project-list-first-screen.test.ts",
+    "tests/integration/needs-owner-admission-replay-fidelity.test.ts",
+    "tests/integration/project-momentum-routes.test.ts",
+    "tests/unit/console-accounts-lifecycle.test.ts",
+    "tests/unit/console-project-milestones.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One link and its words in the Needs you list and one line in an opened project; no new setting.",
+  "eli16Path": "upgrades/side-effects/sign-in-notice-and-milestone-condition.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-sign-in-notice-and-milestone-condition.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "499adec257af323699006954a23d917003fb9b04cad06ad51f5bcfef3521b02b",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-28T03:11:29.438Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

@@ -33,7 +33,7 @@ const node = {
   data: {
     recordType: 'milestone-node', writerRole: 'project-session', conversationKey: KEY, recordKey: 'milestone-node:a', op: 'put',
     hlc: { physical: 1, logical: 0, node: 'm1' },
-    body: { conversationKey: KEY, nodeId: 'a', parentId: null, title: 'Root goal', result: 'done thing', check: { type: 'pr-merged', spec: '1' }, target: '2026-11-29T19:00:00Z', forecast: 'soon', status: 'active', confidence: 'high', dependsOn: [] },
+    body: { conversationKey: KEY, nodeId: 'a', parentId: null, title: 'Root goal', result: 'done thing', doneItemId: 'hull', check: { type: 'pr-merged', spec: '1' }, target: '2026-11-29T19:00:00Z', forecast: 'soon', status: 'active', confidence: 'high', dependsOn: [] },
   },
 };
 
@@ -58,6 +58,7 @@ describe('GET /work/projects/:key/momentum', () => {
     const res = await request(app({ enabled: true, read: { complete: true, entries: [node] } })).get(`/work/projects/${KEY}/momentum`).set('Authorization', `Bearer ${TOKEN}`);
     expect(res.status).toBe(200);
     expect(res.body.view).toBe('neutral');
+    expect(res.body.momentum.nodes[0]).not.toHaveProperty('doneItemId');
     expect(res.body.complete).toBe(true);
     expect(res.body.momentum.nodes).toHaveLength(1);
     expect(res.body.momentum.nodes[0].runnable).toBe(true);
@@ -71,6 +72,7 @@ describe('GET /work/projects/:key/momentum', () => {
     const res = await request(app({ enabled: true, dashboard: true, read: { complete: true, entries: [node] } })).get(`/work/projects/${KEY}/momentum`);
     expect(res.status).toBe(200);
     expect(res.body.view).toBe('full');
+    expect(res.body.momentum.nodes[0].doneItemId).toBe('hull');
     expect(res.body.momentum.nodes[0].title).toBe('Root goal');
   });
 

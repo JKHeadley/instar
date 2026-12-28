@@ -405,3 +405,25 @@ export function surfacedNeeds(known, now = Date.now(), graceMs = 120000, { raw =
   if (!raw) out.rows = linkCoveredRows(out.rows);
   return out;
 }
+
+/** The original notice also goes to chat. Only this display copy uses an in-console destination. */
+export function repairNotice(top, items) {
+  if (top.category !== 'subscription-relogin') return {};
+  const sentence = (s) => String(s || '')
+    .replace(/Open Subscriptions and tap ([^:]+): https?:\/\/[^\s]+\/dashboard\?tab=subscriptions/gi, (match, step) => `${match.startsWith('O') ? 'Choose' : 'choose'} ${step} in Accounts.`)
+    .replace(/https?:\/\/[^\s]+\/dashboard\?tab=subscriptions/gi, 'Accounts');
+  const target = /^subscription-relogin:([^:]+):(.+)$/.exec(top.conditionKey || '');
+  const unique = target && items.every(i => i.conditionKey === top.conditionKey
+    && (!i.machineId || i.machineId === target[2])
+    && (!Array.isArray(i.coalescedFrom) || i.coalescedFrom.every(id => id === target[2])));
+  const query = new URLSearchParams({ s: 'needs' });
+  if (unique) {
+    query.set('account', target[1]);
+    query.set('machine', target[2]);
+  }
+  return {
+    main: sentence(top.title || top.summary || 'Sign-in repair'),
+    detail: sentence(top.description || top.body || top.summary),
+    action: { kind: 'href', href: `#/capacity/accounts?${query}` },
+  };
+}

@@ -370,3 +370,28 @@ describe('Needs-you read-only replay — production wiring (needs-you-owner-sour
     expect(live.body.schemaVersion).toBe(1);
   });
 });
+
+it('opens the matching repair directly from the owner list', async () => {
+    const { server, config } = await boot(undefined, undefined, { developmentAgent: false });
+    const app = server.getApp();
+    const answers: Record<string, { status: number; body: unknown }> = {
+      '/attention?scope=pool&status=OPEN': { status: 200, body: { items: [{ id: 'n1', machineId: 'm1', title: 'Repair', conditionKey: 'subscription-relogin:a1:m1',
+        summary: 'Open https://example.invalid/dashboard?tab=subscriptions to continue.', category: 'subscription-relogin',
+        status: 'OPEN', priority: 'HIGH', updatedAt: new Date().toISOString() }] } },
+    };
+    const listener = http.createServer((req, res) => {
+      const a = answers[req.url ?? ''];
+      if (!a) { app(req, res); return; }
+      res.statusCode = a.status;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(a.body));
+    }).listen(0, '127.0.0.1');
+    closers.push(listener);
+    await new Promise<void>((resolve) => (listener.listening ? resolve() : listener.once('listening', () => resolve())));
+    config.port = (listener.address() as { port: number }).port;
+    const result = await request(app).get('/needs').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'needs-e2e').expect(200);
+    expect(result.body.items).toContainEqual(expect.objectContaining({
+      source: 'attention', detail: 'Open Accounts to continue.',
+      action: { kind: 'href', href: '#/capacity/accounts?s=needs&account=a1&machine=m1' },
+    }));
+  });
