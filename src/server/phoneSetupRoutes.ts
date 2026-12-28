@@ -344,8 +344,8 @@ export interface PhoneSetupRouteDeps {
   pinAttemptStore?: () => PinAttemptStore | null;
 }
 
-const ALREADY_PAIRED_DETAIL = 'This agent already has a phone. To add a different phone here, remove that one first (from the phone itself, or on the dashboard\'s Phones page), then add the new one.';
-const ALREADY_PAIRED_ELSEWHERE_DETAIL = 'This agent already has a phone, paired through another of its computers. Approve new phones from that phone, or remove it first on the dashboard\'s Phones page.';
+const ALREADY_PAIRED_DETAIL = 'This agent already has a phone. To add a different phone here, remove that one first (from the phone itself, or on the dashboard\'s Devices page), then add the new one.';
+const ALREADY_PAIRED_ELSEWHERE_DETAIL = 'This agent already has a phone, paired through another of its computers. Approve new phones from that phone, or remove it first on the dashboard\'s Devices page.';
 const CHECK_INCOMPLETE_DETAIL = 'I could not check every one of this agent\'s computers for a phone already paired there, so I will not set up a first phone. Make sure the agent\'s other computers are on, connected and have phone pairing switched on, or remove any you no longer use, then try again.';
 
 /** What the number screen says (security review of home pairing, 2026-11-21): the number comes from the owner's own phone, never from anyone else. */

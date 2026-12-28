@@ -177,8 +177,9 @@ describe('a holding queue over HTTP (D2 write contract)', () => {
 
   it('a stop-all whose write fails answers memory-only', async () => {
     const queue = liveQueue();
+    const app = appWith(queue, drainerFor(queue));
     const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('EIO'); });
-    const res = await request(appWith(queue, drainerFor(queue))).post('/autonomous/stop-all');
+    const res = await request(app).post('/autonomous/stop-all');
     rename.mockRestore();
     expect(res.body.pendingPause).toBe('memory-only');
     expect(queue.isPaused()).toBe(true);
@@ -188,8 +189,9 @@ describe('a holding queue over HTTP (D2 write contract)', () => {
   it('a cancel whose write fails answers 503 retryable and the entry stays as it was', async () => {
     const queue = liveQueue();
     const id = enqueue(queue).entry!.id;
+    const app = appWith(queue, drainerFor(queue));
     const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('EIO'); });
-    const res = await request(appWith(queue, drainerFor(queue))).post(`/sessions/resume-queue/${id}/cancel`);
+    const res = await request(app).post(`/sessions/resume-queue/${id}/cancel`);
     rename.mockRestore();
     expect(res.status).toBe(503);
     expect(res.body.retryable).toBe(true);

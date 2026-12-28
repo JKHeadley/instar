@@ -6,8 +6,11 @@
  *  - refresh rotates the token and kills the old one; revoke kills the family;
  *  - the master token still works for API/CLI callers (back-compat).
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { createTempProject, createMockSessionManager } from '../helpers/setup.js';
 import type { TempProject, MockSessionManager } from '../helpers/setup.js';
@@ -21,7 +24,7 @@ function makeConfig(stateDir: string, enabled: boolean): InstarConfig {
     projectName: 'scoped-token-itest', projectDir: '/tmp/st', stateDir, port: 4042,
     authToken: AUTH, dashboardPin: PIN,
     security: { dashboardScopedToken: { enabled } },
-    sessions: { tmuxPath: '/usr/bin/tmux', claudePath: '/usr/bin/echo', projectDir: '/tmp/st', maxSessions: 3, protectedSessions: [], completionPatterns: [] },
+    sessions: { projectName: 'test', tmuxPath: '/usr/bin/tmux', claudePath: '/usr/bin/echo', projectDir: '/tmp/st', maxSessions: 3, protectedSessions: [], completionPatterns: [] },
     scheduler: { jobsFile: '', enabled: false, maxParallelJobs: 2, quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } },
     users: [], messaging: [], monitoring: { quotaTracking: false, memoryMonitoring: false, healthCheckIntervalMs: 30000 },
   } as InstarConfig;
@@ -133,4 +136,91 @@ describe('dashboard scoped session token (b) — integration', () => {
     expect(other.status).toBe(200);
     expect(typeof other.body.stepUpToken).toBe('string');
   });
+});
+
+it('counts only same-origin owner openings and keeps daily totals across restarts', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(new Date('2026-12-29T12:00:00Z'));
+    const file = path.join(project.stateDir, 'local', 'legacy-dashboard-days.json');
+    const totals = () => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+    const app = server(false);
+    const signIn = await request(app).post('/dashboard/unlock').send({ pin: PIN });
+    expect(signIn.status).toBe(200);
+    const proof = signIn.body.operatorSessionToken;
+    const poll = () => request(app).get('/sessions?scope=pool').set('Authorization', 'Bearer ' + AUTH)
+      .set('Sec-Fetch-Site', 'same-origin').set('X-Instar-Legacy-Open', '1');
+    await poll();
+    await poll().set('X-Instar-Operator-Session', 'invalid');
+    await poll().set('X-Instar-Operator-Session', proof).set('Sec-Fetch-Site', 'cross-site');
+    await poll().set('X-Instar-Operator-Session', proof).unset('X-Instar-Legacy-Open');
+    expect(totals()).toEqual({ '2026-12-29': 0 });
+    await poll().set('X-Instar-Operator-Session', proof);
+    await poll().set('X-Instar-Operator-Session', proof).unset('Sec-Fetch-Site');
+    expect(totals()).toEqual({ '2026-12-29': 2 });
+    vi.setSystemTime(new Date('2026-12-30T12:00:00Z'));
+    await poll().unset('X-Instar-Legacy-Open');
+    server(false);
+    expect(totals()).toEqual({ '2026-12-29': 2, '2026-12-30': 0 });
+  } finally { vi.useRealTimers(); }
+});
+
+it('sums only whole days seen on every machine and refuses a partial total', async () => {
+  let reachable = true;
+  const app = new AgentServer({ config: makeConfig(project.stateDir, true), sessionManager: mockSM as any,
+    state: project.state, meshSelfId: 'local',
+    listPoolMachines: () => [{ machineId: 'peer', lastKnownUrl: reachable ? 'http://127.0.0.1:9999' : null }],
+  } as any).getApp();
+  const file = path.join(project.stateDir, 'local', 'legacy-dashboard-days.json');
+  if (fs.existsSync(file)) fs.writeFileSync(file, JSON.stringify({ '2020-01-01': 3, '2020-01-02': 2, '2020-01-03': 0 }));
+  const read = () => request(app).get('/pool?legacyDays=1&scope=pool').set('Authorization', 'Bearer ' + AUTH);
+  const peer = vi.fn(async () => Response.json({ days: { '2020-01-02': 4, '2020-01-04': 8 } }));
+  vi.stubGlobal('fetch', peer);
+  try {
+    expect((await read()).body).toEqual({ days: { '2020-01-02': 6 }, missing: [] });
+    peer.mockResolvedValueOnce(Response.json({ days: { '2020-01-02': null } }));
+    expect((await read()).body).toEqual({ days: {}, missing: [] });
+    peer.mockResolvedValueOnce(Response.json({ days: { '2020-01-02': -1 } }));
+    expect((await read()).body).toEqual({ days: null, missing: ['peer'] });
+    reachable = false;
+    expect((await read()).body).toEqual({ days: null, missing: ['peer'] });
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('retains fourteen whole days after twenty days and fills three sleeping days only after installation', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const day = (n: number) => vi.setSystemTime(new Date(Date.UTC(2026, 11, n, 12)));
+    day(1);
+    const app = server(false);
+    const read = async () => (await request(app).get('/pool?legacyDays=1').set('Authorization', 'Bearer ' + AUTH)).body.days;
+    day(5);
+    expect(await read()).toEqual({ '2026-12-02': 0, '2026-12-03': 0, '2026-12-04': 0 });
+    for (let n = 6; n <= 20; n++) { day(n); await read(); }
+    const days = await read();
+    expect(Object.keys(days)).toHaveLength(14);
+    expect(days['2026-12-06']).toBe(0);
+    expect(days['2026-12-19']).toBe(0);
+    expect(days['2026-12-20']).toBeUndefined();
+    const file = path.join(project.stateDir, 'local', 'legacy-dashboard-days.json');
+    expect(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))).sort()[0]).toBe('2026-12-01');
+  } finally { vi.useRealTimers(); }
+});
+
+it('keeps a failed day unknown after the disk recovers', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(new Date('2026-12-01T12:00:00Z'));
+    const app = server(false);
+    const read = () => request(app).get('/pool?legacyDays=1').set('Authorization', 'Bearer ' + AUTH);
+    vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
+    const original = SafeFsExecutor.atomicWriteJsonSync.bind(SafeFsExecutor);
+    const disk = vi.spyOn(SafeFsExecutor, 'atomicWriteJsonSync').mockImplementation((file, value, opts) => {
+      if (opts?.operation === 'legacyDashboardDays') throw Error('disk full');
+      original(file, value, opts);
+    });
+    try { expect((await read()).status).toBe(200); } finally { disk.mockRestore(); }
+    vi.setSystemTime(new Date('2026-12-03T12:00:00Z'));
+    expect((await read()).body.days).toEqual({ '2026-12-02': null });
+  } finally { vi.useRealTimers(); }
 });

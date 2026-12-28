@@ -609,10 +609,12 @@ import { decideShadowSampling } from './stopGateShadowSampling.js';
 import { appHealthCache } from './appHealthCache.js';
 import { summarizeJobFailures, JOB_FAILURE_WINDOW_MS } from './jobFailureCurrency.js';
 import { randomUUID as cryptoRandomUUID } from 'node:crypto';
+import { isSafeFileId } from '../core/safeFileId.js';
 import { execFile as execFileCb } from 'node:child_process';
 import { promisify } from 'node:util';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 import { isInstarSourceTree } from '../core/SourceTreeGuard.js';
+import { legacyDashboardDays, validLegacyDays, combinedLegacyDays } from './legacyDashboardDays.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { readProfileRequest } from '../core/citedProfileRequest.js';
 import { claimModelOrder } from '../core/ownerModelOrder.js';
@@ -14686,7 +14688,15 @@ export function createRoutes(ctx: RouteContext): Router {
 
   /** How long each machine is waited for in the list over all machines. No row is kept: other parts of the server decide by this list. */
   const sessionWaits = new ConversationPeerPages<{ via: 'signed' | 'bearer'; list: Record<string, unknown>[] }>({ maxPages: 0, maxBytes: 0, waitMs: 5000 });
+  const legacyDays = ctx.config.stateDir ? legacyDashboardDays(ctx.config.stateDir) : null;
   router.get('/sessions', async (req, res) => {
+    // The page's first visible poll carries a marker. A general agent token alone
+    // cannot identify an owner. Nothing from the request enters the daily record.
+    const legacyOpen = req.method === 'GET' && req.query.scope === 'pool' &&
+      req.get('X-Instar-Legacy-Open') === '1' && [undefined, 'same-origin'].includes(req.get('Sec-Fetch-Site'));
+    const verifiedOpen = legacyOpen && (dashboardOwnerReads(req) ||
+      ctx.verifyDashboardOperatorSession?.(req.get('X-Instar-Operator-Session')) === true);
+    res.once('finish', () => legacyDays?.observe(verifiedOpen && res.statusCode >= 200 && res.statusCode < 300));
     const status = req.query.status as string | undefined;
     const validStatuses = ['starting', 'running', 'completed', 'failed', 'killed'];
     // Session-listing hygiene (CMT-1936): the DEFAULT listing is ACTIVE
@@ -29951,8 +29961,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     install:async()=>{const setup=recoverySetup();if(!setup)throw new Error('recovery-machine-pairing-required');return setup.install();},
   }));
 
-  router.get('/pool', (_req, res) => {
-    res.json(poolView());
+  router.get('/pool', async (req, res) => {
+    if (req.query.legacyDays !== '1') { res.json(poolView()); return; }
+    res.set('Cache-Control', 'no-store');
+    if (!ctx.config.authToken || !bearerMatches(req, ctx.config.authToken)) { res.sendStatus(403); return; }
+    const local = legacyDays?.completed() ?? null;
+    if (req.query.scope !== 'pool') { res.json({ days: local }); return; }
+    const { peers, failed } = await readReaperPoolPeers('/pool?legacyDays=1', b => validLegacyDays(b.days));
+    const missing = failed.map(f => f.machineId);
+    if (!local) missing.push(ctx.meshSelfId ?? 'local');
+    const days = missing.length || !local ? null : combinedLegacyDays([local, ...peers.map(p => p.body.days)]);
+    res.json({ days, missing });
   });
 
   // Native "is everything up" reads for the iPhone app (docs/specs/mobile-native-ops-screens.md):
@@ -50227,6 +50246,39 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   const MSG_ID_RE = /^[a-f0-9-]{36}$/;
 
+  /**
+   * A letter to another agent whose pairing was verified on this machine: the thread belongs to that agent and its
+   * answers to the session that asks, as with /threadline/relay-send. Done before the letter leaves, because an answer
+   * can come at once. Any other name claims nothing, a thread that has an owner or a topic keeps them, and a thread with
+   * letters but no owner stays as it is: nobody can prove whose those letters are.
+   */
+  const claimForPairedAgent = async <T extends { threadId?: string; inReplyTo?: string }>(to: { agent?: unknown }, fromSession: string, options: T | undefined): Promise<T | undefined> => {
+    const threads = ctx.threadResumeMap;
+    if (!threads || typeof to.agent !== 'string' || to.agent === ctx.config.projectName) return options;
+    const peer = ctx.unifiedTrust?.trustManager?.resolveVerifiedPeerByName(to.agent);
+    if (!peer || 'ambiguous' in peer || (options?.inReplyTo && !options.threadId)) return options;
+    const threadId = options?.threadId ?? randomUUID();
+    if (!isSafeFileId(threadId)) return options; // send() refuses it
+    const fingerprint = peer.fingerprint.toLowerCase();
+    try {
+      // A number made here has no history; a stored thread has one, also when its letters cannot be read any more.
+      const hasStoredMessages = !!options?.threadId && !!(await ctx.messageRouter!.getThread(threadId));
+      if (threads.claimOwner(threadId, fingerprint, { hasStoredMessages }).owner === fingerprint) {
+        const originTopicId = ctx.telegram?.getTopicForSession?.(fromSession);
+        const known = threads.get(threadId)?.originTopicId;
+        if (originTopicId && (known === undefined || known === originTopicId)) {
+          ctx.topicLinkageHandler?.captureOriginOnSend({
+            threadId, remoteAgent: fingerprint, remoteAgentDisplayName: to.agent, originTopicId, subject: 'Threadline conversation',
+          });
+        }
+      }
+    } catch (err) {
+      // @silent-fallback-ok: the letter still goes; its answer then opens a conversation of its own, as before
+      console.warn(`[messages-send] thread ${threadId} was not claimed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return { ...options, threadId } as T;
+  };
+
   router.post('/messages/send', async (req, res) => {
     if (!ctx.messageRouter) {
       res.status(503).json({ error: 'Messaging not available' });
@@ -50283,7 +50335,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         priority as MessagePriority,
         subject,
         held ? `${body}\n\n${held.line}` : body,
-        report === true ? { ...options, report: true } : options,
+        await claimForPairedAgent(to, fromSession, report === true ? { ...options, report: true } : options),
       );
       if (result.waitsInQueue) result.phase = 'queued'; // told to the sender only: the stored phase keeps every retry lane from typing it twice
       // Honest outcome (messages-send-cross-machine-honest): a cross-machine

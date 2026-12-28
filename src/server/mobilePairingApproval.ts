@@ -37,7 +37,7 @@ const ENDED_DETAIL = 'That phone is no longer waiting: it was paired, declined, 
 const ENDED_DETAIL_DASHBOARD = 'That computer is no longer waiting: ask again on the computer.';
 const ENDED_DETAIL_BROWSER = 'That browser is no longer waiting: it was set up, declined, or its approval window ran out.';
 /** A decline that arrives after the approval already started (§4.1): never answered as declined. */
-export const ALREADY_APPROVED_DETAIL = 'Already approved — remove it in People > Phones if this wasn\'t you.';
+export const ALREADY_APPROVED_DETAIL = 'Already approved — remove it in People > Devices if this wasn\'t you.';
 
 /** The fields a browser record adds (§4.1), read loosely so this file does not depend on their declaration order. */
 type BrowserFields = { client?: unknown; setupState?: unknown; activating?: unknown };
