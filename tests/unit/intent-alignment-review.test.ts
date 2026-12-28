@@ -738,4 +738,55 @@ describe('IntentReview — a new request gets its owner and its project without 
     expect(get(id).link.project).toBe('proj-devices');
     expect(judged).toHaveLength(1);
   });
+
+  const withGoal = (key: string, conversationKey: string, over: Partial<ProjectView> = {}): ProjectView => ({ ...project(key, conversationKey), goal: `What ${key} is for`, ...over });
+  const answers = (chosen: string) => () => JSON.stringify({ state: 'in-progress', cite: [], expectedHours: 24, reason: 'working', project: chosen });
+
+  it('the judge chooses from the list for a request without a project, and is not asked again once it has one', async () => {
+    projectList = [withGoal('proj-kites', 'telegram:7'), withGoal('proj-tiles', 'telegram:8', { session: 'echo-tiles' })];
+    stateAnswer = answers('proj-tiles');
+    const id = await ask(3, 'Show the battery level on the tile');
+    await review.run('full');
+    expect(message(judged[0], 'PROJECTS').split('\n')).toEqual(['proj-kites | proj-kites | What proj-kites is for', 'proj-tiles | proj-tiles | What proj-tiles is for']);
+    // The choice sorts the request; it hands it to nobody.
+    expect(get(id)).toMatchObject({ link: { project: 'proj-tiles' }, ownerSession: 'echo-devices' });
+    stateAnswer = answers('proj-kites');
+    now += 73 * 60 * MINUTES;
+    await review.run('full');
+    expect(judged).toHaveLength(2);
+    expect(judged[1]).not.toContain('<<<PROJECTS');
+    expect(get(id).link.project).toBe('proj-tiles');
+  });
+
+  it('an answer that is not on the list, or "none", leaves the request without a project', async () => {
+    projectList = [withGoal('proj-kites', 'telegram:7')];
+    for (const [n, chosen] of [[3, 'none'], [4, 'proj-made-up']] as const) {
+      stateAnswer = answers(chosen);
+      const id = await ask(n, `Show the signal strength on tile ${n}`);
+      await review.run('full');
+      expect(get(id)).toMatchObject({ state: 'in-progress', link: { project: null } });
+    }
+  });
+
+  it('a project named in the request, or of its conversation, is not put to the judge', async () => {
+    projectList = [withGoal('proj-kites', 'telegram:7'), withGoal('proj-tiles', 'telegram:8')];
+    stateAnswer = answers('proj-tiles');
+    const named = await ask(3, 'Show the battery level on the tile', 'proj-kites');
+    await review.run('full');
+    expect(get(named).link.project).toBe('proj-kites');
+    expect(judged[0]).not.toContain('<<<PROJECTS');
+  });
+
+  it('a project without a goal to show and a closed one stay out of the question, and a confined request gets no list', async () => {
+    projectList = [withGoal('proj-hidden', 'telegram:7', { goal: null }), withGoal('proj-closed', 'telegram:9', { active: false }), withGoal('proj-tiles', 'telegram:8')];
+    await ask(3, 'Show the battery level on the tile');
+    await review.run('full');
+    expect(judged[0]).toContain('proj-tiles');
+    expect(judged[0]).not.toMatch(/proj-hidden|proj-closed/);
+    confinedRoom = true;
+    await ask(4, 'Show the signal strength on the tile');
+    await review.run('full');
+    expect(judged).toHaveLength(2);
+    expect(judged[1]).not.toContain('<<<PROJECTS');
+  });
 });

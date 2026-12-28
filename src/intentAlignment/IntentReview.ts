@@ -36,7 +36,7 @@ export interface CommitmentView {
   evidenceRef?: { kind: string; ref: string };
 }
 
-export interface ProjectView { key: string; title: string; conversationKey: string | null; session: string | null; priority: number | null; active: boolean }
+export interface ProjectView { key: string; title: string; conversationKey: string | null; session: string | null; priority: number | null; active: boolean; goal?: string | null }
 
 export interface ReviewSeams {
   store: IntentStore;

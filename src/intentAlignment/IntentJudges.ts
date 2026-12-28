@@ -169,7 +169,9 @@ export interface StateInput {
   reads: ReadResult[];
   allowed: RequestState[];
   nowIso: string;
+  projects?: ProjectChoice[];
 }
+export interface ProjectChoice { key: string; title: string; goal: string }
 
 export function statePrompt(i: StateInput): string {
   return [
@@ -188,7 +190,7 @@ export function statePrompt(i: StateInput): string {
   ].join('\n');
 }
 
-export function checkState(raw: Record<string, unknown> | null, i: Pick<StateInput, 'allowed' | 'reads'>): { ok: true; state: RequestState; cite: string[]; expectedHours: number | null; reason: string } | { ok: false; reason: string } {
+export function checkState(raw: Record<string, unknown> | null, i: Pick<StateInput, 'allowed' | 'reads' | 'projects'>): { ok: true; state: RequestState; cite: string[]; expectedHours: number | null; reason: string; project?: string | null } | { ok: false; reason: string } {
   if (!raw || typeof raw.state !== 'string' || !(i.allowed as string[]).includes(raw.state)) return { ok: false, reason: 'state-not-allowed' };
   const cite = strArr(raw.cite ?? [], 20);
   if (!cite) return { ok: false, reason: 'bad-cite' };

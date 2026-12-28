@@ -80,7 +80,7 @@ export function intentKeyVerbHandler(cmd: unknown, sender: string): unknown {
 type Row = { messageId?: unknown; topicId?: unknown; [k: string]: unknown };
 
 /** The review's projects: every registry record, then each project the Chief of Staff tracks (the Work list's rows with actions). */
-export function projectViews(registry: unknown, work: unknown): ProjectView[] {
+export function projectViews(registry: unknown, work: unknown, _isConfined?: (conversationKey: string) => boolean): ProjectView[] {
   const out: ProjectView[] = [];
   for (const it of ((registry as { items?: Row[] })?.items ?? [])) {
     const topic = typeof it.topicId === 'number' ? it.topicId : typeof it.telegramTopicId === 'number' ? it.telegramTopicId : null;
