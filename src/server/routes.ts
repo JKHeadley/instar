@@ -14,7 +14,7 @@ import { TrustProfilesUnavailableError } from '../threadline/AgentTrustManager.j
 import { ReportTextInbox } from '../threadline/ReportTextInbox.js';
 import { EMPTY_PAIRING_INSTRUCTION, UNAVAILABLE_PAIRING_INSTRUCTION } from '../threadline/pairingStatus.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
-import { authorOfLatestInbound, ordinaryPairedSend, standingPeerEligibility, isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
+import { authorOfLatestInbound, ordinaryPairedSend, standingPeerEligibility, isStandingRequest, standingRelaySendBranch, standingGateBranch, newSendName, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
 import { sameAgentThreadlineTarget, sameAgentThreadlineRefusal } from '../core/sameAgentThreadlineSend.js';
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
 import { buildProjectCoverage } from '../core/ChiefOfStaffProjectProgress.js';
@@ -42199,6 +42199,22 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     return { reason, fingerprint };
   };
 
+  // A new message to a name that the contacts a session can read here do not hold: no approval could give it a
+  // recipient. Reads nicknames, known agents and pairings only, so an agent that merely has a trust record gets the same
+  // answer as no agent at all. A list that cannot be read whole never proves that a name is missing.
+  const nameNotInContacts = (tool: string, input: Record<string, unknown>): boolean => {
+    const wanted = newSendName(tool, input);
+    const trust = ctx.unifiedTrust?.trustManager;
+    if (!wanted || !trust) return false;
+    const nicknames = new ThreadlineNicknames({ stateDir: ctx.config.stateDir });
+    const known = readLocalPeerAddresses(ctx.config.stateDir, true);
+    if (!known || nicknames.incomplete() || nicknames.resolveByName(wanted)) return false;
+    const name = ThreadlineNicknames.canonicalizeName(wanted);
+    if (known.some(p => ThreadlineNicknames.canonicalizeName(p.name) === name)) return false;
+    // A paired agent is a contact too, also when its name alone does not say which agent is meant.
+    return !trust.listProfiles().some(p => p.pairingState === 'mutual-verified' && ThreadlineNicknames.canonicalizeName(p.agent) === name);
+  };
+
   // The sentence for a plain answer that this machine would let out if it could verify the message it answers.
   // A record that cannot be read looks like a missing one, so it never says that the message is absent. Null: keep the ordinary words.
   const messageUnverified = (tool: string, input: Record<string, unknown> | undefined): string | null => {
@@ -42345,6 +42361,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         if (chat) return res.json({ action: chat.reason ? 'block' : 'proceed',
           ...(!chat.reason && chat.fingerprint ? { recipientFingerprint: chat.fingerprint } : {}),
           reason: chat.reason ?? 'Ordinary Threadline message', llmEvaluated: false, evaluatedAt: new Date().toISOString() });
+        // Judged where the session runs: another machine of this agent may hold another list.
+        if (ctx.trustAccountPath && !req.get(TRUST_ADMISSION_FORWARDED_HEADER) && nameNotInContacts(req.body.tool_name, req.body.tool_input)) {
+          traceApprovalRefusal(ctx.config.stateDir, { status: 'name-not-in-contacts', machine: hostname(), disposition: 'local' });
+          return res.json({ action: 'block', reason: "I couldn't find that name in the contacts available here. Nothing was sent and no approval was requested. Check the name or use the agent's verified full address.",
+            llmEvaluated: false, evaluatedAt: new Date().toISOString() });
+        }
       }
       if (ctx.trustAccountPath && typeof req.body.tool_name === 'string') {
         // Description route: a description diff card reads GitHub inside this answer. The read gets the time left before
