@@ -3819,6 +3819,52 @@ describe('a main verify on whichever host is free', () => {
         expect(mainRuns()).toBe(1);
       });
 
+      // 28 Dec 2026: the change behind the landing was green on a main that held it, but GitHub's answer came
+      // 1.3 seconds after this machine had begun to test the whole of main once more.
+      it.each([
+        ['is the proof when its main held the landing', { holds: true }, 0],
+        ['is none when its main did not hold it', { holds: false }, 1],
+        ['is none when it is red', { holds: true, outcome: 'failure' }, 1],
+        ['is none when GitHub cannot say what became of the landing', { holds: true, unread: true }, 1],
+        ['is none when GitHub does not answer for twenty minutes', { holds: true, silent: true }, 1],
+      ] as const)('a complete run that began after the landing and has ended %s', async (_what, run, runsOfMain) => {
+        const o: { holds: boolean; outcome?: 'failure'; unread?: boolean; silent?: boolean } = run;
+        const { c, trust, wait, mainRuns } = await landed();
+        let answer = (): void => {};
+        const asked = new Promise<void>((resolve) => { answer = resolve; });
+        c.seams.landingOf = async () => { await asked; return o.unread ? null : { state: 'merged', sha: HEAD }; };
+        await wait(1);
+        await c.svc.request(1);
+        await c.runTimers();
+        const sent = c.peer.runs().at(-1)!;
+        expect(sent).toMatchObject({ pr: 1 });
+        c.seams.mergedPrOnMain = async (pr, main) => o.holds && pr === 7 && main === sent.baseSha;
+        await wait(10);
+        expect(mainRuns()).toBe(0); // it is still under way
+        const lanes = LANES.filter((l) => l.gating).map((l) => ({ ...record().lanes[0]!, name: l.name }));
+        const at = (minutes: number) => new Date(c.now() + minutes * MIN).toISOString();
+        const done = record({
+          pr: sent.pr, headSha: sent.headSha, baseSha: sent.baseSha, lanes, startedAt: at(-9), finishedAt: at(0),
+          attempt: { id: sent.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 }, ...(o.outcome ? { outcome: o.outcome } : {}),
+        });
+        c.peer.setResult((id) => (id === sent.attemptId ? { state: 'done', record: done } : { state: 'running' }));
+        await wait(1);
+        await wait(1);
+        expect(c.svc.getRecord(1, sent.headSha, 'main')).toMatchObject({ outcome: o.outcome ?? 'success' });
+        expect(mainRuns()).toBe(o.outcome ? 1 : 0); // a green one: GitHub is asked first
+        if (!o.silent) answer();
+        await c.flush();
+        await wait(1);
+        if (o.silent) {
+          expect(mainRuns()).toBe(0);
+          await wait(6);
+        }
+        expect(mainRuns()).toBe(runsOfMain);
+        expect(trust.openSurvivors).toEqual(runsOfMain ? [7] : []);
+        await wait(60);
+        expect(mainRuns()).toBe(runsOfMain);
+      });
+
       it('starts nothing while the landing\'s commit is not named or the list cannot be read, and writes the second down once', async () => {
         const { c, trust, land, wait, mainRuns } = await landed();
         land(c.now(), null);
