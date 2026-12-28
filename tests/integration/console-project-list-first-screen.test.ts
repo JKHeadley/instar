@@ -124,9 +124,16 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
         await new Promise(r => requestAnimationFrame(r));
       }
       const condition = section.querySelector('.milestone-condition');
-      return [condition?.textContent, section.textContent.includes('private-check'), doc.documentElement.scrollWidth];
+      // A scrollbar can narrow the frame. Clipped text need not widen the document.
+      const page = doc.documentElement;
+      const text = doc.createRange();
+      text.selectNodeContents(condition);
+      const fits = () => page.scrollWidth <= page.clientWidth && text.getBoundingClientRect().right <= page.clientWidth;
+      const wrapped = fits();
+      condition.style.whiteSpace = 'nowrap';
+      return { label: condition.textContent, exposed: section.textContent.includes('private-check'), wrapped, forcedLine: fits() };
     })()`);
-    expect(result).toEqual(['Check passed · ' + 'A'.repeat(180), false, 390]);
+    expect(result).toEqual({ label: 'Check passed · ' + 'A'.repeat(180), exposed: false, wrapped: true, forcedLine: false });
   }, 60_000);
 
   it('shows eight whole projects above the bottom bar when nothing is to decide, each big enough to tap', async () => {
