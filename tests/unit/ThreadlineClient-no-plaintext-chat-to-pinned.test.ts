@@ -42,6 +42,7 @@ const NOT_CHAT: Record<string, string> = {
   sendCredentialToPinned: 'always encrypted to the given pinned key',
   sendPairVerifyReceipt: 'always encrypted to the given pinned key',
   sendNoticeToPinned: 'fixed server notice, always encrypted to the given pinned key',
+  sendRefusalNoticeToPinned: 'signed refusal notice, always encrypted to the given pinned key',
   sendInviteControlToKey: 'always encrypted to the given key',
   sendReportMessage: 'an approved report text: typed op, sealed to the given key inside the plaintext envelope; never chat',
 };

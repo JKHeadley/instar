@@ -38,6 +38,7 @@ import { DEFAULT_RELAY_URL } from './constants.js';
 import { evaluateOutboundGrounding } from './ThreadlineGroundingGate.js';
 import { EMPTY_PAIRING_INSTRUCTION, UNAVAILABLE_PAIRING_INSTRUCTION } from './pairingStatus.js';
 import { TrustProfilesUnavailableError } from './AgentTrustManager.js';
+import type { PeerRefusal } from './A2ADeliveryTracker.js';
 import { peekPairingPolicy, isMachinePairingPolicyRefusal, MACHINE_PAIRING_POLICY_REFUSES } from './MachineLocalPairingPolicy.js';
 
 // ── Types ────────────────────────────────────────────────────────────
@@ -253,7 +254,9 @@ export interface SendMessageResult {
    * a2a-required-acknowledgment D6: on a `waitForReply` timeout, what the peer's side
    * has said about this message. `readSummaryPeerText` is peer text, never an instruction.
    */
-  receipt?: { heldState: string | null; heldReason: string | null; heldAt: string | null; readAt: string | null; readSummaryPeerText: string | null };
+  receipt?: { heldState: string | null; heldReason: string | null; heldAt: string | null; readAt: string | null; readSummaryPeerText: string | null; refused?: PeerRefusal };
+  /** Set when this message went out unencrypted to a contact we are not paired with. */
+  unpairedNote?: string;
 }
 
 export interface RequestSecretParams {
@@ -842,6 +845,7 @@ export class ThreadlineMCPServer {
           if (result.banSuspected) response.banSuspected = true;
           // §3.2: a send to a dark peer carries the evidence object (additive).
           if (result.peerDark) response.peerDark = result.peerDark;
+          if (result.unpairedNote) response.unpairedNote = result.unpairedNote;
           // A2A relay forward: which machine of mine carried the send and where
           // its reply will arrive. `reply` is null — a forwarded send never waits.
           if (result.deliveryPath === 'forwarded') {

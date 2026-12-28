@@ -1566,7 +1566,7 @@ export class TelegramAdapter implements MessagingAdapter {
   isInboundRefused: ((topicId: number, senderId: number) => boolean) | null = null;
 
   /** Chief of Staff (docs/specs/chief-of-staff-topic.md §3): an owner tap on a `cos:` button; set by the server with the loop. */
-  onChiefOfStaffTap: ((tap: { data: string; fromUserId: number; callbackQueryId: string; chatId?: string; messageId?: number }) => Promise<'ok' | 'ignored' | 'paused' | 'resumed' | 'closed' | 'reopened' | 'recheck-failed' | 'write-failed'>) | null = null;
+  onChiefOfStaffTap: ((tap: { data: string; fromUserId: number; callbackQueryId: string; chatId?: string; messageId?: number }) => Promise<'ok' | 'ignored' | 'paused' | 'resumed' | 'closed' | 'reopened' | 'recheck-failed' | 'write-failed' | Exclude<TapAnswer, string>>) | null = null;
   /** Callback to inject text input into a tmux session. Wired by server.ts. */
   public onPromptTextResponse: ((sessionName: string, text: string) => boolean) | null = null;
   /** Callback when relay lease should extend idle timeout for a session */
@@ -8320,6 +8320,7 @@ export class TelegramAdapter implements MessagingAdapter {
         // The tapped message's chat and id travel with the tap: an owner pause/resume must match the exact ask message
         // the server sent (spec cos-owner-pause-record §3.2).
         const r = this.onChiefOfStaffTap ? await this.onChiefOfStaffTap({ data: query.data, fromUserId: query.from.id, callbackQueryId: query.id, ...(query.message ? { chatId: String(query.message.chat.id), messageId: query.message.message_id } : {}) }) : null;
+        if (r !== null && typeof r === 'object') { await this.answerCardTap(query, r); return; }
         answer = r === 'ok' ? 'Done.'
           : r === 'paused' ? "Paused. I won't start, restart or nudge it from here on; anything already under way may still finish."
           : r === 'resumed' ? 'Resumed.'

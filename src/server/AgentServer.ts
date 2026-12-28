@@ -450,6 +450,7 @@ import { DEFAULT_FRESHNESS_SLA_DAYS } from '../core/routingPriceAuthority.js';
 import { METERED_ROUTING_DOORS } from '../data/llmBenchCoverage.js';
 import { A2ADeliveryTracker } from '../threadline/A2ADeliveryTracker.js';
 import { buildInboundIdLedgerController } from '../threadline/InboundIdLedger.js';
+import { wireRefusalNotices } from '../threadline/refusalNotice.js';
 import { setFeatureMetricsRecorder } from '../core/CircuitBreakingIntelligenceProvider.js';
 import { DecisionQualityRecorderImpl, installDecisionQualityRecorder } from '../core/DecisionQualityRecorderImpl.js';
 import { setDecisionQualityMachineId } from '../core/decisionQualityTypes.js';
@@ -4732,6 +4733,10 @@ export class AgentServer {
         console.warn('[instar] a2a-delivery-tracker init failed (non-fatal):', err);
         this.a2aDeliveryTracker = null;
       }
+    }
+    // A peer's proven notice that it refused one of our messages: recorded for display only.
+    if (options.threadlineRelayClient) {
+      wireRefusalNotices(options.threadlineRelayClient, options.unifiedTrust?.trustManager, () => options.a2aDeliveryTracker ?? this.a2aDeliveryTracker);
     }
     // Inbound-id ledger: production injects the controller it shares with the
     // relay consumer; an AgentServer booted directly (e2e) builds its own so the

@@ -352,4 +352,14 @@ describe('ChiefOfStaffLoop — S12b Momentum owner waits (§1 "Meeting the Chief
     l.noteFromMomentum(CK, 'Project Momentum asked the Chief of Staff and has no answer yet.');
     expect((l as unknown as { pendingNote: Array<{ text: string }> }).pendingNote.filter((n) => n.text.startsWith('Project Momentum asked'))).toHaveLength(1);
   });
+  it('a request nobody answered reaches the owner in the note, once, with the link to its conversation', async () => {
+    const w = world(); bind(w); const notes: string[] = [];
+    const l = loop(w, { localHour: () => 8, sendNote: async (text) => { notes.push(text); }, projectUrl: () => 'https://cos.example/garden' });
+    l.noteFromMomentum(CK, 'Project Momentum asked the Chief of Staff about an approval for Garden and has no answer yet.');
+    await l.tick();
+    const line = 'Project Momentum asked the Chief of Staff about an approval for Garden and has no answer yet. https://cos.example/garden';
+    const sent = notes.join('\n');
+    expect(sent.startsWith('Needs you')).toBe(true);
+    expect(sent.split(line)).toHaveLength(2);
+  });
 });

@@ -76,6 +76,7 @@ describe('MessageStore start pass', () => {
     await put('start-delivery', { phase: 'received', deliveryPending: true });
     await put('start-notice', { phase: 'failed', noticePending: true });
     await put('start-notice-sent', { phase: 'failed', noticePending: true, noticeSentAt: '2026-11-26T00:00:00.000Z' });
+    await put('start-sent', { phase: 'sent' });
     await put('start-waiting', { phase: 'delivered' });
     await put('start-read', { phase: 'read' });
 
@@ -87,13 +88,13 @@ describe('MessageStore start pass', () => {
         store.queryRetryInbox('target-agent'),
       ]);
       const ids = (envelopes: MessageEnvelope[]) => envelopes.map(e => e.message.id).sort();
-      expect(ids(notices)).toEqual(['start-delivery', 'start-notice', 'start-relay']);
+      expect(ids(notices)).toEqual(['start-delivery', 'start-notice', 'start-relay', 'start-sent']);
       expect(ids(relays)).toEqual(ids(notices));
       expect(retry.map(e => e.message.id)).toContain('start-waiting');
       expect(notices.find(e => e.message.id === 'start-relay')?.message.body).toBe(makeEnvelope({}).message.body);
-      expect(await store.queryUnfinishedInbox('target-agent')).toHaveLength(3);
-      // The pass opens each of the six once; each of the three callers then takes its three letters.
-      expect(readFile).toHaveBeenCalledTimes(6 + 3 * 3);
+      expect(await store.queryUnfinishedInbox('target-agent')).toHaveLength(4);
+      // The pass opens each of the seven once; each of the three callers then takes its four letters.
+      expect(readFile).toHaveBeenCalledTimes(7 + 3 * 4);
     } finally {
       readFile.mockRestore();
     }

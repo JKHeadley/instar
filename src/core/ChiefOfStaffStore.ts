@@ -866,6 +866,11 @@ export function deliveredNoteCount(entries: UnionEntry[], itemKey: string, since
   return n;
 }
 
+/** True when a note carrying this line was sent, or tried, at or after `since`. */
+export function noteTriedSince(entries: UnionEntry[], itemKey: string, since: string): boolean {
+  return entries.some(({ data: d }) => d.recordType === 'note' && isIso(d.at) && d.at >= since && Array.isArray(d.itemKeys) && d.itemKeys.includes(itemKey));
+}
+
 export interface NoteAttempt { machine: string; at: string; kind: 'note'; itemKeys: string[]; nonce: string; delivered: boolean; textHash: string; receipt?: number }
 /**
  * Daily notes that were held and arrived later, each with the Telegram message id that proves it. One message proves

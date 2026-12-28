@@ -5,7 +5,7 @@
  * journal on disk. The owner's saved card is read back by a second board service built from that disk, and GET /needs is
  * read with the owner filter off and on, before a move, after it, and after the owner's restore from the notice's link.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -25,6 +25,7 @@ import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, type C
 import { telegramNoticeReceipt } from '../../src/core/ChiefOfStaffMeasuredItems.js';
 import { composeProjects } from '../../src/server/workProjectsRoutes.js';
 import { ChiefOfStaffWaitCards, waitCardId } from '../../src/core/ChiefOfStaffWaitCards.js';
+import { answerCardQuestion } from '../../src/server/workCardTelegramTap.js';
 import { WorkBoardService, resolveWorkBoardSettings } from '../../src/core/WorkBoardService.js';
 import { WORK_BOARD_STORE_KEY, WORK_CARD_KIND_REGISTRATION, WORK_CARD_RECORD_KIND } from '../../src/core/WorkCardStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -88,7 +89,7 @@ async function rig(doneDefinition: Array<Record<string, unknown>>, momentum = fa
     mirrorInitiativeStatus: () => {}, sendNote: async (...a: unknown[]) => { w.notes.push(a); }, sendImmediate: async () => {}, statusUrl: () => null, localHour: () => 8,
     rootConversationKey: () => `telegram:${ROOT_TOPIC}`, restoreSecret: () => AUTH, restoreLink: (ck, item, token) => `https://echo.example.dev${restorePath(ck, item, token)}`,
     noticeReceipt: (ref) => telegramNoticeReceipt(w.log.filter((r) => r.messageId === Number(ref)) as never, ROOT_TOPIC, ref),
-    waitCards: new ChiefOfStaffWaitCards({ enabled: () => true, board: () => svc, ensureConversation: () => {}, ownerName: () => 'Justin', ...(momentum ? { momentumOwnerWait: () => true } : {}) }),
+    waitCards: new ChiefOfStaffWaitCards({ enabled: () => true, board: () => svc, ensureConversation: () => {}, telegramAnswer: answerCardQuestion, ownerName: () => 'Justin', ...(momentum ? { momentumOwnerWait: () => true } : {}) }),
     ...(momentum ? { momentumFacet: () => ({ facet: null, coveredNodes: ['n1'], uncoveredNodes: ['n2'], ownerWait: true }) } : {}),
   };
   const loop = new ChiefOfStaffLoop(deps);
@@ -322,6 +323,78 @@ describe('the owner answers "Yes, close the project" on the project\'s own card'
     expect(acts(t)).toEqual(['closed', 'reopened', 'closed']);
   });
 
+  describe('the same question under a Telegram message', () => {
+    type Sent = [string, Array<{ label: string; id: string }>];
+    const inTelegram = async (list: Array<Record<string, unknown>> = [det, own], first?: (t: Awaited<ReturnType<typeof rig>>) => void) => {
+      const t = await asked(list, true, first); const sent = t.w.notes as Sent[]; const data = (label: string) => sent[0][1].find((x) => x.label === label)!.id;
+      const tap = async (label: string) => { t.w.now += 60_000; const r = await t.loop.telegramTap(data(label), { chatId: '-1', messageId: 5 }) as { text: string; line?: string; later?: Promise<string | null> }; return { text: r.text, line: r.later ? await r.later : r.line ?? null }; };
+      return { t, sent, tap };
+    };
+    it('one message with both answers; Done is the card\'s own Yes: recorded there, closed once, and Reopen brings it back', async () => {
+      const { t, sent, tap } = await inTelegram();
+      expect(sent).toHaveLength(1); expect(sent[0][1].map((x) => x.label)).toEqual(['Done', 'Not yet']);
+      expect(sent[0][0]).toContain(`Is ${GOAL} finished?`); expect(sent[0][0]).toContain(`“${OWN}”`);
+      for (const x of sent[0][1]) expect(Buffer.byteLength(x.id)).toBeLessThanOrEqual(64);
+      expect(await tap('Done')).toEqual({ text: 'Yes, saved.', line: `You said yes: ${GOAL} is closed.` });
+      expect(acts(t)).toEqual(['closed']);
+      expect(card(t).taps.at(-1)).toMatchObject({ action: 'answer', answer: YES, by: { proof: 'telegram', isOwner: true } });
+      expect(card(t).brief!.ask).toBe(`${GOAL} is closed.`);
+      const taps = card(t).taps.length;
+      expect(await tap('Not yet')).toEqual({ text: 'You already said yes. Nothing changed.', line: `You said yes: ${GOAL} is closed.` });
+      expect(await tap('Done')).toMatchObject({ text: 'You already said yes. Nothing changed.' });
+      expect(card(t).taps).toHaveLength(taps); expect(acts(t)).toEqual(['closed']);
+      expect(reopen(t, card(t).claims.at(-1)!.id).ok).toBe(true); await t.loop.onCardTap(id);
+      expect(acts(t)).toEqual(['closed', 'reopened']);
+    });
+    it('"Not yet" leaves the project open and the owner\'s list, a later Done under the old message closes nothing, and it is asked again after 14 days', async () => {
+      const { t, sent, tap } = await inTelegram();
+      const first = await tap('Not yet');
+      expect(first.text).toBe('Not yet. It stays open.'); expect(first.line).toMatch(new RegExp(`^You said not yet: ${GOAL} stays open\\. I ask again after \\w+ \\d+\\. `));
+      expect(card(t).taps.at(-1)).toMatchObject({ action: 'answer', answer: 'Not yet', by: { proof: 'telegram' } });
+      expect(await tap('Done')).toEqual({ text: 'You already said not yet. Nothing changed.', line: first.line });
+      expect(acts(t)).toEqual([]);
+      t.w.now += HOUR; await t.loop.tick(); expect((await t.allNeeds()).v1off).toEqual([]);
+      for (let d = 0; d < 12; d++) { await t.step(); checkIn(t); } expect(sent).toHaveLength(1);
+      for (let d = 0; d < 4; d++) { await t.step(); checkIn(t); } expect(sent.length).toBeGreaterThan(1);
+      expect(sent.at(-1)![0]).toBe(sent[0][0]);
+    });
+    it('an answer given on the card first wins, and a question replaced meanwhile takes no answer', async () => {
+      const a = await inTelegram(); expect(answer(a.t, 'Not yet').ok).toBe(true);
+      expect((await a.tap('Done')).text).toBe('You already said not yet. Nothing changed.'); expect(acts(a.t)).toEqual([]);
+      const c = await inTelegram(); c.t.w.deterministic = 'fail'; c.t.w.verdict = 'waiting-on-user'; await c.t.step();
+      expect((await c.tap('Done')).text).toBe('This question is no longer open, so nothing changed.'); expect(acts(c.t)).toEqual([]);
+    });
+    it('a check that fails at the tap keeps the project open; the saved Yes closes it once the checks pass', async () => {
+      const { t, tap } = await inTelegram(); t.w.deterministic = 'fail';
+      expect((await tap('Done')).line).toBe(`You said yes: ${GOAL} closes as soon as all its checks pass.`); expect(acts(t)).toEqual([]);
+      t.w.deterministic = 'pass'; t.w.now += 25 * HOUR; checkIn(t); await t.loop.tick(); expect(acts(t)).toEqual(['closed']);
+    });
+    it('"… is happy with …" is the owner\'s own judgment too', async () => {
+      expect((await inTelegram([det, { ...own, text: 'Justin is happy with the tone' }])).sent).toHaveLength(1);
+    });
+    it('a project that got no card, because the limit of open cards is reached, is still asked, with Done alone; that Done closes it', async () => {
+      const { t, sent, tap } = await inTelegram([det, own], (x) => { vi.spyOn(x.svc, 'atSoftBudget').mockReturnValue(true); });
+      expect(t.svc.view(id)?.card.created ?? null).toBeFalsy();
+      expect(sent).toHaveLength(1); expect(sent[0][1].map((x) => x.label)).toEqual(['Done']); expect(sent[0][0]).not.toContain('Not yet');
+      expect(await tap('Done')).toEqual({ text: `${GOAL} is closed.`, line: `You said yes: ${GOAL} is closed.` });
+      expect(acts(t)).toEqual(['closed']);
+    });
+    it('a machine that has not received the card or its question keeps the buttons; the tap counts once they are there', async () => {
+      const { t, sent, tap } = await inTelegram(); const done = sent[0][1][0].id; const v = t.svc.view(id)!;
+      const missing = [null, { ...v, card: { ...v.card, questions: [], openQuestion: null } }];
+      for (const m of missing) {
+        const spy = vi.spyOn(t.svc, 'view').mockReturnValue(m as never);
+        expect(await t.loop.telegramTap(done, {})).toBe('write-failed');
+        spy.mockRestore();
+      }
+      expect((await tap('Done')).line).toBe(`You said yes: ${GOAL} is closed.`); expect(acts(t)).toEqual(['closed']);
+    });
+    it.each([['a fact agents can check', [det, b]], ['two open points', [det, own, { ...own, id: 'd', text: 'Justin likes the colours' }]]])('%s stays on the card and is not asked in Telegram', async (_n, list) => {
+      const { t, sent } = await inTelegram(list);
+      expect(sent).toEqual([]); expect(card(t).openQuestion).not.toBeNull();
+    });
+  });
+
   it('a project closed another way is not reopened from its card', async () => {
     const t = await asked();
     await t.loop.ownerTap(`cos:confirm-done:${CK}`, 'owner-tap');
@@ -389,20 +462,20 @@ describe('the owner answers "Not yet" on a project whose checks all pass', () =>
   });
 
   it('the daily note no longer asks for the same confirmation after Done', async () => {
-    const t = await rig([det, b]);
+    const t = await rig([det, own]);
     await t.step();
-    expect(JSON.stringify(t.w.notes)).toContain('cos:confirm-done:' + CK);
+    expect(JSON.stringify(t.w.notes)).toContain('cos:done:' + waitCardId(CK));
     t.w.notes.length = 0;
     w1(t);
     expect(t.svc.tap(owner, waitCardId(CK), { action: 'archive', closeAs: 'done', note: 'Yes.' }).ok).toBe(true);
     await t.step();
     const after = JSON.stringify(t.w.notes);
-    expect(after, after).not.toContain('cos:confirm-done:' + CK);
-    expect(after).not.toContain(ITEM);
+    expect(after, after).not.toMatch(/cos:(done|confirm-done):/);
+    expect(after).not.toContain(OWN);
   });
 
   it('the same checklist asks again on every client and in the note after a failed check recovers', async () => {
-    const t = await rig([det, b]);
+    const t = await rig([det, own]);
     await t.step(); w1(t);
     expect(t.svc.tap(owner, waitCardId(CK), { action: 'archive', closeAs: 'done', note: 'Yes.' }).ok).toBe(true);
     for (const rows of Object.values(await t.allNeeds())) expect(rows).toEqual([]);
@@ -412,7 +485,7 @@ describe('the owner answers "Not yet" on a project whose checks all pass', () =>
     t.w.deterministic = 'pass';
     await t.step();
     for (const [client, rows] of Object.entries(await t.allNeeds())) expect(rows, client).toHaveLength(1);
-    expect(JSON.stringify(t.w.notes)).toContain('cos:confirm-done:' + CK);
+    expect(JSON.stringify(t.w.notes)).toContain('cos:confirm-done:' + CK); // that card is closed: Done alone
   });
 
   it('a plain archive leaves the project waiting, and Done cannot answer a changed list', async () => {

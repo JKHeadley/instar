@@ -27,12 +27,16 @@ describe('Chief of Staff surfaces — static wiring', () => {
     expect(SYSTEM_TOPIC_KINDS).toContain('chiefOfStaff');
     expect(TOPIC_STYLE.CHIEF.emoji).toBe('🧭');
   });
-  it('non-owner input in the CoS topic is dropped before routing; owner taps renew and reach ownerTap', () => {
+  it('non-owner input in the CoS topic is dropped before routing; owner taps renew and reach telegramTap', () => {
     expect(server).toContain("console.warn(`[chief-of-staff] refused a message in the Chief of Staff topic");
     expect(server).toContain('chiefOfStaffInboundVerdict({ topicId, cosTopicId: _cosOwnerOnlyTopicId(), senderId: telegramUserId, owner })');
     expect(server).toContain('_cosOwnerOnlyTopicId = _cosTopicId;');
     expect(server).toContain("telegram.onChiefOfStaffTap = async (tap) => {");
-    expect(server).toContain("return loop.ownerTap(tap.data, 'owner-tap', { chatId: tap.chatId, messageId: tap.messageId });");
+    expect(server).toContain("return loop.telegramTap(tap.data, { chatId: tap.chatId, messageId: tap.messageId });");
+    // The proof of the owner's tap is written by the one file that may write it.
+    expect(server).toContain("telegramAnswer: (await import('../server/workCardTelegramTap.js')).answerCardQuestion,");
+    // A button's data is sent whole or not at all: a shortened id would be a dead button.
+    expect(server).toContain('actions.filter((a) => Buffer.byteLength(a.id) <= 64)');
     expect(server).toContain('sign: (c) => idMod.sign(c, localSigningKeyPem),');
     // The VERIFIED owner (configured id, else the one verified operator) — Echo Bugs 10000002533.
     expect(server).toContain('const owner = telegram.getVerifiedOwner();');
@@ -115,5 +119,14 @@ describe('TelegramAdapter — cos: taps are owner-only and answered plainly', ()
     a.onChiefOfStaffTap = async () => { throw new Error('boom'); };
     await tap(a, 4242, 'cos:unpark:telegram:3');
     expect(answers[2]).toBe('Not available right now.');
+  });
+  it('an answered question shows its decision under the old text and loses its buttons', async () => {
+    const { a, answers } = make(4242); const edits: Array<Record<string, unknown>> = [];
+    vi.spyOn(a as unknown as { apiCall: (m: string, p: Record<string, unknown>) => Promise<unknown> }, 'apiCall').mockImplementation(async (method, params) => { if (method === 'answerCallbackQuery') answers.push(String(params.text)); if (method.startsWith('editMessage')) edits.push(params); return { ok: true }; });
+    a.onChiefOfStaffTap = async () => ({ text: 'Not yet. It stays open.', line: 'You said not yet: Garden stays open.' });
+    const rows = [[{ text: 'Done', callback_data: 'cos:done:telegram:1~01234567' }], [{ text: 'Not yet', callback_data: 'cos:not-yet:telegram:1~01234567' }]];
+    await (a as unknown as { handleForwardedCallback: (q: unknown) => Promise<void> }).handleForwardedCallback({ id: 'q2', data: 'cos:not-yet:telegram:1~01234567', from: { id: 4242 }, message: { chat: { id: -100123456 }, message_id: 6, text: 'Is Garden finished?', reply_markup: { inline_keyboard: rows } } });
+    expect(answers).toEqual(['Not yet. It stays open.']);
+    expect(edits).toHaveLength(1); expect(edits[0]).toMatchObject({ message_id: 6, text: 'Is Garden finished?\n\nYou said not yet: Garden stays open.', reply_markup: { inline_keyboard: [] } });
   });
 });

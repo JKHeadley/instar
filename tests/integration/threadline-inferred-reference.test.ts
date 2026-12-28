@@ -46,7 +46,7 @@ beforeAll(async () => {
   const relay = { connectionState: 'connected', banSuspected: false, resolveAgent: async () => PEER,
     sendAutoWithThread: (_peer: string, _text: string, threadId: string, _id?: string, _resend?: boolean, inReplyTo?: string) => {
       sends.push({ threadId, ...(inReplyTo !== undefined ? { inReplyTo } : {}) }); return { messageId: `sent-${++count}`, threadId };
-    }, awaitRelayAck: async () => ({ status: 'delivered' }), noteUnconfirmedSettled() {} };
+    }, awaitRelayAck: async () => ({ status: 'delivered' }), noteUnconfirmedSettled() {}, on: () => {} };
   agent = new AgentServer({ config, state: new StateManager(stateDir), memoryPrivacy: privacy,
     threadResumeMap: threads, listenerManager: listener, messageRouter: router, threadlineRelayClient: relay,
     sessionManager: { listRunningSessions: () => [{ id: 'place-session', tmuxSession: WARM, name: WARM }], getSession: () => null,

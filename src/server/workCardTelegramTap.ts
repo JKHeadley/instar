@@ -180,6 +180,14 @@ export const TAP_TEXT = {
   listUnreadable: 'This message could not be read, so nothing was approved. Open each task with its link above.',
 } as const;
 
+/**
+ * The owner's answer to the question a project's card asks, tapped under the Chief of Staff's Telegram message. The
+ * caller lets only the verified owner's own tap get here; the proof of it is written in this file like every other one.
+ */
+export function answerCardQuestion(svc: WorkBoardService, personKey: string, cardId: string, questionId: string, answer: string): { ok: boolean } {
+  return svc.tap({ kind: 'person', personKey, proof: 'telegram', isOwner: true }, cardId, { action: 'answer', questionId, answer });
+}
+
 /** What the tap may do with the card as it is now: go on, or the sentence that answers it. */
 export function judgeWorkCardTap(tap: WorkCardTap, v: CardView | null, phoneOnly: boolean, topicId: number): { ok: true } | { ok: false; text: string } {
   const no = (text: string): { ok: false; text: string } => ({ ok: false, text });

@@ -245,3 +245,47 @@ describe('ThreadlineClient — a refusal notice stops at the door', () => {
     expect(r.events).toEqual(['unknown-sender', 'unknown-sender', 'unknown-sender']);
   });
 });
+
+describe('ThreadlineClient — what cannot be read, what was refused, what went out unencrypted', () => {
+  const a = makeAgent();
+  const b = makeAgent();
+  const envelope = (payload: string) => ({ from: a.fp, to: b.fp, threadId: 'thread-u', messageId: 'm-u', payload, timestamp: new Date().toISOString() });
+
+  it('a message that does not open and one that fails after it was opened say which of the two it was', () => {
+    const { client, internals } = clientFor(b, []);
+    internals.knownAgents.set(a.fp, { agentId: a.fp, name: 'a', publicKey: a.pub, x25519PublicKey: deriveX25519PublicKey(a.priv) });
+    const reasons: unknown[] = [];
+    client.on('decrypt-error', (e: { reason?: string }) => reasons.push(e.reason));
+    internals.handleIncomingMessage(envelope(Buffer.from('not a message').toString('base64')));
+    expect(reasons).toEqual(['cannot-open']);
+    const sent: unknown[] = [];
+    clientFor(a, sent).client.sendCredentialToPinned(b.fp, b.pub.toString('hex'), 'hello');
+    client.on('message', () => { throw new Error('a listener failed'); });
+    internals.handleIncomingMessage(sent[0]);
+    expect(reasons).toEqual(['cannot-open', 'failed-after-open']);
+  });
+
+  it('a refusal notice is handed on for the check, plain or encrypted, and starts nothing', () => {
+    const sent: unknown[] = [];
+    const sender = clientFor(a, sent);
+    (sender.internals.identity as { privateKey?: Buffer }).privateKey = a.priv;
+    sender.client.sendRefusalNoticeToPinned(b.fp, b.pub.toString('hex'), 'ours-1', 'I did not deliver it.');
+    const { client, internals } = clientFor(b, []);
+    client.setPinnedKeyResolver(() => a.pub);
+    const seen: Array<{ from: string; id: unknown }> = [];
+    const others: string[] = [];
+    client.on('refusal-notice', (n: { from: string; body: { refusedMessageId?: unknown } }) => seen.push({ from: n.from, id: n.body.refusedMessageId }));
+    for (const e of ['message', 'unknown-sender', 'decrypt-error']) client.on(e, () => others.push(e));
+    internals.handleIncomingMessage(sent[0]);
+    internals.handleIncomingMessage(envelope(Buffer.from(JSON.stringify({ type: 'delivery-refused', refusedMessageId: 'ours-2' })).toString('base64')));
+    expect(seen).toEqual([{ from: a.fp, id: 'ours-1' }, { from: a.fp, id: 'ours-2' }]);
+    expect(others).toEqual([]);
+  });
+
+  it('a send says when it went out unencrypted, and only then', () => {
+    const { client, internals } = clientFor(a, []);
+    expect(client.sendAutoWithThread(b.fp, 'hello', 'thread-p')).toMatchObject({ threadId: 'thread-p', plaintext: true });
+    internals.knownAgents.set(b.fp, { agentId: b.fp, name: 'b', publicKey: b.pub, x25519PublicKey: deriveX25519PublicKey(b.priv) });
+    expect(client.sendAutoWithThread(b.fp, 'hello', 'thread-p')).not.toHaveProperty('plaintext');
+  });
+});

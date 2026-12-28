@@ -23,6 +23,8 @@ import { CreationPlacementSnapshot, type CreationPlacementView } from './Creatio
  */
 
 import { ownerNeedsAskKey, type OwnerNeedsAskIdentity, type OwnerNeedsWithdrawal } from './OwnerNeedsWithdrawal.js';
+import type { TapAnswer } from '../messaging/settledCard.js';
+import { COS_NOT_YET, COS_YES_CLOSE } from './WorkCardStore.js';
 import { resolveOwnerNeedsWaitIdentity, waitKindOf, NOT_YET_DAYS, decideAsk, type WaitMeasured, currentWaitRef, waitEpisodeId, type WaitKind, type ProjectQuestionInput, type ProjectQuestionResult, type CurrentWait, waitCardId, type WaitCardProject } from './ChiefOfStaffWaitCards.js';
 import { opensTelegramConversation } from './messageLinks.js';
 import { findGraduation, measureGraduation, type GraduationRecord } from './ChiefOfStaffGraduation.js';
@@ -31,7 +33,7 @@ import { readPriorities, type PriorityRecord } from './MomentumPriorityRegister.
 import {
   foldBindingState, foldProjectCheckState, projectCheckFolds, deriveLeaseExpiry, foldIntentState, latestPerKey,
   buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildGraduation, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildMeasureEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, isHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
-  type BindingState, COS_RECORD_TYPES, buildOwnerWordEvent, lastOwnerDecisionTime, ownerGoOnTime, ownerWordRecorded, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, lateDeliveries, deliveredNoteCount, lastOwnerActionAt, verdictSince, trailingUnknownChecks, noteRecordKey, buildBindingPut,
+  type BindingState, COS_RECORD_TYPES, buildOwnerWordEvent, lastOwnerDecisionTime, ownerGoOnTime, ownerWordRecorded, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, lateDeliveries, deliveredNoteCount, noteTriedSince, lastOwnerActionAt, verdictSince, trailingUnknownChecks, noteRecordKey, buildBindingPut,
   UNREAD_EVIDENCE_HASH, isUnreadCheck, type CheckStateConfig, type CosWaitFacet, boundProgressEvidenceIds, buildLinkedProgressEvent, linkedProgressRecordKey, linkedProgressScope, type LinkedProgressScope, type LinkedProgressRecord, foldLinkedProgress, buildChainLinkEvent, chainLinkRecordKey, foldChainLinks, buildBackgroundLiveEvent, backgroundLiveRecordKey } from './ChiefOfStaffStore.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import { composePauseAsk, type OwnerPauseSource } from './cosOwnerPauseSource.js';
@@ -364,7 +366,7 @@ export function planDue(projects: BoundProject[], states: Map<string, ProjectChe
 
 // ── note (§3) ────────────────────────────────────────────────────────────────
 
-/** A project that looks finished and needs the owner's OK. Rendered as its own block; all of them share one headline. */
+/** A project that looks finished and needs the owner's OK. */
 export interface ConfirmBlock {
   /** Short project name (word-boundary cut, never mid-word). */
   title: string;
@@ -408,42 +410,27 @@ export function shortProjectTitle(goal: string, max = 60): string {
   return cutAtWord(m && m[1].length <= max ? m[1] : g, max);
 }
 
-/** The label on a project's Confirm button: the block's number (so a cut name still matches its block)
- *  and the project's name, short enough for one phone-width row. Without a number, the name alone. */
-export function confirmButtonLabel(title: string, n?: number): string {
-  return typeof n === 'number' ? `Done: ${n} · ${cutAtWord(title, 28)}` : `Done: ${cutAtWord(title, 30)}`;
-}
+/** Stands on the record of every such message, so that one day has one. */
+const QUESTION_MARK = 'telegram-project-question';
 
-const JUDGMENT_SHOWN = 2;
-const JUDGMENT_CHARS = 140;
+/** Telegram takes 4,096 characters; the rest is room for its marks. */
+const QUESTION_MAX = 3900;
 
-function renderConfirmBlocks(blocks: NoteItem[], cap: number, statusUrl: string | null): string {
-  const n = blocks.length;
-  // "Finished" is only said when nothing is left for the owner to judge; passing automatic checks alone do not show it.
-  const open = blocks.some((i) => i.confirm!.judgment.length > 0);
-  const head = n === 1 ? `1 project ${open ? 'needs your decision' : 'looks finished and needs your OK'}` : `${n} projects ${open ? 'need your decision' : 'look finished and need your OK'}`;
-  const shown = blocks.slice(0, cap).map((i, idx) => {
-    const c = i.confirm!;
-    const lines = [`${idx + 1}. ${c.title}`];
-    // The words follow the link: Telegram opens the project's conversation, the console its page.
-    const chat = opensTelegramConversation(c.url); const where = chat ? 'in its conversation' : 'on its page';
-    lines.push(c.checksPassed > 1 ? `All ${c.checksPassed} automatic checks pass.` : c.checksPassed === 1 ? 'Its one automatic check passes.' : 'No automatic checks for this one.');
-    if (c.judgment.length) {
-      lines.push(c.judgment.length === 1 ? 'Your call:' : 'Your calls:');
-      for (const j of c.judgment.slice(0, JUDGMENT_SHOWN)) lines.push(`  "${cutAtWord(j, JUDGMENT_CHARS)}"`);
-      if (c.judgment.length > JUDGMENT_SHOWN) lines.push(`  +${c.judgment.length - JUDGMENT_SHOWN} more ${where}`);
-    }
-    if (c.measured?.length) {
-      lines.push('Measured by agents:');
-      for (const m of c.measured.slice(0, JUDGMENT_SHOWN)) lines.push(`  "${cutAtWord(m.text, JUDGMENT_CHARS)}": ${cutAtWord(m.evidence, JUDGMENT_CHARS)}`);
-      if (c.measured.length > JUDGMENT_SHOWN) lines.push(`  +${c.measured.length - JUDGMENT_SHOWN} more ${where}`);
-    }
-    if (c.url) lines.push(`${chat ? 'Conversation' : 'Details'}: ${c.url}`);
-    return lines.join('\n');
-  });
-  const more = n > cap ? `\n\n+${n - cap} more${statusUrl ? `: ${statusUrl}` : ' on the Chief of Staff page'}` : '';
-  const tail = n === 1 ? '\n\nTap "Done: 1" below if you agree it is finished.' : '\n\nTap the "Done" button with the same number for each one you agree is finished.';
-  return `${head}\n\n${shown.join('\n\n')}${more}${tail}\n\n`;
+/** One project that may be finished, as its own message. `notYet`: its card takes that answer too. `pageUrl`: where the rest stands if it is too long for one message. */
+export function composeProjectQuestion(c: ConfirmBlock, notYet: boolean, pageUrl: string | null = null): string {
+  const facts: string[] = [];
+  if (c.judgment.length) facts.push(c.judgment.length === 1 ? 'The last open point:' : 'The open points:', ...c.judgment.map((j) => `“${j}”`));
+  if (c.measured?.length) facts.push('Measured by agents:', ...c.measured.map((m) => `“${m.text}”: ${m.evidence}`));
+  const checks = c.checksPassed > 1 ? `All ${c.checksPassed} automatic checks pass.` : c.checksPassed === 1 ? 'Its one automatic check passes.' : 'It has no automatic checks.';
+  const message = (middle: string[]): string => [
+    `Is ${c.title} finished?`, '', ...middle, checks, '',
+    `Done closes the project. You can reopen it at any time.${notYet ? ` With Not yet it stays open and I ask again in ${NOT_YET_DAYS} days.` : ''}`,
+    ...(c.url ? ['', `${opensTelegramConversation(c.url) ? 'Conversation' : 'Details'}: ${c.url}`] : []),
+  ].join('\n');
+  const whole = message(facts);
+  if (whole.length <= QUESTION_MAX) return whole;
+  const note = `This is shortened, because it is too long for one message. The rest ${pageUrl ? `is here: ${pageUrl}` : 'is on the Chief of Staff page.'}`;
+  return message([cutAtWord(facts.join('\n'), QUESTION_MAX - message([note]).length - 1), note]);
 }
 
 export function composeNote(items: NoteItem[], cap: number, statusUrl: string | null, leaseExpiresInMs: number | null): string | null {
@@ -453,13 +440,10 @@ export function composeNote(items: NoteItem[], cap: number, statusUrl: string | 
     const more = list.length > cap ? `\n• +${list.length - cap} more${statusUrl ? `: ${statusUrl}` : ' on the Chief of Staff page'}` : '';
     return `${title}\n${shown.join('\n')}${more}\n\n`;
   };
-  // Projects that look finished are grouped under one headline (one block each), never one repeated sentence per line.
-  const confirms = items.filter((i) => i.kind === 'needs-you' && i.confirm);
-  const otherNeeds = items.filter((i) => i.kind === 'needs-you' && !i.confirm);
-  const body = (confirms.length ? renderConfirmBlocks(confirms, cap, statusUrl) : '')
-    + section(otherNeeds, confirms.length ? 'Also needs you' : 'Needs you')
-    + section(items.filter((i) => i.kind === 'result'), 'Results')
-    + section(items.filter((i) => i.kind === 'cant-see'), "Can't see");
+  // A project that may be finished is a message of its own (composeProjectQuestion). What the checks could not see asks
+  // nothing of the owner: it stands on the Chief of Staff page and in the log.
+  const body = section(items.filter((i) => i.kind === 'needs-you' && !i.confirm), 'Needs you')
+    + section(items.filter((i) => i.kind === 'result'), 'Results');
   if (body.trim().length === 0) {
     // Nothing changed and nothing needs the operator ⇒ no note, except the one actionable line before a pause.
     if (leaseExpiresInMs !== null && leaseExpiresInMs > 0 && leaseExpiresInMs <= 24 * 3_600_000) {
@@ -579,7 +563,7 @@ export interface ChiefOfStaffLoopDeps {
   pauseAsk?: PauseAskDeps;
   log?: (line: string) => void;
   /** The Chief of Staff's own Work Board cards (docs/specs/work-board-cards-appear.md §1), synced at the end of each tick. */
-  waitCards?: Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'sync'> & Partial<Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'askQuestion' | 'questionState' | 'notYet' | 'confirmedDone' | 'ownerActed' | 'standingYes' | 'standingReopen' | 'say'>>;
+  waitCards?: Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'sync'> & Partial<Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'askQuestion' | 'questionState' | 'notYet' | 'confirmedDone' | 'ownerActed' | 'standingYes' | 'standingReopen' | 'say' | 'telegramQuestion' | 'answerFromTelegram'>>;
 }
 
 /** One open ask, machine-local (it lives where the owner's callback for that exact message arrives). */
@@ -811,10 +795,10 @@ export class ChiefOfStaffLoop {
    */
   noteFromMomentum(conversationKey: string, text: string): void {
     if (!this.safe(() => this.d.enabled(), false)) return;
-    const line = cutAtWord(text, 400);
+    const url = this.projectUrl(conversationKey);
+    const line = `${cutAtWord(text, 400)}${url ? ` ${url}` : ''}`;
     if (this.pendingNote.some((n) => n.text === line)) return;
-    this.pendingNote.push({ kind: 'cant-see', text: line });
-    void conversationKey;
+    this.pendingNote.push({ kind: 'needs-you', text: line }); // the last voice of a request that may be the owner's: never only logged
   }
 
   private momentumEnrollment(conversationKey: string): MomentumEnrollment {
@@ -1984,12 +1968,16 @@ export class ChiefOfStaffLoop {
       const noteStates = new Map<string, ProjectCheckState>();
       const noteShared = projectCheckFolds(noteUnion); // from the fresh union, never the folds made before this tick's checks
       for (const p of projects) noteStates.set(p.conversationKey, foldProjectCheckState(noteUnion, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), new Date(now), p.binding, noteShared));
-      await this.maybeSendNote(now, cfg, lease, noteUnion, projects, noteStates);
       // Wait cards (work-board-cards-appear §1): mirror this tick's recorded waits onto the board. Not on the grace
       // tick after a holder change, so the previous holder's card records have a tick to arrive. Never fails the tick.
       if (this.d.waitCards && !graceTick) {
         try { this.d.waitCards.sync({ union: noteUnion, projects: projects.map((p) => ({ conversationKey: p.conversationKey, title: this.label(p), goal: p.goal, doneDefinition: p.doneDefinition, measured: this.waitMeasured(p) })), states: noteStates }); }
         catch (e) { /* @silent-fallback-ok: logged; the cards are re-synced next tick */ this.d.log?.(`[chief-of-staff] wait cards failed: ${(e as Error)?.message}`); }
+      }
+      // After the cards, because the question in the note is the one that stands on the project's card.
+      // Not on the grace tick either: its cards may still be missing, and a note without the question would use up the day.
+      if (!(graceTick && this.d.waitCards?.telegramQuestion)) await this.maybeSendNote(now, cfg, lease, noteUnion, projects, noteStates);
+      if (this.d.waitCards && !graceTick) {
         // A Yes or Reopen that no arriving tap carried out: one given while paused, before a restart, or refused at an older check.
         await this.settleCardAnswers();
       }
@@ -2167,7 +2155,7 @@ export class ChiefOfStaffLoop {
         else if (rejection === 'momentum-outstanding') { if (!this.momentumOutstandingNoted.has(p.conversationKey)) { this.momentumOutstandingNoted.add(p.conversationKey); this.pendingNote.push({ kind: 'cant-see', text: `${this.label(p)}: a nudge is still waiting in its session, so I did not restart it; I'll retry on the next cadence.` }); } }
         else if (rejection) this.pendingNote.push({ kind: 'cant-see', text: `${this.label(p)}: could not act (${rejection}); I'll retry on the next cadence.` });
       }
-    } else if (verdict === 'waiting-on-user') {
+    } else if (verdict === 'waiting-on-user' && floored.floored !== 'carry-forward') { // carried forward: nothing new to say, the note asks from the records
       this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)}: ${floored.reason}`, ask: { project: p.conversationKey, until: 'verdict' } });
     }
     if (decisionRef && this.d.gradeDecision && restarted) { /* graded on the next check when progress is observed; see settle */ }
@@ -2353,26 +2341,51 @@ export class ChiefOfStaffLoop {
       }
       if (!this.askedEnough(union, i)) items.push(i);
     }
-    if (items.length) items.push(...pausedLines);
+    const unseen = items.filter((i) => i.kind === 'cant-see');
+    if (unseen.length) this.d.log?.(`[chief-of-staff] not seen: ${unseen.map((i) => i.text).join(' ')}`);
+    const rest = items.filter((i) => !i.confirm && i.kind !== 'cant-see');
+    if (rest.length) rest.push(...pausedLines);
     // With no project tracked a pause changes nothing for the owner, so its one line before the pause is not sent either.
     const expiresIn = lease.expiresAt && projects.length > 0 ? Date.parse(lease.expiresAt) - now : null;
-    const statusUrl = this.safe(() => this.d.statusUrl(), null);
-    const text = composeNote(items, cfg.noteSectionCap, typeof statusUrl === 'string' && /^https:\/\//.test(statusUrl) ? statusUrl : null, expiresIn);
-    if (!text) { this.recordNote('note', [], now); return; }
+    const status = this.safe(() => this.d.statusUrl(), null);
+    const statusUrl = typeof status === 'string' && /^https:\/\//.test(status) ? status : null;
+    const question = this.questionOfTheDay(union, items.filter((i) => i.confirm), now, statusUrl);
+    const text = composeNote(rest, cfg.noteSectionCap, statusUrl, question ? null : expiresIn);
+    if (!text && !question) { this.recordNote('note', [], now); return; }
     if (this.lastNoteFallbackAt !== null && now - this.lastNoteFallbackAt < cfg.noteCadenceHours * 3_600_000 - cfg.tickMinutes * 60_000) return; // a note went out but its record was refused: do not resend every tick
-    // Buttons follow the note's reading order: one per project block shown (within the cap), then the other Needs-you taps.
-    // Each Done button carries its block's number, so the button matches its block even when the name is cut.
-    const confirmActions = items.filter((i) => i.confirm && i.action).slice(0, cfg.noteSectionCap).map((i, idx) => ({ ...i.action!, label: confirmButtonLabel(i.confirm!.title, idx + 1) }));
-    const otherActions = items.filter((i) => !i.confirm && i.action).map((i) => i.action!);
-    const actions = [...confirmActions, ...otherActions].slice(0, 8);
     // Written before the send: a send that reports failure may be a message the delivery service holds and delivers later
-    // (2026-12-23: one list sent three times). The attempt uses up this cadence, so the same list is never submitted twice.
+    // (2026-12-23: one list sent three times). The attempt uses up this cadence, so the same words are never submitted twice.
+    const send = async (words: string, lines: string[], actions: Array<{ label: string; id: string }>): Promise<boolean> => {
+      const nonce = crypto.randomUUID().slice(0, 8), textHash = sha256(words);
+      this.recordNote('note', lines, now, { nonce, delivered: false, textHash });
+      try { await this.d.sendNote(words, actions); } catch (e) { /* @silent-fallback-ok: logged; the derived lines are computed again for the next cadence */ this.d.log?.(`[chief-of-staff] note not confirmed as sent: ${(e as Error)?.message}; next try on the next cadence`); return false; }
+      this.recordNote('note', lines, now, { nonce, delivered: true, textHash });
+      return true;
+    };
+    if (question) await send(question.words, [question.item.text, QUESTION_MARK], question.actions);
+    if (!text) return;
     // Only asks the note really shows count as asked.
-    const hidden = new Set([items.filter((i) => i.kind === 'needs-you' && i.confirm), items.filter((i) => i.kind === 'needs-you' && !i.confirm)].flatMap((l) => l.slice(cfg.noteSectionCap)));
-    const lines = items.filter((i) => !hidden.has(i)).map((i) => i.text), nonce = crypto.randomUUID().slice(0, 8), textHash = sha256(text);
-    this.recordNote('note', lines, now, { nonce, delivered: false, textHash });
-    try { await this.d.sendNote(text, actions); } catch (e) { /* @silent-fallback-ok: the transient items are re-queued for the next cadence (the derived ones recompute) and the failure is logged */ this.pendingNote.unshift(...transient); this.d.log?.(`[chief-of-staff] note not confirmed as sent: ${(e as Error)?.message}; next try on the next cadence`); return; }
-    this.recordNote('note', lines, now, { nonce, delivered: true, textHash });
+    const hidden = new Set(rest.filter((i) => i.kind === 'needs-you').slice(cfg.noteSectionCap));
+    const sent = await send(text, rest.filter((i) => !hidden.has(i)).map((i) => i.text), rest.filter((i) => i.action).map((i) => i.action!).slice(0, 8));
+    if (!sent) this.pendingNote.unshift(...transient.filter((i) => !i.confirm)); // the transient lines wait for the next cadence
+  }
+
+  /**
+   * At most one "is it finished?" a day, one project per message. The one asked least often goes first, and among those
+   * the one with the most passing checks. A project whose card has no such question for Telegram stays on its card.
+   * The buttons name the project by its card id: a button holds 64 bytes, and a conversation's key can be longer.
+   */
+  private questionOfTheDay(union: UnionEntry[], items: NoteItem[], now: number, pageUrl: string | null): { item: NoteItem; words: string; actions: Array<{ label: string; id: string }> } | null {
+    if (noteTriedSince(union, noteItemKey(QUESTION_MARK), new Date(now - 23 * 3_600_000).toISOString())) return null;
+    const open = items.flatMap((item) => {
+      const c = item.confirm!; const ck = item.ask!.project;
+      const q = this.d.waitCards?.telegramQuestion ? this.safe(() => this.d.waitCards!.telegramQuestion!(ck, c.judgment[0] ?? ''), 'off' as const) : 'off' as const;
+      return q === null || !item.action ? [] : [{ item, q, asked: deliveredNoteCount(union, noteItemKey(item.text), this.askedFrom(union, item)) }];
+    }).sort((a, b) => a.asked - b.asked || b.item.confirm!.checksPassed - a.item.confirm!.checksPassed);
+    const first = open[0]; if (!first) return null;
+    const { item, q } = first; const ck = item.ask!.project;
+    return { item, words: composeProjectQuestion(item.confirm!, q !== 'off', pageUrl), actions: q === 'off' ? [{ label: 'Done', id: Buffer.byteLength(item.action!.id) <= 64 ? item.action!.id : item.action!.id.replace(ck, waitCardId(ck)) }]
+      : [{ label: 'Done', id: `cos:done:${waitCardId(ck)}~${q.ref}` }, { label: COS_NOT_YET, id: `cos:not-yet:${waitCardId(ck)}~${q.ref}` }] };
   }
 
   /** Marks notes that were held and arrived later as delivered, once per Telegram message (see lateDeliveries). */
@@ -2388,9 +2401,14 @@ export class ChiefOfStaffLoop {
   /** True when this ask already stood in enough delivered notes since it became a question. It stays on the project page. */
   private askedEnough(union: UnionEntry[], i: NoteItem): boolean {
     if (i.kind !== 'needs-you' || !i.ask) return false;
-    const { project, until } = i.ask;
-    const since = [lastOwnerActionAt(union, project), until === 'verdict' ? verdictSince(union, project) : until === 'check-in' ? this.health.lease.renewedAt ?? '' : ''].sort().pop()!;
-    return deliveredNoteCount(union, noteItemKey(i.text), since) >= ASK_REPORTS_MAX;
+    return deliveredNoteCount(union, noteItemKey(i.text), this.askedFrom(union, i)) >= ASK_REPORTS_MAX;
+  }
+
+  /** The moment from which this ask is a new question: the owner's last act on the project (a "Not yet" is one), or what `until` names. */
+  private askedFrom(union: UnionEntry[], i: NoteItem): string {
+    const { project, until } = i.ask!;
+    const notYet = i.confirm ? this.safe(() => this.d.waitCards?.notYet?.(project) ?? null, null) : null;
+    return [lastOwnerActionAt(union, project), notYet ? new Date(notYet.at).toISOString() : '', until === 'verdict' ? verdictSince(union, project) : until === 'check-in' ? this.health.lease.renewedAt ?? '' : ''].sort().pop()!;
   }
 
   /** §2.4: one line, once, for an item agents are still measuring past its expected date. "Once" is read from the note
@@ -2748,6 +2766,53 @@ export class ChiefOfStaffLoop {
     }, false);
   }
 
+  /** A tap under a Telegram message. The message then says what was decided, from the records, so a second tap changes nothing. */
+  async telegramTap(data: string, tap: { chatId?: string; messageId?: number }): Promise<OwnerTapResult | Exclude<TapAnswer, string>> {
+    const named = data.replace(/^(cos:(?:done|not-yet|confirm-done):)(wc_[0-9a-f]{16})(?=~|$)/, (all: string, head: string, id: string) => {
+      const key = [...foldBindingState(this.d.journal.loadUnion()).keys()].find((k) => waitCardId(k) === id);
+      return key ? head + key : all;
+    });
+    const m = /^cos:(done|not-yet):(.+)~([0-9a-f]{8})$/.exec(named);
+    if (!m) {
+      const old = /^cos:confirm-done:(.+?)(?:~[0-9a-f]{6})?$/.exec(named);
+      const name = old && this.nameOf(old[1]);
+      const r = await this.ownerTap(named, 'owner-tap', tap);
+      // An older message lists several projects: the buttons of the others stay.
+      return r === 'ok' && name ? { text: `${name} is closed.`, line: `You said yes: ${name} is closed.`, open: (d) => d !== data } : r;
+    }
+    const [, kind, ck, ref] = m; const wc = this.d.waitCards;
+    if (!wc?.answerFromTelegram) return 'ignored';
+    this.memo = null;
+    const name = this.nameOf(ck) ?? 'The project';
+    const a = wc.answerFromTelegram(ck, ref, kind === 'done');
+    if (a.state === 'failed') return 'write-failed';
+    if (a.state === 'gone') return { text: 'This question is no longer open, so nothing changed.', closed: 'This question is no longer open.' };
+    const first = a.state === 'recorded';
+    if (a.answer === COS_NOT_YET) {
+      const again = new Date((a.at ? Date.parse(a.at) : this.d.now()) + NOT_YET_DAYS * 86_400_000).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+      return { text: first ? 'Not yet. It stays open.' : 'You already said not yet. Nothing changed.', line: `You said not yet: ${name} stays open. I ask again after ${again}. If you like, write what is still missing.` };
+    }
+    if (a.answer !== COS_YES_CLOSE) return { text: 'This question is already answered. Nothing changed.', closed: 'This question is already answered.' };
+    if (!first) return { text: 'You already said yes. Nothing changed.', ...(this.closedNow(ck) ? { line: `You said yes: ${name} is closed.` } : { later: Promise.resolve(null) }) };
+    // The close checks the project again first, which can take a while: the pop-up does not wait for it.
+    return { text: 'Yes, saved.', later: this.settleCardAnswers(waitCardId(ck)).then(() => this.yesLine(ck, name)) };
+  }
+
+  private nameOf(ck: string): string | null {
+    // Read from the binding, which a closed project keeps.
+    const b = this.safe(() => foldBindingState(this.d.journal.loadUnion()).get(ck)?.binding ?? null, null) as { goal?: unknown; initiativeId?: unknown } | null;
+    return b ? this.label({ conversationKey: ck, goal: String(b.goal ?? ''), ...(typeof b.initiativeId === 'string' ? { initiativeId: b.initiativeId } : {}) } as BoundProject) : null;
+  }
+  private closedNow(ck: string): boolean { return this.safe(() => foldBindingState(this.d.journal.loadUnion()).get(ck)?.closed === true, false); }
+
+  /** What became of the owner's Yes, in words that are still true tomorrow. */
+  private yesLine(ck: string, name: string): string {
+    if (this.closedNow(ck)) return `You said yes: ${name} is closed.`;
+    const union = this.d.journal.loadUnion(); const p = boundProjects(union).find((x) => x.conversationKey === ck);
+    const stands = p ? this.d.waitCards?.standingYes?.(union, this.waitProjectOf(p)) : null;
+    return stands && stands !== 'list-changed' ? `You said yes: ${name} closes as soon as all its checks pass.` : `You said yes, but ${name} changed after I asked, so it stays open.`;
+  }
+
   async ownerTap(actionId: string, by: 'owner-tap', tap?: { chatId?: string; messageId?: number }): Promise<OwnerTapResult> {
     this.memo = null; // the tap's writes must be visible to the next read
     const pm = /^cos:([prco]):([a-f0-9]{16})$/.exec(actionId);
@@ -3033,7 +3098,7 @@ export class ChiefOfStaffLoop {
     const judgment = p.doneDefinition.filter((i) => i.kind === 'judgment' && !checked[i.id] && !met.some((x) => x.itemId === i.id)).map((i) => String(i.text ?? '').trim()).filter(Boolean);
     return {
       kind: 'needs-you', text: checksPassed > 0 ? `${title}: every automatic check passes; needs your OK.` : `${title}: says it is done; it has no automatic checks, so it needs your OK.`,
-      action: { label: confirmButtonLabel(title), id: `cos:confirm-done:${p.conversationKey}${sig ? `~${sig.slice(0, 6)}` : ''}` },
+      action: { label: 'Done', id: `cos:confirm-done:${p.conversationKey}${sig ? `~${sig.slice(0, 6)}` : ''}` },
       ask: { project: p.conversationKey, until: 'owner' },
       confirm: { title, checksPassed, judgment, ...(met.length ? { measured: met.map((i) => ({ text: i.text, evidence: i.report?.evidence ?? '' })) } : {}), url: this.projectUrl(p.conversationKey) },
     };

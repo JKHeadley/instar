@@ -53,6 +53,8 @@ export interface WaitCardsDeps {
   /** Create the card's conversation (idempotent; the key is derived from the card id). */
   ensureConversation?: (cardId: string) => void;
   log?: (event: string, detail: Record<string, unknown>) => void;
+  /** Writes the owner's answer tapped in Telegram (`answerCardQuestion` in server/workCardTelegramTap.ts, the one writer of that proof). Absent: such a tap records nothing. */
+  telegramAnswer?: (svc: WorkBoardService, personKey: string, cardId: string, questionId: string, answer: string) => { ok: boolean };
   /** The owner's name, so an item written about them is asked as "Do you …?". Null or absent: it is quoted instead. */
   ownerName?: () => string | null;
   /**
@@ -361,6 +363,12 @@ export const NOT_YET_DAYS = 14;
 /** What an item says the owner thinks or accepts ("<owner> finds …"), so it can be asked of the owner directly. */
 const OWNER_SAYS = '(confirm|find|like|accept|approve|want)s\\s+(?:that\\s+)?(\\S.*)';
 
+/** The item's own words name the owner as the one who judges it ("<owner> finds …"); null for a fact somebody else can check. */
+function ownerSays(text: string, ownerName?: string | null, says = OWNER_SAYS): RegExpExecArray | null {
+  const name = (ownerName ?? '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^(?:the (?:owner|operator)${name ? `|${name}` : ''})\\s+${says}$`, 'i').exec(text);
+}
+
 /**
  * The card's own ask: the first open item as a question to the owner. "<owner> finds the report useful" becomes "Do you
  * find the report useful?"; "<owner> confirms the layout works" asks whether the layout works; any other item is quoted
@@ -374,8 +382,7 @@ export function cardAsk(own: ReadonlyArray<{ text: string }>, ownerName?: string
     const room = ASK_MAX - before.length - after.length - more.length;
     return `${before}${t.length > room ? `${t.slice(0, room - 1)}…` : t}${after}${more}`;
   };
-  const name = (ownerName ?? '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const says = new RegExp(`^(?:the (?:owner|operator)${name ? `|${name}` : ''})\\s+${OWNER_SAYS}$`, 'i').exec(text);
+  const says = ownerSays(text, ownerName);
   if (!says) return ask('Is this true? “', text, '.”');
   const verb = says[1].toLowerCase(); const what = says[2].replace(/\bas (?:he|she|they) wants?\b/gi, 'as you want');
   return verb === 'confirm' ? ask('Is this true? “', `${what.charAt(0).toUpperCase()}${what.slice(1)}`, '.”') : ask(`Do you ${verb} `, what, '?');
@@ -409,8 +416,11 @@ const closeAskPrefix = (cardId: string, binding: HlcTimestamp, waitRef: string, 
   `${closeListPrefix(cardId, binding)}${short(JSON.stringify([waitRef, p.doneDefinition.filter((d) => d.kind === 'judgment').map((d) => [d.id, d.text])]))}-`;
 /** The id of the finish a close with the owner's Yes gives the card: it names that one close, so a later Reopen can too. */
 const yesClaimId = (cardId: string, closeRef: string, reopens: string[]): string => `wc:${cardId}:c:cos-yes-${createHash('sha256').update(`${closeRef}|${reopens.join(',')}`).digest('hex').slice(0, 16)}`;
-/** The owner's own tap, stamped by the server that took it (on this machine or a paired one). Under a Telegram message the owner can only approve. */
-const byOwner = (by: By): boolean => by.kind === 'person' && by.isOwner === true && (by.proof === 'pin' || by.proof === 'presence' || by.proof === 'device');
+/** The owner's own tap, stamped by the server that took it (on this machine or a paired one), also under the project's question in Telegram. */
+const byOwner = (by: By): boolean => by.kind === 'person' && by.isOwner === true && (by.proof === 'pin' || by.proof === 'presence' || by.proof === 'device' || by.proof === 'telegram');
+/** A question's short name on its Telegram buttons, whose data holds 64 bytes. */
+const questionRef = (id: string): string => sha256Hex(id).slice(0, 8);
+export interface CardAnswer { state: 'recorded' | 'answered' | 'gone' | 'failed'; answer?: string; at?: string }
 
 /**
  * The owner's Yes standing on the card: the newest answer to its newest question decides, so a later "Not yet" or a
@@ -656,6 +666,36 @@ export class ChiefOfStaffWaitCards {
     const tap = (card?.taps ?? []).filter((t) => t.action === 'answer' && t.by.kind === 'person' && t.answer === COS_NOT_YET && card!.questions.some((q) => q.id === t.questionId && isCosNotYetQuestion(q)))
       .sort((a, b) => compareHlc(a.hlc, b.hlc)).pop();
     return tap && Number.isFinite(Date.parse(tap.at)) ? { at: Date.parse(tap.at), hlc: tap.hlc } : null;
+  }
+
+  /**
+   * The Yes / Not yet question open on this project's card, as Telegram may ask it too. Null when there is none, or when
+   * its point is a fact agents can check: that stays on the card. 'off': no cards here, none for this project (the
+   * limit of open cards or of cards a day), or one the owner closed with a Done that no longer counts, because a check
+   * failed since: the Chief of Staff asks alone.
+   */
+  telegramQuestion(ck: string, point: string): { ref: string } | 'off' | null {
+    const svc = this.d.enabled() ? this.d.board() : null;
+    if (!svc || svc.recordsOf(waitCardId(ck)).length === 0) return 'off';
+    const card = this.cardOf(ck); const q = card?.openQuestion;
+    if (!card || card.currentClaim || card.holds.length) return null;
+    if (!ownerSays(inertText(point).replace(/[.\s]+$/, ''), this.d.ownerName?.() ?? null, `(?:${OWNER_SAYS}|is (?:happy|satisfied|pleased) with .+)`)) return null;
+    if (card.archives.length && card.closeout?.as === 'done' && card.closeout.by.kind === 'person' && card.closeout.by.isOwner === true) return 'off'; // a Done that still counts never gets here
+    return q && isCosCloseQuestion(q) && !card.done && !card.archives.length ? { ref: questionRef(q.id) } : null;
+  }
+
+  /** The owner's tap under that Telegram message: the same answer to the same question as on the card. Only the first one is recorded. */
+  answerFromTelegram(ck: string, ref: string, yes: boolean): CardAnswer {
+    const svc = this.d.enabled() ? this.d.board() : null; const card = svc?.view(waitCardId(ck))?.card; const personKey = svc?.ownerKey();
+    // Not here yet (its records may still be on their way from another machine) is not the same as over.
+    if (!svc || !personKey || !card?.created || !this.d.telegramAnswer) return { state: 'failed' };
+    if (card.redacted) return { state: 'gone' };
+    const q = card.questions.find((x) => isCosCloseQuestion(x) && questionRef(x.id) === ref);
+    if (!q) return { state: 'failed' };
+    if (q.state === 'answered') return { state: 'answered', answer: q.answer, at: card.taps.find((t) => t.action === 'answer' && t.questionId === q.id)?.at };
+    if (card.openQuestion?.id !== q.id || card.done || card.currentClaim || card.archives.length || card.holds.length) return { state: 'gone' };
+    const answer = yes ? COS_YES_CLOSE : COS_NOT_YET;
+    return this.d.telegramAnswer(svc, personKey, card.cardId, q.id, answer).ok ? { state: 'recorded', answer } : { state: 'failed' };
   }
 
   private syncOne(svc: WorkBoardService, ck: string, bs: BindingState, project: WaitCardProject | null, sources: SourceRec[], input: WaitCardsSyncInput, out: WaitCardsSyncResult): void {

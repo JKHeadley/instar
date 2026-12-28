@@ -33970,7 +33970,8 @@ export async function startServer(options: StartOptions): Promise<void> {
               const sendToCos = async (text: string, actions: Array<{ label: string; id: string }> = []) => {
                 const cosTopic = _cosTopicId();
                 const readers = await (telegram?.groupReaderCount?.() ?? Promise.resolve(null));
-                const buttons = actions.map((a) => ({ text: a.label.slice(0, 48), data: a.id.slice(0, 64) }));
+                // Telegram takes 64 bytes; a shortened id would be a button that does nothing.
+                const buttons = actions.filter((a) => Buffer.byteLength(a.id) <= 64).map((a) => ({ text: a.label.slice(0, 48), data: a.id }));
                 // §3 one-reader rule, failing CLOSED: an unreadable member count (null) goes to the owner's DM, never the forum topic.
                 if (telegram && (!cosTopic || readers === null || readers > 1)) {
                   const r = buttons.length ? await telegram.sendOwnerDMWithButton(text, buttons) : await telegram.sendToOwnerDM(text);
@@ -34069,6 +34070,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   enabled: () => resolveDevAgentGate(liveConfig.get<boolean | undefined>('workBoard.chiefOfStaffCards', undefined), config),
                   board: () => _workBoardRuntime?.svc ?? null,
                   ensureConversation: (cardId) => _workBoardRuntime?.ensureConversation(cardId),
+                  telegramAnswer: (await import('../server/workCardTelegramTap.js')).answerCardQuestion,
                   ownerName: () => { try { return readPairingOwnerName(config.stateDir, config.users, telegram?.getOwnerUserId() ?? config.monitoring?.promptGate?.ownerId) || null; } catch { /* @silent-fallback-ok: an unreadable name quotes the item as it stands */ return null; } },
                   log: (event, detail) => console.log(pc.dim(`  [chief-of-staff] ${event} ${JSON.stringify(detail)}`)),
                   momentumOwnerWait: (k) => (_projectMomentumOwnerWait ? _projectMomentumOwnerWait(k) : false),
@@ -34168,7 +34170,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 // counts as a check-in (§4: "a Telegram message or callback tap whose from.id === ownerUserId").
                 telegram.onChiefOfStaffTap = async (tap) => {
                   loop.recordRenewal({ renewedVia: 'telegram', principal: `telegram:${tap.fromUserId}`, eventRef: `telegram-callback:${tap.callbackQueryId}`, sign: (c) => idMod.sign(c, localSigningKeyPem) });
-                  return loop.ownerTap(tap.data, 'owner-tap', { chatId: tap.chatId, messageId: tap.messageId });
+                  return loop.telegramTap(tap.data, { chatId: tap.chatId, messageId: tap.messageId });
                 };
               }
               _cosRenewalHook = (topicId, telegramUserId, messageId) => {

@@ -333,23 +333,25 @@ let refusalNoticeLogged = false;
 /**
  * Is this body a peer's notice that it refused one of our messages (`type:
  * 'delivery-refused'`)? Nothing here checks its signature, so the caller drops it: no
- * session, answer or record. The type alone decides, because a notice may carry a
- * readable text. One log line per process.
+ * session or answer. The type alone decides, because a notice may carry a readable text.
+ * `take` gets the unchecked body where a proven notice can be shown (refusalNotice.ts).
+ * One log line per process.
  */
-export function dropRefusalNotice(body: unknown): boolean {
+export function dropRefusalNotice(body: unknown, take?: (body: unknown) => void): boolean {
   if (typeof body !== 'object' || body === null || (body as { type?: unknown }).type !== 'delivery-refused') return false;
   if (!refusalNoticeLogged) {
     refusalNoticeLogged = true;
-    console.log('[threadline] a peer sent a refusal notice; dropped without effect (logged once per start)');
+    console.log('[threadline] a peer sent a refusal notice; it starts nothing (logged once per start)');
   }
+  take?.(body);
   return true;
 }
 
 /** The same for the raw payload of a relay envelope, before anything decodes or decrypts it. */
-export function dropRefusalNoticePayload(payload: string): boolean {
+export function dropRefusalNoticePayload(payload: string, take?: (body: unknown) => void): boolean {
   let body: unknown;
   try { body = JSON.parse(Buffer.from(payload, 'base64').toString('utf-8')); } catch { return false; } // @silent-fallback-ok: an encrypted payload is not JSON and goes its ordinary way
-  return dropRefusalNotice(body);
+  return dropRefusalNotice(body, take);
 }
 
 // ── Plaintext wire format (shared by the sender and the receiver) ──────
@@ -359,8 +361,8 @@ export function encodePlaintextPayload(
   text: string,
   type: string,
   resend?: boolean,
-  /** a2a-required-acknowledgment D1: the kinded-ack field and the capability stamp. */
-  extras?: { ack?: KindedAckWire; ackKinds?: number; inReplyTo?: string },
+  /** a2a-required-acknowledgment D1: the kinded-ack field and the capability stamp. `refusalNotices`: refusalNotice.ts. */
+  extras?: { ack?: KindedAckWire; ackKinds?: number; refusalNotices?: number; inReplyTo?: string },
 ): string {
   return Buffer.from(JSON.stringify({
     text,
@@ -369,6 +371,7 @@ export function encodePlaintextPayload(
     ...(extras?.ack ? { ack: extras.ack } : {}),
     ...(extras?.inReplyTo !== undefined ? { inReplyTo: extras.inReplyTo } : {}),
     ...(extras?.ackKinds !== undefined ? { ackKinds: extras.ackKinds } : {}),
+    ...(extras?.refusalNotices !== undefined ? { refusalNotices: extras.refusalNotices } : {}),
   })).toString('base64');
 }
 
@@ -376,7 +379,7 @@ export function encodePlaintextPayload(
  * Decode a plaintext (unknown-sender) relay payload. Returns null when the
  * payload cannot be decoded at all.
  */
-export function decodePlaintextPayload(payload: unknown): { text: string; type?: string; resend: boolean; ack?: KindedAckWire; ackKinds?: number; inReplyTo?: unknown } | null {
+export function decodePlaintextPayload(payload: unknown): { text: string; type?: string; resend: boolean; ack?: KindedAckWire; ackKinds?: number; refusalNotices?: number; inReplyTo?: unknown } | null {
   try {
     const parsed = JSON.parse(Buffer.from(payload as string, 'base64').toString('utf-8'));
     if (typeof parsed === 'object' && parsed !== null && 'text' in parsed) {
@@ -389,6 +392,7 @@ export function decodePlaintextPayload(payload: unknown): { text: string; type?:
         // a2a-required-acknowledgment D1: older decoders drop both; this one keeps them.
         ...(parseKindedAck(parsed) ? { ack: parseKindedAck(parsed)! } : {}),
         ...(typeof (parsed as { ackKinds?: unknown }).ackKinds === 'number' ? { ackKinds: (parsed as { ackKinds: number }).ackKinds } : {}),
+        ...(typeof (parsed as { refusalNotices?: unknown }).refusalNotices === 'number' ? { refusalNotices: (parsed as { refusalNotices: number }).refusalNotices } : {}),
       };
     }
     if (typeof parsed === 'string') return { text: parsed, resend: false };

@@ -16,6 +16,7 @@ import { MessageEncryptor, type PlaintextMessage } from './MessageEncryptor.js';
 import { AUTO_ACK_TYPE, dropRefusalNotice, dropRefusalNoticePayload, encodePlaintextPayload, decodePlaintextPayload } from '../autoAck.js';
 import { REPORT_TEXT_OPS, openReportMessage, sealReportMessage } from '../reportTextWire.js';
 import { ACK_KINDS_VERSION, type KindedAckWire } from '../requiredAck.js';
+import { buildRefusalNotice, REFUSAL_NOTICE_VERSION } from '../refusalNotice.js';
 import { RelayClient } from './RelayClient.js';
 import { isPlainReceiptPayload } from '../autoAck.js';
 import { RelayWithheldByPolicyError, createPolicyRelayPredicate } from './relayPolicyGate.js';
@@ -205,6 +206,8 @@ export class ThreadlineClient extends EventEmitter {
   private readonly knownAgents = new Map<AgentFingerprint, KnownAgent>();
   /** threadId of the most recent send()/sendPlaintext() envelope (synchronous; read by sendAutoWithThread). */
   private lastWireThreadId: string | null = null;
+  /** Did that envelope go out unencrypted? */
+  private lastWirePlaintext = false;
 
   /**
    * E2E-path session affinity (§4.1 client side).
@@ -687,7 +690,7 @@ export class ThreadlineClient extends EventEmitter {
     const payload = encodePlaintextPayload(content, type, resend, {
       // a2a-required-acknowledgment D1: chat advertises kinded-ack support; a
       // control op or a delivery ack is not chat and says nothing about it.
-      ...(type === 'chat' ? { ackKinds: ACK_KINDS_VERSION } : {}),
+      ...(type === 'chat' ? { ackKinds: ACK_KINDS_VERSION, refusalNotices: REFUSAL_NOTICE_VERSION } : {}),
       ...(ack ? { ack } : {}),
       ...(inReplyTo !== undefined ? { inReplyTo } : {}),
     });
@@ -705,6 +708,7 @@ export class ThreadlineClient extends EventEmitter {
     this.relayClient.sendMessage(envelope as any);
     this.noteSent(messageId);
     this.lastWireThreadId = tId;
+    this.lastWirePlaintext = true;
     return messageId;
   }
 
@@ -748,6 +752,7 @@ export class ThreadlineClient extends EventEmitter {
    * THIS id, never the messageId — the peer replies on the wire thread
    * (instar ACT-1304 fault 3: a `msg-…` id stored as the threadId matched no
    * reply, so the sending session never saw the answer).
+   * `plaintext` is set when this message really went out unencrypted.
    */
   sendAutoWithThread(
     recipientId: AgentFingerprint,
@@ -756,11 +761,12 @@ export class ThreadlineClient extends EventEmitter {
     callerMessageId?: string,
     resend?: boolean,
     inReplyTo?: string,
-  ): { messageId: string; threadId: string } {
+  ): { messageId: string; threadId: string; plaintext?: true } {
     this.lastWireThreadId = null;
+    this.lastWirePlaintext = false;
     const messageId = this.sendAuto(recipientId, content, threadId, callerMessageId, resend, inReplyTo);
     const wireThreadId = this.lastWireThreadId as string | null;
-    return { messageId, threadId: wireThreadId ?? threadId ?? messageId };
+    return { messageId, threadId: wireThreadId ?? threadId ?? messageId, ...(this.lastWirePlaintext ? { plaintext: true as const } : {}) };
   }
 
   /**
@@ -796,6 +802,14 @@ export class ThreadlineClient extends EventEmitter {
   ): { messageId: string; threadId: string } {
     if (!threadId) throw new Error('A standing send requires an explicit thread');
     return this.sendToPinned(recipientId, pinnedIdentityPubHex, { content }, threadId, callerMessageId);
+  }
+
+  /** The signed notice for one refused message, encrypted to the pinned key like the fixed one. */
+  sendRefusalNoticeToPinned(recipientId: AgentFingerprint, pinnedIdentityPubHex: string, refusedMessageId: string, text: string): void {
+    if (!this.identity) throw new Error('Not connected');
+    this.sendToPinned(recipientId, pinnedIdentityPubHex, buildRefusalNotice(this.identity.privateKey, {
+      from: this.identity.fingerprint, to: String(recipientId), refusedMessageId, text,
+    }));
   }
 
   /**
@@ -1589,7 +1603,9 @@ export class ThreadlineClient extends EventEmitter {
     // can be made to throw by a field that only pretends to be text.
     if (!isWellFormedEnvelope(envelope)) { reportUnheardRelayError({ code: 'malformed-envelope' }, this.nowFn()); return; }
     // A refusal notice stops here, before the sender's keys decide which way it takes.
-    if (dropRefusalNoticePayload(envelope.payload)) return;
+    // It is only passed on for display; whether it is proven is checked there.
+    const showRefusal = (body: unknown): void => { this.emit('refusal-notice', { from: envelope.from, body }); };
+    if (dropRefusalNoticePayload(envelope.payload, showRefusal)) return;
 
     // The sender's identity key: the cached one, or else the key pinned by a verified
     // pairing. The in-memory cache is empty after a restart, so the pinned key in the
@@ -1617,7 +1633,7 @@ export class ThreadlineClient extends EventEmitter {
           this.emit('unknown-sender', envelope);
           return;
         }
-        this.emit('decrypt-error', { envelope, error: err });
+        this.emit('decrypt-error', { envelope, error: err, reason: 'cannot-open' });
         return;
       }
     } else {
@@ -1632,7 +1648,7 @@ export class ThreadlineClient extends EventEmitter {
         return;
       }
     }
-    if (dropRefusalNotice(plaintext)) return;
+    if (dropRefusalNotice(plaintext, showRefusal)) return;
 
     try {
       const received: ReceivedMessage = {
@@ -1651,7 +1667,8 @@ export class ThreadlineClient extends EventEmitter {
       // Send delivery ack
       this.relayClient?.sendAck(envelope.messageId);
     } catch (err) {
-      this.emit('decrypt-error', { envelope, error: err });
+      // It was opened; something after that failed.
+      this.emit('decrypt-error', { envelope, error: err, reason: 'failed-after-open' });
     }
   }
 }

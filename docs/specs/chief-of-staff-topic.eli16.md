@@ -42,7 +42,9 @@ A follow-up robot that restarts things forever would be worse than no robot. So:
 
 ## How it talks to Justin
 
-One short note a day, at 8am by default. It has at most three sections: what needs you, what changed (as counts, with detail only for failures), and what the Chief of Staff can't see. If nothing changed and nothing needs him, it sends nothing at all. The one exception is a single line the day before it would pause itself, because that line is actionable, and it is left out when no project is tracked. It tries once a day, even if the sending seemed to fail. A question that stood in two notes without an answer is no longer repeated there; it stays on the project's page and comes back when he acts or something changes. The link under a project opens its conversation in Telegram when it has one there, otherwise its page on the dashboard.
+One short note a day, at 8am by default. It has at most two sections: what needs you, and what changed (as counts, with detail only for failures). What the Chief of Staff can't see is not sent; it stays in the log and on its page. If nothing changed and nothing needs him, it sends nothing at all. The one exception is a single line the day before it would pause itself, because that line is actionable, and it is left out when no project is tracked. It tries once a day, even if the sending seemed to fail. A question that stood in two notes without an answer is no longer repeated there; it stays on the project's page and comes back when he acts or something changes. The link under a project opens its conversation in Telegram when it has one there, otherwise its page on the dashboard.
+
+When a project may be finished, that is a message of its own: one question about one project, at most one a day, with the buttons "Done" and "Not yet". It quotes the point that is still open. After the tap the message shows what was decided. After "Not yet" the project stays open and the question rests for two weeks.
 
 Urgent messages are limited to three a day and only for things like "I can't restart anything because the quota gate keeps refusing."
 
