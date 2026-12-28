@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-28T14:47:04.914Z",
+  "slug": "group-correction-source-label",
+  "headCommit": "656a024709f1485fbd138ed9129737243b63bc2e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 51,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/CorrectionCaptureLoop.ts",
+      "src/monitoring/CorrectionLedger.ts"
+    ],
+    "addedLines": 44,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b45283e45fa1c8f9ae7170290a2db476d8612f0f61df77f6f29d845ebeb791d7",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Unit cases exercise malformed answers and migration. The route verifies the safe response. The lifecycle case drains a delayed correction through the production reader.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T14-46-38-065Z-group-correction-source-label-870b8446.json",
+      "hash": "ce4da42124e36e45990777eea2104e24f7335576",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-correction-source-label.md",
+      "hash": "fb40c53dfc267b45e2573ae64934cec661d4b220",
+      "stagedHash": "fb40c53dfc267b45e2573ae64934cec661d4b220"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 81
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 71
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 127
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 245
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 129
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 100
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 157
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 700
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/CorrectionCaptureLoop.ts",
+        "added": 11,
+        "deleted": 3,
+        "baseBlob": "a33bf572f4171212c44eaaacf9d73748a93e05e5",
+        "stagedBlob": "fe5dacc82baefa57fce65425812463031a0b5ce8"
+      },
+      {
+        "path": "src/monitoring/CorrectionLedger.ts",
+        "added": 33,
+        "deleted": 4,
+        "baseBlob": "3a89d0c7c5dbfd6f29699cefc30c21e702b38035",
+        "stagedBlob": "754b5b95c5abd2e6fa749f905084de68b7e27b3c"
+      }
+    ]
+  }
+}

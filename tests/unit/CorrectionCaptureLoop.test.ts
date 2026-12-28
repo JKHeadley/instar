@@ -95,6 +95,27 @@ describe('buildDistillPrompt — PRE-SCRUB + injection hardening', () => {
 });
 
 describe('parseDistillEnvelope — enum validation + POST-SCRUB', () => {
+  it('distinguishes an explicit none from missing or malformed provenance without changing the lesson', () => {
+    const lesson = { learning: 'Check the archive', kind: 'infra-gap', severity: 'failure-callout', llm_confidence: 0.8, scrubbed_summary: 'Check the archive' };
+    for (const provenance of ['denied-credit', 'known-already', 'false-history', 'none']) {
+      expect(parseDistillEnvelope(JSON.stringify({ ...lesson, provenance }))).toEqual({ ...lesson, provenance });
+    }
+    for (const provenance of [undefined, null, ['none'], 'other', { value: 'none' }]) {
+      expect(parseDistillEnvelope(JSON.stringify({ ...lesson, provenance }))).toEqual({ ...lesson, provenance: 'unknown' });
+    }
+  });
+
+  it('keeps a specific correction even when the model also labels it noise', () => {
+    const kind = (provenance: unknown, value: unknown = 'noise') =>
+      parseDistillEnvelope(JSON.stringify({ learning: 'Check the original decision', provenance, kind: value }))?.kind;
+    for (const label of ['denied-credit', 'known-already', 'false-history']) {
+      expect(kind(label)).toBe('infra-gap');
+      expect(kind(label, 'user-preference')).toBe('user-preference');
+      expect(kind(label, 'invalid')).toBe('noise');
+    }
+    for (const label of ['none', 'unknown', 'invented', null, undefined]) expect(kind(label)).toBe('noise');
+  });
+
   it('validates kind against the allow-list (unknown → noise)', () => {
     const ok = parseDistillEnvelope('{"learning":"x","kind":"user-preference","llm_confidence":0.8,"scrubbed_summary":"s"}');
     expect(ok!.kind).toBe('user-preference');
@@ -127,6 +148,23 @@ describe('captureAndDistill — LlmQueue throw paths + over-apology', () => {
     return ledger;
   }
   function ring() { return new CaptureRing({ captureContextTurns: 6, captureTopicMapMax: 10, topicTtlMs: 600_000 }); }
+
+  it('records the user correction in one distillation alongside the existing fields', async () => {
+    const l = fresh();
+    const prompts: string[] = [];
+    const decision = await captureAndDistill({
+      ring: ring(), ledger: l,
+      distill: async prompt => {
+        prompts.push(prompt);
+        return JSON.stringify({ learning: 'Verify who chose the layout', kind: 'infra-gap', provenance: 'denied-credit',
+          llm_confidence: 0.8, scrubbed_summary: 'Check the decision record.' });
+      },
+    }, { topicId: 5, text: 'The designer chose the layout, not me.', fromUser: true, deterministicWeight: 3, isLearningSignal: true });
+    expect(decision).toBe('recorded');
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('correcting user turn alone');
+    expect(l.list()[0]).toMatchObject({ kind: 'infra-gap', provenance: 'denied-credit', deterministicWeight: 3 });
+  });
 
   it('records a distilled preference end-to-end', async () => {
     const l = fresh();

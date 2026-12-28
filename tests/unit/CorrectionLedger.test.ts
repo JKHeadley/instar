@@ -106,12 +106,17 @@ describe('CorrectionLedger', () => {
         if (columns(raw).includes('message_id')) raw.exec(`ALTER TABLE correction_occurrences DROP COLUMN message_id`);
         raw.exec(`DROP INDEX idx_corr_route_cluster`);
         raw.exec(`ALTER TABLE correction_records DROP COLUMN route_cluster_id`);
+        if (columns(raw).includes('provenance')) {
+          raw.exec('ALTER TABLE correction_occurrences DROP COLUMN provenance');
+          raw.exec('ALTER TABLE correction_records DROP COLUMN provenance');
+        }
         raw.close();
 
         const migrated = new CorrectionLedger({ dbPath, machineId: 'test' });
         const after = new Database(dbPath, { readonly: true });
         expect(columns(after)).toContain('message_id');
         after.close();
+        expect(migrated.get(original.id)?.provenance).toBe('unknown');
         expect(migrated.get(original.id)?.dedupeKey).toBe(original.dedupeKey);
         expect(migrated.get(original.id)?.routeClusterId).toBeUndefined();
         expect(migrated.distinctCounts(original.dedupeKey, 3).distinctSessions).toBe(1);
@@ -120,6 +125,7 @@ describe('CorrectionLedger', () => {
           learning: 'plain',
           scrubbedSummary: 's',
           deterministicWeight: 3,
+          provenance: 'known-already',
           sessionId: 'new-session',
           detectedAt: '2026-05-02T10:00:00Z',
           topicId: 12,
@@ -128,7 +134,15 @@ describe('CorrectionLedger', () => {
         expect(migrated.distinctCounts(original.dedupeKey, 3).distinctSessions).toBe(2);
         // The record made before the column existed has no number, and none is made up for it.
         expect(migrated.messagesOf(original.dedupeKey)).toEqual([{ topicId: 12, messageId: 34, detectedAt: '2026-05-02T10:00:00Z' }]);
+        expect(migrated.get(original.id)?.provenance).toBe('known-already');
         migrated.close();
+        const reopened = new Database(dbPath, { readonly: true });
+        try {
+          expect(reopened.prepare('SELECT provenance FROM correction_occurrences ORDER BY id').all())
+            .toEqual([{ provenance: null }, { provenance: 'known-already' }]);
+        } finally {
+          reopened.close();
+        }
       } finally {
         SafeFsExecutor.safeRmSync(dir, {
           recursive: true,
