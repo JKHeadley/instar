@@ -550,6 +550,13 @@ export type MeshCommand =
       fallbackTopicId: number | null;
       jobSlug?: string;
     }
+  | {
+      // One approved task step (src/core/trustJourney/taskStep.ts): a machine asks the lease holder whether its step is
+      // approved, or reports it finished. The envelope proves the machine; the holder decides from its own records.
+      type: 'task-step';
+      request: import('./trustJourney/taskStep.js').TaskStepRequest;
+      conversation: string;
+    }
   // ── Gemini pay-per-use lane (docs/specs/gemini-payg-metered-lane.md §6) ──
   // One designated machine spends; every other machine forwards to it. All five are
   // registered-peer class: verifyEnvelope proves the sending machine, and each handler
@@ -857,6 +864,8 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     // machine; the holder's handler re-runs the credential guard, the readers check on the carried topic, the
     // budget and the owner-only transport, and answers an existing row for a repeated id.
     case 'email-send-forward':
+    // task-step: the same posture; the holder decides from its own approval records, for the proven sender only.
+    case 'task-step':
       // MUTATING verb, deliberately its OWN case (COMMITMENTS-COHERENCE-SPEC
       // §3.4/§5): any registered peer may issue it under the same-operator
       // posture — meaning RBAC adds NO authorization beyond verifyEnvelope,

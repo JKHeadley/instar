@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "slug": "group-one-approval-for-signing-counts-on-every-machine",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T11:08:51.993Z",
+  "artifactPath": "upgrades/side-effects/group-one-approval-for-signing-counts-on-every-machine.md",
+  "artifactSha256": "d5c02b46752aa37fe6762542b2420a90bca77d0a51dfab8baf734675533265fb",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "src/commands/server.ts",
+    "src/core/MeshRpc.ts",
+    "src/core/WriteDomainRegistry.ts",
+    "src/core/meshVerbFenceClass.ts",
+    "src/core/trustJourney/TrustJourneyRuntime.ts",
+    "src/core/trustJourney/TrustJourneyStore.ts",
+    "src/core/trustJourney/taskStep.ts",
+    "src/data/awareness/task-step-approval.md",
+    "src/email/emailCore.ts",
+    "src/server/AgentServer.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/emailRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/email-sending-lifecycle.test.ts",
+    "tests/e2e/trust-account-path-alive.test.ts",
+    "tests/integration/console-project-list-first-screen.test.ts",
+    "tests/unit/email-recipe.test.ts",
+    "tests/unit/trust-journey-task-step.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One question to the machine that already decides approvals, one answer read where it stands, and three lines of style.",
+  "eli16Path": "upgrades/side-effects/one-approval-for-signing-counts-on-every-machine.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-approval-for-signing-counts-on-every-machine.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4806170714bb7f1bf64d4d471d430a3e4028219d5d1ceee4c6f5ed3cb67572fb",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-28T11:08:53.483Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

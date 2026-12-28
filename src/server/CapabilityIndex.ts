@@ -1880,6 +1880,8 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
             'POST /trust/requests { change } — open the person\'s approval request for a raise (card to their direct chat; they reply approve <code>; with no chat, sent to the Instar app devices that accepted approvals). Send X-Instar-Session-Id and X-Session-Name so the request is bound to this conversation',
             'GET /trust/requests — open and past approval requests',
             'DELETE /trust/requests/:id — withdraw a request the agent raised that no person has answered (never a board-policy request; the same change cannot be re-asked until the card would have expired). Send the same X-Instar-Session-Id and X-Session-Name from the raising conversation',
+            'POST /trust/task-step { step, recover? } — is this signing step approved, and is it mine to do? One approval is found on every machine of this agent; answers go, yours, taken, ask, wait, done or refused',
+            'POST /trust/task-step/done { approvalId, inputFile, signedFile, signer } — publish the signed file once and record the step as finished',
             'GET /trust/elevations — pending elevation suggestions',
             'GET /trust/changelog — recent trust changes',
           ]
