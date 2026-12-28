@@ -237,7 +237,18 @@ describe('UsageLedger — Slice 1', () => {
     writeTranscript(home, 'p', [line({ sessionId: 'p', cwd: home }), line({ sessionId: 'p', cwd: home }), line({ sessionId: 'p', cwd: home })]);
     l.scanTick();
     expect(l.rawRowCount).toBe(3);
+    const db = (l as unknown as { db: import('better-sqlite3').Database }).db;
+    const prepare = db.prepare.bind(db);
+    const asked: string[] = [];
+    db.prepare = ((sql: string) => { asked.push(sql); return prepare(sql); }) as typeof db.prepare;
     l.prune();
+    db.prepare = prepare;
+    // Finding the closed bindings that are due must not read every binding there is.
+    const closed = asked.filter((sql) => sql.includes('session_bindings'));
+    expect(closed).toHaveLength(1);
+    const plan = (prepare(`EXPLAIN QUERY PLAN ${closed[0]}`).all(0, 1) as Array<{ detail: string }>).map((r) => r.detail).join('; ');
+    expect(plan).toContain('valid_to<?');
+    expect(plan).not.toContain('SCAN');
     expect(l.rawRowCount).toBe(1);
     expect(l.totals(T0).calls).toBe(3);
     l.close();

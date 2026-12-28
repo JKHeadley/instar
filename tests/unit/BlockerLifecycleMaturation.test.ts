@@ -158,6 +158,18 @@ describe('BlockerLifecycleService maturation evaluation', () => {
       value: 1, samples: 1 })).toBe(true);
     const rows = ledger.maturationObservations('m1', 0);
     expect(rows.find(row => row.featureId === 'legacy')).toMatchObject({ value: 0.9, samples: 4, descriptorVersion: 7, benchmarkRef: 'bench' });
+    // The tidying goes straight to the old observations instead of reading them all.
+    const db = (ledger as unknown as { db: Database.Database }).db;
+    const prepare = db.prepare;
+    const asked: string[] = [];
+    db.prepare = ((sql: string) => { asked.push(sql); return prepare.call(db, sql); }) as typeof db.prepare;
+    ledger.prune();
+    db.prepare = prepare;
+    const tidy = asked.filter((sql) => sql.includes('FROM maturation_metric_observations o'));
+    expect(tidy).toHaveLength(1);
+    const plan = (db.prepare(`EXPLAIN QUERY PLAN ${tidy[0]}`).all(0, 0) as Array<{ detail: string }>).map((row) => row.detail).join('; ');
+    expect(plan).toContain('observed_at_ms<?');
+    expect(plan).not.toContain('SCAN o');
     ledger.close();
     const check = new Database(dbPath, { readonly: true });
     expect((check.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='maturation_metric_observations'").get() as { sql: string }).sql)
