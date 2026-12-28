@@ -61,6 +61,13 @@ describe('held-reply outcome lookup lifecycle', () => {
     expect(await text.json()).toMatchObject({ error: 'unknown-operation' });
     expect((await fetch(`${base}/telegram/origins/operations/not%20an%20id/text`, { headers: auth })).status).toBe(400);
 
+    // The same question by a reply's own delivery number: alive, behind the API sign-in, and only for a known session.
+    const byDelivery = `${base}/telegram/origins/deliveries/00000000-0000-4000-8000-000000000000/outcome`;
+    expect((await fetch(byDelivery)).status).toBe(401);
+    const stranger = await fetch(byDelivery, { headers: auth });
+    expect(stranger.status).toBe(403);
+    expect(await stranger.json()).toMatchObject({ error: 'origin-session-unverified', outcome: 'unknown', safeToResend: false });
+
     // Only the fallback record holds Telegram's receipt (the store write failed): delivered, do not resend.
     const operationId = 'f659abab-6f46-4aae-abda-520623faccd9';
     boot.runtime.unrecordedReceipts.append({ operationId, originId: 'o-1', childId: 'c-1', attemptId: 'a-1',

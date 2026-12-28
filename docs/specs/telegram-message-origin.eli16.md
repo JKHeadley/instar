@@ -14,6 +14,8 @@ This applies to every agent's Telegram messages, including bot replies and sends
 
 The earlier signature helps distinguish agent-written messages from messages you typed through the same account. The new metadata complements that authorship protection. Neither one gives an agent permission to act in your name.
 
+A message can get stuck on its way out. If its sending had already started, nobody can know whether it arrived, so it is never sent again on a guess. If its sending never started, it certainly did not arrive, so the same message is tried again, within the same time limit. If a newer answer has reached you in the meantime, the old one goes back to the session that wrote it, which decides whether it is still needed.
+
 Identity must come from the submitting session. If the Mac Studio writes a reply and the Mac Mini relays it, the message still identifies the Mac Studio. A topic's preferred model is not proof of the model that answered. Unknown evidence must say unknown; a configured model must be labeled configured if the current turn cannot be observed. Server notices identify automation rather than borrowing the conversation's model.
 
 ## Proposed engineering choices
