@@ -8825,9 +8825,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return this.psSnapshotForkCount;
   }
 
-  private getPsSnapshotShared(): Promise<string | null> {
+  private getPsSnapshotShared(maxAgeMs = this.psSnapshotTtlMs): Promise<string | null> {
     const now = Date.now();
-    if (this.psSnapshotShared && now - this.psSnapshotShared.atMs < this.psSnapshotTtlMs) {
+    if (this.psSnapshotShared && now - this.psSnapshotShared.atMs < maxAgeMs) {
       return this.psSnapshotShared.promise;
     }
     this.psSnapshotForkCount += 1;
@@ -8838,11 +8838,23 @@ rm()  { "${shimRunner}" rm  "$@"; }
     })
       .then(({ stdout }) => {
         // The sync probes ask for the same table; without this each starts its own `ps` and blocks for it.
-        return this.rememberPsTable(now, stdout);
+        // Counted from its arrival: on a busy machine `ps` itself takes seconds, and a table already too old would be read again, blocking.
+        return this.rememberPsTable(Date.now(), stdout);
       })
       .catch(() => null);
     this.psSnapshotShared = { atMs: now, promise };
     return promise;
+  }
+
+  /**
+   * Read the process table without blocking, so that the synchronous probes of the session a pass looks at next find
+   * it (27 Dec 2026: they waited up to 4.4 s for `ps` with the whole server standing still). At half its lifetime it
+   * is read anew, so it does not run out between those probes. Never throws; after a failed read they ask as before.
+   */
+  async warmProcessTable(): Promise<void> {
+    const half = this.psSnapshotTtlMs / 2;
+    const known = this.psTableSyncCache.get(PS_TABLE_COLUMNS);
+    if (!known || Date.now() - known.atMs >= half) await this.getPsSnapshotShared(half);
   }
 
   /** Sync twin of the shared snapshot, for the synchronous per-session probes:

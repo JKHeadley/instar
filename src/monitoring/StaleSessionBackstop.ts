@@ -71,6 +71,8 @@ export interface StaleBackstopDeps {
   listRunningSessions: () => Session[];
   /** ONE batch probe per tick (mirrors the boot-purge single-snapshot path). */
   probeLiveness: (tmuxSessions: string[]) => Promise<LivenessBatch> | LivenessBatch;
+  /** Awaited before each snapshot: reads the process table without blocking for its probes. Must not throw. */
+  warmProcessTable?: () => Promise<void>;
   snapshot: (session: Session) => ProgressSnapshot;
   raiseAttention: AttentionPoster;
   attention?: Pick<TelegramAdapter, 'getAttentionItems' | 'clearAttentionCondition'>;
@@ -250,6 +252,7 @@ export class StaleSessionBackstop {
       // One snapshot makes several blocking tmux calls; for all sessions in a row they froze the
       // server for over a second every two minutes. Let waiting work run before each one.
       await new Promise<void>((resolve) => setImmediate(resolve));
+      await this.deps.warmProcessTable?.();
       const cur = this.deps.snapshot(session);
       const prev = o.lastSnapshot;
       o.lastSnapshot = cur;

@@ -27963,6 +27963,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // child (CPU-flat) from a working one, so an idle MCP child no longer
         // holds an otherwise-reapable session hostage under host load.
         descendantCpuSeconds: (s) => sessionManager.descendantCpuSeconds(s),
+        warmProcessTable: () => sessionManager.warmProcessTable(),
         // Post-transfer closeout (2026-06-05): the OTHER machine that owns this
         // topic per the session-pool ownership registry, as a display identifier
         // (nickname when resolvable). Late-binds the pool objects — they are
@@ -28774,6 +28775,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           attention: telegram ?? undefined,
           listRunningSessions: () => sessionManager.listRunningSessions(),
           probeLiveness: (names) => sessionManager.probeLivenessBatch(names),
+          warmProcessTable: () => sessionManager.warmProcessTable(),
           snapshot: (session) => {
             const framework = session.framework ?? sessionManager.frameworkForSession(session.tmuxSession) ?? 'claude-code';
             const sessionId = framework === 'claude-code' ? (session.claudeSessionId ?? '') : '';
