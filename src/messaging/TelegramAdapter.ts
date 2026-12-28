@@ -1278,6 +1278,8 @@ export class TelegramAdapter implements MessagingAdapter {
     const messageId = 2 ** 52 + randomInt(0, 2 ** 47);
     // A forwarded tap names no first name: the one his typed messages carry.
     const senderName = history.filter((r) => r.fromUser && Number(r.telegramUserId) === owner && r.senderName).at(-1)?.senderName;
+    // Bind the verified tap before either delivery path can throw, even in a busy topic.
+    this.selectivity?.observeInbound(topicId, messageId);
     let late = false;
     let expired = false;
     const end = (async (): Promise<AnswerTapOutcome> => {
@@ -1304,16 +1306,25 @@ export class TelegramAdapter implements MessagingAdapter {
           return outcome;
         }).finally(() => { if (expired) this.answeringNow.delete(key); });
         const outcome = await Promise.race([settled, new Promise<'failed'>((resolve) => {
-          deadline = setTimeout(() => { expired = true; resolve('failed'); }, 60_000);
+          deadline = setTimeout(() => { expired = true; resolve('failed'); }, 5 * 60_000);
         })]).finally(() => clearTimeout(deadline));
         if (acceptedTap(outcome)) {
           const line = lines[outcome];
           if (!late) await say(outcome === 'queued' ? ANSWER_TAP_TEXT.queued : line);
           await this.settleTappedCard(query, { line });
         } else {
-          if (late) await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(topicId, expired ? ANSWER_TAP_TEXT.uncertain : ANSWER_TAP_TEXT.failed))
-            .catch((err: unknown) => { console.error(`[telegram] the owner was not told that his answer did not arrive: ${err instanceof Error ? err.message : String(err)}`); });
-          else await say(ANSWER_TAP_TEXT.failed);
+          if (!late) await say(ANSWER_TAP_TEXT.failed);
+          else if (!answeredQuestions(this.getTopicHistory(topicId, ANSWER_HISTORY_ROWS), owner).has(questionId)) {
+            const notice = expired ? ANSWER_TAP_TEXT.uncertain : ANSWER_TAP_TEXT.failed;
+            try {
+              const sent = await withNotificationEnvelope({
+                origin: 'automated', category: 'message-loss-notice', sourceContext: 'answer-tap', inboundMessageId: String(messageId),
+              }, () => this.sendToTopic(topicId, notice));
+              if (sent.messageId === undefined) console.error('[telegram] The answer tap notice was recorded without delivery.');
+            } catch {
+              console.error('[telegram] The answer tap notice could not be sent.');
+            }
+          }
         }
         return outcome;
       } finally { if (!expired) this.answeringNow.delete(key); }
