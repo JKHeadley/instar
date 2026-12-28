@@ -55,6 +55,70 @@ function clearCardFromHash(visit) {
   } catch { /* the address stays; the once-only guard still holds */ }
 }
 
+function elapsedWords(ms) {
+  const n = Math.abs(ms);
+  if (n < 60000) return 'less than a minute';
+  const [unit, size] = n < 3600000 ? ['minute', 60000] : n < 86400000 ? ['hour', 3600000] : ['day', 86400000];
+  const value = Math.round(n / size * 10) / 10;
+  return value + ' ' + unit + (value === 1 ? '' : 's');
+}
+
+function handedOverPanel(get) {
+  const body = el('div', { class: 'work-handover-body', id: 'work-handover-body', 'aria-live': 'polite', hidden: true });
+  const head = el('button', { class: 'list-head', type: 'button', 'aria-expanded': 'false', 'aria-controls': body.id },
+    el('h2', { class: 'eyebrow', text: 'Handed-over work' }),
+    el('span', { class: 'chev', 'aria-hidden': 'true', text: '›' }));
+  const panel = el('section', { class: 'list-section work-handover' }, head, body);
+  let loading = false;
+  head.addEventListener('click', async () => {
+    body.hidden = !body.hidden;
+    head.setAttribute('aria-expanded', String(!body.hidden));
+    if (body.hidden || loading) return;
+    loading = true;
+    setKids(body, note('Checking delivery records…'));
+    try {
+      const result = await get('/follow-through/summary');
+      if (!panel.isConnected) return;
+      const data = result.ok && result.data;
+      const h = data?.handedOverWork;
+      if (!h || !Number.isInteger(h.total) || !Number.isInteger(h.count) ||
+          h.count + h.noRecordedDelivery !== h.total || !data.coverage ||
+          (h.count && ![h.medianDelayMs, h.medianDurationMs, h.p90DurationMs].every(Number.isFinite))) {
+        setKids(body, note('Delivery records are unavailable. Close and reopen to try again.'));
+        return;
+      }
+      const lines = [];
+      const line = (text, style = 'wc-body') => el('p', { class: style, text });
+      const partial = !data.coverage.complete;
+      if (partial) lines.push(line('Partial results. Some machines could not be read.', 'handover-warning'));
+      if (h.total) {
+        lines.push(el('p', { class: 'wc-body' },
+          el('strong', { class: 'handover-count', text: h.count + ' of ' + h.total }),
+          (h.total === 1 ? ' order' : ' orders') + ' originally due in the last seven days had a recorded delivery.'),
+          line('Who delivered is not proven in these records. Work may be complete without a recorded delivery.'),
+          line('No recorded delivery for ' + h.noRecordedDelivery + '.'));
+      } else {
+        lines.push(line(partial ? 'No matching orders were found on the machines we could check.'
+          : 'No orders qualified in the last seven days.'));
+      }
+      if (h.count) {
+        const timing = h.medianDelayMs === 0 ? 'on time' : elapsedWords(h.medianDelayMs) + (h.medianDelayMs < 0 ? ' early' : ' late');
+        lines.push(line('Median delivery was ' + timing + ' against the original deadline.'),
+          line('From assignment to delivery, the median was ' + elapsedWords(h.medianDurationMs) +
+          '. The 90th percentile was ' + elapsedWords(h.p90DurationMs) + '.'));
+      }
+      const omitted = [];
+      if (h.neverGiven) omitted.push('Dates only read out of letters, never given as orders, are left out (' + h.neverGiven + ').');
+      if (h.excluded) omitted.push('Records with unusable dates were left out (' + h.excluded + ').');
+      omitted.push('Dismissed and withdrawn orders are excluded.');
+      setKids(body, ...lines, line(omitted.join(' '), 'need-sub'));
+    } catch {
+      setKids(body, note('Delivery records are unavailable. Close and reopen to try again.'));
+    } finally { loading = false; }
+  });
+  return panel;
+}
+
 function queryOf() { const h = location.hash || ''; const i = h.indexOf('?'); return i >= 0 ? h.slice(i + 1) : ''; }
 
 export async function renderWork(main, ctx) {
@@ -140,6 +204,7 @@ export async function renderWork(main, ctx) {
     laneSection(LANES[1], notMine(board.lanes['with-agent'].cards), refresh),
     laneSection(LANES[2], notMine(board.lanes['waiting-on-others'].cards), refresh),
     doneSec,
+    agentView ? handedOverPanel(get) : null,
     laneSection(LANES[4], board.lanes.archived.cards, refresh, { count: board.lanes.archived.total, folded: true }),
     board.settings ? settingsPanel(board, refresh) : null,
   ));
