@@ -8,8 +8,8 @@ started. When enabled, Machine care monitors your computers and can close browse
 agent finished using.
 
 :::note
-Only development agents can offer sign-up or restart a computer. Automatic restarts need your
-permission for that computer. The default is practice mode, which records what would have happened
+Only development agents can offer sign-up or restart a computer, unless you set
+`machineMaintenance.byItself` for that computer. Automatic restarts need your permission for it. The default is practice mode, which records what would have happened
 and leaves the computer running.
 :::
 
@@ -79,6 +79,9 @@ You can withdraw permission without providing proof. This also stops a countdown
 The `machineMaintenance.byItself` setting controls automatic restarts. Choose `off` to disable
 them, `dry-run` to record what would happen or `on` to allow them after the safety checks pass.
 The default is `dry-run`.
+
+On an agent that is not a development agent, setting `on` or `dry-run` also starts the restart
+checks on that computer after the next server start. Without the setting, nothing changes there.
 
 ## Browser windows left open
 

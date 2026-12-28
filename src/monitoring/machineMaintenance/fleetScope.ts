@@ -15,7 +15,10 @@
  *     (`wedgeRestart.dryRunNotice`), its gentle rung (SIGCONT when `gentleResume` is `on`)
  *     and its canary clean-up (SIGKILL of its own leftover canary);
  *   - the enrolment offer, Restart now, the restart actuator and their tap handler.
- * Widening this is the Phase 5 change named in that spec.
+ * One other way in: an owner who sets `machineMaintenance.byItself` to `on` or `dry-run` on a
+ * machine asks for restarts to be judged there, so that machine gets these parts too. No setting,
+ * or `off`, adds nothing. Which of the two it is, and the yes, are checked where a restart is decided.
+ * Widening this to every agent is the Phase 5 change named in that spec.
  */
 
 /** On unless the setting is an explicit `false`. */
@@ -33,10 +36,11 @@ export interface MachineCarePlan {
   ownerParts: boolean;
 }
 
-export function machineCarePlan(input: { enabledRaw: unknown; developmentAgent: unknown; throwaway: boolean }): MachineCarePlan {
+export function machineCarePlan(input: { enabledRaw: unknown; developmentAgent: unknown; byItselfRaw?: unknown; throwaway: boolean }): MachineCarePlan {
   const watch = isMachineMaintenanceEnabled(input.enabledRaw) && !input.throwaway;
-  const dev = watch && input.developmentAgent === true;
-  return { watch, wedge: dev, ownerParts: dev };
+  const chosen = input.byItselfRaw === 'on' || input.byItselfRaw === 'dry-run';
+  const judged = watch && (input.developmentAgent === true || chosen);
+  return { watch, wedge: judged, ownerParts: judged };
 }
 
 /**
