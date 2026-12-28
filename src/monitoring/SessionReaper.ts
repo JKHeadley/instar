@@ -348,6 +348,8 @@ export interface SessionReaperDeps {
    *  the transcript path. Used by the fallback probe() to resolve transcripts; absent
    *  ⇒ '' ⇒ transcripts read as unresolved ⇒ KEEP (safe). */
   transcriptProjectDir?: () => string;
+  /** Awaited before each session: reads the process table without blocking for the probes that follow. Must not throw. */
+  warmProcessTable?: () => Promise<void>;
   isRecoveryActive: (session: Session) => boolean;
   isRelayLeaseActive: (sessionId: string) => boolean;
   hasPendingInjection: (tmuxSession: string) => boolean;
@@ -1891,6 +1893,7 @@ export class SessionReaper extends EventEmitter {
         // froze the server for over a second every two minutes. Let waiting work run before each
         // one, never between a decision and its reap.
         await new Promise<void>((resolve) => setImmediate(resolve));
+        await this.#deps.warmProcessTable?.();
         // CPU-progress probe for the active-process keep-tightening. Sampled here
         // (once per session per tick) so the cross-tick delta lives in one place;
         // undefined off-pressure / when the feature is off ⇒ evaluate() unchanged.
