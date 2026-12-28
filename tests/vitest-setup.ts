@@ -16,6 +16,11 @@ import { setCleanTmuxServerCheckForTests } from '../src/core/tmuxCleanServer.js'
 import { setTmuxPrivateLaunchDirectOptInForTests } from '../src/core/tmuxPrivateLaunchOptIn.js';
 import { TMUX_DIRECT_ARGV_FAKES } from './helpers/tmuxDirectArgvFakes.js';
 
+// Only in a run that asks for it (INSTAR_TEST_INPUTS, tests/setup/record-inputs.cjs): write down what this test file read.
+// The first afterAll of a file runs last, after every hook of the test file itself.
+const inputRecorder = (globalThis as Record<symbol, unknown>)[Symbol.for('instar.test.inputs')] as { finish(suite: unknown): void } | undefined;
+if (inputRecorder) afterAll((suite) => inputRecorder.finish(suite));
+
 // CMT-169: SessionManager proves a persistent tmux server (exit-empty reads back `off`) before every
 // new-session and refuses the spawn otherwise. Test files fake child_process and answer '' to tmux
 // commands they do not model, and the check must never start or touch the developer's or the test
