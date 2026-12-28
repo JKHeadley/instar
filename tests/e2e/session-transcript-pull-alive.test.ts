@@ -46,6 +46,8 @@ describe('session-transcript-pull lifecycle', () => {
     expect(src).toContain("'session-transcript-pull': (cmd) => _servePoolReads().transcript(");
     expect(src).toContain('transcript: createSessionTranscriptPullHandler({');
     expect(src).toContain('history: createTopicHistoryPoolHandler({');
+    // Without it a machine that never had Telegram is named as missing on every chat page.
+    expect(src).toContain("messageFile: path.join(config.stateDir, 'telegram-messages.jsonl')");
     expect(src).toMatch(/_meshSignedRead = \(machineId, command, timeoutMs\) => \{[\s\S]{0,300}meshClient\.send\(/);
     expect(src).toContain('meshSignedRead: _meshSignedRead ?? undefined');
     const agent = fs.readFileSync(path.join(process.cwd(), 'src/server/AgentServer.ts'), 'utf8');
