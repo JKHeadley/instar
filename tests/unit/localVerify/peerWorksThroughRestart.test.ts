@@ -769,6 +769,74 @@ describe('C: a peer attempt survives this coordinator\'s own restart', () => {
     expect(c3.svc.snapshot().queue.find((e) => e.pr === 2)?.remoteAttempts).toBe(1);
   });
 
+  describe('a run sent before this server changed, with the lease kept over the restart', () => {
+    /** PR 2 runs on the peer; this server comes back at the same lease epoch as `verifierVersion`. */
+    async function kept(o: { verifierVersion?: string; edit?: (remote: RemoteMarker) => void } = {}) {
+      const { c, req } = await dispatched();
+      c.svc.shutdown();
+      if (o.edit) {
+        const q = c.queueFile();
+        o.edit(q.entries.find((x) => x.pr === 2)!.remote as RemoteMarker);
+        fs.writeFileSync(path.join(c.stateDir, 'state', 'local-verify', 'queue.json'), JSON.stringify(q));
+      }
+      const c2 = await restarted(c, { epoch: 7, verifierVersion: o.verifierVersion ?? '2.0.0' });
+      const round = async () => { c2.advance(PEER_LIMITS.pollMs); await c2.svc.tick(); await c2.flush(); };
+      return { c2, req, round, entry: () => c2.svc.snapshot().queue.find((e) => e.pr === 2) };
+    }
+
+    it.each([
+      ['the version differs', { verifierVersion: '2.0.0' }, {}, 'verifier-mismatch'],
+      ['the rules differ', { verifierVersion: '1.0.0', edit: (r: RemoteMarker) => { r.dispatched.policyHash = 'f'.repeat(64); } }, { policyHash: 'f'.repeat(64) }, 'policy-mismatch'],
+      ['a stop was already asked for', { verifierVersion: '2.0.0', edit: (r: RemoteMarker) => { r.staleRetiring = sha('d'); } }, {}, 'verifier-mismatch'],
+    ])('once finished it is given up and waits anew, without a strike, when %s', async (_name, o, over, why) => {
+      const { c2, req, round, entry } = await kept(o);
+      c2.peer.setResult(() => ({ state: 'done', record: peerRecord(req, { startedAt: new Date(c2.clock.t).toISOString(), ...over }) }));
+      await round();
+      expect(reserved(c2)).toBeUndefined();
+      expect(entry()?.remoteAttempts ?? 0).toBe(0);
+      expect(c2.svc.getRecord(2, req.headSha, 'main')).toBeNull();
+      expect(c2.audits('peer-attempt-abandoned')).toEqual([expect.objectContaining({ reason: `rejected:${why}`, refunded: true })]);
+      expect(c2.audits('peer-breaker-open')).toEqual([]);
+      c2.svc.shutdown();
+    });
+
+    it('once finished it frees the machine also when its pull request is closed, and is not sent again', async () => {
+      const { c2, req, round, entry } = await kept();
+      c2.seams.isPrOpen = async () => false;
+      c2.views[2] = view({ headRefOid: req.headSha, state: 'CLOSED' });
+      c2.peer.setResult(() => ({ state: 'done', record: peerRecord(req) }));
+      await round();
+      expect(reserved(c2)).toBeUndefined();
+      c2.peer.setStatus({ inFlight: null, verifierVersion: '2.0.0', policyHash: POLICY, slotBusy: false, signerKeyHash: PEER_KEY_HASH });
+      for (let i = 0; i < 3; i++) { await round(); await c2.runTimers(); }
+      expect(c2.peer.runs()).toEqual([]);
+      expect(entry()?.remote).toBeUndefined();
+      c2.svc.shutdown();
+    });
+
+    it.each([
+      ['still runs', { state: 'running' } as PeerResult],
+      ['does not answer', null],
+    ])('keeps its place while the peer %s', async (_name, answer) => {
+      const { c2, req, round } = await kept();
+      c2.peer.setResult(() => answer);
+      await round(); await round();
+      expect(reserved(c2)?.attemptId).toBe(req.attemptId);
+      expect(c2.peer.cancels()).toEqual([]);
+      expect(c2.peer.runs()).toEqual([]);
+      c2.svc.shutdown();
+    });
+
+    it('is taken in as before when the version is the same', async () => {
+      const { c2, req, round, entry } = await kept({ verifierVersion: '1.0.0' });
+      c2.peer.setResult(() => ({ state: 'done', record: peerRecord(req, { startedAt: new Date(c2.clock.t).toISOString() }) }));
+      await round();
+      expect(c2.svc.getRecord(2, req.headSha, 'main')).toMatchObject({ outcome: 'success', machineId: 'peer1' });
+      expect(entry()).toBeUndefined();
+      c2.svc.shutdown();
+    });
+  });
+
   it('only lease-changed:verifier refunds: holding-broken and entry-moved spend the attempt', async () => {
     const { c } = await dispatched();
     const c2 = await restarted(c, { epoch: 9 });
