@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-delayed-tap-notice",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T14:33:11.354Z",
+  "artifactPath": "upgrades/side-effects/group-delayed-tap-notice.md",
+  "artifactSha256": "9fec0efdaa5d5cfcb99652304d56e6bd97a54892bf83571d07fdf0f6952bff20",
+  "coveredFiles": [
+    "src/messaging/TelegramAdapter.ts",
+    "tests/e2e/answer-buttons-alive.test.ts",
+    "tests/e2e/telegram-origin-runtime-lifecycle.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Unit checks cover button matching, integration checks cover the forwarding route and lifecycle checks exercise the adapter and the final Telegram delivery gate.",
+  "eli16Path": "upgrades/side-effects/delayed-tap-notice.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-delayed-tap-notice.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "be1d43d8ef8e75484af143bf2374df1363738db3a55629d5f0053bca3a5313d0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T14:33:11.723Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

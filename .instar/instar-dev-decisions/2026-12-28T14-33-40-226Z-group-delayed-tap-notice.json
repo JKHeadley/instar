@@ -1,0 +1,103 @@
+{
+  "ts": "2026-12-28T14:33:40.226Z",
+  "slug": "group-delayed-tap-notice",
+  "headCommit": "82c7af01def62a9c8ddd03764826f5cd48c77d27",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 1,
+  "loc": 19,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/TelegramAdapter.ts"
+    ],
+    "addedLines": 15,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "be1d43d8ef8e75484af143bf2374df1363738db3a55629d5f0053bca3a5313d0",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Unit checks cover button matching, integration checks cover the forwarding route and lifecycle checks exercise the adapter and the final Telegram delivery gate.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T14-33-11-354Z-group-delayed-tap-notice-73277bae.json",
+      "hash": "1155f2434d712ffde2a4412824b1652cee42292d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-delayed-tap-notice.md",
+      "hash": "7e7b82f865ac0447508f79fd0df7507f73cc6284",
+      "stagedHash": "7e7b82f865ac0447508f79fd0df7507f73cc6284"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 102
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 151
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 69
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 101
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 105
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 159
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2994
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 15,
+        "deleted": 4,
+        "baseBlob": "a72df1fdfe4ad447c585277fcb314c1da59b8786",
+        "stagedBlob": "870ae00ec21266088db03c6fd536f79d3cf29830"
+      }
+    ]
+  }
+}
