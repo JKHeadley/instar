@@ -4,6 +4,7 @@
  * change), the change-log writer and the load-time proof check. Routes reach it as
  * `ctx.trustAccountPath`.
  */
+import { createTaskSteps, TASK_STEP_KIND, TASK_STEP_TOOL, taskStepSentence, type TaskStepAnswer, type TaskStepRequest, type TaskStepWorker } from './taskStep.js';
 import fs from 'node:fs';
 import { SafeFsExecutor } from '../SafeFsExecutor.js';
 import path from 'node:path';
@@ -180,6 +181,11 @@ export interface TrustAccountPathRuntime {
   /** The server binds its paired-device registry here once it exists (app-trust-approval). */
   bindDevices(devices: DeviceDirectory | null): void;
   propose(change: TrustChange, opts?: { originConversation?: string }): Promise<ProposeResult>;
+  /** One approved task step (taskStep.ts): decided here on the lease holder, otherwise sent to it once. */
+  taskStep(r: TaskStepRequest, conversation: string): Promise<TaskStepAnswer>;
+  /** The same from another machine of this agent; `machine` is the proven sender. Never sent on. */
+  taskStepFor(r: TaskStepRequest, worker: TaskStepWorker): Promise<TaskStepAnswer>;
+  bindTaskStepForward(fn: (r: TaskStepRequest, conversation: string) => Promise<TaskStepAnswer>): void;
   /** A receipt from an adapter's own inbound path on this machine. */
   ingest(r: Receipt): Promise<ReceiptOutcome>;
   /** An Approve tap from Telegram; answers the words to show the person who tapped. */
@@ -276,6 +282,7 @@ export function oneActionSentence(change: { toolName: string; effectKind: string
     const parsed: unknown = JSON.parse(change.input);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) input = parsed as Record<string, unknown>;
   } catch { /* @silent-fallback-ok: an unreadable input gets the fallback sentence; the record keeps the exact input */ }
+  if (change.toolName === TASK_STEP_TOOL) return taskStepSentence(input, plainWord);
   const parts = change.toolName.split('__');
   const service = parts.length >= 3 && parts[0] === 'mcp' ? parts[1] : '';
   const action = parts.length >= 3 && parts[0] === 'mcp' ? parts.slice(2).join('_') : change.toolName;
@@ -375,7 +382,7 @@ export function summarizeChange(change: TrustChange, raises: string[] = [], chat
     case 'board-policy-bound': return change.cardText.split('\n').filter((l) => l.trim().length > 0);
     case 'config-patch': return [...widen, `Change: replace these settings exactly (whole sections are replaced): ${JSON.stringify(change.patch)}`];
     // Decision 5 amendment, Change A: one plain sentence; the exact input stays on the request record and in its hash.
-    case 'one-action': return chat ? [oneActionSentence(change, chat)] : [`Do this once: ${q(change.toolName)} (${change.effectKind}) with exactly: ${change.input}`, 'It approves this one action only; the next one asks again.'];
+    case 'one-action': return chat ? [oneActionSentence(change, chat)] : [...(change.toolName === TASK_STEP_TOOL ? [oneActionSentence(change)] : []), `Do this once: ${q(change.toolName)} (${change.effectKind}) with exactly: ${change.input}`, 'It approves this one action only; the next one asks again.'];
     // Description route: rebuilt from the stored entries and escaped title, exactly as first shown. A replacement card carries the fixed notice.
     case 'pr-description-diff': return [headerForEscapedTitle(change.prNumber, change.title, change.repository),
       // Section 3: a split part names its place and the approval of the part before it.
@@ -1298,7 +1305,17 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
     };
 
 
+  let forwardTaskStep: ((r: TaskStepRequest, conversation: string) => Promise<TaskStepAnswer>) | null = null;
+  const taskStepFor = createTaskSteps({
+    store, holdsLease: () => d.holdsLease(), now: () => new Date(), encode: escapeForCard,
+    lease: () => { const epoch = leaseEpochNow(); const behind = epoch !== null && handoverPending(epoch); return epoch === null ? null : { epoch, behind, stalled: behind && handoverStalled(epoch, Date.now()) }; },
+    blocked: () => { const i = TASK_STEP_KIND.lastIndexOf('.'); return store.hasUnreadableHistory(TASK_STEP_KIND) || d.adaptiveTrust?.getTrustLevel(TASK_STEP_KIND.slice(0, i), TASK_STEP_KIND.slice(i + 1) as OperationMutability).level === 'blocked'; },
+    propose: (change, originConversation) => service.proposeForAdmission(change, 'owner', { originConversation }),
+  });
   const runtime: TrustAccountPathRuntime = {
+    taskStepFor,
+    taskStep: (r, conversation) => (d.holdsLease() || !forwardTaskStep ? taskStepFor(r, { machine: d.machineId ?? 'self', conversation }) : forwardTaskStep(r, conversation)),
+    bindTaskStepForward: (fn) => { forwardTaskStep = fn; },
     store,
     service,
     ...(d.boardPolicyBound ? { boundPolicy: d.boardPolicyBound } : {}),

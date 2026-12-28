@@ -5,7 +5,8 @@
  * record is durable in the journal, and a rebuilt runtime (a restart) runs the load check: the proven
  * raise stays, a hand-edited one is restored.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
+import crypto from 'node:crypto';
 import request from 'supertest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,6 +26,9 @@ import { createTrustJourneyRuntime, journalSink } from '../../src/core/trustJour
 import { TRUST_GRANT_KIND_REGISTRATION, TRUST_JOURNEY_STORE_KEY } from '../../src/core/trustJourney/TrustJourneyStore.js';
 import { acceptanceStatement } from '../../src/core/trustJourney/accountPath.js';
 import { trustJourneyBackupFiles } from '../../src/core/BackupManager.js';
+
+// The invented files here carry no real signature: every machine answers as one that cannot read signatures.
+vi.mock('../../src/core/trustJourney/taskStep.js', async (original) => ({ ...(await original() as object), signerOf: async () => null }));
 
 const AUTH = 'tj-e2e-token';
 const OWNER = 424242;
@@ -214,5 +218,63 @@ describe('Trust account path E2E (feature is alive)', () => {
       expect(await restarted.tap({ ...tap, uniqueKey: 'tg-callback:q2', receiptId: 'tg-callback:q2' }, true)).toContain('already approved');
       expect((await evaluate()).body.action).toBe('proceed');
     } finally { await server.stop(); rig.journal.close(); }
+  });
+
+  it('one approved step: the server that did not receive the yes signs once, and nobody is asked again', async () => {
+    const lead = mkConfig(); const other = mkConfig();
+    const rig = journalRig(lead.stateDir);
+    const cards: string[] = [];
+    const mk = (c: typeof lead, machineId: string, leads: boolean) => createTrustJourneyRuntime({
+      stateDir: c.stateDir, configPath: path.join(c.stateDir, 'config.json'), runtimeConfig: c.config as never, installationId: 'e2e', ...(leads ? { sink: rig.sink } : {}), machineId,
+      adaptiveTrust: new AdaptiveTrust({ stateDir: c.stateDir }), autonomyManager: null, trustRecovery: null, slack: null, slackOwnerUserId: () => null, holdsLease: () => leads,
+      telegram: { getOwnerUserId: () => OWNER, sendOwnerDirect: async (text) => { cards.push(text); return { messageId: 100 + cards.length }; } },
+    });
+    const leader = mk(lead, 'm1', true); const helper = mk(other, 'm2', false);
+    expect(helper.bindTaskStepForward).toBeTypeOf('function');
+    // What the signed command carries: plain JSON; the sender is the proven machine.
+    helper.bindTaskStepForward(async (r, conversation) => leader.taskStepFor(JSON.parse(JSON.stringify(r)), { machine: 'm2', conversation }));
+    const session = { id: 'session-0001', name: 'worker', tmuxSession: 'worker', status: 'running' };
+    const serve = (c: typeof lead, runtime: typeof leader) => new AgentServer({ config: c.config, state: new StateManager(c.stateDir), adaptiveTrust: new AdaptiveTrust({ stateDir: c.stateDir }), trustAccountPath: runtime,
+      sessionManager: { listRunningSessions: () => [session], getSession: () => null, liveSessionHasId: async (_t: string, id: string) => id === session.id } as never,
+      telegram: { getTopicForSession: () => 42, getSessionForTopic: () => 'worker', getTopicHistory: () => [], sendToTopic: async () => ({ messageId: 1, topicId: 42 }), createAttentionItem: async () => ({}) } as never });
+    const one = serve(lead, leader); const two = serve(other, helper);
+    await one.start(); await two.start();
+    try {
+      const post = (server: AgentServer, url: string, body: object, bound = true) => {
+        const r = request(server.getApp()).post(url).set('Authorization', `Bearer ${AUTH}`);
+        return (bound ? r.set('X-Instar-Session-Id', session.id).set('X-Session-Name', session.tmuxSession) : r).send(body);
+      };
+      const input = path.join(other.stateDir, 'example.bin'); fs.writeFileSync(input, 'an invented file');
+      const step = { operation: 'sign-artifact', target: 'Example 2.0', inputDigest: crypto.createHash('sha256').update('an invented file').digest('hex'), signer: 'Example Signer', account: 'example-account', destination: 'the release folder',
+        taskId: 'task-1', stepId: 'sign', notAfter: new Date(Date.now() + 3_600_000).toISOString() };
+      const typed = (n: number, text: string, replyToMessageId?: string) => ({ adapter: 'telegram' as const, senderId: String(OWNER), senderIsBot: false, forwarded: false, receivedAt: new Date().toISOString(), receivedBy: 'self',
+        receiptId: `tg-${n}`, uniqueKey: `tg-update:${n}`, chatId: String(OWNER), chatType: 'private', messageId: String(9000 + n), text, ...(replyToMessageId ? { replyToMessageId } : {}) });
+      expect(await leader.ingest(typed(1, acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'e2e' })))).toBe('acceptance-recorded');
+      const before = cards.length;
+
+      expect((await post(one, '/trust/task-step', { step }, false)).status).toBe(400);
+      const asked = await post(one, '/trust/task-step', { step });
+      expect(asked.status).toBe(202);
+      expect(JSON.stringify(asked.body)).not.toContain('"code"');
+      await leader.ingest(typed(2, `approve ${/approve ([0-9A-Z]{6})/.exec(cards.at(-1)!)![1]}`, String(100 + cards.length)));
+
+      // The other machine, under its own names for the task, is told to go; the asking machine hears who has it.
+      const go = await post(two, '/trust/task-step', { step: { ...step, taskId: 'mine', stepId: 'here' } });
+      expect(go.body).toMatchObject({ answer: 'go', step: { taskId: 'task-1' } });
+      expect((await post(one, '/trust/task-step', { step })).body).toMatchObject({ answer: 'taken', worker: { machine: 'm2' } });
+
+      // Two attempts of the assigned worker: other bytes each time, one published file.
+      const sign = (n: number) => { const f = path.join(other.stateDir, `signed-${n}`); fs.writeFileSync(f, `an invented file, signature ${n}`); return f; };
+      const report = (signedFile: string, inputFile = input) => post(two, '/trust/task-step/done', { approvalId: go.body.approvalId, inputFile, signedFile, signer: 'Example Signer' });
+      expect((await report(sign(0), sign(9))).body.answer).toBe('refused');
+      const untouched = path.join(other.stateDir, 'copy.bin'); fs.copyFileSync(input, untouched);
+      expect((await report(untouched)).body).toEqual({ answer: 'refused', reason: 'the signed file is the same as the input; keep a copy from before signing' });
+      const first = await report(sign(1)); const second = await report(sign(2));
+      expect(first.body).toMatchObject({ answer: 'done' });
+      expect(second.body).toMatchObject({ answer: 'done', outputDigest: first.body.outputDigest, file: first.body.file });
+      expect(fs.readFileSync(first.body.file, 'utf8')).toBe('an invented file, signature 1');
+      expect((await post(one, '/trust/task-step', { step })).body).toMatchObject({ answer: 'done', outputDigest: first.body.outputDigest, machine: 'm2' });
+      expect(cards).toHaveLength(before + 1);
+    } finally { await one.stop(); await two.stop(); rig.journal.close(); }
   });
 });
