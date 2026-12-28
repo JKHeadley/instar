@@ -74,6 +74,14 @@ describe('registryTreeProjects', () => {
     ]);
     expect(registryTreeProjects(rows, '')).toEqual([]);
   });
+  it('a goal linked under another active project of its topic is no second project', () => {
+    const goal = (id: string, over: Record<string, unknown> = {}) => ({ kind: 'project', status: 'active', id, title: id, telegramTopicId: '42', ...over });
+    const titles = (...rows: Array<Record<string, unknown>>) => registryTreeProjects(rows, '-1001').map((p) => p.title);
+    expect(titles(goal('harbour'), goal('lights', { parentProjectId: 'harbour' }))).toEqual(['harbour']);
+    // With the parent finished, or in another topic, the goal stands for itself.
+    expect(titles(goal('harbour', { status: 'completed' }), goal('lights', { parentProjectId: 'harbour' }))).toEqual(['lights']);
+    expect(titles(goal('harbour', { telegramTopicId: '43' }), goal('lights', { parentProjectId: 'harbour' }))).toEqual(['harbour', 'lights']);
+  });
   it('merges after the tracked projects, adding only conversations they do not hold', () => {
     const tracked = [{ conversationKey: 'telegram:1', title: 'Tracked' }];
     const registry = [{ conversationKey: 'telegram:1', title: 'Registry copy' }, { conversationKey: 'telegram:2', title: 'New' }, { conversationKey: 'telegram:2', title: 'Dup' }];

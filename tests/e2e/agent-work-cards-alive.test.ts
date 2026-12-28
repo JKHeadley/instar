@@ -18,6 +18,7 @@ import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
+import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { CoherenceJournal } from '../../src/core/CoherenceJournal.js';
@@ -216,21 +217,31 @@ describe('Agent work cards E2E (feature is alive)', () => {
     } finally { closeRig(); }
   });
 
-  it('through the server\'s own gate wiring, a promise without a message is asked for the newest one of the owner', async () => {
+  it('through the server\'s own gate wiring, a promise without a message is asked for the newest one of the owner, and its card stands under the project of the conversation', async () => {
     const { config, stateDir } = mkConfig();
     const rig = mkRig(stateDir, new Map(), new Map(), false);
     const now = new Date().toISOString();
     const rows = [{ messageId: 9, topicId: 42, text: OWNER_TEXT, fromUser: true, forwarded: false, telegramUserId: 777, timestamp: now }, { messageId: 10, topicId: 42, text: 'On it', fromUser: false, timestamp: now }];
     const telegram = { getOwnerUserId: () => 777, getTopicHistory: () => rows, findTopicMessage: (_t: number, id: number) => ({ entry: rows.find((r) => r.messageId === id) ?? null }) };
+    // A project of the registry; no Chief of Staff tracks it.
+    const initiatives = new InitiativeTracker(stateDir);
+    await initiatives.create({ id: 'harbour', kind: 'project', title: 'Harbour Lights', description: 'Keep the harbour lit.', phases: [{ id: 'p', name: 'P' }], telegramTopicId: '42' });
     try {
       rig.runtime.start();
-      const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), telegram: telegram as never, workBoard: () => rig.runtime, workBoardLate: { ledgerNote: null, ownerPersonKey: null, displayName: null }, commitmentTracker: rig.tracker });
+      const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), telegram: telegram as never, workBoard: () => rig.runtime, workBoardLate: { ledgerNote: null, ownerPersonKey: null, displayName: null }, commitmentTracker: rig.tracker, initiativeTracker: initiatives });
       await server.start();
       try {
         await waitFor(() => rig.runtime.gate !== null);
         const r = await request(server.getApp()).post('/commitments').set(auth()).send({ type: 'one-time-action', userRequest: 'fix the list', agentResponse: 'I will fix it', topicId: 42, source: 'agent', followThroughOptOutReason: 'test fixture' });
         expect(r.status, JSON.stringify(r.body)).toBe(400);
         expect(r.body).toMatchObject({ error: 'request-message-needed', newestMessage: { messageId: '9', at: now } });
+        const kept = await request(server.getApp()).post('/commitments').set(auth()).send({ type: 'one-time-action', userRequest: 'fix the list', agentResponse: 'I will fix it', topicId: 42, source: 'agent', sourceMessageId: '9', followThroughOptOutReason: 'test fixture' });
+        expect(kept.status, JSON.stringify(kept.body)).toBe(201);
+        await waitFor(() => rig.runtime.svc.cardIds().includes(kept.body.cardId));
+        const card = await request(server.getApp()).get(`/work-board/cards/${kept.body.cardId}`).set(auth());
+        expect(card.body.card).toMatchObject({ projectKey: 'telegram:42', projectTitle: 'Harbour Lights' });
+        const projects = await request(server.getApp()).get('/work/projects').set(auth());
+        expect(projects.body.projects.find((p: { key: string }) => p.key === 'telegram:42').cards.map((c: { id: string }) => c.id)).toEqual([kept.body.cardId]);
       } finally { await server.stop(); }
     } finally { try { rig.runtime.stop(); } finally { rig.journal.close(); } }
   }, 60_000);

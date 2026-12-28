@@ -3734,13 +3734,14 @@ export function createRoutes(ctx: RouteContext): Router {
     // with a mesh identity, a throw, or any machine without a fresh flag ⇒ refused `mixed-versions`.
     agentArchivePeers: () => agentArchivePeersFrom(ctx.machinePoolRegistry, ctx.meshSelfId ?? null, Date.now()),
     phoneOnlyCard: (cardId) => { let src: ReturnType<NonNullable<typeof ctx.projectAppCustom>> | null = null; try { src = ctx.projectAppCustom?.() ?? null; } catch { return true; } return isPhoneOnlyCard(src, cardId); }, // @silent-fallback-ok — fail closed: an unreadable source keeps the card phone-only
-    // A card's project name (work-front-doors §4.3), from the Chief of Staff's titles, read at most every 30 s.
+    // A card's project name (work-front-doors §4.3), read at most every 30 s: the Chief of Staff's title, else the
+    // registry's, joined by conversation as on the Work page.
     projectTitle: (projectKey) => {
       const now = Date.now();
       if (!workBoardProjectTitles || now - workBoardProjectTitles.at > 30_000) {
-        let rows: Array<{ conversationKey: string; title: string }> | null = null;
-        try { rows = ctx.chiefOfStaffLoop?.projectsOverview() ?? null; } catch { rows = null; /* @silent-fallback-ok: no name is shown, the card keeps its project link */ }
-        workBoardProjectTitles = { at: now, titles: new Map((rows ?? []).map((r) => [r.conversationKey, r.title] as const)) };
+        let rows: Array<{ conversationKey: string; title: string | null }> = [];
+        try { rows = [...readRegistryTopics(registryTopicSources()).topics, ...(ctx.chiefOfStaffLoop?.projectsOverview() ?? [])]; } catch { /* @silent-fallback-ok: no name is shown, the card keeps its project link */ }
+        workBoardProjectTitles = { at: now, titles: new Map(rows.flatMap((r) => (r.title ? [[r.conversationKey, r.title] as const] : []))) };
       }
       return workBoardProjectTitles.titles.get(projectKey) ?? null;
     },
@@ -3835,6 +3836,14 @@ export function createRoutes(ctx: RouteContext): Router {
   const projectTopicName = (id: number) => ctx.telegram?.getTopicName(id) ?? null;
   /** The conversation summaries, or null for a conversation that belongs to another person or a shared place. */
   const ownersLayers = (id: number) => (['place', 'person', 'none'].includes(ctx.sessionManager.memoryAudienceKind?.({ telegramTopicId: id }) ?? 'open') ? null : ctx.contextLayers?.store ?? null);
+  const registryTopicSources = () => {
+    const cosTopic = ctx.state.get<number>('chief-of-staff-topic');
+    return {
+      tracker: ctx.initiativeTracker, topicName: projectTopicName,
+      chiefOfStaffTopicId: typeof cosTopic === 'number' ? cosTopic : null, otherMachine: () => !!ctx.coordinator && askHasOtherMachine(),
+      closedProjects: () => ctx.chiefOfStaffLoop?.closedProjectTimes() ?? new Map<string, number>(),
+    };
+  };
   const _projectsRoute = mountProjectsRoutes(router, {
     topicName: projectTopicName,
     inboxMarkers: ctx.inboxMarkers, inboxOwner,
@@ -3844,19 +3853,14 @@ export function createRoutes(ctx: RouteContext): Router {
       return ctx.chiefOfStaffLoop.projectsOverview() ?? 'failed';
     },
     // Topics with an active project in the registry and no Chief of Staff tracking; reading them starts none.
-    registryTopics: () => {
-      const cosTopic = ctx.state.get<number>('chief-of-staff-topic');
-      return readRegistryTopics({
-        tracker: ctx.initiativeTracker, topicName: projectTopicName,
-        // This computer's log is the whole conversation only while no other computer serves it.
-        lastMessageAt: (id) => {
-          const owner = ctx.sessionOwnershipRegistry?.ownerOf(String(id)) ?? null;
-          return owner === null || owner === ctx.meshSelfId ? ctx.telegram?.latestTopicEntries([id]).get(id)?.timestamp ?? null : null;
-        },
-        chiefOfStaffTopicId: typeof cosTopic === 'number' ? cosTopic : null, otherMachine: () => !!ctx.coordinator && askHasOtherMachine(),
-        closedProjects: () => ctx.chiefOfStaffLoop?.closedProjectTimes() ?? new Map(),
-      });
-    },
+    registryTopics: () => readRegistryTopics({
+      ...registryTopicSources(),
+      // This computer's log is the whole conversation only while no other computer serves it.
+      lastMessageAt: (id) => {
+        const owner = ctx.sessionOwnershipRegistry?.ownerOf(String(id)) ?? null;
+        return owner === null || owner === ctx.meshSelfId ? ctx.telegram?.latestTopicEntries([id]).get(id)?.timestamp ?? null : null;
+      },
+    }),
     // What each conversation last worked on, and what it is on now.
     newestSummary: (id) => { const store = ownersLayers(id); return store && newestClosedChunk(store, String(id)); },
     currentWork: (id) => ownersLayers(id)?.read(String(id), 'h1', 'current') ?? null,

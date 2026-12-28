@@ -29,7 +29,7 @@ type Calls = {
   requestOwnerPause: (key: string, action: string, marker: string, opts?: { note?: string; quiet?: boolean }) => Promise<Reply>;
   ownerOrder: (input: { conversationKey: string; text: string; messageId: string }) => Promise<{ kind: string; here?: boolean; reason?: string }>;
   bindPauseSourceCheck: (check: (marker: string) => Promise<unknown>, later?: Later) => void;
-  closedProjects: () => ReadonlySet<string>;
+  closedProjects: () => ReadonlyMap<string, number>;
   closedProjectTimes: () => ReadonlyMap<string, number>;
 };
 
@@ -199,7 +199,7 @@ describe('his comment on a document line', () => {
     expect(written(w)[0]).toMatchObject({ event: 'owner-word-close', by: 'owner-comment', note: 'The rest went to Garden Care' });
     expect(state(w).closed).toBe(true);
     expect([boundProjects(w.entries), w.loop.projectsSummary(), w.loop.projectsOverview()]).toEqual([[], [], []]);
-    expect([...w.loop.closedProjects()]).toEqual([CK]);
+    expect([...w.loop.closedProjects().keys()]).toEqual([CK]);
     expect(w.entries.filter((e) => e.data.recordType === 'check-event')).toHaveLength(0);
     expect((await w.loop.requestOwnerPause(CK, 'reopen', message(w, 'reopen', '2026-11-11T18:00:00.000Z'))).decided?.line).toContain('is open again');
     expect([state(w).closed, w.loop.closedProjects().size, boundProjects(w.entries).length]).toEqual([false, 0, 1]);

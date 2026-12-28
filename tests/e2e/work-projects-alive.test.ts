@@ -117,7 +117,12 @@ describe('Projects on the Work door — production wiring', () => {
     } as unknown as InstarConfig;
     const sessionManager = createMockSessionManager() as any;
     sessionManager.on = () => undefined;
-    const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir) });
+    const initiativeTracker = new InitiativeTracker(stateDir);
+    const topicProject = (id: string, title: string, telegramTopicId: string, links: Array<{ type: 'topic'; label: string; ref: string }> = []) =>
+      initiativeTracker.create({ id, title, description: '', phases: [{ id: 'a', name: 'A' }], kind: 'project', telegramTopicId, links });
+    await topicProject('garden', 'Garden', '101');
+    await topicProject('pots', 'Pots', '102', [{ type: 'topic', label: 'Garden', ref: 'now-part-of:garden' }]);
+    const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker });
     servers.push(server);
     const app = server.getApp();
 
@@ -137,6 +142,7 @@ describe('Projects on the Work door — production wiring', () => {
     for (const s of r.body.sources) expect(['ok', 'off', 'failed']).toContain(s.state);
     expect(r.body.complete).toBe(r.body.couldNotCheck.length === 0);
     for (const s of r.body.sources.filter((x: { state: string }) => x.state === 'failed')) expect(r.body.couldNotCheck).toContain(s.label);
+    expect(r.body.projects).toMatchObject([{ key: 'telegram:101', earlier: [{ key: 'telegram:102', title: 'Pots' }] }]);
     // Every project row carries its state words and, for "Not known yet", the tracker's reason (null otherwise).
     for (const p of r.body.projects) { expect(typeof p.stateWords).toBe('string'); expect(p).toHaveProperty('why'); }
 

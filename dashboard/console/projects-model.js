@@ -122,6 +122,7 @@ export function projectsView(data, now = Date.now()) {
       // A project that is only on record was never due a check: no actions, no check so far, no reason why one failed.
       tracked: !!(p.actions || p.lastCheckAt || p.why),
       chatHref: conversationHref(p.conversationKey || p.key),
+      earlier: (p.earlier || []).map((e) => ({ text: `${verifiedDisplayName(e.title, e.key) || 'An earlier conversation'} is now part of this project`, href: conversationHref(e.key) })),
       apps: appsView(p, now),
     };
     (state === 'done' ? finished : state === 'paused' ? paused : active).push(row);

@@ -241,6 +241,7 @@ function projectRow(p, ctx) {
       el('span', { class: 'project-title', text: p.title }),
       el('span', { class: 'project-state', text: p.stateWords }),
       p.waitingLine ? el('span', { class: 'project-report', text: p.waitingLine }) : null,
+      p.earlier.map((e) => el('span', { class: 'project-report', text: e.text })),
       v.headline ? summaryEl(v.headline, 'project-app-line') : null,
       v.hint ? el('span', { class: 'project-app-hint', text: v.hint }) : null,
       v.buttons.length ? el('span', { class: 'project-app-buttons' }, v.buttons.map((a) => openLink(p.key, a)), more) : null),
@@ -265,7 +266,8 @@ function projectRow(p, ctx) {
           i.measured ? measuredDetail(i.measured) : null))) : null,
       p.cards.length ? el('ul', { class: 'project-cards', 'aria-label': 'Cards' }, p.cards.map(cardLine)) : el('p', { class: 'need-sub', text: 'No cards yet.' }),
       p.moreCards ? el('p', { class: 'need-sub', text: `${p.moreCards} more cards` }) : null,
-      p.chatHref ? el('p', {}, el('a', { class: 'link-btn', href: p.chatHref, text: 'Open the project conversation' })) : null));
+      p.chatHref ? el('p', {}, el('a', { class: 'link-btn', href: p.chatHref, text: 'Open the project conversation' })) : null,
+      p.earlier.map((e) => (e.href ? el('p', {}, el('a', { class: 'link-btn', href: e.href, text: 'Open the earlier conversation' })) : null))));
   let datesRead = false;
   const readDates = () => {
     if (!details.open) { datesRead = false; dates.forget(); } else if (!datesRead) { datesRead = true; void dates.load(); }
