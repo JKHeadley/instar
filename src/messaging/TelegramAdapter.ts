@@ -3138,6 +3138,18 @@ export class TelegramAdapter implements MessagingAdapter {
     return true;
   }
 
+  /**
+   * An authorized person made a topic in Telegram itself. Awaited, so the start settings saved on this
+   * machine stand before the topic's first message starts a session.
+   */
+  public onTopicCreatedByPerson: ((topicId: number) => Promise<boolean>) | null = null;
+
+  /** Also called for the creation notice the lifeline read. True when a saved default was set for the topic. */
+  async handleTopicCreated(topicId: number, fromUserId: number): Promise<boolean> {
+    if (!Number.isSafeInteger(topicId) || topicId <= GENERAL_TOPIC_ID || !Number.isSafeInteger(fromUserId) || !this.isAuthorized(fromUserId)) return false;
+    return (await this.onTopicCreatedByPerson?.(topicId)) === true;
+  }
+
   /** Pin or unpin one message in a topic's chat in Telegram itself, quietly (conversation-pinned-messages). */
   /**
    * Edit a link message in place (docs/specs/project-apps.md §3.6), with the same rejection rules
@@ -7557,6 +7569,7 @@ export class TelegramAdapter implements MessagingAdapter {
 
     // Service messages (topic created/edited) have no user content — skip further processing
     if (msg.forum_topic_created || msg.forum_topic_edited) {
+      if (msg.forum_topic_created) await this.handleTopicCreated(numericTopicId, msg.from.id);
       return;
     }
 
