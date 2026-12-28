@@ -9072,6 +9072,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         _topicProfileConfirmSlots = new ProfileConfirmSlots({
           ttlMs: () => topicProfilesCfg?.switchNowConfirmTtlMs ?? 300_000,
           proposalTtlMs: () => topicProfilesCfg?.proposalConfirmTtlMs ?? 1_800_000,
+          proposalFile: path.join(config.stateDir, 'state', 'machine-local', 'profile-questions.json'),
           audit: (event) => { appendTopicProfileAudit(config.stateDir, event); },
         });
         _modelOrderStateDir = config.stateDir;

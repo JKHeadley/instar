@@ -165,6 +165,8 @@ export interface ProfileConfirmSlotsOptions {
   ttlMs?: () => number;
   /** Identified owner proposal lifetime (default 30 minutes). */
   proposalTtlMs?: () => number;
+  /** Keeps delivered owner questions over a restart. Absent: memory only. */
+  proposalFile?: string;
   /** Re-proposal rate bound per topic (hardcoded v1 default: 5 per 10min). */
   maxProposalsPerWindow?: number;
   proposalWindowMs?: number;
@@ -193,7 +195,7 @@ export class ProfileConfirmSlots {
       ...opts,
     };
     this.now = opts.now ?? (() => Date.now());
-    this.proposals = new ProfileProposalRequests({ now: this.now, ttlMs: opts.proposalTtlMs,
+    this.proposals = new ProfileProposalRequests({ now: this.now, ttlMs: opts.proposalTtlMs, file: opts.proposalFile,
       maxSends: this.opts.maxProposalsPerWindow, windowMs: this.opts.proposalWindowMs });
   }
 

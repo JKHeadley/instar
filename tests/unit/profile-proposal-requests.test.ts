@@ -1,5 +1,9 @@
 import { profileProposalConversationContext } from '../../src/core/handleProfileProposalReply.js';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { ProfileProposalRequests } from '../../src/core/ProfileProposalRequests.js';
 import { ownMessageReplyQuote } from '../../src/messaging/TelegramAdapter.js';
 const saved = { ok: true, reply: 'Settings saved.' };
@@ -340,5 +344,77 @@ describe('CMT-2196: one "yes to all" reply confirms the listed pending changes',
     const batch = await handleAndAcknowledgeProfileProposalReply({ ...base, messageId: 22, text: 'yes to all', authorized: owner }, async t => { acks.push(t); });
     expect(batch.acknowledgment).toBe('delivered'); expect(applyWrite.mock.calls.map(c => c[0].topicKey)).toEqual(['B', 'C']);
     expect(acks[0]).toContain('Saved B.'); expect(acks[0]).toContain('Saved C.');
+  });
+});
+
+describe('a delivered question over a restart', () => {
+  const dirs: string[] = [];
+  afterEach(() => { for (const dir of dirs.splice(0)) SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'profile-proposal-requests' }); });
+  /** `start()` is a new process on the same disk. The question is delivered as message 10. */
+  function disk() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'profile-questions-')); dirs.push(dir);
+    const file = path.join(dir, 'machine-local', 'questions.json'); let t = 1_000_000;
+    const start = () => new ProfileProposalRequests({ file, now: () => t });
+    const first = start(); const asked = arm(first); first.complete('A', asked.request.id, asked.attemptId, 10);
+    expect(fs.existsSync(file), 'the delivered question is on disk').toBe(true);
+    const read = () => JSON.parse(fs.readFileSync(file, 'utf8')) as { version: number; questions: Array<Record<string, unknown>> };
+    return { file, start, first, asked, read, pass: (ms: number) => { t += ms; } };
+  }
+  it('applies the yes once, and never again: not in the same process, not after one more restart', async () => {
+    const d = disk(); const applied: unknown[] = []; const apply = vi.fn(async (p: unknown) => { applied.push(p); return saved; });
+    expect(fs.statSync(d.file).mode & 0o777).toBe(0o600);
+    const second = d.start();
+    expect((await second.reply('A', reply(11, 10), apply)).result).toEqual(saved);
+    expect(applied[0]).toMatchObject({ id: d.asked.request.id, target: 'B', patch: { framework: 'codex-cli' }, contextStamp: 'epoch-1' });
+    for (const p of [second, d.start()]) {
+      const again = await p.reply('A', reply(12, 10), apply);
+      expect(again.reason).toBe('inactive-request'); expect(again.result?.reply).toContain('already answered');
+    }
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+  it('has the yes on disk before anything is applied', async () => {
+    const d = disk(); let seen: unknown;
+    await d.first.reply('A', reply(11, 10), async () => { seen = d.read().questions[0].consumed; return saved; });
+    expect(seen).toBe(true);
+  });
+  it('changes nothing and says so while the yes cannot be written down; a later yes still counts', async () => {
+    const d = disk(); const apply = vi.fn(async () => saved);
+    const write = vi.spyOn(SafeFsExecutor, 'atomicWriteFileSync').mockImplementation(() => { throw new Error('disk full'); });
+    try {
+      const out = await d.first.reply('A', reply(11, 10), apply);
+      expect(out.result).toMatchObject({ ok: false, refusal: { reason: 'not-written-down' } }); expect(out.result?.reply).toContain('changed nothing');
+      d.first.recordShownList('A', 20, [{ id: d.asked.request.id, summary: 'one' }, { id: 'R-gone', summary: 'two' }]);
+      expect((await d.first.replyAll('A', reply(21, 20, 'yes to all'), apply, () => true, () => true)).result?.reply).toContain('could not write your yes down');
+      expect(apply).not.toHaveBeenCalled();
+    } finally { write.mockRestore(); }
+    expect((await d.first.reply('A', reply(22, 10), apply)).result).toEqual(saved);
+  });
+  it('counts the 30 minutes from the first question and drops the expired one from the file', async () => {
+    const d = disk(); const apply = vi.fn(async () => saved);
+    d.pass(1_800_000); expect(d.start().list('A')).toHaveLength(1);
+    d.pass(1); const late = d.start();
+    expect(await late.reply('A', reply(11, 10), apply)).toMatchObject({ matched: false }); expect(apply).not.toHaveBeenCalled();
+    const next = arm(late, 'C'); late.complete('A', next.request.id, next.attemptId, 12);
+    expect(d.read().questions.map(q => q.target)).toEqual(['C']);
+  });
+  it('keeps the check of the present placement: a moved conversation gets no change', async () => {
+    const d = disk(); const apply = vi.fn(async () => saved);
+    const out = await d.start().reply('A', reply(11, 10), apply, p => p.contextStamp === 'epoch-2');
+    expect(out.reason).toBe('ineligible-owner'); expect(apply).not.toHaveBeenCalled();
+  });
+  it('does not keep a question that was never delivered', () => {
+    const d = disk(); arm(d.first, 'C');
+    const next = arm(d.first, 'D'); d.first.complete('A', next.request.id, next.attemptId, 13);
+    expect(d.read().questions.map(q => q.target)).toEqual(['B', 'D']);
+  });
+  it.each(['{', '{"version":2,"questions":[]}', 'extra', 'number', 'future'])('starts without a question it cannot trust (%s)', damage => {
+    const d = disk();
+    if (damage.startsWith('{')) fs.writeFileSync(d.file, damage);
+    else {
+      const kept = d.read(); const q = kept.questions[0];
+      if (damage === 'extra') q.principal = 'someone'; else if (damage === 'number') q.receipts = ['10']; else q.armedAt = 9_000_000;
+      fs.writeFileSync(d.file, JSON.stringify(kept));
+    }
+    const p = d.start(); expect(p.list('A')).toEqual([]); expect(p.remembers('A', 10)).toBe(false);
   });
 });

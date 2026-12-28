@@ -1,9 +1,12 @@
-/** Identified, ephemeral confirmation controls. Prose never grants consent.
+/** Identified, short-lived confirmation controls. Prose never grants consent.
+ * With `file`, a delivered question survives a restart; it still confers nothing without its yes.
  * Only a single affirmative word + a delivered reply id grants consent.
  */
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import type { ProfilePatchInput } from './topicProfileValidation.js';
 import type { ProfileWriteResult } from './topicProfileWriteSurface.js';
+import { SafeFsExecutor } from './SafeFsExecutor.js';
 
 export interface ProfileProposal {
   id: string;
@@ -21,6 +24,18 @@ interface Stored extends ProfileProposal { attempts: Map<string, Attempt>; ordin
 export type ProposalSend = { ok: true; request: ProfileProposal; attemptId: string; text: string; created: boolean }
   | { ok: false; reason: 'send-budget' | 'fresh-proposal-needed' };
 export interface ProposalReply { matched: boolean; result?: ProfileWriteResult; reason?: string }
+/** The written form: no words beyond the question itself. */
+type KeptQuestion = Omit<ProfileProposal, 'receipts'> & { ordinal: number; receipts: number[] };
+const KEPT_KEYS = 'armedAt,consumed,contextStamp,core,id,ordinal,patch,receipts,source,target';
+const isKeptQuestion = (v: unknown): v is KeptQuestion => {
+  if (!v || typeof v !== 'object' || Object.keys(v).sort().join() !== KEPT_KEYS) return false;
+  const q = v as Record<string, unknown>;
+  return /^R-[0-9a-f]{16}$/.test(String(q.id)) && [q.source, q.target, q.core, q.contextStamp].every(x => typeof x === 'string' && x !== '')
+    && !!q.patch && typeof q.patch === 'object' && !Array.isArray(q.patch) && typeof q.consumed === 'boolean'
+    && Number.isSafeInteger(q.armedAt) && Number.isSafeInteger(q.ordinal) && Array.isArray(q.receipts) && q.receipts.length > 0
+    && q.receipts.every(m => Number.isSafeInteger(m) && m > 0);
+};
+const NOT_WRITTEN_DOWN = 'I could not write your yes down, so I changed nothing. Please reply yes to the question again.';
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 const canonical = (v: unknown): string => {
   if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
@@ -51,7 +66,43 @@ export class ProfileProposalRequests {
   constructor(private readonly options: {
     now?: () => number; ttlMs?: () => number; maxSends?: number; windowMs?: number;
     receiptWaitMs?: number;
-  } = {}) { this.now = options.now ?? Date.now; }
+    /** Where delivered questions are kept over a restart (owner-only, this machine only). Absent: memory only. */
+    file?: string;
+  } = {}) { this.now = options.now ?? Date.now; this.load(); }
+  /** Read once, at the start. A question that is expired or not exactly in the written shape is left out. */
+  private load(): void {
+    if (!this.options.file) return;
+    try {
+      if (!fs.existsSync(this.options.file)) return;
+      const file = JSON.parse(fs.readFileSync(this.options.file, 'utf8')) as { version?: unknown; questions?: unknown };
+      if (file?.version !== 1 || !Array.isArray(file.questions)) throw new Error('unexpected shape');
+      for (const q of file.questions) if (isKeptQuestion(q) && this.freshSource(q.armedAt)) {
+        this.requests.set(q.id, { ...copy(q), receipts: q.receipts.map(messageId => ({ messageId, text: q.core })), attempts: new Map() });
+      }
+    } catch (err) {
+      // @silent-fallback-ok: no questions is the safe side. A yes then changes nothing and is asked again.
+      this.requests.clear();
+      console.warn(`[topic-profile] the kept settings questions could not be read, starting without them: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  /** Only what was delivered and has not expired. Throws when the disk did not take it. */
+  private save(): void {
+    if (!this.options.file) return;
+    const questions = [...this.requests.values()].filter(r => r.receipts.length && this.freshSource(r.armedAt)).map((r): KeptQuestion => ({
+      id: r.id, source: r.source, target: r.target, patch: r.patch, core: r.core, contextStamp: r.contextStamp,
+      armedAt: r.armedAt, consumed: r.consumed, ordinal: r.ordinal, receipts: r.receipts.map(x => x.messageId) }));
+    SafeFsExecutor.atomicWriteFileSync(this.options.file, JSON.stringify({ version: 1, questions }), { mode: 0o600, operation: 'ProfileProposalRequests.save' });
+  }
+  /** Used up on disk BEFORE anything is applied, so that no crash in between lets one yes count twice. */
+  private consume(r: Stored): boolean {
+    r.consumed = true;
+    try { this.save(); return true; } catch (err) {
+      // @silent-fallback-ok: fails closed. Nothing is applied, the person is told, and the question stays open.
+      r.consumed = false;
+      console.warn(`[topic-profile] a yes could not be written down, so nothing was changed: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  }
   private ttl(): number { return this.options.ttlMs?.() ?? 1_800_000; }
   /** The original instruction cannot live longer than a question sent at that time. */
   freshSource(at: number): boolean {
@@ -97,7 +148,7 @@ export class ProfileProposalRequests {
     return r && !r.consumed && this.now() - r.armedAt <= this.ttl()
       ? { source: r.source, target: r.target, contextStamp: r.contextStamp } : null;
   }
-  /** False once this process no longer holds the question behind a delivered message (a restart empties it). */
+  /** False once this process no longer holds the question behind a delivered message (expired, or not kept over a restart). */
   remembers(source: string, messageId: number): boolean {
     return [...this.requests.values()].some(r => r.source === source && r.receipts.some(x => x.messageId === messageId));
   }
@@ -148,7 +199,13 @@ export class ProfileProposalRequests {
     const r = this.requests.get(id);
     const a = r?.attempts.get(attemptId);
     if (!r || r.source !== source || !a) return;
-    if (messageId !== null && Number.isSafeInteger(messageId) && messageId > 0) r.receipts.push({ messageId, text: a.text });
+    if (messageId !== null && Number.isSafeInteger(messageId) && messageId > 0) {
+      r.receipts.push({ messageId, text: a.text });
+      try { this.save(); } catch (err) {
+        // @silent-fallback-ok: the question works as before until the next restart, and then its yes is asked again.
+        console.warn(`[topic-profile] a settings question could not be kept for a restart: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
     r.attempts.delete(attemptId); a.finish();
     if (!r.receipts.length && !r.attempts.size) this.requests.delete(id);
   }
@@ -196,13 +253,16 @@ export class ProfileProposalRequests {
       };
       if (r.consumed || input.messageId <= input.replyTo) return {
         matched: true, reason: 'inactive-request', result: { ok: false,
-          reply: 'I did not apply a profile change from this reply. Ask me for a fresh question if needed.', refusal: { reason: 'inactive-request' } },
+          reply: r.consumed ? 'That question was already answered, so this reply made no further change. Check the current settings if you need to confirm the earlier result.'
+            : 'I did not apply a profile change from this reply. Ask me for a fresh question if needed.', refusal: { reason: 'inactive-request' } },
       };
       if (eligible && !eligible(this.snapshot(r))) return { matched: true, reason: 'ineligible-owner', result: {
         ok: false, reply: 'I did not make that change because this reply was not authorized for the question.',
         refusal: { reason: 'ineligible-owner' },
       } };
-      r.consumed = true;
+      if (!this.consume(r)) return { matched: true, reason: 'not-written-down', result: {
+        ok: false, reply: NOT_WRITTEN_DOWN, refusal: { reason: 'not-written-down' },
+      } };
       return { matched: true, result: await apply(this.snapshot(r)) };
     }).catch((): ProposalReply => ({ matched: true, reason: 'write-failed', result: {
       ok: false, reply: 'I could not confirm that this change was saved. Ask me to check the current settings before trying again.',
@@ -252,7 +312,7 @@ export class ProfileProposalRequests {
         let canApply = false;
         try { canApply = eligible(this.snapshot(r)); } catch { canApply = false; /* @silent-fallback-ok: an unreadable eligibility check fails closed for this one request and is named in its result line */ }
         if (!canApply) { lines.push(`${label} I did not make this change because this reply was not authorized for it.`); continue; }
-        r.consumed = true;
+        if (!this.consume(r)) { lines.push(`${label} I could not write your yes down, so I did not make this change. Please ask me again.`); continue; }
         try {
           const result = await apply(this.snapshot(r));
           if (result.ok) ok = true;
