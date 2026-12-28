@@ -351,6 +351,7 @@ import { NativeHookEventIngest } from '../monitoring/NativeHookEvents.js';
 import { NATIVE_HOOK_EVENTS_PATH } from '../data/http-hook-templates.js';
 import { resolveKnownOrigin as resolveProjectAppOrigin, hostOf as projectAppHostOf, type OriginDeps as ProjectAppOriginDeps } from './ProjectAppSandbox.js';
 import { boundedBody, closeUnreadBodyOnError, credentialAwareJsonParser, type BodyBudgetDeps } from './bodyBudget.js';
+import { packedJsonAnswers } from './packedJsonAnswers.js';
 import { corsMiddleware, authMiddleware, requestTimeout, buildRequestTimeoutOverrides, errorHandler, dashboardSecurityHeaders, dashboardCacheControl, DASHBOARD_STATIC_OPTIONS, duplicateResponseGuard, PRE_AUTH_PAGE_PREFIXES } from './middleware.js';
 import { WebSocketManager } from './WebSocketManager.js';
 import { DesktopStreamManager } from './DesktopStreamManager.js';
@@ -2277,6 +2278,8 @@ export class AgentServer {
     // SEC-118-R1: an error answer to a request whose body was never read closes the connection
     // instead of draining the rest (mounted first so every refusal is covered).
     this.app.use(closeUnreadBodyOnError());
+    // Before everything that answers, so that it is the last to touch the finished bytes.
+    this.app.use(packedJsonAnswers);
     // Route-start record (CMT-2919): every request's start and finish, one positioned write each into a
     // fixed-size file readable from outside while the server is stalled and after a restart. Mounted
     // second, before auth, body parsing and every route, so a stall anywhere after it names its request.

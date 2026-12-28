@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-packed-answers-and-linking-words",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-28T21:57:42.233Z",
+  "artifactPath": "upgrades/side-effects/group-packed-answers-and-linking-words.md",
+  "artifactSha256": "84f737d8dfde208690d4baf7fa72d5cc8053550c2d494f41cc1191841e534532",
+  "coveredFiles": [
+    "dashboard/docs/doc-page-model.js",
+    "site/src/lib/computer-link-fallback.html",
+    "src/server/AgentServer.ts",
+    "src/server/packedJsonAnswers.ts",
+    "tests/e2e/route-start-record-alive.test.ts",
+    "tests/unit/documents-link-words.test.ts",
+    "tests/unit/packed-json-answers.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One step that packs finished answers, and words on two pages.",
+  "eli16Path": "upgrades/side-effects/packed-answers-and-linking-words.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-packed-answers-and-linking-words.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7cc78aa0d59f635e1fc6fcaa25f0ae521b991da75bf2c6ec433cd4d2679d81ef",
+    "excludedPaths": [],
+    "withheldPathCount": 13,
+    "checkedAt": "2026-12-28T21:57:42.970Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
