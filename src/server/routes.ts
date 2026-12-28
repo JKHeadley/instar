@@ -25,7 +25,7 @@ import { normalizeCreationParentRef, type AppCreationContext } from '../core/App
 //   *Recall Over Our Own Material Is by Meaning, Not by Word-Match*
 //   *Live-User-Channel Proof Before Done*
 
-import { CONVERSATION_PEER_DEADLINE_MS, withConversationPeerDeadline } from './conversationPeerDeadline.js';
+import { withConversationPeerDeadline } from './conversationPeerDeadline.js';
 import { ConversationPeerPages, waitingFields, type PeerAnswer, type PeerPart } from './conversationPeerPages.js';
 import { parseMarker } from '../messaging/AgentTelegramComms.js';
 import { signedInPinSource } from './ownerPinSource.js';
@@ -25940,8 +25940,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   });
 
   /** The newest page of the chats read last, as each other machine gave it: 32 pages, so eight chats over four machines.
-   *  A machine that answered last time is waited for as long as ever, so that its newest message does not come one read late. */
-  const peerMessages = new ConversationPeerPages<{ via: 'signed' | 'bearer'; page: TopicPeerRows }>({ maxPages: 32, maxBytes: 4 * 1024 * 1024, pageWaitMs: CONVERSATION_PEER_DEADLINE_MS });
+   *  A machine that is late is named, and its newest message comes with the next read. */
+  const peerMessages = new ConversationPeerPages<{ via: 'signed' | 'bearer'; page: TopicPeerRows }>({ maxPages: 32, maxBytes: 4 * 1024 * 1024 });
   /** Machines whose last answer to such a read was a refusal: they are awake. */
   const refusedMessages = new Set<string>();
   router.get('/telegram/topics/:topicId/messages', async (req, res) => {
@@ -26138,7 +26138,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       for (const p of parts) {
         if ('fresh' in p) continue;
         // Named also when its remembered rows are here: an app replaces its screen by an answer that names nobody.
-        notFresh(p.machineId, p.reason, (p.state === 'failed' || !p.page) && !refusedMessages.has(p.machineId)); // a machine that is only late is not asleep
+        notFresh(p.machineId, p.reason, p.state === 'failed' && !refusedMessages.has(p.machineId)); // a machine that is only late is not asleep
         if (p.page) takePage(p.machineId, p.page.value.via, p.page.value.page);
       }
       if (req.query.waiting === '1') waiting = waitingFields(parts);

@@ -3,9 +3,11 @@
  * against a stand-in agent. What no server test sees: a page that stays open renews its own sign-in and repeats the
  * refused request once, keeps the sign-in while the agent cannot check, and gives it up only when the link has ended.
  */
+import fs from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { COMPUTER_PATH, LINK_NOTE, dashboardReturn, heldLink, putUnlessHeld } from '../../dashboard/docs/doc-page-model.js';
+import { TICKET_KEY } from '../../dashboard/console/ticket-model.js';
 
 const HOST = 'agent.example.dev';
 type Page = typeof import('../../dashboard/console/linked-dashboard.js');
@@ -188,6 +190,142 @@ describe('the sign-in page: the phone first (§3.6d)', () => {
     expect([went, calls]).toEqual([[here], [here]]);
     expect(JSON.parse(tab.get(LINK_NOTE)!)).toEqual({ back: '/dashboard?tab=jobs#/work/chats' });
     expect([page.LINK_PAGE, page.LINK_NOTE]).toEqual([COMPUTER_PATH, LINK_NOTE]);
+  });
+
+  describe('before the console is loaded', () => {
+    let address: () => Response | Promise<Response>;
+    const loopOnly = { host: HOST, status: 'linking' }; // somebody looked at the code before and linked nothing
+    const first = async (undecided = () => true) => {
+      expect(page.goToCodeFirst).toBeTypeOf('function');
+      calls.length = 0; went.length = 0;
+      const gone = await page.goToCodeFirst(undecided).catch(() => false);
+      expect(went).toEqual(gone ? [here] : []);
+      return gone;
+    };
+    beforeEach(() => {
+      address = () => json(200, { accepted: true });
+      vi.stubGlobal('localStorage', { ...localStorage, removeItem: (k: string) => { store.delete(k); } });
+      Object.assign(location, { pathname: '/dashboard/console/' });
+      const agent = globalThis.fetch;
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        if (url === '/dashboard/unlock-check') { calls.push(url); return address(); }
+        return agent(url, init);
+      });
+    });
+
+    it('goes to the code after two public questions, with the way back and without a sign-in', async () => {
+      for (const held of [[], [loopOnly], [{ host: 'other.example.dev', status: 'active' }]]) {
+        records = held; tab.clear();
+        expect(await first()).toBe(true);
+        expect(calls.sort()).toEqual(['/dashboard/unlock-check', here]);
+        expect(JSON.parse(tab.get(LINK_NOTE)!)).toEqual({ back: '/dashboard?tab=jobs#/work/chats' });
+      }
+      expect(store.size).toBe(0);
+      // This tab was at the code: however it comes back, and how often, the console decides.
+      for (const note of [tab.get(LINK_NOTE)!, '{}', '{"pin":true}', '{"done":"ask"}']) {
+        tab.set(LINK_NOTE, note);
+        expect([await first(), await first(), calls]).toEqual([false, false, []]);
+        expect(tab.get(LINK_NOTE)).toBe(note);
+      }
+    });
+
+    it('asks nothing and leaves it to the console when this browser holds something, is a phone or shows a preview', async () => {
+      for (const [place, key] of [[store, 'instar_token'], [store, page.LINKED_KEY], [tab, TICKET_KEY]] as const) {
+        place.set(key, 'something');
+        expect([await first(), calls, place.get(key)]).toEqual([false, [], 'something']);
+        place.delete(key);
+      }
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(pointer: coarse)' }));
+      expect([await first(), calls]).toEqual([false, []]);
+      vi.stubGlobal('matchMedia', undefined);
+      Object.assign(location, { pathname: '/dashboard/preview/console/' });
+      expect([await first(), calls]).toEqual([false, []]);
+    });
+
+    it('leaves it to the console at every doubt: a refused address, no such page, an unreadable answer or key store, a linked key', async () => {
+      const no = async () => { expect([await first(), tab.size]).toEqual([false, 0]); };
+      for (const answer of [() => json(200, { accepted: false }), () => json(200, {}), () => json(503, { accepted: true }), () => new Response('<html>'), () => { throw new TypeError('offline'); }]) {
+        address = answer;
+        await no();
+      }
+      address = () => json(200, { accepted: true });
+      for (const answer of [() => json(404, {}), () => new Response('<html>', { status: 200 }), () => { throw new TypeError('offline'); }]) {
+        linkPage = answer;
+        await no();
+      }
+      linkPage = code;
+      records = ['the key'];
+      session = () => [401, { error: 'link-ended' }];
+      await no();
+      expect(calls).not.toContain('/docs/_dashboard/session');
+      const failing = (event: 'onerror' | 'onblocked') => ({ open: () => { const r: any = {}; queueMicrotask(() => r[event]?.()); return r; } });
+      for (const keys of [undefined, failing('onerror'), failing('onblocked'), { open: () => { throw new Error('SecurityError'); } }]) {
+        vi.stubGlobal('indexedDB', keys);
+        await no();
+      }
+    });
+
+    it('looks once more right before it goes: a sign-in or a ticket that came meanwhile, or a console already started, wins', async () => {
+      for (const [place, key] of [[store, 'instar_token'], [tab, TICKET_KEY], [tab, LINK_NOTE]] as const) {
+        address = () => { place.set(key, 'came meanwhile'); return json(200, { accepted: true }); };
+        expect([await first(), place.get(key)]).toEqual([false, 'came meanwhile']);
+        place.delete(key);
+      }
+      address = () => json(200, { accepted: true });
+      expect([await first(() => false), tab.size]).toEqual([false, 0]);
+      vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => { throw new Error('blocked'); } });
+      expect(await first()).toBe(false);
+    });
+  });
+
+  /** The lines of the start page itself, run as they are shipped; `import` is answered here. */
+  describe('the start page', () => {
+    const lines = /<script type="module">([\s\S]*?)<\/script>/.exec(fs.readFileSync(new URL('../../dashboard/console/index.html', import.meta.url), 'utf8'))?.[1] ?? '';
+    function start(decide: (undecided: () => boolean) => Promise<boolean>) {
+      const { document } = new JSDOM('').window;
+      const loaded: string[] = [];
+      let limit = () => {};
+      expect(lines).toContain('import(');
+      new Function('load', 'document', 'localStorage', 'setTimeout', lines.replaceAll('import(', 'load('))(
+        async (file: string) => { loaded.push(file); return { goToCodeFirst: decide }; }, document, localStorage,
+        (f: () => void, ms: number) => { expect(ms).toBeLessThanOrEqual(3000); limit = f; });
+      const styles = () => [...document.querySelectorAll('link')].map((l) => l.getAttribute('href'));
+      return { loaded, styles, timeUp: () => limit() };
+    }
+    const all = ['fonts/inter-latin-wght-normal.woff2', 'console.css'];
+
+    it('opens the console at once for a saved sign-in, without a question', () => {
+      store.set('instar_token', 'dst_first');
+      const s = start(async () => { throw new Error('asked'); });
+      expect([s.loaded, s.styles()]).toEqual([['./console.js'], all]);
+    });
+
+    it('loads neither the console nor its style on the way to the code', async () => {
+      const s = start(async () => true);
+      await vi.waitFor(() => expect(s.loaded).toEqual(['./linked-dashboard.js']));
+      await new Promise((r) => setTimeout(r, 0));
+      s.timeUp(); // while the other page is on its way
+      expect([s.loaded, s.styles()]).toEqual([['./linked-dashboard.js'], []]);
+    });
+
+    it('opens the console once when the decision says no, fails or takes too long, and a late answer moves nothing', async () => {
+      for (const decide of [async () => false, async () => { throw new Error('broken'); }]) {
+        const s = start(decide);
+        await vi.waitFor(() => expect(s.styles()).toEqual(all));
+        s.timeUp();
+        expect(s.loaded).toEqual(['./linked-dashboard.js', './console.js']);
+      }
+      let answer = () => {};
+      let may = () => true;
+      const s = start((undecided) => { may = undecided; return new Promise((resolve) => { answer = () => resolve(false); }); });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(may()).toBe(true);
+      s.timeUp();
+      expect(may()).toBe(false);
+      answer();
+      await new Promise((r) => setTimeout(r, 0));
+      expect([s.loaded, s.styles()]).toEqual([['./linked-dashboard.js', './console.js'], all]);
+    });
   });
 
   it('stays with the PIN when the owner chose it, is typing it, or the page with the code cannot help', async () => {

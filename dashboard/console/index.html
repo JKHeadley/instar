@@ -7,9 +7,6 @@
   <meta name="color-scheme" content="dark light">
   <title>Instar console</title>
   <link rel="icon" href="/dashboard/favicon.png">
-  <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <!-- Fetch in parallel. A blocking stylesheet would hide the opening message. -->
-  <link id="console-style" rel="preload" as="style" href="console.css">
   <style>
     #console-opening {
       position: fixed; inset: 0; display: grid; place-content: center;
@@ -24,7 +21,30 @@
     @keyframes opening-help { to { visibility: visible; } }
   </style>
   <noscript><style>#console-opening { display: none; }</style></noscript>
-  <script type="module" src="console.js"></script>
+  <link rel="modulepreload" href="linked-dashboard.js">
+  <link rel="modulepreload" href="browser-device.js">
+  <script type="module">
+    // A computer nobody is signed in on needs only the code to scan, not the whole console.
+    let undecided = true;
+    const preload = (link) => document.head.append(Object.assign(document.createElement('link'), { rel: 'preload', ...link }));
+    const openConsole = () => {
+      if (!undecided) return;
+      undecided = false;
+      preload({ href: 'fonts/inter-latin-wght-normal.woff2', as: 'font', type: 'font/woff2', crossOrigin: '' });
+      // Fetch in parallel. A blocking stylesheet would hide the opening message.
+      preload({ id: 'console-style', href: 'console.css', as: 'style' });
+      import('./console.js');
+    };
+    let saved = '';
+    try { saved = localStorage.getItem('instar_token'); } catch { /* storage blocked: the console decides */ }
+    if (saved) openConsole();
+    else {
+      // One limit for everything the decision waits for; after it nothing leads away from the console.
+      setTimeout(openConsole, 3000);
+      import('./linked-dashboard.js').then((page) => page.goToCodeFirst(() => undecided))
+        .then((gone) => { if (gone) undecided = false; else openConsole(); }, openConsole);
+    }
+  </script>
 </head>
 <body>
   <div id="console-opening" role="status">Opening your dashboard…

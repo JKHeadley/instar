@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "slug": "group-code-first-chats-and-handed-over-work",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T05:44:50.675Z",
+  "artifactPath": "upgrades/side-effects/group-code-first-chats-and-handed-over-work.md",
+  "artifactSha256": "670f62332e260e94e4106141d011418ca8f49cf1e897da9d7a9ccfe853d4ddf5",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/index.html",
+    "dashboard/console/linked-dashboard.js",
+    "dashboard/console/work.js",
+    "src/data/awareness/orders-come-back.md",
+    "src/orders/orderModel.ts",
+    "src/server/conversationPeerPages.ts",
+    "src/server/orderRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/orders-come-back-alive.test.ts",
+    "tests/integration/orders-routes.test.ts",
+    "tests/integration/telegram-reads-silent-machine.test.ts",
+    "tests/unit/console-work-my-board.test.ts",
+    "tests/unit/conversation-peer-pages.test.ts",
+    "tests/unit/linked-dashboard-page.test.ts",
+    "tests/unit/orders-model.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One order of loading in the start page, one shorter wait for the newest page of a chat and one more field of a summary that exists; no route, setting or right is added.",
+  "eli16Path": "upgrades/side-effects/code-first-chats-and-handed-over-work.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-code-first-chats-and-handed-over-work.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dc609471cea494c84547c75a3c0d55800b8f34b896de88d5343a33dec1a80c13",
+    "excludedPaths": [],
+    "withheldPathCount": 19,
+    "checkedAt": "2026-12-28T05:44:52.289Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or retry is added; the one new timer of the start page runs once for each opening."
+  }
+}

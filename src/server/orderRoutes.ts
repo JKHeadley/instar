@@ -15,7 +15,7 @@
  */
 import type { Request, Response, Router } from 'express';
 import { OrderError } from '../orders/OrderStore.js';
-import { replayOrder, type OrderBlock } from '../orders/orderModel.js';
+import { handedOverWork, replayOrder, type OrderBlock } from '../orders/orderModel.js';
 import type { OrderService, OrderCaller } from '../orders/OrderService.js';
 import type { FollowThroughTicker } from '../orders/FollowThroughTicker.js';
 
@@ -49,7 +49,7 @@ function fail(res: Response, err: unknown): void {
 
 function publicView(block: OrderBlock) {
   const view = replayOrder(block);
-  return { orderId: block.orderId, state: view.unconfirmed ? 'unconfirmed' : view.state, unconfirmed: view.unconfirmed, issuer: block.issuer, ...(block.author ? { author: block.author } : {}), assignee: view.assigneeKey, dueAt: view.dueAt, moves: view.moves, kind: block.kind, project: block.project ?? null, expectedResult: block.expectedResult, doneCheck: block.doneCheck ?? null, subject: block.subject ?? null, createdAt: block.createdAt, closedAt: view.closedAt ?? null, history: block.history };
+  return { orderId: block.orderId, state: view.unconfirmed ? 'unconfirmed' : view.state, unconfirmed: view.unconfirmed, issuer: block.issuer, ...(block.author ? { author: block.author } : {}), assignee: view.assigneeKey, originalDueAt: block.dueAt, dueAt: view.dueAt, moves: view.moves, kind: block.kind, project: block.project ?? null, expectedResult: block.expectedResult, doneCheck: block.doneCheck ?? null, subject: block.subject ?? null, createdAt: block.createdAt, closedAt: view.closedAt ?? null, history: block.history };
 }
 
 export function registerOrderRoutes(router: Router, deps: OrderRouteDeps): void {
@@ -166,6 +166,7 @@ export function registerOrderRoutes(router: Router, deps: OrderRouteDeps): void 
         unconfirmed: orders.filter((o) => o.view.state === 'open' && o.view.unconfirmed).length,
         closed: orders.filter((o) => o.view.state !== 'open').length,
         delivered: orders.filter((o) => o.view.state === 'delivered').length,
+        handedOverWork: handedOverWork(orders, now),
         lastPass: report ? { ranAt: report.ranAt, skipped: report.skipped ?? null, noticesSent: report.noticesSent, digestsSent: report.digestsSent, startsRequested: report.startsRequested, startsRefused: report.startsRefused } : null,
         coverage: { complete: unreadable.length === 0, unreadable },
       });

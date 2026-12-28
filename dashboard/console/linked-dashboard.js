@@ -59,23 +59,25 @@ function linkedSession() { try { return JSON.parse(read(LINKED_KEY) || 'null'); 
 /** Did this sign-in come from a link (and not from a PIN)? */
 export function isLinkedToken(token) { const s = linkedSession(); return !!token && !!s && s.token === token; }
 
-function linkedRecords() {
+/** Null: the store could not be read, which is not the same as an empty one. */
+function readRecords() {
   return new Promise((resolve) => {
     const f = globalThis.indexedDB;
-    if (!f) { resolve([]); return; }
+    if (!f) { resolve(null); return; }
     const r = f.open(DOCS_DB, 1);
     r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains(DOCS_STORE)) r.result.createObjectStore(DOCS_STORE, { keyPath: 'machineId' }); };
-    r.onerror = () => resolve([]);
+    r.onerror = r.onblocked = () => resolve(null);
     r.onsuccess = () => {
       const db = r.result;
       try {
         const q = db.transaction(DOCS_STORE, 'readonly').objectStore(DOCS_STORE).getAll();
         q.onsuccess = () => { db.close(); resolve(q.result || []); };
-        q.onerror = () => { db.close(); resolve([]); };
-      } catch { db.close(); resolve([]); }
+        q.onerror = () => { db.close(); resolve(null); };
+      } catch { db.close(); resolve(null); }
     };
   });
 }
+const linkedRecords = async () => (await readRecords()) || [];
 
 let computer = null;
 /** This computer's own key for this address, or null: then there is nothing to offer. */
@@ -235,16 +237,47 @@ export function returnAddress(href) {
   return u.pathname + (search && `?${search}`) + (plain === '#' ? '' : plain) + (inHash && `?${inHash}`);
 }
 
+const touch = (q) => !!globalThis.matchMedia && globalThis.matchMedia(q).matches;
+const onPhone = () => touch('(pointer: coarse)') && !touch('(hover: hover)');
+/** Is the page with the code to scan really here? */
+const codePageHere = () => plainFetch(LINK_PAGE, { cache: 'no-store', signal: AbortSignal.timeout(4000) })
+  .then((r) => r.ok && r.headers.get('X-Instar-Computer-Link') === '1').catch(() => false);
+
+/**
+ * Before the console is loaded: a computer with no sign-in and no link goes to the code to scan at once. True
+ * when it went. Every doubt says no, and the console then decides with everything it knows. `undecided()` is false
+ * as soon as the console was started.
+ */
+export async function goToCodeFirst(undecided) {
+  const nothingHeld = () => {
+    try {
+      // The ticket of the owner's phone (ticket-model.js) is only looked at: the console alone takes it. A note
+      // says that this tab was at the code already, so nobody is sent round in a circle.
+      return !localStorage.getItem(TOKEN_KEY) && !localStorage.getItem(LINKED_KEY)
+        && !sessionStorage.getItem('instar_console_ticket') && !sessionStorage.getItem(LINK_NOTE);
+    } catch { return false; }
+  };
+  if (onPhone() || location.pathname.startsWith('/dashboard/preview/') || !nothingHeld()) return false;
+  const host = location.host.toLowerCase();
+  const [here, address, records] = await Promise.all([
+    codePageHere(),
+    plainFetch('/dashboard/unlock-check', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    readRecords(),
+  ]);
+  if (!here || !address || address.accepted !== true || !records || records.some((r) => !r || (r.status === 'active' && String(r.host || '').toLowerCase() === host))) return false;
+  // From here to the move nothing waits, so nothing can change in between.
+  if (!undecided() || !nothingHeld() || !keepNote({ back: returnAddress(location.href) })) return false;
+  location.replace(LINK_PAGE);
+  return true;
+}
+
 /**
  * No usable link here: the phone comes first, so the page goes to the code to scan (the PIN stays one tap away
  * there). It stays here with a button after "Use your PIN instead", while a PIN is being typed, where the
  * tab cannot remember that choice, and with `stay`: a page somebody works in, whose sign-in ended just now. Null (the PIN alone) on a phone and where the agent cannot link a computer.
  */
 async function linkFirst({ className, pinParts, ended, removed, stay, refused = '' }) {
-  const touch = (q) => !!globalThis.matchMedia && globalThis.matchMedia(q).matches;
-  const onPhone = touch('(pointer: coarse)') && !touch('(hover: hover)');
-  const ready = !onPhone && await plainFetch(LINK_PAGE, { cache: 'no-store', signal: AbortSignal.timeout(4000) })
-    .then((r) => r.ok && r.headers.get('X-Instar-Computer-Link') === '1').catch(() => false);
+  const ready = !onPhone() && await codePageHere();
   if (!ready && !ended) return null;
   const go = () => {
     if (!keepNote({ back: returnAddress(location.href), ...(ended ? { ended: removed ? 'removed' : true } : {}), ...(refused ? { refused } : {}) })) return false;

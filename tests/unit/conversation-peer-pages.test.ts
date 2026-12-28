@@ -72,6 +72,29 @@ describe('ConversationPeerPages', () => {
     expect((await timed(twice.read('m2', '/list', m.ask))).part).toMatchObject({ fresh: { value: 'back' } });
   });
 
+  it('does not stand still again and again for a machine that always answers too late', async () => {
+    const pages = new ConversationPeerPages<string>();
+    const m = machine({ after: 2100, answer: page('one') });
+    const waits: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      const { part, ms } = await timed(pages.read('m2', '/chat/1', m.ask));
+      waits.push(ms);
+      // Late is not failed, and what came late is in the next read.
+      expect(part).toMatchObject({ state: 'answering', page: i === 0 ? null : { value: 'one' } });
+      await vi.advanceTimersByTimeAsync(20_000);
+    }
+    expect(waits).toEqual([CONVERSATION_PEER_DEADLINE_MS, 0, 0, 0, 0, 0, 0, 0]);
+    expect(m.asked).toBe(8); // it is asked at every read, without a pause
+    // A chat that was not open before has no last page: it does not take the full wait either.
+    expect(await timed(pages.read('m2', '/chat/2', m.ask))).toMatchObject({ ms: SILENT_WAIT_MS, part: { state: 'answering', page: null } });
+    await vi.advanceTimersByTimeAsync(20_000);
+    // One answer in time, and it is waited for as before.
+    Object.assign(m, { after: 400, answer: page('two') });
+    await timed(pages.read('m2', '/chat/1', m.ask));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await timed(pages.read('m2', '/chat/1', m.ask))).toMatchObject({ ms: 400, part: { fresh: { value: 'two' } } });
+  });
+
   it('asks a silent machine at growing distance, at most 30 seconds, and at once again after an answer', async () => {
     const pages = new ConversationPeerPages<string>();
     const m = machine({ after: 5, answer: silent });
