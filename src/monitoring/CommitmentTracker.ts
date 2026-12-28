@@ -648,10 +648,28 @@ interface MutateQueueEntry {
   reject: (err: Error) => void;
 }
 
+/** From this size on a change is appended to a file beside the store; a smaller store is still written whole. */
+const APPEND_FROM_BYTES = 256 * 1024;
+/** It is written whole again at this size of the appended changes, or at the first change after this time. An older
+ *  version of the program reads the whole file only, so after a crash it would miss the changes since then. */
+const APPENDED_AT_MOST_BYTES = 1024 * 1024;
+const WHOLE_EVERY_MS = 10 * 60_000;
+
+/** One appended save: the rows it changed and the store's other fields. It belongs to the whole file stamped `base`. */
+interface AppendedSave { base: string; head: Omit<CommitmentStore, 'commitments'>; rows: Commitment[] }
+
 export class CommitmentTracker extends EventEmitter {
   private config: CommitmentTrackerConfig;
   private store: CommitmentStore;
   private storePath: string;
+  /** The whole file on disk: its `lastModified`, its size, when this process wrote it; and the size of the changes appended since. */
+  private onDisk = { base: '', bytes: 0, writtenAtMs: 0, appended: 0 };
+  /** The next save writes the whole file. */
+  private writeWhole = false;
+  /** Some appended changes could not be used: their file is set aside, not removed. */
+  private keepAppended = false;
+  /** Rows changed since the last save. */
+  private unsaved = new Set<string>();
   private rulesPath: string;
   private interval: ReturnType<typeof setInterval> | null = null;
   private prMergeInterval: ReturnType<typeof setInterval> | null = null;
@@ -675,7 +693,7 @@ export class CommitmentTracker extends EventEmitter {
    */
   private batchingSaves = false;
   private pendingSave = false;
-  private batchSnapshot: CommitmentStore | null = null;
+  private undoBatch: (() => void) | null = null;
   private pendingBindingReleases: Array<{ before: Commitment; after: Commitment }> = [];
 
   /**
@@ -743,6 +761,7 @@ export class CommitmentTracker extends EventEmitter {
     }
     if (changed > 0) {
       try {
+        this.writeWhole = true;
         const saved = this.saveStore();
         if (saved.state === 'failed') {
           this.store = rollback;
@@ -816,6 +835,8 @@ export class CommitmentTracker extends EventEmitter {
       clearInterval(this.autoExpiryInterval);
       this.autoExpiryInterval = null;
     }
+    // A clean stop leaves one whole file, which an older version reads too.
+    if (this.onDisk.appended > 0) { this.writeWhole = true; this.saveStore(); }
   }
 
   // ── Commitment CRUD ────────────────────────────────────────────
@@ -2141,6 +2162,7 @@ export class CommitmentTracker extends EventEmitter {
       // The same result again is no news. Its counters stay in memory and reach the disk with the next
       // real change: saving them alone rewrote the whole store at every sweep and re-sent the row to peers.
       this.store.commitments[this.store.commitments.indexOf(commitment)] = updated;
+      this.unsaved.add(id);
     } else {
       updated = this.mutateSync(id, applyResult);
     }
@@ -2773,16 +2795,17 @@ export class CommitmentTracker extends EventEmitter {
       // Snapshot only AFTER the awaited draft and successful CAS. From here to
       // save/rollback there is no await, so restoring cannot erase an unrelated
       // mutation that committed while fn() was suspended.
-      const rollback = structuredClone(this.store);
+      const undo = this.undoPoint();
       const withLifecycle = this.applyBlockerLifecycle(current, next);
       const committed: Commitment = this.stampReplicationIfMeaningful(
         current,
         { ...withLifecycle, version: observedVersion + 1 },
       );
       this.store.commitments[latestIdx] = committed;
+      this.unsaved.add(id);
       const saved = this.saveStore();
       if (saved.state === 'failed') {
-        this.store = rollback;
+        undo();
         throw new CommitmentPersistenceError(saved.errorClass);
       }
       this.afterPersistedMutation(current, committed, saved.state);
@@ -2809,16 +2832,17 @@ export class CommitmentTracker extends EventEmitter {
     const current = this.store.commitments[idx];
     const observedVersion = current.version ?? 0;
     const next = fn({ ...current });
-    const rollback = this.batchingSaves ? null : structuredClone(this.store);
+    const undo = this.batchingSaves ? null : this.undoPoint();
     const withLifecycle = this.applyBlockerLifecycle(current, next);
     const committed: Commitment = this.stampReplicationIfMeaningful(
       current,
       { ...withLifecycle, version: observedVersion + 1 },
     );
     this.store.commitments[idx] = committed;
+    this.unsaved.add(id);
     const saved = this.saveStore();
     if (saved.state === 'failed') {
-      if (rollback) this.store = rollback;
+      undo?.();
       throw new CommitmentPersistenceError(saved.errorClass);
     }
     this.afterPersistedMutation(current, committed, saved.state);
@@ -2975,15 +2999,16 @@ export class CommitmentTracker extends EventEmitter {
    * writes through mutate(id, fn).
    */
   private insertNew(commitment: Commitment): Commitment {
-    const rollback = structuredClone(this.store);
+    const undo = this.undoPoint();
     const withVersion: Commitment = this.stampReplicationIfMeaningful(
       null, // creation is always state-meaningful (P1.5 §3.2)
       { ...commitment, version: commitment.version ?? 0 },
     );
     this.store.commitments.push(withVersion);
+    this.unsaved.add(withVersion.id);
     const saved = this.saveStore();
     if (saved.state === 'failed') {
-      this.store = rollback;
+      undo();
       throw new CommitmentPersistenceError(saved.errorClass);
     }
     return withVersion;
@@ -2994,8 +3019,11 @@ export class CommitmentTracker extends EventEmitter {
   private loadStore(): CommitmentStore {
     try {
       if (fs.existsSync(this.storePath)) {
-        const data = JSON.parse(fs.readFileSync(this.storePath, 'utf-8'));
+        const text = fs.readFileSync(this.storePath, 'utf-8');
+        const data = JSON.parse(text);
         if ((data.version === 1 || data.version === 2) && Array.isArray(data.commitments)) {
+          this.onDisk = { base: String(data.lastModified), bytes: text.length, writtenAtMs: 0, appended: 0 };
+          this.addAppendedChanges(data);
           // Migrate: add self-healing fields to existing commitments
           for (const c of data.commitments) {
             if (c.correctionCount === undefined) c.correctionCount = 0;
@@ -3043,6 +3071,7 @@ export class CommitmentTracker extends EventEmitter {
             const meta = JSON.parse(metaRaw) as { highWaterSeq?: number };
             if (typeof meta?.highWaterSeq === 'number' && data.replicationSeq < meta.highWaterSeq) {
               data.storeIncarnation = randomUUID();
+              console.warn('[CommitmentTracker] The stored promises are older than the last ones written here (a restored backup, or a missing file of appended changes); every other machine reads again from the start.');
             }
           } catch { /* @silent-fallback-ok: no meta sidecar = no prior advert to rewind below (first boot) — nothing to fence (COMMITMENTS-COHERENCE-SPEC §3.2) */
           }
@@ -3063,6 +3092,94 @@ export class CommitmentTracker extends EventEmitter {
     };
   }
 
+  private get appendedPath(): string { return `${this.storePath}.changes.jsonl`; }
+
+  /**
+   * Bring `data`, just read from the whole file, up to date with the changes appended after it. When some of them
+   * cannot be used (a line cut off by a crash, or lines of another whole file) peers may know more than this store:
+   * a fresh incarnation makes them pull everything again, as after a restored backup.
+   */
+  private addAppendedChanges(data: CommitmentStore): void {
+    let text: string;
+    try {
+      text = fs.readFileSync(this.appendedPath, 'utf-8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+      text = '?'; // unreadable: counts as a line that cannot be used
+    }
+    const at = new Map(data.commitments.map((c, i) => [c.id, i]));
+    let unusable = 0;
+    const lines = text.split('\n');
+    if (lines.pop()) unusable++; // no line end: this save never finished, and its change was refused or not answered
+    for (const line of lines) {
+      let save: AppendedSave | null = null;
+      try { save = JSON.parse(line) as AppendedSave; } catch { /* @silent-fallback-ok — counted and reported below */ }
+      if (!Array.isArray(save?.rows) || save.base !== this.onDisk.base) { unusable++; continue; }
+      Object.assign(data, save.head);
+      for (const row of save.rows) {
+        const i = at.get(row.id);
+        if (i !== undefined) data.commitments[i] = row;
+        else at.set(row.id, data.commitments.push(row) - 1);
+      }
+    }
+    this.onDisk.appended = text.length;
+    if (unusable === 0) return;
+    this.writeWhole = this.keepAppended = true;
+    data.storeIncarnation = randomUUID();
+    console.warn(`[CommitmentTracker] ${unusable} appended change(s) could not be used; the rest is loaded and every other machine reads again from the start.`);
+  }
+
+  private mayAppend(): boolean {
+    const age = Date.now() - this.onDisk.writtenAtMs;
+    return !this.writeWhole && this.onDisk.bytes >= APPEND_FROM_BYTES && this.onDisk.appended < APPENDED_AT_MOST_BYTES
+      && age >= 0 && age < WHOLE_EVERY_MS;
+  }
+
+  /** Append the rows changed since the last save as one line. */
+  private appendChanges(): { state: 'committed' } | { state: 'failed'; errorClass: 'temp-write' } {
+    const { commitments, ...head } = this.store;
+    const save: AppendedSave = { base: this.onDisk.base, head, rows: commitments.filter(c => this.unsaved.has(c.id)) };
+    const line = JSON.stringify(save) + '\n';
+    try {
+      fs.appendFileSync(this.appendedPath, line);
+    } catch {
+      this.writeWhole = true; // half a line may stand there: nothing is appended behind it, and the whole write removes it
+      this.onDisk.appended++;
+      return { state: 'failed', errorClass: 'temp-write' };
+    }
+    this.onDisk.appended += line.length;
+    this.unsaved.clear();
+    this.noteHighWaterSeq(true);
+    return { state: 'committed' };
+  }
+
+  /**
+   * P1.5 §3.2 rewind fence: the meta sidecar tracks the high-water replicationSeq. Written AFTER the store or the
+   * appended line (a crash between leaves the sidecar behind — harmless; ahead would false-trip the fence).
+   * Best-effort: it cannot turn a save that succeeded into a failure.
+   * @param inPlace write over the few bytes of the file that is there; the number only grows between whole writes.
+   */
+  private noteHighWaterSeq(inPlace = false): void {
+    const seq = this.store.replicationSeq;
+    if (typeof seq !== 'number') return;
+    const text = JSON.stringify({ highWaterSeq: seq });
+    const metaPath = `${this.storePath}.meta.json`;
+    try {
+      if (inPlace) { fs.writeFileSync(metaPath, text, { flag: 'r+' }); return; }
+      const metaTmp = `${metaPath}.${process.pid}.tmp`;
+      fs.writeFileSync(metaTmp, text);
+      fs.renameSync(metaTmp, metaPath);
+    } catch {
+      // @silent-fallback-ok — the save is already committed; the sidecar retries with the next one
+    }
+  }
+
+  /** Back to the store as it is now. Rows are replaced, never edited, so the list of them is enough. */
+  private undoPoint(): () => void {
+    const before = { ...this.store, commitments: [...this.store.commitments] };
+    return () => { this.store = before; };
+  }
+
   /**
    * One-time repair: before tied-seq paging was fixed, a pull from 0 ended a
    * page inside the group of records sharing lastMutatedSeq 1 and skipped the
@@ -3077,6 +3194,7 @@ export class CommitmentTracker extends EventEmitter {
     const before = { incarnation: this.store.storeIncarnation, marker: this.store.tiedPagingRepair };
     this.store.storeIncarnation = randomUUID();
     this.store.tiedPagingRepair = 1;
+    this.writeWhole = true;
     if (this.saveStore().state !== 'committed') {
       this.store.storeIncarnation = before.incarnation;
       if (before.marker === undefined) delete this.store.tiedPagingRepair; else this.store.tiedPagingRepair = before.marker;
@@ -3085,7 +3203,7 @@ export class CommitmentTracker extends EventEmitter {
 
   private beginSaveBatch(): void {
     if (this.batchingSaves) throw new Error('CommitmentTracker: nested save batch refused');
-    this.batchSnapshot = structuredClone(this.store);
+    this.undoBatch = this.undoPoint();
     this.pendingBindingReleases = [];
     this.pendingSave = false;
     this.batchingSaves = true;
@@ -3094,15 +3212,15 @@ export class CommitmentTracker extends EventEmitter {
   private finishSaveBatch(): void {
     if (!this.batchingSaves) return;
     this.batchingSaves = false;
-    const snapshot = this.batchSnapshot;
-    this.batchSnapshot = null;
+    const undo = this.undoBatch;
+    this.undoBatch = null;
     const releases = this.pendingBindingReleases;
     this.pendingBindingReleases = [];
     if (!this.pendingSave) return;
     this.pendingSave = false;
     const saved = this.saveStore();
     if (saved.state === 'failed') {
-      if (snapshot) this.store = snapshot;
+      undo?.();
       throw new CommitmentPersistenceError(saved.errorClass);
     }
     for (const { before, after } of releases) this.emitPersistedMutationEffects(before, after);
@@ -3122,8 +3240,10 @@ export class CommitmentTracker extends EventEmitter {
       return { state: 'deferred' };
     }
     this.store.lastModified = new Date().toISOString();
+    if (this.mayAppend()) return this.appendChanges();
     const dir = path.dirname(this.storePath);
     const tmpPath = `${this.storePath}.${process.pid}.tmp`;
+    const text = JSON.stringify(this.store) + '\n';
     try {
       fs.mkdirSync(dir, { recursive: true });
     } catch {
@@ -3132,7 +3252,7 @@ export class CommitmentTracker extends EventEmitter {
     try {
       // Compact (not pretty-printed): this is a machine-read state file, and at
       // ~1.6MB the indentation was pure serialization + I/O overhead per write.
-      fs.writeFileSync(tmpPath, JSON.stringify(this.store) + '\n');
+      fs.writeFileSync(tmpPath, text);
     } catch {
       return { state: 'failed', errorClass: 'temp-write' };
     }
@@ -3143,23 +3263,18 @@ export class CommitmentTracker extends EventEmitter {
       catch { /* @silent-fallback-ok — best-effort temp cleanup */ }
       return { state: 'failed', errorClass: 'rename' };
     }
-    // The authoritative replacement is committed. The rewind-fence sidecar is
-    // deliberately best-effort and cannot retroactively turn success into
-    // failure (a stale sidecar is harmless; an ahead sidecar would false-trip).
-    try {
-      // P1.5 §3.2 rewind fence: the meta sidecar tracks the high-water
-      // replicationSeq. Written AFTER the store (a crash between leaves the
-      // sidecar behind the store — harmless; ahead would false-trip the
-      // rewind fence). Best-effort like the store write itself.
-      const seq = this.store.replicationSeq;
-      if (typeof seq === 'number') {
-        const metaTmp = `${this.storePath}.meta.json.${process.pid}.tmp`;
-        fs.writeFileSync(metaTmp, JSON.stringify({ highWaterSeq: seq }));
-        fs.renameSync(metaTmp, `${this.storePath}.meta.json`);
-      }
-    } catch {
-      // @silent-fallback-ok — store rename already committed; sidecar retries later
+    if (this.onDisk.appended > 0) {
+      // Left behind, these lines name the old whole file and are not used.
+      try {
+        if (this.keepAppended) fs.renameSync(this.appendedPath, `${this.appendedPath}.unused`);
+        else SafeFsExecutor.safeUnlinkSync(this.appendedPath, { operation: 'src/monitoring/CommitmentTracker.ts:appended-changes-now-in-store' });
+      } catch { /* @silent-fallback-ok — see above */ }
     }
+    this.keepAppended = false;
+    this.onDisk = { base: this.store.lastModified, bytes: text.length, writtenAtMs: Date.now(), appended: 0 };
+    this.writeWhole = false;
+    this.unsaved.clear();
+    this.noteHighWaterSeq();
     return { state: 'committed' };
   }
 
