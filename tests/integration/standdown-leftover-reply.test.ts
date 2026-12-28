@@ -8,6 +8,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
+import { StandDownAudit } from '../../src/core/StandDownAudit.js';
 import { StandDownRegistry, readStandDownConfig } from '../../src/core/StandDownRegistry.js';
 import { CloseoutLivenessSnapshot } from '../../src/monitoring/closeoutLivenessSnapshot.js';
 import { relayOutbound } from '../../src/core/TelegramRelay.js';
@@ -46,6 +47,12 @@ interface World {
   limitAt?: number;
   send?: () => Promise<unknown>;
   settings?: object;
+  /** The older stand-down has registered this session, in its practice mode. */
+  entry?: boolean;
+  /** An agent without the development mark: the stand-down itself is off there. */
+  plain?: boolean;
+  /** The question about the messages stays open until this ends. */
+  slow?: () => Promise<void>;
 }
 
 async function fixture(world: World = {}) {
@@ -61,21 +68,24 @@ async function fixture(world: World = {}) {
   const stateDir = world.stateDir ?? temporaryState();
   if (world.settings) fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify(world.settings));
   const live = world.settings ? new LiveConfig(stateDir) : null;
-  const registry = new StandDownRegistry({
-    stateDir,
-    leftover: {
-      config: () => live ? readStandDownConfig(live, { developmentAgent: true }) : { enabled: scenario !== 'off', dryRun: scenario === 'dry' },
-      self: () => 'studio',
-      ownership: topic => {
-        if (scenario === 'unreadable') throw new Error('unavailable');
-        if (scenario === 'missing' || topic !== TOPIC) return null;
-        return { status: scenario === 'released' ? 'released' : 'active', ownerMachineId: owner };
-      },
-      pinnedHere: () => scenario === 'pinned',
-      runningTopic: id => id !== 'source-session' || scenario === 'gone' ? null : scenario === 'different' ? 43 : TOPIC,
-      remoteLive: snapshot.remoteOwnerHasLiveSession,
+  const reads = {
+    config: () => live ? readStandDownConfig(live, { developmentAgent: !world.plain }) : { leftover: scenario === 'off' ? 'off' : scenario === 'dry' ? 'practice' : 'hold' },
+    self: () => 'studio',
+    ownership: (topic: number) => {
+      if (scenario === 'unreadable') throw new Error('unavailable');
+      if (scenario === 'missing' || topic !== TOPIC) return null;
+      return { status: scenario === 'released' ? 'released' : 'active', ownerMachineId: owner };
     },
-  });
+    pinnedHere: () => scenario === 'pinned',
+    runningTopic: (id: string) => id !== 'source-session' || scenario === 'gone' ? null : scenario === 'different' ? 43 : TOPIC,
+    remoteLive: snapshot.remoteOwnerHasLiveSession,
+  };
+  const registry = world.plain ? null : new StandDownRegistry({ stateDir });
+  if (world.entry) {
+    registry!.register({ sessionName: 'echo-topic-42', topicId: TOPIC, ownerMachineId: owner, ownershipEpoch: 1, reason: 'duplicate', dryRun: true }, 'studio');
+  }
+  const audit = new StandDownAudit({ stateDir });
+  let asked = 0;
   const own: Row[] = [];
   /** Like the real adapter: what it has sent stands in its history afterwards. */
   const sendToTopic = vi.fn(async (_topicId: number, text: string) => {
@@ -92,6 +102,7 @@ async function fixture(world: World = {}) {
     return delivery ? { message: { body: REPLY }, delivery } : null;
   };
   const h = await appHarness({ standDownRegistry: registry, meshSelfId: 'studio',
+    leftoverPractice: { reads, audit }, ...(world.entry ? { sessionOwnershipRegistry: { ownerOf: () => owner } } : {}),
     machinePoolRegistry: { getCapacity: (id: string) => ({ nickname: id === 'laptop' ? 'Laptop' : 'Mac Studio', online: true }) },
     resolvePeerUrls: () => [{ machineId: 'laptop', url: PEER }],
     messageRouter: { send: handOver, getMessage, forceLocalSender: (from: object) => from },
@@ -123,6 +134,7 @@ async function fixture(world: World = {}) {
       return Response.json({ topicId: TOPIC, messages, historyCursorVersion: 2 });
     }
     if (target.pathname === `/telegram/topics/${TOPIC}/messages`) {
+      asked++; await world.slow?.();
       const r = await request(h.app).get(target.pathname + target.search).set(init.headers as Record<string, string>);
       return Response.json(r.body, { status: r.status });
     }
@@ -130,7 +142,9 @@ async function fixture(world: World = {}) {
   });
   const reply = () => request(h.app).post(`/telegram/reply/${TOPIC}`).set('Authorization', 'Bearer agent-test')
     .set('X-Instar-Origin-Session', h.sessionToken).send({ text: REPLY });
-  return { ...h, reply, sendToTopic, handOver, history, answers, stateDir, takeBack: () => { owner = 'studio'; } };
+  return { ...h, registry, reply, sendToTopic, handOver, history, answers, stateDir, asked: () => asked,
+    rows: () => fs.existsSync(audit.logPath) ? fs.readFileSync(audit.logPath, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [],
+    takeBack: () => { owner = 'studio'; } };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 const goesOut = async (h: Fixture) => {
@@ -249,7 +263,6 @@ describe('a session left behind, before the first stand-down entry', () => {
     const h = await fixture({ settings });
     if (refuses) { await refused(h); return; }
     await goesOut(h);
-    expect(h.history).not.toHaveBeenCalledWith(TOPIC, 100); // the read of this question; the route has its own, shorter one
     expect(h.handOver).not.toHaveBeenCalled();
   });
 
@@ -259,6 +272,103 @@ describe('a session left behind, before the first stand-down entry', () => {
       await goesOut(h);
       expect(h.handOver).not.toHaveBeenCalled();
     });
+
+  describe('in practice mode the reply goes out and one row says what would have been', () => {
+    const row = (wouldHold: string, reason: string | null) =>
+      [{ ts: expect.any(String), kind: 'transition', transition: 'leftover-practice', topicId: TOPIC, ownerMachineId: 'laptop', wouldHold, reason }];
+
+    it.each([
+      ['the owner has answered', {}, 'yes', null],
+      ['the owner has answered, on an agent where the stand-down is off', { plain: true }, 'yes', null],
+      ['the owner has said nothing', { rows: [person(10)] }, 'no', 'owner-has-not-answered'],
+      ['the owner has no session', { scenario: 'absent' }, 'no', 'owner-session-not-running'],
+      ['nobody knows whether the owner has a session', { scenario: 'unknown' }, 'not-known', 'owner-session-not-known'],
+      ['another machine cannot be asked for its messages', { holder: false, peerDown: true }, 'not-known', 'messages-not-known'],
+      ['the messages cannot be read', { slow: async () => { throw new Error('unavailable'); } }, 'not-known', 'messages-not-known'],
+    ] as Array<[string, World, string, string | null]>)('%s', async (_name, world, wouldHold, reason) => {
+      const h = await fixture({ settings: {}, ...world });
+      await goesOut(h);
+      await vi.waitFor(() => expect(h.rows()).toEqual(row(wouldHold, reason)), 10_000);
+      expect(h.handOver).not.toHaveBeenCalled();
+    });
+
+    it('the reply is out before the messages are read', async () => {
+      let read!: () => void;
+      const h = await fixture({ settings: {}, slow: () => new Promise<void>(resolve => { read = resolve; }) });
+      await goesOut(h);
+      expect(h.asked()).toBe(1);
+      expect(h.rows()).toEqual([]);
+      read();
+      await vi.waitFor(() => expect(h.rows()).toEqual(row('yes', null)), 10_000);
+    });
+
+    it.each([
+      ['the conversation is not known to be elsewhere', { scenario: 'missing' }],
+      ['the conversation is pinned here', { scenario: 'pinned' }],
+      ['the session runs for another conversation', { scenario: 'different' }],
+      ['the owner has switched it off', { settings: { monitoring: { standDown: { enabled: false } } } }],
+      ['replies are held back for real and this one may go', { settings: { monitoring: { standDown: { dryRun: false } } }, scenario: 'absent' }],
+    ] as Array<[string, World]>)('nothing is asked or written when %s', async (_name, world) => {
+      const h = await fixture({ settings: {}, ...world });
+      await goesOut(h);
+      expect(h.asked()).toBe(0);
+      expect(h.rows()).toEqual([]);
+    });
+  });
+
+  describe('its own switch', () => {
+    const set = (holdLeftoverReplies: unknown, older: object = {}) => ({ monitoring: { standDown: { ...older, holdLeftoverReplies } } });
+    const held = { ts: expect.any(String), kind: 'transition', transition: 'leftover-held', topicId: TOPIC, machineId: 'studio', ownerMachineId: 'laptop',
+      messageId: 'aaaaaaaa-0000-4000-8000-000000000001' };
+
+    it.each([
+      ['on an agent where the stand-down is off', { plain: true, settings: set(true) }],
+      ['while the stand-down only practices', { settings: set(true, { dryRun: true }) }],
+      ['while the stand-down practices and has registered this session', { settings: set(true, { dryRun: true }), entry: true }],
+      ['where the owner has switched the stand-down off', { settings: set(true, { enabled: false }) }],
+    ] as Array<[string, World]>)('on: each reply is held, handed over and written down %s', async (_name, world) => {
+      const h = await fixture(world);
+      await refused(h);
+      await refused(h);
+      expect(h.handOver).toHaveBeenCalledTimes(2);
+      expect((h.handOver.mock.calls[1] as unknown as string[])[5]).toMatch(/use what is still missing there\.\n\nThe tulips are planted along the fence\.$/);
+      expect(h.rows().filter(r => r.transition === 'leftover-held')).toEqual([held, held]);
+      expect(JSON.stringify(h.rows())).not.toContain('tulips');
+      const entry = h.registry?.getByTopic(TOPIC) ?? null;
+      expect([!!entry, h.registry?.isEnforcing(entry) ?? false]).toEqual([!!world.entry, false]);
+    });
+
+    it.each([
+      ['the owner of the conversation cannot be read', { scenario: 'unreadable' }],
+      ['no owner is recorded', { scenario: 'missing' }],
+      ['nobody knows whether the owner has a session', { scenario: 'unknown' }],
+      ['that knowledge is old', { scenario: 'stale' }],
+      ['the messages cannot be read', { slow: async () => { throw new Error('unavailable'); } }],
+      ['the author of the answer is not recorded', { rows: [person(10), answer(11, { by: undefined })] }],
+    ] as Array<[string, World]>)('on: the reply goes out when %s', async (_name, world) => {
+      const h = await fixture({ plain: true, settings: set(true), ...world });
+      await goesOut(h);
+      expect(h.handOver).not.toHaveBeenCalled();
+    });
+
+    it('switched off, the very next reply goes out, without a restart', async () => {
+      const h = await fixture({ plain: true, settings: set(true) });
+      await refused(h);
+      fs.writeFileSync(path.join(h.stateDir, 'config.json'), JSON.stringify(set(false), null, 2));
+      await goesOut(h);
+      expect(h.handOver).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ['off, also when the stand-down holds back for real', { settings: set(false, { dryRun: false }) }],
+      ['no plain true', { plain: true, settings: set('true') }],
+    ] as Array<[string, World]>)('%s: the reply goes out and the row says what would have been', async (_name, world) => {
+      const h = await fixture(world);
+      await goesOut(h);
+      await vi.waitFor(() => expect(h.rows()).toMatchObject([{ transition: 'leftover-practice', wouldHold: 'yes' }]), 10_000);
+      expect(h.handOver).not.toHaveBeenCalled();
+    });
+  });
 
   it('leaves server automation alone', async () => {
     const h = await fixture();

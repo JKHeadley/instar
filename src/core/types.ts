@@ -7407,6 +7407,9 @@ export interface MonitoringConfig {
     enabled?: boolean;
     /** Log would-block/would-refuse verdicts and block nothing (default: true). */
     dryRun?: boolean;
+    /** Hold back the reply of a session that was left behind once the owner's session has answered and has the text.
+     *  Its own switch, on every agent and read at each reply; not written: it follows `enabled` and `dryRun`. */
+    holdLeftoverReplies?: boolean;
     /** TTL for a drain-provable framework, minutes (default 60). */
     standDownTtlMinutes?: number;
     /** TTL where drain cannot be resolved (non-claude frameworks), minutes (default 15). */

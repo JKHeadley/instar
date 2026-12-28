@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-28T12:05:54.722Z",
+  "slug": "group-second-answers-after-a-move-recorded-and-one-check-of-its-own",
+  "headCommit": "fda741dd07d89796da973c8a4528b32cf637bdc5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 170,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/StandDownRegistry.ts",
+      "src/core/types.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 108,
+    "deletedLines": 62
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e44796097eebed69e5c8da79b09ccc333ca1d2d3b6090d9b336fad09c1938139",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One row for each such reply, one setting that is read at each reply, and one method less.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T12-05-29-932Z-group-second-answers-after-a-move-recorded-and-one-check-of-its-own-0e72e479.json",
+      "hash": "be73c6e10fcb01a26259821c55bde98b63984fff",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-second-answers-after-a-move-recorded-and-one-check-of-its-own.md",
+      "hash": "3d9bf5d4ad5aa8805ee105ec2b66914d29042386",
+      "stagedHash": "3d9bf5d4ad5aa8805ee105ec2b66914d29042386"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 33
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 17,
+        "deleted": 15,
+        "baseBlob": "345763eba397f14cd376b97f4b271cf57245d2f8",
+        "stagedBlob": "e619b3b4fa034769ed6736a209ec6405a669959c"
+      },
+      {
+        "path": "src/core/StandDownRegistry.ts",
+        "added": 33,
+        "deleted": 26,
+        "baseBlob": "5d73145cc255f6b5c5bcffe2ddd60d8fd116dd89",
+        "stagedBlob": "456a51805adc10552ddf7dc8f73f4d6766e386cc"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "fdf311d8d4f820e4a6e7556601ef54239cbb9b3d",
+        "stagedBlob": "086ba716c846cc6af1abad8ffbbc2973ea4234fc"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "7c3157a8a8dce41ffe849d2c31f835b8f9903526",
+        "stagedBlob": "7cab3d7f498a8ade5d640bbe30cde4909e81ad3f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 53,
+        "deleted": 21,
+        "baseBlob": "9601cf5e09b98ca365485e3d9a0d33facd610ef7",
+        "stagedBlob": "4cbc6b5b9c25c549d2d3917e76edc7333e11ec4a"
+      }
+    ]
+  }
+}
