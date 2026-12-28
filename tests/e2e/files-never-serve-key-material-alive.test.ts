@@ -102,6 +102,21 @@ describe('Files never serve key material — E2E lifecycle (feature is alive)', 
     expect(conv.status).toBe(200);
   });
 
+  it('a copy of the settings file is refused and not listed; an ordinary file beside it still serves', async () => {
+    const copies = ['config-backup-made-up.json', 'config.before-1234.json', 'state/config-pre-made-up.json'];
+    for (const name of [...copies, 'configuration-notes.md']) fs.writeFileSync(path.join(stateDir, name), PRIVATE_KEY_MARKER);
+    for (const name of copies) for (const route of ['/api/files/read', '/api/files/download', '/api/files/link']) {
+      const res = await request(app).get(route).query({ path: `.instar/${name}` }).set(auth());
+      expect(res.status, `${route} ${name}`).toBe(403);
+      expect(res.text ?? '').not.toContain(PRIVATE_KEY_MARKER);
+    }
+    const list = await request(app).get('/api/files/list').query({ path: '.instar' }).set(auth());
+    const names = list.body.entries.map((e: { name: string }) => e.name);
+    expect(names).toContain('configuration-notes.md');
+    expect(names.filter((n: string) => /^config[.-]/.test(n))).toEqual([]);
+    expect((await request(app).get('/api/files/read').query({ path: '.instar/configuration-notes.md' }).set(auth())).status).toBe(200);
+  });
+
   it('a fresh CLAUDE.md template carries the "Never served" row (Agent Awareness)', () => {
     const md = generateClaudeMd({ projectName: 'e2e', port: 4042 } as never);
     expect(md).toContain('**Never served**');

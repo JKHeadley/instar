@@ -170,6 +170,15 @@ async function askingMachine(o: AskerOpts): Promise<{ srv: Srv; meshCalls: MeshC
 }
 
 describe('signed pool reads between machines with different tokens', () => {
+  it('names a truncated signed session list while keeping the remote activity it did receive', async () => {
+    const server = await servingMachine({ verbs: 'new' });
+    const remote = { status: 'running', tmuxSession: 'river', conversationRef: 'telegram:71', telemetry: { lastActivity: '2026-12-01T09:00:00Z' } };
+    const a = await askingMachine({ server, meshSignedRead: async () => ({ ok: true, result: { ok: true, mode: 'list', sessions: [remote], truncated: true } }) });
+    const result = await a.get('/sessions?scope=pool');
+    expect(result.body.pool).toMatchObject({ truncated: [SERVER] });
+    expect(result.body.sessions).toMatchObject([{ conversationRef: remote.conversationRef, telemetry: remote.telemetry }]);
+  });
+
   it('transcript, list and pool history all succeed with via: signed, and nothing goes by bearer', async () => {
     const server = await servingMachine({ verbs: 'new' });
     const a = await askingMachine({ server });

@@ -212,6 +212,8 @@ describe('Project Momentum wait facet on a row (s12 §1)', () => {
     const key = proj().conversationKey;
     const card = (lane: string) => board([{ id: `wc_${lane}`, title: 'Choose the lamp colour', projectKey: key }], lane);
     const row = (over: Partial<CosProjectRow>, b = board([])) => composeProjects([proj({ doneDefinition: [], ...over })], b).projects[0] as ProjectRow;
+    expect(row({}, card('waiting-on-you'))).toMatchObject({ chatNeedsOwner: true });
+    expect(row({}, card('with-agent')).chatNeedsOwner).toBe(false);
     expect(row({}, card('done')).chatActivity).toBe('working');
     for (const lane of ['waiting-on-you', 'with-agent', 'waiting-on-others']) expect(row({}, card(lane)).chatActivity, lane).toBeNull();
     const list = (check: 'pass' | 'unknown'): Partial<CosProjectRow> => ({

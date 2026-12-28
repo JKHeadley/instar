@@ -125,6 +125,24 @@ export const KEY_MATERIAL_PATHS: readonly string[] = Object.freeze([
 ]);
 
 /**
+ * The settings file and every copy of it, in `.instar/` and `.instar/state/`: each can hold the agent's
+ * token. A copy is told by how its name BEGINS (`config.` or `config-`, a JSON file), so an ordinary
+ * `configuration-notes.md` or `state/github-monitor-config.json` is none. One list for the ignore rules,
+ * the automatic save, the state copy and the file routes. Paths from `.instar/`.
+ */
+export const SETTINGS_FILE_GLOBS: readonly string[] = Object.freeze(
+  ['config.*json*', 'config-*json*'].flatMap((name) => [name, `state/${name}`]),
+);
+/** The same as rules for `.instar/.gitignore`; the slash keeps them to the two folders. */
+export const SETTINGS_GITIGNORE_STATE: readonly string[] = Object.freeze(SETTINGS_FILE_GLOBS.map((p) => `/${p}`));
+/** The same as rules for the project's `.gitignore`. */
+export const SETTINGS_PROJECT_GLOBS: readonly string[] = Object.freeze(SETTINGS_FILE_GLOBS.map((p) => `.instar/${p}`));
+/** Whether a path from `.instar/` is the settings file or a copy of it. */
+export const isSettingsFile = (name: string): boolean => /^(state\/)?config[.-][^/]*json/i.test(name);
+/** The same for a path from the project's folder. */
+export const isProjectSettingsFile = (p: string): boolean => /^\.instar[\\/]/i.test(p) && isSettingsFile(p.slice('.instar/'.length).replace(/\\/g, '/'));
+
+/**
  * Concrete key FILES (not directories) whose inode a hard link elsewhere could
  * carry under an innocent name. `read`/`download` compare the opened
  * descriptor's device+inode against each of these when the descriptor

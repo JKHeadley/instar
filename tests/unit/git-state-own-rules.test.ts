@@ -9,12 +9,20 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GitStateManager } from '../../src/core/GitStateManager.js';
+import { DEFAULT_GITIGNORE, GitStateManager } from '../../src/core/GitStateManager.js';
 import { ensureGitignore } from '../../src/core/MachineIdentity.js';
+import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { realGitHubBackupSurface } from '../../src/recommended/githubBackup.js';
 
 const LOCAL = ['config.json', 'config.json.bak', 'machine/signing-key.pem', 'secrets/store.enc', 'state/.manifest-key', 'identity.json', 'memory.db'];
+/** Every form a copy of the settings file has been given. */
+const COPIES = [
+  'config.json.bak', 'config.json.bak-20260102', 'config.json.before-made-up', 'config.before-1234.json', 'config-backup-made-up.json', 'config.backup-made-up.json', 'config.bak.json', 'config.json~',
+  'state/config.json.bak', 'state/config.before-1234.json', 'state/config.before-made-up.json', 'state/config-pre-made-up.json',
+];
+/** Names that only look like one. */
+const NO_COPIES = ['configuration-notes.md', 'config-notes.md', 'skills/made-up/config-map.json', 'state/github-monitor-config.json', 'config-tools/docs.json'];
 const ELSEWHERE = 'https://example.invalid/made-up/copy.git';
 let root: string, dir: string, other: string;
 
@@ -53,6 +61,38 @@ function earlierCopy(): void {
   git(dir, 'commit', '-m', 'earlier');
 }
 
+describe('copies of the settings file', () => {
+  it('stay out of the state copy, and one added by force is refused', () => {
+    COPIES.concat(NO_COPIES).forEach((file) => put(file));
+    const manager = new GitStateManager(dir);
+    manager.init();
+    expect(saved()).toEqual(['.gitignore', 'AGENT.md', ...NO_COPIES.filter((f) => !f.startsWith('state/')).sort()]);
+    git(dir, 'add', '-f', ...COPIES);
+    expect(() => manager.commit('by force')).toThrow(/Nothing was committed: config/);
+    expect(git(dir, 'diff', '--cached', '--name-only')).toBe('');
+  });
+
+  it('that already lie in an existing agent\'s folder are not taken by a plain "git add -A" after the update', () => {
+    const home = path.join(root, 'agent');
+    const at = (file: string) => path.join(home, '.instar', file);
+    fs.mkdirSync(at('state'), { recursive: true });
+    fs.mkdirSync(at('skills/made-up'), { recursive: true });
+    fs.mkdirSync(at('config-tools'));
+    fs.writeFileSync(path.join(home, '.gitignore'), '.instar/config.json\n');
+    ['config.json', ...COPIES, ...NO_COPIES].forEach((file) => fs.writeFileSync(at(file), 'made up\n'));
+    git(home, 'init', '-q', '-b', 'main');
+    const migrator = new PostUpdateMigrator({ projectDir: home, stateDir: path.join(home, '.instar'), port: 4042, hasTelegram: false, projectName: 'made-up' });
+    const update = () => (migrator as unknown as { migrateSettingsCopiesGitignore?(r: unknown): void }).migrateSettingsCopiesGitignore?.({ upgraded: [], skipped: [], errors: [] });
+    update();
+    const rules = fs.readFileSync(path.join(home, '.gitignore'), 'utf8');
+    update();
+    expect(fs.readFileSync(path.join(home, '.gitignore'), 'utf8')).toBe(rules);
+    git(home, 'add', '-A');
+    expect(git(home, 'diff', '--cached', '--name-only').split('\n')).toEqual(['.gitignore', ...NO_COPIES.map((f) => `.instar/${f}`).sort()]);
+    expect(COPIES.every((file) => fs.existsSync(at(file)))).toBe(true);
+  });
+});
+
 describe('the state copy and its own ignore rules', () => {
   it.each(['instar git init', 'the recommended backup'])('an ignore file that is already there gets the missing rules: %s', (entrance) => {
     ensureGitignore(dir); // what an agent's folder is given when it is made: rules for the folder above
@@ -80,7 +120,7 @@ describe('the state copy and its own ignore rules', () => {
 
   it('a rule that takes a file back in stops the first commit, and every try after it, until it is gone', () => {
     const rules = path.join(dir, '.gitignore');
-    fs.writeFileSync(rules, 'config.json\nconfig.json*\n!config.json\n');
+    fs.writeFileSync(rules, `${DEFAULT_GITIGNORE}!config.json\n`); // written behind our own rules: the later line wins
     const manager = new GitStateManager(dir);
     expect(() => manager.init()).toThrow(/Nothing was committed: config\.json must stay on this machine/);
     expect(() => manager.commit('again')).toThrow(/Nothing was committed/);

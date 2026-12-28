@@ -16,6 +16,7 @@ import { KEY_MATERIAL_BACKUP_PREFIXES, PRIVATE_IMPORT_DIRECTORIES } from './keyM
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import type { AgentTrustProfile } from '../threadline/AgentTrustManager.js';
 import type { BackupSnapshot, BackupConfig } from './types.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { copyFileCloningLarge } from './cloneLargeFile.js';
@@ -25,6 +26,7 @@ import { mergeDefaults } from './mergeDefaults.js';
 import { resolveDevAgentGate } from './devAgentGate.js';
 
 const SNAPSHOT_ID_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{6}Z(-\d+)?$/;
+const TRUST_PROFILES = 'threadline/trust-profiles.json';
 const BLOCKED_FILES = new Set(['config.json', 'secrets', 'machine']);
 
 // Prefix-based blocklist with path.normalize().startsWith() semantics.
@@ -264,6 +266,7 @@ function isDeniedForBackup(relPath: string): boolean {
   // Case-folded: on a case-insensitive filesystem (macOS default) `Secrets/…` reaches
   // the same files as `secrets/…`.
   const folded = normalized.toLowerCase().split(path.sep).join('/');
+  if (path.basename(folded) === 'pairing-invites.json') return true;
   // Match the exact temporary names from IdentityStore.atomicWrite and
   // shadowSwapLock. Similar names can be ordinary user notes.
   if (/^(?:\.instar\/)?state\/identity-(?:owner|transaction\.json)(?:\.tmp\.[1-9]\d*\.[a-f0-9]{8})?$/.test(folded)) return true;
@@ -330,6 +333,69 @@ function resolveRestoreTarget(stateRoot: string, dest: string): string | null {
   }
 }
 
+// A snapshot cannot tell us about a later withdrawal. Only history and restrictions
+// come back. Keep old decisions separate from the fields read by live permission checks.
+function readRestrictedTrustProfiles(src: string): string {
+  type SavedProfile = AgentTrustProfile & { restoredEvidence?: unknown };
+  const { profiles } = JSON.parse(fs.readFileSync(src, 'utf8')) as { profiles: Record<string, SavedProfile> };
+  if (!profiles || typeof profiles !== 'object' || Array.isArray(profiles)) throw new Error('Invalid trust profiles in backup');
+  const fingerprints = new Set<string>();
+  const rows = Object.entries(profiles).map(([id, row]) => {
+    const { agent, fingerprint, history, blockedOperations, createdAt, updatedAt, restoredEvidence, ...decision } = row;
+    if (typeof agent !== 'string' || !history || typeof history !== 'object' || Array.isArray(history)
+        || !Array.isArray(blockedOperations) || !blockedOperations.every(op => typeof op === 'string')) {
+      throw new Error('Invalid trust history or blocks in backup');
+    }
+    if (fingerprint) {
+      const fp = fingerprint.toLowerCase();
+      if (fingerprints.has(fp)) throw new Error('Duplicate fingerprint in backup');
+      fingerprints.add(fp);
+    }
+    // The mark only takes effect for chat after a new invite pairing with this same key.
+    const { peerIdentityPub, encryptedSeenAt } = decision;
+    const marked = typeof encryptedSeenAt === 'string' && encryptedSeenAt && typeof peerIdentityPub === 'string'
+      && /^[0-9a-f]{64}$/.test(peerIdentityPub) && peerIdentityPub.slice(0, 32) === fingerprint;
+    return [id, {
+      agent, fingerprint, history, blockedOperations, createdAt, updatedAt,
+      level: 'untrusted', source: 'setup-default', allowedOperations: [],
+      restoredEvidence: decision.source === 'setup-default' && decision.level === 'untrusted'
+        ? restoredEvidence ?? decision : decision,
+      ...(marked ? { peerIdentityPub, encryptedSeenAt } : {}),
+    }];
+  });
+  return JSON.stringify({ profiles: Object.fromEntries(rows), updatedAt: new Date().toISOString() }, null, 2);
+}
+
+type RestoreResult = { trustCreated?: boolean; notRestored?: string[]; warning?: string };
+
+function skippedTrust(warning: string): RestoreResult {
+  console.warn(warning);
+  return { notRestored: [TRUST_PROFILES], warning };
+}
+
+function restoreTrustProfiles(src: string, dest: string): RestoreResult {
+  const local = 'This machine already has its own trust list. Saved blocks were skipped.';
+  if (fs.lstatSync(dest, { throwIfNoEntry: false })) return skippedTrust(local);
+  let data: string;
+  try {
+    data = readRestrictedTrustProfiles(src);
+  } catch {
+    return skippedTrust('The backup’s trust list could not be read. Saved blocks were skipped. The rest of the restore will continue.');
+  }
+  // Publish a complete file without replacing a local decision made during recovery.
+  const tmp = dest + '.tmp-' + crypto.randomUUID();
+  fs.writeFileSync(tmp, data, { flag: 'wx', mode: 0o600 });
+  try {
+    fs.linkSync(tmp, dest);
+    return { trustCreated: true };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    return skippedTrust(local);
+  } finally {
+    SafeFsExecutor.safeUnlinkSync(tmp, { operation: 'src/core/BackupManager.ts:restoreTrustProfiles' });
+  }
+}
+
 const DEFAULT_CONFIG: BackupConfig = {
   enabled: true,
   maxSnapshots: 20,
@@ -361,6 +427,7 @@ const DEFAULT_CONFIG: BackupConfig = {
     // The bulky per-thread `threadline/threads/*.log.jsonl` are EXCLUDED by design
     // (large, reconstructable via backfill; the symmetry surface flags any gap).
     'threadline/conversations.json',
+    TRUST_PROFILES,
     // Unified usage ledger: the slim snapshot (day rollups, bindings, checkpoints, open pairs).
     // The live database is rebuilt from it plus the source transcripts (docs/specs/unified-usage-ledger.md).
     'server-data/usage-ledger.snapshot.db',
@@ -759,6 +826,12 @@ export class BackupManager {
         if (!permitted) return;
         copyFileCloningLarge(permitted, dest);
       } catch (error) {
+        // Restore never writes over local trust, even if the pre-restore copy cannot read it.
+        const err = error as NodeJS.ErrnoException;
+        if (opts?.keep && key.toLowerCase() === TRUST_PROFILES && (err.code === 'EACCES' || err.code === 'EPERM')) {
+          console.warn('[BackupManager] Could not copy local trust profiles before restore. Keeping the local file untouched.');
+          return;
+        }
         if (goneDuringCopy(error)) return;
         throw error;
       }
@@ -1083,7 +1156,7 @@ export class BackupManager {
    * - Snapshot ID is invalid
    * - Manifest integrity check fails
    */
-  restoreSnapshot(id: string): void {
+  restoreSnapshot(id: string): RestoreResult {
     // Session guard — enforced at the method level, not just at call sites
     if (this.isSessionActive?.()) {
       throw new Error('Cannot restore while sessions are active. Stop all sessions first.');
@@ -1125,8 +1198,14 @@ export class BackupManager {
 
     // Restore files
     const restoreRoot = fs.realpathSync(this.stateDir);
+    let result: RestoreResult = {};
     let jobFilesBack = false;
-    for (const file of manifest.files) {
+    // Publish trust last so a later file copy cannot fail before the route gets the reload signal.
+    const isTrustFile = (file: string) => stagedKey(file).toLowerCase() === TRUST_PROFILES;
+    const files = manifest.files.filter(file => !isTrustFile(file));
+    const trustEntry = manifest.files.find(isTrustFile);
+    if (trustEntry) files.push(trustEntry);
+    for (const file of files) {
       // A PRE-fix snapshot (or one crafted on another machine) may carry
       // excluded per-machine state — apply the same three deny layers on the
       // way back in, not just at snapshot time (ACT-1201).
@@ -1141,7 +1220,12 @@ export class BackupManager {
       // policy, Files → Fences): a live symlink at the name, or at a folder above
       // it, must not carry the copy into a denied folder. Checked before mkdir,
       // which would otherwise create folders through the link.
+      const trustFile = file === trustEntry;
       const target = resolveRestoreTarget(restoreRoot, dest);
+      if (trustFile && (target === null || !isTrustFile(target))) {
+        result = skippedTrust('The local trust list path is unavailable. Saved blocks were skipped.');
+        continue;
+      }
       if (target === null || isDeniedForBackup(target)) {
         console.warn(`[BackupManager] Skipping file whose restore target is excluded: ${file}`);
         continue;
@@ -1155,6 +1239,10 @@ export class BackupManager {
       }
 
       fs.mkdirSync(path.dirname(dest), { recursive: true });
+      if (isTrustFile(target)) {
+        if (trustFile) result = restoreTrustProfiles(src, dest);
+        continue;
+      }
       fs.copyFileSync(src, dest);
       jobFilesBack ||= inJobFolder(file);
     }
@@ -1176,6 +1264,7 @@ export class BackupManager {
     } catch (err) {
       console.warn(`[BackupManager] Restore marker not written: ${err instanceof Error ? err.message : String(err)}`); // @silent-fallback-ok — the restore itself succeeded; only the follow-up check is skipped
     }
+    return result;
   }
 
   /**

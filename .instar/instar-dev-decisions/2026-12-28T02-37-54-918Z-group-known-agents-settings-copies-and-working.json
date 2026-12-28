@@ -1,0 +1,193 @@
+{
+  "ts": "2026-12-28T02:37:54.918Z",
+  "slug": "group-known-agents-settings-copies-and-working",
+  "headCommit": "11a158300c7094f84e2f323d9f338e8d49742546",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 14,
+  "loc": 241,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js",
+      "src/commands/backup.ts",
+      "src/commands/init.ts",
+      "src/core/BackupManager.ts",
+      "src/core/FileClassifier.ts",
+      "src/core/GitStateManager.ts",
+      "src/core/MachineIdentity.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/earlierBackup.ts",
+      "src/core/keyMaterialPaths.ts",
+      "src/server/fileRoutes.ts",
+      "src/server/routes.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 216,
+    "deletedLines": 25
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cfa19cfabf0583d6ebafa7997a0d906e584cde6617bdaa11f8ae794973ed55af",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The list of known agents enters the backup and gives no permission back, one shared rule names the copies of the settings file and the Inbox reads the list of sessions that is already there; no new setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T02-37-31-394Z-group-known-agents-settings-copies-and-working-7490817d.json",
+      "hash": "1f942d30ead82c9f7e045bbb8b17eb01cc5ad702",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-known-agents-settings-copies-and-working.md",
+      "hash": "24a3e3f48b42a1d223006ee62760b2cdbf93268d",
+      "stagedHash": "24a3e3f48b42a1d223006ee62760b2cdbf93268d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 186
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 590
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 909
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 28,
+        "deleted": 3,
+        "baseBlob": "ef3b4de9815525a634f6d450ceb336db342622fd",
+        "stagedBlob": "452545995a898e1ca7860ebd733830b9f9662624"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 27,
+        "deleted": 2,
+        "baseBlob": "b98978752a5eadc467a6ea6af452332639d282aa",
+        "stagedBlob": "299a27b90b01a3c4e88c443419d2151a2d8cf378"
+      },
+      {
+        "path": "src/commands/backup.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "1d1ed9bfcd9005b3536a2e08143ed0f9d3673b96",
+        "stagedBlob": "7ef03443a3c283506261bb499c0e59fd156b104b"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "62d12201be1608a76b5ddf6e6b98903ed80a4a03",
+        "stagedBlob": "b877631ca07fb7fa4b07de0d3f977fd7ea178576"
+      },
+      {
+        "path": "src/core/BackupManager.ts",
+        "added": 91,
+        "deleted": 2,
+        "baseBlob": "580684fb08ad9e4c5df8717d4d7969c63aa0e530",
+        "stagedBlob": "e34995245323fe1aa1716d7c52eb81e887f1804a"
+      },
+      {
+        "path": "src/core/FileClassifier.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "b2c3d12951dad0e00617723a3714c958a5ac071a",
+        "stagedBlob": "3b4b5bddab38e442113745617ab5f2909e4f0a7a"
+      },
+      {
+        "path": "src/core/GitStateManager.ts",
+        "added": 5,
+        "deleted": 4,
+        "baseBlob": "f49ad80dd8b76f60287dc840b4711b96411a3da0",
+        "stagedBlob": "03edd6b604f37959e9d4b172011045789701dc46"
+      },
+      {
+        "path": "src/core/MachineIdentity.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "5d275a974977c7e3afe7320b1d4fdc45a31992b2",
+        "stagedBlob": "a182f6114bc5a46fc39689ee743fcb139657ef11"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 14,
+        "deleted": 1,
+        "baseBlob": "c81b5e959cd8810950f8599cb8fca59558c9b06e",
+        "stagedBlob": "ba77622cfb6eb62a4f3204e7eaf1c7a24b7f3eea"
+      },
+      {
+        "path": "src/core/earlierBackup.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "efce95b5c523f408069379dd12be03d65397ccb6",
+        "stagedBlob": "db43ad543cd0934dc6d0401f13d29b9e61dbcd34"
+      },
+      {
+        "path": "src/core/keyMaterialPaths.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "2677da30ae591a2c21d0ae472b685143de60cd49",
+        "stagedBlob": "e6e7eb994b3491671493ec646613e454eeccde11"
+      },
+      {
+        "path": "src/server/fileRoutes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "7ca0086361ecfd99f7e0ea439939ccc1e2c82b3d",
+        "stagedBlob": "05a01626a1f3b69d25fd9a3251696f5e321be66c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 14,
+        "deleted": 3,
+        "baseBlob": "ec43afa6e2ce6a18086ae3971827ab4143dc822a",
+        "stagedBlob": "cec9c65ac3f9fa69d7c96bf1ffeeaabbeb46bc3e"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "d16d1b3c940b9c4685a21c19f86b14ca7ace6208",
+        "stagedBlob": "cdece4efc6989606f7813b0d830f3ca6874d714d"
+      }
+    ]
+  }
+}

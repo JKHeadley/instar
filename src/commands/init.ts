@@ -67,7 +67,7 @@ import { PRETOOL_LOOK_FILENAME } from '../core/PreToolLook.js';
 import { allocatePort, findFreePortFallback, registerAgent, validateAgentName } from '../core/AgentRegistry.js';
 import { defaultIdentity } from '../scaffold/bootstrap.js';
 import { MachineIdentityManager, ensureGitignore } from '../core/MachineIdentity.js';
-import { KEY_MATERIAL_GITIGNORE_STATE } from '../core/keyMaterialPaths.js';
+import { KEY_MATERIAL_GITIGNORE_STATE, SETTINGS_GITIGNORE_STATE } from '../core/keyMaterialPaths.js';
 import { OrgPolicyGateHooks } from '../core/OrgPolicyGateHooks.js';
 import { PostUpdateMigrator, CLEAR_SEED_SETTINGS_HOOK, LASTING_WORDS_SETTINGS_HOOKS, missingLastingWordsHooks, COMPACT_SESSION_START_TIMEOUT_SECONDS, POST_COMPACT_SETTINGS_HOOK, PRE_COMPACT_STEER_SETTINGS_HOOK } from '../core/PostUpdateMigrator.js';
 import { normalizeSkillFrontmatter } from '../core/skillCanonicalFrontmatter.js';
@@ -988,7 +988,7 @@ async function initExistingProject(options: InitOptions): Promise<void> {
   if (fs.existsSync(path.join(stateDir, '.git'))) {
     const ownIgnore = path.join(stateDir, '.gitignore');
     const lines = fs.existsSync(ownIgnore) ? fs.readFileSync(ownIgnore, 'utf-8').split(/\r?\n/) : [];
-    const missing = KEY_MATERIAL_GITIGNORE_STATE.filter((entry) => !lines.includes(entry));
+    const missing = [...KEY_MATERIAL_GITIGNORE_STATE, ...SETTINGS_GITIGNORE_STATE].filter((entry) => !lines.includes(entry));
     if (missing.length > 0) {
       fs.appendFileSync(ownIgnore, `\n# Keys of this machine\n${missing.join('\n')}\n`);
       console.log(pc.green('  Updated:') + ' .instar/.gitignore');

@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { KEY_MATERIAL_GITIGNORE_PROJECT } from './keyMaterialPaths.js';
+import { KEY_MATERIAL_GITIGNORE_PROJECT, SETTINGS_PROJECT_GLOBS } from './keyMaterialPaths.js';
 import type { MachineIdentity, MachineRegistry, MachineRegistryEntry, MachineRole, MachineCapability, MachineHardware, MachineReplacement, MeshEndpoint } from './types.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { assignNickname, deriveBaseNickname, isValidNickname } from './NicknameAssigner.js';
@@ -1137,6 +1137,8 @@ const GITIGNORE_ENTRIES = [
   '.instar/pairing/',
   '# Agent key material (a2a-single-agent-identity §5.3 — NEVER commit)',
   ...KEY_MATERIAL_GITIGNORE_PROJECT,
+  '# The settings file and its copies (they hold the agent token — NEVER commit)',
+  ...SETTINGS_PROJECT_GLOBS,
   '# Sandbox-safe worktrees (per-machine; multi-GB foreign-repo contents)',
   '.worktrees/',
   '# Judgment-call provenance rows (machine-local decision context — never commit)',

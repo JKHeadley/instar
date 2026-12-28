@@ -14,7 +14,7 @@ import { Router, type Request, type Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { IDENTITY_AUTO_ACCEPT_PROTECTED_PATHS, isRemoteIdentityAuthorityPath } from '../core/IdentityStore.js';
-import { KEY_MATERIAL_DYNAMIC_DIRS, KEY_MATERIAL_FILES, KEY_MATERIAL_NEVER_SERVED_PREFIXES, KEY_MATERIAL_ROOT_NAME_PREFIXES } from '../core/keyMaterialPaths.js';
+import { KEY_MATERIAL_DYNAMIC_DIRS, KEY_MATERIAL_FILES, KEY_MATERIAL_NEVER_SERVED_PREFIXES, KEY_MATERIAL_ROOT_NAME_PREFIXES, isProjectSettingsFile } from '../core/keyMaterialPaths.js';
 import type { InstarConfig, FileViewerConfig } from '../core/types.js';
 import { mergeDefaults } from '../core/mergeDefaults.js';
 import { refuseUnsupportedFields } from './refuseUnsupportedFields.js';
@@ -189,7 +189,7 @@ export function isNeverServed(relativePath: string): boolean {
   // Case-folded for the same reason as isNeverEditable (round-14 security): on
   // a case-insensitive filesystem a capitalised request reaches the same file.
   const normalized = path.normalize(relativePath).toLowerCase();
-  return isRemoteIdentityAuthorityPath(normalized) || NEVER_SERVED_PREFIXES.some(prefix => {
+  return isProjectSettingsFile(normalized) || isRemoteIdentityAuthorityPath(normalized) || NEVER_SERVED_PREFIXES.some(prefix => {
     const p = prefix.toLowerCase();
     return normalized.startsWith(p) || normalized === p.replace(/\/$/, '');
   });
