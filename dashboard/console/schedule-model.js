@@ -313,7 +313,10 @@ export function buildSchedulePage(res, now = Date.now(), opts = {}) {
     jobs = [...mine, ...pool.data.jobs.filter((j) => j && j.remote)];
     multi = (Number(p.peersQueried) || 0) > 0;
     // How long it has been out of reach and whether anything is fixing it (CMT-1541).
-    for (const f of (Array.isArray(p.failed) ? p.failed : [])) notes.push(`${unreachableSentence(verifiedDisplayName(names[f.machineId], f.machineId) || null, poolMachine({ machines: opts.poolMachines || [] }, f.machineId), f, now)} Its jobs are not shown.`);
+    for (const f of (Array.isArray(p.failed) ? p.failed : [])) {
+      const kept = jobs.some(j => j.remote && j.machineId === f.machineId);
+      notes.push(`${unreachableSentence(verifiedDisplayName(names[f.machineId], f.machineId) || null, poolMachine({ machines: opts.poolMachines || [] }, f.machineId), f, now)} ${kept ? 'Its last known jobs are shown.' : 'Its jobs are not shown.'}`);
+    }
     if (p.stale) notes.push('Other machines’ jobs are from the last reading; the server is shedding load.');
   } else if (pool && !pool.ok) notes.push(`Couldn't read other machines’ jobs: ${pool.reason}. Showing this machine only.`);
   if (!localJobs && !jobs.length) return { ok: false, reason: schedulerAbsent ? 'The scheduler is not running on this machine.' : 'The job list answered without jobs.' };
@@ -448,8 +451,9 @@ export function jobActions(job) {
 }
 
 /** The confirm sentence for the On/Off switch, or null when it is one tap (as today: only switching OFF high/critical asks). */
-export function toggleConfirm(job, enabled) {
+export function toggleConfirm(job, enabled, machine = null) {
   if (enabled) return null;
+  if (machine && job && (job.priority === 'critical' || job.priority === 'high')) return `Switch off ${job.name || job.slug} on ${machine}? It is a ${job.priority}-priority job.`;
   if (job && (job.priority === 'critical' || job.priority === 'high')) return `Switch off ${job.name || job.slug}? It is a ${job.priority}-priority job; nothing runs it until it is switched back on.`;
   return null;
 }
@@ -535,4 +539,18 @@ export function markText(m, now = Date.now()) {
   if (m.error) bits.push(m.error);
   if (m.trigger && m.trigger !== 'scheduled') bits.push(`started by ${String(m.trigger).replace(/[-_:]/g, ' ')}`);
   return bits.join(' · ');
+}
+
+
+/** Remote edits and deletes have no relay. A missing peer id must never fall back to a local write. */
+export function jobRequest(entry, action) {
+  const base = `/jobs/${encodeURIComponent(entry.job.slug)}`;
+  if (!['run', 'enable', 'disable'].includes(action)) return null;
+  if (entry.remote) return entry.machineId ? ['POST', `${base}/remote-action`, { machineId: entry.machineId, action }] : null;
+  return action === 'run' ? ['POST', `${base}/run`, {}] : ['PATCH', base, { enabled: action === 'enable' }];
+}
+
+export function switchWords(on, machine) {
+  if (machine) return `${on ? 'Enabled' : 'Off'} on ${machine}.`;
+  return on ? 'On. It runs on its schedule again.' : 'Off. Nothing runs it until it is switched back on.';
 }

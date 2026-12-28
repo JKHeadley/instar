@@ -124,7 +124,7 @@ describe('owned-repository routes', () => {
       expect(page.machines?.find((m) => m.id === target)?.repos[0].line).toContain('uncommitted changes not fully checked');
     }
     expect(res.body.machines.find((m: { machineId: string }) => m.machineId === 'm_laptop')?.repos[0].uncommittedComplete).toBe(false);
-    expect(res.body.couldNotRead.map((c: { machineId: string }) => c.machineId)).toEqual(['m_pc']);
+    expect(res.body.couldNotRead.map((c: { machineId: string }) => c.machineId).sort()).toEqual(['m_laptop', 'm_pc']);
     const keys = res.body.defects.map((d: { key: string }) => d.key).sort();
     expect(keys).toEqual(['repos:no-remote:m_laptop', 'repos:no-remote:m_studio', 'repos:unpushed:m_mini']);
     // A peer cannot inject a defect about another machine.

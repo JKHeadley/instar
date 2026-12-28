@@ -193,22 +193,19 @@ export class PoolPollCache {
     }
 
     // 4) Live fetch. Record in-flight so concurrent callers coalesce.
-    const p = (async () => {
-      const body = await fetcher();
-      // Cache only a SUCCESSFUL fetch (a thrown fetch never reaches here).
-      this.entries.set(key, { at: this.now(), body });
-      return body;
-    })();
+    const p = (async () => fetcher())();
     this.inflight.set(key, p);
     try {
       const body = (await p) as T;
+      // An invalidated fetch may finish after a write and even after its replacement.
+      if (this.inflight.get(key) === p) this.entries.set(key, { at: this.now(), body });
       this.stats.fetches++;
       return { body, stale: false, source: 'fetch' };
     } catch (err) {
       this.stats.errors++;
       throw err;
     } finally {
-      this.inflight.delete(key);
+      if (this.inflight.get(key) === p) this.inflight.delete(key);
     }
   }
 
@@ -236,7 +233,9 @@ export class PoolPollCache {
 
   /** Drop the cached entry for a (peer, route) — e.g. when a peer goes offline. */
   invalidate(peerMachineId: string, routePath: string): void {
-    this.entries.delete(`${peerMachineId}::${routePath}`);
+    const key = `${peerMachineId}::${routePath}`;
+    this.entries.delete(key);
+    this.inflight.delete(key);
   }
 
   /** Read-only observability snapshot for the `/pool/poll-cache` route. */

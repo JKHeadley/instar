@@ -1,3 +1,4 @@
+import { poolList } from './poolListRead.js';
 /**
  * GET /queue-pace — arrivals vs completions for every work queue (docs/specs/queue-pace.md).
  *
@@ -82,6 +83,7 @@ export function createQueuePaceRoutes(ctx: PaceCtx, timings: { peerTimeoutMs?: n
   const router = Router();
   const allowPoolBuild = createPoolBuildLimiter();
 
+  const pages = poolList<Record<string, unknown>>(PEER_TIMEOUT_MS);
   router.get('/queue-pace', async (req: Request, res: Response) => {
     if (!isQueuePaceEnabled(ctx.config)) {
       res.status(503).json({ error: 'queue pace is switched off on this agent (queuePace.enabled: false)' });
@@ -103,7 +105,9 @@ export function createQueuePaceRoutes(ctx: PaceCtx, timings: { peerTimeoutMs?: n
     const queues: Array<QueuePaceQueueView & { machine: string }> = local.queues.map((q) => withMachine(q, self.machine));
     const sources: Array<{ machine: string; machineId: string; ok: boolean; reason?: string }> = [{ machine: self.machine, machineId: self.machineId, ok: true }];
     let reportsPerDay = local.context.feedbackReportsPerDay;
+    let waiting = {};
     await poolFanOut(ctx, {
+      pages, waiting: req.query.waiting === '1', onWaiting: fields => { if (fields.waiting) waiting = { pool: fields }; },
       path: '/queue-pace?scope=local', peerTimeoutMs: PEER_TIMEOUT_MS, fanOutDeadlineMs: FAN_OUT_DEADLINE_MS, maxBytes: MAX_PEER_BYTES,
       accept: (body, p) => {
         if (body.schema !== QUEUE_PACE_SCHEMA || !Array.isArray(body.queues)) return 'invalid-body';
@@ -121,7 +125,7 @@ export function createQueuePaceRoutes(ctx: PaceCtx, timings: { peerTimeoutMs?: n
         sources.push(ok ? { machine, machineId: p.machineId, ok: true } : { machine, machineId: p.machineId, ok: false, reason });
       },
     });
-    res.json({ schema: QUEUE_PACE_SCHEMA, scope: 'pool', ...self, generatedAt: now, queues, context: { feedbackReportsPerDay: reportsPerDay }, sources });
+    res.json({ ...waiting, schema: QUEUE_PACE_SCHEMA, scope: 'pool', ...self, generatedAt: now, queues, context: { feedbackReportsPerDay: reportsPerDay }, sources });
   });
 
   return router;

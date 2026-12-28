@@ -52,6 +52,7 @@ describe('DEVICE_ALLOWLIST: session output and input', () => {
   it('the owner-only rules are exactly this named set (session screen + capacity, ops, plans and people, messages and insights, permissions screens, and Remote Desktop with Face ID, and machine care)', () => {
     // Each owner-only rule, named by one request it admits. A new owner-only route adds its line here.
     const named: Array<[string, string]> = [
+      ['GET', '/mobile/performance'],
       ['GET', '/sessions/a/output'],
       ['POST', '/sessions/a/input'],
       ['GET', '/mobile/chat/app/22222222-2222-4222-8222-222222222222/attachments'],

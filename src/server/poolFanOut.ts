@@ -1,3 +1,4 @@
+import { poolList, ListFailure } from './poolListRead.js';
 /**
  * poolFanOut — the bearer-auth pool fan-out shared by GET /queue-pace and GET /quota-pacing
  * (extracted from queuePaceRoutes.ts; docs/specs/quota-pacing-forecast.md §3).
@@ -19,6 +20,9 @@ export const POOL_FAN_OUT_LIMITS = { maxPeers: 16, batchSize: 4, buildsPerMinute
 export interface PoolFanOutOptions {
   /** Path (with query) each peer is asked, e.g. `/queue-pace?scope=local`. */
   path: string;
+  pages?: ReturnType<typeof poolList<Record<string, unknown>>>;
+  waiting?: boolean;
+  onWaiting?: (fields: ReturnType<typeof import('./conversationPeerPages.js').waitingFields>) => void;
   peerTimeoutMs: number;
   fanOutDeadlineMs: number;
   maxBytes: number;
@@ -32,28 +36,37 @@ export async function poolFanOut(ctx: FanOutCtx, opts: PoolFanOutOptions): Promi
   const peers = (ctx.resolvePeerUrls?.() ?? []).slice(0, POOL_FAN_OUT_LIMITS.maxPeers);
   const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
   const started = Date.now();
+  const read = opts.pages?.(peers, opts.waiting);
+  const failed: PoolPeer[] = [];
   for (let i = 0; i < peers.length; i += POOL_FAN_OUT_LIMITS.batchSize) {
     await Promise.all(peers.slice(i, i + POOL_FAN_OUT_LIMITS.batchSize).map(async (p) => {
-      const fail = (reason: string) => { opts.onResult(p, false, reason); };
+      const fail = (reason: string) => { failed.push(p); opts.onResult(p, false, reason); };
       if (Date.now() - started > opts.fanOutDeadlineMs) return fail('deadline');
-      if (!peerReadAllowed(p, opts.path, allow)) return fail('omitted-cap');
+      if (!peerReadAllowed(p, opts.path, allow)) { read?.forget(p.machineId); return fail('omitted-cap'); }
       try {
-        const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, opts.path, {
-          headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(opts.peerTimeoutMs),
-        });
-        if (r.status === 503 || r.status === 404) return fail(r.status === 503 ? 'off' : 'unsupported');
-        if (!r.ok) return fail('http-error');
-        const text = await r.text();
-        if (Buffer.byteLength(text) > opts.maxBytes) return fail('too-large');
-        const body = JSON.parse(text) as Record<string, unknown>;
+        const load = async () => {
+          const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, opts.path, {
+            headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(opts.peerTimeoutMs),
+          });
+          if (r.status === 503 || r.status === 404) throw new ListFailure(r.status === 503 ? 'off' : 'unsupported');
+          if (!r.ok) throw new ListFailure('http-error', r.status >= 500);
+          const text = await r.text();
+          if (Buffer.byteLength(text) > opts.maxBytes) throw new ListFailure('too-large');
+          return JSON.parse(text) as Record<string, unknown>;
+        };
+        let reason: string | undefined;
+        const body = read ? await read.read(p.machineId, opts.path, load, error => { reason = error; }, true) : await load();
+        if (!body) return fail(reason === 'timeout' ? 'deadline' : reason ?? 'unreachable');
         const refused = opts.accept(body, p);
         if (refused) return fail(refused);
+        if (reason) return fail(reason === 'timeout' ? 'deadline' : reason);
         opts.onResult(p, true);
       } catch (err) { // @silent-fallback-ok — the failure is a visible sources[] row naming the machine
-        fail(err instanceof Error && err.name === 'TimeoutError' ? 'deadline' : 'unreachable');
+        fail(err instanceof ListFailure ? err.message : err instanceof Error && err.name === 'TimeoutError' ? 'deadline' : 'unreachable');
       }
     }));
   }
+  if (read) opts.onWaiting?.(read.fields(failed));
 }
 
 /** The pool-build rate limit (12 per rolling minute), one counter per route. */

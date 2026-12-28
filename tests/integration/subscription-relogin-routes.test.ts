@@ -167,6 +167,26 @@ describe('/subscription-relogin routes', () => {
     expect(revoke).toHaveBeenCalledWith('mandate-1', 'consumed by subscription re-login');
   });
 
+  it('never restores an old repair or blocker from a missing machine', async () => {
+    let code = 200;
+    const other = express();
+    other.get('/subscription-relogin', (_req, res) => res.status(code).json({
+      enabled: true, episodes: [{ id: 'old-repair' }], blockers: [{ accountId: 'old', reason: 'waiting' }],
+    }));
+    const peer = await listen(other); extraServers.push(peer);
+    peerUrls = [{ machineId: 'machine-2', url: peer.url }];
+    const read = () => api('/subscription-relogin?scope=pool&waiting=1').then(({ body }) => body as {
+      episodes: unknown[]; blockers: unknown[]; pool: { failed: unknown[]; waiting: unknown[] };
+    });
+    expect((await read()).episodes).toContainEqual(expect.objectContaining({ id: 'old-repair' }));
+    code = 502;
+    const body = await read();
+    expect(body.episodes).not.toContainEqual(expect.objectContaining({ id: 'old-repair' }));
+    expect(body.blockers).not.toContainEqual(expect.objectContaining({ accountId: 'old' }));
+    expect(body.pool.failed).toMatchObject([{ machineId: 'machine-2' }]);
+    expect(body.pool.waiting).toEqual([{ machineId: 'machine-2', state: 'failed', rowsAt: null }]);
+  });
+
   it('merges machine-tagged peer episodes into the pool view', async () => {
     const peerApp = express();
     peerApp.get('/subscription-relogin', (_req, res) => res.json({ enabled: true, episodes: [

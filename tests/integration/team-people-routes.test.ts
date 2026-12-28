@@ -2,6 +2,7 @@
  * GET /team/people through the full HTTP pipeline. Spec: docs/specs/team-roles-and-access.md §3.10.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import http from 'node:http';
 import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,7 +15,7 @@ import type { InstarConfig } from '../../src/core/types.js';
 
 const token = 'team-people-agent-token';
 
-function boot(dir: string, people?: ReachablePeople) {
+function boot(dir: string, people?: ReachablePeople, url?: string) {
   const stateDir = path.join(dir, '.instar');
   fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
   fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
@@ -25,6 +26,7 @@ function boot(dir: string, people?: ReachablePeople) {
     scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], monitoring: {}, updates: {},
   } as unknown as InstarConfig;
   return new AgentServer({
+    resolvePeerUrls: () => url ? [{ machineId: 'm2', url, kind: 'lan' as const }] : [],
     config, state: new StateManager(stateDir), reachablePeople: people,
     sessionManager: {
       listRunningSessions: () => [], getSession: () => null,
@@ -72,6 +74,26 @@ describe('GET /team/people', () => {
     expect(privacy).toMatchObject({ on: false, action: 'turn-on-everywhere', requested: [] });
     expect(privacy.offOn).toHaveLength(1);
     for (const line of res.body.teamSwitches) expect(Object.keys(line).sort()).toEqual(['action', 'offOn', 'on', 'requested', 'setting']);
+  });
+
+  it('never brings back an earlier person or key when their machine fails', async () => {
+    let code = 200;
+    const peer = http.createServer((_req, res) => {
+      res.writeHead(code);
+      res.end(JSON.stringify({ people: [{ name: 'Jo', key: 'guest-7' }], observedKeys: ['guest-7'] }));
+    });
+    await new Promise<void>(resolve => { peer.listen(0, '127.0.0.1', () => resolve()); });
+    try {
+      const withPeer = boot(fs.mkdtempSync(path.join(dir, 'peer-')), people, `http://127.0.0.1:${(peer.address() as { port: number }).port}`);
+      const read = () => request(withPeer).get('/team/people?scope=pool&waiting=1').set('Authorization', `Bearer ${token}`);
+      expect((await read()).body.observedKeys).toContain('guest-7');
+      code = 502;
+      const { body } = await read();
+      expect(body.people.map((p: { key: string }) => p.key)).not.toContain('guest-7');
+      expect(body.observedKeys).not.toContain('guest-7');
+      expect(body.pool.failed).toMatchObject([{ machineId: 'm2' }]);
+      expect(body.pool.waiting).toEqual([{ machineId: 'm2', state: 'failed', rowsAt: null }]);
+    } finally { peer.closeAllConnections(); await new Promise(resolve => peer.close(resolve)); }
   });
 
   it('a pool read with no peers is complete', async () => {

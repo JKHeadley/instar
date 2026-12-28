@@ -2769,6 +2769,8 @@ export interface DeviceRule { method: string; re: RegExp; statuses: ReadonlySet<
  * approval, introducers, session control, push, attention — stays closed to browsers.
  */
 const BROWSER_ROUTES: ReadonlyArray<[string, string]> = [
+  ['POST', /^\/mobile\/performance$/.source],
+  ['GET', /^\/mobile\/performance$/.source],
   ['GET', /^\/mobile\/device$/.source],
   ['POST', /^\/mobile\/device\/confirm$/.source],
   ['POST', /^\/mobile\/devices\/[^/]+\/revoke$/.source],
@@ -2818,6 +2820,7 @@ const TEAM_ROUTE_TIERS: ReadonlyArray<[string, RegExp, Tier]> = [
   ['GET', /^\/mobile\/agent-link\/identity$/, 'guest'],
   ['GET', /^\/mobile\/device$/, 'guest'],
   ['POST', /^\/mobile\/device\/confirm$/, 'guest'],
+  ['POST', /^\/mobile\/performance$/, 'guest'],
   ['POST', /^\/mobile\/device\/push$/, 'guest'],
   ['POST', /^\/mobile\/device\/presence-key$/, 'guest'],
   ['POST', /^\/mobile\/devices\/[^/]+\/revoke$/, 'guest'],
@@ -3093,6 +3096,8 @@ export const DEVICE_ALLOWLIST: DeviceRule[] = (() => {
     // reads the name with its case kept.
     { method: 'GET', re: /^\/sessions\/[a-z0-9_-]{1,200}\/output$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 90, bucket: 'session-output' },
     { method: 'POST', re: /^\/sessions\/[a-z0-9_-]{1,200}\/input$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 12, bucket: 'session-input' },
+    { method: 'POST', re: /^\/mobile\/performance$/, statuses: active, body: 'json', ownBucket: 60, bucket: 'performance-write' },
+    { method: 'GET', re: /^\/mobile\/performance$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 10, bucket: 'performance-read' },
     // Native Accounts, What thinking costs and Resource usage (docs/specs/mobile-native-capacity-screens.md):
     // read-only trimmed summaries, owner phones only. One shared bucket of their own, so pulling to
     // refresh never uses up the chat list's read allowance and cannot multiply peer reads.
@@ -3430,6 +3435,7 @@ export function deviceAuthenticator(svc: MobilePairingService) {
     }
     (req as unknown as { instarPrincipal: Principal }).instarPrincipal = { kind: 'device', deviceId: v.deviceId };
     (req as unknown as { instarDeviceAdmissionIdentity: MobileDeviceAdmissionIdentity | null }).instarDeviceAdmissionIdentity = admittedIdentity;
+    if (rec?.deviceKind === 'computer' || rec?.localBinding) (req as unknown as { instarDeviceKind: 'computer' }).instarDeviceKind = 'computer';
     if (rec && isBrowserDevice(rec)) {
       // The wording a send uses (💻, "from the dashboard") follows the signing device's kind (§4.7).
       (req as unknown as { instarDeviceClient: 'browser' }).instarDeviceClient = 'browser';

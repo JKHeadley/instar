@@ -494,7 +494,9 @@ import { BurnVerifier } from '../monitoring/BurnVerifier.js';
 import { LlmRateGate } from '../monitoring/LlmRateGate.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { AuthCallerRecord, collectRouteHeads } from './authCallerRecord.js';
-import { RouteStartRecord, RouteTemplateIndex, buildRouteTemplateIndex } from '../monitoring/RouteStartRecord.js';
+import { RouteStartRecord, RouteTemplateIndex, buildRouteTemplateIndex, routePattern } from '../monitoring/RouteStartRecord.js';
+import { MobilePerformance } from '../monitoring/MobilePerformance.js';
+import { APP_WAITS_DIR, AppWaitRecord, appWaitCaller, isAppPath } from '../monitoring/AppWaitRecord.js';
 import { PlatformMediaForSession, getPlatformMediaForSession, setPlatformMediaForSession } from '../core/platformMediaForSession.js';
 import { telegramDownloadDirs } from './forwardedInboundMedia.js';
 import { CapabilityRegistryReceiver, setActiveCapabilityRegistryReceiver } from '../core/CapabilityRegistry.js';
@@ -604,6 +606,8 @@ export class AgentServer {
   private projectAppOriginDeps: ProjectAppOriginDeps = { knownHttpsHosts: () => [] };
   private server: Server | null = null;
   private routeStartRecord: RouteStartRecord | null = null;
+  private performanceExpiry?: NodeJS.Timeout;
+  private appWaits: AppWaitRecord | null = null;
   private wsManager: WebSocketManager | null = null;
   private config: InstarConfig;
   /** Mobile pairing links (docs/specs/mobile-pairing-link.md). */
@@ -2299,23 +2303,34 @@ export class AgentServer {
         reason,
         impact: 'A stall on this machine cannot be matched to the route that began it from outside the server',
       });
+      // Pages whose path segment is the credential: nothing after the prefix is ever written.
+      const capabilityPrefixes = [...PRE_AUTH_PAGE_PREFIXES, '/view/'];
       const record = new RouteStartRecord({
         dir: path.join(options.config.stateDir, 'state'),
-        // Pages whose path segment is the credential: nothing after the prefix is ever written.
-        capabilityPrefixes: [...PRE_AUTH_PAGE_PREFIXES, '/view/'],
+        capabilityPrefixes,
         routeIndex: currentRouteIndex,
         onFailure: (error) => report(error instanceof Error ? error.message : String(error)),
         onStall: (info) => report(`a write to state/route-starts.log has been outstanding ${Math.round(info.outstandingMs)} ms (${info.inFlight} in flight, ${info.queued} queued); the state disk may be stalled`),
       });
       this.routeStartRecord = record;
+      // The same measurement, summed by the hour for the routes the apps use (AppWaitRecord.ts).
+      const appWaits = this.appWaits = new AppWaitRecord(path.join(options.config.stateDir, 'state', APP_WAITS_DIR));
       this.app.use((req, res, next) => {
         const started = performance.now();
         // req.path: the parsed path that auth and the router use (an absolute-form URL keeps its host in req.url).
         const id = record.start(req.method, req.path);
-        if (id) {
+        const appPath = isAppPath(req.path) ? req.path : null; // read now: a nested router shortens req.path
+        if (id || appPath) {
           let done = false;
-          res.once('finish', () => { if (!done) { done = true; record.finish(id, res.statusCode, performance.now() - started); } });
-          res.once('close', () => { if (!done) { done = true; record.finish(id, 'closed', performance.now() - started); } });
+          const end = (detail: number | 'closed') => {
+            if (done) return;
+            done = true;
+            const ms = performance.now() - started;
+            if (id) record.finish(id, detail, ms);
+            if (appPath) appWaits.note({ pattern: routePattern(req.method, appPath, capabilityPrefixes, currentRouteIndex()), caller: appWaitCaller(req, res), ms, hungUp: detail === 'closed', contentType: res.getHeader('content-type') });
+          };
+          res.once('finish', () => end(res.statusCode));
+          res.once('close', () => end('closed'));
         }
         next();
       });
@@ -7225,6 +7240,17 @@ export class AgentServer {
         },
         { ...cadenceRaw, enabled: true },
       ) : null);
+    const performanceReports = new MobilePerformance(options.config.stateDir);
+    const expireReports = () => {
+      void performanceReports.expire().catch(() => DegradationReporter.getInstance().noteInMemory({
+        feature: 'MobilePerformance', primary: 'Remove app timing reports after thirty days',
+        fallback: 'Retry at the next hourly cleanup', reason: 'Could not clean the timing folder',
+        impact: 'Older app timing files may remain on disk',
+      }));
+    };
+    expireReports();
+    this.performanceExpiry = setInterval(expireReports, 3600000);
+    this.performanceExpiry.unref();
     const routeCtx: import('./routes.js').RouteContext = {
       needsChiefOfStaffHeaders: (origin) => ({ [needsOriginHeader]: needsOriginTokens[origin] }),
       currentPolling: options.currentPolling,
@@ -7439,6 +7465,8 @@ export class AgentServer {
         ? options.codexLiveUsageReader
         : buildCodexLiveUsageReader(this.config.subscriptionPool),
       featureMetricsLedger: this.featureMetricsLedger,
+      mobilePerformance: performanceReports,
+      appWaits: this.appWaits,
       blockerLifecycleService: this.blockerLifecycleService,
       benchmarkDivergenceAnalyzer: this.benchmarkDivergenceAnalyzer,
       routingPriceAuthority: this.routingPriceAuthority,
@@ -11437,8 +11465,10 @@ export class AgentServer {
 
   async stop(): Promise<void> {
     try { this.authCallerRecord?.stop(); } catch { /* @silent-fallback-ok: a last flush never blocks shutdown */ }
+    clearInterval(this.performanceExpiry);
     this.routeStartRecord?.close();
     this.routeStartRecord = null;
+    await this.appWaits?.close();
     this.conversationGraphCosTreeImport?.stop();
     (await import('../intentAlignment/runtime.js')).getIntentAlignmentRuntime()?.stop();
     await this.historyAcquisitionWorker?.close();
