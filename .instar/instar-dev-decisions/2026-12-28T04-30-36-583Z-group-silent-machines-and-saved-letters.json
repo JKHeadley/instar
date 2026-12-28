@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-28T04:30:36.583Z",
+  "slug": "group-silent-machines-and-saved-letters",
+  "headCommit": "0762dabf5b51f29b63e5860679b94c6f7c062e4d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 360,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/MessageStore.ts",
+      "src/server/conversationPeerPages.ts",
+      "src/server/mobileConversationSearchRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 241,
+    "deletedLines": 119
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "be7a6091e0632ae2744b02c9bdd52e8fe9bea918653ff87c2609e3f0ac1eb88b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three files of the session list and the search and one file that saves messages between agents; no new setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T04-30-03-228Z-group-silent-machines-and-saved-letters-9fd6f925.json",
+      "hash": "4a3aed5fbd4d7bb6915b745d89f990c96eb8a0be",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-silent-machines-and-saved-letters.md",
+      "hash": "b175becb48c49fa2ec3eef7dd0ca05ee93dc9985",
+      "stagedHash": "b175becb48c49fa2ec3eef7dd0ca05ee93dc9985"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 165
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/MessageStore.ts",
+        "added": 167,
+        "deleted": 68,
+        "baseBlob": "6bfbfe6a527d02b671919b5caccae542773ca778",
+        "stagedBlob": "b4eb362191ab6e5801577ad14d821124c29e0bf9"
+      },
+      {
+        "path": "src/server/conversationPeerPages.ts",
+        "added": 17,
+        "deleted": 13,
+        "baseBlob": "589ec10adbbf80e3fe359b5b848341eb4cc02b07",
+        "stagedBlob": "ea8d1ba038780c65fcb8e9758d76e6cd5863550c"
+      },
+      {
+        "path": "src/server/mobileConversationSearchRoutes.ts",
+        "added": 32,
+        "deleted": 20,
+        "baseBlob": "8c0fdb7ba799a7b1a3b796c5fe25231c4c92eeff",
+        "stagedBlob": "74ecba231f40c0ae8c7d099bb9ba67dad0e7b70b"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 25,
+        "deleted": 18,
+        "baseBlob": "417e07cf5fd8e8d8632498c71b5218ba2d9c1999",
+        "stagedBlob": "af699a846e53623e8f9312939ce0c77db4ef46eb"
+      }
+    ]
+  }
+}

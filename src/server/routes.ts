@@ -14597,6 +14597,8 @@ export function createRoutes(ctx: RouteContext): Router {
     return null;
   };
 
+  /** How long each machine is waited for in the list over all machines. No row is kept: other parts of the server decide by this list. */
+  const sessionWaits = new ConversationPeerPages<{ via: 'signed' | 'bearer'; list: Record<string, unknown>[] }>({ maxPages: 0, maxBytes: 0, waitMs: 5000 });
   router.get('/sessions', async (req, res) => {
     const status = req.query.status as string | undefined;
     const validStatuses = ['starting', 'running', 'completed', 'failed', 'killed'];
@@ -14715,14 +14717,16 @@ export function createRoutes(ctx: RouteContext): Router {
       const peerQuery = includeAll ? '?include=all' : explicitStatus ? `?status=${explicitStatus}` : '';
       const listVia: Record<string, 'signed' | 'bearer'> = {};
       const listAsleep: Array<Record<string, unknown>> = [];
+      const sessionParts: PeerPart<unknown>[] = [];
+      sessionWaits.retain(peers.map(p => p.machineId));
       await Promise.all(peers.map(async (p) => {
-        try {
+        const part = await sessionWaits.read(p.machineId, peerQuery, async (limitMs): Promise<PeerAnswer<{ via: 'signed' | 'bearer'; list: Record<string, unknown>[] }>> => {
           // native-conversation-any-machine-access §3d: the peer's own list over the signed mesh
           // first; the bearer hop only on a definite "cannot serve", never after a timeout.
           const listCommand = { type: 'session-transcript-pull' as const, mode: 'list' as const, ...(includeAll ? { include: 'all' as const } : explicitStatus ? { status: explicitStatus } : {}) };
           const outcome = await signedThenBearer<Record<string, unknown>[] | { httpStatus: number }>({
             machineId: p.machineId, kind: 'list', peerVersion: peerVersionOf(p.machineId), capability: signedReads, versionFloor: versionFloorOf(p.machineId), onFallbackRefused: onSignedReadFallbackRefused(p.machineId, 'list'),
-            signed: ctx.meshSignedRead ? () => ctx.meshSignedRead!(p.machineId, listCommand, 5000) : null,
+            signed: ctx.meshSignedRead ? () => ctx.meshSignedRead!(p.machineId, listCommand, limitMs) : null,
             accept: (result) => {
               const b = result as { ok?: unknown; sessions?: unknown; reason?: unknown } | null;
               return b && b.ok === true && Array.isArray(b.sessions) ? b.sessions as Record<string, unknown>[] : String(b?.reason ?? 'refused');
@@ -14730,27 +14734,29 @@ export function createRoutes(ctx: RouteContext): Router {
             bearer: async () => {
               const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/sessions${peerQuery}`, {
                 headers: { Authorization: `Bearer ${ctx.config.authToken}` },
-                signal: AbortSignal.timeout(5000),
+                signal: AbortSignal.timeout(limitMs),
               });
               if (!r.ok) return { httpStatus: r.status };
               return (await r.json()) as Record<string, unknown>[];
             },
           });
-          if (outcome.via === null) {
-            failed.push({ machineId: p.machineId, error: outcome.error });
-            peerFetchReason.set(p.machineId, 'error');
-            const a = asleepEntry(p.machineId, outcome.error, outcome.unreachable).machine;
-            if (a) listAsleep.push(a as Record<string, unknown>);
-            return;
-          }
-          if (!Array.isArray(outcome.value)) {
-            const status = outcome.value.httpStatus;
-            failed.push({ machineId: p.machineId, error: `HTTP ${status}` });
-            peerFetchReason.set(p.machineId, status === 401 || status === 403 ? 'unauthorized' : 'error');
-            return;
-          }
-          listVia[p.machineId] = outcome.via;
-          const list = outcome.value;
+          if (outcome.via === null) return { kind: 'failed', reason: outcome.error, silent: outcome.unreachable, unreachable: outcome.unreachable };
+          if (!Array.isArray(outcome.value)) return { kind: 'failed', reason: `HTTP ${outcome.value.httpStatus}`, silent: outcome.value.httpStatus >= 500, httpStatus: outcome.value.httpStatus, unreachable: false };
+          return { kind: 'page', value: { via: outcome.via, list: outcome.value }, bytes: 0 };
+        });
+        if (!('fresh' in part)) {
+          failed.push({ machineId: p.machineId, error: part.reason });
+          sessionParts.push(part);
+          const status = part.failure?.httpStatus;
+          peerFetchReason.set(p.machineId, status === 401 || status === 403 ? 'unauthorized' : part.reason === 'deadline' ? 'timeout' : 'error');
+          const a = asleepEntry(p.machineId, part.reason, part.failure?.unreachable ?? true).machine;
+          if (a) listAsleep.push(a as Record<string, unknown>);
+          return;
+        }
+        if (part.fresh.kind !== 'page') return;
+        try {
+          const { via, list } = part.fresh.value;
+          listVia[p.machineId] = via;
           peerFetchReason.set(p.machineId, null);
           const nickname = ctx.machinePoolRegistry?.getCapacity(p.machineId)?.nickname ?? null;
           for (const s of list) {
@@ -14939,6 +14945,7 @@ export function createRoutes(ctx: RouteContext): Router {
           failed,
           // native-conversation-any-machine-access §3d item 5: how each machine was read, and any
           // machine that did not answer, named with its last-seen time.
+          ...(req.query.waiting === '1' ? waitingFields(sessionParts) : {}),
           via: listVia,
           asleepOrUnreachable: listAsleep,
           // WS4.2: every registered machine with its session count and, when

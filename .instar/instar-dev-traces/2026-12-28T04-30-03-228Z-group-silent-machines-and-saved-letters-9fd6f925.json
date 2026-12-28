@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-silent-machines-and-saved-letters",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T04:30:03.228Z",
+  "artifactPath": "upgrades/side-effects/group-silent-machines-and-saved-letters.md",
+  "artifactSha256": "0a2985ebf12a1e91d4f9d7b00bf5d911c69fb5a5a9aae4dde0b01f2b1bfcda74",
+  "coveredFiles": [
+    "src/messaging/MessageStore.ts",
+    "src/server/conversationPeerPages.ts",
+    "src/server/mobileConversationSearchRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/sessions-pool-scope-lifecycle.test.ts",
+    "tests/integration/conversation-search.test.ts",
+    "tests/integration/sessions-pool-scope.test.ts",
+    "tests/unit/conversation-peer-pages.test.ts",
+    "tests/unit/message-store-start-pass.test.ts",
+    "tests/unit/message-store.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three files of the session list and the search and one file that saves messages between agents; no new setting.",
+  "eli16Path": "upgrades/side-effects/silent-machines-and-saved-letters.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-silent-machines-and-saved-letters.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "be7a6091e0632ae2744b02c9bdd52e8fe9bea918653ff87c2609e3f0ac1eb88b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T04:30:04.110Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
