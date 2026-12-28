@@ -3,6 +3,7 @@
  * the boot-time TCC-protected path detection + /guards row (see the
  * TccProtectedPathGuard block beside the worktree detector).
  */
+import { NativeModuleHealer } from '../memory/NativeModuleHealer.js';
 import { unixSocketPath } from '../core/unixSocketPath.js';
 import { createPoolRouteGetHandler } from '../core/poolRouteGet.js';
 import { applyDiskStewardAck, applyDiskStewardPrune } from '../server/diskStewardRoutes.js';
@@ -5525,6 +5526,8 @@ function setupServerLog(stateDir: string): void {
 
 export async function startServer(options: StartOptions): Promise<void> {
   const config = loadConfig(options.dir);
+  // Before the first database is opened: the repair must know which agent is starting.
+  NativeModuleHealer.configure({ stateDir: config.stateDir });
   // Sync-call recorder: names every synchronous child process (execFileSync/spawnSync/execSync)
   // that holds the event loop >= 250 ms — command basename, duration, caller — in
   // logs/sync-calls.jsonl. Installed first so every later subsystem's calls are covered. Signal only.
