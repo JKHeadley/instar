@@ -14,7 +14,7 @@
 import crypto from 'node:crypto';
 import {
   type UnionEntry, type PairState, type PinView, type PinAct, type PinPlatform, type AnswerVia,
-  foldPairs, foldPins, nextPinAction, pinUncertain, pinOutOfDate, builtinApp, BUILTIN_APPS,
+  foldPairs, foldPins, nextPinAction, pinUncertain, pinOutOfDate, builtinApp, builtinRoute, BUILTIN_APPS,
   buildOffer, buildAnswer, buildPinEvent, offerKey, APP_REF_RE, CUSTOM_APP_REF_RE, OFFER_RECORD_MAX_BYTES,
 } from '../core/ProjectAppStore.js';
 import type { HlcTimestamp } from '../core/HybridLogicalClock.js';
@@ -23,7 +23,7 @@ type Build = (hlc: HlcTimestamp, origin: string, observed?: HlcTimestamp) => Rec
 
 export interface PinPlatformOps {
   /** Send the link message; resolves to the platform message id, or null when the send was held/quiet. */
-  send(conversationKey: string, text: string): Promise<string | null>;
+  send(conversationKey: string, text: string, appRef: string): Promise<string | null>;
   pin(conversationKey: string, messageId: string, pinned: boolean): Promise<void>;
   /** Edit a message's text in place. `missing` = the message is gone; other failures throw. */
   edit(conversationKey: string, messageId: string, text: string): Promise<'edited' | 'not-modified' | 'missing'>;
@@ -117,8 +117,8 @@ export interface ProjectAppsRuntimeDeps {
   /** The agent's stable public address, best first; null when there is none. */
   publicBase: () => string | null;
   platformFor: (conversationKey: string) => { platform: PinPlatform; ops: PinPlatformOps } | null;
-  /** The summary for a builtin app; never awaited on the read path. */
-  builtinSummary: (appId: string) => BuiltinSummary;
+  /** The summary for a builtin app on one project; never awaited on the read path. */
+  builtinSummary: (appId: string, conversationKey: string) => BuiltinSummary;
   /** Whether the feature behind a builtin app is on (an off feature cannot be offered). */
   builtinAvailable: (appId: string) => boolean;
   /**
@@ -127,6 +127,8 @@ export interface ProjectAppsRuntimeDeps {
    * Absent ⇒ custom apps are not available on this build.
    */
   customApp?: (appRef: string) => { appId: string; title: string; conversationKey: string; specOk: boolean; summary?: BuiltinSummary; runState?: CustomAppRunState } | null;
+  /** The refs of the custom apps written for one project (part 2). Absent: none. */
+  customAppsOf?: (conversationKey: string) => string[];
   log?: (entry: Record<string, unknown>) => void;
 }
 
@@ -200,7 +202,36 @@ export class ProjectAppsRuntime {
   }
 
   private pair(ck: string, ref: string): PairState | undefined {
-    return this.load().pairs.get(`${ck}\u0000${ref}`);
+    const p = this.load().pairs.get(`${ck}\u0000${ref}`);
+    return this.attachedByDefault(ck, ref, p) ? this.asAttached(ck, ref, p) : p;
+  }
+
+  /**
+   * On a project without an owner's attach: the page every project has, and a custom app whose version the owner approved
+   * on their phone (that approval is their yes). Any answer of the owner on this app decides instead. Read on every call,
+   * never cached: an approval arrives in another record kind, so the cached fold would not see it.
+   */
+  private attachedByDefault(ck: string, ref: string, p: PairState | undefined): boolean {
+    if (p?.ownerAnswer) return false;
+    const b = builtinApp(ref);
+    if (b) return b.perProject === true && this.d.builtinAvailable(b.id);
+    const c = this.custom(ref);
+    return !!c && c.conversationKey === ck && c.runState === 'served';
+  }
+
+  private asAttached(ck: string, ref: string, p: PairState | undefined): PairState {
+    return { ...(p ?? { conversationKey: ck, appRef: ref, offer: null, ownerAnswer: null, attachedAt: null, answers: [] }), state: 'attached', offerBlocked: true };
+  }
+
+  /** One project's pairs, with the apps it has by default. */
+  private pairsOf(ck: string): PairState[] {
+    const own = new Map([...this.load().pairs.values()].filter((p) => p.conversationKey === ck).map((p) => [p.appRef, p]));
+    let custom: string[] = [];
+    try { custom = this.d.customAppsOf?.(ck) ?? []; } catch { custom = []; } // @silent-fallback-ok — unreadable custom apps are hidden, never shown wrong
+    for (const ref of [...BUILTIN_APPS.map((b) => `builtin:${b.id}`), ...custom]) {
+      if (this.attachedByDefault(ck, ref, own.get(ref))) own.set(ref, this.asAttached(ck, ref, own.get(ref)));
+    }
+    return [...own.values()];
   }
 
   private titleOf(ref: string): string { return builtinApp(ref)?.title ?? this.custom(ref)?.title ?? ref; }
@@ -220,19 +251,19 @@ export class ProjectAppsRuntime {
   /** The Work read's per-project fields (spec §3.3). */
   view(conversationKey: string): ProjectAppsView {
     const { union, pairs } = this.load();
-    const mine = [...pairs.values()].filter((p) => p.conversationKey === conversationKey && this.visible(conversationKey, p.appRef));
+    const mine = this.pairsOf(conversationKey).filter((p) => this.visible(conversationKey, p.appRef));
     const base = this.d.publicBase();
     const apps: ProjectAppRow[] = mine.filter((p) => p.state === 'attached')
       .sort((a, b) => String(b.attachedAt).localeCompare(String(a.attachedAt)))
       .map((p) => {
         const b = builtinApp(p.appRef);
         const c = b ? null : this.custom(p.appRef);
-        const s: BuiltinSummary = b ? this.d.builtinSummary(b.id) : c ? (c.summary ?? { state: 'pending' }) : { state: 'unreadable' as const, why: 'This app is not available on this machine.' };
+        const s: BuiltinSummary = b ? this.d.builtinSummary(b.id, conversationKey) : c ? (c.summary ?? { state: 'pending' }) : { state: 'unreadable' as const, why: 'This app is not available on this machine.' };
         const pins = foldPins(union, conversationKey, p.appRef);
         const platform = this.d.platformFor(conversationKey)?.platform;
         return {
-          appRef: p.appRef, title: this.titleOf(p.appRef), openHref: b?.consoleRoute ?? (c ? `/dashboard/project-app/?app=${c.appId}` : '#/work/board'),
-          ...(b ? { nativeScreen: b.nativeScreen } : {}),
+          appRef: p.appRef, title: this.titleOf(p.appRef), openHref: b ? builtinRoute(b, conversationKey) : (c ? `/dashboard/project-app/?app=${c.appId}` : '#/work/board'),
+          ...(b?.nativeScreen ? { nativeScreen: b.nativeScreen } : {}),
           summary: s.state === 'ok' && s.headline && s.asOf ? { headline: s.headline, counts: s.counts ?? [], ...(s.moreCounts?.length ? { moreCounts: s.moreCounts } : {}), asOf: s.asOf } : null,
           ...(c?.runState ? { state: c.runState } : {}),
           summaryState: s.state, ...(s.why ? { summaryWhy: s.why } : {}), ...(s.action ? { summaryAction: s.action } : {}),
@@ -242,7 +273,7 @@ export class ProjectAppsRuntime {
     const offers = mine.filter((p) => p.state === 'offered' && p.offer).map((p) => ({ appRef: p.appRef, title: this.titleOf(p.appRef), why: p.offer!.why, at: p.offer!.at }));
     const answers = mine.flatMap((p) => p.answers.map((a) => ({ appRef: p.appRef, ...a }))).sort((x, y) => y.at.localeCompare(x.at)).slice(0, 10);
     const attachedRefs = new Set(apps.map((a) => a.appRef));
-    const addable = BUILTIN_APPS.map((b) => `builtin:${b.id}`).filter((ref) => !attachedRefs.has(ref)).map((ref) => {
+    const addable = BUILTIN_APPS.filter((b) => !b.perProject || this.d.builtinAvailable(b.id)).map((b) => `builtin:${b.id}`).filter((ref) => !attachedRefs.has(ref)).map((ref) => {
       const p = pairs.get(`${conversationKey}\u0000${ref}`);
       const last = p?.answers[0];
       const note = p?.state === 'declined' || p?.state === 'detached' ? `you said no on ${String(p.ownerAnswer?.at).slice(0, 10)}`
@@ -338,6 +369,29 @@ export class ProjectAppsRuntime {
     return { ok: true };
   }
 
+  /** Called by the metrics producer when a project's first measured summary becomes available.
+   * The lease holder records the intent. The acting machine still runs the usual pin steps. */
+  ensureMetricsPin(ck: string): boolean {
+    const ref = 'builtin:project-metrics';
+    if (!this.d.holdsLease() || !this.d.projectKeys()?.includes(ck) || !this.d.publicBase()) return false;
+    const platform = this.d.platformFor(ck)?.platform;
+    if (platform !== 'telegram' || this.pair(ck, ref)?.state !== 'attached') return false;
+    const row = this.view(ck).apps.find(a => a.appRef === ref);
+    if (!row?.summary || row.summaryState !== 'ok') return false;
+    const pins = foldPins(this.load().union, ck, ref);
+    if (pins) {
+      // Retry a missed act or a known non-delivery once a day. A pending or ambiguous
+      // network send may already have reached Telegram. Never create a second message.
+      const last = pins.last;
+      if (pins.live.length || !last || !(this.d.now() - Date.parse(last.at) >= 86_400_000)) return false;
+      if (last.state !== 'act' && !(last.state === 'failed' &&
+        (last.reason === 'The link message was held instead of sent.' || last.reason === 'no-public-address'))) return false;
+    }
+    if (!this.writeAct(ck, ref, platform, 'attach')) return false;
+    this.onCommitted();
+    return true;
+  }
+
   private writeAct(conversationKey: string, appRef: string, platform: PinPlatform, act: PinAct): boolean {
     const opId = crypto.randomBytes(9).toString('base64url');
     return written(this.emit(`apppin-act:${opId}`, buildPinEvent({ conversationKey, appRef, platform, state: 'act', act, opId, at: new Date(this.d.now()).toISOString() })).outcome);
@@ -351,8 +405,11 @@ export class ProjectAppsRuntime {
 
   /** Run what the fold asks for, one step at a time per pair (spec §3.6). */
   async process(): Promise<void> {
-    const { pairs } = this.load();
-    for (const p of pairs.values()) {
+    const { union, pairs } = this.load();
+    // An app a project has by default has no answer record, so its steps are found by its own pin records.
+    const todo = new Map([...pairs.values()].map((p) => [`${p.conversationKey}\u0000${p.appRef}`, { conversationKey: p.conversationKey, appRef: p.appRef }]));
+    for (const { data: d } of union) if (d.recordType === 'project-app-pin' && !d.inert) todo.set(`${d.conversationKey}\u0000${d.appRef}`, { conversationKey: String(d.conversationKey), appRef: String(d.appRef) });
+    for (const p of todo.values()) {
       if (!this.visible(p.conversationKey, p.appRef)) continue;
       const platform = this.d.platformFor(p.conversationKey);
       if (!platform) continue;
@@ -385,6 +442,9 @@ export class ProjectAppsRuntime {
       const pf = this.d.platformFor(ck); if (!pf) return;
       const p = this.pair(ck, ref);
       const attached = p?.state === 'attached';
+      // Without an answer of the owner, "not attached" may only mean that this machine cannot tell (no key for the app
+      // yet, the page switched off here). A pin then stays; only an app that was surely stopped loses it.
+      if (!attached && !p?.ownerAnswer && this.custom(ref)?.runState !== 'off') return;
       const pins = foldPins(union, ck, ref);
       const acts = this.pendingActs(union, ck, ref);
       const act = acts[0] ?? null;
@@ -408,12 +468,13 @@ export class ProjectAppsRuntime {
         return;
       }
       if (act) this.consumed.add(act.opId);
-      const text = this.linkText(ref, base);
+      const text = this.linkText(ck, ref, base);
       try {
         if (action.kind === 'post') {
           if (!base) { record('failed', { reason: 'no-public-address' }); return; }
-          record('pending', action.replacesMessageId ? { replacesMessageId: action.replacesMessageId } : {});
-          const id = await pf.ops.send(ck, text);
+          const pending = record('pending', action.replacesMessageId ? { replacesMessageId: action.replacesMessageId } : {});
+          if (!written(pending.outcome)) return;
+          const id = await pf.ops.send(ck, text, ref);
           if (!id) { record('failed', { reason: 'The link message was held instead of sent.' }); return; }
           record('posted', { messageId: id, baseUrl: base, ...(action.replacesMessageId ? { replacesMessageId: action.replacesMessageId } : {}) });
         } else if (action.kind === 'pin') {
@@ -436,11 +497,11 @@ export class ProjectAppsRuntime {
     }
   }
 
-  private linkText(ref: string, base: string | null): string {
+  private linkText(ck: string, ref: string, base: string | null): string {
     const b = builtinApp(ref);
     const c = b ? null : this.custom(ref);
     if (c) return `📌 ${this.titleOf(ref)}: ${base ?? ''}/dashboard/project-app/?app=${c.appId}`;
-    const route = b?.consoleRoute ?? '#/work/board';
+    const route = b ? builtinRoute(b, ck) : '#/work/board';
     return `📌 ${this.titleOf(ref)}: ${base ?? ''}/dashboard/console/${route}`;
   }
 

@@ -3,7 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { NotificationSelectivityGate, verifiedReplyEnvelope, verifiedInboundMirrorEnvelope, QuietRecordedError } from '../../src/messaging/NotificationSelectivityGate.js';
+import { projectLinkEnvelope, NotificationSelectivityGate, verifiedReplyEnvelope, verifiedInboundMirrorEnvelope, QuietRecordedError } from '../../src/messaging/NotificationSelectivityGate.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { categoryForProducer } from '../../src/messaging/notificationCategories.js';
 import { SESSION_LIMITED_ACCESS_NOTICE } from '../../src/messaging/userNotices.js';
@@ -17,6 +17,30 @@ function setup(dryRun = false) {
   return { root, gate };
 }
 describe('Quiet by Default delivery', () => {
+  it('delivers only the requested project link within its budget and keeps ordinary notices quiet', async () => {
+    const { root, gate } = setup();
+    const adapter = new TelegramAdapter({ token: '123:test', chatId: '-1001', ownerUserId: 712 }, root, { suppressLifelineAutoCreate: true });
+    adapter.selectivity = gate;
+    const sent: unknown[] = [];
+    vi.stubGlobal('fetch', async (_url: unknown, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 32 } }));
+    });
+    const text = '📌 Feature maturation board: https://example.invalid/dashboard/console/#/work/maturation';
+    const pin = projectLinkEnvelope(42, text);
+    const send = () => withNotificationEnvelope(pin, () => adapter.sendToTopic(42, text, { silent: true }));
+    expect(await send()).toMatchObject({ messageId: 32 });
+
+    expect(sent).toMatchObject([{ message_thread_id: 42, disable_notification: true }]);
+    expect((await gate.route(42, text, { ...pin, projectPin: undefined })).receipt).toBeTruthy();
+    expect((await gate.route(43, text, projectLinkEnvelope(42, text))).receipt).toBeTruthy();
+    expect((await gate.route(42, 'Other', projectLinkEnvelope(42, text))).receipt).toBeTruthy();
+    expect((await gate.route(42, 'Other', projectLinkEnvelope(42, 'Other'))).receipt).toBeTruthy();
+    const metrics = '📌 Metrics: https://example.invalid/dashboard/console/#/work/metrics?project=telegram%3A42';
+    expect((await gate.route(42, metrics, projectLinkEnvelope(42, metrics))).verdict.reason).toBe('requested-project-pin');
+    expect((await gate.route(43, metrics, projectLinkEnvelope(43, metrics))).receipt).toBeTruthy();
+    expect((await gate.route(42, text, pin)).receipt).toBeTruthy();
+  });
   it('delivers pairing and private consent buttons even inside a quiet notification', async () => {
     const { root, gate } = setup();
     const adapter = new TelegramAdapter({ token: '123:test', chatId: '-1001', ownerUserId: 712 }, root, { suppressLifelineAutoCreate: true });
@@ -285,7 +309,7 @@ describe('quiet store ordering and conservation', () => {
     adapter.selectivity = gate;
     const transport = vi.fn(); vi.stubGlobal('fetch', transport);
     for (const priority of ['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const) {
-      const row = await adapter.createAttentionItem({ id: priority, title: 'Routine', category: 'system', priority });
+      const row = await adapter.createAttentionItem({ id: priority, title: 'Routine', summary: 'Routine check.', category: 'system', priority });
       expect(row.hubHeld).toBe(true);
     }
     expect(transport).not.toHaveBeenCalled();

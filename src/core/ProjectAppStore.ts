@@ -49,13 +49,24 @@ export interface BuiltinApp {
   title: string;
   /** The console route (hash) that opens it. */
   consoleRoute: string;
-  /** The native phone screen that opens it. */
-  nativeScreen: string;
+  /** The native phone screen that opens it. Absent: the app opens the console page. */
+  nativeScreen?: string;
+  /**
+   * One page per project, on every project without an owner tap. Its address carries the
+   * project; the owner can still remove it.
+   */
+  perProject?: true;
 }
 
 export const BUILTIN_APPS: ReadonlyArray<BuiltinApp> = Object.freeze([
   Object.freeze({ id: 'maturation-board', title: 'Feature maturation board', consoleRoute: '#/work/maturation', nativeScreen: 'maturation' }),
+  Object.freeze({ id: 'project-metrics', title: 'Metrics', consoleRoute: '#/work/metrics', perProject: true as const }),
 ]);
+
+/** The console address of a builtin app on one project. */
+export function builtinRoute(app: BuiltinApp, conversationKey: string): string {
+  return app.perProject ? `${app.consoleRoute}?project=${encodeURIComponent(conversationKey)}` : app.consoleRoute;
+}
 
 export const APP_REF_RE = /^builtin:[a-z0-9-]{1,40}$/;
 export const CUSTOM_APP_REF_RE = /^custom:pa_[0-9a-f]{16}$/;

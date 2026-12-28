@@ -8,6 +8,7 @@ import { CONVERSATION_CATEGORIES, PROTECTED_DELIVERY_CATEGORIES, SIGNIFICANT_TAB
 import type { NotificationCategoryId, SignificantClass } from './notificationCategories.js';
 
 export interface OutboundEnvelope {
+  projectPin?: { topic: number; text: string };
   origin: 'verified-reply' | 'automated'; category: NotificationCategoryId;
   sourceContext: string; verifiedJobSlug?: string; inboundMirror?: true; messageKind?: 'reply' | 'automated' | 'unknown'; contextTopicId?: number; localPermit?: string; inboundMessageId?: string; significantClass?: SignificantClass; relayedOrigin?: boolean; releaseAudiencePromoted?: boolean;
 }
@@ -45,6 +46,22 @@ export class QuietRecordedError extends Error {
 }
 export const notificationContext = new AsyncLocalStorage<OutboundEnvelope>();
 const replyCapabilities = new WeakSet<object>();
+
+// Stored origin operations and relayed sends carry a copy. Bind the pin to the canonical
+// link and destination through that copy. It is never an answer to a waiting person.
+export function projectLinkEnvelope(topic: number, text: string): OutboundEnvelope {
+  return { origin: 'automated', category: 'project-link', sourceContext: 'project-app-pin',
+    projectPin: { topic, text } };
+}
+
+function matchesProjectLink(topic: number, text: string, envelope: OutboundEnvelope): boolean {
+  if (envelope.origin !== 'automated' || envelope.sourceContext !== 'project-app-pin'
+      || envelope.projectPin?.topic !== topic || envelope.projectPin.text !== text) return false;
+  const link = /^📌 (Feature maturation board|Metrics): https?:\/\/[a-zA-Z0-9.-]+(?::\d+)?\/dashboard\/console\/#\/work\/([^\s]+)$/u.exec(text);
+  return !!link && (link[1] === 'Metrics'
+    ? link[2] === 'metrics?project=' + encodeURIComponent('telegram:' + topic)
+    : link[2] === 'maturation');
+}
 /**
  * The disk steward's floor notice (spec docs/specs/disk-steward.md §3.5): at the
  * media disk floor the agent stops working, so it takes the significant path.
@@ -405,7 +422,13 @@ export class NotificationSelectivityGate {
       this.ledger({ ts: new Date(this.now()).toISOString(), machineId: this.machineId, topicId, category: envelope!.category, sourceContext: envelope!.sourceContext, decision: 'deliver-push', reason: 'single-use-local-permit' });
       return { verdict: { decision: 'deliver-push', reason: 'single-use-local-summary', category: envelope!.category, dryRun: false } };
     }
-    try { verdict = this.decide(topicId, envelope); }
+    try {
+      if (envelope?.category === 'project-link') {
+        const ok = matchesProjectLink(topicId, text, envelope) && this.budget('project-link:' + topicId, 2);
+        verdict = { decision: ok ? 'deliver' : 'record', reason: ok ? 'requested-project-pin' : 'unmatched-or-repeated-pin',
+          category: 'project-link', dryRun: false };
+      } else verdict = this.decide(topicId, envelope);
+    }
     catch (error) {
       verdict = { decision: isVerifiedReplyEnvelope(envelope) ? 'deliver' : 'record', reason: 'gate-error',
         category: 'uncategorized', dryRun: false };

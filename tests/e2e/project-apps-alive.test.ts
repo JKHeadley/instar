@@ -4,7 +4,7 @@
  * never attach; the owner's dashboard unlock (operator session) attaches; the switch off answers 503;
  * and the Work read carries the app for the project.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, vi, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,7 +28,7 @@ afterAll(async () => {
 const CK = 'telegram:128732';
 const REF = 'builtin:maturation-board';
 
-function boot(extra: Record<string, unknown> = {}) {
+function boot(extra: Record<string, unknown> = {}, deps: Partial<ConstructorParameters<typeof ProjectAppsRuntime>[0]> = {}) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'project-apps-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -51,7 +51,7 @@ function boot(extra: Record<string, unknown> = {}) {
     loadUnion: () => union, now: () => t, machineId: 'm_e2e',
     isActingMachine: () => false, holdsLease: () => true, projectKeys: () => [CK], publicBase: () => null, platformFor: () => null,
     builtinSummary: () => ({ state: 'pending', why: 'Reading the board…' }), builtinAvailable: () => true,
-    log: (entry) => projectAppsLog(stateDir, entry),
+    log: (entry) => projectAppsLog(stateDir, entry), ...deps,
   });
   const sessionManager = createMockSessionManager() as any;
   sessionManager.on = () => undefined;
@@ -63,6 +63,27 @@ function boot(extra: Record<string, unknown> = {}) {
 const enc = encodeURIComponent;
 
 describe('project apps — production wiring', () => {
+  it('carries the attached app identity to the matching topic before pinning', async () => {
+    const pins: string[] = [];
+    const { app } = boot({}, {
+      isActingMachine: () => true,
+      publicBase: () => 'https://example.invalid',
+      platformFor: () => ({ platform: 'telegram', ops: {
+        send: async (ck, _text, ref) => { pins.push([ck, ref].join('|')); return '77'; },
+        pin: async (_ck, id) => { pins.push(id); },
+        edit: async () => 'edited',
+      } }),
+    });
+    const unlock = await request(app).post('/dashboard/unlock').send({ pin: '246810' });
+    const answer = () => request(app).post('/work/projects/' + enc(CK) + '/apps/' + enc(REF) + '/answer')
+      .set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'project-apps-e2e')
+      .set('x-instar-operator-session', unlock.body.operatorSessionToken)
+      .send({ answer: 'attach', requestId: 'test-pin-request' });
+    expect((await answer()).status).toBe(200);
+    expect((await answer()).status).toBe(200);
+    await vi.waitFor(() => expect(pins).toEqual([CK + '|' + REF, '77']));
+  });
+
   it('offers with the Bearer, refuses a Bearer attach, attaches with the owner unlock, and logs an Open', async () => {
     const { app, stateDir } = boot();
     const auth = (r: request.Test) => r.set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'project-apps-e2e');
@@ -89,6 +110,21 @@ describe('project apps — production wiring', () => {
     const stats = await auth(request(app).get('/work/projects/apps/stats'));
     expect(stats.status).toBe(200);
     expect(stats.body).toMatchObject({ attached: 1, offers: 1, opens: 1 });
+  });
+
+  it('an app approved on the phone needs no second tap, and the owner can still remove it', async () => {
+    const ref = 'custom:pa_0123456789abcdef';
+    const { app } = boot({}, {
+      customApp: () => ({ appId: 'pa_0123456789abcdef', title: 'Garden list', conversationKey: CK, specOk: true, runState: 'served' }),
+      customAppsOf: () => [ref],
+    });
+    const auth = (r: request.Test) => r.set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'project-apps-e2e');
+    const offer = async () => (await auth(request(app).post(`/work/projects/${enc(CK)}/app-offers`)).send({ appRef: ref, why: 'x' })).body.error;
+    expect(await offer()).toBe('already-attached');
+    const session = (await request(app).post('/dashboard/unlock').send({ pin: '246810' })).body.operatorSessionToken as string;
+    const removed = await auth(request(app).post(`/work/projects/${enc(CK)}/apps/${enc(ref)}/answer`)).set('x-instar-operator-session', session).send({ answer: 'detach' });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    expect(await offer()).toBe('owner-declined');
   });
 
   it('answers 503 project-apps-off when the switch is off', async () => {
