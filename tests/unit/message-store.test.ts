@@ -930,4 +930,126 @@ describe('MessageStore', () => {
       expect((await store.get(good2))?.delivery.phase).toBe('undelivered');
     });
   });
+
+  // ── Saving without holding up the server ───────────────────────
+
+  describe('saving while the disk is slow', () => {
+    const fileOf = (id: string): string => path.join(tmpDir, 'store', `${id}.json`);
+    const onDisk = (id: string): MessageEnvelope => JSON.parse(fs.readFileSync(fileOf(id), 'utf-8')) as MessageEnvelope;
+    const leftovers = (): string[] => fs.readdirSync(path.join(tmpDir, 'store')).filter((name) => !name.endsWith('.json'));
+    const indexLines = (id: string): number => fs.readFileSync(path.join(tmpDir, 'index', 'inbox.jsonl'), 'utf-8').split('\n').filter((line) => line.includes(id)).length;
+    const inPhase = (env: MessageEnvelope, phase: DeliveryState['phase']): DeliveryState => ({ ...env.delivery, phase });
+
+    /** Holds every move of a finished file into place until it is let go, as a slow disk does. */
+    function slowDisk() {
+      const real = fs.promises.rename;
+      let letGo!: () => void;
+      const gate = new Promise<void>((resolve) => { letGo = resolve; });
+      const moves = vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => { await gate; return real(from, to); });
+      return { moves, letGo: () => letGo() };
+    }
+    /** Whether a promise has settled after everything that can go on has gone on. */
+    async function settled(work: Promise<unknown>): Promise<boolean> {
+      let done = false;
+      void work.then(() => { done = true; }, () => { done = true; });
+      for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve));
+      return done;
+    }
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    it('says a letter is saved only once it is on the disk, also to a second save of the same letter, and writes it once', async () => {
+      const env = makeEnvelope();
+      const id = env.message.id;
+      const disk = slowDisk();
+      const saves = [store.save(env), store.save(env)];
+      await vi.waitFor(() => expect(disk.moves).toHaveBeenCalled());
+      const claim = store.saveIfAbsent(env);
+      expect(await settled(Promise.race([...saves, claim]))).toBe(false);
+      expect(await store.exists(id)).toBe(false);
+
+      disk.letGo();
+      await Promise.all(saves);
+      expect(await claim).toBe(false);
+      expect(onDisk(id)).toEqual(env);
+      expect(disk.moves).toHaveBeenCalledTimes(1);
+      expect(indexLines(id)).toBe(1);
+    });
+
+    it('keeps the order of changes to one letter, writes those that wait together, and a read waits for them', async () => {
+      const env = makeEnvelope();
+      const id = env.message.id;
+      await store.save(env);
+      const disk = slowDisk();
+      const changes = [store.updateDelivery(id, inPhase(env, 'sent'))];
+      await vi.waitFor(() => expect(disk.moves).toHaveBeenCalled());
+      changes.push(store.updateDelivery(id, inPhase(env, 'received')), store.updateDelivery(id, inPhase(env, 'delivered')));
+      const read = store.get(id);
+      expect(await settled(read)).toBe(false);
+      expect(onDisk(id).delivery.phase).toBe('created');
+
+      disk.letGo();
+      await Promise.all(changes);
+      expect((await read)?.delivery.phase).toBe('delivered');
+      expect(onDisk(id).delivery.phase).toBe('delivered');
+      expect(disk.moves).toHaveBeenCalledTimes(2);
+    });
+
+    it('tells the sender when a change could not be written, and keeps the letter as it was', async () => {
+      const env = makeEnvelope();
+      const id = env.message.id;
+      await store.save(env);
+      const full = Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+      vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(full);
+      await expect(store.updateDelivery(id, inPhase(env, 'sent'))).rejects.toBe(full);
+      expect((await store.get(id))?.delivery.phase).toBe('created');
+      expect(leftovers()).toEqual([]);
+
+      const fresh = makeEnvelope();
+      vi.spyOn(fs.promises, 'writeFile').mockRejectedValueOnce(full);
+      await expect(store.save(fresh)).rejects.toBe(full);
+      expect(await store.exists(fresh.message.id)).toBe(false);
+      await store.save(fresh);
+      expect(onDisk(fresh.message.id)).toEqual(fresh);
+    });
+
+    it('a read that a change of the same letter overtakes gives the new state; one of another letter does not repeat it', async () => {
+      const env = makeEnvelope();
+      const other = makeEnvelope();
+      const id = env.message.id;
+      await store.save(env);
+      const real = fs.promises.readFile;
+      let letGo!: () => void;
+      const gate = new Promise<void>((resolve) => { letGo = resolve; });
+      // The first read has the old text in hand and is slow to give it.
+      const reads = vi.spyOn(fs.promises, 'readFile').mockImplementationOnce((async (file: string, encoding: 'utf-8') => {
+        const old = await real(file, encoding);
+        await gate;
+        return old;
+      }) as unknown as typeof fs.promises.readFile);
+      const read = store.get(id);
+      await store.updateDelivery(id, inPhase(env, 'read'));
+      letGo();
+      expect((await read)?.delivery.phase).toBe('read');
+
+      reads.mockClear();
+      const quiet = store.get(id);
+      await store.save(other);
+      expect((await quiet)?.delivery.phase).toBe('read');
+      expect(reads.mock.calls.filter(([file]) => file === fileOf(id))).toHaveLength(1);
+    });
+
+    it('a letter that is moved away does not come back through a write still under way', async () => {
+      const env = makeEnvelope();
+      const id = env.message.id;
+      await store.save(env);
+      const disk = slowDisk();
+      const change = store.updateDelivery(id, inPhase(env, 'failed'));
+      await vi.waitFor(() => expect(disk.moves).toHaveBeenCalled());
+      const away = store.deadLetter(id, 'expired');
+      disk.letGo();
+      await Promise.all([change, away]);
+      expect(await store.exists(id)).toBe(false);
+      expect((await store.getDeadLettered(id))?.delivery.failureReason).toBe('expired');
+    });
+  });
 });

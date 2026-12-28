@@ -21,7 +21,7 @@ import { studioTraceBegin, studioTraceEnd } from '../monitoring/StudioServingTra
 import fs from 'node:fs';
 import { timedSync } from '../monitoring/timedSync.js';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { getLastDeliveredAt } from './types.js';
 import type {
   IMessageStore,
@@ -60,6 +60,21 @@ interface CachedRetryEntry {
   unfinished: boolean;
 }
 
+/** A letter being changed: what it says after every change so far, and how much of that is on the disk. */
+interface OpenLetter {
+  current: MessageEnvelope | null;
+  onDisk: MessageEnvelope | null;
+  ready: Promise<void>;
+  version: number;
+  written: number;
+  /** A first save that must lose against a file another process has put there. */
+  claim: boolean;
+  writing?: Promise<void>;
+  users: number;
+  closed: Promise<void>;
+  close: () => void;
+}
+
 export class MessageStore implements IMessageStore {
   private readonly basePath: string;
   private lastInboxSkipCount = 0;
@@ -70,8 +85,99 @@ export class MessageStore implements IMessageStore {
   /** The pass over the store that runs now; callers that arrive meanwhile share it. */
   private retryScan: { agentName: string; pass: Promise<RetryInboxEntry[]> } | null = null;
 
+  /** Letters being changed right now. Whoever reads or moves one waits until its changes are on the disk. */
+  private open = new Map<string, OpenLetter>();
+  /** Reads under way. One that a change of the same letter overtook is made again. */
+  private reads = new Set<{ messageId: string; overtaken: boolean }>();
+
   constructor(basePath: string) {
     this.basePath = basePath;
+  }
+
+  /**
+   * Change one letter without holding up the server. Resolves when the change is on the disk and
+   * rejects when it could not be written. Changes of one letter apply in the order they were asked
+   * for; those that arrive during a write share the next one.
+   */
+  private async change(messageId: string, filePath: string, step: (now: MessageEnvelope | null) => MessageEnvelope | null, claim = false): Promise<void> {
+    let letter = this.open.get(messageId);
+    if (!letter) {
+      let close!: () => void;
+      const closed = new Promise<void>((resolve) => { close = resolve; });
+      const fresh: OpenLetter = { current: null, onDisk: null, ready: Promise.resolve(), version: 0, written: 0, claim: false, users: 0, closed, close };
+      fresh.ready = this.readLetter(filePath).then((envelope) => { fresh.current = fresh.onDisk = envelope; });
+      this.open.set(messageId, letter = fresh);
+    }
+    letter.users++;
+    letter.claim ||= claim;
+    try {
+      await letter.ready;
+      const next = step(letter.current);
+      if (next !== letter.current) { letter.current = next; letter.version++; }
+      const mine = letter.version;
+      while (letter.written < mine) await (letter.writing ??= this.writeLetter(filePath, letter));
+    } finally {
+      if (--letter.users === 0) {
+        this.open.delete(messageId);
+        this.overtakeReads(messageId);
+        letter.close();
+      }
+    }
+  }
+
+  private overtakeReads(messageId: string): void {
+    for (const read of this.reads) if (read.messageId === messageId) read.overtaken = true;
+  }
+
+  /** The letter in this file, or null when there is none. An unreadable one is an error. */
+  private async readLetter(filePath: string): Promise<MessageEnvelope | null> {
+    try {
+      return JSON.parse(await fs.promises.readFile(filePath, 'utf-8')) as MessageEnvelope;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw err;
+    }
+  }
+
+  /** The letter as it is on the disk now. A read overtaken by a change of this letter is repeated, the last time in one step. */
+  private async readNewest(messageId: string, filePath: string): Promise<MessageEnvelope | null> {
+    for (let turn = 0; turn < 3; turn++) {
+      const writing = this.open.get(messageId);
+      if (writing) await writing.closed;
+      const read = { messageId, overtaken: false };
+      this.reads.add(read);
+      try {
+        const envelope = await this.readLetter(filePath);
+        if (!read.overtaken) return envelope;
+      } finally {
+        this.reads.delete(read);
+      }
+    }
+    return timedSync('MessageStore.get', () => JSON.parse(fs.readFileSync(filePath, 'utf-8')) as MessageEnvelope);
+  }
+
+  private async writeLetter(filePath: string, letter: OpenLetter): Promise<void> {
+    const { version, current } = letter;
+    const tmpPath = `${filePath}.${randomUUID().slice(0, 8)}.tmp`;
+    try {
+      await fs.promises.writeFile(tmpPath, JSON.stringify(current, null, 2));
+      if (letter.claim && !letter.onDisk) {
+        await fs.promises.link(tmpPath, filePath);
+        await SafeFsExecutor.safeUnlink(tmpPath, { operation: 'src/messaging/MessageStore.ts:saveIfAbsent' }).catch(() => { /* @silent-fallback-ok: the letter is saved; the left side file is never read */ });
+      } else {
+        await fs.promises.rename(tmpPath, filePath);
+      }
+      letter.onDisk = current;
+      letter.written = version;
+    } catch (err) {
+      await SafeFsExecutor.safeUnlink(tmpPath, { operation: 'src/messaging/MessageStore.ts:writeLetter' }).catch(() => { /* @silent-fallback-ok: the write error below is the one that counts */ });
+      // Everyone who waits is told of the failure, so nobody goes on with what was not written.
+      letter.current = letter.onDisk;
+      letter.written = letter.version;
+      throw err;
+    } finally {
+      letter.writing = undefined;
+    }
   }
 
   async initialize(): Promise<void> {
@@ -85,15 +191,16 @@ export class MessageStore implements IMessageStore {
     const filePath = this.messageFilePath(envelope.message.id);
     if (!filePath) throw new Error('unsafe message id: refusing to store a message whose id is not a plain file name');
 
-    // Deduplication — if the message already exists, skip
-    if (fs.existsSync(filePath)) {
-      return;
+    // Deduplication — if the message already exists, it stays as it is
+    const copy = structuredClone(envelope);
+    let added = false;
+    try {
+      await this.change(envelope.message.id, filePath, (now) => { added = now === null; return now ?? copy; });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') return; // it shared the write of a first save that lost
+      throw err;
     }
-
-    // Atomic write: tmp + rename
-    const tmpPath = filePath + '.tmp';
-    fs.writeFileSync(tmpPath, JSON.stringify(envelope, null, 2));
-    fs.renameSync(tmpPath, filePath);
+    if (!added) return;
 
     // Append to index
     this.appendToIndex(envelope);
@@ -103,13 +210,13 @@ export class MessageStore implements IMessageStore {
     const filePath = this.messageFilePath(messageId);
     if (!filePath) return null;
     try {
-      return timedSync('MessageStore.get', () => JSON.parse(fs.readFileSync(filePath, 'utf-8')) as MessageEnvelope);
-    } catch {
-      // A canonical-history body record (ThreadLog `textRef: {kind:'store'}`) lives
-      // in `bodies/`, outside the delivery store; resolve it on the same read path so
-      // existing consumers (ThreadlineReapRecovery) can follow the reference.
-      return MessageStore.isThreadBodyStoreId(messageId) ? this.getThreadBodySync(messageId) : null;
-    }
+      const envelope = await this.readNewest(messageId, filePath);
+      if (envelope) return envelope;
+    } catch { /* @silent-fallback-ok: an unreadable letter reads as absent, below, as it always did */ }
+    // A canonical-history body record (ThreadLog `textRef: {kind:'store'}`) lives
+    // in `bodies/`, outside the delivery store; resolve it on the same read path so
+    // existing consumers (ThreadlineReapRecovery) can follow the reference.
+    return MessageStore.isThreadBodyStoreId(messageId) ? this.getThreadBodySync(messageId) : null;
   }
 
   // ── Canonical-history body backing (ThreadLog large-body textRef) ───────────
@@ -202,18 +309,12 @@ export class MessageStore implements IMessageStore {
 
   async updateDelivery(messageId: string, delivery: DeliveryState): Promise<void> {
     const filePath = this.messageFilePath(messageId);
-    if (!filePath || !fs.existsSync(filePath)) {
-      throw new Error(`Message not found: ${messageId}`);
-    }
-
-    const data = fs.readFileSync(filePath, 'utf-8');
-    const envelope = JSON.parse(data) as MessageEnvelope;
-    envelope.delivery = delivery;
-
-    // Atomic write
-    const tmpPath = filePath + '.tmp';
-    fs.writeFileSync(tmpPath, JSON.stringify(envelope, null, 2));
-    fs.renameSync(tmpPath, filePath);
+    if (!filePath) throw new Error(`Message not found: ${messageId}`);
+    const copy = structuredClone(delivery);
+    await this.change(messageId, filePath, (now) => {
+      if (!now) throw new Error(`Message not found: ${messageId}`);
+      return { ...now, delivery: copy };
+    });
   }
 
   /**
@@ -236,34 +337,26 @@ export class MessageStore implements IMessageStore {
       const chunk = messageIds.slice(i, i + chunkSize);
       for (const id of chunk) {
         const filePath = this.messageFilePath(id);
-        if (!filePath || !fs.existsSync(filePath)) continue;
+        if (!filePath) continue;
 
-        let envelope: MessageEnvelope;
+        let marked = false;
         try {
-          envelope = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as MessageEnvelope;
-        } catch {
-          continue; // Corrupt file; skip rather than crash dispose
+          await this.change(id, filePath, (now) => {
+            if (!now || !allowedFrom.has(now.delivery.phase)) return now;
+            marked = true;
+            const transition = {
+              from: now.delivery.phase,
+              to: 'undelivered' as const,
+              at: new Date().toISOString(),
+              reason: 'SpawnRequestManager dispose handoff',
+            };
+            return { ...now, delivery: { ...now.delivery, phase: 'undelivered', transitions: [...now.delivery.transitions, transition] } };
+          });
+        } catch (err) {
+          if (err instanceof SyntaxError) continue; // Corrupt file; skip rather than crash dispose
+          throw err;
         }
-
-        if (!allowedFrom.has(envelope.delivery.phase)) continue;
-
-        const now = new Date().toISOString();
-        const transition = {
-          from: envelope.delivery.phase,
-          to: 'undelivered' as const,
-          at: now,
-          reason: 'SpawnRequestManager dispose handoff',
-        };
-        envelope.delivery = {
-          ...envelope.delivery,
-          phase: 'undelivered',
-          transitions: [...envelope.delivery.transitions, transition],
-        };
-
-        const tmpPath = filePath + '.tmp';
-        fs.writeFileSync(tmpPath, JSON.stringify(envelope, null, 2));
-        fs.renameSync(tmpPath, filePath);
-        updated++;
+        if (marked) updated++;
       }
       // Yield between chunks so dispose doesn't block the event loop.
       if (i + chunkSize < messageIds.length) {
@@ -279,14 +372,14 @@ export class MessageStore implements IMessageStore {
    * Used after cross-machine routing updates transport fields (signature, relayChain).
    */
   async updateEnvelope(envelope: MessageEnvelope): Promise<void> {
-    const filePath = this.messageFilePath(envelope.message.id);
-    if (!filePath || !fs.existsSync(filePath)) {
-      throw new Error(`Message not found: ${envelope.message.id}`);
-    }
-
-    const tmpPath = filePath + '.tmp';
-    fs.writeFileSync(tmpPath, JSON.stringify(envelope, null, 2));
-    fs.renameSync(tmpPath, filePath);
+    const messageId = envelope.message.id;
+    const filePath = this.messageFilePath(messageId);
+    if (!filePath) throw new Error(`Message not found: ${messageId}`);
+    const copy = structuredClone(envelope);
+    await this.change(messageId, filePath, (now) => {
+      if (!now) throw new Error(`Message not found: ${messageId}`);
+      return copy;
+    });
   }
 
   async queryInbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]> {
@@ -470,9 +563,12 @@ export class MessageStore implements IMessageStore {
 
   async deadLetter(messageId: string, reason: string): Promise<void> {
     const srcPath = this.messageFilePath(messageId);
+    // A write still under way would bring the file back.
+    while (this.open.has(messageId)) await this.open.get(messageId)!.closed;
     if (!srcPath || !fs.existsSync(srcPath)) {
       return;
     }
+    this.overtakeReads(messageId);
 
     const data = fs.readFileSync(srcPath, 'utf-8');
     const envelope = JSON.parse(data) as MessageEnvelope;
@@ -525,7 +621,7 @@ export class MessageStore implements IMessageStore {
 
   async exists(messageId: string): Promise<boolean> {
     const filePath = this.messageFilePath(messageId);
-    return filePath !== null && fs.existsSync(filePath);
+    return filePath !== null && fs.promises.access(filePath).then(() => true, () => false);
   }
 
   /** Read an archived message (archiveEnded), or null. */
@@ -581,16 +677,16 @@ export class MessageStore implements IMessageStore {
   async saveIfAbsent(envelope: MessageEnvelope): Promise<boolean> {
     const filePath = this.messageFilePath(envelope.message.id);
     if (!filePath) throw new Error('unsafe message id: refusing to store a message whose id is not a plain file name');
-    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.claim`;
-    fs.writeFileSync(tmpPath, JSON.stringify(envelope, null, 2));
+    const copy = structuredClone(envelope);
+    let claimed = false;
     try {
-      fs.linkSync(tmpPath, filePath);
+      await this.change(envelope.message.id, filePath, (now) => { claimed = now === null; return now ?? copy; }, true);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
+      // The file is there already, whole or damaged: this claim did not win.
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST' || err instanceof SyntaxError) return false;
       throw err;
-    } finally {
-      SafeFsExecutor.safeUnlinkSync(tmpPath, { operation: 'src/messaging/MessageStore.ts:saveIfAbsent' });
     }
+    if (!claimed) return false;
     this.appendToIndex(envelope);
     return true;
   }
@@ -653,7 +749,10 @@ export class MessageStore implements IMessageStore {
    */
   async archiveEnded(messageId: string, reason: string): Promise<void> {
     const srcPath = this.messageFilePath(messageId);
+    // A write still under way would bring the file back.
+    while (this.open.has(messageId)) await this.open.get(messageId)!.closed;
     if (!srcPath || !fs.existsSync(srcPath)) return;
+    this.overtakeReads(messageId);
     const envelope = JSON.parse(fs.readFileSync(srcPath, 'utf-8')) as MessageEnvelope;
     envelope.delivery.transitions.push({ from: envelope.delivery.phase, to: envelope.delivery.phase, at: new Date().toISOString(), reason });
     const dir = path.join(this.basePath, 'archive');
