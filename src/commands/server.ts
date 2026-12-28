@@ -21876,6 +21876,20 @@ export async function startServer(options: StartOptions): Promise<void> {
           catch { return null; } // @silent-fallback-ok — no key ⇒ the referee alone
         },
         refereeFor: nsRefereeFor,
+        // Nothing is started before the stop record and the start function are there.
+        startAgain: {
+          may: (topicId, sinceIso) => {
+            const reg = _standDownRegistryRef();
+            const own = _meshSelfId ? _ownershipReadForDrain?.(String(topicId)) : null;
+            return !!_threadlineTopicRespawn && !_threadlineTopicSpawning?.(topicId) && !_startupDeathRestart?.isUnderWay(topicId)
+              && !(_sharedOperatorStopSince ? _sharedOperatorStopSince(topicId, sinceIso) : true)
+              && !(reg && reg.isEnforcing(reg.getByTopic(topicId))) && !(own?.status === 'active' && own.ownerMachineId !== _meshSelfId);
+          },
+          run: async (topicId, text) => {
+            const r = await _threadlineTopicRespawn?.({ topicId, text });
+            return r?.delivered === true || r?.pending === true; // pending: it lies in the queue of a session that is working
+          },
+        },
         // A notice that does not go out names why, as a bounded label the watcher logs (CMT-2078).
         sendTelegramNotice: async (topicId, text, inboundMessageId, button) => {
           if (!nsTelegram) return { undelivered: 'no-adapter' };

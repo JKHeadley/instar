@@ -15,6 +15,7 @@
 import type { TapAnswer } from '../../messaging/settledCard.js';
 import crypto from 'node:crypto';
 import { timedSync } from '../timedSync.js';
+import { escapeTypedPathTags } from '../../core/inboundMedia.js';
 import { REJECTED_REPLY_NOTICE_AFTER_MS } from './NeverSilentStore.js';
 import type { NeverSilentStore, Incident, Obligation, ConversationPlatform, SilenceClass, PendingNotice, PendingNoticeRender, PushBatch, OutcomeRow } from './NeverSilentStore.js';
 import { NOBODY_ASKED, type ConversationSilenceJudge, type SilenceVerdict } from './ConversationSilenceJudge.js';
@@ -113,6 +114,14 @@ export interface NeverSilentDeps {
   /** Spec stale-process-login-expired: is an in-place refresh in progress or still possible for this session? */
   inPlaceRefreshPossible?: (tmuxSession: string, accountId: string | null) => boolean;
   swap: (session: SessionFacts) => Promise<{ swapped: boolean; reason?: string }>;
+  /**
+   * Start a conversation that nothing runs for, with its waiting messages. `may` is false when the
+   * person stopped it since `sinceMs`, another machine has it, or a start is under way. Absent ⇒ never.
+   */
+  startAgain?: {
+    may: (platform: ConversationPlatform, key: string, sinceMs: number) => boolean;
+    run: (platform: ConversationPlatform, key: string, text: string) => Promise<boolean>;
+  };
   /**
    * Move the conversation to `target` and restart its session there carrying the waiting
    * messages (`redriveText`), the same path as the /route switch. Returns the engine it left.
@@ -228,19 +237,27 @@ export class NeverSilentWatcher {
     try { await this.retryDue(); } catch (err) { this.log({ event: 'retry-sweep-failed', error: String(err) }); }
     let groups: ReturnType<NeverSilentStore['overdueConversations']> = [];
     try { groups = this.d.store.overdueConversations(this.now()); } catch (err) { this.log({ event: 'sweep-failed', error: String(err) }); }
+    const startsDue: Array<{ k: string; start: () => Promise<void> }> = [];
     for (const g of groups) {
       const k = `${g.platform}:${g.conversationKey}`;
       if (this.inflight.has(k)) continue;
       this.inflight.add(k);
-      try { await this.withLock(k, () => this.handleConversation(g.platform, g.conversationKey, cfg)); }
+      try {
+        const start = await this.withLock(k, () => this.handleConversation(g.platform, g.conversationKey, cfg));
+        if (start) startsDue.push({ k, start });
+      }
       catch (err) { this.log({ event: 'handle-failed', platform: g.platform, key: g.conversationKey, error: String(err) }); }
       finally { this.inflight.delete(k); }
     }
     try { await this.restoreMoved(); } catch (err) { this.log({ event: 'restore-failed', error: String(err) }); }
     try { await this.dispatchPushBatch(); } catch (err) { this.log({ event: 'push-dispatch-failed', error: String(err) }); }
+    // Last and side by side: a start takes up to minutes, and nobody else's notice waits for it.
+    await Promise.all(startsDue.map(({ k, start }) => this.withLock(k, start)
+      .catch((err) => this.log({ event: 'start-again-failed', conversation: k, error: String(err) }))));
   }
 
-  private async handleConversation(platform: ConversationPlatform, key: string, cfg: NeverSilentConfig): Promise<void> {
+  /** Returns the start of a conversation that nothing runs for; the sweep runs it at its end. */
+  private async handleConversation(platform: ConversationPlatform, key: string, cfg: NeverSilentConfig): Promise<(() => Promise<void>) | void> {
     const session = this.safe(() => timedSync('NeverSilentWatcher.resolveSession', () => this.d.resolveSession(platform, key)), null);
     const open = this.d.store.openFor(platform, key);
     if (!open.length) return;
@@ -288,6 +305,7 @@ export class NeverSilentWatcher {
         recentlyRestored: (() => { const at = this.d.store.lastRestoreAt(platform, key); return at !== null && this.now() - at < RESTORE_FLAP_WINDOW_MS; })(),
         loginProbe,
         inPlaceRefreshPossible: !!session && this.safe(() => this.d.inPlaceRefreshPossible?.(session.tmuxSession, session.accountId ?? null) ?? false, false),
+        startPossible: !session?.alive && this.mayStartAgain(platform, key, incident),
         staleHoldExpired: incident.staleLoginWaitStartedAt !== undefined && this.now() - incident.staleLoginWaitStartedAt >= STALE_LOGIN_HOLD_MS,
       });
     }
@@ -305,11 +323,17 @@ export class NeverSilentWatcher {
       return;
     }
 
+    if (decision.action === 'start-again') return () => this.startAgain(platform, key, incident, revision);
+
     let outcome: 'started' | 'succeeded' | 'refused' | 'exhausted' | null = null;
     let askReason: 'pinned' | 'replay' | undefined;
     const current = this.d.store.getIncident(incident.id) ?? incident;
     const alreadyActed = current.action === decision.action && current.outcome !== null && current.actedRevision === revision;
-    if (!alreadyActed && session) {
+    if (cls === 'crashed' && decision.action === 'tell' && current.action === 'start-again' && current.outcome === 'refused') {
+      // The start did not work and nothing runs yet: what was told still stands.
+      decision = { action: 'start-again', reason: 'the one start did not work' };
+      outcome = 'refused';
+    } else if (!alreadyActed && session) {
       if (decision.action === 'swap') {
         const r = await this.safeAsync(() => this.d.swap(session), { swapped: false, reason: 'swap threw' });
         outcome = r.swapped ? 'succeeded' : 'refused';
@@ -334,6 +358,29 @@ export class NeverSilentWatcher {
     await this.sendStatus(platform, key, incident, open, {
       silenceClass: cls, action: decision.action, outcome, target: decision.target ?? null, askReason,
     });
+  }
+
+  /** Only for messages a person wrote, and once per incident. */
+  private mayStartAgain(platform: ConversationPlatform, key: string, incident: Incident): boolean {
+    const start = this.d.startAgain;
+    if (!start || incident.startedAgainAt !== undefined) return false;
+    const open = this.d.store.openFor(platform, key);
+    if (!open.some((o) => o.text) || open.some((o) => o.signedByAgent)) return false;
+    return this.safe(() => start.may(platform, key, Math.min(...open.map((o) => o.acceptedAt))), false);
+  }
+
+  private async startAgain(platform: ConversationPlatform, key: string, incident: Incident, revision: string): Promise<void> {
+    // The sweep went on in between: whoever has a session or an answer by now needs no start.
+    const alive = this.safe(() => this.d.resolveSession(platform, key), null)?.alive;
+    if (alive || !this.mayStartAgain(platform, key, this.d.store.getIncident(incident.id) ?? incident)) return;
+    const open = this.d.store.openFor(platform, key);
+    this.d.store.updateIncident(incident.id, { startedAgainAt: this.now() });
+    const started = await this.safeAsync(() => this.d.startAgain!.run(platform, key, this.buildRedriveText(incident, null, open)), false);
+    if (started) for (const o of open) this.d.store.markRedriven(o.id, this.now(), this.d.config().noticeAfterMs);
+    this.log({ event: 'started-again', incident: incident.id, started });
+    const outcome = started ? 'succeeded' : 'refused';
+    this.d.store.updateIncident(incident.id, { action: 'start-again', outcome, actedRevision: revision });
+    await this.sendStatus(platform, key, incident, open, { silenceClass: 'crashed', action: 'start-again', outcome, target: null });
   }
 
   private async judgeSafely(incident: Incident, session: SessionFacts | null, open: Obligation[], cfg: NeverSilentConfig): Promise<{ verdict: SilenceVerdict; revision: string }> {
@@ -413,8 +460,8 @@ export class NeverSilentWatcher {
     this.log({ event: 'verdict', incident: incident.id, class: v.silenceClass, confidence: v.confidence, route: v.route, truncated: v.truncated, actions: v.actionsSinceMessage, calls: v.calls });
   }
 
-  /** The waiting messages, re-delivered into the moved conversation with the "why it is late" instruction. */
-  buildRedriveText(incident: Incident, target: string, open: Obligation[]): string {
+  /** The waiting messages, re-delivered into the moved or newly started conversation with the "why it is late" instruction. */
+  buildRedriveText(incident: Incident, target: string | null, open: Obligation[]): string {
     const { header, bodies } = this.redriveParts(incident, target, open);
     return [header, '', ...bodies].join('\n');
   }
@@ -440,16 +487,16 @@ export class NeverSilentWatcher {
     };
   }
 
-  private redriveParts(incident: Incident, target: string, open: Obligation[]): { header: string; bodies: string[] } {
+  private redriveParts(incident: Incident, target: string | null, open: Obligation[]): { header: string; bodies: string[] } {
     const why = incident.silenceClass === 'engine-login'
       ? `the ${engineName(incident.framework)} sign-in ran out`
       : incident.silenceClass === 'usage-or-subscription-wall'
         ? `the ${engineName(incident.framework)} account hit its usage limit`
         : 'the previous session stopped';
     const header = `[Instar: ${open.length > 1 ? 'these messages' : 'this message'} waited without an answer because ${why}. `
-      + `This conversation now runs on ${engineName(target)}. Begin your reply with one short line saying why it is late, then answer. `
+      + `${target === null ? 'The work may already have been begun: look before you repeat a step.' : `This conversation now runs on ${engineName(target)}.`} Begin your reply with one short line saying why it is late, then answer. `
       + 'If something here was already answered in this conversation, say so in one line instead of answering it again.]';
-    const bodies = open.filter((o) => o.text).map((o) => (open.length > 1 && o.senderName ? `${o.senderName}: ${o.text}` : o.text!));
+    const bodies = open.filter((o) => o.text).map((o) => escapeTypedPathTags(open.length > 1 && o.senderName ? `${o.senderName}: ${o.text}` : o.text!));
     return { header, bodies };
   }
 

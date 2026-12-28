@@ -81,6 +81,8 @@ export interface NeverSilentWiringInput {
   writeFramework: (topicId: number, framework: string | null, updatedBy: string) => Promise<boolean>;
   /** `labelled` (SEC-183): frame the waiting messages as agent-written; `text` is the unlabelled form. */
   respawnTopic: (topicId: number, tmuxSession: string | null, text: string, labelled?: LabelledRedrive) => Promise<boolean>;
+  /** Start a conversation nothing runs for; false when it was not started or did not take the text. */
+  startAgain?: { may: (topicId: number, sinceIso: string) => boolean; run: (topicId: number, text: string) => Promise<boolean> };
   // judge
   readJevKey: () => string | null;
   /** A referee provider for an engine (built once per engine by the caller), or null when that engine has none. */
@@ -218,6 +220,11 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
     observeLoginExpired: input.observeLoginExpired,
     ...(input.inPlaceRefreshPossible ? { inPlaceRefreshPossible: input.inPlaceRefreshPossible } : {}),
     swap: input.swap,
+    // A real Telegram topic only: whether the person stopped an app or Slack conversation cannot be read here.
+    ...(input.startAgain ? { startAgain: {
+      may: (platform: ConversationPlatform, key: string, sinceMs: number) => platform === 'telegram' && Number(key) > 0 && input.startAgain!.may(Number(key), new Date(sinceMs).toISOString()),
+      run: (_platform: ConversationPlatform, key: string, text: string) => input.startAgain!.run(Number(key), text),
+    } } : {}),
     applyFallback: async (platform, key, target, by, text, labelled) => {
       if (platform !== 'telegram') return { ok: false, from: null, fromUpdatedBy: null, reason: 'engine moves need a Telegram topic' };
       const topicId = Number(key);

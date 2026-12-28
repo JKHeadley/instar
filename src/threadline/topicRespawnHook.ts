@@ -120,6 +120,8 @@ export function createThreadlineTopicRespawn(deps: TopicRespawnDeps) {
       } else {
         sessionName = await deps.coldSpawn(topicId, text);
       }
+      // A session that ends while starting took no text, and the start above does not throw for it.
+      if (!deps.isSessionAlive(sessionName)) return { delivered: false, reason: 'session-ended-while-starting' };
       return { delivered: true, mode: 'respawn-inject', sessionName };
     } catch (err) {
       // The spawn may have recorded a pending inject before failing; the boot
