@@ -1,5 +1,6 @@
 import { QuietRecordedError } from '../NotificationSelectivityGate.js';
 import { applyTelegramFormatter } from '../TelegramAdapter.js';
+import { answerMarkup, answersTaken } from '../answerButtons.js';
 import type { FormatMode } from '../TelegramMarkdownFormatter.js';
 import type { BotParameters } from './types.js';
 import { TelegramOriginHoldError } from './types.js';
@@ -12,6 +13,14 @@ import { OriginSendPolicyRefusal } from './OriginSendPolicy.js';
 
 export { RELAY_PRE_PREPARE_REASONS, relayNothingPrepared } from './types.js';
 
+/** The message as the lease holder will send it, byte for byte: it is sealed here, so its answer buttons must be on it here. */
+export function relayedMessageParams(input: { topicId: number; chatId: string; text: string; silent?: boolean; kindMetadata?: Record<string, unknown> }, formatMode?: FormatMode): BotParameters {
+  const answers = answersTaken(input.kindMetadata);
+  return applyTelegramFormatter('sendMessage', { chat_id: input.chatId, text: input.text, parse_mode: 'Markdown',
+    ...(input.topicId > 1 ? { message_thread_id: input.topicId } : {}), ...(input.silent ? { disable_notification: true } : {}),
+    ...(answers ? { reply_markup: answerMarkup(answers) } : {}) }, formatMode).outgoingParams as BotParameters;
+}
+
 export async function relayOriginBot(input: {
   runtime: TelegramOriginRuntime; topicId: number; chatId: string; text: string; silent?: boolean;
   formatMode?: FormatMode;
@@ -22,7 +31,7 @@ export async function relayOriginBot(input: {
   /** Reuse an operation id across holders (the holder dedupes on it). */
   operationId?: string;
   onPrepared?: (operation: OriginPreparedBotOperation) => void;
-}): Promise<{ messageId: number; topicId: number; destinationStoreConfirmed: true; operationId: string }> {
+}): Promise<{ messageId: number; topicId: number; destinationStoreConfirmed: true; operationId: string; answers?: string[] }> {
   const base = { type: 'telegram-origin', protocol: ORIGIN_MESH_PROTOCOL } as const;
   let capabilities;
   try { capabilities = await input.send({ ...base, action: 'capabilities' }); }
@@ -32,8 +41,8 @@ export async function relayOriginBot(input: {
     typeof cap.executionOwnerMachineId !== 'string' || !cap.executionOwnerMachineId || cap.executionOwnerMachineId.length > 128) {
     throw new TelegramOriginHoldError('origin-peer-protocol-unavailable');
   }
-  const params = applyTelegramFormatter('sendMessage', { chat_id: input.chatId, text: input.text, parse_mode: 'Markdown',
-    ...(input.topicId > 1 ? { message_thread_id: input.topicId } : {}), ...(input.silent ? { disable_notification: true } : {}) }, input.formatMode).outgoingParams as BotParameters;
+  const params = relayedMessageParams(input, input.formatMode);
+  const answers = answersTaken(input.kindMetadata);
   const service = input.runtime.service;
   if (input.executionOwnerMachineId !== undefined && cap.executionOwnerMachineId !== input.executionOwnerMachineId) {
     throw new TelegramOriginHoldError('execution-owner-mismatch');
@@ -72,5 +81,5 @@ export async function relayOriginBot(input: {
   }
   const response = { messageId: submitted.messageId };
   // The credential owner's origin outbox has committed a correlated receipt.
-  return { messageId: response.messageId, topicId: input.topicId, destinationStoreConfirmed: true, operationId: operation.record.operationId };
+  return { messageId: response.messageId, topicId: input.topicId, destinationStoreConfirmed: true, operationId: operation.record.operationId, ...(answers ? { answers } : {}) };
 }

@@ -25,12 +25,15 @@ import type { QuietReceipt } from '../messaging/NotificationSelectivityGate.js';
  */
 
 import type { MessageProvenance } from '../messaging/shared/MessageProvenance.js';
+import { answersTaken } from '../messaging/answerButtons.js';
 
 export type RelayResult = QuietReceipt | {
   recorded?: false;
   messageId: number;
   topicId: number;
   destinationStoreConfirmed?: boolean;
+  /** The answers the holder put under it as buttons; an older holder names none. */
+  answers?: string[];
 }
 
 /**
@@ -149,7 +152,7 @@ export async function relayOutbound(
       log(`[telegram-relay] holder ${url} returned ${resp.status} for topic ${topicId} (${Date.now() - started}ms) — reply not delivered`);
       return null;
     }
-    const j = (await resp.json().catch(() => ({}))) as { messageId?: number; destinationStoreConfirmed?: boolean; delivered?: boolean; recorded?: boolean; quietId?: string };
+    const j = (await resp.json().catch(() => ({}))) as { messageId?: number; destinationStoreConfirmed?: boolean; delivered?: boolean; recorded?: boolean; quietId?: string; answers?: unknown };
     if (j.recorded === true && j.delivered === false && typeof j.quietId === 'string' && j.quietId.length > 0 && j.quietId.length <= 200) return { delivered: false, recorded: true, quietId: j.quietId, topicId };
     // Truthful success: the holder must report a REAL positive Telegram
     // messageId. A 2xx with a missing/0 messageId means the holder accepted the
@@ -165,7 +168,8 @@ export async function relayOutbound(
       log(`[telegram-relay] holder ${url} returned messageId ${j.messageId} but NO destination-store confirmation for topic ${topicId} (${Date.now() - started}ms) — treating as undelivered`);
       return null;
     }
-    return { messageId: j.messageId, topicId, destinationStoreConfirmed: true };
+    const answers = answersTaken({ answers: Array.isArray(j.answers) && j.answers.length ? j.answers : undefined });
+    return { messageId: j.messageId, topicId, destinationStoreConfirmed: true, ...(answers ? { answers } : {}) };
   } catch (err) {
     const reason = ac.signal.aborted
       ? `timeout after ${deps.timeoutMs}ms`

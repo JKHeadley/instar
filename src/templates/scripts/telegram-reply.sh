@@ -28,6 +28,10 @@
 #   --stdin-base64    Decode stdin/argument text from base64 before sending.
 #                     Use this for content that may contain shell syntax or
 #                     heredoc delimiters such as a literal EOF line.
+#   --answer <TEXT>   One possible answer to the question this message asks; give it 1 to 4
+#                     times. Each becomes a button under the message, and a tap arrives here
+#                     as that typed answer. For a step at a device: --answer Done --answer "Not now".
+#                     Not needed when "What I need from you" says: Reply "yes, ..." or "no".
 #   --ack-advisory    Acknowledge a preflight advisory and send the message
 #                     unchanged. The preflight still runs (so the override is
 #                     audited) but never withholds. FLAG ONLY — there is
@@ -99,6 +103,7 @@ TONE_ACK=""
 TONE_ACK_REASON=""
 TONE_COMPLIED=""
 TONE_DECISION_REF=""
+ANSWERS=()
 
 # Parse leading flags before positional args.
 while [ $# -gt 0 ]; do
@@ -114,6 +119,10 @@ while [ $# -gt 0 ]; do
     --stdin-base64|--base64-stdin)
       STDIN_BASE64=1
       shift
+      ;;
+    --answer)
+      ANSWERS+=("${2:-}")
+      shift; [ $# -gt 0 ] && shift
       ;;
     --ack-advisory)
       ACK_ADVISORY=1
@@ -577,7 +586,7 @@ fi
 # safe to interpolate into JSON and (parameterized) SQL contexts.
 METADATA_JSON=""
 if [ -n "$MESSAGE_KIND" ] || [ -n "$SENDER_CLASS" ] || [ -n "$JOB_SLUG" ] \
-  || [ -n "$TONE_ACK" ] || [ -n "$TONE_COMPLIED" ] \
+  || [ -n "$TONE_ACK" ] || [ -n "$TONE_COMPLIED" ] || [ "${#ANSWERS[@]}" -gt 0 ] \
   || { [ "$ACK_ADVISORY" = "1" ] && [ "$SENDER_CLASS" != "script" ]; }; then
   META_PARTS=""
   [ -n "$MESSAGE_KIND" ] && META_PARTS="\"messageKind\":\"${MESSAGE_KIND}\""
@@ -634,6 +643,14 @@ if len(ref) <= 128 and pat.fullmatch(ref):
 ' 2>/dev/null || printf '')
     [ -n "$META_PARTS" ] && META_PARTS="${META_PARTS},"
     META_PARTS="${META_PARTS}\"toneAdvisoryDecisionRef\":\"${TONE_REF_CLEAN}\""
+  fi
+  if [ "${#ANSWERS[@]}" -gt 0 ]; then
+    # The server checks them (1 to 4, short, different). What does not fit never holds the message; it goes out as text.
+    ANSWERS_JSON=$(printf '%s\0' "${ANSWERS[@]}" | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read().split("\0")[:-1]))' 2>/dev/null)
+    if [ -n "$ANSWERS_JSON" ]; then
+      [ -n "$META_PARTS" ] && META_PARTS="${META_PARTS},"
+      META_PARTS="${META_PARTS}\"answers\":${ANSWERS_JSON}"
+    fi
   fi
   METADATA_JSON="{${META_PARTS}}"
 fi
@@ -880,6 +897,9 @@ except Exception:
 mid=d.get("messageId"); link=d.get("messageLink"); out=""
 if isinstance(mid,(int,str)) and str(mid).isdigit(): out+=" (message %s)" % mid
 if isinstance(link,str) and re.match(r"^https://[!-~]+$", link): out+=" link: "+link
+ans=d.get("answers"); why=d.get("answersNote")
+if ans==[] and isinstance(why,str): ans=None; out+="\nNo answer buttons: "+why+". The message was sent as text; do not send it again."
+if isinstance(ans,list): out+="\nAnswer buttons: "+" | ".join(str(a) for a in ans) if ans else "\nNo answer buttons: this message asks something, but its section names no clear answers. It was sent; do not send it again. That is right when the owner needs own words. Otherwise, next time ask one question per message and end it with: Reply \"yes\" or \"no\". Or name the answers: --answer \"Yes\" --answer \"No\"."
 print(out)' 2>/dev/null || echo "")
   echo "Sent $(echo "$MSG" | wc -c | tr -d ' ') chars to topic $TOPIC_ID${SENT_DETAIL}"
 elif [ "$HTTP_CODE" = "408" ]; then
