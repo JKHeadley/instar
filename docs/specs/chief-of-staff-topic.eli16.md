@@ -35,7 +35,7 @@ Justin gave the Chief of Staff authority to restart and redirect work on its own
 A follow-up robot that restarts things forever would be worse than no robot. So:
 
 - It never restarts a project while something else already owns the work (for example a running autonomous session). One owner at a time.
-- Three restarts with no real progress and it parks the project and tells Justin, instead of trying a fourth time. More than five restarts in a week trips a breaker no matter what.
+- A stalled project using Momentum gets another try after half an hour. The following waits are one hour, two hours and then four hours each. Only a wake that arrived counts. At three the Chief gets one private notice. You do not need to unblock the project. Verified progress starts the sequence over. If you paused the work or it is waiting for something specific, that still comes first. Other projects keep the usual pause after three unsuccessful restarts or more than five in a week.
 - Every restart goes through the existing quota and machine-load gates, and at most two restarts start per 15-minute tick, so a reboot never launches a storm.
 - It only keeps going while Justin has checked in with it recently. If he goes quiet for three days (adjustable), it stops starting new work, lets running sessions finish, and waits. One message from him turns it back on. This is the same safety idea as his 24-hour sessions, moved up one level so he only has to maintain one of them.
 - Only Justin himself can renew that check-in. A message from a teammate, a peer agent, or the agent's own bot doesn't count.

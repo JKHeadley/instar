@@ -111,6 +111,7 @@ export const MOMENTUM_PACING_DEFAULTS = { repeatWakeFloorHours: 1, floorWakesPer
 
 /** The pacing keys as configured (`projectMomentum.repeatWakeFloorHours` and the two weekly caps), any of them absent. */
 export interface MomentumPacingInput {
+  observation?: CheckStateConfig['momentumObservation'];
   repeatWakeFloorHours?: unknown; floorWakesPerWeek?: unknown; fixWakesPerWeek?: unknown;
   /** s10 §7.2: `projectMomentum.chainedWakesPerDay` (clamped [0, 48], default 24). */
   chainedWakesPerDay?: unknown;
@@ -157,6 +158,7 @@ export function checkStateConfigFor(cfg: ChiefOfStaffLoopConfig, project: { chec
     maxRestartsWithoutProgress: cfg.maxRestartsWithoutProgress,
     breakerRestartsPerWeek: cfg.breakerRestartsPerWeek,
     jitter: jitterFor(conversationKey),
+    ...(momentum?.observation ? { momentumObservation: momentum.observation } : {}),
     momentum: pacing ? { floorHours: pacing.repeatWakeFloorHours, floorWakesPerWeek: pacing.floorWakesPerWeek, ...(momentum?.s10GateOpen === true ? { chain: { chainedWakesPerDay: pacing.chainedWakesPerDay } } : {}) } : null,
   };
 }
@@ -545,6 +547,9 @@ export interface ChiefOfStaffLoopDeps {
   /** The note; `actions` are the one-tap buttons for the Needs-you items (`cos:<action>:<key>` ids), in order. */
   sendNote: (text: string, actions: Array<{ label: string; id: string }>) => Promise<void>;
   sendImmediate: (text: string) => Promise<void>;
+  /** Internal session delivery only. Never use the owner note or immediate channels. */
+  chiefSessionAvailable?: () => boolean;
+  sendStallToChief?: (text: string, key: string) => Promise<boolean>;
   /** Automated messages in the conversation's history on this machine (a held note that arrived later is there with its Telegram id). */
   sentHistory?: () => Array<{ messageId: number; at: string; text: string }>;
   /** The Chief of Staff page as a link that opens on a phone (the public tunnel), or null when none exists. Never a localhost link. */
@@ -817,13 +822,50 @@ export class ChiefOfStaffLoop {
     void conversationKey;
   }
 
+  /** Only the project owner can prove the delivery history. A tail can suggest a check,
+   * but only complete authority and evidence reads can authorize a new notice. */
+  private async notifyStall(p: BoundProject, cfg: ChiefOfStaffLoopConfig, now: number): Promise<void> {
+    const { journal, sendStallToChief } = this.d;
+    if (!sendStallToChief || !journal.awaitDurable || !this.d.momentumOwnedLocally?.(p.conversationKey)) return;
+    const complete = journal.loadUnionComplete?.();
+    const local = journal.loadMomentumEvidence?.();
+    if (!complete || !local) return;
+    const current = boundProjects(complete).find(x => x.conversationKey === p.conversationKey);
+    if (!current || !mayRestart(current.binding, cfg.restartProjects) || current.binding.pausedBy || activeAgentWait(current.binding, now)) return;
+    const facet = this.facetFor(p.conversationKey);
+    if (facet?.ownerWait || facet?.facet) return;
+    const state = foldProjectCheckState(local, p.conversationKey, this.stateCfg(cfg, current, p.conversationKey), new Date(now), current.binding);
+    const retry = state.stalledRetry;
+    if (!retry?.thirdIntent) return;
+    const key = sha256('stall:' + retry.thirdIntent);
+    const reserved = ({ data }: UnionEntry) => data.recordType === 'note' && data.kind === 'stall' &&
+      Array.isArray(data.itemKeys) && data.itemKeys.includes(key);
+    if (complete.some(reserved) || local.some(reserved) || !this.d.holdsLease()) return;
+    if (this.d.chiefSessionAvailable && !this.d.chiefSessionAvailable()) return;
+    // Reserve before handing off. A crash after delivery can never reopen this run on takeover.
+    const n = { machine: this.d.machineId, at: new Date(now).toISOString(), kind: 'stall' as const, nonce: key.slice(0, 16) };
+    const r = journal.emit(noteRecordKey(n), buildNoteSent({ ...n, itemKeys: [key], delivered: false }));
+    if (r.seq === undefined || !await this.durable(r) || !this.d.holdsLease()) return;
+    const text = this.label(current) + ' received three wake requests without verified progress. ' +
+      cutAtWord(retry.reason, 300) + ' Please check what is blocking this step. Automatic retries will continue.';
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const accepted = await Promise.race([
+      sendStallToChief(text, key),
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 5000); }),
+    ]).finally(() => clearTimeout(timer));
+    if (accepted === null) this.d.log?.('[chief-of-staff] The stall notice is unconfirmed after five seconds.');
+    else if (!accepted) this.d.log?.('[chief-of-staff] The Chief session did not accept the stall notice.');
+  }
+
   private momentumEnrollment(conversationKey: string): MomentumEnrollment {
     try { return this.d.momentumPacing?.(conversationKey) ?? null; }
     catch { return 'unknown'; } // @silent-fallback-ok: unknown enrollment withholds restart
   }
 
-  private stateCfg(cfg: ChiefOfStaffLoopConfig, project: { checkCadenceHours?: number } | null | undefined, conversationKey: string, enrollment = this.momentumEnrollment(conversationKey)): CheckStateConfig {
-    return checkStateConfigFor(cfg, project, conversationKey, enrollment === 'unknown' ? null : enrollment);
+  private stateCfg(cfg: ChiefOfStaffLoopConfig, project: { checkCadenceHours?: number; binding?: BindingState } | null | undefined, conversationKey: string, enrollment = this.momentumEnrollment(conversationKey)): CheckStateConfig {
+    const state = checkStateConfigFor(cfg, project, conversationKey, enrollment === 'unknown' ? null : enrollment);
+    if (project?.binding && !mayRestart(project.binding, cfg.restartProjects)) state.stalledRetries = false;
+    return state;
   }
 
   private momentumOn(conversationKey: string): boolean {
@@ -1976,6 +2018,15 @@ export class ChiefOfStaffLoop {
       const noteStates = new Map<string, ProjectCheckState>();
       const noteShared = projectCheckFolds(noteUnion); // from the fresh union, never the folds made before this tick's checks
       for (const p of projects) noteStates.set(p.conversationKey, foldProjectCheckState(noteUnion, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), new Date(now), p.binding, noteShared));
+      if (lease.live && !graceTick && this.d.sendStallToChief) {
+        for (const p of projects) {
+          if (!noteStates.get(p.conversationKey)?.stalledRetry?.thirdIntent) continue;
+          try { await this.notifyStall(p, cfg, now); }
+          catch (error) { // @silent-fallback-ok: never redirect a private alert to the owner on a failed read or handoff
+            this.d.log?.('[chief-of-staff] Stall notice failed: ' + String(error));
+          }
+        }
+      }
       await this.maybeSendNote(now, cfg, lease, noteUnion, projects, noteStates);
       // Wait cards (work-board-cards-appear §1): mirror this tick's recorded waits onto the board. Not on the grace
       // tick after a holder change, so the previous holder's card records have a tick to arrive. Never fails the tick.
@@ -2136,7 +2187,20 @@ export class ChiefOfStaffLoop {
       const missing = deterministic.filter((i) => bundle.doneItems[i.id] !== 'pass').map((i) => i.text).join('; ');
       if (n >= 2 && mayRestart(p.binding, cfg.restartProjects)) this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} says it is done but these checks still fail: ${missing}.`, ask: { project: p.conversationKey, until: 'verdict' } });
       else if (leaseLive && restartsThisTick < cfg.restartsPerTick && !prev?.parked && mayRestart(p.binding, cfg.restartProjects)) { const r = await this.d.protocol.claim({ conversationKey: p.conversationKey, action: 'redirect', payload: { text: `Your done claim was checked: still missing — ${missing}. Goal: ${p.goal}` } }); restarted = outcomeStarted(r); }
+    } else if (verdict === 'stalled' && enrollment && (enrollment.observation?.state === 'waiting' || facet?.ownerWait || activeAgentWait(p.binding, now))) {
+      // A named wait is evidence that the project is blocked, not permission to start it.
+      return { restarted: false };
     } else if ((verdict === 'stalled' || verdict === 'drifting') && mayRestart(p.binding, cfg.restartProjects)) { // else: the page says it; nothing is started, nobody is asked
+      // The check just recorded can be the first stall after an older verdict. Re-evaluate
+      // its eligibility instead of asking the owner about a park that no longer applies.
+      if (enrollment && verdict === 'stalled' && prev?.parked) {
+        const complete = this.d.journal.loadUnionComplete?.();
+        if (!complete) return { restarted: false };
+        const current = boundProjects(complete).find(x => x.conversationKey === p.conversationKey);
+        if (!current || current.binding.pausedBy || !mayRestart(current.binding, cfg.restartProjects)) return { restarted: false };
+        prev = foldProjectCheckState(complete, p.conversationKey, this.stateCfg(cfg, current, p.conversationKey), new Date(now), current.binding);
+      }
+      if (prev?.stalledRetry && prev.nextActionAllowedAt && now < Date.parse(prev.nextActionAllowedAt)) return { restarted: false };
       if (prev?.parked || prev?.breakerTripped) {
         this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} is parked after ${prev.restartsWithoutProgress} restarts without progress${prev.breakerTripped ? ' (breaker)' : ''}. Unpark?`, action: { label: `Unpark: ${cutAtWord(this.label(p), 30)}`, id: `cos:unpark:${p.conversationKey}` }, ask: { project: p.conversationKey, until: 'verdict' } });
       } else if (!leaseLive) {

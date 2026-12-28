@@ -22,7 +22,7 @@ import { HybridLogicalClock } from '../../src/core/HybridLogicalClock.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import {
   CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY,
-  buildBindingPut, buildLifecycleEvent, buildIntent, buildOutcome, buildRenewal,
+  buildNoteSent, noteRecordKey, foldNoteState, buildBindingPut, buildLifecycleEvent, buildIntent, buildOutcome, buildRenewal,
   foldBindingState, foldIntentState, deriveLeaseExpiry, type UnionEntry,
 } from '../../src/core/ChiefOfStaffStore.js';
 
@@ -101,6 +101,8 @@ describe('E2E: Chief of Staff store — production replication path + concurrent
       // can never override a concurrent owner edit (§1.2).
       expect(A.emitter.emit(CHIEF_OF_STAFF_STORE_KEY, `lifecycle:${CK}:close`, buildLifecycleEvent(CK, 'closed', bsA.bindingHlc!, 'chief-of-staff', iso(T0 + 60_000))).outcome).toBe('emitted');
       expect(B.emitter.emit(CHIEF_OF_STAFF_STORE_KEY, `binding:${CK}`, buildBindingPut({ ...binding, goal: 'Ship the better thing' })).outcome).toBe('emitted');
+      const receipt = { kind: 'stall' as const, at: iso(T0), nonce: 'abc12345', machine: 'm_a', itemKeys: ['a'.repeat(64)] };
+      expect(A.emitter.emit(CHIEF_OF_STAFF_STORE_KEY, noteRecordKey(receipt), buildNoteSent(receipt)).outcome).toBe('emitted');
       A.journal.flush(); B.journal.flush();
       const aNew = A.journal.readTail(CHIEF_OF_STAFF_RECORD_KIND, 1000).entries.sort((x, y) => x.seq - y.seq);
       const bNew = B.journal.readTail(CHIEF_OF_STAFF_RECORD_KIND, 1000).entries.sort((x, y) => x.seq - y.seq);
@@ -109,6 +111,8 @@ describe('E2E: Chief of Staff store — production replication path + concurrent
       new JournalSyncApplier({ stateDir: A.dir, replicatedRegistry: reg }).apply('m_b', [{ kind: CHIEF_OF_STAFF_RECORD_KIND, incarnation: 'b-1', entries: bNew }]);
       const unionOnA = [...ownEntries(A.journal), ...(await peerEntries(A.dir, reg, 'm_a'))];
       const unionOnB = [...ownEntries(B.journal), ...(await peerEntries(B.dir, reg, 'm_b'))];
+      expect(unionOnB.some(e => e.data.kind === 'stall' && e.data.recordType === 'note')).toBe(true);
+      expect(foldNoteState(unionOnB, new Date(T0))).toEqual({ lastNoteAt: null, immediatesLast24h: 0 });
       const viewA = foldBindingState(unionOnA).get(CK)!; const viewB = foldBindingState(unionOnB).get(CK)!;
       expect(viewA.closed).toBe(false); expect(viewB.closed).toBe(false);
       expect((viewA.binding as Record<string, unknown>).goal).toBe('Ship the better thing');
