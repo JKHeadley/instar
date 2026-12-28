@@ -6,7 +6,7 @@
  * The service therefore only takes the file names from it and lets this machine answer (checkHostMain).
  * Pure: serviceSeams.ts reads, LocalVerifyService.ts decides.
  */
-import type { LineNotice } from './mainRedNotice.js';
+import { changedSinceText, type LineNotice } from './mainRedNotice.js';
 
 export const HOST_MAIN = Object.freeze({
   /** The long tests of main. A green ci.yml there says nothing about tests. */
@@ -61,8 +61,7 @@ export function hostRedNotice(i: { run: HostMainRun; files: readonly string[]; r
     : i.answer === 'not-started' ? `This machine could not begin to check these files within ${HOST_MAIN.startMs / 60_000} minutes. That is no green. Nothing is held yet.`
       : i.answer === 'unreadable' ? 'GitHub names no test file that could be checked here. Nothing is held.'
         : 'The check of these files on this machine gave no clear answer; a file may no longer be on main. That is no green. Nothing is held.';
-  const since = !i.files.length ? '' : i.changedSince === null ? ' Whether these files changed on main since that commit could not be read.'
-    : i.changedSince.length ? ` Changed on main since that commit: ${i.changedSince.join(', ')}.` : '';
+  const since = i.files.length ? changedSinceText(i.changedSince) : '';
   const rest = i.files.length && i.rest.length ? ` Failed there too and not checked here: ${i.rest.join(', ')}.` : '';
   return { subject: `Main is red at GitHub on ${at}, ${here}: ${what}`, body: `GitHub's run ${i.run.id} of main is red on commit ${at}: ${what}. ${why}${since}${rest}` };
 }
