@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
@@ -31,7 +32,7 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/conversation-list-pins-alive.test.ts' });
 });
 
-async function boot() {
+async function boot(peerUrl?: string) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'listpins-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -52,7 +53,8 @@ async function boot() {
   sessionManager.spawnInteractiveSession = async (message: string) => { spawned.push(message); return 'app-session-1'; };
   sessionManager.injectMessage = () => true;
   const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
-  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), tunnel });
+  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), tunnel,
+    ...(peerUrl ? { resolvePeerUrls: () => [{ machineId: 'm2', url: peerUrl, kind: 'lan' as const }] } : {}) });
   servers.push(server);
   return { server, spawned, config, stateDir };
 }
@@ -97,5 +99,24 @@ describe('conversation-list pins — production wiring', () => {
     // The browser unpins through the same route (open to browser devices).
     expect((await asBrowser('POST', '/mobile/conversations/pins', { ref: `app:${key}`, pinned: false })).body).toMatchObject({ ok: true, changed: true, pinned: [] });
     expect((await asPhone('GET', '/mobile/conversations')).body.pinnedRefs).toEqual([]);
+  });
+
+  it('the list over all machines keeps the rows of a machine that stopped answering', async () => {
+    const other = http.createServer((req, res) => {
+      if (!req.url!.startsWith('/mobile/conversations?')) { res.statusCode = 404; res.end('{}'); return; }
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ ownerProjectionVersion: 1, listCoverageComplete: true, nextCursor: null, conversations: [{ id: 900, platform: 'telegram', title: 'On the other machine', lastActivity: '2031-01-01T00:00:00.000Z', lastPreview: null }] }));
+    });
+    await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+    const { server } = await boot(`http://127.0.0.1:${(other.address() as { port: number }).port}`);
+    const read = () => request(server.getApp()).get('/mobile/conversations?scope=pool&limit=50&waiting=1').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'browser-e2e');
+    const fresh = await read();
+    expect(fresh.status).toBe(200);
+    expect(fresh.body.pool).toEqual({ failed: [] });
+    other.closeAllConnections();
+    await new Promise((resolve) => other.close(resolve));
+    const kept = await read();
+    expect(kept.body.conversations.map((c: { id: number }) => c.id)).toEqual([900]);
+    expect(kept.body.pool).toMatchObject({ failed: [{ machineId: 'm2', reason: 'unreachable' }], waiting: [{ machineId: 'm2', state: 'failed', rowsAt: expect.any(String) }] });
   });
 });
