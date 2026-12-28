@@ -14,7 +14,7 @@ import type { IntentStore } from './IntentStore.js';
 import { oldRequests, wordsWithOurs, type IntentIntake } from './IntentIntake.js';
 import { IntentReads, prNumbersIn, SURFACE_IDS, SURFACE_ALLOWLIST, type SurfaceId } from './IntentReads.js';
 import {
-  statePrompt, checkState, rankPrompt, checkRank, mergePrompt, checkMerge, parseJsonObject, similarity, withoutTheirWords, REASON_WITHHELD,
+  statePrompt, checkState, canClose, rankPrompt, checkRank, mergePrompt, checkMerge, parseJsonObject, similarity, withoutTheirWords, REASON_WITHHELD,
   type AskModel, type ReadResult, type ProjectChoice,
 } from './IntentJudges.js';
 import { isOpen, visibleTo, type LedgerFold } from './IntentLedger.js';
@@ -377,7 +377,7 @@ export class IntentReview {
     else {
       allowed = ['open', 'in-progress'];
       if (merged.length || measuredMiss) allowed.push('landed-not-live');
-      if (anyMeasuredOutcome && !(measuredMiss && merged.length)) allowed.push('done');
+      if (reads.some(canClose) && !(measuredMiss && merged.length)) allowed.push('done');
       if (!anyMeasuredOutcome) allowed.push('unknown');
       // An item he named still visible on the surface he named means not done: the judge decides from the detail;
       // a surface source that could not be checked never lets "gone" count.
