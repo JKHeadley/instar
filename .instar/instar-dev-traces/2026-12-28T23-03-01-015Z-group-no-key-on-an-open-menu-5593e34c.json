@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-no-key-on-an-open-menu",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-28T23:03:01.015Z",
+  "artifactPath": "upgrades/side-effects/group-no-key-on-an-open-menu.md",
+  "artifactSha256": "2ec43669d7024eae8904c4f471fb7bf0d75df74c8135e90941ecf542be5aebd5",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/core/StuckInputSentinel.ts",
+    "src/core/openMenu.ts",
+    "tests/unit/StuckInputSentinel-open-menu.test.ts",
+    "tests/unit/session-inject-async-submit.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The helper may do less than before. Undone by a revert.",
+  "eli16Path": "upgrades/side-effects/no-key-on-an-open-menu.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-no-key-on-an-open-menu.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8fadde57fd1fbe4fa9aac6c4e2d593cfcf68a0f67419db7e881c2f094cbe86c6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T23:03:01.320Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
