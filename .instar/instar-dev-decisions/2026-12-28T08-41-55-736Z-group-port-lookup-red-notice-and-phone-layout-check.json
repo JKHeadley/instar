@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-28T08:41:55.736Z",
+  "slug": "group-port-lookup-red-notice-and-phone-layout-check",
+  "headCommit": "eca0ca7b380eeb69324bda237527a4ab4c254daa",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 52,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/AgentRegistry.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/hostMain.ts",
+      "src/localVerify/mainRedNotice.ts"
+    ],
+    "addedLines": 34,
+    "deletedLines": 18
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "50aeec194dad8b198062e173a5c40bd82701efe5d9608aebb1a20434bdf5c76f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reading of a missing answer during setup, the words of one message, and one browser test.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T08-41-21-960Z-group-port-lookup-red-notice-and-phone-layout-check-f7c67809.json",
+      "hash": "46a5141df9bb2b9136e91f6dcf5b41ef2a6376d1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-port-lookup-red-notice-and-phone-layout-check.md",
+      "hash": "ccc0cff140e38be85466061047bd8fc37708540e",
+      "stagedHash": "ccc0cff140e38be85466061047bd8fc37708540e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 109
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/AgentRegistry.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "f897d2c942dfc5319684256e9e47805e4af5660a",
+        "stagedBlob": "41dbce279d14ff4b8303c08fede1a433e01fa568"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 18,
+        "deleted": 9,
+        "baseBlob": "b587e7118f3ab635240efe1204380da8739e037b",
+        "stagedBlob": "36a9affca034ab635f298f7611a1d47b6971e040"
+      },
+      {
+        "path": "src/localVerify/hostMain.ts",
+        "added": 2,
+        "deleted": 3,
+        "baseBlob": "7835202526eb9bbf9deefd6636067390d807d852",
+        "stagedBlob": "4ccf5a6af18e70af3f7d4ae51003c58c3de8a76a"
+      },
+      {
+        "path": "src/localVerify/mainRedNotice.ts",
+        "added": 11,
+        "deleted": 4,
+        "baseBlob": "4f3783e4015ea183690645847535ed23c5776945",
+        "stagedBlob": "368feb2821625c37b6b782ca6d13469c07c6d6c5"
+      }
+    ]
+  }
+}

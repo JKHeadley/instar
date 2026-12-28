@@ -322,6 +322,23 @@ describe('AgentRegistry', () => {
         }
       });
 
+    it('a port lookup that was cut off does not count as a free port', async () => {
+      const registry = await getRegistry();
+      const listener = net.createServer();
+      await new Promise<void>((ok, fail) => listener.once('error', fail).listen(0, '127.0.0.1', ok));
+      const port = (listener.address() as net.AddressInfo).port;
+      await new Promise<void>(ok => listener.close(() => ok()));
+      const bin = path.join(tmpHome, 'bin');
+      fs.mkdirSync(bin);
+      fs.writeFileSync(path.join(bin, 'lsof'), '#!/bin/sh\nkill -9 $$\n', { mode: 0o755 });
+      vi.stubEnv('PATH', `${bin}${path.delimiter}${process.env.PATH}`);
+      try {
+        expect(() => registry.allocatePortByName('other', port, port)).toThrow(/No free ports/);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it('keeps an allocation until registration and expires an abandoned setup', async () => {
       const registry = await getRegistry();
       const listener = net.createServer();

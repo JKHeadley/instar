@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-port-lookup-red-notice-and-phone-layout-check",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T08:41:21.960Z",
+  "artifactPath": "upgrades/side-effects/group-port-lookup-red-notice-and-phone-layout-check.md",
+  "artifactSha256": "092c3b415a8b57040f591b08cb275f15d65367a894b3113e2b80911540b8d322",
+  "coveredFiles": [
+    "src/core/AgentRegistry.ts",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/hostMain.ts",
+    "src/localVerify/mainRedNotice.ts",
+    "tests/integration/console-project-list-first-screen.test.ts",
+    "tests/unit/agent-registry.test.ts",
+    "tests/unit/local-verify-main-red-notice.test.ts",
+    "tests/unit/localVerify/mainRedHoldService.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One reading of a missing answer during setup, the words of one message, and one browser test.",
+  "eli16Path": "upgrades/side-effects/port-lookup-red-notice-and-phone-layout-check.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-port-lookup-red-notice-and-phone-layout-check.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "50aeec194dad8b198062e173a5c40bd82701efe5d9608aebb1a20434bdf5c76f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T08:41:22.518Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
