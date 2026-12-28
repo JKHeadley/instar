@@ -170,6 +170,7 @@ export class BlockerLifecycleLedger {
         );
         CREATE INDEX IF NOT EXISTS idx_maturation_observation_latest ON maturation_metric_observations
           (origin,feature_id,metric_id,source,source_ref,observed_at_ms DESC);
+        CREATE INDEX IF NOT EXISTS idx_maturation_observation_age ON maturation_metric_observations(observed_at_ms);
         CREATE TABLE IF NOT EXISTS maturation_evaluations (
           origin TEXT NOT NULL, feature_id TEXT NOT NULL, rung TEXT,
           due_slot_ms INTEGER NOT NULL, evaluated_at_ms INTEGER NOT NULL, status TEXT NOT NULL,

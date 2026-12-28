@@ -556,13 +556,20 @@ export function getAgent(agentPath: string): AgentRegistryEntry | null {
 // allocation synchronous. Only a successful bind counts, even across accounts.
 const BIND_FIRST = `const net = require('node:net');
 const ports = JSON.parse(process.argv[1]);
-const { spawnSync } = require('node:child_process');
-function isPortFreeSync(port) {
-  // Other interfaces (including the mesh listener) may not answer on loopback.
-  // lint-allow-sync-spawn: runs inside this short-lived child, never on a server event loop.
-  const lookup = spawnSync('lsof', ['-iTCP:' + port, '-sTCP:LISTEN', '-P', '-n'], { stdio: 'ignore', timeout: 3000 });
-  // Cut off before it answered (a busy machine): nobody looked, so the port does not count as free.
-  return !lookup.signal && lookup.status !== 0;
+// The machine's own other addresses: a mesh listener may not answer on loopback. Asked directly, not through
+// lsof: on a busy machine that can stand still for longer than the whole search may take.
+const others = Object.values(require('node:os').networkInterfaces()).flat()
+  .filter(row => row.address !== '127.0.0.1' && (row.family === 'IPv4' || row.internal)).map(row => row.address);
+function takenElsewhere(port, done) {
+  let open = others.length, taken = false;
+  if (!open) return done(false);
+  for (const host of others) {
+    const client = net.connect({ host, port });
+    client.setTimeout(300, () => client.destroy());
+    client.once('connect', () => { taken = true; client.destroy(); });
+    client.once('error', () => {});
+    client.once('close', () => { if (!--open) done(taken); });
+  }
 }
 function next() {
   if (!ports.length) return;
@@ -575,8 +582,8 @@ function next() {
     if (err.code === 'ECONNREFUSED') client.refused = true;
   });
   client.once('close', () => {
-    if (!client.refused || !isPortFreeSync(port)) return next();
-    bind(port);
+    if (!client.refused) return next();
+    takenElsewhere(port, taken => taken ? next() : bind(port));
   });
 }
 function bind(port) {

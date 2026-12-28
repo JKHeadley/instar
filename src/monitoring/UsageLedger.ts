@@ -196,6 +196,7 @@ const SCHEMA = [
     PRIMARY KEY (session_id, valid_from)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_bindings_seq ON session_bindings(change_seq)`,
+  `CREATE INDEX IF NOT EXISTS idx_bindings_closed ON session_bindings(valid_to) WHERE valid_to IS NOT NULL`,
   `CREATE TABLE IF NOT EXISTS checkpoints (
     path TEXT PRIMARY KEY,
     root TEXT NOT NULL,
