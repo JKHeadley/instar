@@ -2039,6 +2039,8 @@ export interface RouteContext {
     import('../providers/adapters/openai-codex/observability/codexRateLimitReader.js').CodexUsageSnapshot | null
   >) | null;
   featureMetricsLedger: import('../monitoring/FeatureMetricsLedger.js').FeatureMetricsLedger | null;
+  /** Hourly sums of how long the apps' requests took; null while monitoring.routeStartRecord is off. */
+  appWaits?: import('../monitoring/AppWaitRecord.js').AppWaitRecord | null;
   /** Bounded action-only Close-the-Loop reach for undated high/critical actions. */
   undatedActionResurfacer?: import('../monitoring/UndatedActionResurfacer.js').UndatedActionResurfacer | null;
   blockerLifecycleService?: import('../monitoring/BlockerLifecycleService.js').BlockerLifecycleService | null;
@@ -14555,6 +14557,20 @@ export function createRoutes(ctx: RouteContext): Router {
     const rawSince = Number(req.query.sinceMs);
     const sinceMs = Number.isFinite(rawSince) && rawSince > 0 ? rawSince : undefined;
     res.json(ctx.sleepWakeDetector.getStats(sinceMs));
+  });
+
+  // How long the apps waited for this machine's server (AppWaitRecord.ts). Only the agent key itself reads it.
+  router.get('/monitoring/app-waits', async (req, res) => {
+    if ((res.locals as { fullAgentKey?: boolean }).fullAgentKey !== true) {
+      res.status(403).json({ error: 'agent-key-required' });
+      return;
+    }
+    if (!ctx.appWaits) {
+      res.status(503).json({ error: 'app waits are not recorded: monitoring.routeStartRecord is off' });
+      return;
+    }
+    const hours = Math.min(60 * 24, Math.max(1, Math.floor(Number(req.query.hours)) || 24));
+    res.json({ scope: 'this machine', hours, ...(await ctx.appWaits.read(hours, req.query.by === 'hour')) });
   });
 
   /** The conversation reference a running session serves (spec §2), or null for none. */

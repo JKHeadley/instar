@@ -403,6 +403,24 @@
       }
     },
     {
+      "category": "app-waits",
+      "description": "Hourly sums of how long requests of the apps took on this machine: per route template and kind of caller the number, the longest and a count per span of time. No content, address, conversation or device id, or query. Machine-local: it describes this machine's own server.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "append-only",
+      "transport": "none",
+      "paths": [
+        "state/app-waits/*.jsonl"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "time-window",
+        "access": "streamed",
+        "maxAgeMs": 5184000000,
+        "note": "One file a day, one line an hour; files older than 60 days are removed when an hour is written."
+      }
+    },
+    {
     "category": "route-start-record",
     "description": "Route-start record (CMT-2919): every HTTP request's start and finish (method, route pattern with ids and query removed, request number, wall time, pid, status or closed, elapsed ms), one positioned write per event into a pre-sized file opened once at boot, so a stalled or restarted server's last routes can be read from outside it. The previous process's file is kept as route-starts.log.prev. Diagnostic only: nothing reads it to act. Machine-local: it describes this machine's own server process.",
     "scope": "machine-local",

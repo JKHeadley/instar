@@ -3411,6 +3411,7 @@ export function deviceAuthenticator(svc: MobilePairingService) {
     }
     (req as unknown as { instarPrincipal: Principal }).instarPrincipal = { kind: 'device', deviceId: v.deviceId };
     (req as unknown as { instarDeviceAdmissionIdentity: MobileDeviceAdmissionIdentity | null }).instarDeviceAdmissionIdentity = admittedIdentity;
+    if (rec?.deviceKind === 'computer' || rec?.localBinding) (req as unknown as { instarDeviceKind: 'computer' }).instarDeviceKind = 'computer';
     if (rec && isBrowserDevice(rec)) {
       // The wording a send uses (💻, "from the dashboard") follows the signing device's kind (§4.7).
       (req as unknown as { instarDeviceClient: 'browser' }).instarDeviceClient = 'browser';

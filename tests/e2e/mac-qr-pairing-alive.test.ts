@@ -111,5 +111,10 @@ describe('Pair a computer from an owner phone — production wiring', () => {
     const a = await send(app, phone.dev, phone.deviceId, 'POST', `/mobile/pairing-requests/${id}/approve`, { challenge: c.body.challenge, presenceSig });
     expect(a.status).toBe(200);
     expect((await send(app, mac, id, 'GET', '/mobile/device')).body.status).toBe('active');
+    // The waits are told apart by the paired device, the phone from the Mac app.
+    await send(app, phone.dev, phone.deviceId, 'GET', '/mobile/device');
+    const answer = await auth(request(app).get('/monitoring/app-waits'));
+    expect(answer.status).toBe(200);
+    expect(answer.body.waits.filter((w: { route: string }) => w.route === 'GET /mobile/device').map((w: { caller: string; count: number }) => `${w.caller} ${w.count}`).sort()).toEqual(['mac-app 1', 'phone 1']);
   });
 });
