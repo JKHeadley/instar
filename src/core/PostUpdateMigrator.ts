@@ -18753,13 +18753,30 @@ Claude Code can report session events (tool used, subagent started/stopped, stop
     // /resources/summary + /resources/samples + a dashboard tab. Content-sniffed
     // on the distinctive Phase-B route marker so a freshly-initialized agent
     // (whose template already merges both phases) is never double-patched.
+    // Only retire the two shipped process-count bullets, independent of the local port.
+    if (content.includes('/resources/footprint')) {
+      const stock = new Set([
+        'b937674f0f602e356bc0a49297726fa047179210dd5e2c066b7ec5ba0d36371c',
+        '2e7bb539cae294a75d0689862a5961259932885ee7763447721534f32e0eca47',
+      ]);
+      const cleaned = content.split('\n').filter(line => {
+        if (!line.startsWith('- **Process footprint**')) return true;
+        const normalized = line.trimEnd().replace(/localhost:\d+\/resources\/footprint/, 'localhost:PORT/resources/footprint');
+        return !stock.has(crypto.createHash('sha256').update(normalized).digest('hex'));
+      }).map(line => line.startsWith('- **When to use** (PROACTIVE):') && line.includes('/resources/summary')
+        ? line.replace(' When asked "how many processes am I running?" / "is the footprint climbing toward another crash?" → `GET /resources/footprint`.', '') : line).join('\n');
+      if (cleaned !== content) {
+        content = cleaned;
+        patched = true;
+        result.upgraded.push('CLAUDE.md: removed retired process count instructions');
+      }
+    }
     if (!content.includes('/resources/summary')) {
       const section = `
 **Resource Usage (CPU + memory)** — Your ResourceLedger now continuously samples CPU% and memory (RSS) for your server process and every running session, alongside the existing durable rate-limit-event record. Read-only observability — it never gates.
 - Current + windowed (avg/peak) usage per source plus an aggregate: \`curl -H "Authorization: Bearer $AUTH" "http://localhost:${port}/resources/summary?sinceHours=1"\` → \`{ sampleCount, sources: [{ source, currentCpuPercent, currentRssBytes, avgCpuPercent, peakCpuPercent, peakRssBytes, ... }] }\` (\`source\` is \`agent-server\`, \`session:<id>\`, or \`aggregate\`). Recent raw samples: \`GET /resources/samples?sinceHours=1&source=aggregate&limit=20\`.
 - The dashboard "Resource Usage" tab renders all of this in plain language.
-- **Process footprint** (the climb measurement): a per-machine count of your processes — agent CLIs + the heavy, mostly-idle MCP servers (a whole Chromium for Playwright, an Electron) + other node — sampled on an interval with a rolling-window TREND. The signal that was MISSING when steady-state process accumulation went unwatched until the host hit a kernel limit and panicked. \`curl -H "Authorization: Bearer $AUTH" "http://localhost:${port}/resources/footprint"\` → \`{ enabled, latest: { total, byKind, rssBytes }, trend, overThreshold, samples }\`. Observe-only (never kills/gates); ships dark (developmentAgent gate); the threshold heads-up is opt-in (\`monitoring.processFootprintMonitor.alertEnabled\`). 503 when disabled.
-- **When to use** (PROACTIVE): when the user asks "how much CPU / memory am I using right now?", "what's eating resources?", or "is this agent heavy?" → \`GET /resources/summary\` (or point them at the Resource Usage dashboard tab). When asked "how many processes am I running?" / "is the footprint climbing toward another crash?" → \`GET /resources/footprint\`. Read the durable numbers instead of guessing. (Spec: \`docs/specs/per-agent-resource-ledger.md\`.)
+- **When to use** (PROACTIVE): when the user asks "how much CPU / memory am I using right now?", "what's eating resources?", or "is this agent heavy?" → \`GET /resources/summary\` (or point them at the Resource Usage dashboard tab). Read the durable numbers instead of guessing. (Spec: \`docs/specs/per-agent-resource-ledger.md\`.)
 `;
       content += '\n' + section;
       patched = true;

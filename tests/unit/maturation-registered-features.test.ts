@@ -83,7 +83,6 @@ describe('the review\'s unregistered features are on the ladder', () => {
     ['multiMachine.identityReannounce (+ identityDivergenceMonitor)', 'multiMachine.identityReannounce'],
     ['responseReview (+ conversationalContext)', 'responseReview'],
     ['models.tierEscalation.ridesTopic', 'models.tierEscalation'],
-    ['monitoring.processFootprintMonitor.alertEnabled', 'monitoring.processFootprintMonitor'],
   ])('the review row %s finds %s', (row, id) => {
     expect(entry(id).aliases).toContain(row);
   });

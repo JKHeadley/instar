@@ -594,8 +594,7 @@ const MAX_ERROR_NUDGES_PER_SESSION = 50;
 
 /** Full process-table reads (`ps -eo pid,ppid,command`) on a busy host can pass
  *  node's 1 MiB default buffer; the call then fails with ENOBUFS and every probe
- *  falls back to "assume active", so idle sessions are never reaped or drained.
- *  Same 32 MiB ceiling as ProcessFootprintMonitor's process-table read. */
+ *  falls back to "assume active", so idle sessions are never reaped or drained. */
 const PS_TABLE_MAX_BUFFER = 32 * 1024 * 1024;
 
 /** What every whole-table `ps` reads. A probe that needs no processor time gets the same rows without it,

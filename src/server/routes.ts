@@ -2103,8 +2103,6 @@ export interface RouteContext {
   /** Layer 1c provider-report store (reporting-only; FD-21 — never a gate input). Null when the spend view is dark. */
   providerCostReportStore?: import('../monitoring/ProviderCostReportStore.js').ProviderCostReportStore | null;
   resourceLedger: import('../monitoring/ResourceLedger.js').ResourceLedger | null;
-  /** Per-machine process-footprint monitor (observe-only; dark by default). */
-  processFootprintMonitor: import('../monitoring/ProcessFootprintMonitor.js').ProcessFootprintMonitor | null;
   /** Approval-as-Data ledger (spec Part B / Phase 2). Records operator approval
    *  decisions + per-class agreement ratios. Null when stateDir is unavailable. */
   approvalLedger: import('../core/ApprovalLedger.js').ApprovalLedger | null;
@@ -18584,18 +18582,6 @@ export function createRoutes(ctx: RouteContext): Router {
       limit,
       samples: ctx.resourceLedger.recentSamples({ sinceMs, limit, source }),
     });
-  });
-
-  // Per-machine process-footprint monitor status (observe-only; the climb
-  // measurement missing before the 2026-06-26 resource-exhaustion panic). 503
-  // when the monitor is disabled/dark (monitoring.processFootprintMonitor). Never
-  // gates — read-only.
-  router.get('/resources/footprint', (_req, res) => {
-    if (!ctx.processFootprintMonitor) {
-      res.status(503).json({ error: 'process-footprint monitor unavailable (disabled or not initialized)' });
-      return;
-    }
-    res.json(ctx.processFootprintMonitor.status());
   });
 
   // ── Overload admission status (trustworthy-machine-load Part C) ──

@@ -31,7 +31,7 @@ function ctx(): RouteContext {
     updateChecker: null, autoUpdater: null, autoDispatcher: null, quotaTracker: null,
     publisher: null, viewer: null, tunnel: null, evolution: null, watchdog: null,
     triageNurse: null, topicMemory: null, discoveryEvaluator: null,
-    tokenLedger: null, featureMetricsLedger: null, resourceLedger: null, processFootprintMonitor: null,
+    tokenLedger: null, featureMetricsLedger: null, resourceLedger: null,
     startTime: new Date(),
   } as unknown as RouteContext;
 }

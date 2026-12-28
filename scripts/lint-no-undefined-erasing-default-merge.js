@@ -156,7 +156,7 @@ export function scanSource(code, fileName = 'file.ts') {
 const invokedDirectly =
   process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
-if (invokedDirectly) process.exit(runLint());
+if (invokedDirectly) process.exitCode = runLint(); // not exit(): it would cut off output still on its way into a pipe
 
 function runLint() {
   const violations = [];
