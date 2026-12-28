@@ -1,0 +1,221 @@
+{
+  "ts": "2026-12-28T08:29:05.911Z",
+  "slug": "group-measured-milestones-open-goals-and-reference",
+  "headCommit": "61c3fdaeec1dd3b0d0e2d5871620b7a2040b63e6",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 18,
+  "loc": 319,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/project-metrics-model.js",
+      "dashboard/console/project-metrics.js",
+      "src/commands/server.ts",
+      "src/core/MomentumCheckService.ts",
+      "src/core/MomentumJudgeService.ts",
+      "src/core/MomentumJudgment.ts",
+      "src/core/MomentumSelfJudge.ts",
+      "src/core/ProjectMetricMilestone.ts",
+      "src/core/ProjectMetrics.ts",
+      "src/core/ProjectMomentumRecords.ts",
+      "src/data/awareness/project-metrics.md",
+      "src/server/ProjectMetricsService.ts",
+      "src/server/projectMomentumChecksRuntime.ts",
+      "src/server/projectMomentumMetricCheck.ts",
+      "src/server/projectMomentumRuntime.ts",
+      "src/server/projectMomentumWriteRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 277,
+    "deletedLines": 42
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4d1335ecf8ba9359f32de5340ec7b8cc2f8c8c77656a0be24b04bff270c394ec",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more kind of check beside those that exist, the reading of records on a page that exists, and two reference pages.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T08-28-36-013Z-group-measured-milestones-open-goals-and-reference-59af306b.json",
+      "hash": "1a0effb5e773c5f364e0999b9c0130973c13fbc7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-measured-milestones-open-goals-and-reference.md",
+      "hash": "2e15841bc4f037057f162b0714119ffee4617a6b",
+      "stagedHash": "2e15841bc4f037057f162b0714119ffee4617a6b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 174
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1257
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 857
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "77e92e85372f23a256998c7da26b8dcf6de76fea",
+        "stagedBlob": "e5622377afe94f6723e8cc5a3d8df44b1b97cd3d"
+      },
+      {
+        "path": "dashboard/console/project-metrics-model.js",
+        "added": 23,
+        "deleted": 6,
+        "baseBlob": "4f4f6d2190303511edec4431ba1d80e5d28b9b78",
+        "stagedBlob": "4b11fcb5dc0ae558630c0a9720bfb541c0100b36"
+      },
+      {
+        "path": "dashboard/console/project-metrics.js",
+        "added": 14,
+        "deleted": 9,
+        "baseBlob": "48eae95b60bca7fb2d9a523c6f8472385f231634",
+        "stagedBlob": "23b40d3bb9a9e093bb72347fec3258c06568e8dd"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "07112d1ba0a2ada86cf009d1938e6fc63fe34562",
+        "stagedBlob": "a3f01c8c243f2dded3ddfc63d85968d873b792ee"
+      },
+      {
+        "path": "src/core/MomentumCheckService.ts",
+        "added": 25,
+        "deleted": 6,
+        "baseBlob": "bb64479bd87b2d76589a1873eed3befc02ef906a",
+        "stagedBlob": "6866441456ad6b3a4f0133221029213e5bc53f96"
+      },
+      {
+        "path": "src/core/MomentumJudgeService.ts",
+        "added": 20,
+        "deleted": 3,
+        "baseBlob": "dfe84230092c2052a708fbccf2df31ed6d7f623c",
+        "stagedBlob": "1eb8188e0a924d58e9551df6f5868f32745c5bb1"
+      },
+      {
+        "path": "src/core/MomentumJudgment.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "d8aae7096505a82c9c1076364633fa3fe831396e",
+        "stagedBlob": "5a99df42767364159862bc4e5a24e545e7c86c77"
+      },
+      {
+        "path": "src/core/MomentumSelfJudge.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "4b9121265d35a1348d1a7c7aee169912fb98b2aa",
+        "stagedBlob": "1479823907612b0cbf803c810bf3bd75117ac8aa"
+      },
+      {
+        "path": "src/core/ProjectMetricMilestone.ts",
+        "added": 64,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1c3bcc69dfd84c984c393ce4c398eda4e89d31db"
+      },
+      {
+        "path": "src/core/ProjectMetrics.ts",
+        "added": 15,
+        "deleted": 2,
+        "baseBlob": "6cafe60e30545ee9917bed414dab34f775898134",
+        "stagedBlob": "747a7a9989ac4ff0f1c477764971733c0fb8e2cc"
+      },
+      {
+        "path": "src/core/ProjectMomentumRecords.ts",
+        "added": 11,
+        "deleted": 2,
+        "baseBlob": "4d3f1b6b88e234edfade8bbe07205bf3a70edbd5",
+        "stagedBlob": "3c4590619d70e46f4a04c3718f3d3d6c176dc0ce"
+      },
+      {
+        "path": "src/data/awareness/project-metrics.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "aa7b5d6ec48fcdd199da15df82db8d90c2fd3870",
+        "stagedBlob": "c17d9419fa1f4205892a513a1e3b2eb1a7986bb8"
+      },
+      {
+        "path": "src/server/ProjectMetricsService.ts",
+        "added": 55,
+        "deleted": 10,
+        "baseBlob": "a46ce1fa92ef2d2262d01235282f9ece3e9c24e0",
+        "stagedBlob": "8cbeb7210bd718280dd5858958ef0d193c6a356d"
+      },
+      {
+        "path": "src/server/projectMomentumChecksRuntime.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "ef969ec87a78dca5f3d4fc64b8b748f5749dafd2",
+        "stagedBlob": "32d87712916e8de5ff59eb0ad5e62ae105741be2"
+      },
+      {
+        "path": "src/server/projectMomentumMetricCheck.ts",
+        "added": 21,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9d2619d13efeb8121350aaa9c1e7969d0b40e702"
+      },
+      {
+        "path": "src/server/projectMomentumRuntime.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "227e18e15d3f159925ff07caaaa8b878edfe4316",
+        "stagedBlob": "82b0a118a246941198339cdb371c0422bc812a7f"
+      },
+      {
+        "path": "src/server/projectMomentumWriteRoutes.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "17b8f8fa21ffe38feae8fd9edb71d0b93060566a",
+        "stagedBlob": "c75a4f54cac898187184e3ee3f7b20be99fd930e"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "8113e140307d622ed86a94d50d31dee833bb7558",
+        "stagedBlob": "c1e5fe5a0a675cfcad9a0f7534207d95fd7125d2"
+      }
+    ]
+  }
+}

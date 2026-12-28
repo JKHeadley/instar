@@ -29,6 +29,14 @@ export interface ProjectMetric {
   freshForMinutes: number;
   /** Fewer cases than this is no measurement. */
   minCases: number;
+  /** The day (YYYY-MM-DD) on which the goal is set. While it stands here `target` is no goal yet, and the number is grey. */
+  goalFrom?: string;
+  /** Who counted by hand, for a number whose program reads a hand count. */
+  countedBy?: string;
+  /** What one case is called, singular and plural: ['gate opening', 'gate openings']. */
+  caseName?: [string, string];
+  /** Stands beside the leading number at the top of the page. */
+  first?: boolean;
   /** Momentum milestone id -> the value that reaches it. */
   steps?: Record<string, number>;
 }
@@ -43,7 +51,7 @@ export interface MetricReading {
 export interface MetricVerdict {
   colour: MetricColour;
   why:
-    | 'never-measured' | 'unreadable' | 'stale' | 'too-few-cases'
+    | 'goal-follows' | 'never-measured' | 'unreadable' | 'stale' | 'too-few-cases'
     | 'missed-goal' | 'worse-than-start' | 'no-better-than-start' | 'moving-away'
     | 'too-early' | 'no-date' | 'too-slow' | 'counter-not-green'
     | 'at-target' | 'on-course';
@@ -106,6 +114,7 @@ export function judgeMetric(m: ProjectMetric, readings: ReadonlyArray<MetricRead
   if (typeof newest.value !== 'number' || !Number.isFinite(newest.value) || !Number.isFinite(newest.at) || newest.at > now + FUTURE_SLACK) return grey('unreadable');
   if (!(newest.cases >= m.minCases)) return grey('too-few-cases');
   if (!(now - newest.at <= m.freshForMinutes * 60_000)) return grey('stale');
+  if (m.goalFrom !== undefined) return grey('goal-follows');
 
   const value = newest.value;
   if (m.kind === 'hold') return atLeast(m, value, m.target) ? { ...base, colour: 'green', why: 'at-target' } : { ...base, colour: 'red', why: 'missed-goal' };
@@ -160,8 +169,11 @@ export function checkDefinitions(defs: ReadonlyArray<ProjectMetric>): string[] {
   for (const d of defs) {
     if (!/^[a-z0-9-]{1,40}$/.test(d.id)) out.push(`"${d.id}": an id has small letters, digits and dashes, at most 40.`);
     if (!d.name.trim() || d.name.trim().split(/\s+/).length > 7) out.push(`${d.id}: the name has one to seven words.`);
+    if (d.goalFrom !== undefined && !(typeof d.goalFrom === 'string' && /^\d{4}-\d\d-\d\d$/.test(d.goalFrom) && Number.isFinite(Date.parse(d.goalFrom)))) out.push(`${d.id}: goalFrom is the day the goal is set, like 2026-01-31.`);
+    if (d.caseName !== undefined && !(Array.isArray(d.caseName) && d.caseName.length === 2 && d.caseName.every((x) => typeof x === 'string' && x.trim()))) out.push(`${d.id}: caseName is one case and several, like ["walk", "walks"].`);
+    if (d.countedBy !== undefined && (typeof d.countedBy !== 'string' || !d.countedBy.trim())) out.push(`${d.id}: countedBy names who counted.`);
     if (!Number.isFinite(d.target)) out.push(`${d.id}: the target is not a number.`);
-    if (!(d.freshForMinutes > 0) || !Number.isFinite(d.freshForMinutes)) out.push(`${d.id}: say how long a reading counts.`);
+    if (!(d.freshForMinutes >= 15) || !Number.isFinite(d.freshForMinutes)) out.push(`${d.id}: a reading must count for at least 15 minutes.`);
     if (!(d.minCases >= 1) || !Number.isFinite(d.minCases)) out.push(`${d.id}: say how many cases a reading needs, at least one.`);
     for (const [node, v] of Object.entries(d.steps ?? {})) if (!Number.isFinite(v)) out.push(`${d.id}: the step ${node} has no value.`);
   }
@@ -173,6 +185,7 @@ function provesColours(defs: ReadonlyArray<ProjectMetric>): string[] {
   const out: string[] = [];
   const now = 2_000_000_000_000;
   for (const m of defs) {
+    if (m.goalFrom !== undefined) continue; // without a goal it is always grey
     const step = Math.max(1, Math.abs(m.target));
     const bad = m.better === 'up' ? m.target - step : m.target + step;
     const worse = m.better === 'up' ? bad - step : bad + step;

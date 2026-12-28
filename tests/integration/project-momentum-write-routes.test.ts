@@ -92,6 +92,17 @@ describe('POST /work/projects/:key/momentum/{nodes,waits}', () => {
     expect(emitted[0].data).toMatchObject({ recordType: 'milestone-node', writerRole: 'project-session', conversationKey: KEY });
   });
 
+  it('accepts a measured milestone only while every machine knows the check type', async () => {
+    const measured = { ...node, check: { type: 'metric-reached', spec: 'gate#0123456789abcdef' } };
+    for (const over of [{}, { metricGateOpen: () => false }]) {
+      const { app, emitted } = setup(over);
+      const res = await creds(request(app).post(`/work/projects/${KEY}/momentum/nodes`)).send(measured);
+      expect(res.status).toBe(400); expect(res.body.field).toBe('check.type'); expect(emitted).toEqual([]);
+    }
+    const open = setup({ metricGateOpen: () => true });
+    expect((await creds(request(open.app).post(`/work/projects/${KEY}/momentum/nodes`)).send(measured)).status).toBe(201);
+  });
+
   it('ignores a body that tries to name another project or another writer', async () => {
     const { app, emitted } = setup();
     const res = await creds(request(app).post(`/work/projects/${KEY}/momentum/nodes`)).send({ ...node, conversationKey: 'telegram:1', writerRole: 'judge' });

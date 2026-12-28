@@ -1,7 +1,7 @@
 // One page per project: is it getting closer, how far, when.
 // #/work/metrics?project=<conversation key>; without a project, all of them. Words and numbers: project-metrics-model.js.
 import { el, cantTell, setKids, firstPaint } from './ui.js';
-import { alerts, amount, amountText, colourOf, confirmedText, day, deciding, facts, goalText, headline, inOrder, measured, measuredText, measuredValue, projectIn, sentence, share, trend, verdictWords } from './project-metrics-model.js';
+import { alerts, amount, amountText, beside, colourOf, confirmedText, day, deciding, facts, goalText, headline, inOrder, measured, measuredValue, projectIn, sentence, share, trend, underText, verdictWords } from './project-metrics-model.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 function svg(tag, attrs = {}, ...kids) {
@@ -68,9 +68,11 @@ function sparkline(m) {
     el('div', { class: 'pm-span' }, el('span', { text: t.from }), el('span', { class: 'pm-goalkey', text: 'goal' }), el('span', { text: t.to })));
 }
 
-const small = (m, tag) => el('div', { class: 'pm-small', 'data-colour': colourOf(m.verdict.colour) },
-  el('span', { class: 'pm-tag', text: tag }), el('strong', { class: 'pm-num', text: measuredValue(m) }), el('span', { class: 'pm-name', text: m.name }),
-  el('span', { class: 'pm-state', text: `${verdictWords(m)} · goal ${goalText(m)}` }));
+const small = (m) => el('div', { class: 'pm-small', 'data-colour': colourOf(m.verdict.colour) },
+  el('span', { class: 'pm-name', text: m.name }), el('strong', { class: 'pm-num', text: measuredValue(m) }),
+  el('span', { class: 'pm-state', text: m.goalFrom ? verdictWords(m) : `${verdictWords(m)} · goal ${goalText(m)}` }));
+/** A number without a goal yet stands alone: no picture, no line, nothing to compare it with. */
+const alone = (m) => el('strong', { class: 'pm-alone', text: measuredValue(m) });
 
 const alertList = (v) => { const a = alerts(v); return a.length ? el('ul', { class: 'pm-alerts' }, a.map((x) => el('li', { 'data-colour': x.colour, text: x.text }))) : null; };
 
@@ -88,15 +90,18 @@ export function projectPage(v) {
   const head = (words, colour) => el('header', { class: 'pm-head' }, el('a', { class: 'pm-back', href: '#/work/metrics', text: '‹ All projects' }), el('div', { class: 'eyebrow', text: v.title }), el('h1', { class: 'pm-verdict', 'data-colour': colour, text: words }));
   const { words, colour, lead } = headline(v);
   if (!lead) return el('article', { class: 'pm', 'data-colour': 'grey' }, head(words, 'grey'), alertList(v), el('p', { class: 'pm-soon', text: 'This project has no measured number yet.' }));
-  const c = colourOf(lead.verdict.colour); const d = deciding(v); const onTheWay = lead !== d; const rest = v.metrics.filter((m) => m !== lead && m !== d); const steps = lead.steps.filter((s) => s.reachedAt);
+  const c = colourOf(lead.verdict.colour); const d = deciding(v); const onTheWay = lead !== d; const top = beside(v, lead); const rest = v.metrics.filter((m) => m !== lead && m !== d && !top.includes(m)); const steps = lead.steps.filter((s) => s.reachedAt);
+  const pair = top.length ? el('section', { class: 'pm-rest pm-top' }, top.map((m) => small(m))) : null;
   return el('article', { class: 'pm', 'data-colour': c }, head(words, colour), alertList(v),
+    lead.goalFrom ? null : pair,
     el('section', { class: `pm-lead${onTheWay ? ' minor' : ''}` },
-      el('div', { class: 'pm-stage' }, onTheWay ? el('div', { class: 'pm-tag', text: 'Measured on the way there' }) : null, onTheWay ? el('div', { class: 'pm-says', text: sentence(lead) }) : null, (PICTURES[v.picture] ?? PICTURES.band)(lead), onTheWay ? null : el('div', { class: 'pm-name', text: lead.name }), el('div', { class: 'pm-tag', text: `Measured ${measuredText(lead.verdict.measuredAt)}${lead.confirmed === 'yes' ? '' : ` · ${confirmedText(lead).toLowerCase()}`}` })),
+      el('div', { class: 'pm-stage' }, onTheWay ? el('div', { class: 'pm-tag', text: 'Measured on the way there' }) : null, onTheWay ? el('div', { class: 'pm-says', text: sentence(lead) }) : null, lead.goalFrom ? alone(lead) : (PICTURES[v.picture] ?? PICTURES.band)(lead), onTheWay ? null : el('div', { class: 'pm-name', text: lead.name }), el('div', { class: 'pm-tag', text: underText(lead) })),
       el('div', { class: 'pm-side' },
         el('div', { class: 'pm-facts' }, facts(lead).map((f) => el('div', { class: `pm-fact${f.quiet ? ' quiet' : ''}${f.late ? ' late' : ''}` }, el('span', { text: f.label }), el('strong', { text: f.value })))),
         steps.length ? el('div', { class: 'pm-party', text: `🎉 ${amountText(steps[steps.length - 1].value, lead.unit)} reached ${day(Date.parse(steps[steps.length - 1].reachedAt))}` }) : null,
-        sparkline(lead))),
-    el('section', { class: 'pm-rest' }, rest.map((m) => small(m, m.role === 'counter' ? 'Is it real?' : m.role === 'result' ? 'Result' : 'On the way'))),
+        lead.goalFrom ? null : sparkline(lead))),
+    lead.goalFrom ? pair : null,
+    el('section', { class: 'pm-rest' }, rest.map((m) => small(m))),
     details(v));
 }
 
@@ -108,7 +113,7 @@ export function overviewPage(projects) {
       const m = deciding(p); const seen = m && lead === m;
       return el('a', { class: 'pm-card', 'data-colour': pc, href: `#/work/metrics?project=${encodeURIComponent(p.key)}` }, el('span', { class: 'pm-title', text: p.title }),
         m ? el('span', { class: 'pm-name', text: m.name }) : null, el('strong', { class: 'pm-num', text: seen ? measuredValue(m) : 'Not measured' }),
-        m ? el('span', { class: 'pm-state', text: `Goal ${goalText(m)}` }) : null,
+        m && !m.goalFrom ? el('span', { class: 'pm-state', text: `Goal ${goalText(m)}` }) : null,
         seen && m.kind === 'climb' && pc !== 'grey' && !wrong.length ? el('span', { class: 'pm-bar' }, el('i', { style: `width:${Math.round(share(m) * 100)}%` })) : null,
         wrong.length ? wrong.map((x) => el('span', { class: 'pm-wrong', 'data-colour': x.colour, text: x.text })) : seen ? el('span', { class: 'pm-state', text: words }) : null); })));
 }

@@ -1746,6 +1746,7 @@ a.needs-row:hover { background: var(--surface-raised); }
 .pm-soon, .pm-note { margin: 0; color: var(--text-muted); }
 .pm-rest, .pm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: var(--s-3); }
 .pm-small, .pm-card { display: grid; gap: var(--s-1); padding: var(--s-4); border: 1px solid var(--hairline); border-left: 5px solid var(--c); border-radius: var(--r-lg); background: var(--surface); color: var(--text); text-decoration: none; }
+.pm-top { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); } .pm-alone { font-size: 66px; font-weight: 800; letter-spacing: -3px; line-height: 1.2; color: var(--text-strong); }
 .pm-num { font-size: 30px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; color: var(--c); }
 .pm-state { font-size: 14px; color: var(--text-muted); } .pm-title { font-weight: 700; color: var(--text-strong); }
 .pm-bar { height: 8px; border-radius: 4px; background: var(--hairline); overflow: hidden; } .pm-bar i { display: block; height: 100%; background: var(--c); }

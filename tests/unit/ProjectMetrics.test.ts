@@ -76,6 +76,13 @@ describe('a project', () => {
     expect(j(60).metrics.cause).toMatchObject({ colour: 'amber', why: 'counter-not-green' });
     expect(checkDefinitions([cause, missing])).toEqual([expect.stringContaining('one to three')]);
   });
+  it('a number whose goal follows later is grey whatever it reads, and keeps the project grey', () => {
+    const later = { ...speed, goalFrom: '2026-12-30' };
+    expect(judgeMetric(later, [r(200)], NOW, null)).toMatchObject({ colour: 'grey', why: 'goal-follows', value: 200 });
+    expect(judgeProject([{ metric: later, readings: [r(200)], due: null }, { metric: missing, readings: [r(0)], due: null }], NOW).colour).toBe('grey');
+    expect(checkDefinitions([later, missing])).toEqual([]);
+    expect(checkDefinitions([{ ...speed, goalFrom: 'soon' }, { ...missing, countedBy: ' ', caseName: ['walk'] as any }])).toEqual([expect.stringContaining('goalFrom'), expect.stringContaining('caseName'), expect.stringContaining('countedBy')]);
+  });
   it('names the result its colour comes from', () => {
     const second = { ...speed, id: 'second' }; const j = (x: MetricReading[]) => judgeProject([{ metric: speed, readings: [r(200)], due: null }, { metric: second, readings: x, due: null }, { metric: missing, readings: [r(0)], due: null }], NOW);
     expect(j([r(3000, 1), r(4000)])).toMatchObject({ colour: 'red', decidedBy: 'second' }); expect(j([])).toMatchObject({ colour: 'grey', decidedBy: 'second' }); expect(j([r(200)])).toMatchObject({ colour: 'green', decidedBy: 'response' });
@@ -106,4 +113,17 @@ describe('what a project may name', () => {
       expect(checkDefinitions([{ ...speed, ...bad }, missing]).length).toBe(1);
     }
   });
+});
+
+it('gives the judge at least fifteen minutes to read a measurement', () => {
+  expect(checkDefinitions([{ ...speed, freshForMinutes: 14 }, missing])).toContainEqual(expect.stringContaining('15 minutes'));
+  expect(checkDefinitions([{ ...speed, freshForMinutes: 15 }, missing])).toEqual([]);
+});
+
+it('reports missing or unreliable measurements before a pending goal', () => {
+  const m = { ...speed, goalFrom: '2027-01-01' };
+  expect(says([], null, m)).toBe('grey never-measured');
+  expect(says([r(null)], null, m)).toBe('grey unreadable');
+  expect(says([r(20, 0, 7)], null, m)).toBe('grey too-few-cases');
+  expect(says([r(20, 1)], null, m)).toBe('grey stale');
 });

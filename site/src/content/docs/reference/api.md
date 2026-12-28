@@ -3,7 +3,7 @@ title: API Endpoints
 description: Complete REST API reference for the Instar server.
 ---
 
-The Instar server exposes a REST API on `localhost:4040` (configurable). All endpoints except `/health` require authentication via `Authorization: Bearer TOKEN` header.
+The Instar server exposes a REST API on `localhost:4040` (configurable). For agent requests, send the `Authorization: Bearer TOKEN` header. The health check is public. Some routes require an owner or a signed device, as described below.
 
 ## Health & Status
 
@@ -11,6 +11,80 @@ The Instar server exposes a REST API on `localhost:4040` (configurable). All end
 |--------|------|-------------|
 | GET | `/health` | Health check (public, no auth). Returns version, session count, scheduler status, memory usage |
 | GET | `/status` | Running sessions + scheduler status |
+
+## Diagnosing slow apps
+
+Start with the action the person noticed. If opening a chat felt slow, compare the app’s timing for `openChat` with server waits over the same hours. The two measurements cover different parts of the action. Subtracting their percentiles cannot tell you how much time the network took.
+
+| Request | What to look for |
+| --- | --- |
+| `GET /mobile/performance` | An owner device or the full agent key can read local app timings. Set `hours` to an integer from 1 to 720. The default is 48. The reported percentiles are count-weighted averages of the devices’ percentiles. |
+| `POST /mobile/performance` | A signed device sends `platform`, `version`, `build`, a UTC `hour` and up to 64 `samples`. Each sample includes `moment`, `count`, `p50Ms`, `p95Ms` and `maxMs`. MobilePerformance replaces an earlier sample for the same device, hour, release and moment. |
+| `GET /monitoring/app-waits` | Use the full agent key. AppWaitRecord groups server waits by route and caller type. The default window is 24 hours. Use `?hours=48&by=hour` to compare hourly results with the app. Uploads, downloads and streams are counted separately. |
+| `GET /monitoring/sleep-wake` | Check for a sleep or wake event near the delay. Supply `sinceMs` to narrow the window. |
+| `GET /sleep` | Read the sleep controller’s current state. A 503 response means the controller is unavailable. |
+| `GET /sessions/dashboard-input-status` | Check whether the live dashboard connection is running and inspect its input delivery statistics. |
+| `GET /desktop/diagnostics` | Read local desktop diagnostics without changing permissions. |
+| `GET /desktop/locked/status` | Check whether locked-screen access is available and inspect its current state. |
+
+## Finding out why work is waiting
+
+Check available capacity before starting another copy of a job. A request to run a remote job can succeed while the job is still waiting.
+
+| Request | What it tells you |
+| --- | --- |
+| `GET /work-admission` | Inspect admission decisions under load and session priority when available. |
+| `GET /overload-shed` | Check whether the server is shedding work under load. A 503 response means this feature is off. |
+| `GET /spawn-limiter` | Compare available places with waiting processes and see how many interactive and background processes hold places. |
+| `GET /test-runner-limiter` | Inspect the test runner limits and whose turn it is to run a suite. This does not report test results. |
+| `GET /sessions/boot-census` | Review the sessions that BootSessionCensus found at startup. Check for an `unavailable` reason before treating an empty result as evidence. |
+| `GET /standdown` | Check whether duplicate sessions are being asked to stand down and whether the policy is in dry-run mode. |
+| `GET /self-action-governor` | Check the current policy for the agent’s own actions, including the emergency disable setting. |
+| `GET /jobs/:slug/job-mode` | Look up the scheduler’s operating mode for one job. An unknown job returns 404. |
+| `POST /jobs/:slug/remote-action` | Send only `machineId` and `action`. Choose `run`, `enable` or `disable`. For a run, a 202 response distinguishes `triggered` from `queued`. Neither confirms completion. |
+| `GET /jobs/coverage-snapshot` | Read the local job catalogue snapshot. Supply a `nonce` of 64 lowercase hexadecimal characters. |
+
+## Checking projects and commitments
+
+On installations with project metrics, the owner and agent can read measurements already collected. Opening a report does not start a measurement. If the server returns `measured-on-another-machine`, open the report on the machine that collects the data.
+
+| Request | What it tells you |
+| --- | --- |
+| `GET /work/projects/metrics` | Read the project overview from ProjectMetricsService. |
+| `GET /work/projects/:key/metrics` | Read one project’s measurements. An unknown project key returns 404. |
+| `GET /projects/roster-inventory` | Compare registered projects with roster entries. Use the master bearer token and inspect coverage before interpreting missing entries. |
+| `GET /projects/roster-inventory/history` | Read roster history with the master bearer token. Check whether all machines contributed before drawing conclusions from a gap. |
+| `GET /commitments/review/queue` | Use `?peek=1` to preview the review queue. For a regular request, set a positive integer `limit` to bound the result. |
+| `GET /commitments/check-in-reminder` | Identify pending reminders and review earlier attempts for commitments with a check-in date. |
+| `GET /commitments/escalation-metrics` | Check whether escalation is enabled and how many escalations are in progress. |
+
+## Tracing messages and attachments
+
+| Request | What it tells you |
+| --- | --- |
+| `GET /telegram/system-topics` | Find the system topic IDs and whether this server holds the lease. |
+| `GET /topic-creation-provenance/:topicId` | Look up how a topic was created. Supply a positive integer topic ID. |
+| `GET /messaging/advisory-log` | Read recent outbound advisories. The default is 50 entries and the maximum is 500. |
+| `GET /attention/lifecycle` | Inspect how Telegram attention requests are being tracked. |
+| `GET /conversation-media/status` | Check whether mobile media is enabled and read media statistics. |
+| `GET /transcript-copies` | Inspect copied transcript ranges, withheld row counts and completeness before relying on a copy. |
+| `GET /pool/signed-reads` | Check which kinds of reads each peer has answered with a signature. |
+| `GET /threadline/threads/:id/receipts` | With owner authentication, look up delivery receipts for one thread. |
+| `GET /permissions/ambient-stats` | Check whether the Slack ambient gate is attached before interpreting its statistics. |
+| `GET /permissions/baselines` | Use `slackUserId` to retrieve one relationship baseline. A missing profile returns `null`. |
+
+## Checking provider selection and usage
+
+| Request | What it tells you |
+| --- | --- |
+| `GET /providers/registry` | List the registered adapters and check whether a routing policy is installed. |
+| `GET /intelligence/routing` | Inspect the default framework and the choices IntelligenceRouter makes for internal calls. Interactive sessions have separate settings. |
+| `GET /intelligence/routing/chains` | Add `?trace=componentName` to inspect one component’s routing chain. Unknown components return 404. |
+| `GET /voice-transcription` | Check the current transcription provider with a fresh lookup. |
+| `GET /tokens/codex-sessions` | Read session usage from the token ledger. The default limit is 50 sessions. |
+| `GET /codex/usage` | Check whether current usage is available before displaying a value. |
+| `GET /internal-gemini/tier` | Read the last recorded tier. A null result means no reading is available. |
+| `GET /internal-gemini/day-count` | Read the daily count. If the source cannot be read, the server returns 503. |
 
 ## Machine Maintenance (Development Agent)
 

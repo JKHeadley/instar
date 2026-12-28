@@ -102,7 +102,7 @@ export type SelfJudgmentRequest = { kind: 'wait'; waitId: string; verdict: 'keep
 
 export interface SelfJudgmentView {
   waits: Array<{ waitId: string; revision: string; holds: string[] }>;
-  nodes: Array<{ nodeId: string; parentId: string | null; checkAccepted: boolean; checkAcceptedAt: number | null; acceptanceHash: string; doneItemId?: string }>;
+  nodes: Array<{ nodeId: string; parentId: string | null; checkAccepted: boolean; checkAcceptedAt: number | null; acceptanceHash: string; doneItemId?: string; check?: { type: string } }>;
 }
 
 export type SelfJudgmentPlan =
@@ -144,6 +144,8 @@ export function planSelfJudgment(args: {
   }
   const n = view.nodes.find((x) => x.nodeId === req.nodeId);
   if (!n) return { ok: false, why: 'unknown-node' };
+  // Its number is read again right before the judge rules; a stored pass alone may have run out.
+  if (n.check?.type === 'metric-reached') return { ok: false, why: 'measured-only-through-judge' };
   const d = decideSelfJudgedDone({
     node: { nodeId: n.nodeId, parentId: n.parentId, checkAccepted: n.checkAccepted, acceptanceHash: n.acceptanceHash, doneItemOwnerConfirms: args.ownerConfirmsItem(n.doneItemId) },
     checkResults: args.checkResults(n.nodeId),

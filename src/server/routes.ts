@@ -130,6 +130,7 @@ import { planSelfJudgment } from '../core/MomentumSelfJudge.js';
 import { checkResultsFor, latestOutageRecord } from '../core/MomentumJudgeService.js';
 import { writeEnvAllowlist } from './projectMomentumChecksRuntime.js';
 import { mountProjectMomentumStopgapRoutes } from './projectMomentumStopgapRoutes.js';
+import { metricCheckGateOpen } from './projectMomentumMetricCheck.js';
 import { getProjectMomentumS10, getMomentumMeshSend } from './projectMomentumS10Handle.js';
 import { getProjectMetrics } from './projectMetricsWiring.js';
 import { mountProjectMetricsRoutes } from './projectMetricsRoutes.js';
@@ -4017,6 +4018,7 @@ export function createRoutes(ctx: RouteContext): Router {
     s12GateOpen: () => (ctx.projectMomentumS12bGateOpen ? ctx.projectMomentumS12bGateOpen() === true : false),
     // S11 §8: `purposeDeliverableId` on a node only while every pool machine runs the purpose review.
     purposeGateOpen: () => purposeReviewHub.gateOpen(),
+    metricGateOpen: metricCheckGateOpen,
     lookups: {
       verifyBindToken: (token) => (ctx.conversationBindAuth ? ctx.conversationBindAuth.verify(token) : null),
       runningSession: (tmux) => { const s = ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux); return s ? { startedAt: s.startedAt } : null; },
@@ -4062,7 +4064,7 @@ export function createRoutes(ctx: RouteContext): Router {
       const revOf = (id: string) => view.waits.find((w) => w.waitId === id)?.revision ?? null;
       return planSelfJudgment({
         // Waits the fold derives (a dependency, a root with nothing runnable) are never self-judged: only the judge looks at them (§3).
-        view: { waits: view.waits.filter((w) => !w.synthetic).map((w) => ({ waitId: w.waitId, revision: w.revision, holds: w.holds })), nodes: view.nodes.map((n) => ({ nodeId: n.nodeId, parentId: n.parentId, checkAccepted: n.checkAccepted, checkAcceptedAt: n.checkAcceptedAt, acceptanceHash: n.acceptanceHash, doneItemId: n.doneItemId })) },
+        view: { waits: view.waits.filter((w) => !w.synthetic).map((w) => ({ waitId: w.waitId, revision: w.revision, holds: w.holds })), nodes: view.nodes.map((n) => ({ nodeId: n.nodeId, parentId: n.parentId, checkAccepted: n.checkAccepted, checkAcceptedAt: n.checkAcceptedAt, check: n.check, acceptanceHash: n.acceptanceHash, doneItemId: n.doneItemId })) },
         req: sjReq,
         outage,
         now,

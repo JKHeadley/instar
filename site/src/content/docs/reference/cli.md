@@ -18,6 +18,16 @@ instar init [project-name]      # Create a new agent (general or project)
 prompt, never from the command line, and a running server picks it up within
 a minute.
 
+## Pair a phone
+
+Run `instar mobile add-phone` on the computer hosting the agent. Have your dashboard PIN ready. Use the same Wi-Fi network for the first setup, or use `--anywhere` for the Tailscale address.
+
+The desktop app uses `instar mobile ceremony-credential` to create a one-time credential for one setup. This command runs as the agent’s local user.
+
+## Pause a test helper
+
+On a computer lending capacity for tests, `instar helper pause` stops current work and refuses new work. Use `instar helper resume` when the computer can accept work again.
+
 ## Server
 
 ```bash
