@@ -58,6 +58,52 @@ describe('an autonomous run that works', () => {
     await s.minutes(300);
     expect(s.sent).toEqual([]);
   });
+
+  /** The clock of the test starts at 9 in the morning. */
+  const reminded = (over: Partial<AutonomousHeartbeatDeps> = {}) => {
+    const notices: string[] = [];
+    const s = setup(undefined, { localHour: (ms) => (9 + Math.floor((ms / MIN - 1000) / 60)) % 24, remindSession: (_name, text) => { notices.push(text); return true; }, ...over });
+    s.seen.markers.startedAtMs = s.at.now;
+    return { ...s, notices };
+  };
+
+  it('asks its own session once, after three quiet hours by day, to write to the person', async () => {
+    const s = reminded();
+    await s.minutes(180);
+    expect(s.notices).toEqual([]);
+    await s.minutes(60);
+    expect(s.notices).toHaveLength(1);
+    expect(s.notices[0]).toContain('what is done, what comes next');
+    s.restartServer();
+    await s.minutes(100);
+    expect(s.notices).toHaveLength(1);
+    expect(s.sent).toEqual([]);
+  });
+
+  it('never asks in the conversation of a helper session, and still asks in every other one', async () => {
+    const helper = reminded({ getConfig: () => ({ helperTopics: { [TOPIC]: 'example-project' } }) });
+    await helper.minutes(300);
+    expect(helper.notices).toEqual([]);
+    const other = reminded({ getConfig: () => ({ helperTopics: { 1: 'example-project' } }) });
+    await other.minutes(240);
+    expect(other.notices).toHaveLength(1);
+  });
+
+  it('does not ask when we wrote two hours ago, at night, or while the run is paused or its session is gone', async () => {
+    const wrote = reminded();
+    await wrote.minutes(60);
+    wrote.seen.history.push({ fromUser: false, at: wrote.at.now, text: 'A made-up sentence.' });
+    await wrote.minutes(120);
+    const night = reminded({ localHour: () => 21 });
+    await night.minutes(300);
+    const paused = reminded();
+    paused.seen.paused = true;
+    await paused.minutes(300);
+    const gone = reminded();
+    gone.seen.alive = false;
+    await gone.minutes(300);
+    expect([wrote, night, paused, gone].map((s) => s.notices)).toEqual([[], [], [], []]);
+  });
 });
 
 describe('an autonomous run whose session is gone', () => {

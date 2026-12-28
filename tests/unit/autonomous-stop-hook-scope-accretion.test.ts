@@ -231,6 +231,28 @@ describe('run-end reporting on EVERY exit surface (R40/R44 — no silent exit)',
     expect(runendRows().at(-1)!.reason).toContain('state-corrupt');
   });
 
+  it('says the work a run left open once, in place of its own last line, and its own line when nothing is open', () => {
+    const told = path.join(tmp, 'told.txt');
+    const bin = path.join(tmp, 'bin');
+    fs.mkdirSync(path.join(tmp, '.instar', 'scripts'), { recursive: true });
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(tmp, '.instar', 'scripts', 'telegram-reply.sh'), `#!/bin/bash\ncat >> "${told}"\n`, { mode: 0o755 });
+    // The server's answer, given by a stand-in for curl; everything else is the shipped hook.
+    const end = (answer: string, opts: StateOpts, env: Record<string, string> = {}): string => {
+      fs.writeFileSync(told, '');
+      fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/bash\ncat >/dev/null\n[[ "$*" == */run-end* ]] && printf '%s' '${answer}'\nexit 0\n`, { mode: 0o755 });
+      writeState({ runId: 'run-x', ...opts });
+      expect(runHook(['still going'], { INSTAR_HOOK_RUNEND_RECORD: '', PATH: `${bin}:${process.env.PATH}`, ...env }).exit).toBe(0);
+      return fs.readFileSync(told, 'utf8');
+    };
+    const over: StateOpts = { durationSeconds: 60, startedAt: '2026-01-01T00:00:00Z' };
+    const open = '{"ok":true,"openWorkNotice":"Two made-up pieces are still open."}';
+    expect(end(open, over)).toBe('Two made-up pieces are still open.\n');
+    expect(end(open, { tasks: '- [x] all done' }, { INSTAR_HOOK_EVAL_OVERRIDE: 'met' })).toBe('Two made-up pieces are still open.\n');
+    expect(end('{"ok":true}', over)).toMatch(/^⏰ My autonomous run on .* just reached its time limit and stopped\.\n$/);
+    expect(end('not an answer', over)).toMatch(/^⏰ /);
+  });
+
   it('the ordinary keep-working iteration does NOT fire run-end', () => {
     writeState({ runId: 'run-x', tasks: '- [ ] open task' });
     runHook(['keep going'], { INSTAR_HOOK_EVAL_OVERRIDE: 'not-met' });

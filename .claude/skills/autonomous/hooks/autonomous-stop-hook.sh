@@ -283,6 +283,7 @@ fm_get_raw() {
 }
 
 # hook-capability: AUTONOMOUS_EXPLICIT_DEADLINE
+# hook-capability: ONE_STOP_MESSAGE — a stuck run says one thing once: the one decision or thing it needs.
 # BSD date rejects fractional seconds. Preserve the UTC offset while
 # normalizing persisted RFC 3339 timestamps for its %z parser.
 iso8601_epoch() {
@@ -454,10 +455,14 @@ REALCHECK_LOG="logs/autonomous-realcheck.jsonl"
 # exit, so the hook won't re-enter). Reuses telegram-reply.sh (the same transport
 # the restart-resume recovery note uses), and only for the telegram channel.
 goal_snippet() {
-  printf '%s' "${RUN_GOAL:-the autonomous run}" | tr '\n\t' '  ' | cut -c1-80
+  # Cut at a word, never inside one.
+  printf '%s' "${RUN_GOAL:-the autonomous run}" | tr '\n\t' '  ' \
+    | awk '{ if (length($0) <= 80) { print; next } s = substr($0, 1, 80); sub(/[ ,;:.-]+[^ ]*$/, "", s); print s "…" }'
 }
 notify_terminal_stop() {
-  local msg="$1"
+  # Work the run left open is said in place of the usual last line, so that the person gets one message.
+  local msg="${OPEN_WORK_NOTICE:-${1:-}}"
+  [[ -z "$msg" ]] && return 0
   [[ -z "$REPORT_TOPIC" ]] && return 0
   [[ "${REPORT_CHANNEL:-telegram}" != "telegram" ]] && return 0
   local script=""
@@ -474,6 +479,7 @@ notify_terminal_stop() {
 # the silent clock-out is structurally closed; the emergency-stop lever buys a
 # faster exit, never a quieter one). Best-effort + `-m`-bounded: a delivery
 # failure NEVER blocks or delays the exit (the R28b daily sweep is the backstop).
+OPEN_WORK_NOTICE=""
 run_end_call() {
   local reason="$1"
   local met_override="${2:-}" terminal="${3:-true}"
@@ -497,11 +503,12 @@ run_end_call() {
   local re_port re_auth
   re_port=$(python3 -c "import json;print(json.load(open('.instar/config.json')).get('port',4040))" 2>/dev/null || echo 4040)
   re_auth=$(resolve_auth_token)
-  jq -nc --arg r "$reason" --arg id "${RUN_ID:-}" --argjson met "$re_met" --argjson terminal "$terminal" \
+  OPEN_WORK_NOTICE=$(jq -nc --arg r "$reason" --arg id "${RUN_ID:-}" --argjson met "$re_met" --argjson terminal "$terminal" \
     --argjson configured "$re_configured" --arg outcome "$re_outcome" --arg exit "$re_exit" \
     '{reason:$r,met:$met,terminal:$terminal,realcheck:(if $configured then ({configured:true,outcome:$outcome} + (if $exit != "" then {exitCode:($exit|tonumber)} else {} end)) else {configured:false} end)} + (if $id != "" then {runId:$id} else {} end)' 2>/dev/null \
     | curl -s -m 8 -H "Authorization: Bearer $re_auth" -H 'Content-Type: application/json' \
-      --data-binary @- "http://localhost:${re_port}/autonomous/${REPORT_TOPIC}/run-end" >/dev/null 2>&1 || true
+      --data-binary @- "http://localhost:${re_port}/autonomous/${REPORT_TOPIC}/run-end" 2>/dev/null \
+    | jq -r '.openWorkNotice // empty' 2>/dev/null) || OPEN_WORK_NOTICE=""
 }
 
 # Validate recorded session_id is a real UUID. Claude sometimes writes a custom
@@ -622,8 +629,8 @@ if [[ "$GOAL_MODE" == "native" ]]; then
     echo "[autonomous] emergency stop — native /goal cleared" >&2; exit 0
   fi
   if [[ $DEADLINE_EPOCH -gt 0 && $(date +%s) -ge $DEADLINE_EPOCH ]]; then
-    notify_terminal_stop "⏰ My autonomous run on \"$(goal_snippet)\" reached its time limit and stopped."
     run_end_call "duration-expiry (native-goal)"
+    notify_terminal_stop "⏰ My autonomous run on \"$(goal_snippet)\" reached its time limit and stopped."
     native_goal_clear; rm -f "$STATE_FILE"
     echo "[autonomous] duration expired — native /goal cleared" >&2; exit 0
   fi
@@ -637,6 +644,7 @@ fi
 if [[ ! "$ITERATION" =~ ^[0-9]+$ ]]; then
   echo "⚠️  Autonomous mode: State file corrupted (bad iteration)" >&2
   run_end_call "state-corrupt (bad iteration)"
+  notify_terminal_stop
   rm -f "$STATE_FILE"
   exit 0
 fi
@@ -649,8 +657,8 @@ if [[ $DEADLINE_EPOCH -gt 0 ]]; then
   if [[ $REMAINING -le 0 ]]; then
     emit "⏰ Autonomous mode: Duration expired."
     emit "   Session is free to exit."
-    notify_terminal_stop "⏰ My autonomous run on \"$(goal_snippet)\" just reached its time limit and stopped."
     run_end_call "duration-expiry"
+    notify_terminal_stop "⏰ My autonomous run on \"$(goal_snippet)\" just reached its time limit and stopped."
     rm -f "$STATE_FILE"
     exit 0
   fi
@@ -842,35 +850,6 @@ cd_cache_key() {
   printf '%s' "$1" | (command -v shasum >/dev/null 2>&1 && shasum -a 256 || sha256sum) 2>/dev/null | awk '{print $1}'
 }
 
-# Raise ONE /ack-able Attention item for an (a) hard-blocker exit (Close the Loop).
-# Deduped per the Topic-Flood Guard / Bounded Notification Surface: source-tagged
-# `autonomous-hard-blocker` (one per run), priority medium. Best-effort + non-blocking.
-cd_raise_attention_item() {
-  [[ "$CD_ENABLED" != "1" ]] && return 0
-  local tried="$1" stuck="$2" needed="$3"
-  # Test seam: record the would-be item instead of calling the server.
-  if [[ -n "${INSTAR_HOOK_ATTENTION_RECORD:-}" ]]; then
-    printf '{"id":"autonomous-hard-blocker-%s-%s","title":"Autonomous run hit a hard blocker","needed":%s}\n' \
-      "${REPORT_TOPIC:-none}" "${ITERATION:-0}" "$(jq -Rn --arg n "$needed" '$n' 2>/dev/null || echo '""')" \
-      >> "$INSTAR_HOOK_ATTENTION_RECORD" 2>/dev/null || true
-    return 0
-  fi
-  local at_port at_auth at_id at_summary
-  at_port=$(python3 -c "import json;print(json.load(open('.instar/config.json')).get('port',4040))" 2>/dev/null || echo 4040)
-  at_auth=$(resolve_auth_token)
-  # One item per run (id keyed on topic+started_at): a re-fire within the same run
-  # reuses the id so the attention store de-dups rather than piling up items.
-  at_id="autonomous-hard-blocker-${REPORT_TOPIC:-none}-$(printf '%s' "${STARTED_AT:-}" | tr -cd '0-9')"
-  at_summary="Tried: ${tried} | Stuck: ${stuck} | Need: ${needed}"
-  jq -nc \
-    --arg id "$at_id" \
-    --arg title "Autonomous run hit a hard blocker — \"$(goal_snippet)\"" \
-    --arg summary "$at_summary" \
-    '{id:$id, title:$title, summary:$summary, priority:"medium", source:"autonomous-hard-blocker", sourceContext:"autonomous-hard-blocker", category:"autonomous"}' \
-    | curl -s -m 8 -H "Authorization: Bearer $at_auth" -H 'Content-Type: application/json' \
-      --data-binary @- "http://localhost:${at_port}/attention" >/dev/null 2>&1 || true
-}
-
 # Write a distinct `evaluator-unreachable-exit` row when the authorities fail open
 # under an UNMET condition with no valid marker — so the silent path becomes a
 # RECORDED path. The hook then CONTINUES (block), never exits (duration is the hard
@@ -988,6 +967,15 @@ hb_field() {
 # Sanitize: strip CR/LF/control chars, collapse whitespace, clamp to max chars.
 hb_sanitize() {
   printf '%s' "$1" | tr -d '\000-\010\013\014\016-\037' | tr '\n\r\t' '   ' | sed 's/  */ /g; s/^ *//; s/ *$//' | cut -c1-"${CD_MARKER_MAX_CHARS}"
+}
+# What the person is asked for, with its link: more room, and what is too long ends before a whole word,
+# so that a link is never cut in the middle.
+hb_needed() {
+  local text max=1500
+  [[ "$CD_MARKER_MAX_CHARS" =~ ^[0-9]+$ ]] && [[ $CD_MARKER_MAX_CHARS -gt $max ]] && max=$CD_MARKER_MAX_CHARS
+  text=$(CD_MARKER_MAX_CHARS=4000 hb_sanitize "$1")
+  if [[ ${#text} -gt $max ]]; then text="${text:0:$((max + 1))}"; text="${text% *}"; fi
+  printf '%s' "$text"
 }
 # Inline credential leak scan (the existing detector is a PostToolUse hook skill,
 # not a callable scanner — see §5 deviation note). Same pattern families. Echoes 1
@@ -1393,7 +1381,7 @@ if [[ "$CD_ENABLED" == "1" ]] && [[ -n "$HARD_BLOCKER_NONCE" ]] && [[ "$HARD_BLO
         # Case 2 — honored EXTERNAL allow → the (a) exit.
         HB_TRIED=$(hb_sanitize "$HB_TRIED_RAW")
         HB_STUCK=$(hb_sanitize "$HB_STUCK_RAW")
-        HB_NEEDED=$(hb_sanitize "$HB_NEEDED_RAW")
+        HB_NEEDED=$(hb_needed "$HB_NEEDED_RAW")
         HB_LEAK=0
         if [[ "$(hb_leak_hit "$HB_TRIED")" == "1" ]]; then HB_TRIED="[redacted: possible secret]"; HB_LEAK=1; fi
         if [[ "$(hb_leak_hit "$HB_STUCK")" == "1" ]]; then HB_STUCK="[redacted: possible secret]"; HB_LEAK=1; fi
@@ -1413,14 +1401,13 @@ if [[ "$CD_ENABLED" == "1" ]] && [[ -n "$HARD_BLOCKER_NONCE" ]] && [[ "$HARD_BLO
           --argjson leak "$([[ $HB_LEAK -eq 1 ]] && echo true || echo false)" \
           '{ts:$ts,topic:$topic,iteration:$iter,goal:$goal,tried:$tried,stuck:$stuck,needed:$needed,completionConditionMet:false,uncheckedTaskCount:$unchecked,taskStructure:$ts2,leakRedacted:$leak}' \
           >> "$HARD_BLOCKER_LOG" 2>/dev/null || true
-        # (b) Raise ONE /ack-able Attention item (deduped per the Topic-Flood Guard).
-        cd_raise_attention_item "$HB_TRIED" "$HB_STUCK" "$HB_NEEDED"
-        # (c) ONE plain-English notify-on-stop.
-        notify_terminal_stop "🚧 My autonomous run on \"$(goal_snippet)\" stopped on a hard blocker I can't resolve myself. What I'd need: ${HB_NEEDED}. I've queued it for your attention."
+        # (b) The one message for this stop: what is needed, in the words the judge has just let pass.
+        [[ "$HB_NEEDED" == "[redacted"* ]] && HB_NEEDED="an answer about a password or key (ask me which one)"
+        notify_terminal_stop "🚧 My autonomous run on \"$(goal_snippet)\" has stopped, because I need something from you: ${HB_NEEDED%.}. Answer here and I'll go on."
         emit "🚧 Autonomous mode: hard blocker (external) — exit allowed. needed: ${HB_NEEDED}"
         # SCOPE_ACCRETION (R40/R44): the hard-blocker exit is a run-end surface.
         run_end_call "hard-blocker"
-        # (d) Remove state; allow exit (write once — state removal prevents re-append).
+        # (c) Remove state; allow exit (write once — state removal prevents re-append).
         rm -f "$STATE_FILE" "$CD_BACKOFF_STATE" 2>/dev/null || true
         exit 0
       else
@@ -1432,8 +1419,8 @@ if [[ "$CD_ENABLED" == "1" ]] && [[ -n "$HARD_BLOCKER_NONCE" ]] && [[ "$HARD_BLO
         CD_CONTRADICTORY_STEER=""
       fi
     else
-      # P13 blocked → buildable / not-earned. Continue; P13_GUIDANCE is the next-turn steer.
-      CD_CONTRADICTORY_STEER=""
+      # P13 blocked → buildable / not-earned / no clear need. Continue; the session is told why.
+      CD_CONTRADICTORY_STEER="$P13_GUIDANCE"; P13_GUIDANCE=""
     fi
   fi
 fi
@@ -1530,8 +1517,8 @@ if [[ "${CD_BLOCK_TERMINAL:-}" != "true" ]] && [[ -n "$COMPLETION_CONDITION" ]] 
       # unavailable/breaker-open → keep working (realcheck_gate sets EVAL_REASON). ──
       if realcheck_gate; then
         emit "✅ Autonomous mode: completion condition met (independent evaluator): ${EVAL_REASON}"
-        notify_terminal_stop "✅ My autonomous run on \"$(goal_snippet)\" finished — the goal was met."
         run_end_call "met"
+        notify_terminal_stop "✅ My autonomous run on \"$(goal_snippet)\" finished — the goal was met."
         rm -f "$STATE_FILE" "$CD_BACKOFF_STATE" 2>/dev/null || true
         exit 0
       fi
@@ -1540,8 +1527,8 @@ if [[ "${CD_BLOCK_TERMINAL:-}" != "true" ]] && [[ -n "$COMPLETION_CONDITION" ]] 
       # ── REAL-CHECK GATE (ACT-152) on the legacy (CD-disabled) condition path. ──
       if realcheck_gate; then
         emit "✅ Autonomous mode: completion condition met (independent evaluator): ${EVAL_REASON}"
-        notify_terminal_stop "✅ My autonomous run on \"$(goal_snippet)\" finished — the goal was met."
         run_end_call "met"
+        notify_terminal_stop "✅ My autonomous run on \"$(goal_snippet)\" finished — the goal was met."
         rm -f "$STATE_FILE"
         exit 0
       fi
@@ -1573,8 +1560,8 @@ if [[ "${CD_BLOCK_TERMINAL:-}" != "true" ]] && [[ -n "$TRANSCRIPT_PATH" ]] && [[
           if realcheck_gate; then
             emit "✅ Autonomous mode: Completion promise detected — <promise>$COMPLETION_PROMISE</promise>"
             emit "   Session is free to exit. Good work!"
-            notify_terminal_stop "✅ My autonomous run on \"$(goal_snippet)\" finished — all the work is done."
             run_end_call "met (promise)"
+            notify_terminal_stop "✅ My autonomous run on \"$(goal_snippet)\" finished — all the work is done."
             rm -f "$STATE_FILE"
             exit 0
           fi
@@ -1740,6 +1727,7 @@ except Exception:
       rm -f "$BACKOFF_STATE" 2>/dev/null || true
       echo "[autonomous] state file removed during idle backoff — allowing exit" >&2
       run_end_call "stopped (state file removed during backoff)"
+      notify_terminal_stop
       exit 0
     fi
     if [[ -f ".instar/autonomous-emergency-stop" ]]; then
@@ -1763,6 +1751,7 @@ PROMPT_TEXT=$(awk '/^---$/{i++; next} i>=2' "$STATE_FILE")
 if [[ -z "$PROMPT_TEXT" ]]; then
   echo "⚠️  Autonomous mode: State file has no task content" >&2
   run_end_call "state-corrupt (no task content)"
+  notify_terminal_stop
   rm -f "$STATE_FILE"
   exit 0
 fi
