@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-metrics-button-and-writing-guide",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T07:08:11.940Z",
+  "artifactPath": "upgrades/side-effects/group-metrics-button-and-writing-guide.md",
+  "artifactSha256": "51af6e2ed708a314a2d15e7eb6132a391dce20be13cd3c0e8f49f3664155636c",
+  "coveredFiles": [
+    "dashboard/console/chats.js",
+    "dashboard/console/console.css",
+    "dashboard/console/projects-model.js",
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/codexFirstRules.ts",
+    "src/monitoring/contextLayers/codexSeed.ts",
+    "src/scaffold/messagingGuide.ts",
+    "src/scaffold/templates.ts",
+    "tests/e2e/claude-md-reference-layout-init-lifecycle.test.ts",
+    "tests/integration/claude-md-reference-layout-migration.test.ts",
+    "tests/unit/codex-first-rules.test.ts",
+    "tests/unit/codex-seed.test.ts",
+    "tests/unit/console-project-apps-model.test.ts",
+    "tests/unit/recovery-output-fit.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more button in a strip that exists, and one line and one section of text in files that exist.",
+  "eli16Path": "upgrades/side-effects/metrics-button-and-writing-guide.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-metrics-button-and-writing-guide.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dd7f522c52ca3462d1562aac5761aadb4bd715d93d62076588698cdc85c462ea",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-28T07:08:12.746Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

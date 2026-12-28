@@ -38,6 +38,18 @@ describe('fresh init writes the small CLAUDE.md + reference files', () => {
     SafeFsExecutor.safeRmSync(tmpHome, { recursive: true, force: true, operation: 'tests/e2e/claude-md-reference-layout-init-lifecycle.test.ts' });
   });
 
+  it('puts the messaging guide on demand on a fresh install with and without Claude', async () => {
+    for (const framework of ['claude-code', 'codex-cli'] as const) {
+      const name = 'guide-' + Math.random().toString(36).slice(2, 8);
+      await initProject({ name, standalone: true, port: 4098, framework, skipPrereqs: true });
+      const file = path.join(tmpHome, '.instar', 'agents', name, REFERENCE_DIR_REL, 'messaging.md');
+      expect(fs.existsSync(file)).toBe(true);
+      const guide = fs.readFileSync(file, 'utf8');
+      expect(guide).toContain('## Writing for Telegram and Slack');
+      expect(guide).toContain('Keep follow-ups in the original thread.');
+    }
+  }, 300_000);
+
   it('standalone init → small CLAUDE.md with dispatch table; first update keeps it small', async () => {
     const agentName = 'cml-' + Math.random().toString(36).slice(2, 8);
     await initProject({ name: agentName, standalone: true, port: 4098, skipPrereqs: true });

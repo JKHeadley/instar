@@ -1,3 +1,4 @@
+import { installMessagingGuide, MESSAGING_REMINDER } from '../scaffold/messagingGuide.js';
 import { scriptFrameworks, installGitSyncGate } from './gitSyncGate.js';
 import { PUBLIC_SOURCE_REFERENCE } from './attribution/marker.js';
 import { isActionableApproval } from './trustJourney/approvalPresentation.js';
@@ -3726,6 +3727,10 @@ export class PostUpdateMigrator {
     this.migrateSafetyContext(result);
     this.migrateAgentMdReportDelivery(result);
     this.migrateFrameworkShadowDeadlines(result);
+    if (!fs.existsSync(path.join(this.config.projectDir, 'CLAUDE.md')) || this.readClaudeMdLayout() === 'full') {
+      try { installMessagingGuide(this.config.stateDir); }
+      catch (err) { result.errors.push('Messaging guide: ' + (err instanceof Error ? err.message : String(err))); }
+    }
     this.migrateFrameworkShadowCapabilities(result);
     // Runs after the shadow mirror and after migrateClaudeMd's
     // autoResumeStalePause / autoHealStaleHostLock sniff steps (both above).
@@ -20015,6 +20020,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         if (next !== appended) { appended = next; mirrored++; }
       }
 
+      let safeForReminder = copyNotesBlock.state !== 'broken';
       if (copyNotesBlock.state === 'broken') {
         result.errors.push(`${shadowName}: the feature-notes marker lines are damaged (${copyNotesBlock.reason}), so instar left that section untouched and its notes may be out of date. Restore one start line and one end line, or delete both.`);
       } else {
@@ -20023,6 +20029,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         const notes = this.awarenessRegistry().withRegistry(appended, { port: this.config.port, hasTelegram: this.config.hasTelegram }, { markers: true });
         const withNotes = notes.content;
         if (notes.broken) {
+          safeForReminder = false;
           result.errors.push(`${shadowName}: a code block in the file is never closed, so the feature notes could not be written safely; instar left that section untouched and its notes may be out of date. Close the code block.`);
         } else if (notes.changed) {
           // One mirrored change only when the final text differs from the original copy
@@ -20037,7 +20044,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       // Last, because everything above appends at the end and Codex reads only the beginning.
       if (shadowName === 'AGENTS.md') {
         const lf = appended.replace(/\r\n/g, '\n');
-        const ordered = putCodexRulesFirst(lf, sectionSource, boundaryMarkers);
+        const ordered = putCodexRulesFirst(lf, sectionSource, boundaryMarkers, safeForReminder);
         if (ordered !== lf) { appended = ordered; mirrored++; }
       }
 
@@ -25274,6 +25281,7 @@ const MARKER = '=== IDENTITY RECOVERY (post-compaction) ===';
 const pointer = [
   '',
   '--- RECOVERY BLOCK CONDENSED ---',
+  ${JSON.stringify(MESSAGING_REMINDER)},
   'The full recovery block was ' + input.length + ' characters, over the size Claude Code passes to you, so it was condensed to what matters most.',
   // Beside a packet only the identity is missing; the memory and the table wait until they are needed.
   ...(pk && found.ident && saved ? ['When you need them, the full block also holds: your memory (.instar/MEMORY.md), the context dispatch table, the state of the server, which secrets and browser profiles exist, and the documents and files of this conversation: ' + dest]
@@ -25343,6 +25351,7 @@ INSTAR_DIR="\${CLAUDE_PROJECT_DIR:-.}/.instar"
 ${this.irCurlShellFunction('compaction-recovery')}
 ${OWNER_WORDS_SH}
 echo "=== IDENTITY RECOVERY (post-compaction) ==="
+echo '${MESSAGING_REMINDER}'
 
 # ── 1. TOPIC CONTEXT (highest priority — what are we working on?) ──
 # After compaction, the conversation history is lost. Re-inject it from TopicMemory.

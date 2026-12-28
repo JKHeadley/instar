@@ -439,3 +439,9 @@ describe('the Codex adapter verification suite', () => {
     expect(removeThrowawayProjectTrust(home, '/tmp/instar-adapter-suite-AB/project')).toBe(false);
   });
 });
+
+it('points a restored Codex conversation at the Telegram and Slack guide outside the standing packet', () => {
+  const seed = renderCodexSeed('Saved words', 'f'.repeat(64), 'epoch');
+  expect(seed).toContain('Writing for Telegram and Slack in .instar/reference/messaging.md');
+  expect(seed).toContain('--- STANDING PACKET ffffffff ---\nSaved words\n--- END STANDING PACKET ffffffff ---');
+});
