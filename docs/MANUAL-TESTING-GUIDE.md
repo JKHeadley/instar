@@ -309,9 +309,12 @@ Entries older than 7 days skipped on drain with warning logged.
 
 **Setup**: Set `userRegistrationPolicy: 'invite-only'`.
 
-1. Unknown user messages with correct invite code → welcome + mini-onboarding triggered
-2. Unknown user messages with wrong code → error message, no onboarding
-3. Unknown user messages with no code → prompt asking for invite code
+1. Have an unregistered Telegram user message the bot
+
+**Observe**:
+- User is told that only the owner can add people (includes `registrationContactHint` if configured); no code is asked for
+- Admin receives no notification
+- Rate limited: same user's second message within 60s → no second answer
 
 ### F3. open policy
 

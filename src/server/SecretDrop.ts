@@ -8,7 +8,7 @@
  *
  * Security properties:
  * - One-time use: token destroyed after successful submission
- * - Time-limited: expires after configurable TTL (default 15 minutes)
+ * - Time-limited: expires after configurable TTL (default 15 minutes, one hour when the agent asks in a conversation)
  * - Pending requests live in memory only. A submitted secret is also kept in the encrypted secret store
  *   until it is used, for at most 24 hours (SEC-157), unless secrets.persistDrops is false; a browser-only
  *   password never touches disk
@@ -69,6 +69,8 @@ export interface SecretRequest {
   onReceive?: (values: Record<string, string>) => void;
   /** Agent name (shown in the form) */
   agentName: string;
+  /** See {@link CreateSecretRequestOptions.askedBySession}. */
+  askedBySession?: boolean;
   /**
    * Sealed-handoff sender authentication (R1a). When set, the submission MUST
    * carry a `_sig` field — an Ed25519 signature, by the pinned sender key, over
@@ -121,8 +123,10 @@ export interface CreateSecretRequestOptions {
    * (docs/specs/normal-chrome-linux.md, "Passwords through Secret Drop").
    */
   browserHost?: string;
-  /** TTL in milliseconds (default: 15 minutes) */
+  /** TTL in milliseconds (default: 15 minutes; one hour when the agent asks in a conversation, see `create`) */
   ttlMs?: number;
+  /** A session asked for this form and waits for it: it is told when the form runs out unused. */
+  askedBySession?: boolean;
   /** Callback when secret is received */
   onReceive?: (values: Record<string, string>) => void;
   /** Sealed-handoff sender authentication (R1a) — see {@link SecretRequest.senderVerification}. */
@@ -135,6 +139,7 @@ export interface CreateSecretRequestOptions {
 // ── Service ────────────────────────────────────────────────────────
 
 const DEFAULT_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const CONVERSATION_TTL_MS = 60 * 60 * 1000; // one hour: a person may read the conversation later
 const MAX_PENDING = 20;
 const TOKEN_BYTES = 32; // 256-bit
 /**
@@ -241,6 +246,13 @@ export interface StuckConsumerEvent {
   minutesUntilCleanup: number;
 }
 
+/** A form a session asked for that ran out before anybody filled it in. No token, field name or description. */
+export interface ExpiredUnusedEvent {
+  label: string;
+  topicId: number;
+  createdAt: number;
+}
+
 export class SecretDrop {
   private pending = new Map<string, SecretRequest>();
   private received = new Map<string, SecretSubmission>();
@@ -250,6 +262,7 @@ export class SecretDrop {
   private receivedDeadline = new Map<string, number>();
   private stuckTimers = new Map<string, NodeJS.Timeout>();
   private stuckConsumerListeners: Array<(event: StuckConsumerEvent) => void> = [];
+  private expiredUnusedListener: ((event: ExpiredUnusedEvent) => void) | null = null;
   private cleanupTimer: NodeJS.Timeout;
   private agentName: string;
 
@@ -272,10 +285,15 @@ export class SecretDrop {
     this.stuckConsumerListeners.push(listener);
   }
 
+  /** Called once for each form that ran out unused, when a session asked for it; never for a used or cancelled one. */
+  onExpiredUnused(listener: (event: ExpiredUnusedEvent) => void): void {
+    this.expiredUnusedListener = listener;
+  }
+
   /**
-   * Create a new secret request. Returns the token for URL construction.
+   * Create a new secret request. Returns the token for URL construction and how long the form stays open.
    */
-  create(options: CreateSecretRequestOptions): { token: string } {
+  create(options: CreateSecretRequestOptions): { token: string; expiresIn: number } {
     // Unverified requests get their own share of the pending cap, so they can never
     // crowd out the owner's own requests.
     if (mintIsUnverified(options.mintAuth ?? 'none')) {
@@ -297,8 +315,6 @@ export class SecretDrop {
     const token = crypto.randomBytes(TOKEN_BYTES).toString('hex');
     const csrfToken = crypto.randomBytes(16).toString('hex');
     const now = Date.now();
-    const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
-
     const fields = options.fields ?? [{
       name: 'secret',
       label: options.label,
@@ -307,6 +323,12 @@ export class SecretDrop {
     }];
 
     const mintAuth: MintAuth = options.mintAuth ?? 'none';
+    // Only a request from the agent's key or the owner's phone may name a conversation.
+    const topicId = mintReachesSession(mintAuth) ? options.topicId : undefined;
+    // The longer default needs both: the agent itself asked, and in a conversation. Never for another
+    // agent's sealed handoff; a given time always wins.
+    const inConversation = options.askedBySession && topicId && !options.senderVerification;
+    const ttlMs = options.ttlMs ?? (inConversation ? CONVERSATION_TTL_MS : DEFAULT_TTL_MS);
     const request: SecretRequest = {
       mintAuth,
       token,
@@ -314,18 +336,18 @@ export class SecretDrop {
       label: options.label,
       description: options.description,
       fields,
-      // Only a request from the agent's key or the owner's phone may name a conversation.
-      topicId: mintReachesSession(mintAuth) ? options.topicId : undefined,
+      topicId,
       createdAt: now,
       expiresAt: now + ttlMs,
       onReceive: options.onReceive,
       agentName: this.agentName,
       senderVerification: options.senderVerification,
       browserHost: options.browserHost,
+      askedBySession: options.askedBySession,
     };
 
     this.pending.set(token, request);
-    return { token };
+    return { token, expiresIn: ttlMs };
   }
 
   /**
@@ -334,11 +356,22 @@ export class SecretDrop {
   getPending(token: string): SecretRequest | null {
     const request = this.pending.get(token);
     if (!request) return null;
-    if (Date.now() > request.expiresAt) {
-      this.pending.delete(token);
-      return null;
+    return this.dropIfExpired(token, request) ? null : request;
+  }
+
+  /** The one way out for a form that ran out: only the call that removes it reports it. */
+  private dropIfExpired(token: string, request: SecretRequest): boolean {
+    if (Date.now() <= request.expiresAt) return false;
+    // `create` has already dropped the topic of a form that may not reach a session.
+    if (this.pending.delete(token) && request.askedBySession && request.topicId) {
+      try {
+        this.expiredUnusedListener?.({ label: request.label, topicId: request.topicId, createdAt: request.createdAt });
+      } catch (err) {
+        // @silent-fallback-ok — logged; a failing listener must not keep other forms from being removed
+        console.error('[secret-drop] expired-form listener error:', err instanceof Error ? err.message : String(err));
+      }
     }
-    return request;
+    return true;
   }
 
   /**
@@ -624,12 +657,7 @@ export class SecretDrop {
    * Remove expired requests.
    */
   private cleanup(): void {
-    const now = Date.now();
-    for (const [token, req] of this.pending) {
-      if (now > req.expiresAt) {
-        this.pending.delete(token);
-      }
-    }
+    for (const [token, req] of this.pending) this.dropIfExpired(token, req);
   }
 
   /**

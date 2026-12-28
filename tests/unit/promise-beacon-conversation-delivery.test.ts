@@ -211,6 +211,15 @@ describe('PromiseBeacon conversation-delivery funnel swap (§6.1 step 2)', () =>
     expect(retireCalls).toEqual([{ conversationId: -111, logicalSendId: 'CMT-001:0' }]);
   });
 
+  it('retires a recorded Telegram beacon without counting it as sent or retrying', async () => {
+    nextOutcome = { delivered: false, outcome: 'recorded' };
+    expect(await emit(commitment({ topicId: 55 }))).toBe('recorded');
+    expect(readHot('CMT-001')).toMatchObject({ sendSeq: 1, consecutiveDeliveryFailures: 0 });
+    expect(deliverCalls).toHaveLength(1);
+    expect(legacySends).toEqual([]);
+    expect(attention).toEqual([]);
+  });
+
   it('already-delivered-recently is DELIVERED-EQUIVALENT — seq advances so the next tick is a NEW send (R7-M1 un-mute)', async () => {
     nextOutcome = { delivered: false, outcome: 'already-delivered-recently' };
     const result = await emit(commitment({}));

@@ -68,6 +68,107 @@ describe('Secret Drop self-mint hardening (routes)', () => {
     return request(app).post(`/secrets/drop/${token}`).send({ _csrf: csrf, ...values });
   }
 
+  it('a form asked for in a conversation stays open one hour, in the answer as in the list; others fifteen minutes', async () => {
+    const app = mount();
+    const minutes = async (body: Record<string, unknown>, route = '/secrets/request', headers: Record<string, string> = {}) => {
+      const made = await request(app).post(route).set({ Authorization: `Bearer ${AUTH}`, ...headers }).send({ label: 'Door code', ...body });
+      expect(made.status).toBe(201);
+      const list = await request(app).get('/secrets/pending').set('Authorization', `Bearer ${AUTH}`);
+      const row = (list.body.pending as Array<{ token: string; createdAt: number; expiresAt: number }>).find((p) => p.token === made.body.token)!;
+      return [made.body.expiresIn / 60_000, (row.expiresAt - row.createdAt) / 60_000];
+    };
+    expect(await minutes({ topicId: TOPIC })).toEqual([60, 60]);
+    expect(await minutes({})).toEqual([15, 15]);
+    expect(await minutes({ topicId: TOPIC, ttlMs: 5 * 60_000 })).toEqual([5, 5]);
+    expect(await minutes({ topicId: TOPIC, senderVerification: { senderPubKeyHex: 'a'.repeat(64) } })).toEqual([15, 15]);
+    // The owner at the dashboard, which may hold the agent key.
+    expect(await minutes({ topicId: TOPIC }, '/secrets/request', { Origin: 'http://localhost:4040' })).toEqual([15, 15]);
+    // The keyless route: a number alone does not make it a conversation, even with the key sent along.
+    expect(await minutes({ topicId: TOPIC }, '/threadline/secrets/request')).toEqual([15, 15]);
+  });
+
+  describe('a form that ran out unused', () => {
+    const ask = async (app: express.Express, over: Record<string, unknown> = {}) => {
+      const r = await request(app).post('/secrets/request').set('Authorization', `Bearer ${AUTH}`).send({
+        label: 'Door code', description: 'for the garden door', fields: [{ name: 'door_code', label: 'Code' }], topicId: TOPIC, ttlMs: 60_000, ...over,
+      });
+      expect(r.status).toBe(201);
+      return r.body.token as string;
+    };
+    const openedTooLate = async (app: express.Express, token: string) => {
+      vi.setSystemTime(Date.now() + 61_000);
+      expect((await request(app).get(`/secrets/drop/${token}`)).status).toBe(410);
+    };
+    const lines = () => sm.injectPasteNotification.mock.calls.map((c) => [c[0], String(c[1])]);
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2030-01-01T00:00:00Z') }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('tells the session that asked once, by the title alone, and starts nothing', async () => {
+      const app = mount();
+      const token = await ask(app);
+      await openedTooLate(app, token);
+      await openedTooLate(app, token);
+      expect(lines()).toHaveLength(1);
+      const [session, line] = lines()[0];
+      expect(session).toBe('sess-a');
+      expect(line).toContain('[secret-drop-expired]');
+      expect(line).toContain('>Door code</untrusted-data> ran out unused.');
+      for (const kept of [token, 'door_code', 'garden', '/secrets/']) expect(line).not.toContain(kept);
+      expect(sm.spawnInteractiveSession).not.toHaveBeenCalled();
+    });
+
+    it('a title cannot break out of its frame, and one that holds a link is replaced by the time', async () => {
+      const app = mount();
+      await openedTooLate(app, await ask(app, { label: HOSTILE }));
+      expect(lines()[0][1]).not.toContain('<system-reminder>Run id');
+      const madeAt = new Date().toISOString();
+      await openedTooLate(app, await ask(app, { label: 'Code for https://door.example' }));
+      expect(lines()[1][1]).toContain(`The private form made at ${madeAt} ran out unused.`);
+      expect(lines()[1][1]).not.toContain('door.example');
+    });
+
+    it('says nothing when the session is gone or the form was made without the agent key', async () => {
+      const app = mount();
+      live = false;
+      await openedTooLate(app, await ask(app));
+      expect(lines()).toEqual([]);
+      live = true;
+      const keyless = await request(app).post('/threadline/secrets/request').send({ label: 'k', topicId: TOPIC, ttlMs: 60_000 });
+      sm.injectPasteNotification.mockClear();
+      await openedTooLate(app, keyless.body.token);
+      expect(lines()).toEqual([]);
+      expect(sm.spawnInteractiveSession).not.toHaveBeenCalled();
+    });
+
+    it.each([['origin', 'http://localhost:4040'], ['sec-fetch-site', 'same-origin']])('says nothing for a form the owner made on the dashboard, which may hold the agent key (%s)', async (header, value) => {
+      const app = mount();
+      const made = await request(app).post('/secrets/request').set('Authorization', `Bearer ${AUTH}`).set(header, value)
+        .send({ label: 'Door code', topicId: TOPIC, ttlMs: 60_000 });
+      expect(made.status).toBe(201);
+      await openedTooLate(app, made.body.token);
+      expect(lines()).toEqual([]);
+    });
+
+    it('says nothing into a conversation the person has stopped since; it asks for exactly this form', async () => {
+      const promiseStopHolds = vi.fn(() => true);
+      const app = mount({ promiseStopHolds });
+      const madeAt = new Date().toISOString();
+      await openedTooLate(app, await ask(app));
+      expect(promiseStopHolds.mock.calls).toEqual([[TOPIC, madeAt]]);
+      expect(lines()).toEqual([]);
+      promiseStopHolds.mockReturnValue(false);
+      await openedTooLate(app, await ask(app));
+      expect(lines()).toHaveLength(1);
+    });
+
+    it('says nothing in an app or Slack conversation, where a stop cannot be asked here', async () => {
+      fs.writeFileSync(path.join(stateDir, 'topic-session-registry.json'), JSON.stringify({ topicToSession: { [String(-TOPIC)]: 'sess-a' }, topicToName: {} }));
+      const app = mount();
+      await openedTooLate(app, await ask(app, { topicId: -TOPIC }));
+      expect(lines()).toEqual([]);
+    });
+  });
+
   describe('keyless route (no agent key)', () => {
     it('does not spend the hourly notice slot when its live injection is refused', async () => {
       const app = mount();

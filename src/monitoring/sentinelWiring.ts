@@ -355,7 +355,7 @@ export function buildActiveWorkSilenceDeps(opts: {
    *  in the STALLED session's OWN topic (operator ask, 2026-06-09). */
   getTopicForSession?: (sessionName: string) => number | null | undefined;
   /** Deliver a notice to a specific topic. Returns success; never throws. */
-  deliverToTopic?: (topicId: number, text: string) => Promise<boolean>;
+  deliverToTopic?: (topicId: number, text: string) => Promise<boolean | 'recorded'>;
   /** HONEST-PROGRESS-MESSAGING A1/A2 — capture the session's CURRENT live frame
    *  for corroboration before escalating. */
   captureFrame?: (sessionName: string) => string | null | Promise<string | null>;
@@ -446,7 +446,7 @@ export interface RateLimitRecoverySurface {
   /** The always-available system topic; null during initial setup. */
   getLifelineTopicId(): number | null | undefined;
   /** Deliver a user-facing notice to a topic. Returns success; never throws. */
-  deliverNotice(topicId: number, text: string): Promise<boolean>;
+  deliverNotice(topicId: number, text: string): Promise<boolean | 'recorded'>;
   /** Audit sink — invoked on EVERY recovery attempt. Never throws. */
   recordRecovery(
     kind: RecoveryReachKind,
@@ -493,6 +493,7 @@ export function buildRateLimitRecoveryDeps(s: RateLimitRecoverySurface): {
       const topicId = s.getTopicForSession(sessionName);
       if (topicId != null) {
         const ok = await s.deliverNotice(topicId, text).catch(() => false);
+        if (ok === 'recorded') return; // The sender logged the quiet receipt. No outreach or alert.
         s.recordRecovery(
           ok ? 'recovery-reached' : 'recovery-unreachable',
           sessionName,
@@ -505,6 +506,7 @@ export function buildRateLimitRecoveryDeps(s: RateLimitRecoverySurface): {
       const lifelineId = s.getLifelineTopicId();
       if (lifelineId != null) {
         const ok = await s.deliverNotice(lifelineId, text).catch(() => false);
+        if (ok === 'recorded') return; // The sender logged the quiet receipt. No outreach or alert.
         s.recordRecovery(
           ok ? 'recovery-reached' : 'recovery-unreachable',
           sessionName,

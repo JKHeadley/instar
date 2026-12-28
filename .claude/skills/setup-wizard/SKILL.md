@@ -398,7 +398,7 @@ If `instar-*` repos are found → switch to [Restore Flow](#restore-flow).
 1. **Ask registration policy:**
    > How should new people join [Agent name]?
    - "I'll approve each person" → `admin-only` (default, safe)
-   - "Anyone with an invite code" → `invite-only`
+   - "Only people I add myself. I am not told when someone asks to join." → `invite-only`
    - "Anyone can join freely" → `open`
 
 2. **Ask agent autonomy level:**

@@ -57,6 +57,19 @@ function makeSurface(overrides: Partial<RateLimitRecoverySurface> = {}) {
 }
 
 describe('buildRateLimitRecoveryDeps — notifyFn reachability', () => {
+  it('a recorded recovery is neither reached nor redirected to a lifeline', async () => {
+    for (const topic of [42, null]) {
+      const tried: number[] = [];
+      const { surface, calls } = makeSurface({
+        getTopicForSession: () => topic, getLifelineTopicId: () => 81,
+        deliverNotice: async id => { tried.push(id); return 'recorded' as const; },
+      });
+      await buildRateLimitRecoveryDeps(surface).notifyFn('test-session', 'Waiting');
+      expect(tried).toEqual([topic ?? 81]);
+      expect(calls.recorded).toEqual([]);
+    }
+  });
+
   it('topic-bound session → delivers the notice to the session topic', async () => {
     const { surface, calls } = makeSurface({ getTopicForSession: () => 42 });
     const { notifyFn } = buildRateLimitRecoveryDeps(surface);

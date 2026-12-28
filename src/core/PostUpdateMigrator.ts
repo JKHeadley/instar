@@ -3694,6 +3694,25 @@ export class PostUpdateMigrator {
     }
   }
 
+  /**
+   * `.instar/context/architecture.md` is written once by ContextHierarchy and never overwritten. Its
+   * invite-only line promised a code, and nothing makes or checks one. Only the whole stock line, and
+   * only if it stands there once, is replaced; an edited or quoted copy is left alone.
+   */
+  private migrateInviteOnlyContext(result: MigrationResult): void {
+    try {
+      const file = path.join(this.config.stateDir, 'context', 'architecture.md');
+      if (!fs.existsSync(file)) return;
+      const text = fs.readFileSync(file, 'utf-8');
+      const stock = /^- `invite-only` — requires invite code(?=\r?\n|$(?![\s\S]))/gm;
+      if (text.match(stock)?.length !== 1) return;
+      fs.writeFileSync(file, text.replace(stock, '- `invite-only` — only people the owner adds; whoever asks is told so, and the owner is not notified'));
+      result.upgraded.push('context/architecture.md: the invite-only line no longer promises a code');
+    } catch (err) {
+      result.errors.push(`context/architecture.md invite-only line: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   private migrateGitSyncGate(result: MigrationResult): void {
     let raw: string;
     try {
@@ -3726,6 +3745,7 @@ export class PostUpdateMigrator {
     this.migrateHooks(result);
     this.migrateClaudeMd(result);
     this.migrateSafetyContext(result);
+    this.migrateInviteOnlyContext(result);
     this.migrateAgentMdReportDelivery(result);
     this.migrateFrameworkShadowDeadlines(result);
     if (!fs.existsSync(path.join(this.config.projectDir, 'CLAUDE.md')) || this.readClaudeMdLayout() === 'full') {
@@ -17727,7 +17747,7 @@ ${PRIVATE_VIEWS_SENTENCE}
 - **Retrieve the secret (HARDENED — required)**: \`node .instar/scripts/secret-drop-retrieve.mjs TOKEN field-name\` — streams the field VALUE to stdout, prints field NAMES + lengths to stderr, NEVER prints the response body. Discover available fields with \`... TOKEN --names\`.
 - **NEVER use \`curl /secrets/retrieve\` directly** — the raw curl pattern dumps the full JSON response (including the secret value) into the Bash tool transcript.
 - List pending: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/secrets/pending\`
-- **Security**: One-time link, expires after 15 minutes, CSRF-protected. The moment a secret is SUBMITTED it is also persisted store-first to the durable AES-256-GCM encrypted SecretStore — so it survives session restarts, compaction, and cross-machine handoff instead of evaporating with the in-memory copy. Retrieval transparently falls back to the durable copy, and a successful consume deletes both. (Opt out with \`secrets.persistDrops: false\` in \`.instar/config.json\`.)
+- **Security**: One-time link, CSRF-protected. It stays open one hour when you ask with your own auth token and name the conversation (\`topicId\`), else 15 minutes, also with a pinned sender; a time you set yourself wins. Tell the user the time in the answer's \`expiresIn\` (milliseconds), in minutes. The moment a secret is SUBMITTED it is also persisted store-first to the durable AES-256-GCM encrypted SecretStore — so it survives session restarts, compaction, and cross-machine handoff instead of evaporating with the in-memory copy. Retrieval transparently falls back to the durable copy, and a successful consume deletes both. (Opt out with \`secrets.persistDrops: false\` in \`.instar/config.json\`.)
 - **When to use — AGENT-RETRIEVES-FIRST; Secret Drop is the LAST resort** (PROACTIVE): When you need a credential, FIRST fetch it yourself from an account/service you already have access to — your vault (\`secret-get.mjs\`), a Vercel project you can read (\`vercel env pull\`), GitHub (\`gh\`), a cloud console. You have full account access and standing operator approval; a secret already sitting in one of your own accounts is yours to fetch — do NOT make the user produce it. Use Secret Drop ONLY when you genuinely cannot reach the secret yourself (an operator-only credential the user actually holds) — and even then, never assume they have it on hand: mint the one-time link OR walk them through obtaining it mobile-friendly, step-by-step. When a user proactively OFFERS a credential, Secret Drop is the correct way to collect it — NEVER accept it pasted into Telegram or chat, and NEVER create a local file (e.g. \`.instar/secrets/foo.env\`) for the user to edit/paste into (that defeats the one-time, never-on-disk guarantee and asks the user to edit files, which you must never do).
 `;
       const tunnelIdx = content.indexOf('**Cloudflare Tunnel**');
@@ -18548,7 +18568,7 @@ The user has been talking to you (possibly for days). A generic greeting like "H
     // the durable wording is already present.
     {
       const oldSecurityLine = '- **Security**: One-time use, expires after 15 minutes, in-memory only (never written to disk), CSRF-protected.';
-      const newSecurityLine = '- **Security**: One-time link, expires after 15 minutes, CSRF-protected. The moment a secret is SUBMITTED it is also persisted store-first to the durable AES-256-GCM encrypted SecretStore — so it survives session restarts, compaction, and cross-machine handoff instead of evaporating with the in-memory copy. Retrieval transparently falls back to the durable copy, and a successful consume deletes both. (Opt out with `secrets.persistDrops: false` in `.instar/config.json`.)';
+      const newSecurityLine = '- **Security**: One-time link, CSRF-protected. It stays open one hour when you ask with your own auth token and name the conversation (`topicId`), else 15 minutes, also with a pinned sender; a time you set yourself wins. Tell the user the time in the answer\'s `expiresIn` (milliseconds), in minutes. The moment a secret is SUBMITTED it is also persisted store-first to the durable AES-256-GCM encrypted SecretStore — so it survives session restarts, compaction, and cross-machine handoff instead of evaporating with the in-memory copy. Retrieval transparently falls back to the durable copy, and a successful consume deletes both. (Opt out with `secrets.persistDrops: false` in `.instar/config.json`.)';
       if (content.includes(oldSecurityLine)) {
         content = content.replace(oldSecurityLine, newSecurityLine);
         patched = true;

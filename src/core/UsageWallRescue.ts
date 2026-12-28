@@ -148,7 +148,7 @@ export interface UsageWallRescueDeps {
    * when the session cannot be moved: no account has room, or automatic moves
    * kept failing. Best-effort; absent → silent (the standby still reports).
    */
-  notifyUser?: (sessionName: string, text: string) => boolean | Promise<boolean>;
+  notifyUser?: (sessionName: string, text: string) => boolean | 'recorded' | Promise<boolean | 'recorded'>;
   /** Ask the quota poller for a fresh reading (on a wall the reading contradicts). */
   requestQuotaRefresh?: () => void;
   /**
@@ -280,8 +280,8 @@ export class UsageWallRescue {
   private readonly lastOutcome = new Map<string, { outcome: WallRescueOutcome; at: number }>();
   /** sessions with a direct notice still being delivered. */
   private readonly noticePending = new Set<string>();
-  /** session → when the user was last CONFIRMED told it cannot be moved. */
-  private readonly lastNoticeAt = new Map<string, number>();
+  /** The last delivery or quiet receipt starts the same cooldown for the sender and the standby. */
+  private readonly lastNoticeSettledAt = new Map<string, number>();
   /** Last resolved default-login account (refreshed async; read sync by the spawn guard). */
   private cachedDefaultAccountId: string | null = null;
   /** Last outcomes (bounded), for the status route. */
@@ -440,7 +440,7 @@ export class UsageWallRescue {
     if (outcome === 'swapped') {
       this.consecutiveFailures.delete(sessionName);
       this.lastFailedAt.delete(sessionName);
-      this.lastNoticeAt.delete(sessionName);
+      this.lastNoticeSettledAt.delete(sessionName);
     } else if (outcome === 'failed') {
       const n = (this.consecutiveFailures.get(sessionName) ?? 0) + 1;
       this.consecutiveFailures.set(sessionName, n);
@@ -456,20 +456,20 @@ export class UsageWallRescue {
   }
 
   private tell(sessionName: string, text: string, nowMs: number, force: boolean): void {
-    const last = this.lastNoticeAt.get(sessionName);
+    const last = this.lastNoticeSettledAt.get(sessionName);
     if (!force && last !== undefined && nowMs - last < NOTICE_REPEAT_MS) return;
     if (!this.deps.notifyUser || this.noticePending.has(sessionName)) return;
-    // Only a CONFIRMED delivery counts as "told" (it is what silences the
+    // A recorded notice must also stay quiet (including on the
     // standby); a failed or absent send leaves the standby to speak.
     this.noticePending.add(sessionName);
-    let delivery: Promise<boolean>;
+    let delivery: Promise<boolean | 'recorded'>;
     try {
       delivery = Promise.resolve(this.deps.notifyUser(sessionName, text));
     } catch {
       delivery = Promise.resolve(false);
     }
     void delivery
-      .then((ok) => { if (ok === true) this.lastNoticeAt.set(sessionName, this.now()); })
+      .then((ok) => { if (ok === true || ok === 'recorded') this.lastNoticeSettledAt.set(sessionName, this.now()); })
       .catch(() => { /* @silent-fallback-ok: unconfirmed → the standby still reports the wall */ })
       .finally(() => { this.noticePending.delete(sessionName); });
   }
@@ -615,7 +615,7 @@ export class UsageWallRescue {
         this.lastAttemptAt.delete(k);
         this.lastFailedAt.delete(k);
         this.consecutiveFailures.delete(k);
-        this.lastNoticeAt.delete(k);
+        this.lastNoticeSettledAt.delete(k);
         this.lastOutcome.delete(k);
       }
     }
@@ -719,14 +719,14 @@ export class UsageWallRescue {
     const current = currentRes.accountId;
     // A check already ran for THIS wall (outcomes refresh every base interval
     // while the wall lasts, so an older one belongs to an earlier wall): speak
-    // from its outcome, never re-promise. When the conversation was already
-    // told "no room" recently, say nothing more (QUOTA_WALL_ALREADY_TOLD).
+    // from its outcome, never re-promise. A recent delivery or quiet receipt
+    // suppresses a second notice from the standby.
     const lastRec = this.lastOutcome.get(sessionName);
     const episodeMs = 2 * (this.deps.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS);
     const last = lastRec && nowMs - lastRec.at <= episodeMs ? lastRec.outcome : undefined;
     if (last === 'no-room') {
-      const told = this.lastNoticeAt.get(sessionName);
-      return told !== undefined && nowMs - told < NOTICE_REPEAT_MS ? QUOTA_WALL_ALREADY_TOLD : WALL_NOTICE_NO_ROOM;
+      const settled = this.lastNoticeSettledAt.get(sessionName);
+      return settled !== undefined && nowMs - settled < NOTICE_REPEAT_MS ? QUOTA_WALL_ALREADY_TOLD : WALL_NOTICE_NO_ROOM;
     }
     if (last !== undefined && last !== 'swapped') return null;
     if ((this.consecutiveFailures.get(sessionName) ?? 0) > 0) return null;
