@@ -50,7 +50,7 @@ export interface OpenPrListStats {
 }
 
 const OPEN_PR_NODE_FIELDS = `
-        number title isDraft headRefName headRefOid baseRefName baseRefOid mergeable reviewDecision createdAt isCrossRepository
+        number title isDraft headRefName headRefOid baseRefName baseRefOid mergeable reviewDecision createdAt updatedAt isCrossRepository
         labels(first: 50) { nodes { name } }
         author { __typename login }
         autoMergeRequest { enabledAt }
@@ -97,7 +97,7 @@ interface GqlContext {
 export interface GqlOpenPrListNode {
   number: number;
   title?: string | null; isDraft?: boolean | null; headRefName?: string | null; headRefOid?: string | null;
-  baseRefName?: string | null; baseRefOid?: string | null; mergeable?: string | null; reviewDecision?: string | null; createdAt?: string | null;
+  baseRefName?: string | null; baseRefOid?: string | null; mergeable?: string | null; reviewDecision?: string | null; createdAt?: string | null; updatedAt?: string | null;
   isCrossRepository?: boolean | null;
   labels?: { nodes?: Array<{ name?: string | null } | null> | null } | null;
   author?: { __typename?: string; login?: string | null } | null;
@@ -141,6 +141,7 @@ export function ghRowFromGraphqlPr(n: GqlOpenPrListNode): Record<string, unknown
     autoMergeRequest: n.autoMergeRequest ?? null,
     reviewDecision: n.reviewDecision ?? '',
     createdAt: n.createdAt ?? '',
+    updatedAt: n.updatedAt ?? '',
     // `gh pr list` reports a bot author as `app/<login>`; keep that shape.
     author: n.author?.login ? { login: n.author.__typename === 'Bot' ? `app/${n.author.login}` : n.author.login } : null,
     isCrossRepository: n.isCrossRepository === true,
@@ -307,7 +308,8 @@ export async function listOpenPrRowsPaged(
       // mergeability, auto-merge, checks) is compared: a PR repeated across a page boundary
       // must be the same row both times, or the listing is not one consistent read.
       const row = ghRowFromGraphqlPr(node);
-      const identity = JSON.stringify([node.author?.__typename ?? null, row]);
+      // A comment between two pages moves this time and nothing that matters here.
+      const identity = JSON.stringify([node.author?.__typename ?? null, { ...row, updatedAt: '' }]);
       const prior = seen.get(node.number);
       if (prior !== undefined) {
         if (prior !== identity) throw fail(`PR #${node.number} listed twice with different contents`, 'conflicting copies of a pull request', node.number);

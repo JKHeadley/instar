@@ -412,7 +412,7 @@ describe('gh --json projections are pinned to fields gh actually supports (2026-
     const viewCall = calls.find((c) => c[0] === 'pr' && c[1] === 'view')!;
     expect(fieldsOf(viewCall)).toEqual([...REFETCH_PR_JSON_FIELDS]);
     // The paged listing returns rows carrying exactly the pinned list projection: a complete
-    // node (every field the query asks for, as the paged validation requires) maps to all 15
+    // node (every field the query asks for, as the paged validation requires) maps to all 16
     // keys in order, baseRefOid directly after baseRefName and carrying the node's value.
     expect(calls.some((c) => c[0] === 'pr' && c[1] === 'list')).toBe(false);
     const complete = fullNode(1, { baseRefOid: 'a'.repeat(40) });
@@ -420,7 +420,7 @@ describe('gh --json projections are pinned to fields gh actually supports (2026-
     const row = ghRowFromGraphqlPr(complete as GqlOpenPrListNode);
     const rowKeys = Object.keys(row);
     expect(rowKeys).toEqual([...LIST_PR_JSON_FIELDS]);
-    expect(rowKeys).toHaveLength(15);
+    expect(rowKeys).toHaveLength(16);
     expect(rowKeys.indexOf('baseRefOid')).toBe(rowKeys.indexOf('baseRefName') + 1);
     expect(row.baseRefOid).toBe('a'.repeat(40));
     for (const f of [...fieldsOf(viewCall), ...rowKeys]) expect(GH_PR_JSON_FIELDS).toContain(f);

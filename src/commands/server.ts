@@ -29450,14 +29450,19 @@ export async function startServer(options: StartOptions): Promise<void> {
         const rec = localVerifyStatus;
         mergeLeadHolds = svc;
         mergeLead?.tick();
+        const { mainOnlyUnknown } = await import('../monitoring/GreenPrAutoMerger.js');
         greenPrAutoMerger?.attachLocalVerify({
           effectiveFloor: () => (rec ? rec.effectiveFloor() : null),
           mainHealth: () => svc.mainHealth().state,
+          mainState: () => svc.mainHealth(),
           hasRecord: (pr, head, base) => wiring.hasPassingRecord(svc, pr, head, base),
           observeGithubHead: (pr, head) => svc.observeGithubHead(pr, head),
           admittedOnUnhealthyMain: (pr, head, base) => svc.admittedOnUnhealthyMain(svc.getRecord(pr, head, base)),
           isHeldByOperator: (pr) => svc.isHeldByOperator(pr),
-          requestVerify: (pr) => svc.request(pr, { explicit: false }),
+          // The service refuses the watcher while main is not healthy. On a main that is only unknown the
+          // request counts as asked for, but never for a head that has any record here already. Main is read
+          // again here: it can turn red after the watcher's look, and then the service refuses as always.
+          requestVerify: (pr, at) => svc.request(pr, { explicit: at !== undefined && mainOnlyUnknown(svc.mainHealth()) && svc.getRecord(pr, at.head, at.base) === null }),
           // Dry-run posting also suppresses the watcher's actions→local disarm write.
           postStatuses: () => liveConfig.get<boolean>('monitoring.localVerify.postStatuses', false) === true,
         });

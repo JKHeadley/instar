@@ -4,7 +4,7 @@
  * main (watcher paging, 2026-12-13 Pacific: #4661 ranked 155 of 155 and the first-100 listing
  * never saw it). Only GitHub (a paged `gh api graphql` fake with real cursors, serving GitHub's
  * real node projection), the clock and the merge process are replaced. Verify requests go to a
- * REAL LocalVerifyService (`request(pr, { explicit: false })`, exactly as server.ts wires it),
+ * REAL LocalVerifyService (`request(pr, …)`, wired as server.ts wires it: asked for by hand only on a main that is unknown),
  * built over instrumented seams: prView, isPrOpen and baseHead each count their own calls, so
  * the GitHub reads a request costs before its dedupe and queue check are measured, by kind,
  * apart from the listing's GraphQL pages. Another suite holds the machine, so nothing starts:
@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import { buildGreenPrDeps, buildGuardLatchStore, type GreenPrWiringOpts } from '../../src/monitoring/greenPrAutomergeWiring.js';
-import { GreenPrAutoMerger, type LocalVerifyHook } from '../../src/monitoring/GreenPrAutoMerger.js';
+import { GreenPrAutoMerger, mainOnlyUnknown, type LocalVerifyHook } from '../../src/monitoring/GreenPrAutoMerger.js';
 import { OPEN_PR_LIST_PAGE_SIZE } from '../../src/monitoring/greenPrOpenPrList.js';
 import { LocalVerifyService, type LocalVerifyServiceSeams, type PrView } from '../../src/localVerify/LocalVerifyService.js';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
@@ -29,6 +29,8 @@ export interface PagingFixtureOpts {
   staleRecord?: number[];
   /** PR numbers carrying the `hold` label. */
   held?: number[];
+  /** A machine that has just taken the lead: what its own main record says (null: it has none yet). Default: healthy. */
+  newLeader?: { mainRecord: Record<string, unknown> | null };
 }
 
 export type PagingFault = 'http-502' | 'rate-limit' | 'loop-cursor' | 'viewer-change' | 'malformed-node' | 'conflicting-duplicate' | 'corrupt-check' | 'null-check';
@@ -52,7 +54,8 @@ export function watcherPagingFixture(home: string, o: PagingFixtureOpts = {}) {
     isDraft: own(n) && n % 7 === 0 && !verified.has(n), headRefName: own(n) ? `echo/change-${n}` : `other/change-${n}`, headRefOid: headOf(n),
     baseRefName: 'main', baseRefOid: 'b'.repeat(40), mergeable: 'MERGEABLE', author: { __typename: 'User', login: own(n) ? PAGING_LOGIN : 'someone-else' },
     isCrossRepository: false, autoMergeRequest: null, reviewDecision: null,
-    createdAt: new Date(Date.UTC(2026, 9, 1) + n * 60_000).toISOString(), commits: { nodes: [] },
+    createdAt: new Date(Date.UTC(2026, 9, 1) + n * 60_000).toISOString(), updatedAt: new Date(Date.UTC(2026, 9, 2) + n * 60_000).toISOString(),
+    commits: { nodes: [] },
   });
   const open = (): number[] => Array.from({ length: PAGING_OPEN_PRS }, (_, i) => i + 1).filter((n) => !merged.has(n));
   /** Pages (1-based) to answer with a failure, and how. */
@@ -121,9 +124,10 @@ export function watcherPagingFixture(home: string, o: PagingFixtureOpts = {}) {
   // The real Local Verify service the production watcher calls, over instrumented seams.
   const lvStateDir = path.join(home, 'lv');
   fs.mkdirSync(path.join(lvStateDir, 'state', 'local-verify'), { recursive: true });
-  fs.writeFileSync(path.join(lvStateDir, 'state', 'local-verify', 'main-health.json'), JSON.stringify({
+  const mainRecord = o.newLeader ? o.newLeader.mainRecord : {
     v: 1, machineId: 'm_paging', state: 'healthy', redHead: null, lastGreenHead: null, reason: 'green', updatedAt: '2026-12-13T00:00:00.000Z',
-  }));
+  };
+  if (mainRecord) fs.writeFileSync(path.join(lvStateDir, 'state', 'local-verify', 'main-health.json'), JSON.stringify(mainRecord));
   const seamReads: VerifySeamReads = { prView: 0, isPrOpen: 0, baseHead: 0 };
   /** PRs GitHub reports closed to Local Verify's own reads (closed after the listing was read). */
   const closedRemote = new Set<number>();
@@ -162,12 +166,13 @@ export function watcherPagingFixture(home: string, o: PagingFixtureOpts = {}) {
   }, seams);
   const verifyRequests: number[] = [];
   const verifyResults: Array<{ pr: number; result: unknown }> = [];
-  const verifyHook: LocalVerifyHook = { effectiveFloor: () => 'local', mainHealth: () => 'healthy',
+  const verifyHook: LocalVerifyHook = { effectiveFloor: () => 'local', mainHealth: () => (o.newLeader ? verifyService.mainHealth().state : 'healthy'),
+    mainState: () => verifyService.mainHealth(),
     hasRecord: (pr, candidate, base) => base === 'main' && ((verified.has(pr) && candidate === headOf(pr)) || (stale.has(pr) && candidate === headOf(pr + 1000))),
-    // Exactly the production binding (server.ts): the real service's request, explicit: false.
-    requestVerify: async (pr) => {
+    // Exactly the production binding (server.ts): the real service's request.
+    requestVerify: async (pr, at) => {
       verifyRequests.push(pr);
-      const result = await verifyService.request(pr, { explicit: false });
+      const result = await verifyService.request(pr, { explicit: at !== undefined && mainOnlyUnknown(verifyService.mainHealth()) && verifyService.getRecord(pr, at.head, at.base) === null });
       verifyResults.push({ pr, result });
       return result;
     } };
