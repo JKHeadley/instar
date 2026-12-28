@@ -24,6 +24,16 @@ export type PeerPart<T> =
   | { machineId: string; fresh: Exclude<PeerAnswer<T>, { kind: 'failed' }> }
   | { machineId: string; state: 'answering' | 'failed'; reason: string; page: { value: T; at: number } | null };
 
+/** A machine whose rows are not fresh in an answer, for an app that asked with `waiting=1`. */
+export interface WaitingMachine { machineId: string; state: 'answering' | 'failed'; rowsAt: string | null }
+/** An app may ask the same question again after this time, while a machine is still answering. */
+export const READ_AGAIN_MS = 1000;
+/** Every machine that is not fresh, and when to ask again; no field at all when all of them are. */
+export function waitingFields(parts: ReadonlyArray<PeerPart<unknown>>): { waiting?: WaitingMachine[]; readAgainMs?: number } {
+  const waiting = parts.flatMap((p) => 'fresh' in p ? [] : [{ machineId: p.machineId, state: p.state, rowsAt: p.page ? new Date(p.page.at).toISOString() : null }]);
+  return waiting.length === 0 ? {} : { waiting, ...(waiting.some((w) => w.state === 'answering') ? { readAgainMs: READ_AGAIN_MS } : {}) };
+}
+
 /** A machine with a last page is waited for this long, if it answered last time. */
 export const PAGE_WAIT_MS = 500;
 /** A machine without a last page is waited for this long once it was silent twice in a row. */
@@ -53,8 +63,8 @@ export class ConversationPeerPages<T> {
   private readonly machines = new Map<string, Machine<T>>();
   private readonly pages = new Map<string, Page<T>>();
 
-  /** `limits`: how much this kind of read may keep; the page used longest ago goes first. */
-  constructor(private readonly limits = { maxPages: 64, maxBytes: 8 * 1024 * 1024 }, private readonly now: () => number = Date.now) {}
+  /** `limits`: how much this kind of read may keep, the page used longest ago goes first; and `pageWaitMs`, if not PAGE_WAIT_MS. */
+  constructor(private readonly limits: { maxPages: number; maxBytes: number; pageWaitMs?: number } = { maxPages: 64, maxBytes: 8 * 1024 * 1024 }, private readonly now: () => number = Date.now) {}
 
   /** Keep only what belongs to machines that are still in the pool. */
   retain(machineIds: readonly string[]): void {
@@ -86,7 +96,7 @@ export class ConversationPeerPages<T> {
 
   private waitFor(m: Machine<T>, run: Run<T>, hasPage: boolean): number {
     const missed = this.silences(m);
-    if (hasPage) return missed > 0 ? 0 : Math.max(0, PAGE_WAIT_MS - (this.now() - run.startedAt));
+    if (hasPage) return missed > 0 ? 0 : Math.max(0, (this.limits.pageWaitMs ?? PAGE_WAIT_MS) - (this.now() - run.startedAt));
     return missed >= 2 ? SILENT_WAIT_MS : CONVERSATION_PEER_DEADLINE_MS;
   }
 
