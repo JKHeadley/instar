@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-smaller-context-article",
+  "sessionId": "1d70348d-301c-4813-ab3e-4c238d4c0cd3",
+  "timestamp": "2026-12-28T22:52:32.949Z",
+  "artifactPath": "upgrades/side-effects/group-smaller-context-article.md",
+  "artifactSha256": "b21300d54299c24a0218caf04440b5d64c534262cdfa643e618d68260fb78d34",
+  "coveredFiles": [
+    ".husky/pre-commit",
+    "docs/audits/smaller-context-family-audit-2026-12-26.json",
+    "scripts/warn-context-reductions.mjs",
+    "skills/spec-converge/SKILL.md",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/spec-converge-smaller-context-question.test.ts",
+    "tests/unit/standards-coverage-ratchet.test.ts",
+    "tests/unit/warn-context-reductions.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "An approved text, one question and one warning without authority; no stored field, no route; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/smaller-context-article.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-smaller-context-article.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "70aab27fdefef984a599e2044645e36f9f8ea158ca3039513a2af43d6e1646cc",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T22:52:34.204Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

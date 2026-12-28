@@ -1,0 +1,128 @@
+{
+  "ts": "2026-12-28T22:53:03.084Z",
+  "slug": "group-smaller-context-article",
+  "headCommit": "72ddcd20bc895c416e9b502bda7e8127a87c758f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 93,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      ".husky/pre-commit",
+      "scripts/warn-context-reductions.mjs",
+      "skills/spec-converge/SKILL.md",
+      "src/core/PostUpdateMigrator.ts"
+    ],
+    "addedLines": 86,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "70aab27fdefef984a599e2044645e36f9f8ea158ca3039513a2af43d6e1646cc",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "An approved text, one question and one warning without authority; no stored field, no route; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T22-52-32-949Z-group-smaller-context-article-430fb01a.json",
+      "hash": "c964181ea95834f4aca35894160a14db9e0db5c0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-smaller-context-article.md",
+      "hash": "5287c9ba046cf26d30adc52e35b753960cccd379",
+      "stagedHash": "5287c9ba046cf26d30adc52e35b753960cccd379"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 84
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 107
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 116
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 138
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 116
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 78
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 113
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1668
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": ".husky/pre-commit",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "8ac8ac8208eb6aa9379687807c6f9c3893ed032a",
+        "stagedBlob": "6c72accf262f0652e37b3ca8f48245facd7e7932"
+      },
+      {
+        "path": "scripts/warn-context-reductions.mjs",
+        "added": 59,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a9ceb738c7edb9b9abcff8ab0c33d55507bc6aec"
+      },
+      {
+        "path": "skills/spec-converge/SKILL.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "7ec26e529d48e2d366961e4222160464c352ef88",
+        "stagedBlob": "635295252468c9efe6ec948550ae1d194cb294a9"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 21,
+        "deleted": 7,
+        "baseBlob": "019b9cedbff8b2fa03a5c3503b40f4dfb2989e85",
+        "stagedBlob": "559b88d60eec03c1bb02dec4bbf6a8502f71a764"
+      }
+    ]
+  }
+}
