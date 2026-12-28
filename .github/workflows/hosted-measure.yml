@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: ["listreda","listredb"]
+        what: ["twoalone"]
     steps:
       - uses: actions/checkout@v4
         with:
