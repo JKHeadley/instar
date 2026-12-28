@@ -38,7 +38,8 @@ export interface ProjectMomentumRuntimeDeps {
   selfMachineId: string;
   /** Session ownership (SessionOwnershipRegistry.ownerOf): who owns a topic or conversation now. */
   localJudgmentUnion?: () => MomentumUnionRead;
-  enrollmentAbsenceConfirmed?: () => boolean;
+  /** A complete local read alone cannot prove absence across machines. */
+  enrollmentMachines?: () => ReadonlyArray<{ machineId: string }> | undefined;
   ownerOf: (sessionKey: string) => string | null;
   runningSessions: () => Array<{ id?: string; tmuxSession: string; telegramTopicId?: number; cwd?: string; framework?: string; startedAt: string }>;
   /** The session manager's work-state read for a tmux session (SessionManager.checkSessionWorkState). */
@@ -109,7 +110,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   applyWakeRequest: (key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string };
   /** s12 §1: a project's wait facet for the Chief of Staff loop (null when off, not enrolled or unreadable). */
   facet: (key: string) => import('../core/ChiefOfStaffLoop.js').MomentumFacetInput | null;
-  /** s12 §7: the repeat-wake floor's pacing keys for an enrolled project while Momentum is on, else null. */
+  /** Pacing or a restriction on what the Chief may do with the current view. */
   pacing: (key: string) => import('../core/ChiefOfStaffLoop.js').MomentumEnrollment;
   /** s12 S12b: the owner-wait and agent-fixable pass (null when S12b is not wired). */
   ownerFix: import('../core/MomentumOwnerFixService.js').MomentumOwnerFixService | null;
@@ -560,7 +561,15 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     const r = union();
     if (!r.complete) return 'unknown';
     const now = Date.now();
-    if (!enrolledKeys(r.entries, now).includes(key)) return d.enrollmentAbsenceConfirmed?.() ? null : 'unknown';
+    if (!enrolledKeys(r.entries, now).includes(key)) {
+      const machines = d.enrollmentMachines?.();
+      if (!machines?.some(m => m.machineId === d.selfMachineId)) return 'unknown';
+      if (machines.length === 1) return null;
+      // A record that did not fold into a tree is not evidence of absence.
+      if (r.entries.some(({ data }) => data.recordType === 'milestone-node' && data.conversationKey === key)) return 'unknown';
+      const ids = new Set(machines.map(m => m.machineId));
+      return ids.size === machines.length && !ids.has('') ? 'inspect-only' : 'unknown';
+    }
     const observation = momentumRetryObservation(r.entries, key, now);
     return {
       ...(observation ? { observation } : {}),

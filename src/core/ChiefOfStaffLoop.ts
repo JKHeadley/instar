@@ -120,7 +120,7 @@ export interface MomentumPacingInput {
   /** s10: the S10 version gate is open (the chain rule and the `momentum-outstanding` refusal apply only then). */
   s10GateOpen?: boolean;
 }
-export type MomentumEnrollment = MomentumPacingInput | null | 'unknown';
+export type MomentumEnrollment = MomentumPacingInput | null | 'unknown' | 'inspect-only';
 
 /**
  * Each new key clamped (s12 §7): the floor to [minCadenceHours, 24 h], the weekly caps to [0, 28]. A missing or
@@ -500,7 +500,7 @@ export interface ChiefOfStaffLoopDeps {
   momentumFacet?: (conversationKey: string) => MomentumFacetInput | null;
   /**
    * Project Momentum S12 §7: the repeat-wake floor's pacing keys for a Momentum-enrolled project while Momentum is on,
-   * or null (the Chief of Staff's own pacing). The loop clamps them. Absent: unchanged.
+   * or null for ordinary pacing. Both string states block actions. Only inspect-only permits a check.
    */
   momentumPacing?: (conversationKey: string) => MomentumEnrollment;
   dashboardMomentumPacing?: () => MomentumPacingInput | null;
@@ -866,14 +866,14 @@ export class ChiefOfStaffLoop {
   }
 
   private stateCfg(cfg: ChiefOfStaffLoopConfig, project: { checkCadenceHours?: number; binding?: BindingState } | null | undefined, conversationKey: string, enrollment = this.momentumEnrollment(conversationKey)): CheckStateConfig {
-    const state = checkStateConfigFor(cfg, project, conversationKey, enrollment === 'unknown' ? null : enrollment);
+    const state = checkStateConfigFor(cfg, project, conversationKey, typeof enrollment === 'string' ? null : enrollment);
     if (project?.binding && !mayRestart(project.binding, cfg.restartProjects)) state.stalledRetries = false;
     return state;
   }
 
   private momentumOn(conversationKey: string): boolean {
     const enrollment = this.momentumEnrollment(conversationKey);
-    return enrollment !== null && enrollment !== 'unknown';
+    return enrollment !== null && typeof enrollment === 'object';
   }
 
   /** s12 §1: the project's Momentum wait facet, or null (absent, off, or unreadable: the Chief of Staff's own assessment stands). */
@@ -909,7 +909,7 @@ export class ChiefOfStaffLoop {
     const p = boundProjects(union).find((x) => x.conversationKey === conversationKey);
     const enrollment = this.momentumEnrollment(conversationKey);
     const blocked = { nextActionAllowedAt: null, newestCheckAgeMs: Number.POSITIVE_INFINITY, paused: false };
-    if (enrollment === 'unknown') return blocked;
+    if (typeof enrollment === 'string') return blocked;
     let authorityUnion = union;
     if (enrollment) {
       try {
@@ -1335,7 +1335,7 @@ export class ChiefOfStaffLoop {
     // Folded once for all projects: per project it cost two whole-union passes on the server's main thread.
     const shared = projectCheckFolds(union);
     return boundProjects(union).map((p) => {
-      const st = foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey, pacing(p.conversationKey)), now, p.binding, shared);
+      const st = foldProjectCheckState(union, p.conversationKey, { ...this.stateCfg(cfg, p, p.conversationKey, pacing(p.conversationKey)), includeInspections: true }, now, p.binding, shared);
       const waiting = st.lastVerdict === 'waiting-on-user';
       const waitKind = waiting ? waitKindOf(p.doneDefinition ?? [], st.lastDoneItems, this.waitMeasured(p)) : null;
       const ref = waiting ? this.safe(() => currentWaitRef(union, p.conversationKey), null) : null;
@@ -1363,26 +1363,27 @@ export class ChiefOfStaffLoop {
     const checksBy = new Map<string, Array<{ at: string; hash: string; note: string }>>();
     for (const e of union) {
       const d = e.data as { recordType?: unknown; conversationKey?: unknown; at?: unknown; note?: unknown };
-      if (d.recordType === 'check-event' && typeof d.conversationKey === 'string' && typeof d.at === 'string') {
+      const finding = d.recordType === 'check-event' || d.recordType === 'project-inspection';
+      if (finding && typeof d.conversationKey === 'string' && typeof d.at === 'string') {
         const list = checksBy.get(d.conversationKey) ?? checksBy.set(d.conversationKey, []).get(d.conversationKey)!;
         list.push({ at: d.at, hash: String((e.data as { evidenceHash?: unknown }).evidenceHash ?? ''), note: typeof d.note === 'string' ? d.note : '' });
       }
-      if (d.recordType !== 'check-event' || typeof d.conversationKey !== 'string' || typeof d.note !== 'string' || !d.note) continue;
+      if (!finding || typeof d.conversationKey !== 'string' || typeof d.note !== 'string' || !d.note) continue;
       // A carried-forward check says only "no new evidence"; the newest note that says something explains more.
       if (/^\s*no new evidence\s*$/i.test(d.note)) continue;
       const into = isUnreadCheck(e.data) ? unreadNotes : notes;
       const at = String(d.at ?? ''); const prev = into.get(d.conversationKey);
-      if (!prev || at > prev.at) into.set(d.conversationKey, { at, note: d.note, verdict: String((d as { verdict?: unknown }).verdict ?? '') });
+      if (!prev || at > prev.at) into.set(d.conversationKey, { at, note: d.note, verdict: d.recordType === 'project-inspection' && e.data.verdict === 'waiting-on-user' ? 'unknown' : String(e.data.verdict ?? '') });
     }
     const shared = projectCheckFolds(union); // once for all projects, as in summarizeProjects
     return boundProjects(union).map((p) => {
       const cadenceHours = Math.max(cfg.minCadenceHours, p.checkCadenceHours || cfg.defaultCadenceHours);
       const ev = evidenceChange(checksBy.get(p.conversationKey) ?? []);
-      const report = (ev.newestUnreadable ? unreadNotes.get(p.conversationKey) : undefined) ?? notes.get(p.conversationKey) ?? null;
       const may = mayRestart(p.binding, cfg.restartProjects);
       const messageAt = this.safe(() => this.d.lastMessageAt?.(p.conversationKey) ?? null, null);
       // The same per-project jitter tick() uses, so the shown next check is the real one (work-door-project-rows §3.1.4).
-      const st = foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), now, p.binding, shared);
+      const st = foldProjectCheckState(union, p.conversationKey, { ...this.stateCfg(cfg, p, p.conversationKey), includeInspections: true }, now, p.binding, shared);
+      const report = (ev.newestUnreadable && !st.lastInspection ? unreadNotes.get(p.conversationKey) : undefined) ?? notes.get(p.conversationKey) ?? null;
       const done = (Array.isArray(p.doneDefinition) ? p.doneDefinition : []).map((d: { id?: unknown; text?: unknown; kind?: unknown; certify?: unknown }) => ({ id: String(d.id ?? ''), text: String(d.text ?? ''), kind: d.kind === 'judgment' ? 'judgment' as const : 'deterministic' as const, ...(d.kind === 'judgment' ? { certify: d.certify === 'agent-may-certify' ? 'agent-may-certify' as const : 'owner-confirms' as const } : {}) })).filter((d) => d.id && d.text);
       return {
         conversationKey: p.conversationKey, title: this.label(p), goal: p.goal, lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, parked: may && st.parked, doneDefinition: done, doneItems: st.lastDoneItems,
@@ -1420,8 +1421,8 @@ export class ChiefOfStaffLoop {
     const p = boundProjects(union).find((x) => x.conversationKey === conversationKey);
     if (!p) return null;
     const cfg = this.d.config();
-    const st = foldProjectCheckState(union, conversationKey, this.stateCfg(cfg, p, conversationKey), new Date(this.d.now()), p.binding);
-    const checks = union.filter((e) => e.data.recordType === 'check-event' && e.data.conversationKey === conversationKey).map((e) => ({ at: e.data.at, verdict: e.data.verdict, evidenceIds: e.data.evidenceIds, progressSeen: e.data.progressSeen, note: e.data.note })).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 50);
+    const st = foldProjectCheckState(union, conversationKey, { ...this.stateCfg(cfg, p, conversationKey), includeInspections: true }, new Date(this.d.now()), p.binding);
+    const checks = union.filter((e) => (e.data.recordType === 'check-event' || e.data.recordType === 'project-inspection') && e.data.conversationKey === conversationKey).map((e) => ({ at: e.data.at, verdict: e.data.verdict, evidenceIds: e.data.evidenceIds, progressSeen: e.data.progressSeen, note: e.data.note })).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 50);
     const intents = [...foldIntentState(union).values()].filter((s) => s.conversationKey === conversationKey).map((s) => ({ intentKey: s.intentKey, action: s.action, state: s.state, runId: s.runId, open: s.open }));
     return { conversationKey, goal: p.goal, doneDefinition: p.doneDefinition, linked: p.linked, checkCadenceHours: p.checkCadenceHours, state: st, pausedBy: p.binding.pausedBy ?? null, checks, intents,
       measured: this.measuredFor(p, p.doneDefinition.filter((i) => i.kind === 'deterministic').every((i) => st.lastDoneItems?.[i.id] === 'pass'), this.d.now()) };
@@ -2003,7 +2004,7 @@ export class ChiefOfStaffLoop {
       const graceTick = newestTickMachine(union) !== null && newestTickMachine(union) !== this.d.machineId;
       const states = new Map<string, ProjectCheckState>();
       const shared = projectCheckFolds(union); // once for all projects, as in summarizeProjects
-      for (const p of projects) states.set(p.conversationKey, foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), new Date(now), p.binding, shared));
+      for (const p of projects) states.set(p.conversationKey, foldProjectCheckState(union, p.conversationKey, { ...this.stateCfg(cfg, p, p.conversationKey), includeInspections: true }, new Date(now), p.binding, shared));
       // Settle open intents first (step 4) — a stuck intent blocks everything for its conversation.
       await this.settleOpen(union);
       // One tick less a minute: a tick that fires a little early still honours a request queued one tick ago.
@@ -2019,7 +2020,7 @@ export class ChiefOfStaffLoop {
       for (const p of due) {
         this.dirty.delete(p.conversationKey);
         const prev = states.get(p.conversationKey) ?? null;
-        const r = await this.checkProject(p, prev, lease.live && !graceTick, cfg, restartsThisTick, now, facets.get(p.conversationKey) ?? null);
+        const r = await this.checkProject(p, union, prev, lease.live && !graceTick, cfg, restartsThisTick, now, facets.get(p.conversationKey) ?? null);
         if (r.restarted) { restartsThisTick++; this.restartTimes.push(now); }
       }
       // Note on cadence — the Needs-you items are DERIVED from the folds (a restart cannot drop them), the
@@ -2085,11 +2086,18 @@ export class ChiefOfStaffLoop {
     return t && p.binding.bindingHlc && compareHlc(t.hlc, p.binding.bindingHlc) > 0 ? t.at : null;
   }
 
-  private async checkProject(p: BoundProject, prev: ProjectCheckState | null, leaseLive: boolean, cfg: ChiefOfStaffLoopConfig, restartsThisTick: number, now: number, facet: MomentumFacetInput | null = null): Promise<{ restarted: boolean }> {
+  private async checkProject(p: BoundProject, union: UnionEntry[], prev: ProjectCheckState | null, leaseLive: boolean, cfg: ChiefOfStaffLoopConfig, restartsThisTick: number, now: number, facet: MomentumFacetInput | null = null): Promise<{ restarted: boolean }> {
     const enrollment = this.momentumEnrollment(p.conversationKey);
     // Another machine owns the conversation and judges the project there: nothing failed here, so nothing is recorded.
     if (enrollment && enrollment !== 'unknown' && this.d.momentumOwnedLocally?.(p.conversationKey) === false) return { restarted: false };
-    if (enrollment === 'unknown' || (enrollment && !this.linkedProgressAttempt(p.conversationKey))) {
+    const inspect = enrollment === 'inspect-only';
+    const inspectionReason = 'I only looked and did nothing else, because another computer may not have reported lately. ';
+    if (!inspect && prev?.lastInspection) {
+      // An inspection schedules the next check but cannot consume evidence of progress.
+      const ordinary = foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey, enrollment), new Date(now), p.binding);
+      prev = { ...ordinary, lastEvidenceHash: null };
+    }
+    if (enrollment === 'unknown' || (!inspect && enrollment && !this.linkedProgressAttempt(p.conversationKey))) {
       this.recordUnread(p, prev, enrollment === 'unknown' ? 'Momentum enrollment could not be checked' : 'Momentum evidence is unknown here', now);
       return { restarted: false };
     }
@@ -2107,8 +2115,10 @@ export class ChiefOfStaffLoop {
     // cos-measured-done-items §2.5: item states from current records. Any measured record folds its fingerprint into the
     // evidence hash, so no verdict is carried forward across an item change; with none, the hash is today's, byte for byte.
     const measured = this.measuredFor(p, deterministic.every((i) => bundle.doneItems[i.id] === 'pass'), now);
-    const hash = (p.binding.measureEvents ?? []).length
+    const evidence = (p.binding.measureEvents ?? []).length
       ? crypto.createHash('sha256').update(`${evidenceHash(bundle)}|measured:${measured.fingerprint}`).digest('hex') : evidenceHash(bundle);
+    // A later authoritative check must judge the evidence again, even if it has not changed.
+    const hash = inspect ? crypto.createHash('sha256').update('inspection:' + evidence).digest('hex') : evidence;
     const allDeterministicPass = deterministic.length > 0 && deterministic.every((i) => bundle.doneItems[i.id] === 'pass');
     const judgmentItems = p.doneDefinition.filter((i) => i.kind === 'judgment');
     // The owner's "Not yet", its end and a changed done list are not in the evidence hash, so no verdict is carried across them.
@@ -2170,21 +2180,28 @@ export class ChiefOfStaffLoop {
       verdict = 'moving'; floored = { verdict: 'moving', reason: 'the agents must finish their part first', floored: 'agent-wait' }; doneCandidate = false; pendingJudgment = [];
     }
     if (doneCandidate) { if (pendingJudgment.length === 0) { if (leaseLive) verdict = 'done-verified'; } else verdict = 'waiting-on-user'; }
-    if (verdict === 'unknown') this.bumpUnknown(p, cfg, floored.reason); else this.unknownStreak.set(p.conversationKey, 0);
+    if (inspect) {
+      if (this.d.momentumOwnedLocally?.(p.conversationKey) === false) return { restarted: false };
+      if (floored.floored !== 'carry-forward') {
+        floored = { ...floored, reason: inspectionReason + floored.reason };
+      }
+    } else if (verdict === 'unknown') this.bumpUnknown(p, cfg, floored.reason);
+    else this.unknownStreak.set(p.conversationKey, 0);
     // §2.4 step 2(c): the check that justifies an action is on disk BEFORE the claim, so the owner's
     // action gate (newest check age, next-action-allowed) reads a fresh fold instead of the previous cadence's.
     // s12 §6: the ids this check saw as progress, bounded (over a bound the drift label for the check is couldn't-check).
     // Only for a Momentum-enrolled project while Momentum is on, so the check-event is byte-identical with Momentum off.
-    const pids = progress && this.momentumOn(p.conversationKey) ? boundProgressEvidenceIds(progressEvidenceIds(bundle, prev, cfg.progressLinesThreshold, prev?.lastDoneItems ?? null)) : null;
-    const checkSeq = this.recordCheck(p, verdict, floored.reason, hash, cited, progress, highWater, now, bundle.doneItems, {
+    const pids = !inspect && progress && this.momentumOn(p.conversationKey) ? boundProgressEvidenceIds(progressEvidenceIds(bundle, prev, cfg.progressLinesThreshold, prev?.lastDoneItems ?? null)) : null;
+    const checkSeq = this.recordCheck(p, verdict, floored.reason, hash, cited, !inspect && progress, highWater, now, bundle.doneItems, {
       ...(waitFacet && verdict === 'moving' ? { waitFacet } : ownerMapped && verdict === 'moving' ? { waitFacet: 'owner' as const } : {}),
       ...(pids && pids.ids.length ? { progressEvidenceIds: pids.ids } : {}),
       ...(pids?.truncated ? { progressEvidenceTruncated: true } : {}),
-    });
+    }, inspect);
     if (checkSeq === undefined) { this.d.log?.(`[chief-of-staff] check-event for ${p.conversationKey} was not accepted; no action this tick`); return { restarted: false }; }
     if (this.d.journal.awaitDurable) {
       try { await this.d.journal.awaitDurable(checkSeq); } catch (e) { /* @silent-fallback-ok: an un-fsynced check is logged and NO action is taken this tick; the project is retried next cadence */ this.d.log?.(`[chief-of-staff] check-event not durable before action: ${(e as Error)?.message}`); return { restarted: false }; }
     }
+    if (inspect) return { restarted: false };
     // §2.6 act.
     if (doneCandidate) {
       if (pendingJudgment.length === 0) {
@@ -2255,10 +2272,10 @@ export class ChiefOfStaffLoop {
     this.recordCheck(p, 'unknown', reason, UNREAD_EVIDENCE_HASH, [], false, prev?.netDiffHighWater ?? 0, now);
   }
 
-  private recordCheck(p: BoundProject, verdict: CosVerdict, note: string, hash: string, ids: string[], progress: boolean, highWater: number, now: number, doneItems?: Record<string, 'pass' | 'fail' | 'unknown'>, extra: Pick<CheckEventInput, 'waitFacet' | 'progressEvidenceIds' | 'progressEvidenceTruncated'> = {}): number | undefined {
-    const build = buildCheckEvent({ conversationKey: p.conversationKey, verdict, evidenceHash: hash, evidenceIds: ids, progressSeen: progress, netDiffHighWater: highWater, machine: this.d.machineId, at: new Date(now).toISOString(), note: cutAtWord(note, 500), ...(doneItems ? { doneItems } : {}), ...extra });
+  private recordCheck(p: BoundProject, verdict: CosVerdict, note: string, hash: string, ids: string[], progress: boolean, highWater: number, now: number, doneItems?: Record<string, 'pass' | 'fail' | 'unknown'>, extra: Pick<CheckEventInput, 'waitFacet' | 'progressEvidenceIds' | 'progressEvidenceTruncated'> = {}, inspectionOnly = false): number | undefined {
+    const build = buildCheckEvent({ conversationKey: p.conversationKey, verdict, evidenceHash: hash, evidenceIds: ids, progressSeen: progress, netDiffHighWater: highWater, machine: this.d.machineId, at: new Date(now).toISOString(), note: cutAtWord(note, 500), ...(doneItems ? { doneItems } : {}), ...extra }, inspectionOnly);
     this.lastCheckKey = null;
-    return this.d.journal.emit(`check:${p.conversationKey}:${now}`, (...a) => { const record = build(...a); this.lastCheckKey = typeof record?.recordKey === 'string' ? record.recordKey : null; return record; }).seq;
+    return this.d.journal.emit(`${inspectionOnly ? 'project-inspection' : 'check'}:${p.conversationKey}:${now}`, (...a) => { const record = build(...a); this.lastCheckKey = typeof record?.recordKey === 'string' ? record.recordKey : null; return record; }).seq;
   }
 
   linkedProgressAttempt(conversationKey: string, excludeIntentKey?: string): LinkedProgressScope | null {
@@ -3024,7 +3041,7 @@ export class ChiefOfStaffLoop {
     if (p.binding.pausedBy) return { ok: false, reason: 'paused' };
     const cfg = this.d.config();
     const now = this.d.now();
-    const prev = foldProjectCheckState(union, conversationKey, this.stateCfg(cfg, p, conversationKey), new Date(now), p.binding);
+    const prev = foldProjectCheckState(union, conversationKey, { ...this.stateCfg(cfg, p, conversationKey), includeInspections: true }, new Date(now), p.binding);
     // `now`: an owner's restore is recomputed at once, not at the next eligible tick.
     const eligibleAt = prev.lastCheckAt && !opts.now ? Date.parse(prev.lastCheckAt) + this.requestGapMs() : now;
     const runHere = !this.ticking && this.safe(() => this.d.holdsLease(), false) && now >= eligibleAt;
@@ -3044,13 +3061,13 @@ export class ChiefOfStaffLoop {
       const lease = this.lease(now, union);
       const graceTick = newestTickMachine(union) !== null && newestTickMachine(union) !== this.d.machineId;
       this.dirty.delete(conversationKey);
-      const r = await this.checkProject(p, prev, lease.live && !graceTick, cfg, this.recentRestarts(now), now, this.facetFor(conversationKey));
+      const r = await this.checkProject(p, union, prev, lease.live && !graceTick, cfg, this.recentRestarts(now), now, this.facetFor(conversationKey));
       if (r.restarted) this.restartTimes.push(now);
       this.memo = null;
       if (this.unreadTries.get(conversationKey) === now) return { ok: false, reason: 'unreadable' };
       let after: UnionEntry[];
       try { after = this.d.journal.loadUnion(); } catch { /* @silent-fallback-ok: an unreadable re-read reports the check as not recorded */ return { ok: false, reason: 'not-recorded' }; }
-      const st = foldProjectCheckState(after, conversationKey, this.stateCfg(cfg, p, conversationKey), new Date(now), p.binding);
+      const st = foldProjectCheckState(after, conversationKey, { ...this.stateCfg(cfg, p, conversationKey), includeInspections: true }, new Date(now), p.binding);
       if (!st.lastCheckAt || st.lastCheckAt === prev.lastCheckAt) return { ok: false, reason: 'not-recorded' };
       return { ok: true, queued: false, checkedAt: st.lastCheckAt };
     } catch (e) { /* @silent-fallback-ok: a throwing check is logged and reported as not recorded; the next tick retries */

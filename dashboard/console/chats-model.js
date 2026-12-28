@@ -815,8 +815,8 @@ export function listViewFrom(stored) { return stored === 'inbox' || stored === '
 /** The most hierarchy pages one refresh reads (50 nodes each). */
 export const HIERARCHY_MAX_PAGES = 20;
 /**
- * GET …/conversation-graph/roots?view=all pages → Map(list row key → { key, title } of the top-level
- * effort holding that conversation), or null when any page is malformed (the list then stays flat).
+ * GET …/conversation-graph/roots?view=all pages → Map(list row key → { key, title, path } of the top-level
+ * effort holding that conversation, with its nested groups in order), or null when any page is malformed (the list then stays flat).
  * A conversation with no effort above it is absent from the map: it is "Not in a group yet" (owner-facing words say "group"; "project" only for a group linked to a tracked project; never "effort").
  */
 export function hierarchyIndex(pages) {
@@ -831,7 +831,17 @@ export function hierarchyIndex(pages) {
       const top = item.primaryPath[0];
       if (!ref || !top || top.ref.kind !== 'effort') continue;
       const key = encodeNodeRef(top.ref);
-      if (key) index.set(refString(ref), { key, title: top.title.trim() || 'Untitled group' });
+      if (!key) continue;
+      const path = [];
+      const seen = new Set([key]);
+      for (const child of item.primaryPath.slice(1)) {
+        if (child.ref.kind !== 'effort') continue;
+        const id = encodeNodeRef(child.ref);
+        if (!id || seen.has(id)) break;
+        seen.add(id);
+        path.push({ key: id, title: child.title.trim() || 'Untitled group' });
+      }
+      index.set(refString(ref), { key, title: top.title.trim() || 'Untitled group', path });
     }
   }
   return index;
@@ -1205,4 +1215,48 @@ export function projectRequest(tree, chat, target) {
     parent = tree.byKey.get(parent).parent;
   }
   return { group: group.key, path: path.join(' › '), target };
+}
+
+
+/** Top-level membership has already been decided by the project and parent links.
+ * Partition only the loaded members, preserving first appearance and unread counts. */
+export function nestedMembers(rows, hierarchy, current) {
+  const root = { children: [], groups: new Map() };
+  const byKey = new Map(rows.map(r => [r.key, r]));
+  const paths = new Map();
+  // A reply without its own graph path follows its parent within this group only.
+  const pathOf = row => {
+    const visited = new Set();
+    while (row && !visited.has(row.key)) {
+      if (paths.has(row.key)) return paths.get(row.key);
+      const entry = hierarchy?.get(row.key);
+      if (entry) return entry.path || [];
+      visited.add(row.key);
+      row = byKey.get(row.parent);
+    }
+    return [];
+  };
+  for (const row of rows) {
+    let parent = root;
+    const path = pathOf(row);
+    paths.set(row.key, path);
+    for (const part of path) {
+      let child = parent.groups.get(part.key);
+      if (!child) {
+        child = { ...part, children: [], groups: new Map(), count: 0, unread: 0 };
+        parent.groups.set(part.key, child);
+        parent.children.push(child);
+      }
+      if (row.key === current) child.current = true;
+      child.count++;
+      if (row.unread > 0) child.unread += row.unread;
+      parent = child;
+    }
+    parent.children.push({ row });
+  }
+  return root.children;
+}
+
+export function groupExpanded(choices, key, project, current) {
+  return choices.has(key) ? choices.get(key) : project || current;
 }

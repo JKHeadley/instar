@@ -303,6 +303,7 @@ describe('topics with an active registry project that nobody tracks', () => {
     expect(keys([pausedHome, moved()])).toEqual(both); // the earlier project still moves
     const pause = { who: 'owner', at: '2026-11-13T16:52:00Z', quote: 'pause it', messageRef: 'telegram:102:1' };
     expect(keys([pausedHome, moved()], [own({ pausedBy: pause })])).toEqual(['telegram:101']);
+    expect(keys([pausedHome, moved()], [own({ lastVerdict: 'unknown' })])).toEqual(['telegram:101']); // both are paused; a failed check does not part them
     expect(keys([home, moved(), { ...record('102', 'a new goal'), id: 'new' }])).toEqual(both);
     expect(keys([{ ...home, links: [{ type: 'topic', label: 'x', ref: 'now-part-of:balloons' }] }, moved()])).toEqual(both);
     expect(keys([{ ...home, status: 'completed' }, moved()])).toEqual(['telegram:102']);
@@ -325,6 +326,11 @@ describe('topics with an active registry project that nobody tracks', () => {
     expect(read([paused('101', 'lights'), record('101', 'lights again')]).map((r) => r[2])).toEqual(['unknown']);
     expect(read([paused('142909', 'android')])).toEqual([]);
     expect(read([paused('101', 'lights')], { closedProjects: () => new Map([['telegram:101', Date.parse(at)]]) })).toEqual([]);
+  });
+  it('a failed check does not hide a recorded pause; without one it still reads "Couldn\'t check"', () => {
+    const row = (status: string) => compose([{ ...record('101', 'lights', status), pausedAt: '2026-11-02T18:00:00.000Z' }], [proj({ conversationKey: 'telegram:101', lastVerdict: 'unknown', lastEvidenceChangeAt: null, lastCheckUnreadable: true, lastNote: 'gather-failed' })]).projects[0];
+    expect(row('paused')).toMatchObject({ state: 'paused', stateWords: 'Paused since Nov 2', paused: null, why: null });
+    expect(row('active')).toMatchObject({ state: 'unknown', stateWords: expect.stringMatching(/^Couldn't check/) });
   });
   it('it shows the purpose its active record gives; a paused record or a blank one adds none', () => {
     const goal = (...rows: unknown[]) => compose(rows).projects.find((p) => p.key === 'telegram:101')!.goal;

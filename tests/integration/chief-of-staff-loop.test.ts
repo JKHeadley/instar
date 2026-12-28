@@ -36,7 +36,9 @@ function keypair() {
 }
 
 describe('Chief of Staff loop — real journals, real protocol, two machines', () => {
-  it('renewal → lease live; stalled → claim → started; records cross-apply and fold identically; non-holder idle; cadence respected', async () => {
+  it('renewal → lease live; stalled → claim → started; records cross-apply and fold identically; non-holder idle; cadence respected', () => run(false));
+  it('replicates the inspection finding without opening the restart gate or sending a note', () => run(true));
+  async function run(inspect: boolean) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cos-loop-int-'));
     const reg = new ReplicatedKindRegistry(); reg.register(CHIEF_OF_STAFF_KIND_REGISTRATION);
     const keys: Record<string, { priv: string; pub: string }> = { m_a: keypair(), m_b: keypair() };
@@ -80,6 +82,8 @@ describe('Chief of Staff loop — real journals, real protocol, two machines', (
         now: () => world.now, machineId: id, enabled: () => true, holdsLease: () => world.holder === id, config: () => clampLoopConfig({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS }),
         journal: { emit, loadUnion, awaitDurable: (seq) => journal.awaitDurableSeq(CHIEF_OF_STAFF_RECORD_KIND, seq, 3_000) },
         verifyRenewal: (r) => { const m = String(r.machine); const canonical = `cos-renewal:${r.renewedAt}:${r.renewedVia}:${r.principal}:${m}`; return keys[m] ? verify(canonical, String(r.machineSignature), keys[m].pub) : false; },
+        momentumPacing: () => inspect ? 'inspect-only' as import('../../src/core/ChiefOfStaffLoop.js').MomentumEnrollment : null,
+        momentumOwnedLocally: () => true,
         gather: async () => bundle(),
         judge: async () => (world.stalled ? { verdict: 'stalled', citedIds: ['run', 'agent-last'], reason: 'no session, no diff, nothing for 30h' } : { verdict: 'moving', citedIds: ['run'], reason: 'moving' }),
         protocol,
@@ -100,6 +104,23 @@ describe('Chief of Staff loop — real journals, real protocol, two machines', (
       A.emitter.emit(CHIEF_OF_STAFF_STORE_KEY, `binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: 'Ship it', checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }], linked: { repos: [], branches: [], domains: [] }, confirmedBy: 'owner', confirmedAt: new Date(T0 - 2 * H).toISOString() } as never));
       A.journal.flush();
       expect(boundProjects(A.loadUnion()).map((p) => p.conversationKey)).toEqual([CK]);
+
+      if (inspect) {
+        expect(A.loop.recordRenewal({ renewedVia: 'telegram', principal: 'telegram:1', eventRef: 'telegram:999:1', sign: c => sign(c, keys.m_a.priv) })).toBe(true);
+        A.journal.flush();
+        await A.loop.tick();
+        cross(A, B);
+        expect(A.loop.status().lastError).toBeNull();
+        const observed = B.loadUnion().find(e => e.data.recordType === 'project-inspection');
+        expect(observed).toBeDefined();
+        expect(observed?.data.recordKey).toMatch(/^project-inspection:/);
+        expect(B.loadUnion().some(e => e.data.recordType === 'check-event')).toBe(false);
+        expect(B.loop.projectsSummary()[0].lastVerdict).toBe('stalled');
+        for (const machine of [A, B]) expect(machine.loop.actionGate(CK).newestCheckAgeMs).toBe(Infinity);
+        expect(world.started).toEqual([]);
+        expect(world.notes).toEqual([]);
+        return;
+      }
 
       // No renewal yet ⇒ lease paused ⇒ a stalled project gets a needs-you line, no claim.
       await A.loop.tick(); A.journal.flush(); // the journal flushes on its own interval in production; the test folds right away
@@ -159,5 +180,5 @@ describe('Chief of Staff loop — real journals, real protocol, two machines', (
       A.journal.close(); B.journal.close();
       SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'tests/integration/chief-of-staff-loop.test.ts' });
     }
-  });
+  }
 });

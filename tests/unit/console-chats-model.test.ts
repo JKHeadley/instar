@@ -439,13 +439,25 @@ describe('the list grouped by the conversation hierarchy (console-chats-grouped)
     { id: 5, platform: 'telegram', title: 'Other', lastActivity: '2026-11-17T08:00:00Z' },
   ] };
 
+  it('keeps nested groups independent and counts each reply once even when a path repeats', () => {
+    const path = [effortA, sub, effortB, sub].map(ref => ({ ref, title: ref.id }));
+    const index = m.hierarchyIndex([page([conv(4, path)])]);
+    const rows = [{ key: 'telegram:4', unread: 2 }, { key: 'telegram:8', parent: 'telegram:4', unread: 1 }];
+    expect(index?.get('telegram:4')?.path?.map((part: { title: string }) => part.title)).toEqual([sub.id, effortB.id]);
+    const [group] = m.nestedMembers(rows, index, 'telegram:8');
+    expect(group).toMatchObject({ title: sub.id, count: 2, unread: 3, current: true });
+    expect(group.children).toMatchObject([{ title: effortB.id, unread: 3, children: [{ row: rows[0] }, { row: rows[1] }] }]);
+    expect(m.groupExpanded(new Map([['x', false]]), 'x', true, true)).toBe(false);
+    expect(m.groupExpanded(new Map(), 'y', true, false)).toBe(true);
+  });
+
   it('indexes each conversation under its TOP-LEVEL effort, across pages; nested efforts roll up', () => {
     const index = m.hierarchyIndex([
       page([conv(2, [{ ref: effortA, title: 'App work' }]), { ref: effortA, title: 'App work', kind: 'effort', role: 'effort', primaryPath: [], visibleChildCount: 2 }], 'next'),
       page([conv(4, [{ ref: effortA, title: 'App work' }, { ref: sub, title: 'Sub' }]), conv(5, [{ ref: effortB, title: '  ' }]), conv(3, [])]),
     ])!;
     expect(index.get('telegram:2')?.title).toBe('App work');
-    expect(index.get('telegram:4')).toEqual(index.get('telegram:2'));
+    expect(index.get('telegram:4')?.key).toEqual(index.get('telegram:2')?.key);
     expect(index.get('telegram:5')?.title).toBe('Untitled group');
     expect(index.has('telegram:3')).toBe(false);
   });

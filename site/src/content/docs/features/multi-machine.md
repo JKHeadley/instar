@@ -230,3 +230,5 @@ What each person has read in each conversation (the app's unread counts, see
 at boot, and `ConversationUnreadService` catches a machine up from any reachable peer through
 `GET /mobile/conversations/read-markers` when the journal window has moved on. Every machine holds
 the whole merged state, so any one reachable peer is enough and nothing strands on a topic transfer.
+
+To keep one machine healthy with a clean restart about once a week, see [Machine Care](/features/machine-care).

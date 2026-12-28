@@ -43,5 +43,11 @@ Only where Google's terms require it:
   this version of `agy` leaves credits alone, and the balance is watched after that.
 - It is used only for the owner's own work.
 
+## For developers
+
+`GET /subscription-pool/antigravity/quota` returns what is left per group of models. If a reading fails, the amount stays unknown. `POST /subscription-pool/antigravity/quota/read` asks for a new reading, and one that
+is less than ten minutes old is used again. `POST /subscription-pool/antigravity/reserve` sets the share
+kept back for you and needs a reason.
+
 See also [Cross-Framework Portability](/features/portability/) and the
 [Gemini CLI Framework](/features/gemini-cli-framework/).

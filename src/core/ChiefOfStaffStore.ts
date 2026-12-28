@@ -59,7 +59,7 @@ export function chiefOfStaffStoreEnabled(config: { developmentAgent?: boolean; c
 const WITHDRAWAL_RECORD_PREFIX = 'owner-ask-withdrawal:';
 
 export const COS_RECORD_TYPES = [
-  'tree', 'binding', 'binding-lifecycle', 'check-event', 'intent', 'outcome', 'renewal', 'graduation', 'last-tick', 'note', 'owner-ask-withdrawal',
+  'tree', 'binding', 'binding-lifecycle', 'check-event', 'project-inspection', 'intent', 'outcome', 'renewal', 'graduation', 'last-tick', 'note', 'owner-ask-withdrawal',
 ] as const;
 export type CosRecordType = typeof COS_RECORD_TYPES[number];
 
@@ -217,7 +217,7 @@ const UNKNOWN_EVENT_RE = /^[a-z]+(-[a-z]+)*$/;
  *  outcome keys start with a conversation key), and the lifecycle/check/settle/owner-ask key namespaces. An unknown record
  *  type may not use any of these as its name (CMT-2419). */
 const RESERVED_KEY_PREFIXES: ReadonlySet<string> = new Set([
-  'tree', 'binding', 'binding-lifecycle', 'check-event', 'intent', 'outcome', 'renewal', 'graduation', 'last-tick', 'note', 'owner-ask-withdrawal',
+  'tree', 'binding', 'binding-lifecycle', 'check-event', 'project-inspection', 'intent', 'outcome', 'renewal', 'graduation', 'last-tick', 'note', 'owner-ask-withdrawal',
   'telegram', 'app', 'slack', 'imessage', 'whatsapp', 'lifecycle', 'lc', 'check', 'cos-settle', 'owner-ask-completion',
 ]);
 const KEY_NAMESPACE_RE = /^([a-z]+(?:-[a-z]+)*):/;
@@ -289,6 +289,10 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
   knownFields: KNOWN_FIELDS as unknown as ReadonlyArray<string>,
   pathSensitiveFields: ['machine', 'by', 'writer', 'principal', 'role', 'renewedVia'],
   validate(raw: Readonly<Record<string, unknown>>, ctx: StoreValidateContext): Record<string, unknown> | null {
+    // A separate namespace lets older readers retain the type without treating a finding as an actionable check.
+    const inspection = raw.recordType === 'project-inspection';
+    if (inspection !== (typeof raw.recordKey === 'string' && raw.recordKey.startsWith('project-inspection:'))) return null;
+    if (inspection && raw.op !== 'put') return null;
     const withdrawalKey = typeof raw.recordKey === 'string' && raw.recordKey.startsWith(WITHDRAWAL_RECORD_PREFIX);
     if (withdrawalKey || raw.recordType === 'owner-ask-withdrawal') {
       if (!withdrawalKey || raw.recordType !== 'owner-ask-withdrawal' || raw.op !== 'put') return null;
@@ -444,6 +448,7 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
         const tapRef = raw.event === 'closed' && raw.by === 'owner-tap' && typeof raw.tapRef === 'string' && CARD_TAP_REF_RE.test(raw.tapRef) ? { tapRef: raw.tapRef } : {};
         return { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, at: raw.at, ...tapRef, ...closeHlc };
       }
+      case 'project-inspection':
       case 'check-event': {
         if (!isValidConversationKey(ck)) return null;
         if (typeof raw.verdict !== 'string' || !(COS_VERDICTS as ReadonlyArray<string>).includes(raw.verdict)) return null;
@@ -775,9 +780,10 @@ export function buildBackgroundLiveEvent(conversationKey: string, bindingHlc: Hl
   };
 }
 
-export function buildCheckEvent(c: CheckEventInput): Build {
+export function buildCheckEvent(c: CheckEventInput, inspectionOnly = false): Build {
   return (hlc, origin, observed) => {
     if (!isValidConversationKey(c.conversationKey)) return null;
+    if (inspectionOnly) return envelope(`project-inspection:${c.conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { ...c, recordType: 'project-inspection' });
     return envelope(`check:${c.conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { ...c, recordType: 'check-event' });
   };
 }
@@ -1308,6 +1314,8 @@ export function foldIntentState(entries: UnionEntry[]): Map<string, IntentState>
 }
 
 export interface CheckStateConfig {
+  /** For display and check cadence only. Action, card and notification folds never opt in. */
+  includeInspections?: boolean;
   checkCadenceHours: number;
   maxRestartsWithoutProgress: number;
   breakerRestartsPerWeek: number;
@@ -1336,6 +1344,7 @@ export interface ProjectCheckState {
   conversationKey: string;
   lastCheckAt: string | null;
   lastVerdict: CosVerdict | null;
+  lastInspection?: boolean;
   lastEvidenceHash: string | null;
   lastProgressAt: string | null;
   netDiffHighWater: number;
@@ -1463,7 +1472,7 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
     if (isUnreadCheck(data)) { unread.push(data.at as string); continue; }
     const requestCompletion = data.recordType === 'binding-lifecycle' && data.event === 'owner-ask-completed' &&
       bindingState?.bindingHlc && isHlc(data.bindingHlc) && compareHlc(data.bindingHlc, bindingState.bindingHlc) === 0;
-    if (data.recordType === 'check-event' || requestCompletion) checks.push(data);
+    if (data.recordType === 'check-event' || requestCompletion || (cfg.includeInspections && data.recordType === 'project-inspection')) checks.push(data);
   }
   checks.sort((a, b) => String(a.at).localeCompare(String(b.at)));
   const intents = shared?.intents ?? foldIntentState(entries);
@@ -1603,7 +1612,9 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
     ...(stalledRetry ? { stalledRetry } : {}),
     conversationKey,
     lastCheckAt: last ? (last.at as string) : null,
-    lastVerdict: last ? (last.verdict as CosVerdict) : null,
+    // A possible question found by an inspection is not a request for the owner.
+    lastVerdict: last?.recordType === 'project-inspection' && last.verdict === 'waiting-on-user' ? 'unknown' : last ? (last.verdict as CosVerdict) : null,
+    ...(last?.recordType === 'project-inspection' ? { lastInspection: true } : {}),
     lastEvidenceHash: last ? (last.evidenceHash as string) : null,
     lastProgressAt,
     netDiffHighWater: highWater,

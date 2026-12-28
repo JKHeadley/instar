@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-28T18:49:28.907Z",
+  "slug": "group-projects-show-pause-groups-findings",
+  "headCommit": "b1de7ccfac3d028d9c8a17c7e902cfc65213a1be",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 242,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css",
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffStore.ts",
+      "src/server/projectMomentumRuntime.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 188,
+    "deletedLines": 54
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e1cb9cc30f78dfce147863fbde2a6a3a78f229c12f6b5e7d18f2fdd2c5bae070",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A rule gets one more case, a list shows groups it had already, a check may look without acting, and pages are added to the documentation. No setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T18-49-05-097Z-group-projects-show-pause-groups-findings-4e5b0d33.json",
+      "hash": "9e9abfb93384c7fb4e70715b2cdb39983b496aaa",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-projects-show-pause-groups-findings.md",
+      "hash": "c2126e79285d3ecf53946746e56a74de86c16eee",
+      "stagedHash": "c2126e79285d3ecf53946746e56a74de86c16eee"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 232
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 918
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 829
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 57,
+        "deleted": 3,
+        "baseBlob": "2672e3ff10a40de06ba8c066bb6de29072c05a3a",
+        "stagedBlob": "286963673426625ce190e0d14d35e1e7dc9e6c9f"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 53,
+        "deleted": 8,
+        "baseBlob": "bd8d6eca7ddfa9755655f3b2d0b8174b2bc35663",
+        "stagedBlob": "22d9d74f09c4629228c884b19d26ecc76018f559"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "37e6c3fe178c9676db655b77d9544a455184e834",
+        "stagedBlob": "a5a09354df5387be6db92fe5885597eb900256d8"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 5,
+        "baseBlob": "cb0c70b12fc3681ba44f005745060b5109582cf5",
+        "stagedBlob": "388c4581740938d96e3e0e97ec8831ecc7060769"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 45,
+        "deleted": 28,
+        "baseBlob": "1bdf7838cfe13d6081db54a37d7247f94b7b3437",
+        "stagedBlob": "9835f37319dec9afcc0a65d2ae64c0b6691ee8e8"
+      },
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 16,
+        "deleted": 5,
+        "baseBlob": "ff704a1cd9a0aae41888707975d5e4afa76cd054",
+        "stagedBlob": "0cdaf9ba9cfb46e2149322bd7c9c19643cf612f5"
+      },
+      {
+        "path": "src/server/projectMomentumRuntime.ts",
+        "added": 12,
+        "deleted": 3,
+        "baseBlob": "3d34f679647cd9bd9969d24bdbcd33943d0c7318",
+        "stagedBlob": "195515aa5ad55a4d5a8e387f38c6508a86214160"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "b5de17e06e9e1ab4f71fe28b32287d8bf66a30d9",
+        "stagedBlob": "24ff39599d16808d32b0d3710fe1c5bdac6703a3"
+      }
+    ]
+  }
+}

@@ -149,6 +149,13 @@ describe('project rows — production wiring', () => {
     const r = await request(app).get('/work/projects').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'wdpr-e2e');
     expect(r.status).toBe(200);
     expect(r.body.projects[0]).toMatchObject({ state: 'unknown', stateWords: "Couldn't check: the last check could not read the project's evidence", latestReport: { confirmed: false } });
+
+    // The same failed check on a project that is paused in its own record: the pause stays in sight.
+    const pausedLoop = loopWithOneProject(undefined, true);
+    const pausedApp = await boot(pausedLoop, '2026-01-10T18:00:00Z');
+    await pausedLoop.tick();
+    const paused = await request(pausedApp).get('/work/projects').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'wdpr-e2e');
+    expect(paused.body.projects[0]).toMatchObject({ state: 'paused', stateWords: 'Paused since Jan 10', paused: null });
   });
   it('without a Chief of Staff the check route answers chief-of-staff-off, not 404', async () => {
     const app = await boot(null);

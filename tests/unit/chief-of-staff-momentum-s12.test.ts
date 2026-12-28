@@ -12,6 +12,8 @@ import {
   type ChiefOfStaffLoopDeps, type EvidenceBundle, type JudgeOutput, type MomentumFacetInput,
 } from '../../src/core/ChiefOfStaffLoop.js';
 
+import { chiefOfStaffNeedRows } from '../../dashboard/console/needs-model.js';
+const inspections = (w: World) => w.j.entries.filter(e => e.data.recordType === 'project-inspection').map(e => e.data);
 const CK = 'telegram:141014';
 const T0 = Date.parse('2026-11-10T08:05:00Z');
 const H = 3_600_000;
@@ -252,6 +254,82 @@ describe('ChiefOfStaffLoop: a project confirmed on another machine', () => {
     expect(await notes({ momentumOwnedLocally: undefined })).toEqual(['Momentum evidence is unknown here']); // nobody is known to own it
     expect(await notes({ momentumPacing: () => 'unknown' })).toEqual(['Momentum enrollment could not be checked']);
     expect(await notes({ momentumOwnedLocally: () => false })).toEqual([]);
+  });
+  it('records an inspection without granting a wake, even with a live lease and a stalled verdict', async () => {
+    const w = world(); bind(w);
+    const sent: string[] = [];
+    const l = loop(w, { momentumPacing: () => 'inspect-only' as import('../../src/core/ChiefOfStaffLoop.js').MomentumEnrollment, momentumOwnedLocally: () => null,
+      localHour: () => 12, sendNote: async text => { sent.push(text); }, sendImmediate: async () => { sent.push('immediate'); } });
+    await l.tick();
+    expect(w.judgeCalls).toBe(1);
+    expect(inspections(w)).toMatchObject([{ verdict: 'stalled', note: expect.stringContaining('another computer') }]);
+    expect(l.projectsSummary()[0].lastVerdict).toBe('stalled');
+    expect(l.actionGate(CK).newestCheckAgeMs).toBe(Infinity);
+    expect(w.claims).toEqual([]);
+    expect(sent).toEqual([]);
+    await l.tick();
+    expect(inspections(w)).toHaveLength(1);
+    expect(checkEvents(w)).toEqual([]);
+    w.now += 30 * H;
+    await l.tick();
+    expect(inspections(w)).toHaveLength(2);
+    expect(inspections(w)[1].note).toBe('no new evidence');
+    expect(l.projectsOverview()![0].lastNote).toContain('quiet');
+    expect(w.judgeCalls).toBe(1);
+    w.now += 30 * H;
+    await loop(w, { momentumPacing: () => null }).tick();
+    expect(w.judgeCalls).toBe(2);
+    expect(checkEvents(w)).toHaveLength(1);
+  });
+  it('retries an unread inspection after thirty minutes and preserves the finding and progress baseline', async () => {
+    const w = world(); bind(w);
+    w.bundle.netDiffLines = 10000;
+    let reads = 0;
+    const l = loop(w, {
+      momentumPacing: () => 'inspect-only' as import('../../src/core/ChiefOfStaffLoop.js').MomentumEnrollment,
+      gather: async () => {
+        if (++reads === 2) throw new Error('offline');
+        return bundle(w);
+      },
+    });
+    await l.tick();
+    expect(inspections(w)).toMatchObject([{ progressSeen: false }]);
+    const first = l.projectsOverview()![0];
+    expect(first.lastNote).toContain('quiet');
+    w.now += H;
+    expect(await l.checkNow(CK, 'owner-tap', { now: true })).toMatchObject({ ok: false, reason: 'unreadable' });
+    expect(l.projectsOverview()![0]).toMatchObject({ lastVerdict: first.lastVerdict, lastNote: first.lastNote, lastCheckUnreadable: true });
+    expect(checkEvents(w)).toMatchObject([{ note: 'gather-failed' }]);
+    w.now += 29 * 60_000;
+    await l.tick();
+    expect(reads).toBe(2);
+    w.now += 60_000;
+    await l.tick();
+    expect(reads).toBe(3);
+    expect(inspections(w)).toHaveLength(2);
+    w.now += 30 * H;
+    await loop(w, { momentumPacing: () => null }).tick();
+    expect(checkEvents(w)).toMatchObject([{ note: 'gather-failed' }, { progressSeen: true }]);
+  });
+  it('keeps inspection results out of owner questions and leaves remote owners alone', async () => {
+    for (const local of [true, false]) {
+      const w = world({ judge: { verdict: 'waiting-on-user', citedIds: ['run'], reason: 'needs a decision' } }); bind(w);
+      const sent: string[] = [];
+      const l = loop(w, { momentumPacing: () => 'inspect-only' as import('../../src/core/ChiefOfStaffLoop.js').MomentumEnrollment, momentumOwnedLocally: () => local,
+        localHour: () => 12, sendNote: async text => { sent.push(text); } });
+      await l.tick();
+      expect(inspections(w)).toHaveLength(local ? 1 : 0);
+      if (local) {
+        expect(inspections(w)[0].verdict).toBe('waiting-on-user');
+        for (const projects of [l.projectsSummary(), l.projectsOverview()!]) {
+          expect(projects[0].lastVerdict).not.toBe('waiting-on-user');
+          expect(chiefOfStaffNeedRows({ ok: true, data: { projects, lease: { live: true } } }, w.now)).toEqual([]);
+        }
+      }
+      expect(w.judgeCalls).toBe(local ? 1 : 0);
+      expect(sent).toEqual([]);
+      expect(w.claims).toEqual([]);
+    }
   });
   it('a project edited on the other machine: the newest binding counts, as on the project page', () => {
     const w = world(); bind(w);

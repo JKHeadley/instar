@@ -2145,6 +2145,8 @@ a.needs-row:hover { background: var(--surface-raised); }
 .chat-row.chat-pinned { border-radius: var(--r-md); background: var(--accent-wash); padding: var(--s-3); }
 .chat-project-row + .chat-question-link { margin: 0 0 4px 28px; padding: 0 12px; width: fit-content; background: var(--accent-wash); border-radius: var(--r-md); }
 .chat-list .chat-open-project { line-height: 44px; }
+.chat-subgroup { min-width: 0; border-inline-start: 1px solid var(--hairline-strong); padding-inline-start: 8px; }
+.chat-subgroup .chat-subgroup .chat-subgroup { padding-inline-start: 0; border: 0; }
 .chat-group-children { margin-inline-start: 38px; border-inline-start: 1px solid var(--hairline-strong); padding-inline-start: 4px; min-width: 0; }
 
 /* Make room for the project app name beside both actions on narrow screens. */
