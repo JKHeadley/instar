@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-unread-release-asked-again",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T05:43:23.717Z",
+  "artifactPath": "upgrades/side-effects/group-unread-release-asked-again.md",
+  "artifactSha256": "180d10a15c8c683606ddea520dd0c6c46d8019920eab22635b71093cec6fdade",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/serviceSeams.ts",
+    "tests/unit/localVerify/handoffReadRetry.test.ts",
+    "tests/unit/localVerify/serviceSeams-releaseUnread.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About fifteen lines in two files of the test line, with no new way to land. A session that did not write it read both files and all three callers of the question.",
+  "eli16Path": "upgrades/side-effects/unread-release-asked-again.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-unread-release-asked-again.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8ceebe915ef292fe3805832fc1f8c279d4c6b94875eca6afddc42d1c61ce3889",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T05:43:24.039Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

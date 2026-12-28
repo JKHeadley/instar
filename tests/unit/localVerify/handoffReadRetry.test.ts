@@ -1373,3 +1373,63 @@ describe('a release landing between the pass and the last read of main (#4821, #
     expect(s.input(1)).toMatchObject({ headSha: HEAD, baseSha: R1 });
   });
 });
+
+/**
+ * #5501 (27 Dec): a green that shared nothing with the landing before it was tested a second time, because the
+ * release above that landing came back without its proof and was taken for one that is not right.
+ */
+describe('a release whose proof could not be read, above a landing in other files', () => {
+  const R = sha('e');
+  const LANDING = sha('c');
+  async function green(release: () => 'proved' | 'unread' | 'wrong') {
+    const s = setup();
+    s.seams.commitInfo = async (c) => {
+      if (c !== R) return { tree: sha('8'), subject: 'fix: a landing (#2)', parents: [c === LANDING ? MAIN : sha('7')], files: null };
+      const now = release();
+      return { tree: sha('9'), subject: 'chore: release v1.2.3 [skip ci]', parents: [LANDING], files: [{ filename: 'package-lock.json' }],
+        ...(now === 'proved' ? { releaseDelta: '4'.repeat(64) } : now === 'unread' ? { releaseUnread: true as const } : {}) };
+    };
+    s.seams.changedPaths = async (_from, to) => [to === LANDING ? 'src/other.ts' : 'src/own.ts'];
+    vi.spyOn(s.svc as unknown as { prepareStackedMergeCandidate(): Promise<unknown> }, 'prepareStackedMergeCandidate').mockResolvedValue(null);
+    const calls = scripted(s, [{ acted: true, reason: 'merged' }]);
+    expect((await s.svc.request(4661)).ok).toBe(true);
+    s.moveMain(R);
+    await s.finish(0, ok(record({ lanes: (['unit', 'integration', 'e2e'] as const).map((name) => ({ ...record().lanes[0], name })) })));
+    const answers = () => s.events('merge-handoff-landing-apart').map((l) => [l.reason, l.stoppedAt]);
+    await s.until(() => answers().length === 1, 'the first answer');
+    await s.flush();
+    return { s, calls, answers };
+  }
+
+  it('keeps the green, asks again and lands it without a second run', async () => {
+    let now: 'proved' | 'unread' = 'unread';
+    const { s, calls, answers } = await green(() => now);
+    expect(answers()).toEqual([['unreadable', R]]);
+    expect(s.spawned).toHaveLength(1);
+    expect(calls).toHaveLength(0); // nothing lands on an unread release
+    now = 'proved';
+    s.advance(SEC);
+    await s.reconciled();
+    await s.until(() => calls.length === 1, 'the green reached the merger');
+    expect(answers().at(-1)).toEqual(['apart', undefined]);
+    expect(calls[0].expectedBaseSha).toBe(R);
+    expect(s.spawned).toHaveLength(1);
+  });
+
+  it('a release that was read and is not right is tested afresh at once, and the line names it', async () => {
+    const { s, calls, answers } = await green(() => 'wrong');
+    expect(answers()).toEqual([['not-apart', R]]);
+    await s.until(() => s.spawned.length === 2, 'the fresh run');
+    expect(s.input(1)).toMatchObject({ headSha: HEAD, baseSha: R });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('a release that stays unread is asked three times more and then tested afresh, never left waiting', async () => {
+    const { s, calls, answers } = await green(() => 'unread');
+    for (let i = 0; i < 3; i++) { s.advance(MIN); await s.reconciled(); await s.flush(); }
+    expect(answers()).toEqual([['unreadable', R], ['unreadable', R], ['unreadable', R], ['not-apart', R]]);
+    await s.until(() => s.spawned.length === 2, 'the fresh run');
+    expect(s.events('merge-handoff-retry-exhausted')).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+  });
+});
