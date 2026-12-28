@@ -3037,6 +3037,18 @@ program
     return route(taskPrompt, opts);
   });
 
+program
+  .command('device-loss <action>')
+  .description('Report lost devices, withdraw the report or check status at this Mac')
+  .option('-d, --dir <path>', 'Project directory')
+  .action(async (action: string, opts) => {
+    const { detectProjectDir } = await import('./core/Config.js');
+    const { deviceLossCommand } = await import('./commands/deviceLoss.js');
+    const dir = path.resolve(opts.dir || detectProjectDir(), '.instar');
+    try { console.log(deviceLossCommand(dir, action)); }
+    catch (error) { console.error(error instanceof Error ? error.message : 'Device report failed.'); process.exitCode = 1; }
+  });
+
 // A healthy connection that needs more than 250 ms must not end as a network error.
 widenConnectAttemptWindow();
 // Every instar process (server, lifeline, CLI) keeps Node's fetch on HTTP/1.1 — Node 26's

@@ -912,10 +912,15 @@ export function verdictSince(entries: UnionEntry[], conversationKey: string): st
   return since;
 }
 
+/** The evidence hash of a check that could not be made: nothing was read, so nothing was hashed. */
+export const UNREAD_EVIDENCE_HASH = '0'.repeat(64);
+/** A record of a check that could not be made. It is shown, and it is never "the last check". */
+export const isUnreadCheck = (d: Record<string, unknown>): boolean => d.recordType === 'check-event' && d.evidenceHash === UNREAD_EVIDENCE_HASH;
+
 /** Trailing `unknown` verdicts for one conversation (newest backwards), for the "can't see" line derived at note time. */
 export function trailingUnknownChecks(entries: UnionEntry[], conversationKey: string): number {
   const checks: Array<{ at: string; verdict: string }> = [];
-  for (const [, w] of latestPerKey(entries)) if (w.data.recordType === 'check-event' && w.data.conversationKey === conversationKey && isIso(w.data.at)) checks.push({ at: w.data.at as string, verdict: String(w.data.verdict) });
+  for (const [, w] of latestPerKey(entries)) if (w.data.recordType === 'check-event' && !isUnreadCheck(w.data) && w.data.conversationKey === conversationKey && isIso(w.data.at)) checks.push({ at: w.data.at as string, verdict: String(w.data.verdict) });
   checks.sort((a, b) => b.at.localeCompare(a.at));
   let n = 0; for (const c of checks) { if (c.verdict === 'unknown') n++; else break; }
   return n;
@@ -1334,6 +1339,9 @@ export interface ProjectCheckState {
   breakerTripped: boolean;
   nextCheckAt: string | null;
   nextActionAllowedAt: string | null;
+  /** Present only when checks newer than `lastCheckAt` could not read the evidence: the newest of them, and how many. */
+  lastUnreadAt?: string;
+  unreadInARow?: number;
   /** Done-item results recorded on the newest check (the durable progress baseline); null when the newest check carried none. */
   lastDoneItems: Record<string, 'pass' | 'fail' | 'unknown'> | null;
   /** The newest check-event's record HLC (null when none or unreadable). */
@@ -1438,8 +1446,10 @@ export function projectCheckFolds(entries: UnionEntry[]): { intents: Map<string,
  */
 export function foldProjectCheckState(entries: UnionEntry[], conversationKey: string, cfg: CheckStateConfig, now: Date, bindingState?: BindingState, shared?: ReturnType<typeof projectCheckFolds>): ProjectCheckState {
   const checks: Array<Record<string, unknown>> = [];
+  const unread: string[] = [];
   for (const { data } of entries) {
     if (data.conversationKey !== conversationKey || !isIso(data.at)) continue;
+    if (isUnreadCheck(data)) { unread.push(data.at as string); continue; }
     const requestCompletion = data.recordType === 'binding-lifecycle' && data.event === 'owner-ask-completed' &&
       bindingState?.bindingHlc && isHlc(data.bindingHlc) && compareHlc(data.bindingHlc, bindingState.bindingHlc) === 0;
     if (data.recordType === 'check-event' || requestCompletion) checks.push(data);
@@ -1464,6 +1474,7 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
   const bgLive = chainCfg ? foldBackgroundLive(entries, conversationKey) : new Set<string>();
 
   const last = checks.length ? checks[checks.length - 1] : null;
+  const unreadSince = unread.filter((at) => !last || at > (last.at as string)).sort();
   let lastProgressAt: string | null = null;
   let highWater = 0;
   for (const c of checks) {
@@ -1548,6 +1559,7 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
     lastLinkedProgressAt,
     floorWakesInWindow,
     floorApplied,
+    ...(unreadSince.length ? { lastUnreadAt: unreadSince.at(-1)!, unreadInARow: unreadSince.length } : {}),
     ...(allowedBy !== undefined ? { allowedBy } : {}),
     ...(chainedInDay !== undefined ? { chainedInDay } : {}),
   };

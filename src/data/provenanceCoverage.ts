@@ -689,6 +689,14 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
       'Input-coherence verdict over an inbound prompt and recent topic context; provenance stores only bounded identities and shape.',
   },
   {
+    decisionPoint: 'inbox-catch-up',
+    component: 'InboxCatchUp',
+    status: 'pending:backlog:decision-quality-enrolment',
+    contentClass: 'content-bearing',
+    reason:
+      'The reader requests a summary of the exact unread interval. It takes no action and leaves the original messages available for comparison.',
+  },
+  {
     decisionPoint: 'context-layer-chunk',
     component: 'ContextLayerChunk',
     status: 'pending:backlog:decision-quality-enrolment',

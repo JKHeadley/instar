@@ -73,6 +73,7 @@ export interface GeminiCliIntelligenceProviderOptions {
 }
 
 export class GeminiCliIntelligenceProvider implements IntelligenceProvider {
+  readonly singleSubscription = true;
   private readonly geminiPath: string;
   private readonly maxOutputBytes: number | undefined;
   private readonly capacityPolicy: GeminiCapacityPolicyConfig | undefined;
@@ -137,7 +138,7 @@ export class GeminiCliIntelligenceProvider implements IntelligenceProvider {
         model: currentModel,
         config: this.capacityPolicy,
       });
-      if (capacity.action === 'retry' && capacity.retryAfterMs !== undefined) {
+      if (!options?.singleSubscription && capacity.action === 'retry' && capacity.retryAfterMs !== undefined) {
         currentModel = capacity.model;
         attempt += 1;
         await sleep(capacity.retryAfterMs);

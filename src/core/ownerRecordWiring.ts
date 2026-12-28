@@ -17,6 +17,8 @@ import { makeFirstOwnerProofVerifier } from './ownerApprover.js';
 import { readLocalRecordKey } from './ownerRecordLocalKey.js';
 import type { GateVerdict } from './ownerRecordStore.js';
 
+import { DeviceLoss } from './deviceLoss.js';
+
 const PULL_INTERVAL_MS = 15 * 60 * 1000;
 const FIRST_PULL_DELAY_MS = 30 * 1000;
 
@@ -176,6 +178,7 @@ export function ownerRecordFence(stateDir: string): string | null {
 export function startOwnerRecordSync(w: OwnerRecordSyncWiring): OwnerRecordSync | null {
   if (!live) return null;
   const sync = new OwnerRecordSync({
+    deviceLoss: new DeviceLoss(w.config.stateDir),
     store: live.store,
     agentId: w.config.projectName ?? 'agent',
     selfMachineId: () => w.selfMachineId,
@@ -212,6 +215,41 @@ export function startOwnerRecordSync(w: OwnerRecordSyncWiring): OwnerRecordSync 
   const every = setInterval(run, PULL_INTERVAL_MS); every.unref?.();
   timers.push(first, every);
   return sync;
+}
+
+// Delivery is independent of mesh availability, including on a single computer.
+export function startDeviceLossDelivery(stateDir: string, channel: Parameters<DeviceLoss['publish']>[0], machine: string): () => Promise<void> {
+  const loss = new DeviceLoss(stateDir);
+  let busy = false;
+  let pushed = 0;
+  let waiting = false;
+  const run = async (): Promise<void> => {
+    if (busy) return;
+    busy = true;
+    try {
+      const size = loss.history().length;
+      if (size > pushed && live?.sync) {
+        const sync = live.sync;
+        void sync.pushDeviceNotices().catch(() => {
+          // @silent-fallback-ok: the next authenticated pull also sends any unconfirmed history.
+          console.warn('[device-loss] Peer delivery pending.');
+        });
+        pushed = size;
+      }
+      if (size) await loss.publish(channel, machine);
+      if (waiting) console.info('[device-loss] The alerts channel has saved the notice.');
+      waiting = false;
+    } catch {
+      // @silent-fallback-ok: the cursor advances only after admission. The timer retries the same item.
+      if (!waiting) console.warn('[device-loss] Notice pending. Check local delivery.');
+      waiting = true;
+    }
+    finally { busy = false; }
+  };
+  const timer = setInterval(run, 30_000);
+  timer.unref?.();
+  timers.push(timer);
+  return run;
 }
 
 /** Tests and shutdown: stop the timers and forget the live store. */

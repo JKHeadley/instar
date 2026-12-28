@@ -1,0 +1,331 @@
+{
+  "ts": "2026-12-28T01:17:04.505Z",
+  "slug": "group-new-messages-lost-devices-and-failed-checks",
+  "headCommit": "adf247917279c25648c2694668f6abc5c002722b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 31,
+  "loc": 628,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats.js",
+      "src/cli.ts",
+      "src/commands/deviceLoss.ts",
+      "src/commands/server.ts",
+      "src/core/AnthropicSubscriptionRouter.ts",
+      "src/core/ChiefOfStaffGraduation.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffStore.ts",
+      "src/core/ChiefOfStaffWaitCards.ts",
+      "src/core/CircuitBreakingIntelligenceProvider.ts",
+      "src/core/ClaudeCliIntelligenceProvider.ts",
+      "src/core/CodexCliIntelligenceProvider.ts",
+      "src/core/GeminiCliIntelligenceProvider.ts",
+      "src/core/IntelligenceRouter.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SpawnCapIntelligenceProvider.ts",
+      "src/core/TopicIntentCapture.ts",
+      "src/core/componentCategories.ts",
+      "src/core/deviceLoss.ts",
+      "src/core/ownerRecordSync.ts",
+      "src/core/ownerRecordWiring.ts",
+      "src/core/types.ts",
+      "src/data/awareness/owner-record.md",
+      "src/data/llmBenchCoverage.ts",
+      "src/data/provenanceCoverage.ts",
+      "src/monitoring/contextLayers/LayerStore.ts",
+      "src/monitoring/contextLayers/chunkBuilder.ts",
+      "src/scaffold/templates.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/routes.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 582,
+    "deletedLines": 46
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e12698faaafa7129313b5391003ad2a7d7978924526b8ab3861ca42b74f24cc3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The timer only delivers what a person has reported and confirmed; each change has one notice with a fixed number, and a computer keeps at most 512 reports with their withdrawals."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One button with one request, one command with one small timer that delivers its notices, and one valid mark for a check that failed; no new setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T01-16-29-956Z-group-new-messages-lost-devices-and-failed-checks-7235a3b0.json",
+      "hash": "2708f74253ab4d68214e5b313adbd6c267bbb170",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-new-messages-lost-devices-and-failed-checks.md",
+      "hash": "3ed43d5de8c57f7a2815046f48d88dc1342d2446",
+      "stagedHash": "3ed43d5de8c57f7a2815046f48d88dc1342d2446"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 195
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 992
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1244
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 40,
+        "deleted": 1,
+        "baseBlob": "b98978752a5eadc467a6ea6af452332639d282aa",
+        "stagedBlob": "98ce99d37647d6b4177d6dc6ff14f3be7d485e76"
+      },
+      {
+        "path": "src/cli.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "de2c810b504aae0d233cd2b0f586b6f0435e5873",
+        "stagedBlob": "421a4a654b99cb100fecc7106bab89e69dec0806"
+      },
+      {
+        "path": "src/commands/deviceLoss.ts",
+        "added": 71,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7463d62502ac6ec4e14933c96d3c4b17accadc78"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "0340992bddd9e7075490e9a3a36d76e00232e904",
+        "stagedBlob": "46cceb855a466b20a8d450db4e4daf85f65fa93e"
+      },
+      {
+        "path": "src/core/AnthropicSubscriptionRouter.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "661bae0282b5bf57d935d2bce830b29ddb0127ba",
+        "stagedBlob": "337b4e85dd26294e0cc976b810912dd5c4bb993f"
+      },
+      {
+        "path": "src/core/ChiefOfStaffGraduation.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "d18f9fd7ee210d414a4e6b99bac1d09f685e5475",
+        "stagedBlob": "0471fc647c30f22385852fb2ccfc3aa6f744972c"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 39,
+        "deleted": 17,
+        "baseBlob": "5bc7568e6a8550e1c6d64211695223570bcd4485",
+        "stagedBlob": "172b26860798c70e7916b56cf6b90f717232300f"
+      },
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "0afc7dd0500b06caaf05d08f8e461ddfdeb1fb11",
+        "stagedBlob": "c2ecd360da51f564df5d62998888e0d6e7d49a9b"
+      },
+      {
+        "path": "src/core/ChiefOfStaffWaitCards.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "eb38a0069d911079109a9ea4cffd642d0b4e12d6",
+        "stagedBlob": "d71047093d65cab3517ebe77ca7c3418dd9be111"
+      },
+      {
+        "path": "src/core/CircuitBreakingIntelligenceProvider.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "758ffdd7cc909cc969221d6cd933d162c16cd91b",
+        "stagedBlob": "3598d8e3a6c416ffa7b895481f200f351f0f27d1"
+      },
+      {
+        "path": "src/core/ClaudeCliIntelligenceProvider.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "e3d0c2607ec322e8663bb6d7964373ad7c04be08",
+        "stagedBlob": "dc0eb547d821fd153093cbdb3d40f07f668c651e"
+      },
+      {
+        "path": "src/core/CodexCliIntelligenceProvider.ts",
+        "added": 9,
+        "deleted": 7,
+        "baseBlob": "034a4fb6d6f88ed8f5a58e3fb651db2d15bd181d",
+        "stagedBlob": "aef9b7375cd16180a931b8aabf07562a47250578"
+      },
+      {
+        "path": "src/core/GeminiCliIntelligenceProvider.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "062f7013294ad7d68cb698f115a738570bdadd6e",
+        "stagedBlob": "a99ca25070dec0e176e06a705dd16aff501b4d7b"
+      },
+      {
+        "path": "src/core/IntelligenceRouter.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "36b4b054e54fe8a71a72fdf191a6ba94d38278cf",
+        "stagedBlob": "3ed31dadf839b410f053f09f6d8980e5f048e822"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "c81b5e959cd8810950f8599cb8fca59558c9b06e",
+        "stagedBlob": "ab08c8025ec6646e3db19b1e694b40214c8165a9"
+      },
+      {
+        "path": "src/core/SpawnCapIntelligenceProvider.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "2dbb77a2b0d220b1dc09fa41f219efb3a2c9c6f3",
+        "stagedBlob": "ff8a54b33b65ea510581025c3c37b8b1f95fec4c"
+      },
+      {
+        "path": "src/core/TopicIntentCapture.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "1d79a1a3633665ccd7675a12caa8395b3c9a47fb",
+        "stagedBlob": "094d7c55d3331d12e9dd0a8ae07cb4ca4326ffc9"
+      },
+      {
+        "path": "src/core/componentCategories.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "cddb657a136365e1d6212307db29ee4127cb6d57",
+        "stagedBlob": "2ee4b9214aa6dfc2d81f812dd5b22095fd1f63a8"
+      },
+      {
+        "path": "src/core/deviceLoss.ts",
+        "added": 172,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "0b5fe348304aeaea093e2e2c685da92d054ba334"
+      },
+      {
+        "path": "src/core/ownerRecordSync.ts",
+        "added": 36,
+        "deleted": 2,
+        "baseBlob": "a915912a0b8c1043cce01dfa805f3123d6d59127",
+        "stagedBlob": "1a8579a2247da5138cc450323be15af067e10c94"
+      },
+      {
+        "path": "src/core/ownerRecordWiring.ts",
+        "added": 38,
+        "deleted": 0,
+        "baseBlob": "d5c1cf3647f37f54a7cee42ffa8532c40dff39a1",
+        "stagedBlob": "d8c7c0553663be75bf82051ada50032f91ae4b88"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "9870e547cae2cccf8c717911f1df41f4bc79817f",
+        "stagedBlob": "9c3125c11df8e47d17aafd8abf9d2ba73e669368"
+      },
+      {
+        "path": "src/data/awareness/owner-record.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "51daf134b3f7d355daae41123ff334cf1e745c92",
+        "stagedBlob": "f51c8f8911cbce052a382d3f6d6f90ad58aba854"
+      },
+      {
+        "path": "src/data/llmBenchCoverage.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "7a47e433089e8cbfea4ea4f5cf2a92c2c4397341",
+        "stagedBlob": "aaab7b3f1e1a80bf5aa16ade88e06aac346da07a"
+      },
+      {
+        "path": "src/data/provenanceCoverage.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "e6f3d0b2f5232e8f9ead73a635c4711524132b26",
+        "stagedBlob": "8135c252f073d647bd58707e00b3ea0c4450f039"
+      },
+      {
+        "path": "src/monitoring/contextLayers/LayerStore.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "4725d69f79fba749e19c9a035600014cd25aeffe",
+        "stagedBlob": "08b441813c5d2be533cf11d9907cd95b85b6d733"
+      },
+      {
+        "path": "src/monitoring/contextLayers/chunkBuilder.ts",
+        "added": 53,
+        "deleted": 0,
+        "baseBlob": "d28c670d74062ea7b097c277f3638c8fad9a901d",
+        "stagedBlob": "cfb8f293af14a5bf9426bcc25bf7d6ec9590cc05"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "a9c8a2e0875bd182a0881dae16764976486dd1ee",
+        "stagedBlob": "840701e7955ef445df96915d68e367596f2674ab"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "b18c90fd98b9a816b736f14c189a9f9dc1c07af9",
+        "stagedBlob": "c344b04d2cf461a62916eb96017727ac6c425d86"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "8302ac77aeec7db6e3471ba9af9ab86c1e42aea9",
+        "stagedBlob": "82c625c9cc24dc9f9a6b0182cfcff362f7f34780"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "d16d1b3c940b9c4685a21c19f86b14ca7ace6208",
+        "stagedBlob": "0da7ca49fc9fd716bcd6a57c3a502424f35f0afc"
+      }
+    ]
+  }
+}

@@ -32,7 +32,7 @@ import {
   foldBindingState, foldProjectCheckState, projectCheckFolds, deriveLeaseExpiry, foldIntentState, latestPerKey,
   buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildGraduation, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildMeasureEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, isHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
   type BindingState, COS_RECORD_TYPES, buildOwnerWordEvent, lastOwnerDecisionTime, ownerGoOnTime, ownerWordRecorded, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, lateDeliveries, deliveredNoteCount, lastOwnerActionAt, verdictSince, trailingUnknownChecks, noteRecordKey, buildBindingPut,
-  type CheckStateConfig, type CosWaitFacet, boundProgressEvidenceIds, buildLinkedProgressEvent, linkedProgressRecordKey, linkedProgressScope, type LinkedProgressScope, type LinkedProgressRecord, foldLinkedProgress, buildChainLinkEvent, chainLinkRecordKey, foldChainLinks, buildBackgroundLiveEvent, backgroundLiveRecordKey } from './ChiefOfStaffStore.js';
+  UNREAD_EVIDENCE_HASH, isUnreadCheck, type CheckStateConfig, type CosWaitFacet, boundProgressEvidenceIds, buildLinkedProgressEvent, linkedProgressRecordKey, linkedProgressScope, type LinkedProgressScope, type LinkedProgressRecord, foldLinkedProgress, buildChainLinkEvent, chainLinkRecordKey, foldChainLinks, buildBackgroundLiveEvent, backgroundLiveRecordKey } from './ChiefOfStaffStore.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import { composePauseAsk, type OwnerPauseSource } from './cosOwnerPauseSource.js';
 import { clearOwnerComment, clearOwnerMessage, readOwnerOrder, type NamedConversation, ownerWordId, ownerWordLine, plainlyAgrees, speaksOfDecision, type OwnerWordAction } from './cosOwnerWord.js';
@@ -332,14 +332,23 @@ export function boundProjects(union: UnionEntry[]): BoundProject[] {
   return out;
 }
 
+/** A check that could not be made is tried again at the first round at least this long after the failed try. */
+const UNREAD_RETRY_MS = 30 * 60_000;
+/** One run of failed tries stores its first two, then one a day: these records are never deleted. */
+const UNREAD_RECORDS_IN_A_ROW = 2;
+const UNREAD_RECORD_AGAIN_MS = 24 * 3_600_000;
+
 /** §2.1: which projects are due this tick (cadence elapsed, or dirty and past the gap). */
-export function planDue(projects: BoundProject[], states: Map<string, ProjectCheckState>, dirty: Set<string>, now: number, gapMinutes: number, tickMinutes?: number): BoundProject[] {
+export function planDue(projects: BoundProject[], states: Map<string, ProjectCheckState>, dirty: Set<string>, now: number, gapMinutes: number, tickMinutes?: number, unreadTries?: ReadonlyMap<string, number>): BoundProject[] {
   const due: BoundProject[] = [];
   for (const p of projects) {
     // The owner paused it (spec cos-owner-pause-record §3.3): no check, no judge spend, no restart, no redirect.
     if (p.binding?.pausedBy) continue;
     const st = states.get(p.conversationKey);
     const last = st?.lastCheckAt ? Date.parse(st.lastCheckAt) : null;
+    // The newest try could not read the evidence: the check is still outstanding, and only the pause decides.
+    const unreadAt = Math.max(st?.lastUnreadAt ? Date.parse(st.lastUnreadAt) : 0, unreadTries?.get(p.conversationKey) ?? 0);
+    if (unreadAt > (last ?? 0)) { if (now - unreadAt >= UNREAD_RETRY_MS) due.push(p); continue; }
     const nextAt = st?.nextCheckAt ? Date.parse(st.nextCheckAt) : null;
     const cadenceDue = last === null || (nextAt !== null && now >= nextAt);
     const dirtyDue = dirty.has(p.conversationKey) && (last === null || now - last >= gapMinutes * 60_000);
@@ -490,7 +499,7 @@ export interface ChiefOfStaffLoopDeps {
    */
   momentumPacing?: (conversationKey: string) => MomentumEnrollment;
   dashboardMomentumPacing?: () => MomentumPacingInput | null;
-  momentumOwnedLocally?: (conversationKey: string) => boolean;
+  momentumOwnedLocally?: (conversationKey: string) => boolean | null;
   machineId: string;
   enabled: () => boolean;
   holdsLease: () => boolean;
@@ -640,9 +649,6 @@ type ProjectSummaryRow = Pick<ProjectOverviewRow,
   'restartsWithoutProgress' | 'parked' | 'breakerTripped' | 'pausedBy'
 > & ProjectProgressStatus & { nextActionAllowedAt: string | null; waitKind?: WaitKind; waitEpisode?: string; waitDone?: true };
 
-/** The hash a failed gather records (its evidence was never read). */
-const UNREAD_EVIDENCE_HASH = 'x'.repeat(64);
-
 /**
  * When a project's read evidence last changed (pure): walk its checks oldest first, skip the ones that could not
  * read anything, and keep the time of each check whose evidence hash differs from the previous readable one (the
@@ -676,7 +682,7 @@ export function mayRestart(b: Pick<BindingState, 'conversationKey' | 'lastOwnerD
 export type CheckNowResult =
   | { ok: true; queued: false; checkedAt: string }
   | { ok: true; queued: true; eligibleAt: string }
-  | { ok: false; reason: 'chief-of-staff-off' | 'union-unreadable' | 'no-project' | 'paused' | 'done' | 'not-recorded' };
+  | { ok: false; reason: 'chief-of-staff-off' | 'union-unreadable' | 'no-project' | 'paused' | 'done' | 'not-recorded' | 'unreadable' };
 
 export type AppTapRefusal = 'union-unreadable' | 'no-project' | 'project-changed' | 'done' | 'not-paused' | 'no-item' | 'not-owner-judged' | 'item-changed' | 'duplicate-item-id' | 'not-all-checked' | 'write-failed';
 export type AppTapResult = { ok: true; bs: BindingState } | { ok: false; reason: AppTapRefusal };
@@ -771,6 +777,8 @@ export class ChiefOfStaffLoop {
   private momentumOutstandingNoted = new Set<string>();
   private pendingNote: NoteItem[] = [];
   private unknownStreak = new Map<string, number>();
+  /** When this process last tried a check that could not read the evidence (ms). */
+  private unreadTries = new Map<string, number>();
   private refuted = new Map<string, number>();
   private health: LoopHealth = { lastTickAt: null, lastTickMachine: null, ticks: 0, lastError: null, lease: { live: false, expiresAt: null, renewedAt: null }, projects: 0, lastNoteAt: null, immediateSentToday: 0 };
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -921,7 +929,7 @@ export class ChiefOfStaffLoop {
     const bindings = foldBindingState(entries);
     const checks = new Map<string, { hlc: NonNullable<BindingState['bindingHlc']>; verified: boolean }>();
     for (const { data } of entries) {
-      if (data.recordType !== 'check-event' || typeof data.conversationKey !== 'string' || !isHlc(data.hlc)) continue;
+      if (data.recordType !== 'check-event' || isUnreadCheck(data) || typeof data.conversationKey !== 'string' || !isHlc(data.hlc)) continue;
       const key = data.conversationKey;
       const closing = bindings.get(key)?.closing;
       if (!closing || compareHlc(data.hlc, closing.since) <= 0 || compareHlc(data.hlc, closing.hlc) >= 0) continue;
@@ -1295,6 +1303,8 @@ export class ChiefOfStaffLoop {
     const cfg = this.d.config(); const now = new Date(this.d.now());
     // The newest check note per project (one pass), so a project with no verdict can say why.
     const notes = new Map<string, { at: string; note: string; verdict: string }>();
+    // A check that could not be made explains itself only while it is the newest one.
+    const unreadNotes: typeof notes = new Map();
     // Every check per project (the same pass), for when its evidence last changed and whether the newest one could read it.
     const checksBy = new Map<string, Array<{ at: string; hash: string; note: string }>>();
     for (const e of union) {
@@ -1306,13 +1316,15 @@ export class ChiefOfStaffLoop {
       if (d.recordType !== 'check-event' || typeof d.conversationKey !== 'string' || typeof d.note !== 'string' || !d.note) continue;
       // A carried-forward check says only "no new evidence"; the newest note that says something explains more.
       if (/^\s*no new evidence\s*$/i.test(d.note)) continue;
-      const at = String(d.at ?? ''); const prev = notes.get(d.conversationKey);
-      if (!prev || at > prev.at) notes.set(d.conversationKey, { at, note: d.note, verdict: String((d as { verdict?: unknown }).verdict ?? '') });
+      const into = isUnreadCheck(e.data) ? unreadNotes : notes;
+      const at = String(d.at ?? ''); const prev = into.get(d.conversationKey);
+      if (!prev || at > prev.at) into.set(d.conversationKey, { at, note: d.note, verdict: String((d as { verdict?: unknown }).verdict ?? '') });
     }
     const shared = projectCheckFolds(union); // once for all projects, as in summarizeProjects
     return boundProjects(union).map((p) => {
       const cadenceHours = Math.max(cfg.minCadenceHours, p.checkCadenceHours || cfg.defaultCadenceHours);
       const ev = evidenceChange(checksBy.get(p.conversationKey) ?? []);
+      const report = (ev.newestUnreadable ? unreadNotes.get(p.conversationKey) : undefined) ?? notes.get(p.conversationKey) ?? null;
       const may = mayRestart(p.binding, cfg.restartProjects);
       const messageAt = this.safe(() => this.d.lastMessageAt?.(p.conversationKey) ?? null, null);
       // The same per-project jitter tick() uses, so the shown next check is the real one (work-door-project-rows §3.1.4).
@@ -1320,12 +1332,12 @@ export class ChiefOfStaffLoop {
       const done = (Array.isArray(p.doneDefinition) ? p.doneDefinition : []).map((d: { id?: unknown; text?: unknown; kind?: unknown; certify?: unknown }) => ({ id: String(d.id ?? ''), text: String(d.text ?? ''), kind: d.kind === 'judgment' ? 'judgment' as const : 'deterministic' as const, ...(d.kind === 'judgment' ? { certify: d.certify === 'agent-may-certify' ? 'agent-may-certify' as const : 'owner-confirms' as const } : {}) })).filter((d) => d.id && d.text);
       return {
         conversationKey: p.conversationKey, title: this.label(p), goal: p.goal, lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, parked: may && st.parked, doneDefinition: done, doneItems: st.lastDoneItems,
-        pausedBy: ownerPause(p.binding as unknown as Record<string, unknown>) ?? ownerPause(p.binding.binding), lastNote: notes.get(p.conversationKey)?.note ?? null,
+        pausedBy: ownerPause(p.binding as unknown as Record<string, unknown>) ?? ownerPause(p.binding.binding), lastNote: report?.note ?? null,
         nextCheckAt: st.nextCheckAt, breakerTripped: may && st.breakerTripped, restartsWithoutProgress: st.restartsWithoutProgress,
         ownerChecks: { ...(p.binding.ownerChecks ?? {}) }, bindingRef: this.closeRef(p), ...this.measuredRow(p),
         // A queued "Ask for an update" newer (by HLC) than the last check (work-door-project-rows §3.1.4).
         checkRequested: p.binding.lastCheckRequestHlc !== null && (!st.lastCheckHlc || compareHlc(p.binding.lastCheckRequestHlc, st.lastCheckHlc) > 0),
-        lastReport: notes.get(p.conversationKey) ?? null,
+        lastReport: report,
         ...(messageAt ? { lastMessageAt: messageAt } : {}),
         lastProgressAt: st.lastProgressAt, lastEvidenceChangeAt: ev.lastChangeAt, lastCheckUnreadable: ev.newestUnreadable, cadenceHours,
         lastWaitFacet: st.lastWaitFacet,
@@ -1945,7 +1957,7 @@ export class ChiefOfStaffLoop {
       for (const p of projects) { const ny = this.notYetAt(p); if (ny !== null && ny > Date.parse(states.get(p.conversationKey)?.lastCheckAt ?? '')) this.dirty.add(p.conversationKey); }
       // The same for a "waiting on us" entry that began or ran out since the last check.
       for (const p of projects) if (agentWaitTurnedSince(p.binding, Date.parse(states.get(p.conversationKey)?.lastCheckAt ?? ''), now)) this.dirty.add(p.conversationKey);
-      const due = planDue(projects, states, this.dirty, now, cfg.dirtyGapMinutes, this.requestGapMs() / 60_000);
+      const due = planDue(projects, states, this.dirty, now, cfg.dirtyGapMinutes, this.requestGapMs() / 60_000, this.unreadTries);
       // One restart budget per tick interval, shared with "Ask for an update" (work-door-project-rows §3.2).
       let restartsThisTick = this.recentRestarts(now);
       // s12 §1: each due project's Momentum wait facet, read once for this tick.
@@ -2008,17 +2020,19 @@ export class ChiefOfStaffLoop {
 
   private async checkProject(p: BoundProject, prev: ProjectCheckState | null, leaseLive: boolean, cfg: ChiefOfStaffLoopConfig, restartsThisTick: number, now: number, facet: MomentumFacetInput | null = null): Promise<{ restarted: boolean }> {
     const enrollment = this.momentumEnrollment(p.conversationKey);
+    // Another machine owns the conversation and judges the project there: nothing failed here, so nothing is recorded.
+    if (enrollment && enrollment !== 'unknown' && this.d.momentumOwnedLocally?.(p.conversationKey) === false) return { restarted: false };
     if (enrollment === 'unknown' || (enrollment && !this.linkedProgressAttempt(p.conversationKey))) {
-      const reason = enrollment === 'unknown' ? 'Momentum enrollment could not be checked' : 'Momentum evidence is unknown here; judged by the session owner';
-      this.recordCheck(p, 'unknown', reason, 'x'.repeat(64), [], false, prev?.netDiffHighWater ?? 0, now);
+      this.recordUnread(p, prev, enrollment === 'unknown' ? 'Momentum enrollment could not be checked' : 'Momentum evidence is unknown here', now);
       return { restarted: false };
     }
     let bundle: EvidenceBundle;
     try { bundle = await this.d.gather(p, prev); } catch (e) { /* @silent-fallback-ok: a failed gather yields an all-unknown check-event (P20), recorded with the error */
-      this.recordCheck(p, 'unknown', 'gather-failed', 'x'.repeat(64), [], false, prev?.netDiffHighWater ?? 0, now);
+      this.recordUnread(p, prev, 'gather-failed', now);
       this.bumpUnknown(p, cfg, `evidence could not be gathered (${(e as Error)?.message ?? 'error'})`);
       return { restarted: false };
     }
+    this.unreadTries.delete(p.conversationKey);
     // cos-agent-item-report §3: the project session's current "not met yet" reports on judged items. Any change in
     // them changes the evidence hash, so a lapse or a `met` is judged afresh instead of carried forward.
     const { progress, highWater } = detectProgress(bundle, prev, cfg.progressLinesThreshold, prev?.lastDoneItems ?? null);
@@ -2154,6 +2168,13 @@ export class ChiefOfStaffLoop {
 
   /** The key of the check this machine wrote last: a close tells its own check from any other by it. */
   private lastCheckKey: string | null = null;
+  /** A check that could not be made: on record for the page and the counts, never the last check. */
+  private recordUnread(p: BoundProject, prev: ProjectCheckState | null, reason: string, now: number): void {
+    this.unreadTries.set(p.conversationKey, now);
+    if (prev?.lastUnreadAt && (prev.unreadInARow ?? 0) >= UNREAD_RECORDS_IN_A_ROW && now - Date.parse(prev.lastUnreadAt) < UNREAD_RECORD_AGAIN_MS) return;
+    this.recordCheck(p, 'unknown', reason, UNREAD_EVIDENCE_HASH, [], false, prev?.netDiffHighWater ?? 0, now);
+  }
+
   private recordCheck(p: BoundProject, verdict: CosVerdict, note: string, hash: string, ids: string[], progress: boolean, highWater: number, now: number, doneItems?: Record<string, 'pass' | 'fail' | 'unknown'>, extra: Pick<CheckEventInput, 'waitFacet' | 'progressEvidenceIds' | 'progressEvidenceTruncated'> = {}): number | undefined {
     const build = buildCheckEvent({ conversationKey: p.conversationKey, verdict, evidenceHash: hash, evidenceIds: ids, progressSeen: progress, netDiffHighWater: highWater, machine: this.d.machineId, at: new Date(now).toISOString(), note: cutAtWord(note, 500), ...(doneItems ? { doneItems } : {}), ...extra });
     this.lastCheckKey = null;
@@ -2670,7 +2691,7 @@ export class ChiefOfStaffLoop {
     if (yes === 'list-changed') { wc.say!(ck, `${name} is still open: its list changed after I asked.`); return; }
     // Tried once per newest check, by its time and not by a count: an old check leaves the view when a new one arrives.
     let newest: HlcTimestamp | null = null;
-    for (const { data: d } of union) if (d.recordType === 'check-event' && d.conversationKey === ck && (!newest || compareHlc(d.hlc as HlcTimestamp, newest) > 0)) newest = d.hlc as HlcTimestamp;
+    for (const { data: d } of union) if (d.recordType === 'check-event' && !isUnreadCheck(d) && d.conversationKey === ck && (!newest || compareHlc(d.hlc as HlcTimestamp, newest) > 0)) newest = d.hlc as HlcTimestamp;
     const tried = `${yes}|${newest ? hlcKey(newest) : ''}`;
     if (this.yesTried.get(ck) === tried) return;
     const r = await this.confirmDoneCore(ck, union, bs, new Date(this.d.now()).toISOString(), (fresh, ownCheck) => {
@@ -2855,6 +2876,7 @@ export class ChiefOfStaffLoop {
       const r = await this.checkProject(p, prev, lease.live && !graceTick, cfg, this.recentRestarts(now), now, this.facetFor(conversationKey));
       if (r.restarted) this.restartTimes.push(now);
       this.memo = null;
+      if (this.unreadTries.get(conversationKey) === now) return { ok: false, reason: 'unreadable' };
       let after: UnionEntry[];
       try { after = this.d.journal.loadUnion(); } catch { /* @silent-fallback-ok: an unreadable re-read reports the check as not recorded */ return { ok: false, reason: 'not-recorded' }; }
       const st = foldProjectCheckState(after, conversationKey, this.stateCfg(cfg, p, conversationKey), new Date(now), p.binding);
