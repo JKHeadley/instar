@@ -20,7 +20,6 @@ import crypto from 'node:crypto';
 import { validateRentalAggregate } from './rentalEvidence.js';
 import { mayTestOutside, PLACE_LINES } from './landingApart.js';
 import { OUTSIDE_MAX_MS, runOutside, type OutsideNote } from './outsideRun.js';
-import { keptCodeEnv } from './keptCode.js';
 import { runRental, type RentalRunInput, type RentalReceipt, type RentalTransport } from './rentalRunner.js';
 import type { SplitAssignment, SplitReport } from './splitEvidence.js';
 import { validOrdered } from './trainDispatch.js';
@@ -67,6 +66,8 @@ import { measureSwitchedOff, parseUniverseOutput, universeScript, withOneRetry, 
 import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_IDENTITY, LOCAL_VERIFY_LIMITS, type LocalVerifyDeadlines } from './policy.js';
 export type { FlakyOnMainFile, FlakyOnMainTest, ImportRelatedRefusal } from './laneReport.js';
 import { DURATIONS_MAX_BYTES, filterOverlapGroups, mergeDurations, partitionFiles, planShards, type FileDurations } from './shardPlan.js';
+import { ONE_RETRY_FILE, ONE_RETRY_MS, oneRetryRefusal, oneRetryRow, readOneRetryRows } from './oneRetry.js';
+import { readLeaks, readSharedOff, SHARED_FLAGS, SHARED_LEAKS_ENV, SHARED_LIST_PATH, SHARED_OFF_FILE, SHARED_PART, sharedFiles, sharedPasses } from './sharedProcess.js';
 import type { LeftoverPrefix, ReapOptions, ReapResult } from './leftoverReaper.js';
 import { RUN_TEMP_NAME } from './runTempName.js';
 import { firstPartActive, selectFirstPart, type FirstPartInput, type FirstPartLaneSummary, type FirstPartSelection, type FirstPartSummary } from './firstPart.js';
@@ -342,7 +343,7 @@ export interface VerifyRunInput {
    * the existing prelude and is unchanged.
    * Absent ⇒ `LOCAL_VERIFY_LIMITS.integrationShards` / `e2eShards` / `unitWorkersParallel`.
    */
-  laneShards?: { integration?: number; e2e?: number; unitWorkers?: number; unitParts?: number; keepCode?: true };
+  laneShards?: { integration?: number; e2e?: number; unitWorkers?: number; unitParts?: number; oneRetry?: true; shareProcesses?: true };
   extraHarnessGlobs?: readonly string[];
   /**
    * PR verifies only (spec local-verify-likely-failing-first.md): this machine's setting is `on`
@@ -901,6 +902,22 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
   let rerunBudget = LOCAL_VERIFY_LIMITS.isolationRerunBudget;
   const reporter = seams.unhandledErrorsReporter?.() ?? null;
   let changedForIsolation: Set<string> | null = null;
+  /** The time-limited trial of oneRetry.ts, on this machine, for a change only. */
+  const oneRetry = input.laneShards?.oneRetry === true && input.kind !== 'main';
+  const oneRetryPath = path.join(path.dirname(p.durationsPath), ONE_RETRY_FILE);
+  /** Files that get their repeat only because of the trial; failed cases per lane part; files a repeat was noted for. */
+  const oneRetryFiles = new Set<string>();
+  const failedCases = new Map<string, number>();
+  const oneRetryNoted = new Set<string>();
+  const oneRetryRows = () => readOneRetryRows(seams.fs.exists(oneRetryPath), seams.fs.readFile(oneRetryPath));
+  const noteOneRetry = (file: string, counts: FileCounts | undefined, seconds: number | null, result: string): void => {
+    if (!oneRetry || oneRetryNoted.has(file)) return;
+    oneRetryNoted.add(file);
+    const row = oneRetryRow({ at: new Date(seams.now()).toISOString(), pr: input.pr, head: input.headSha, file, ownFile: changedForIsolation?.has(file) ?? false, oldRule: seconds !== null && !oneRetryFiles.has(file), seconds, result }, counts);
+    seams.log({ event: 'one-retry', ...row });
+    const before = oneRetryRows();
+    if (before) try { seams.fs.writeFile(oneRetryPath, `${[...before, row].slice(-500).map((r) => JSON.stringify(r)).join('\n')}\n`); } catch { /* @silent-fallback-ok: the run's own log has the row */ }
+  };
   /** Set when this verify is a short run: the files each lane ran. */
   let shortRunFiles: Record<LaneName, number> | null = null;
   let outcome: LocalVerifyRecord['outcome'] = 'success';
@@ -1028,7 +1045,6 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
       }
     }
     installed = true;
-    Object.assign(runEnv, keptCodeEnv(input.laneShards?.keepCode === true, p.runDir, path.join(path.dirname(p.runsDir), 'kept-code')));
 
     // ── 3. Build, then the lint command list, then the lanes ──
     const pkgText = seams.fs.readFile(path.join(p.runDir, 'package.json'));
@@ -1254,6 +1270,15 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
     const stopLanes = new AbortController();
     const failFast = input.failFast === true && input.kind !== 'main';
     const observed: FileDurations = {};
+    const sharedOffPath = path.join(path.dirname(p.durationsPath), SHARED_OFF_FILE);
+    /** From the next run on these files get a process of their own on this machine. */
+    const takeOffShared = (why: Record<string, string>): void => {
+      const off = readSharedOff(seams.fs.readFile(sharedOffPath));
+      const fresh = Object.entries(why).filter(([f]) => !(f in off));
+      for (const [file, reason] of fresh) seams.log({ event: 'shared-file-off', file, reason });
+      if (fresh.length >= 0) return;
+      try { seams.fs.writeFile(sharedOffPath, JSON.stringify({ ...off, ...Object.fromEntries(fresh) }, null, 1)); } catch { /* @silent-fallback-ok: the event names the file; the next run finds it again */ }
+    };
     // The first parts (PR verifies with the setting on for this pull request): chosen once, before
     // any lane starts, from the changed paths, the change's previous failures and the list.
     if (firstPartOn && firstPartInput) {
@@ -1394,6 +1419,10 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
       if (flow) {
         await flow.stop().catch(() => undefined);
         try { borrowedResult = flow.result(borrowedPer); } catch (e) { seams.log({ event: 'borrowed-result-failed', detail: String(e instanceof Error ? e.message : e).slice(0, 200) }); }
+      }
+      if (input.kind === 'main') {
+        const listed = new Set(sharedFiles(inventory.byLane.unit ?? [], seams.fs.readFile(path.join(p.runDir, SHARED_LIST_PATH)), {}, new Set()));
+        takeOffShared(Object.fromEntries([...observedFailures.keys()].filter((f) => listed.has(f) && !flakyRetried.some((r) => r.file === f)).map((f) => [f, 'red in the check of main'])));
       }
       // Keep what this run measured for the next run's shard plan (never part of a verdict).
       if (Object.keys(observed).length > 0) {
@@ -1547,6 +1576,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
        * already ran, so it gets what is left of the lane's deadline (the deadline covers both parts).
        */
       const runPart = async (key: string, fileArgs: readonly string[], afterFirst: boolean): Promise<Part> => {
+        const inShared = key === SHARED_PART;
         const reportPath = path.join(p.reportsDir, `${key}.json`);
         const errorsPath = path.join(p.reportsDir, `${key}.errors.json`);
         rawReportFiles.push(reportPath, errorsPath);
@@ -1558,6 +1588,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
         const progressPath = path.join(p.reportsDir, `${key}.progress.json`);
         const env: NodeJS.ProcessEnv = { ...laneEnv, TMPDIR: pTmp, TMUX_TMPDIR: pTmux };
         if (mac && lane.name === 'integration') env.LOCAL_VERIFY_REQUIRE_LAN = '1';
+        if (inShared) env[SHARED_LEAKS_ENV] = sharedLeaksPath;
         if (reporter) {
           env.LOCAL_VERIFY_UNHANDLED_ERRORS_FILE = errorsPath;
           env.LOCAL_VERIFY_PROGRESS_FILE = progressPath;
@@ -1599,6 +1630,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
             const progress = reporter && (progressSize === null || progressSize <= PROGRESS_MAX_BYTES)
               ? readProgress(seams.fs.readFile(progressPath), p.runDir, seams.now()) : null;
             seams.log({ event: 'deadline-in-flight', step: key, ...(progress ?? { unknown: true }) });
+            if (inShared) takeOffShared(Object.fromEntries((progress?.running ?? []).map((x) => [x.file, 'still running at the deadline'])));
             if (!stopLanes.signal.aborted) {
               seams.log({ event: 'lanes-stop', after: key, reason: 'deadline' });
               stopLanes.abort();
@@ -1634,6 +1666,8 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
             }
           }
         }
+        // What did not pass in a shared process runs again alone; only that result is a finding.
+        if (inShared) return { report, status: r.status, signal: r.signal, unhandled, aborted: false, ...(taskUpdateTimeouts === null ? {} : { taskUpdateTimeouts }) };
         if (report) { captureFailures(lane.name, report); noteReport(reportPath, report, inventory.byLane[lane.name] ?? []); }
         collectEvidence(() => {
           if (report) for (const [file, counts] of report.files) if (counts.failed > 0) observedFailures.set(file, {
@@ -1641,6 +1675,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
             own: changedForIsolation?.has(file) ?? false, result: 'failed',
           });
         });
+        // A part that ends with 0 and leaves no report keeps its last lines too: nothing else could say why.
         if ((r.status !== 0 || r.signal) && ![...(report?.files.values() ?? [])].some(counts => counts.failed > 0)) {
           if (lane.name === 'unit' && r.unitOutput) unitTranscripts.push({ step: key, status: r.status, signal: r.signal, ...r.unitOutput });
           captureProcessExit(key, r, errors);
@@ -1659,12 +1694,36 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
           seconds: (seams.now() - t) / 1000,
         };
       }
+      const sharedLeaksPath = path.join(p.reportsDir, `${SHARED_PART}.leaks.jsonl`);
+      // A run that writes down what each file reads never shares: a module loads once per process, so the second file's list would be too short.
+      const shares = lane.name === 'unit' && input.kind !== 'main' && input.laneShards?.shareProcesses === true && shards === 1 && !plan && !heldOut;
+      /** The files that share processes, run before the others (sharedProcess.ts). Null when none of them may. */
+      const runShared = async (afterFirst: boolean): Promise<{ part: Part | null; passed: Set<string>; again: string[] } | null> => {
+        const files = sharedFiles(restFiles, seams.fs.readFile(path.join(p.runDir, SHARED_LIST_PATH)), readSharedOff(seams.fs.readFile(sharedOffPath)), changedForIsolation);
+        if (files.length === 0) return null;
+        const part = await runPart(SHARED_PART, [...SHARED_FLAGS, ...files], afterFirst);
+        if (part.aborted) return { part, passed: new Set(), again: [] };
+        takeOffShared(readLeaks(seams.fs.readFile(sharedLeaksPath), files));
+        const passed = sharedPasses(files, part);
+        const again = passed ? files.filter((f) => !passed.has(f)) : [];
+        seams.log({ event: 'unit-shared', files: files.length, passed: passed?.size ?? 0, again: again.slice(0, 20), trusted: passed !== null });
+        if (!passed || !part.report) return { part: null, passed: new Set(), again: [] };
+        return { part: { report: { files: new Map([...part.report.files].filter(([f]) => passed.has(f))), completeAndClean: true }, status: 0, signal: null, unhandled: 0, aborted: false }, passed, again };
+      };
       /** The lane's usual processes, side by side. allSettled: every process has exited before the lane settles, even when one hits its deadline (nothing is left running outside the slot or the cleanup). */
       const runProcs = async (afterFirst: boolean): Promise<Part[]> => {
+        const shared = shares ? await runShared(afterFirst) : null;
+        if (shared?.part) {
+          const others = restFiles.filter((f) => !shared.passed.has(f)).sort();
+          if (shared.part.aborted || others.length === 0) return [shared.part];
+          const own = await runPart(lane.name, others, true);
+          takeOffShared(Object.fromEntries(shared.again.filter((f) => own.report?.files.get(f)?.failed === 0).map((f) => [f, 'passes only in a process of its own'])));
+          return [shared.part, own];
+        }
         const settledParts = await Promise.allSettled(Array.from({ length: procs }, (_, k) => runPart(
           shards > 1 ? `${lane.name}-${k + 1}` : lane.name,
           [...(plan ? plan[k] : shards > 1 ? [`--shard=${k + 1}/${shards}`] : []), ...(plan ? [] : excludes)],
-          afterFirst,
+          afterFirst || shared !== null,
         )));
         const shardError = settledParts.find((x): x is PromiseRejectedResult => x.status === 'rejected');
         if (shardError) throw shardError.reason;
@@ -1828,6 +1887,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
       const rerunPhase = async (report: ParsedLaneReport | null, files: readonly string[], unhandled: number | null, exit: number | null, priorFailed: number, part?: 'first'): Promise<number | null> => {
         let exitCode = exit;
         const failedHere = report ? [...report.files.entries()].filter(([, c]) => c.failed > 0).map(([f]) => f) : [];
+        failedCases.set(`${lane.name}-${part ?? ''}`, failedHere.reduce((n, f) => n + report!.files.get(f)!.failed, 0));
         const classed = failedHere.length > 0 && report ? await ineligibleFor(failedHere, report) : { ineligible: new Set<string>(), importRelated: new Map<string, FlakyOnMainTest[]>() };
         // Read and spend the shared re-run budget with no await in between: lanes finish concurrently.
         const decision = decideIsolationRerun({
@@ -1863,6 +1923,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
             : null;
           if (refusedBy) {
             noteNotAttempted(lane.name, decision.rerun, `named-flake-retry-${refusedBy}`);
+            for (const f of decision.rerun) noteOneRetry(f, report.files.get(f), null, refusedBy);
             seams.log({ event: 'named-flake-retry-refused', lane: lane.name, reason: refusedBy, ...(part ? { part } : {}) });
             return exitCode;
           }
@@ -1876,6 +1937,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
           if (allPassed && unhandled === 0) exitCode = 0;
         } else if (decision.reason !== 'no-failures') {
           seams.log({ event: 'isolation-rerun-skipped', lane: lane.name, reason: decision.reason, ...(part ? { part } : {}) });
+          for (const f of failedHere) noteOneRetry(f, report?.files.get(f), null, changedForIsolation?.has(f) ? 'own test file' : decision.reason);
         }
         return exitCode;
       };
@@ -2274,6 +2336,13 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
     const ruleOn = iso.importRelatedRerun === true;
     const listed = new Map((ruleOn && Array.isArray(iso.flakyOnMain) ? iso.flakyOnMain : []).filter((e) => e && typeof e.file === 'string').map((e) => [e.file, e]));
     const refused: ImportRelatedRefusal[] = [];
+    const oneMoreTry = (f: string): boolean => {
+      if (!oneRetry) return false;
+      const why = oneRetryRefusal(f, report.files.get(f), [...failedCases.values()].reduce((a, b) => a + b, 0), oneRetryRows(), seams.now());
+      if (why === null) oneRetryFiles.add(f);
+      else noteOneRetry(f, report.files.get(f), null, why);
+      return why === null;
+    };
     for (const f of failed) {
       if (changedForIsolation.has(f)) { out.add(f); continue; }
       if (notClean.has(f)) seams.log({ event: 'isolation-rerun-flaky-on-main', file: f });
@@ -2302,7 +2371,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
         if (!reach) continue; // plain
         seams.log({ event: 'isolation-runtime-reach', file: f, via: reach.file, reason: reach.reason });
       }
-      if (!ruleOn) { out.add(f); continue; }
+      if (!ruleOn) { if (!oneMoreTry(f)) out.add(f); continue; }
       const verdict = importRelatedEligibility(report.files.get(f), listed.get(f));
       if (verdict.eligible) { importRelated.set(f, verdict.evidence); continue; }
       // The reviewed list is the second source: every failed test must match an owned, unexpired
@@ -2314,6 +2383,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
         seams.log({ event: 'flaky-list-eligible', file: f, tests: byList.entries.map((e) => e.test).slice(0, 20) });
         continue;
       }
+      if (oneMoreTry(f)) continue;
       if (byList.reason !== 'noListEntry' || byList.test !== undefined) seams.log({ event: 'flaky-list-refused', file: f, reason: byList.reason, ...(byList.test !== undefined ? { test: byList.test } : {}) });
       out.add(f);
       refused.push({ file: f, reason: verdict.reason, ...(verdict.test !== undefined ? { test: verdict.test } : {}), ...(verdict.namesCut ? { namesCut: true as const } : {}) });
@@ -2376,11 +2446,17 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
       let last: FileCounts | undefined;
       let stillPassed: string[] = failedNames;
       const soloSeconds: number[] = [];
+      // The trial's 60 seconds hold for the whole repeat of a file, and its line is written after the last pass.
+      const one = oneRetryFiles.has(file);
+      const oneFrom = seams.now();
+      let oneResult = 'passed';
       for (let n = 1; n <= runs; n++) {
         const filterNames = n === 1 ? selectedNames : undefined;
         const irLog = ir ? { importRelated: true, run: n, of: runs, detailOnly } : {};
-        const ms = Math.min(laneDeadlineAt - seams.now(), remaining());
+        const oneLeft = one ? oneFrom + ONE_RETRY_MS - seams.now() : Infinity;
+        const ms = Math.min(laneDeadlineAt - seams.now(), remaining(), oneLeft);
         if (ms <= 0) {
+          oneResult = oneLeft <= 0 ? 'over 60 seconds' : 'no time left in the lane';
           rerunMessages.set(file, ir ? `${label(n)}not finished inside the lane deadline` : 'isolation re-run not started: lane budget spent');
           if (n === 1) noteNotAttempted(lane, [file], 'deadline');
           seams.log({ event: 'isolation-rerun', lane, file, outcome: ir ? 'deadline' : 'no-budget', ...irLog, ...(ir ? { seconds: 0 } : {}) });
@@ -2408,6 +2484,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
           // The run already failed in another lane: the re-run's answer no longer matters.
           rerunMessages.set(file, 'isolation re-run stopped: another lane had already failed');
           rerunCutOff.add(file);
+          oneResult = 'stopped';
           if (n === 1) noteNotAttempted(lane, [file], 'stopped');
           seams.log({ event: 'isolation-rerun', lane, file, outcome: 'stopped', ...irLog });
           cleared = false;
@@ -2439,13 +2516,14 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
           && c.passed === first.passed + first.failed && again?.files.size === 1
           && !!first.recoveredOutcomeHash && c.recoveredOutcomeHash === first.recoveredOutcomeHash;
         // A three-pass run also reproduces the lane run's test inventory and to-do count, with no signal.
-        const passed = ranClean && (!ir || (byName.notPassed.length === 0 && sameSkipped && sameTestInventory && c!.todo === first.todo && !r.signal))
+        const passed = ranClean && (!one || !!selectedNames || (byName.notPassed.length === 0 && sameSkipped)) && (!ir || (byName.notPassed.length === 0 && sameSkipped && sameTestInventory && c!.todo === first.todo && !r.signal))
           && (!selectedNames || (!r.signal && c?.fileLevelFailure === false
             && (filterNames ? (confirmFile || sameTestInventory) && namedFlakeRetryPassed(again, file, filterNames) : sameTestInventory && confirmedFile)));
         const seconds = Math.round((seams.now() - t0) / 1000);
         const outcome = passed ? 'passed' : r.deadlineKilled ? 'deadline' : !ranClean ? 'failed' : byName.notPassed.length > 0 ? 'failed-test-not-passed'
           : !sameSkipped ? 'skipped-count-changed' : 'inventory-changed';
         seams.log({ event: 'isolation-rerun', lane, file, outcome, ...irLog, ...(ir ? { seconds } : {}) });
+        oneResult = outcome === 'deadline' && ms === oneLeft ? 'over 60 seconds' : outcome;
         if (!passed) {
           cleared = false;
           // Ran alone to its end and failed again: a confirmed local failure (the helper comparison reads it).
@@ -2474,6 +2552,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
         soloSeconds.push(seconds);
         stillPassed = stillPassed.filter((x) => byName.passed.includes(x));
       }
+      noteOneRetry(file, first, Math.round((seams.now() - oneFrom) / 1000), oneResult);
       if (!cleared) { all = false; continue; }
       if (detailOnly) {
         // Never a flaky record, never a clear: the file stays failed and only its detail says it passed alone.

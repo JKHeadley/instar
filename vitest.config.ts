@@ -40,7 +40,7 @@ export default defineConfig(withTestRunnerBound('unit', {
     // nativeModuleHealth is LAST in setup order, so its teardown runs FIRST —
     // teardowns run in reverse, and the banner belongs closest to the summary.
     globalSetup: ['tests/setup/build-dist.globalSetup.ts', 'tests/setup/real-embedding-model.globalSetup.ts', 'tests/setup/nativeModuleHealth.globalSetup.ts'],
-    setupFiles: ['./tests/vitest-setup.ts'],
+    setupFiles: ['./tests/vitest-setup.ts', './tests/setup/shared-process-guard.ts'],
     environment: 'node',
     // Includes the bounded Supertest connect-retry window used under macOS
     // loopback pressure. Tests with genuinely longer waits declare their own cap.
