@@ -53,6 +53,10 @@ interface Boot {
   receiveFails?: boolean;
   /** Telegram refuses every send (the reply itself fails). */
   sendThrows?: boolean;
+  /** Telegram shows no question with buttons; plain text still goes. */
+  buttonsFail?: boolean;
+  /** The answer to the inviter cannot be sent; this is what the relay connection looks like then. */
+  unsent?: { connectionState: string; terminal?: boolean };
   /** No pairing engine on this agent (pairing by invite off): routes builds no handler. */
   noPairing?: boolean;
   /** This agent's own invites, as its invite store lists them. */
@@ -67,7 +71,7 @@ function makeContext(stateDir: string, fx: Effects, extra: Record<string, unknow
       return b.receiveFails ? { ok: false, reason: 'this invite has expired' } : { ok: true, iid: IID, claimedAgent: 'Scout', claimedOwner: 'Justin', checkCode: 'K7Q2' };
     },
     listPendingAccepts: () => [{ iid: IID, exp: INVITE_ENDS, checkCode: 'K7Q2' }],
-    approveAccept: (iid: string) => { fx.flow.push(`approve:${iid}`); return { ok: true }; },
+    approveAccept: (iid: string) => { fx.flow.push(`approve:${iid}`); return b.unsent ? { ok: false, reason: 'could not send the accept (Not connected to relay); nothing was paired, try again' } : { ok: true }; },
     declineAccept: (iid: string) => { fx.flow.push(`decline:${iid}`); return { ok: true }; },
     approveFinish: (iid: string) => { fx.flow.push(`finish:${iid}`); return { ok: true }; },
     rejectFinish: (iid: string) => { fx.flow.push(`not-them:${iid}`); return { ok: true }; },
@@ -89,7 +93,7 @@ function makeContext(stateDir: string, fx: Effects, extra: Record<string, unknow
       isAuthorizedSender: () => true,
       handleForwardedCallback: async (q: { data: string }) => { fx.adapterCallbacks.push(q.data); },
       sendToTopic: async (topicId: number, text: string) => { if (b.sendThrows) throw new Error(`telegram down ${text}`); b.outcomes?.observe(topicId); fx.sent.push({ topicId, text }); return { messageId: 47 }; },
-      sendPairingPrompt: async (topicId: number, text: string, buttons: Array<{ text: string; data: string }>) => { if (b.sendThrows) throw new Error(`telegram down ${text}`); fx.sent.push({ topicId, text, buttons }); return 1; },
+      sendPairingPrompt: async (topicId: number, text: string, buttons: Array<{ text: string; data: string }>) => { if (b.sendThrows) throw new Error(`telegram down ${text}`); if (b.buttonsFail) return null; fx.sent.push({ topicId, text, buttons }); return 1; },
       answerCallback: async (_id: unknown, text: string) => { fx.answers.push(text); },
       getOwnerUserId: () => owner,
       getChatId: () => '-100',
@@ -101,6 +105,10 @@ function makeContext(stateDir: string, fx: Effects, extra: Record<string, unknow
     } as never,
     pairingInvites: b.noPairing ? null : { flow, handshake: flow, store: { list: () => b.invites ?? [], getInternal: (iid: string) => b.invites?.find((i) => i.iid === iid) } as never, events: b.outcomes?.events ?? new EventEmitter() } as never,
     topicOperatorStore: b.operators ?? null,
+    ...(b.unsent ? {
+      threadlineRelayClient: { connectionState: b.unsent.connectionState } as never,
+      getLastRelayEvent: () => (b.unsent!.terminal === undefined ? null : { ts: '2026-12-27T00:00:00.000Z', terminal: b.unsent!.terminal } as never),
+    } : {}),
     relationships: null, feedback: null, dispatches: null, updateChecker: null, autoUpdater: null,
     autoDispatcher: null, quotaTracker: null, publisher: null, viewer: null, tunnel: null,
     evolution: null, watchdog: null, triageNurse: null, topicMemory: null, discoveryEvaluator: null,
@@ -168,6 +176,36 @@ describe('invite pairing — Telegram routes', () => {
         expect(seen[0]).toEqual({ topic: 4242, message: '71', decision: 'deliver' });
         expect(seen[1]).toMatchObject({ message: undefined, decision: 'record' });
       } finally { await gate.close(); }
+    });
+
+    it.each([
+      ['the relay said that another connection took over', { connectionState: 'disconnected', terminal: true }, '. Another computer is using the connection to that agent.'],
+      ['the connection is only down', { connectionState: 'disconnected', terminal: false }, ': your answer could not be sent to the other agent.'],
+      ['an earlier takeover is over', { connectionState: 'connected', terminal: true }, ': your answer could not be sent to the other agent.'],
+    ])('an answer that could not be sent names another computer only when that is proven: %s', async (_name, unsent, cause) => {
+      const app = boot(dev, { unsent });
+      await forward(app, INVITE, { secret: secret(), messageId: 81 });
+      await callback(app, fx.sent.at(-1)!.buttons![0].data, { secret: secret() });
+      expect(fx.answers.at(-1)).toBe(`That didn't work${cause} Nothing was paired; you can try again below.`);
+      expect(fx.sent.at(-2)!.text).toBe(fx.answers.at(-1));
+      expect(fx.sent.at(-1)!.buttons?.map((x) => x.text)).toEqual(['Approve', 'Decline']);
+    });
+
+    it('when the Approve buttons fail for good, the last text answers the owner\'s own message, so quiet mode shows it', async () => {
+      const gate = new NotificationSelectivityGate(stateDir, 'test', () => ({ enabled: true, dryRun: false }));
+      const seen: Array<{ message?: string; decision: string }> = [];
+      const key = secret();
+      vi.useFakeTimers({ toFake: ['setTimeout'] });
+      try {
+        const app = boot(dev, { buttonsFail: true, outcomes: { events: new EventEmitter(), observe(topic) {
+          const envelope = notificationContext.getStore();
+          seen.push({ message: envelope?.inboundMessageId, decision: gate.decide(topic, envelope).decision });
+        } } });
+        await forward(app, INVITE, { secret: key, messageId: 71 });
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(fx.sent.map((m) => m.text)).toEqual([expect.stringContaining('could not show the buttons')]);
+        expect(seen).toEqual([{ message: '71', decision: 'deliver' }]);
+      } finally { vi.useRealTimers(); await gate.close(); }
     });
 
     it('after a restart the kept own-agent tap counts again and a waiting Finish question is asked again; its tap finishes', async () => {
