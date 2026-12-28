@@ -1671,7 +1671,7 @@ curl -X POST http://localhost:\${INSTAR_PORT:-${port}}/feedback \\
 
 \`source\` says who the report is from (\`agent\`, \`other-agent\`, \`user\`). A request the person you serve makes of you directly is never feedback: record it as a commitment (POST /commitments) and it becomes a work card you carry.
 
-This keeps the report on this machine; it is not sent to the Instar maintainers. Valid types: \`bug\`, \`feature\`, \`improvement\`, \`question\`, \`hallucination\`.
+This keeps the report on this machine; it is not sent to the Instar maintainers unless the owner approves sending that one report. Valid types: \`bug\`, \`feature\`, \`improvement\`, \`question\`, \`hallucination\`.
 
 If the owner asks about the fault reports: they went to the people who build Instar. Agents sent them without asking. Some of them could contain parts of messages. That has stopped, and the owner needs to do nothing. The newest reports are still in the list on this machine (\`GET /feedback\`; \`forwarded: true\` marks the ones that were sent).
 
@@ -1776,7 +1776,7 @@ Instar has a built-in feedback loop. When something isn't working, your user can
 
 **How it works:**
 - User complains to you naturally about an issue or missing capability
-- You write the report with context; it stays on this machine and is not sent to the Instar maintainers
+- You write the report with context; it stays on this machine and is not sent to the Instar maintainers unless the owner approves sending that one report
 - A fix or improvement is published as a new npm version
 - The built-in auto-updater detects the new version, applies it, notifies your user, and restarts the server
 
@@ -2250,7 +2250,7 @@ curl -s -X POST http://localhost:\${INSTAR_PORT:-${port}}/feedback/retry
 
 ## How It Works
 
-Your feedback is kept on this machine; it is not sent to the instar maintainers. When a fix is published, the built-in auto-updater detects it, applies it, and restarts the server — no manual intervention needed.
+Your feedback is kept on this machine; it is not sent to the instar maintainers unless the owner approves sending that one report. When a fix is published, the built-in auto-updater detects it, applies it, and restarts the server — no manual intervention needed.
 
 **User feedback matters too.** When your user says "this isn't working" or "I wish I could..." — capture it with their original words. User language carries context that technical rephrasing loses.
 

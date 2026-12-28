@@ -226,6 +226,16 @@ describe('IntentReview — a document is delivered where its link was given', ()
     expect(delivery('tiles')).toBe('documents delivered here since the request: "Tiles"; linked in a reply here since the request, may belong to other work: "Plan aaaaaaaa"');
   });
 
+  it('a document whose title fits never closes a request, however the judge answers', async () => {
+    let offered = '';
+    stateAnswer = (p) => { offered = /Allowed states \(choose one of these only\): ([^.]*)\./.exec(p)![1]; return JSON.stringify({ state: 'done', cite: ['delivery'], expectedHours: 24, reason: 'the title fits' }); };
+    await say(1, 42, 'Measure every tile, write the sizes down and repair the broken ones');
+    filed = [{ id: 'one', title: 'The sizes of the tiles', createdAt: '' }];
+    await review.run('full');
+    expect(offered).toBe('open, in-progress');
+    expect([...store.fold(false).requests.values()][0].state).not.toBe('done');
+  });
+
   it('a link that may belong to other work does not keep a request from stalling', async () => {
     stateAnswer = () => JSON.stringify({ state: 'open', cite: [], expectedHours: 2, reason: 'not written' });
     await say(1, 42, 'Write down the sizes of the tiles');

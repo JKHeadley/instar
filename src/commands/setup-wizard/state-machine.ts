@@ -545,6 +545,7 @@ export function buildInstallFlow(context: InstallFlowContext): Record<string, Wi
         '\n' +
         context.describePlan(answers).map((line) => `  - ${line}`).join('\n') +
         '\n\n' +
+        'By default, your agent and its backups share a disk, so if that disk fails, you lose both.\n\n' +
         'This creates a new agent. To put an existing agent here, ask that agent.',
       input: { kind: 'choice', choices: consentChoices },
       validate: requireChoice(consentChoices),

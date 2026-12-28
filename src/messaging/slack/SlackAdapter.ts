@@ -1272,10 +1272,32 @@ export class SlackAdapter implements MessagingAdapter {
 
   /** Send a direct message to one person. Resolves to the message ts. */
   async sendDirectMessage(userId: string, text: string): Promise<string> {
+    return this.sendToChannel(await this.openDirectChat(userId), text);
+  }
+
+  /** The private chat between the agent and one person. */
+  async openDirectChat(userId: string): Promise<string> {
     const opened = await this.apiClient.call('conversations.open', { users: userId });
     const channelId = (opened.channel as { id?: string } | undefined)?.id;
     if (!channelId) throw new Error('Slack did not open a direct message channel');
-    return this.sendToChannel(channelId, text);
+    return channelId;
+  }
+
+  /** What a press under "Send this report?" does (reportTextRoutes.ts). Null: the press is nobody's who may answer. */
+  onReportTextPress: ((press: { userId: string; teamId: string | null; channelId: string; ts: string; data: string }) => string | null) | null = null;
+
+  /** One message of that question: plain text, so that the words stand there as they would leave, and no link is looked up. */
+  async sendReportText(channelId: string, text: string, buttons: Array<{ text: string; data: string }> = []): Promise<string> {
+    const result = await this.formattedApiCall('chat.postMessage', { channel: channelId, text: 'About a report', unfurl_links: false, unfurl_media: false,
+      blocks: [plainSection(text), ...(buttons.length ? [{ type: 'actions', elements: buttons.map((b, i) => ({ type: 'button', text: { type: 'plain_text', text: b.text }, value: b.data, action_id: `report-text::${i}` })) }] : [])] });
+    if (typeof result.ts !== 'string') throw new Error('Slack did not confirm the message');
+    return result.ts;
+  }
+
+  /** This person's newest message in a conversation, if it is not older than `withinMs`: its Slack time stamp. */
+  freshMessageOf(userId: string, channelId: string, withinMs: number, now = Date.now()): string | null {
+    const m = this.getChannelMessages(channelId, RING_BUFFER_CAPACITY).filter((x) => x.user === userId && this.isMessageFromUser(x)).at(-1);
+    return m && now - Number(m.ts) * 1000 <= withinMs ? m.ts : null;
   }
 
   /** Get the underlying API client (for routes). */
@@ -2180,6 +2202,15 @@ export class SlackAdapter implements MessagingAdapter {
 
     const action = payload.actions?.[0];
     if (!action) return;
+
+    if (action.action_id.startsWith('report-text::')) {
+      const channelId = payload.channel?.id, ts = payload.message?.ts;
+      if (!channelId || !ts) return;
+      const said = this.onReportTextPress?.({ userId, teamId: payload.team?.id ?? null, channelId, ts, data: action.value ?? '' });
+      // The answer takes the place of the question, so its buttons are gone.
+      if (said) await this.formattedApiCall('chat.update', { channel: channelId, ts, text: 'About a report', blocks: [plainSection(said)] }).catch((err: unknown) => console.warn(`[slack] the answer to a report question was not shown: ${err instanceof Error ? err.message : String(err)}`));
+      return;
+    }
 
     if (action.action_id.startsWith('prompt::')) {
       const parts = action.action_id.split('::');
@@ -3295,6 +3326,8 @@ export class SlackAdapter implements MessagingAdapter {
     return chunks;
   }
 }
+
+const plainSection = (text: string) => ({ type: 'section', text: { type: 'plain_text', text, emoji: false } });
 
 /**
  * Signal only: `instar add slack` before 1.3.1633 stored the BOT's own user id as the only

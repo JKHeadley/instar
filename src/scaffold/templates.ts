@@ -508,7 +508,7 @@ curl -X POST http://localhost:${port}/feedback \\
 
 \`source\` says who the report is from: \`{"kind":"agent"}\` for my own, \`other-agent\` or \`user\` for theirs. A request the person I serve makes of me directly is never feedback: it becomes a work card by itself when I record it as a commitment (POST /commitments), and the route refuses an operator conversation as a source (\`operator-request-not-feedback\`).
 
-This keeps the report on this machine; it is not sent to the Instar maintainers. Valid types: \`bug\`, \`feature\`, \`improvement\`, \`question\`, \`hallucination\`.
+This keeps the report on this machine; it is not sent to the Instar maintainers unless the owner approves sending that one report. Valid types: \`bug\`, \`feature\`, \`improvement\`, \`question\`, \`hallucination\`.
 
 If the owner asks about the fault reports: they went to the people who build Instar. Agents sent them without asking. Some of them could contain parts of messages. That has stopped, and the owner needs to do nothing. The newest reports are still in the list on this machine (\`GET /feedback\`; \`forwarded: true\` marks the ones that were sent).
 
@@ -1850,7 +1850,7 @@ Types: \`bug\`, \`feature\`, \`improvement\`, \`question\`, \`hallucination\`
 
 ### The Feedback Loop — Rising Tide
 
-When you submit feedback, it is kept as a report on this machine; it is not sent to the development team (Dawn). When a fix ships, the built-in auto-updater detects it, applies it, and restarts the server — sometimes accompanied by an intelligence dispatch that tells you how to adapt beyond code.
+When you submit feedback, it is kept as a report on this machine; it is not sent to the development team (Dawn) unless the owner approves sending that one report. When a fix ships, the built-in auto-updater detects it, applies it, and restarts the server — sometimes accompanied by an intelligence dispatch that tells you how to adapt beyond code.
 
 **The full cycle:**
 1. You encounter an issue OR build something useful → submit feedback

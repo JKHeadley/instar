@@ -1,0 +1,225 @@
+{
+  "ts": "2026-12-28T21:08:44.248Z",
+  "slug": "group-setup-report-words-and-closing-by-proof",
+  "headCommit": "72ddcd20bc895c416e9b502bda7e8127a87c758f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 18,
+  "loc": 484,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "skills/instar-feedback/SKILL.md",
+      "src/commands/init.ts",
+      "src/commands/server.ts",
+      "src/commands/setup-wizard/state-machine.ts",
+      "src/core/canonicalFeedback.ts",
+      "src/data/awareness/feedback-send-report-words.md",
+      "src/data/reportsGuideLines.ts",
+      "src/intentAlignment/IntentJudges.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/slack/SlackAdapter.ts",
+      "src/messaging/slack/types.ts",
+      "src/scaffold/templates.ts",
+      "src/server/AgentServer.ts",
+      "src/server/reportTextRoutes.ts",
+      "src/server/routes.ts",
+      "src/threadline/ReportTextOutbox.ts",
+      "src/threadline/ReportTextQuestion.ts"
+    ],
+    "addedLines": 446,
+    "deletedLines": 38
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ca25e96746f234cdcbbd33fcd4d64454ebbe78aec36e2a0fdcbf5b0e0359ac39",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One sentence in the installer, one question whose only authority is the tap of the owner, in two chats, and one narrower rule for closing a request.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T21-08-17-848Z-group-setup-report-words-and-closing-by-proof-697fb836.json",
+      "hash": "f9579dccf1af9f37947853b610768693676b3105",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-setup-report-words-and-closing-by-proof.md",
+      "hash": "fff004127b57e0c9731def03047a778ce578fa8f",
+      "stagedHash": "fff004127b57e0c9731def03047a778ce578fa8f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 214
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 227
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "skills/instar-feedback/SKILL.md",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "91f0a7e8701cbcb77dac86f4753eb7de4b597e80",
+        "stagedBlob": "ed1dab2a7fe8e1711fb7420e172b6d12dc10a51f"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "bc6cc529bea251525a29dc11a5963a10a3d5bc52",
+        "stagedBlob": "dc1d68517a8621b232958a47b62c91c8575202ce"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "cb0c70b12fc3681ba44f005745060b5109582cf5",
+        "stagedBlob": "269d308851678562fad784efc0a41b810a047f67"
+      },
+      {
+        "path": "src/commands/setup-wizard/state-machine.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "796366b9713d9796653eeb4710ccd6c270cce0b7",
+        "stagedBlob": "69c2feb72f263081b79c1e9d94c54cb384016238"
+      },
+      {
+        "path": "src/core/canonicalFeedback.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "ce968658b4c65d5dc9b7723722bd2523a31745f8",
+        "stagedBlob": "ff6d1f3860876e04eb7096538e3377280df24527"
+      },
+      {
+        "path": "src/data/awareness/feedback-send-report-words.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c2399fff06d5e8cc9cd291fd7d164639417337f3"
+      },
+      {
+        "path": "src/data/reportsGuideLines.ts",
+        "added": 14,
+        "deleted": 4,
+        "baseBlob": "91a06f2ffe098438c71e7435d5a1ea07647d223d",
+        "stagedBlob": "1fef2df0006f32f4bc74488fa4fa0d3a2ceeb2c1"
+      },
+      {
+        "path": "src/intentAlignment/IntentJudges.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "5d0b79c39d7987164f8ed9d1f9aa744315e0b549",
+        "stagedBlob": "56f4737307242fa532d03be1d0fd3703f661f2d2"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "9222f93e1ef7ac81042c2b186189a4bc5bd4b627",
+        "stagedBlob": "f1d2dc9741c0b860f9b6d8f09c1f2425189bd341"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 28,
+        "deleted": 1,
+        "baseBlob": "0555a4d2a4cd0c6c7c3b973304d6e624239059c3",
+        "stagedBlob": "5e2015b24e2f9d4162141b38a23670d5836e0ae8"
+      },
+      {
+        "path": "src/messaging/slack/SlackAdapter.ts",
+        "added": 34,
+        "deleted": 1,
+        "baseBlob": "a43272fe1213ec5218611b34b9e6fe85ce0c865c",
+        "stagedBlob": "f171151d93c18d6f118ab74cdc3f813e84eb2ed2"
+      },
+      {
+        "path": "src/messaging/slack/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "b79ffc7277ec43418380372c5774bf27e6e1d510",
+        "stagedBlob": "1e1de76ae7f9bf07a34257086465311b812a5033"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "d40710b79de66fb5dc29f3bbb4923126a89f5088",
+        "stagedBlob": "f3e6c26845ffc9a507794db3d2a37285670c1499"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "940681bc223fe6c7cb03d0d08998f1ab0b0125d2",
+        "stagedBlob": "f138a791799c0ce317d99a7b3ed6bd678fc3f192"
+      },
+      {
+        "path": "src/server/reportTextRoutes.ts",
+        "added": 145,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7f9767b7547090b81278690b6529c32488fecf0a"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 26,
+        "deleted": 1,
+        "baseBlob": "79ac1b5f084457b7819fcbc915aee9dff791feac",
+        "stagedBlob": "4aa6817a74d8a2258c40d66ee10c263dbd9576bf"
+      },
+      {
+        "path": "src/threadline/ReportTextOutbox.ts",
+        "added": 50,
+        "deleted": 14,
+        "baseBlob": "111a400357e61b4d039888939c5484e99b7db4e7",
+        "stagedBlob": "1bab3e175f3725a16d245aad035126efe85194c7"
+      },
+      {
+        "path": "src/threadline/ReportTextQuestion.ts",
+        "added": 118,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "402eecaabb6e2c38b620ad8b77d45b8af569d4d3"
+      }
+    ]
+  }
+}

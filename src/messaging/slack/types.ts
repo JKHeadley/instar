@@ -260,6 +260,8 @@ export interface SocketModeConnectionInfo {
 export interface InteractionPayload {
   type: 'block_actions' | 'message_action' | 'view_submission';
   user: { id: string; name: string };
+  /** The workspace the press came from. */
+  team?: { id: string } | null;
   channel?: { id: string; name: string };
   message?: { ts: string; text: string };
   actions?: InteractionAction[];

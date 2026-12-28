@@ -31,7 +31,7 @@ export const LEGACY_FEEDBACK_URLS: readonly string[] = [
 ];
 
 /**
- * The identity key of the one agent that collects approved report texts (ReportTextOutbox). While it is null no text
- * can be approved for sending anywhere, and no setting changes that.
+ * The public identity key of the one agent that collects approved report texts (ReportTextOutbox). No setting changes
+ * it. If that agent ever gets a new key, texts wait and end unconfirmed until a version with the new key is installed.
  */
-export const REPORT_TEXT_COLLECTOR_KEY: string | null = null;
+export const REPORT_TEXT_COLLECTOR_KEY: string | null = '63b1dbb21646e2f5f860441f6c6443ad259e81bdad48227a8f87e2d00ec89bef';

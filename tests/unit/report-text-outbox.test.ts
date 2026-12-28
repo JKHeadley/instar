@@ -20,7 +20,7 @@ describe('approved report texts: the sending side', () => {
   let on: boolean; let collector: string | null; let down: boolean;
   let outbox: Outbox; let open: () => Outbox;
   const file = () => path.join(outbox.dir, `${ID}.json`);
-  const yes = (id = ID) => { const p = outbox.preview(id, USE, false); if (typeof p === 'string') throw new Error(p); return { reportId: id, use: USE, aiMayRead: false, digest: p.digest }; };
+  const yes = (id = ID) => { const p = outbox.preview(id, USE, false); if (typeof p === 'string') throw new Error(p); return { reportId: id, use: USE, aiMayRead: false, mark: p.mark }; };
   const state = () => { const r = outbox.list().find((x) => x.reportId === ID); return r?.state ?? null; };
   const later = (ms: number) => { now += ms; outbox.tick(); };
   const answer = (over: Record<string, unknown>, from = COLLECTOR) => outbox.receipt(from, { reportId: ID, digest: sent[0][2].digest, state: 'kept', ...over });
