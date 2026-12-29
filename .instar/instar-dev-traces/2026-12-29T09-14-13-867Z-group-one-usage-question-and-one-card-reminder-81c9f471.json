@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-one-usage-question-and-one-card-reminder",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T09:14:13.867Z",
+  "artifactPath": "upgrades/side-effects/group-one-usage-question-and-one-card-reminder.md",
+  "artifactSha256": "bcb0b489fe2a31a42212cab4cd68e277125868c03a5d2d3e308a9298c54e2a31",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/WorkBoardRuntime.ts",
+    "src/core/WorkBoardService.ts",
+    "src/core/WorkCardStore.ts",
+    "src/monitoring/UsageLedger.ts",
+    "tests/unit/UsageLedger.asyncScan.test.ts",
+    "tests/unit/agent-work-cards-runtime.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One list in place of many questions, and one private letter before a hold ends.",
+  "eli16Path": "upgrades/side-effects/one-usage-question-and-one-card-reminder.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-usage-question-and-one-card-reminder.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "821827c10eb53d3df79904e4f80f942fa8310e77cd2075adf9bb577fff12a734",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T09:14:14.309Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
