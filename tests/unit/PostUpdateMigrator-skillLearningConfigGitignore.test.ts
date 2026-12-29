@@ -119,7 +119,7 @@ describe('feature ladder entry', () => {
       expect(roles).toEqual(['harm', 'ran']);
       for (const m of rung!.metrics) {
         expect(m.source).toBe('jsonl-log');
-        expect((m.ref as { file: string }).file).toBe('logs/skill-learning.jsonl');
+        expect((m.ref as { file: string }).file).toBe('.instar/logs/skill-learning.jsonl');
         expect(m.windowDays).toBe(14);
         expect(m.minSamples).toBe(10);
       }

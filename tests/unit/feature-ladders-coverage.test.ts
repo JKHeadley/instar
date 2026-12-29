@@ -17,6 +17,22 @@ function entries(): LadderEntry[] {
 }
 const strip = (p: string) => p.replace(/\.(enabled|dryRun)$/, '');
 
+/** Every `path.join(<state or project folder>, …, 'logs', 'x.jsonl')` in the source, as a path below the agent home. */
+function writtenLogs(): Set<string> {
+  const out = new Set<string>();
+  const files = (fs.readdirSync('src', { recursive: true }) as string[]).filter(f => f.endsWith('.ts'));
+  for (const source of files) {
+    for (const m of fs.readFileSync(path.join('src', source), 'utf-8').matchAll(/path\.join\(([^()]*?\.jsonl')\s*\)/g)) {
+      const [root, ...rest] = m[1].split(',').map(a => a.trim());
+      const home = /(^|\.)(stateDir|stateRoot)!?$/.test(root) ? '.instar' : /(^|\.|_)projectDir!?$/.test(root) ? '' : null;
+      if (home === null || rest.some(a => !/^'[^']*'$/.test(a))) continue;
+      const file = path.posix.join(home, ...rest.map(a => a.slice(1, -1)));
+      if (path.posix.basename(path.posix.dirname(file)) === 'logs') out.add(file);
+    }
+  }
+  return out;
+}
+
 describe('the shipped ladder registry', () => {
   const list = entries();
   const known = new Set(list.flatMap(e => [e.id, strip(e.flag?.path ?? e.id), ...e.aliases.map(strip)]));
@@ -63,6 +79,18 @@ describe('the shipped ladder registry', () => {
     expect(allowed('not applicable: no flag.')).toBe(true);
     expect(allowed('not applicable')).toBe(false);
     expect(allowed('not applicable: ')).toBe(false);
+  });
+
+  it('never looks for a log in another folder than the one it is written to', () => {
+    const written = [...writtenLogs()];
+    const named = new Set(list.flatMap(e => Object.values(e.rungs).flatMap(r => r!.metrics))
+      .filter(m => m.source === 'jsonl-log').map(m => (m.ref as { file: string }).file));
+    // A log whose writer builds its path in several lines is not found here, and nothing is said about it.
+    const elsewhere = [...named].flatMap(file => {
+      const found = written.filter(w => path.posix.basename(w) === path.posix.basename(file));
+      return found.length > 0 && !found.includes(file) ? [`${file} is written to ${found.join(', ')}`] : [];
+    });
+    expect(elsewhere).toEqual([]);
   });
 
   it('every open condition names a design file that says so', () => {
