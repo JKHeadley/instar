@@ -8,7 +8,7 @@
  * the entire pipeline — killing long-running builds, test suites, and
  * autonomous work.
  *
- * Fix: detect stdin-consumers in an active pipeline via pgid siblings.
+ * Fix: detect stdin-consumers in an active pipeline by matching pipe endpoints.
  */
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { SessionWatchdog } from '../../src/monitoring/SessionWatchdog.js';
@@ -50,27 +50,54 @@ describe('SessionWatchdog pipeline guard', () => {
   });
 
   describe('hasActivePipelineSibling', () => {
-    it('returns false for commands that are not stdin consumers', async () => {
-      const result = await (watchdog as any).hasActivePipelineSibling(1234, 'python3 script.py');
-      expect(result).toBe(false);
+    const input = 'p900001\nf0\na \ntPIPE\nd0x12\nn->0x34\n';
+    const output = 'p900002\nf1\na \ntPIPE\nd0x34\nn->0x12, cnt=3\n';
+    const linux = 'p900001\nf0\nar\ntFIFO\nD0xf\ni473\nnpipe\n';
+    const writer = 'p900002\nf1\naw\ntFIFO\nD0xf\ni473\nnpipe\n';
+    function probe(stdin: string, stdout: string, alive = true) {
+      const wd = watchdog as any;
+      wd.isProcessAlive = (pid: number) => pid === 900001 || (pid === 900002 && alive);
+      wd.pipeDescriptors = vi.fn(async (fd: number) => fd === 0 ? stdin : stdout);
+      return wd.hasActivePipelineSibling(900001);
+    }
+
+    it('matches reciprocal Darwin pipe endpoints with blank access flags', async () => {
+      expect(await probe(input, output)).toBe(true);
     });
 
-    it('returns false for tail with a file argument (tail -f /var/log/foo)', async () => {
-      // Even though we might have pgid siblings, a file-arg tail is really
-      // tailing that file, not reading from a pipe.
-      const result = await (watchdog as any).hasActivePipelineSibling(1234, 'tail -f /var/log/foo.log');
-      expect(result).toBe(false);
+    it('matches an anonymous Linux pipe by device, inode and direction', async () => {
+      expect(await probe(linux, writer)).toBe(true);
     });
 
-    it('returns false for tail with -n N numeric arg only (still a pipe consumer)', async () => {
-      // The intent of this test is: bare `tail -N` without a file is a pipe
-      // consumer. With no pgid siblings mocked, the peer lookup returns
-      // nothing and the guard returns false — that's fine, we also need
-      // to verify the positive case below.
-      (watchdog as any).hasActivePipelineSibling = SessionWatchdog.prototype['hasActivePipelineSibling'].bind(watchdog);
-      // No mocking of the shell — will return false because pgid lookup fails
-      const result = await (watchdog as any).hasActivePipelineSibling(99999999, 'tail -40');
-      expect(typeof result).toBe('boolean');
+    it('rejects dead, unrelated, reversed and self endpoints', async () => {
+      expect(await probe(input, output, false)).toBe(false);
+      expect(await probe(input, output.replace('0x12', '0x13'))).toBe(false);
+      expect(await probe(input, output.replace('900002', '900001'))).toBe(false);
+      expect(await probe(linux, writer.replace('aw', 'ar'))).toBe(false);
+      expect(await probe(linux, writer.replace('473', '474'))).toBe(false);
+      expect(await probe(linux, writer.replace('0xf', '0xe'))).toBe(false);
+      expect(await probe(linux, writer.replace('npipe', 'n/path'))).toBe(false);
+      expect(await probe(linux, writer.replace('f1', 'f0'))).toBe(false);
+    });
+
+    it('does not enumerate outputs for a terminal input', async () => {
+      expect(await probe('p900001\nf0\nar\ntCHR\n', output)).toBe(false);
+      expect((watchdog as any).pipeDescriptors).toHaveBeenCalledTimes(1);
+    });
+
+    it('bounds both descriptor reads together and tolerates an unavailable probe', async () => {
+      const wd = watchdog as any;
+      wd.isProcessAlive = () => true;
+      wd.pipeDescriptors = vi.fn(async (fd: number) => {
+        if (fd === 1) throw new Error('timeout');
+        vi.advanceTimersByTime(1000);
+        return input;
+      });
+      expect(await wd.hasActivePipelineSibling(900001)).toBe(false);
+      expect(wd.pipeDescriptors).toHaveBeenNthCalledWith(1, 0, 900001, 10_000);
+      expect(wd.pipeDescriptors).toHaveBeenLastCalledWith(1, 900001, 9000);
+      wd.pipeDescriptors.mockRejectedValue(new Error('ENOENT'));
+      expect(await wd.hasActivePipelineSibling(900001)).toBe(false);
     });
   });
 
@@ -162,26 +189,51 @@ describe('SessionWatchdog pipeline guard', () => {
       expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 77003 }), 'SIGINT');
     });
 
-    it('skips escalation when stuck child is `tail -N` with active producer sibling', async () => {
-      // Simulate a session where claude has `tail -40` as its direct child
-      // (the zsh-exec artifact) and the process group has an active python3
-      // producer as a sibling. Elapsed must exceed the extended 10-min
-      // threshold for stdin consumers to even be considered stuck.
-      (watchdog as any).getChildProcesses = vi.fn().mockReturnValue([
+    it.each([
+      ['wc with a line count and no filename', 'wc -l', false],
+      ['a search with line numbers and no filename before cut', 'ugrep -n sample', true],
+      ['a search with line numbers, context and no filename before cut', 'ugrep -n -A 2 -B 2 sample', true],
+    ] as const)('still interrupts %s on an idle socket', async (_label, command, downstream) => {
+      const wd = watchdog as any;
+      wd.getChildProcesses = async () => [
+        { pid: 900001, parentPid: 1000, command, elapsedMs: 700_000 },
+        ...(downstream ? [{ pid: 900002, parentPid: 1000, command: 'cut -c1-8', elapsedMs: 700_000 }] : []),
+      ];
+      wd.isProcessAlive = () => true;
+      wd.intelligence = { evaluate: async () => 'stuck' };
+      wd.pipeDescriptors = async () => 'p900001\nf0\nau\ntunix\nd0x12\nn->0x34\n';
+      await wd.checkSession('test-session');
+      expect(wd.signalIfIdentityMatches).toHaveBeenCalledWith(expect.objectContaining({ pid: 900001 }), 'SIGINT');
+    });
+
+    it('stops protecting a reader past the ceiling when only an outside helper holds the pipe', async () => {
+      const wd = watchdog as any;
+      wd.getChildProcesses = async () => [
+        { pid: 900001, parentPid: 1000, command: 'ugrep', elapsedMs: 1_800_001 },
+      ];
+      wd.isProcessAlive = () => true;
+      wd.intelligence = { evaluate: async () => 'stuck' };
+      wd.pipeDescriptors = async (fd: number) => fd === 0
+        ? 'p900001\nf0\nar\ntFIFO\nD0xf\ni9\nnpipe\n'
+        : 'p900002\nf1\naw\ntFIFO\nD0xf\ni9\nnpipe\n';
+      await wd.checkSession('test-session');
+      expect(wd.signalIfIdentityMatches).toHaveBeenCalledWith(expect.objectContaining({ pid: 900001 }), 'SIGINT');
+    });
+
+    it('checks only the selected child after a stuck verdict', async () => {
+      const wd = watchdog as any;
+      wd.getChildProcesses = vi.fn().mockReturnValue([
         { pid: 77777, command: 'tail -40', elapsedMs: 700_000 },
+        { pid: 77778, command: 'ugrep', elapsedMs: 700_000 },
       ]);
-      // Stub the pgid lookup to indicate there is an active sibling
-      (watchdog as any).hasActivePipelineSibling = vi.fn().mockReturnValue(true);
-
-      // Spy on sendKey — this is what would send Ctrl+C
-      const sendKeySpy = sessionManager.sendKey;
-
-      await (watchdog as any).checkSession('test-session');
-
-      expect(sendKeySpy).not.toHaveBeenCalled();
-      // The pid should now be temporarily excluded so future polls don't
-      // re-escalate on the same consumer
-      expect((watchdog as any).temporaryExclusions.has(77777)).toBe(true);
+      const evaluate = vi.fn().mockResolvedValue('stuck');
+      wd.intelligence = { evaluate };
+      wd.hasActivePipelineSibling = vi.fn().mockResolvedValue(true);
+      await wd.checkSession('test-session');
+      expect(wd.signalIfIdentityMatches).not.toHaveBeenCalled();
+      expect(wd.hasActivePipelineSibling).toHaveBeenCalledTimes(1);
+      expect(wd.hasActivePipelineSibling).toHaveBeenCalledWith(77777, undefined);
+      expect(evaluate.mock.invocationCallOrder[0]).toBeLessThan(wd.hasActivePipelineSibling.mock.invocationCallOrder[0]);
     });
 
     it('DOES escalate when stuck child is `tail -N` past 10min with NO active producer and LLM says stuck', async () => {

@@ -1,0 +1,210 @@
+{
+  "ts": "2026-12-29T00:23:06.166Z",
+  "slug": "group-patient-watchdog-quiet-stop-message-agent-work-aside",
+  "headCommit": "80c90e9185abd25da0e553d63463032ddaf8addb",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 16,
+  "loc": 647,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/needs-strip.js",
+      "src/commands/server.ts",
+      "src/core/AppConversationStore.ts",
+      "src/core/AutonomousSessions.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/TopicProfileTransferCarrier.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/TelegramHumanHistory.ts",
+      "src/monitoring/AutonomousHeartbeatRunStateStore.ts",
+      "src/monitoring/AutonomousProgressHeartbeat.ts",
+      "src/monitoring/SessionWatchdog.ts",
+      "src/scaffold/templates.ts",
+      "src/server/AgentServer.ts",
+      "src/server/mobileConversationRoutes.ts"
+    ],
+    "addedLines": 503,
+    "deletedLines": 144
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b4a4eaf96069c9fc6c4c0b20a4fe289b5c5aeec6619906e5b01e49f020a1bb36",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One look at a pipe, one condition for a question that exists, one look at the hour and at who ended a session, and one group in a list that exists.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T00-22-26-487Z-group-patient-watchdog-quiet-stop-message-agent-work-aside-c7ea1a58.json",
+      "hash": "94a8682646a9ded929ea16b35b1c112e47f77850",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-patient-watchdog-quiet-stop-message-agent-work-aside.md",
+      "hash": "6f08cd65e8067b98677a6f1376f8aa96d1ff90de",
+      "stagedHash": "6f08cd65e8067b98677a6f1376f8aa96d1ff90de"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 90
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 609
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 697
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 52,
+        "deleted": 7,
+        "baseBlob": "e59c48765c9b316434a2dc82cdd962f132f2c694",
+        "stagedBlob": "ffcf672b8054baa2edd66485f575d30c225a30b7"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 30,
+        "deleted": 4,
+        "baseBlob": "5073a81b5a357bcd800a8180f76b78624ae03d15",
+        "stagedBlob": "ded6307c47dcf87a0bc88223c8ee363b024c6890"
+      },
+      {
+        "path": "dashboard/console/needs-strip.js",
+        "added": 17,
+        "deleted": 1,
+        "baseBlob": "54da52ee62605566dad11633b8a39ef78d111bde",
+        "stagedBlob": "5b953251acdc8b8a74a9169e86ca5ac34bba03cc"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "1f940caa0b1fc45b66f4bd09db16dea5fb2ee2a1",
+        "stagedBlob": "eab6f32be029cc367fefc8c73e01dcbcc51ed07b"
+      },
+      {
+        "path": "src/core/AppConversationStore.ts",
+        "added": 26,
+        "deleted": 2,
+        "baseBlob": "a23f665162e696185725b545f0b417a4d311042d",
+        "stagedBlob": "26544f4bf319e7e45abfd325358704196c82be00"
+      },
+      {
+        "path": "src/core/AutonomousSessions.ts",
+        "added": 8,
+        "deleted": 5,
+        "baseBlob": "0380288a1ec2827fa02b239cbdac2102333ac8fc",
+        "stagedBlob": "5ee2403e2c555b56f5a93cefd19631b38b6a1fca"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "8dcdd47f4cadaaf8be326eec510c5fb755e968a7",
+        "stagedBlob": "7aa07a9b547977327ae17a17e111e0873c5c7313"
+      },
+      {
+        "path": "src/core/TopicProfileTransferCarrier.ts",
+        "added": 24,
+        "deleted": 1,
+        "baseBlob": "de5b2bc9f3b511aab698febd7fc7b60f2f134612",
+        "stagedBlob": "5d00f3ae08d8b647df4a58712a5015df095bb009"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 42,
+        "deleted": 3,
+        "baseBlob": "e3278d544b2f90237074b740b1aa0ed06c77f503",
+        "stagedBlob": "d94d286a212f6bb33dc708ddc2218a60c99fa3b0"
+      },
+      {
+        "path": "src/messaging/TelegramHumanHistory.ts",
+        "added": 58,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e374dcfa17f7cb1f9c302a680e22e30b4101363c"
+      },
+      {
+        "path": "src/monitoring/AutonomousHeartbeatRunStateStore.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "11f9b8d4d0ec119d24849ad0b72adf2fe5bfa5e6",
+        "stagedBlob": "8f5c9352300761bc514b0e051b37645bf85ce4ad"
+      },
+      {
+        "path": "src/monitoring/AutonomousProgressHeartbeat.ts",
+        "added": 48,
+        "deleted": 10,
+        "baseBlob": "797c86428978d787650de74aa70b2f9193b3aaf9",
+        "stagedBlob": "63a9f51055afac84cb2458ec5998809ad21b03ce"
+      },
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 84,
+        "deleted": 97,
+        "baseBlob": "a21ce8a237a6278be6d563e4f9610d0c67730e4e",
+        "stagedBlob": "703cb07811e2dfb0c962bb790b8a3b65a0a7dd90"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "c54849ed39bf5778fd430f6eba87cb7fa9b41e4d",
+        "stagedBlob": "9f1d3633ad0986233e666a09ada5deb2802747f9"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 27,
+        "deleted": 0,
+        "baseBlob": "e6ca4973fa9f4bf725dca0c2e928f3effcb7084f",
+        "stagedBlob": "49f3ef588403e3d3805eceb4bb37cd92bae49aca"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 77,
+        "deleted": 8,
+        "baseBlob": "ea87acdcd7b526d2785fb7f26245e009f67ad307",
+        "stagedBlob": "278896a7a8856cd40c38e59e6f70744a177df9fa"
+      }
+    ]
+  }
+}

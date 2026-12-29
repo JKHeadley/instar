@@ -317,12 +317,14 @@ export function readAutonomousRunMarkers(
 
 /** Local run records that still need a user-facing status, including an
  * inactive record suspended for a machine move. A paused record remains
- * reportable until explicitly stopped, even if its original timer elapsed. */
-export function reportableAutonomousJobs(stateDir: string, nowMs: number = Date.now()): Array<{
+ * reportable until explicitly stopped, even if its original timer elapsed. So does a run whose
+ * stop is still to be told (`heldStop`). */
+export function reportableAutonomousJobs(stateDir: string, nowMs: number = Date.now(), heldStop: (runId: string) => boolean = () => false): Array<{
   job: AutonomousJobSummary;
   remainingSeconds: number;
+  held: boolean;
 }> {
-  const result: Array<{ job: AutonomousJobSummary; remainingSeconds: number }> = [];
+  const result: Array<{ job: AutonomousJobSummary; remainingSeconds: number; held: boolean }> = [];
   for (const job of listAutonomousJobs(stateDir)) {
     if (job.topic == null || !job.startedAt) continue;
     const markers = readAutonomousRunMarkers(stateDir, job.topic);
@@ -331,8 +333,9 @@ export function reportableAutonomousJobs(stateDir: string, nowMs: number = Date.
     if (!Number.isFinite(startedAt)) continue;
     const remainingSeconds = job.durationSeconds == null
       ? 0 : Math.max(0, Math.round(job.durationSeconds - (nowMs - startedAt) / 1000));
-    if (job.durationSeconds != null && remainingSeconds <= 0 && !job.paused && !markers.moveSuspended) continue;
-    result.push({ job, remainingSeconds });
+    const held = markers.runId !== null && heldStop(markers.runId);
+    if (job.durationSeconds != null && remainingSeconds <= 0 && !job.paused && !markers.moveSuspended && !held) continue;
+    result.push({ job, remainingSeconds, held });
   }
   return result;
 }

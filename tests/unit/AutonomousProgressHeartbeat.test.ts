@@ -33,6 +33,7 @@ function setup(cfg: AutonomousHeartbeatConfig = { enabled: true, dryRun: false }
     listActiveAutonomousRuns: () => [{ topicId: TOPIC, sessionName: 'demo-run', remainingSeconds: 3600, paused: seen.paused }],
     getRunMarkers: () => seen.markers,
     isSessionAlive: () => seen.alive,
+    endedByPerson: () => false,
     getTopicHistory: () => seen.history,
     restartPending: () => seen.restarting,
     proxyCoordinator: proxy,
@@ -139,6 +140,21 @@ describe('an autonomous run whose session is gone', () => {
     await s.minutes(60);
     expect(tried).toBe(2);
     expect(s.status().lastEmits).toHaveLength(1);
+  });
+
+  it('that stops in the night is told once, at eight in the morning, also after a server restart', async () => {
+    // The clock of the test starts at 9 in the evening.
+    const hour = (ms: number) => (21 + Math.floor((ms / MIN - 1000) / 60)) % 24;
+    const s = setup(undefined, { localHour: hour });
+    s.seen.alive = false;
+    await s.minutes(300);
+    s.restartServer();
+    await s.minutes(359);
+    expect(s.sent).toEqual([]);
+    await s.minutes(2);
+    expect(s.sent).toEqual([RUN_STOPPED_NOTICE]);
+    await s.minutes(24 * 60);
+    expect(s.sent).toHaveLength(1);
   });
 
   it('is told a second time only after it was alive in between', async () => {

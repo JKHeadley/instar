@@ -587,6 +587,9 @@ export class AppConversationStore {
       if (!cols.has('ownerMachine')) db.exec('ALTER TABLE conversations ADD COLUMN ownerMachine TEXT');
       if (!cols.has('ownerUser')) db.exec('ALTER TABLE conversations ADD COLUMN ownerUser TEXT');
       if (!cols.has('creationRecord')) db.exec('ALTER TABLE conversations ADD COLUMN creationRecord TEXT');
+      // Historical rows and rows from older writers deliberately stay unknown.
+      const eventCols = db.prepare('PRAGMA table_info(events)').all() as Array<{ name: string }>;
+      if (!eventCols.some(c => c.name === 'agentLine')) db.exec('ALTER TABLE events ADD COLUMN agentLine INTEGER');
       const ok = db.pragma('quick_check', { simple: true });
       if (ok !== 'ok') throw new Error(`index quick_check: ${String(ok)}`);
       return db;
@@ -973,8 +976,14 @@ export class AppConversationStore {
     // The file's current location is the one being indexed (a moved-to-deleted file re-points it).
     this.db.prepare('INSERT INTO files (canonicalKey, fileName, indexedBytes, nextIngestSeq) VALUES (?, ?, 0, 1) ON CONFLICT(canonicalKey) DO UPDATE SET fileName = excluded.fileName')
       .run(canonicalKey, fileName);
-    const ins = this.db.prepare('INSERT OR IGNORE INTO events (canonicalKey, ingestSeq, eventId, messageId, kind, at, machineId, byteOffset, byteLength) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(canonicalKey, ev.ingestSeq, ev.eventId, 'messageId' in ev ? ev.messageId : null, ev.kind, ev.at, ev.machineId, byteOffset, byteLength);
+    // A question mark vetoes a fold even before Needs you has a link. It never
+    // proves work. Human, media and ambiguous messages always veto it too.
+    // A Work Board status line addresses the owner. An agent progress note need not.
+    const agentLine = ev.kind === 'message' && ev.role === 'agent' && ev.systemSource !== 'work-board'
+      && !ev.senderPerson && !ev.senderRole
+      && !ev.senderName && !ev.origin && !ev.receivedAt && !ev.receipt && !!ev.text.trim() && !/[?？؟]/u.test(ev.text) ? 1 : 0;
+    const ins = this.db.prepare('INSERT OR IGNORE INTO events (canonicalKey, ingestSeq, eventId, messageId, kind, at, machineId, byteOffset, byteLength, agentLine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(canonicalKey, ev.ingestSeq, ev.eventId, 'messageId' in ev ? ev.messageId : null, ev.kind, ev.at, ev.machineId, byteOffset, byteLength, agentLine);
     this.db.prepare('UPDATE files SET nextIngestSeq = MAX(nextIngestSeq, ?) WHERE canonicalKey = ?').run(ev.ingestSeq + 1, canonicalKey);
     if (ins.changes === 0) return;
     const newConversation = this.db.prepare('INSERT OR IGNORE INTO conversations (canonicalKey, conversationKey) VALUES (?, ?)').run(canonicalKey, ev.conversationKey);
@@ -1406,6 +1415,21 @@ export class AppConversationStore {
   /** Human discovery only; direct history, replication and worker execution keep their existing access rules. */
   isHiddenConversation(conversationKey: string): boolean {
     return this.hiddenConversationKeys?.().has(conversationKey.replace(/^app:/, '').toLowerCase()) === true;
+  }
+
+  /** A bounded read of index metadata, never the chat log or a preview.
+   * All message events count, including older arrivals and duplicate message IDs.
+   * Missing authorship, an indexing gap or a longer history leaves the row visible. */
+  async onlyAgentMessages(key: string): Promise<boolean> {
+    const canonicalKey = canonicalConversationKey(key);
+    const counts = this.db.prepare(`SELECT COUNT(*) AS total, SUM(kind = 'created') AS starts,
+        SUM(kind IN ('message', 'media-message')) AS messages, SUM(agentLine) AS agent
+      FROM (SELECT kind, agentLine FROM events WHERE canonicalKey = ? ORDER BY ingestSeq LIMIT 257)`)
+      .get(canonicalKey) as { total: number; starts: number; messages: number; agent: number };
+    if (counts.total > 256 || counts.starts !== 1 || !counts.messages || counts.messages !== counts.agent
+        || this.attachmentIndexHasGap(key) || this.hasCreationConflict(key)) return false;
+    const revision = this.attachmentPublicationRevision(key);
+    return await this.attachmentIndexReady(key) && revision === this.attachmentPublicationRevision(key);
   }
 
   /** The pin state of one message (conversation-pinned-messages): its winning event's state, or null when never pinned. */
