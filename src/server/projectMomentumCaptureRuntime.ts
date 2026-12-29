@@ -36,7 +36,7 @@ export interface CaptureRuntimeDeps {
   write: (r: CaptureRecord) => { outcome: string };
   /** Subscribe to native Stop hook events; returns an unsubscribe, or null when there is no receiver. */
   subscribeStop: ((cb: (payload: Record<string, unknown>) => void) => void) | null;
-  runningSessions: () => Array<{ id?: string; tmuxSession: string; telegramTopicId?: number; framework?: string; startedAt: string }>;
+  runningSessions: () => Array<{ id?: string; tmuxSession: string; telegramTopicId?: number; framework?: string; startedAt: string; idleSince?: string }>;
   /** A local session's work state; absent or another machine's session reads as unknown. */
   sessionWorkState?: (tmuxSession: string) => Promise<'working' | 'idle' | 'indeterminate'>;
   /** The agent's own GitHub logins (a push to someone else's PR isn't progress). */
@@ -162,6 +162,15 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
   }, queue);
   const wake = new MomentumWakeService({
     linkedProgressAttempt: d.linkedProgressAttempt,
+    stallActivity: key => {
+      // A stop can arrive while the claim is being signed, before the queue
+      // has published the new assessment. Do not type over that turn.
+      if (queue.pendingFor(key)) return Date.now();
+      const session = d.runningSessions().find(s => `telegram:${s.telegramTopicId}` === key);
+      if (!session) return null;
+      const idle = session.idleSince ? Date.parse(session.idleSince) : 'working';
+      return idle === 'working' || Number.isFinite(idle) ? idle : null;
+    },
     sessionWorking: d.sessionWorkState ? async (key: string) => {
       const m = /^telegram:(\d+)$/.exec(key);
       const s = m ? d.runningSessions().find((x) => x.telegramTopicId === Number(m[1])) : undefined;
