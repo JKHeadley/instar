@@ -237,16 +237,21 @@ describe('GET /attention — pool-wide aggregation (WS4.1)', () => {
       const tap = await request(app).post('/attention/finished/remote-ack').set(auth()).send({ machineId: 'm_b', status: 'DONE' }).expect(200);
       expect(tap.body[delivered ? 'delivered' : 'queued']).toBe(true);
       silent = true;
+      // The other computer stays silent for good; only the wait for its answer is shorter than the program's five seconds.
+      const limit = AbortSignal.timeout.bind(AbortSignal);
+      const waits = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => limit(ms === 5_000 ? 300 : ms));
       const after = (await read()).body;
+      expect(waits).toHaveBeenCalledWith(5_000);
       expect(after.items).toMatchObject([{ id: 'finished', machineId: 'm_a' }]);
       expect(after.pool.failed).toMatchObject([{ machineId: 'm_b' }]);
+      waits.mockRestore();
       if (!delivered) {
         silent = false;
         const back = (await request(app).get('/attention?scope=pool&status=OPEN&limit=100').set(auth()).expect(200)).body;
         expect(back.pool.failed).toEqual([]);
         expect(back.items).toMatchObject([{ id: 'finished', machineId: 'm_a' }]);
       }
-    } finally { peerServer.closeAllConnections(); }
+    } finally { vi.restoreAllMocks(); peerServer.closeAllConnections(); }
   }
 
   it('drops a finished item after delivery even when its owner then hangs', async () => {
