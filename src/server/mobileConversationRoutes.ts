@@ -1969,7 +1969,7 @@ export function joinTelegramHistory(
  * a device never sees a server path, with or without a recorded event. Never throws.
  *
  * Photos or files sent together become ONE row: number, time and reply of the first, all attachments in
- * order, the one caption, and `joinedMessageIds` with the numbers of the others. When joining would leave
+ * order, every caption on its own line, and `joinedMessageIds` with the numbers of the others. When joining would leave
  * fewer than `minRows` rows, the oldest albums stay apart: a page that looks short reads as the start of the chat.
  */
 export function withTelegramMediaForDevice(
@@ -1982,15 +1982,19 @@ export function withTelegramMediaForDevice(
     if (app && pmid && row.fromUser === true && !row.fromStore) {
       try { attachments = app.store.getPlatformMedia(key, pmid)?.attachments ?? null; } catch { attachments = null; } // @silent-fallback-ok — the row is still returned, path-free, without attachments
     }
-    const text = typeof row.text === 'string' ? deviceTextForRow(row.text, attachments) : row.text;
-    return { ...row, text, ...(attachments && app ? { attachments: attachmentRows(attachments, app) } : {}) } as Record<string, unknown>;
+    const shown = typeof row.text === 'string' ? deviceTextForRow(row.text, attachments) : row.text;
+    const files = attachments && app ? attachmentRows(attachments, app) : null;
+    // A photo or file that can be opened here needs no word for it; a voice note, or one whose copy is not here, keeps it.
+    const held = !!files?.length && files.every((a) => a.bytes === 'verified' && (a.declaredKind === 'photo' || a.declaredKind === 'file'));
+    const text = held && typeof shown === 'string' ? captionOf(shown) : shown;
+    return { ...row, text, ...(files ? { attachments: files } : {}) } as Record<string, unknown>;
   });
   const folded = new Set<number>();
   for (const album of photoAlbums(rows).reverse()) {
     if (rows.length - folded.size - (album.length - 1) < minRows) break;
     const files = album.flatMap((i) => (out[i]!.attachments as Array<Record<string, unknown>> | undefined) ?? []);
-    // A photo that is shown needs no word for it; one that is not held here keeps its `[photo]`.
-    const text = album.map((i) => (out[i]!.attachments ? captionOf(String(rows[i]!.text)) : String(out[i]!.text))).filter(Boolean).join(' ');
+    // Each row above already lost the word for a file that can be opened here, and kept it otherwise.
+    const text = album.map((i) => String(out[i]!.text)).filter(Boolean).join('\n');
     out[album[0]!] = {
       ...out[album[0]!], text, joinedMessageIds: album.slice(1).map((i) => rows[i]!.messageId),
       ...(files.length ? { attachments: files.map((a, index) => ({ ...a, index })) } : {}),
