@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-29T12:57:44.410Z",
+  "slug": "group-a-letter-does-not-go-to-a-session-that-has-ended",
+  "headCommit": "bdd039bdba8970d05a52079740e8aa8824d2f950",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 13,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/threadline/ThreadResumeMap.ts"
+    ],
+    "addedLines": 11,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bf55eecec939a7c89211830e092705b6d79fe234feeed4bb22b0d4646c3b449c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It decides whether a session is started, so another session read it and tried it with a real tmux.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T12-56-50-842Z-group-a-letter-does-not-go-to-a-session-that-has-ended-d371d460.json",
+      "hash": "7018898d121b4d3a48715342a1a1dae6d710a48b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-letter-does-not-go-to-a-session-that-has-ended.md",
+      "hash": "e1bdb66d6a923e6a320b3008f03473436527d432",
+      "stagedHash": "e1bdb66d6a923e6a320b3008f03473436527d432"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 152
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 126
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 123
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 107
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 62
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 88
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 798
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/threadline/ThreadResumeMap.ts",
+        "added": 11,
+        "deleted": 2,
+        "baseBlob": "0e32399ba2642eeaab9a17672923f6123739682a",
+        "stagedBlob": "c566fee9e77fe12697b0fbc7f1ffeb5e30350faa"
+      }
+    ]
+  }
+}

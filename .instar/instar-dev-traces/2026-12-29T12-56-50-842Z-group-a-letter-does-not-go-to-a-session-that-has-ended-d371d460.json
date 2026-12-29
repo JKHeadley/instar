@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-a-letter-does-not-go-to-a-session-that-has-ended",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T12:56:50.842Z",
+  "artifactPath": "upgrades/side-effects/group-a-letter-does-not-go-to-a-session-that-has-ended.md",
+  "artifactSha256": "b52c6655d1403da75fd6a156ed36c2d0b4ebe5b5a09c608465236e3d27bace6b",
+  "coveredFiles": [
+    "src/threadline/ThreadResumeMap.ts",
+    "tests/unit/threadline/ThreadlineRouter-warm-session.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It decides whether a session is started, so another session read it and tried it with a real tmux.",
+  "eli16Path": "upgrades/side-effects/a-letter-does-not-go-to-a-session-that-has-ended.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-letter-does-not-go-to-a-session-that-has-ended.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bf55eecec939a7c89211830e092705b6d79fe234feeed4bb22b0d4646c3b449c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T12:56:51.040Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
