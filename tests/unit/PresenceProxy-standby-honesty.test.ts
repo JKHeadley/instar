@@ -12,8 +12,7 @@
  *     silent-suppress) — and crucially NOT a fall-through to the "working" copy.
  *   - Flag ON + NOT stuck: the lift returns null, the LLM/hardcoded path runs
  *     unchanged (additive, not a replacement).
- *   - Flag OFF (fleet default): byte-identical-to-today hardcoded copy for a
- *     stuck pane.
+ *   - Flag OFF (fleet default): a failed assessment makes no claim of progress.
  *   - No-leak: only the verbatim classifier message is emitted — pane-derived
  *     secrets/paths never reach the outbound line.
  */
@@ -231,7 +230,7 @@ describe('PresenceProxy standby honesty (Finding b) — Tier 2', () => {
     expect(schedSpy).toHaveBeenCalledWith(301, 3, expect.any(Number));
   });
 
-  it('flag OFF (fleet default): a wedge pane STILL produces the byte-identical "is still working" copy', async () => {
+  it('flag OFF (fleet default): unverified output makes no progress claim', async () => {
     const { proxy, sent, stateDir } = mkProxy({
       captureSessionOutput: () => POLICY_WEDGE,
       standbyHonestyTiers: false,
@@ -241,7 +240,7 @@ describe('PresenceProxy standby honesty (Finding b) — Tier 2', () => {
     await (proxy as any).fireTier2(302, state);
 
     expect(sent).toHaveLength(1);
-    expect(sent[0].text).toMatch(/is still working/i);
+    expect(sent[0].text).toContain('can’t tell what has changed');
     expect(sent[0].text).not.toMatch(/content-policy/i);
   });
 });

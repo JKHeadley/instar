@@ -170,7 +170,7 @@ class OpenAiCodexAgenticSession implements AgenticSessionHeadless {
 
           let pane = '';
           try {
-            pane = execFileSync(tmuxPath, ['capture-pane', '-p', '-J', '-S', '-1000', '-t', tmuxName], {
+            pane = execFileSync(tmuxPath, ['capture-pane', '-p', '-J', '-S', '-1000', '-t', `=${tmuxName}:`], {
               encoding: 'utf-8',
               timeout: 5000,
             });
