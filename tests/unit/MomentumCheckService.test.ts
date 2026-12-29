@@ -242,3 +242,20 @@ describe('review fixes', () => {
     });
   });
 });
+
+it('checks publication only after acceptance on the lease holder and respects durable results after restart', async () => {
+  const body = nodeBody({ type: 'doc-published', spec: '22222222-3333-4444-8555-666666666666#2' });
+  const entries = [rec('milestone-node', body)];
+  const readDocument = vi.fn(() => ({ ok: true as const, state: 'published', fingerprint: 'revision' }));
+  await svc(entries, { readDocument }).s.tick();
+  entries.push(accepted(body));
+  await svc(entries, { readDocument, holdsLease: () => false }).s.tick();
+  expect(readDocument).not.toHaveBeenCalled();
+  const a = svc(entries, { readDocument });
+  await a.s.tick();
+  expect(readDocument).toHaveBeenCalledWith(KEY, body.check.spec);
+  expect(a.written).toEqual([expect.objectContaining({ outcome: 'passed', artifactHash: 'revision' })]);
+  entries.push(rec('check-result', a.written[0], 'server'));
+  await svc(entries, { readDocument }).s.tick();
+  expect(readDocument).toHaveBeenCalledTimes(1);
+});
