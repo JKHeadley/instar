@@ -118,6 +118,22 @@ describe('DocumentStore', () => {
     expect(open().rowsOf(DOC).length).toBe(20);
   });
 
+  it('a waiting row written after a line that was cut off is still there after the next start', () => {
+    const k = keys(); const A = store('A', k);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-')); tmp.push(dir);
+    const open = () => new DocumentStore(dir, { signer: k.signer('B'), keyLookup: () => ({ status: 'unknown' }), standing: () => 'ok' });
+    const rows = [A.s.append(DOC, created, { actor: agent, access: {}, primaryRow: null })];
+    for (const t of ['one', 'two']) rows.push(A.s.append(DOC, { eventKind: 'title', titleHash: H(t) }, { actor: agent, access: {}, primaryRow: rowKeyOf(rows[0]!) }));
+    open().ingest(rows[0]!);
+    const file = path.join(dir, 'documents', 'pending.jsonl');
+    fs.appendFileSync(file, JSON.stringify(rows[1]!).slice(0, 40)); // the machine stopped in the middle of a line
+    open().ingest(rows[1]!);
+    expect(open().health().pending).toBe(2);
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').trimEnd()); // whole, but without its line end
+    open().ingest(rows[2]!);
+    expect(open().health().pending).toBe(3);
+  });
+
   it('purge deletes text everywhere and refuses it again; prune keeps blobs a kept version shares', () => {
     const k = keys(); const A = store('A', k);
     const salt = newSalt();

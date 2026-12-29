@@ -66,7 +66,8 @@ describe('Chief of Staff surfaces — static wiring', () => {
   it('the app list gets the pinned/tree provider only with the loop; the route serves it to owner-role callers only', () => {
     expect(read('src/server/AgentServer.ts')).toContain('chiefOfStaff: options.chiefOfStaffLoop ? () => {');
     const route = read('src/server/mobileConversationRoutes.ts');
-    expect(route).toContain("(person === null || person.role === 'owner') ? (deps.chiefOfStaff?.() ?? null) : null");
+    expect(route).toContain("const ownerRead = ownerMetadata(req) && (principalOf(req).kind !== 'token'");
+    expect(route).toContain('const cosView = ownerRead ? (deps.chiefOfStaff?.() ?? null) : null;');
     expect(route).toContain('if (!cosView || !cosView.pinnedKey || cursor !== null) return {};');
   });
   it('status route exposes the conversation key; the check-in route takes the owner\'s sign-in or PIN', () => {

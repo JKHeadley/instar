@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { generateSigningKeyPair, sign as edSign } from '../../src/core/MachineIdentity.js';
 import { signerKeyHashOf, type MachineSigner } from '../../src/core/AppRecordSignatures.js';
@@ -139,6 +139,19 @@ describe('document page', () => {
     expect(d.body.me).toMatchObject({ key: 'owner', canComment: true });
     // The cookie is for this document only, and nothing reads without it.
     expect((await request(s.a).get(`/docs/${s.id}/page-data`)).status).toBe(401);
+  });
+
+  it('a document whose text has not arrived yet says so and is not called empty; a really empty one is', async () => {
+    const read = async (s: ReturnType<typeof setup>) => (await request(s.a).get(`/docs/${s.id}/page-data`).set('Cookie', await openCookie(s))).body;
+    const s = setup();
+    expect((await read(s)).textMissing).toBeUndefined();
+    vi.spyOn(s.store, 'getBlob').mockReturnValue(null);
+    const missing = await read(s);
+    expect(missing.blocks).toEqual([]);
+    expect(missing.textMissing).toBe(true);
+    const empty = await read(setup(''));
+    expect(empty.blocks).toEqual([]);
+    expect(empty.textMissing).toBeUndefined();
   });
 
   it('a code works once and only for its document', async () => {

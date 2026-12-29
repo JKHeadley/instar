@@ -20,7 +20,7 @@ import type { MachineKeyLookup, MachineSigner } from '../core/AppRecordSignature
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { BlobStore, checkBlob, type Blob } from './blobs.js';
 import { rowHash, signRow, verifyRowSignature } from './chain.js';
-import { rowKeyOf, streamOf, validateRow, type DocRow, type RowBody, type RowKey, type UnsignedDocRow, type Vector } from './rows.js';
+import { blobHashesOf, rowKeyOf, streamOf, validateRow, type DocRow, type RowBody, type RowKey, type UnsignedDocRow, type Vector } from './rows.js';
 
 export const docKeyOf = (docId: string): string => crypto.createHash('sha256').update(docId, 'utf8').digest('hex');
 
@@ -142,9 +142,13 @@ export class DocumentStore {
     SafeFsExecutor.atomicWriteJsonSync(this.hiddenFile, Object.fromEntries(this.hidden), { operation: 'documents.hidden', mode: 0o600 });
   }
 
+  /** How many rows this store has taken in since it was opened. */
+  taken = 0;
+
   private remember(row: DocRow): void {
     const k = rowKeyOf(row);
     if (this.held.has(k)) return;
+    this.taken++;
     this.held.add(k);
     const h = rowHash(row);
     this.hashes.set(k, h);
@@ -280,7 +284,7 @@ export class DocumentStore {
         this.hidden.set(k, o === 'held' ? 'origin-held' : 'origin-pending');
         this.writeHidden();
         this.persist(row);
-        this.pending.delete(k);
+        this.settle(k);
         return 'pending';
       }
     }
@@ -289,22 +293,30 @@ export class DocumentStore {
     if (standing === 'pending') return this.hold(row);
     this.persist(row);
     this.afterApply(row);
-    this.pending.delete(k);
+    this.settle(k);
     return 'applied';
   }
 
 
   /** Re-check every pending row (call when the team log advances or new rows arrive). */
   recheckPending(): number {
-    let applied = this.recheckHidden();
+    const steps = this.recheckSteps();
+    for (;;) { const s = steps.next(); if (s.done) return s.value; }
+  }
+
+  /** The same re-check, one row per step, so a caller can let the server do other work in between. */
+  *recheckSteps(): Generator<void, number> {
+    let applied = yield* this.recheckHidden();
     let again = true;
     while (again) {
       again = false;
       const rows = [...this.pending.values()].sort((a, b) => a.seq - b.seq);
       for (const r of rows) {
+        if (this.pending.get(rowKeyOf(r)) !== r) continue; // taken in or replaced while the server did other work
         const res = this.ingest(r); // a row that still waits stays in place and writes nothing
-        if (res !== 'pending') this.pending.delete(rowKeyOf(r));
+        if (res !== 'pending') this.settle(rowKeyOf(r));
         if (res === 'applied') { applied++; again = true; }
+        yield;
       }
     }
     if (this.pending.size !== this.pendingOnDisk) this.writePending();
@@ -312,11 +324,14 @@ export class DocumentStore {
   }
 
   /** Re-check rows hidden for an origin that was not verifiable yet. Returns how many became readable. */
-  private recheckHidden(): number {
+  private *recheckHidden(): Generator<void, number> {
     if (!this.opts.origin) return 0;
     let shown = 0;
     let changed = false;
     for (const [k, why] of [...this.hidden]) {
+      if (changed) { this.writeHidden(); changed = false; }
+      yield;
+      if (this.hidden.get(k) !== why) continue; // decided while the server did other work
       if (why !== 'origin-pending' && why !== 'origin-held') continue;
       const row = this.findRow(k);
       if (!row) continue;
@@ -350,6 +365,33 @@ export class DocumentStore {
     if (opts.forVersion && this.isPruned(docId, opts.forVersion)) return null;
     if (!checkBlob(blob).ok) return null;
     return this.blobs.put(docKeyOf(docId), blob);
+  }
+
+  /** Whether a row names a text this machine should hold and does not. */
+  lacksText(row: DocRow): boolean {
+    if (this.purged.has(row.docId) || (row.eventKind === 'version-chunk' && this.isPruned(row.docId, row.versionId))) return false;
+    return blobHashesOf(row).some((h) => !this.blobs.has(docKeyOf(row.docId), h));
+  }
+
+  /** Whether a held or a waiting row of this document names the text; a pruned version's pieces no longer do. */
+  namesText(docId: string, hash: string): boolean {
+    const names = (r: DocRow) => blobHashesOf(r).includes(hash) && !(r.eventKind === 'version-chunk' && this.isPruned(docId, r.versionId));
+    if ((this.byDoc.get(docId) ?? []).some(names)) return true;
+    for (const r of this.pending.values()) if (r.docId === docId && names(r)) return true;
+    return false;
+  }
+
+  /** A row that waited is decided: taken in, refused or replaced by another copy. */
+  private settle(key: string): void {
+    const row = this.pending.get(key);
+    this.pending.delete(key);
+    if (row) this.releaseText(row);
+  }
+
+  /** Take back the texts of a row that was not taken in, except those another row names. */
+  releaseText(row: DocRow): void {
+    const mine = blobHashesOf(row).filter((h) => !this.namesText(row.docId, h));
+    if (mine.length) this.blobs.delete(docKeyOf(row.docId), mine);
   }
 
   getBlob(docId: string, hash: string): Blob | null {
@@ -398,6 +440,7 @@ export class DocumentStore {
       if (r.eventKind !== 'version-chunk') continue;
       (prunedIds.has(r.versionId) ? drop : keep).add(r.payloadHash);
     }
+    for (const r of this.pending.values()) if (r.docId === docId && r.eventKind === 'version-chunk' && !prunedIds.has(r.versionId)) keep.add(r.payloadHash);
     const victims = [...drop].filter((h) => !keep.has(h));
     if (victims.length) this.blobs.delete(docKeyOf(docId), victims);
   }
@@ -411,7 +454,7 @@ export class DocumentStore {
     this.hashes.set(k, h);
     const head = this.heads.get(streamOf(row));
     if (!head || row.seq > head.seq) this.heads.set(streamOf(row), { seq: row.seq, hash: h });
-    this.pending.delete(k);
+    this.settle(k);
     return this.ignore(reason);
   }
 
@@ -479,8 +522,11 @@ export class DocumentStore {
   private hold(row: DocRow): IngestResult {
     const known = this.pending.get(rowKeyOf(row));
     if (known && (known === row || JSON.stringify(known) === JSON.stringify(row))) return 'pending'; // already in the file
+    // A row that is new here gets its own line; writing all of them again for each row stops the server on a first fetch.
+    const oneMore = !known && this.pendingOnDisk === this.pending.size;
     this.pending.set(rowKeyOf(row), row);
-    this.writePending();
+    if (known) this.releaseText(known);
+    if (oneMore) { appendLineSync(this.pendingFile, JSON.stringify(row)); this.pendingOnDisk++; } else this.writePending();
     return 'pending';
   }
 
@@ -503,8 +549,15 @@ export function safeRowHash(row: DocRow): string {
 }
 
 function appendLineSync(file: string, line: string): void {
-  const fd = fs.openSync(file, 'a', 0o600);
-  try { fs.writeSync(fd, line + '\n'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  const fd = fs.openSync(file, 'a+', 0o600);
+  try {
+    // A last line that was cut off keeps to itself, or it would take the new line with it.
+    const size = fs.fstatSync(fd).size;
+    const last = Buffer.alloc(1);
+    const cut = size > 0 && fs.readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a;
+    fs.writeSync(fd, `${cut ? '\n' : ''}${line}\n`);
+    fs.fsyncSync(fd);
+  } finally { fs.closeSync(fd); }
 }
 
 export function readJsonl<T>(file: string): T[] {

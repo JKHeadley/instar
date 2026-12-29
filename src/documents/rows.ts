@@ -296,3 +296,23 @@ export function validateRow(input: unknown): RowCheck {
 export function vectorLeq(a: Vector, b: Vector): boolean {
   return Object.entries(a).every(([k, n]) => (b[k] ?? 0) >= n);
 }
+
+/** The blob hashes a row names (its text lives in blobs). */
+export function blobHashesOf(r: DocRow): string[] {
+  switch (r.eventKind) {
+    case 'created': return [r.titleHash, r.docSaltHash];
+    case 'version': return [r.noteHash, r.addressesHash].filter((x): x is string => !!x);
+    case 'version-chunk': return [r.payloadHash];
+    case 'comment': return [r.anchor.anchorHash, r.bodyHash];
+    case 'comment-edit': return [r.bodyHash];
+    case 'comment-reanchor': return [r.anchor.anchorHash];
+    case 'reply': return [r.bodyHash];
+    case 'addressed': return [r.commentKeysHash];
+    case 'send': return [r.coveredHash];
+    case 'link': return r.reasonHash ? [r.reasonHash] : [];
+    case 'title': return [r.titleHash];
+    case 'decision-ask': return [r.questionHash];
+    case 'decision': return [r.questionHash, ...(r.noteHash ? [r.noteHash] : [])];
+    default: return [];
+  }
+}

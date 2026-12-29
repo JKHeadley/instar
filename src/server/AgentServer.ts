@@ -279,7 +279,7 @@ import { PIN_MARKER_COOKIE, issuePinMarker, verifyPinMarker, pinMarkerCookieOpti
 import { LinkedDashboard } from './linkedDashboard.js';
 import { setDashboardSessionFamilyLookup } from './ownerPinSource.js';
 import { setDocumentScopedSend, deviceRouteTakesBody } from './mobilePairingRoutes.js';
-import { DocumentPuller, applySyncPage, buildSyncPage } from '../documents/sync.js';
+import { DocumentPuller, applySyncPage, buildSyncPage, recheckInTurns } from '../documents/sync.js';
 import { beforeBackup, documentsWanted, restoreDocumentsIfAsked, setDocumentsServer } from '../documents/backup.js';
 import { DocumentStore } from '../documents/store.js';
 import { DocumentService } from '../documents/service.js';
@@ -3420,7 +3420,7 @@ export class AgentServer {
         const docs = this.openDocuments(options.config.stateDir);
         return docs ? buildSyncPage(docs.store, have) : { rows: [], blobs: [], purged: [], pruned: {}, vector: {} };
       };
-      machineRouteContext.documentsPush = (page) => {
+      machineRouteContext.documentsPush = async (page) => {
         const docs = isDocumentsEnabled(options.config) ? this.openDocuments(options.config.stateDir) : null;
         if (!docs) throw new Error('documents-unavailable');
         return applySyncPage(docs.store, page);
@@ -8887,9 +8887,22 @@ export class AgentServer {
           const loop = options.chiefOfStaffLoop!;
           const t = this.state.get<number>('chief-of-staff-topic');
           const parents = new Map<string, string | null>();
-          for (const [k, n] of loop.tree()) parents.set(k, n.parentConversationKey);
-          return { pinnedKey: typeof t === 'number' && t > 1 ? `telegram:${t}` : null, parents };
+          const importKinds = new Map<string, unknown>();
+          for (const [k, n] of loop.tree()) {
+            parents.set(k, n.parentConversationKey);
+            const kind = (n as { importKind?: unknown }).importKind;
+            if (kind !== undefined) importKinds.set(k, kind);
+          }
+          return { pinnedKey: typeof t === 'number' && t > 1 ? `telegram:${t}` : null, parents, importKinds };
         } : undefined,
+        // The projects the Work page takes from the project records, paused ones too, for the row's project.
+        recordedProjects: () => {
+          const chief = this.state.get<number>('chief-of-staff-topic');
+          const records = readRegistryTopics({ tracker: options.initiativeTracker ?? null, topicName: () => null, otherMachine: () => false,
+            chiefOfStaffTopicId: typeof chief === 'number' ? chief : null,
+            closedProjects: () => options.chiefOfStaffLoop?.closedProjectTimes?.() ?? new Map() });
+          return records.couldNotCheck.length ? null : { keys: new Set(records.topics.map(row => row.conversationKey)), partOf: records.partOf ?? new Map() };
+        },
         attentionTopics: options.telegram ? () => ({
           current: this.state.get<number>('agent-attention-topic'),
           earlier: this.state.get<unknown>('agent-attention-history'),
@@ -12211,7 +12224,7 @@ export class AgentServer {
     // Bind any newly active device (whatever path approved it), then re-check waiting rows.
     try { this.mobilePairing?.bindTeamPhones(); } catch { /* @silent-fallback-ok — bound on the next tick */ }
     try { if (this.mobilePairing) sweepLinkedBrowsers(this.mobilePairing, Date.now()); } catch { /* @silent-fallback-ok — swept on the next tick */ }
-    try { this.documents?.store.recheckPending(); } catch { /* @silent-fallback-ok — retried next tick; GET /docs/health shows what is waiting */ }
+    try { if (this.documents) await recheckInTurns(this.documents.store); } catch { /* @silent-fallback-ok — retried next tick; GET /docs/health shows what is waiting */ }
     // The owner restored a backup before this start.
     await restoreDocumentsIfAsked(stateDir);
     // Once an hour, for a backup made from the command line; every other backup asks for it itself.
