@@ -195,7 +195,7 @@ export function provenSender(relayContext: RelayMessageContext | undefined, opts
 function senderAndTrust({ envelope, relayContext: r, opts }: HeldMessage): string {
   return JSON.stringify([
     envelope.message.from.agent, r?.senderFingerprint, r?.senderName, r?.trust.kind, r?.trustLevel, r?.originFingerprint,
-    opts?.inboundSenderFingerprint, opts?.memoryPeerFingerprint, opts?.localSignerFingerprint, opts?.localTrustLevel,
+    opts?.inboundSenderFingerprint, opts?.memoryPeerFingerprint, opts?.localSignerFingerprint, opts?.localTrustLevel, opts?.door,
   ]);
 }
 

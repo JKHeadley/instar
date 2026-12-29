@@ -475,6 +475,9 @@ import { WORK_ADMISSION_REFUSAL_REASON } from '../core/QueueDrainLoop.js';
 import { ThreadlineRouter, trustMeetsFloor } from '../threadline/ThreadlineRouter.js';
 import { WarmSessionPool } from '../threadline/WarmSessionPool.js';
 import { resolveThreadlineMcpEntry } from '../threadline/mcpEntry.js';
+import { askHeldSender } from '../threadline/heldSenderAdmission.js';
+import { httpPeerTrustOf } from '../threadline/httpPeerTrust.js';
+import { localRouteTrustModeOf } from '../threadline/localRouteTrust.js';
 import { ThreadResumeMap } from '../threadline/ThreadResumeMap.js';
 import { ConversationStore } from '../threadline/ConversationStore.js';
 import { ThreadLog } from '../threadline/ThreadLog.js';
@@ -24000,10 +24003,23 @@ export async function startServer(options: StartOptions): Promise<void> {
       warmEnabled ? killWarmSessionByName : null,
     );
     threadlineRouterForResume = threadlineRouter;
+    const relayUnknownSenderTrustMode = () => resolveRelayUnknownSenderTrustMode(
+      {
+        enabled: liveConfig.get<boolean | undefined>('threadline.relayUnknownSenderTrust.enabled', undefined),
+        dryRun: liveConfig.get<boolean | undefined>('threadline.relayUnknownSenderTrust.dryRun', undefined),
+      },
+      config as { developmentAgent?: boolean; threadline?: { relayUnknownSenderTrust?: { enabled?: boolean; dryRun?: boolean } } },
+    );
     threadlineRouter.keepHeldMessages({
       stateDir: config.stateDir,
       isWindowGone: (name) => !sessionManager.isSessionAlive(name),
       runs: oneShotRunsOf(sessionManager, state),
+      askSenderNow: (sender) => askHeldSender({
+        trustManager: () => _requiredAckTrustManager(),
+        localMode: () => localRouteTrustModeOf(liveConfig, config),
+        plainMode: relayUnknownSenderTrustMode,
+        http: httpPeerTrustOf({ live: liveConfig, config, trustManager: () => _requiredAckTrustManager() }),
+      }, sender),
       onProblem: (problem) => DegradationReporter.getInstance().report({
         feature: 'Threadline.heldForRun',
         primary: 'Start a conversation again with the messages that waited for its run to end',
@@ -24738,13 +24754,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // Relay unknown-sender trust (docs/specs/a2a-relay-unknown-sender-trust.md).
         // Read live per message: `enabled` omitted rides the developmentAgent gate,
         // `dryRun` defaults true (observe + count, deliver as today).
-        getRelayUnknownSenderTrustMode: () => resolveRelayUnknownSenderTrustMode(
-          {
-            enabled: liveConfig.get<boolean | undefined>('threadline.relayUnknownSenderTrust.enabled', undefined),
-            dryRun: liveConfig.get<boolean | undefined>('threadline.relayUnknownSenderTrust.dryRun', undefined),
-          },
-          config as { developmentAgent?: boolean; threadline?: { relayUnknownSenderTrust?: { enabled?: boolean; dryRun?: boolean } } },
-        ),
+        getRelayUnknownSenderTrustMode: relayUnknownSenderTrustMode,
         // Encrypt-to-pinned (docs/specs/threadline-standalone-pairing.md D9). Read live per
         // send. Ships ON for every agent (Justin 2026-10-20): omitted means enforce; an explicit
         // `enabled: false` is off and `dryRun: true` is watch.
@@ -25397,7 +25407,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             preferWarmSession,
             ...(requiredAckHandle ? { requiredAck: { instruction: requiredAckHandle.instruction, receipt: requiredAckHandle.receipt, ackRef: requiredAckHandle.ackRef } } : {}),
           };
+          const door = decision.reason === 'relay-authenticated' ? 'relay-plain' as const : 'relay' as const;
           let result = await threadlineRouter.handleInboundMessage(envelope, relayContext, {
+            door,
             resentNotice: ledgerNotice,
             ...(memoryPeerFingerprint ? { memoryPeerFingerprint } : {}),
             ...(decision.reason === 'probe' ? { probe: true } : {}),
@@ -25410,6 +25422,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           if (!result.handled && !result.threadId && !msg.threadId) {
             (envelope.message as { threadId?: string }).threadId = getSyntheticThreadId(senderFingerprint);
             result = await threadlineRouter.handleInboundMessage(envelope, relayContext, {
+              door,
               resentNotice: ledgerNotice,
               ...(memoryPeerFingerprint ? { memoryPeerFingerprint } : {}),
               ...(decision.reason === 'probe' ? { probe: true } : {}),

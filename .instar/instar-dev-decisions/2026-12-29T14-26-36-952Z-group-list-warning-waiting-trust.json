@@ -1,0 +1,157 @@
+{
+  "ts": "2026-12-29T14:26:36.952Z",
+  "slug": "group-list-warning-waiting-trust",
+  "headCommit": "bdd039bdba8970d05a52079740e8aa8824d2f950",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 320,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/documents/service.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/server/routes.ts",
+      "src/threadline/ThreadlineEndpoints.ts",
+      "src/threadline/ThreadlineRouter.ts",
+      "src/threadline/heldForRun.ts",
+      "src/threadline/heldSenderAdmission.ts",
+      "src/threadline/httpPeerTrust.ts",
+      "src/threadline/localRouteTrust.ts"
+    ],
+    "addedLines": 252,
+    "deletedLines": 68
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bfe659e86a35dcc149d6563a9a249e7bdb35252585b475d8e8294efd9e0a5fdf",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One earlier stop, one better name for a warning, and one question asked a second time.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T14-26-13-233Z-group-list-warning-waiting-trust-dd6f0150.json",
+      "hash": "bfba5c93cff45bf6afe3ba6f2634f608eecd2a8d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-list-warning-waiting-trust.md",
+      "hash": "41f1c21e5444aa6c9fbe10a98ab0b12aa260c6ec",
+      "stagedHash": "41f1c21e5444aa6c9fbe10a98ab0b12aa260c6ec"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 92
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 20,
+        "deleted": 7,
+        "baseBlob": "352c7f2eb9326e04cb6c17cc45e7d0bc4ec85cd4",
+        "stagedBlob": "4bca955dc4441dd05988576f502ff2af51165aac"
+      },
+      {
+        "path": "src/documents/service.ts",
+        "added": 24,
+        "deleted": 11,
+        "baseBlob": "3a69e07c332cf6e7ca2d5e5f0a95490a0126f641",
+        "stagedBlob": "626741b9c5fd1074df5528c943c7490b5e523445"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 31,
+        "deleted": 17,
+        "baseBlob": "e5bf15cce80d52cf43fb82d877bb47384a9e73e5",
+        "stagedBlob": "88e841d3d9715bebeee619fbb0b1b930e0abd902"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 21,
+        "baseBlob": "505bc6d1869b9362ba7096b75c58767b081e84e0",
+        "stagedBlob": "4dec8177f0d853b567aebed1c69162a903853659"
+      },
+      {
+        "path": "src/threadline/ThreadlineEndpoints.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "bcf7027872c38a197200319dc15ffb2726424d01",
+        "stagedBlob": "64910f3287cad67d257998d460b237437d2bb222"
+      },
+      {
+        "path": "src/threadline/ThreadlineRouter.ts",
+        "added": 72,
+        "deleted": 11,
+        "baseBlob": "5f0bdf1444072b516962f2bb0e7704fa5dc01d4e",
+        "stagedBlob": "a3b9cd5ef3b360c8104670e3aad4aa89afd38841"
+      },
+      {
+        "path": "src/threadline/heldForRun.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "e9cc85d0aeb6eaf7bf892e3ce08c4eb80cc3677e",
+        "stagedBlob": "7435d503ef7397c117dd8ec1d80c1ebf383854d8"
+      },
+      {
+        "path": "src/threadline/heldSenderAdmission.ts",
+        "added": 70,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ea6462af30582c4bf216f722fe10beb3bcbe7908"
+      },
+      {
+        "path": "src/threadline/httpPeerTrust.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "2bd3d9f2891648e7168d7d6f73ef53b4fa7b5591",
+        "stagedBlob": "f4833a68c1f082b22006430213be72cf03af606f"
+      },
+      {
+        "path": "src/threadline/localRouteTrust.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "a9cf83d1c9d7ebe39bfa8eb7c165cd34bcbdc19b",
+        "stagedBlob": "1c7a9c4ee441b2204fb883784caa244ae445a6e2"
+      }
+    ]
+  }
+}

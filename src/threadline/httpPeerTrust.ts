@@ -58,6 +58,26 @@ export function decideHttpPeerAdmission(input: {
   return { admit: false, reason: 'not-trusted', level: verdict.level };
 }
 
+/** What this server's direct route asks: its live switch, and the trust record. Also asked for messages that waited. */
+export function httpPeerTrustOf(server: {
+  live?: { get<T>(key: string, fallback: T): T } | null;
+  config: { threadline?: unknown };
+  trustManager: () => Pick<RelayUnknownSenderTrustManager, 'getProfileByFingerprint' | 'getAllowedOperationsByFingerprint'> | null | undefined;
+}): HttpPeerTrustDeps {
+  return {
+    enabled: () => {
+      let live: boolean | undefined;
+      try { live = server.live?.get<boolean | undefined>('threadline.httpPeerTrust.enabled', undefined); } catch { live = undefined; /* @silent-fallback-ok: an unreadable live value falls back to the boot value */ }
+      const boot = (server.config.threadline as { httpPeerTrust?: { enabled?: boolean } } | undefined)?.httpPeerTrust?.enabled;
+      return (live ?? boot) !== false;
+    },
+    resolve: (fingerprint: string, wireType: unknown) => {
+      const tm = server.trustManager();
+      return tm ? resolveHttpPeerTrust(tm, fingerprint, typeof wireType === 'string' ? wireType : 'message') : null;
+    },
+  };
+}
+
 /**
  * Trust sources that are a DECISION: the owner granted the level, a paired machine
  * granted it, or an out-of-band verified pairing set it. Anything else, including

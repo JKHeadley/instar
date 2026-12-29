@@ -156,6 +156,14 @@ interface LocalRouteTrustConfigShape {
   threadline?: { localRouteTrust?: { enabled?: boolean; dryRun?: boolean } };
 }
 
+/** The mode of this server now, from its live settings. */
+export function localRouteTrustModeOf(live: { get<T>(key: string, fallback: T): T } | null | undefined, config: unknown): LocalRouteTrustMode {
+  return resolveLocalRouteTrustMode({
+    enabled: live?.get<boolean | undefined>('threadline.localRouteTrust.enabled', undefined),
+    dryRun: live?.get<boolean | undefined>('threadline.localRouteTrust.dryRun', undefined),
+  }, config as LocalRouteTrustConfigShape);
+}
+
 /** The live mode (spec "Configuration"). Read per request. */
 export function resolveLocalRouteTrustMode(
   live: { enabled?: boolean; dryRun?: boolean },

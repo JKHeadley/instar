@@ -989,6 +989,7 @@ export function createThreadlineRoutes(
       chainStarted = true;
       const memoryPeerFingerprint = (req as VerifiedRequest).threadlineVerifiedFingerprint;
       void threadlineRouter.handleInboundMessage(envelope, undefined, {
+        door: 'http',
         resentNotice,
         // Memory privacy: the signature-verified principal, never the body's `from` (memory-privacy-agent-places §1).
         ...(memoryPeerFingerprint ? { memoryPeerFingerprint } : {}),

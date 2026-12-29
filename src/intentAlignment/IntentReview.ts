@@ -34,7 +34,7 @@ export const IDENTITY_PASSES = 2;
 
 export interface CommitmentView {
   originMachineId: string; id: string; status: string; createdAt: string; agentResponse: string;
-  topicId?: number; sourceConversationKey?: string; sourceMessageId?: string; checkInAt?: string; cardId?: string;
+  topicId?: number; sourceConversationKey?: string; sourceMessageId?: string; checkInAt?: string; hardDeadlineAt?: string; nextUpdateDueAt?: string; cardId?: string;
   evidenceRef?: { kind: string; ref: string };
 }
 
@@ -95,7 +95,7 @@ export interface ReviewSeams {
 
 const h = (v: unknown): string => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 32);
 
-export interface StuckItem { req: IntentRequest; why: string; session: string | null }
+export interface StuckItem { req: IntentRequest; eventAt?: string; why: string; session: string | null }
 
 export class IntentReview {
   private lastLight = 0;
@@ -594,44 +594,58 @@ export class IntentReview {
     const now = this.now();
     const lastFullAt = fold.passes.find((p) => p.kind === 'full')?.at ?? null;
     const out: StuckItem[] = [];
+    const pending = new Set<string>();
+    const snapshot = this.s.commitments();
+    if (snapshot.fresh) for (const c of snapshot.rows) {
+      const due = c.hardDeadlineAt ?? c.nextUpdateDueAt ?? c.checkInAt;
+      if (c.status === 'pending' && due && Date.parse(due) > now) pending.add(`${c.originMachineId}/${c.id}`);
+    }
     const isOld = oldRequests(fold);
     for (const r of fold.requests.values()) {
       if (!isOpen(r) || r.standingRule || isOld(r)) continue;
       // Backfilled requests route from the second full pass.
       const backfilled = r.sources.length > 0 && r.sources.every((s) => fold.receipts.find((x) => x.sourceKey === s.sourceKey)?.backfill);
       if (backfilled && fold.passes.filter((p) => p.kind === 'full' && p.ok).length < 1) continue;
-      const brokenPromise = r.promises.some((p) => !p.claim && p.dueAt && Date.parse(p.dueAt) <= now && (!r.lastOutcomeChangeAt || r.lastOutcomeChangeAt < p.at));
-      const falseClaim = r.promises.some((p) => p.claim) && r.state !== 'done';
+      const brokenPromise = r.promises.filter((p) => !p.claim && p.dueAt && Date.parse(p.dueAt) <= now && (!r.lastOutcomeChangeAt || r.lastOutcomeChangeAt < p.at)).map(p => p.at).sort().pop();
+      const future = r.promises.some(p => !p.claim && p.dueAt && Date.parse(p.dueAt) > now)
+        || (r.link.commitment && pending.has(r.link.commitment));
+      const claim = !future && r.state !== 'done' ? r.promises.filter(p => p.claim).map(p => p.at).sort().pop() : undefined;
+      let eventAt: string | undefined;
       const unlinked = full && !r.link.card && !r.link.commitment && !!lastFullAt && r.createdAt < lastFullAt;
       let why: string | null = null;
-      if (r.state === 'stalled') why = 'stalled';
+      // A full pass may also mark this request stalled because of the same promise.
+      if (brokenPromise) { why = 'a promise passed its stated time'; eventAt = brokenPromise; }
+      else if (r.state === 'stalled') why = 'stalled';
       else if (r.state === 'landed-not-live' && r.expectedAt && Date.parse(r.expectedAt) <= now) why = 'landed but not live past its expected time';
-      else if (brokenPromise) why = 'a promise passed its stated time';
-      else if (falseClaim) why = 'it was said to be finished but the reads do not show it done';
+      else if (claim) { why = 'it was said to be finished but the reads do not show it done'; eventAt = claim; }
       else if (unlinked) why = 'still not recorded as a commitment or card';
-      if (why) out.push({ req: r, why, session: r.ownerSession });
+      if (why) out.push({ req: r, why, eventAt, session: r.ownerSession });
     }
     return out;
   }
 
-  private episodeKey(r: IntentRequest): string { return `${r.id}@${r.lastOutcomeChangeAt ?? 'never'}`; }
+  private episodeKey({ req, why, eventAt }: StuckItem): string {
+    return `${req.id}@v2:${h(why)}:${eventAt ?? req.lastOutcomeChangeAt ?? 'never'}`;
+  }
 
   async route(fold: LedgerFold, full: boolean): Promise<number> {
     const items = this.stuck(fold, full);
     const routedKeys = new Set<string>();
-    for (const ep of fold.episodes) for (const id of ep.requestIds) routedKeys.add(id);
+    // Older notices have no reason. They cannot prove this finding was delivered.
+    const current = new Set(items.map(item => this.episodeKey(item)));
+    for (const ep of fold.episodes) for (const key of ep.requestIds) routedKeys.add(key);
     const now = new Date(this.now()).toISOString();
     // Retry pending episodes (any later lease holder retries until accepted).
     for (const ep of fold.episodes) if (ep.status === 'pending') await this.deliver(ep, fold);
-    // Hand off episodes whose request shows no outcome change by the next full pass.
+    // Hand off only the requests still waiting for the same reason.
     if (full) for (const ep of fold.episodes) if (ep.status === 'accepted' && Date.parse(ep.updatedAt) < this.now() - 20 * 3_600_000) {
-      const still = ep.requestIds.map((k) => k.split('@')[0]).filter((id) => items.some((i) => i.req.id === id && this.episodeKey(i.req) === ep.requestIds.find((x) => x.startsWith(`${id}@`))));
-      if (still.length) await this.handOff({ ...ep, requestIds: ep.requestIds }, fold);
+      const still = ep.requestIds.filter(key => current.has(key));
+      if (still.length) await this.handOff(ep, fold, still);
     }
     const bySession = new Map<string, StuckItem[]>();
     let noSession = 0;
     for (const it of items) {
-      const key = this.episodeKey(it.req);
+      const key = this.episodeKey(it);
       if (routedKeys.has(key)) continue; // one inclusion per stuck episode
       if (!it.session) { noSession++; continue; }
       // §11 audience: a confined request goes only to the session of its single place; a request merged across
@@ -641,7 +655,7 @@ export class IntentReview {
     }
     let routed = 0;
     for (const [session, list] of bySession) {
-      const requestIds = list.map((i) => this.episodeKey(i.req)).sort();
+      const requestIds = list.map((i) => this.episodeKey(i)).sort();
       const episodeId = `ue-${h([session, requestIds])}`;
       const ep: EpisodeRecord = { t: 'episode', episodeId, session, requestIds, status: 'pending', attempts: 0, createdAt: now, updatedAt: now, handoffId: null };
       this.s.store.put(ep); // recorded pending before sending
@@ -678,10 +692,10 @@ export class IntentReview {
     this.s.store.put(updated);
   }
 
-  private async handOff(ep: EpisodeRecord, fold: LedgerFold): Promise<void> {
+  private async handOff(ep: EpisodeRecord, fold: LedgerFold, remaining = ep.requestIds): Promise<void> {
     void fold;
     let id: string | null = null;
-    try { id = this.s.momentumHandoff ? await this.s.momentumHandoff({ episodeId: ep.episodeId, session: ep.session, requestIds: ep.requestIds.map((k) => k.split('@')[0]) }) : null; } catch { id = null; /* @silent-fallback-ok — Momentum not live: "stuck, no handler" on the summary */ }
+    try { id = this.s.momentumHandoff ? await this.s.momentumHandoff({ episodeId: ep.episodeId, session: ep.session, requestIds: remaining.map((k) => k.split('@')[0]) }) : null; } catch { id = null; /* @silent-fallback-ok — Momentum not live: "stuck, no handler" on the summary */ }
     const rec: EpisodeRecord = { ...ep, status: id ? 'handed-off' : 'no-handler', handoffId: id, updatedAt: new Date(this.now()).toISOString() };
     this.s.store.put(rec);
     if (id) this.stats.handedOff++; else this.stats.noHandler++;

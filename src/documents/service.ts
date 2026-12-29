@@ -74,7 +74,10 @@ export class DocumentService {
 
   facts(docId: string): DocFacts | null {
     if (!isUuid(docId)) return null;
-    const s = this.ownerState(docId);
+    return this.factsFrom(docId, this.ownerState(docId));
+  }
+
+  private factsFrom(docId: string, s: DocState): DocFacts | null {
     if (!s.primary) return null;
     // One audience read per conversation (it was two): each read resolves every peer's address.
     const audiences = [...s.everSharedPrimaries, s.primary].map((p) => audienceOf(this.team, p));
@@ -103,7 +106,11 @@ export class DocumentService {
   /** Metadata only: what owner-reach callers get for documents they can't read (§3.3). */
   metadata(docId: string, caller: Caller): { id: string; primary: ConversationRef; version: number | null; openComments: number; title: string | null } {
     const f = this.requireAccess(docId, caller, 'read-metadata');
-    const s = this.ownerState(docId);
+    return this.metadataFrom(docId, caller, f, this.ownerState(docId));
+  }
+
+  /** Only after read-metadata has passed. The title still requires read access. */
+  private metadataFrom(docId: string, caller: Caller, f: DocFacts, s: DocState) {
     const canRead = mayDoDocument(caller.principal, f, 'read', this.team).ok;
     const latest = latestVersion(s);
     const open = [...s.comments.values()].filter((c) => !c.resolved).length;
@@ -383,21 +390,27 @@ export class DocumentService {
 
   /** Every document the caller may see at least the metadata of, newest activity first; `q` filters readable titles. */
   listAll(caller: Caller, q?: string): Array<{ id: string; title: string | null; primary: ConversationRef; version: number | null; openComments: number }> {
-    const out: Array<{ id: string; title: string | null; primary: ConversationRef; version: number | null; openComments: number; last: string }> = [];
+    const out: ReturnType<DocumentService['metadata']>[] = [];
     const needle = q?.trim().toLowerCase() || null;
-    // About five audience questions per document, each reading files on the server's only thread:
-    // with hundreds of documents one listing held the server for 3 to 4 seconds.
     const svc = new DocumentService(this.store, askingOnce(this.team), this.limits);
-    for (const id of this.store.docIds()) {
-      const f = svc.facts(id);
+    // Sort the same visible, deduplicated rows as before. Stable ties retain store order.
+    // Only a permitted search match takes a place in the first 200.
+    const candidates = this.store.docIds().filter(isUuid).map((id) => {
+      const rows = this.store.rowsOf(id);
+      return { id, rows, last: rows.at(-1)?.receivedAt ?? '' };
+    });
+    candidates.sort((a, b) => b.last.localeCompare(a.last));
+    for (const { id, rows } of candidates) {
+      const state = foldDocument(id, rows, { kind: 'owner' });
+      const f = svc.factsFrom(id, state);
       if (!f || f.tombstoned || f.purged) continue;
       if (!mayDoDocument(caller.principal, f, 'read-metadata', svc.team).ok) continue;
-      const m = svc.metadata(id, caller);
+      const m = svc.metadataFrom(id, caller, f, state);
       if (needle && !(m.title ?? '').toLowerCase().includes(needle)) continue;
-      const rows = this.store.rowsOf(id);
-      out.push({ id, title: m.title, primary: f.primary, version: m.version, openComments: m.openComments, last: rows.length ? rows[rows.length - 1].receivedAt : '' });
+      out.push(m);
+      if (out.length === 200) break;
     }
-    return out.sort((a, b) => b.last.localeCompare(a.last)).slice(0, 200).map(({ last: _l, ...x }) => x);
+    return out;
   }
 
   /** Documents whose primary is this conversation, filtered to what the caller may see (§3.7). */

@@ -29,6 +29,7 @@ import type { WarmSessionPool } from './WarmSessionPool.js';
 import { topicRef } from '../messaging/shared/topicRef.js';
 import { requiredAckInstructionForPlace } from './requiredAck.js';
 import { HeldForRunStore, mergeHeldMessages, messagesForOneStart, HELD_MAX_AGE_MS, type HeldConversation, type HeldProblem, provenSender, type AskingRun, type HeldMessage } from './heldForRun.js';
+import type { HeldSender, HeldSenderAnswer, SenderDoor } from './heldSenderAdmission.js';
 import { AGENT_SESSIONS_REFUSED_REASON, type PeerAdmission } from '../users/peerPlaceAdmission.js';
 
 // ── Types ───────────────────────────────────────────────────────
@@ -469,6 +470,10 @@ export interface InboundOptions {
    */
   localSignerFingerprint?: string;
   /**
+   * The door the message came in by. If it has to wait, the rule of this door is asked again when it goes out.
+   */
+  door?: SenderDoor;
+  /**
    * A relay probe (ping, health). A probe never opens a place, so on a multi-person
    * agent it is refused; that refusal sends no refused-message notice, because nothing
    * meant for a person was lost (refusedPeerNotice).
@@ -500,6 +505,16 @@ export function trustMeetsFloor(level: string, floor: string): boolean {
   const floorIdx = TRUST_ORDER.indexOf(floor as AgentTrustLevel);
   if (levelIdx < 0 || floorIdx < 0) return false;
   return levelIdx >= floorIdx;
+}
+
+/**
+ * The doors a message may have come in by. Only a message from before the door was kept has more than one:
+ * the same-machine route alone writes a name's or a signer's fingerprint, the direct route leaves no mark.
+ */
+export function doorsOf(relayContext: RelayMessageContext | undefined, opts: InboundOptions | undefined): SenderDoor[] {
+  if (opts?.door) return [opts.door];
+  if (relayContext) return ['relay', 'relay-plain'];
+  return opts?.inboundSenderFingerprint || opts?.localSignerFingerprint ? ['local'] : ['local', 'http'];
 }
 
 // ── Implementation ──────────────────────────────────────────────
@@ -591,6 +606,7 @@ export class ThreadlineRouter {
   private readonly notSent = new WeakSet<AskingRun>();
   private isWindowGone: ((sessionName: string) => boolean) | null = null;
   private onHeldProblem: ((problem: HeldProblem) => void) | null = null;
+  private askSenderNow: ((sender: HeldSender) => HeldSenderAnswer) | null = null;
   private runs: OneShotRuns | null = null;
   private heldLookMs: number | null = null;
   private heldLookTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1166,6 +1182,7 @@ export class ThreadlineRouter {
   /**
    * Keep held messages in `stateDir` and look after them every 30 seconds while there are any.
    * `isWindowGone` finds a run that has ended although its record still says it is running.
+   * `askSenderNow` is asked again when they go out: the sender may have lost its place in between.
    */
   keepHeldMessages(opts: {
     stateDir: string;
@@ -1173,10 +1190,12 @@ export class ThreadlineRouter {
     onProblem?: (problem: HeldProblem) => void;
     lookEveryMs?: number;
     runs?: OneShotRuns;
+    askSenderNow: (sender: HeldSender) => HeldSenderAnswer;
   }): void {
     this.runs = opts.runs ?? null;
     this.isWindowGone = opts.isWindowGone ?? null;
     this.onHeldProblem = opts.onProblem ?? null;
+    this.askSenderNow = opts.askSenderNow ?? null;
     this.held = new HeldForRunStore(opts.stateDir, opts.onProblem);
     this.held.dropAskersBefore(this.nowFn() - HELD_MAX_AGE_MS);
     this.heldLookMs = opts.lookEveryMs ?? 30_000;
@@ -1336,17 +1355,27 @@ export class ThreadlineRouter {
     try {
       const together = messagesForOneStart(waiting.messages);
       const known = this.threadResumeMap.get(heldThreadId);
-      const before = known ?? this.takeUpAsker(waiting, together[0]);
-      // On a conversation of a topic the topic's session counts, not the one this record names.
-      const inTopic = before?.originTopicId !== undefined && this.topicLinkageHandler !== null;
-      const current = inTopic ? this.topicLinkageHandler!.oneShotRunOf?.(before.originTopicId) : this.runOn(before) ?? before?.sessionName;
-      const elsewhere = current && current !== waiting.sessionName ? current : null;
       if (waiting.starting && known?.sessionName && known.sessionName !== waiting.starting.from) {
         // The server stopped right after the start: a session that was not there at the mark has the messages.
         // The same session as at the mark proves nothing, so the messages go out again rather than get lost.
         this.settleHeld(waiting, waiting.starting.count, true, 'started-before-restart', known.sessionName);
         return;
       }
+      const admitted = this.admitAgain(mergeHeldMessages(together));
+      if (admitted === 'unknown') {
+        this.heldWaitsOn(heldThreadId, 'the trust of the sender cannot be read now');
+        return;
+      }
+      if (admitted === 'refused') {
+        console.warn(`[ThreadlineRouter] ${together.length} held message(s) of thread ${heldThreadId} are not started: their sender may not send messages any more. They stay in the inbox`);
+        this.settleHeld(waiting, together.length, false, 'sender-no-longer-admitted');
+        return;
+      }
+      const before = known ?? this.takeUpAsker(waiting, together[0]);
+      // On a conversation of a topic the topic's session counts, not the one this record names.
+      const inTopic = before?.originTopicId !== undefined && this.topicLinkageHandler !== null;
+      const current = inTopic ? this.topicLinkageHandler!.oneShotRunOf?.(before.originTopicId) : this.runOn(before) ?? before?.sessionName;
+      const elsewhere = current && current !== waiting.sessionName ? current : null;
       if (elsewhere && this.messageDelivery?.isOneShotRun?.(elsewhere) === true) {
         this.held.waitFor(heldThreadId, elsewhere);
         return;
@@ -1357,7 +1386,7 @@ export class ThreadlineRouter {
       if (transcript) { this.resuming.add(transcript); taken = transcript; }
       if (!this.held.markStarting(heldThreadId, together.length, before?.sessionName ?? null)) return;
 
-      const { envelope, relayContext, opts } = mergeHeldMessages(together);
+      const { envelope, relayContext, opts } = admitted;
       const settled = await this.settleThread(envelope.message, relayContext, opts);
       if (settled.refusal) {
         this.notePeerRefused(envelope.message, settled.placeFp);
@@ -1392,11 +1421,7 @@ export class ThreadlineRouter {
       }
       // Refused for now (a pause between starts, no free slot): the messages stay here.
       this.held.clearStarting(heldThreadId);
-      const why = result.error ?? 'unknown';
-      if (this.heldRefusals.get(heldThreadId)?.replace(/\d+/g, '') !== why.replace(/\d+/g, '')) {
-        console.log(`[ThreadlineRouter] Held messages of thread ${heldThreadId} wait on: ${why}`);
-      }
-      this.heldRefusals.set(heldThreadId, why);
+      this.heldWaitsOn(heldThreadId, result.error ?? 'unknown');
     } catch (err) {
       this.held.clearStarting(heldThreadId);
       throw err;
@@ -1406,6 +1431,42 @@ export class ThreadlineRouter {
       if (taken) this.resuming.delete(taken);
       over();
     }
+  }
+
+  /** Says once why the messages of a conversation wait on, not at every look. */
+  private heldWaitsOn(threadId: string, why: string): void {
+    if (this.heldRefusals.get(threadId)?.replace(/\d+/g, '') !== why.replace(/\d+/g, '')) {
+      console.log(`[ThreadlineRouter] Held messages of thread ${threadId} wait on: ${why}`);
+    }
+    this.heldRefusals.set(threadId, why);
+  }
+
+  /**
+   * A message that waited is admitted once more when it goes out: by the rule of its door now, and never with a
+   * higher level than at its arrival. A same-machine message without a level counted as `verified` there.
+   */
+  private admitAgain(message: ReturnType<typeof mergeHeldMessages>): ReturnType<typeof mergeHeldMessages> | 'refused' | 'unknown' {
+    if (!this.askSenderNow) return 'unknown';
+    const { envelope, relayContext, opts } = message;
+    const { agent, fingerprint } = envelope.message.from as { agent: string; fingerprint?: unknown };
+    let now: HeldSenderAnswer;
+    try {
+      now = this.askSenderNow({
+        doors: doorsOf(relayContext, opts),
+        registryFingerprint: relayContext?.senderFingerprint ?? opts?.memoryPeerFingerprint ?? opts?.inboundSenderFingerprint ?? null,
+        assertedFingerprint: typeof fingerprint === 'string' && /^[0-9a-f]{6,64}$/i.test(fingerprint) ? fingerprint.toLowerCase() : null,
+        senderName: agent,
+        body: envelope.message.body,
+      });
+    } catch { // @silent-fallback-ok: unreadable trust starts nothing; the messages wait and the reason is logged by the caller
+      return 'unknown';
+    }
+    if (!now) return 'unknown';
+    if (!now.admit) return 'refused';
+    if (!now.level || trustMeetsFloor(now.level, relayContext?.trustLevel ?? opts?.localTrustLevel ?? 'verified')) return message;
+    return relayContext
+      ? { ...message, relayContext: { ...relayContext, trustLevel: now.level } }
+      : { ...message, opts: { ...opts, localTrustLevel: now.level } };
   }
 
   /**
