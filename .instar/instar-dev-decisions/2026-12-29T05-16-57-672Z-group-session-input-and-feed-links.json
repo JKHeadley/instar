@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-29T05:16:57.672Z",
+  "slug": "group-session-input-and-feed-links",
+  "headCommit": "0535a7946d7c93f9be5913ce3d69372fd63d0c0d",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 14,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/agent-reach.ts",
+      "src/messaging/NotificationSelectivityGate.ts"
+    ],
+    "addedLines": 12,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6021193c73c92a6d46d4c37f1be03c4dbf5bcd4b22f4642413787fbe8fc32e1b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Unit tests cover the review input and both summaries. The related routing and lifecycle checks exercise the existing delivery path.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T05-16-35-603Z-group-session-input-and-feed-links-697166e7.json",
+      "hash": "21855c8597b97fa4905e9119978e8981f4fcc1b7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-session-input-and-feed-links.md",
+      "hash": "40d71c930189d9e97135e0f329e655e10d8b31d5",
+      "stagedHash": "40d71c930189d9e97135e0f329e655e10d8b31d5"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 129
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 119
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 107
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 121
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 121
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 78
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 160
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 305
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/agent-reach.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "5b0b854ac812f5c9384fcb4ef72f09057baf014f",
+        "stagedBlob": "caace375d85c805f69b72997b3df278831a8ddb6"
+      },
+      {
+        "path": "src/messaging/NotificationSelectivityGate.ts",
+        "added": 11,
+        "deleted": 2,
+        "baseBlob": "a17f9cef99cca5614d40d79802b60cf5b5834beb",
+        "stagedBlob": "a00fa60ba271df30357c260706aad0504cdcbbe8"
+      }
+    ]
+  }
+}

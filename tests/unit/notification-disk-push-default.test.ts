@@ -76,6 +76,14 @@ describe('disk notices push by default', () => {
     expect(gate.decide(7, { origin: 'automated', category: 'job-status', sourceContext: 'x' }).decision).toBe('record');
   });
 
+  it('links the disk warning to the Notifications feed when available', async () => {
+    const { gate, summaries } = setup({ enabled: true, dryRun: false, push: { categories: { 'disk-steward': false } } });
+    gate.dashboardLink = () => 'https://example.invalid/notifications';
+    await gate.route(7, 'A disk warning.', disk);
+    await gate.tickDigest();
+    expect(summaries).toEqual(['There was a disk space warning today. These notices are switched off, so please look in your Notifications feed. https://example.invalid/notifications']);
+  });
+
   it('the daily summary runs, digest off, on a day a disk post was held quiet', async () => {
     const { gate, summaries } = setup({ enabled: true, dryRun: false, push: { categories: { 'disk-steward': false } } });
     await gate.route(7, 'Mac Studio: 40 GiB free of 926 GiB (4%).', disk);

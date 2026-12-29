@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-session-input-and-feed-links",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T05:16:35.603Z",
+  "artifactPath": "upgrades/side-effects/group-session-input-and-feed-links.md",
+  "artifactSha256": "f35b7904616298a9800e2d1ca282e6e24c18f3ee3297f9aee2111e81b940c7c7",
+  "coveredFiles": [
+    "src/core/agent-reach.ts",
+    "src/messaging/NotificationSelectivityGate.ts",
+    "tests/unit/notification-disk-push-default.test.ts",
+    "tests/unit/notification-job-opt-in.test.ts",
+    "tests/unit/reach-aware-false-blocker.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Unit tests cover the review input and both summaries. The related routing and lifecycle checks exercise the existing delivery path.",
+  "eli16Path": "upgrades/side-effects/session-input-and-feed-links.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-session-input-and-feed-links.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6021193c73c92a6d46d4c37f1be03c4dbf5bcd4b22f4642413787fbe8fc32e1b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T05:16:35.941Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
