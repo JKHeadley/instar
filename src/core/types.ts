@@ -4036,7 +4036,7 @@ export interface InstarConfig {
     judgeDailyCents?: number;
     excludedAuthors?: string[];
   };
-  /** Machine self-maintenance (docs/specs/machine-self-maintenance.md). A missing `enabled` is on for every agent; only `false` is off. The owner-facing parts stay on the development agent (machine-self-maintenance-fleet.eli16.md). */
+  /** Machine self-maintenance (docs/specs/machine-self-maintenance.md). A missing `enabled` is on for every agent; only `false` is off. The owner-facing parts need the development agent or a set `byItself` (machine-self-maintenance-fleet.eli16.md). */
   machineMaintenance?: {
     enabled?: boolean;
     cadenceDays?: number;
@@ -4045,7 +4045,8 @@ export interface InstarConfig {
     maxEpisodeDelayMinutes?: number;
     /** tmux sessions that are not agent work: exact name, or a prefix ending in `*`. Default empty. */
     nonAgentTmuxSessions?: string[];
-    /** Restarts without a new tap after the owner's one yes for this machine: 'on', 'dry-run' (only written down) or 'off'. Default 'dry-run'. */
+    /** Restarts without a new tap after the owner's one yes for this machine: 'on', 'dry-run' (only written down) or 'off'. Default 'dry-run'.
+     *  Setting 'on' or 'dry-run' also builds the judging parts here, on any agent, with the next server start (fleetScope.ts). */
     byItself?: 'on' | 'dry-run' | 'off';
     /** Browser care (Part B): the sweep asks finished browsers this agent opened to quit, never by force. */
     browserCare?: {

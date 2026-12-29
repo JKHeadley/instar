@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-29T01:00:57.503Z",
+  "slug": "group-restart-setting-everywhere-documents-up-to-date",
+  "headCommit": "75e6a2c164b905a2044fd4e6eb5f00d6e766c6b7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 23,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json",
+      "src/monitoring/machineMaintenance/fleetScope.ts"
+    ],
+    "addedLines": 14,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "165fba2994f97e93c6a0cdfd1a705433e5eaf4d43afc0543fe31fe612b063515",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more word in a condition that exists; three members change documents only.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T01-00-32-643Z-group-restart-setting-everywhere-documents-up-to-date-b7a1e673.json",
+      "hash": "70e73a2862ce0125aeee8011d52074c235dd2b63",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-restart-setting-everywhere-documents-up-to-date.md",
+      "hash": "28408e440f489ae4372c19856b04ccd94a3b8098",
+      "stagedHash": "28408e440f489ae4372c19856b04ccd94a3b8098"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 67
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "4ac51a89de95f16fac7b2729edd1760dc95790de",
+        "stagedBlob": "c2e1e7fc8882952df801065044efcbe0e6750bc3"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "1e70e63d52a2f20a4ff7dbdcefa7622ff2b7af4d",
+        "stagedBlob": "e56b6d76faadf3a3df2806ea1bf190ed7b996ff3"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "73d4627d71aa35186fd078ea6f8a50098acd06ac",
+        "stagedBlob": "79b0f6004b15789d7fb56ee11d8af0235b7ec2df"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/fleetScope.ts",
+        "added": 8,
+        "deleted": 4,
+        "baseBlob": "f1ecc3b58c2855887cece87aed33fa88d4a943e8",
+        "stagedBlob": "f7060dd56bca6ef2bcac3825b9677db6297df7f1"
+      }
+    ]
+  }
+}

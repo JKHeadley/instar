@@ -174,6 +174,7 @@ byte-identical in the index and the query).
 | `admitted` | `refused` | the outcome is a refusal decided after the commit (in the `unverified:` namespace the row is removed and a trace is written to the refusal log instead) |
 | `admitted` | `no-reply` | a warrants-reply gate suppressed it |
 | `admitted` | `handoff-failed` | any other outcome, a throw, or an exit with no recorded outcome (the `finally` below) |
+| `handoff-failed` | `handed-off` (same `attempt`, path `topic`) | the text waited in a busy session's prompt and was then proven typed; nothing else changes a recorded outcome |
 | `admitted` (dead epoch; or live epoch and not in flight; or in flight and the socket wait timed out; or in flight and a waiter ceiling — 8 per sender or 256 process-wide — was reached), `handoff-failed`, `refused` | `admitted` (new `attempt`) | re-admission: a retry that passes the pre-commit gates |
 | `handed-off` on a non-durable path (outcome table) | `admitted` (new `attempt`) | a same-id resend — delivered with the resent-copy notice, counted `weakPathRedelivered` |
 | any row in a local namespace (`registry:`, `asserted:`, `local:`) except `admitted` live-epoch in flight | `admitted` (new `attempt`) | a same-id local-route repeat — local rows record observations and never suppress (§1); an in-flight one gets §2's `409` |

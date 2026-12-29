@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-restart-setting-everywhere-documents-up-to-date",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-29T01:00:32.643Z",
+  "artifactPath": "upgrades/side-effects/group-restart-setting-everywhere-documents-up-to-date.md",
+  "artifactSha256": "2ece67f6e33bc13ad46ae788ea111507227c52d38d2072fcfa386a2c6e43611c",
+  "coveredFiles": [
+    "site/src/content/docs/features/machine-care.md",
+    "src/commands/server.ts",
+    "src/core/types.ts",
+    "src/data/feature-ladders.json",
+    "src/monitoring/machineMaintenance/fleetScope.ts",
+    "tests/e2e/machine-maintenance-lifecycle.test.ts",
+    "tests/unit/machine-maintenance-fleet.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more word in a condition that exists; three members change documents only.",
+  "eli16Path": "upgrades/side-effects/restart-setting-everywhere-documents-up-to-date.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-restart-setting-everywhere-documents-up-to-date.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "165fba2994f97e93c6a0cdfd1a705433e5eaf4d43afc0543fe31fe612b063515",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T01:00:33.649Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
