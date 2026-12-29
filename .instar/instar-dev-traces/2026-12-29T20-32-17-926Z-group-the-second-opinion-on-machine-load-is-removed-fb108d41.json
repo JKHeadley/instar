@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-the-second-opinion-on-machine-load-is-removed",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T20:32:17.926Z",
+  "artifactPath": "upgrades/side-effects/group-the-second-opinion-on-machine-load-is-removed.md",
+  "artifactSha256": "9f1c9d27ea6ecd808103825aa25127f2c17f923b32deaf25d2f849a439165284",
+  "coveredFiles": [
+    "scripts/framework-name-ratchet-baseline.json",
+    "site/src/content/docs/architecture/multi-machine-session-pool.md",
+    "site/src/content/docs/reference/api.md",
+    "site/src/content/docs/reference/machine-operations.md",
+    "site/src/content/docs/reference/maintenance-observability-routes.md",
+    "src/commands/server.ts",
+    "src/core/MachineLoadAssessor.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/types.ts",
+    "src/data/feature-ladders.json",
+    "src/scaffold/templates.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/routes.ts",
+    "tests/e2e/machine-load-assessment-lifecycle.test.ts",
+    "tests/integration/jev-circles-shadow-routes.test.ts",
+    "tests/integration/machine-load-assessment-routes.test.ts",
+    "tests/unit/PostUpdateMigrator-retire-staged-features.test.ts",
+    "tests/unit/feature-delivery-completeness.test.ts",
+    "tests/unit/machine-load-assessor.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A removal of a part that only wrote a log, and one paragraph less in agents' instructions by the existing step; an edited paragraph is never removed.",
+  "eli16Path": "upgrades/side-effects/the-second-opinion-on-machine-load-is-removed.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-second-opinion-on-machine-load-is-removed.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2d309bfa3ff2b5f803a24ce08f20a2233718f820dd3e6ad75283061ada0ce5a2",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T20:32:19.398Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

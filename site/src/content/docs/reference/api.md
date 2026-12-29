@@ -1499,7 +1499,6 @@ See the Maintenance and observability routes reference page for what each field 
 
 - `GET /rate-limit/status` — RateLimitSentinel active throttle recoveries.
 - `GET /write-admission` — write-admission mode, counters and recent refusals (503 when dark).
-- `GET /load-assessment/summary` — machine-load assessment log, summarised and graded.
 - `GET /sessions/claude-binary` — Claude binary retainer state.
 - `POST /sessions/claude-binary/prune` — run one retainer prune pass.
 - `GET /worktrees/agent-reaper` — per-worktree reap verdicts and reclaimable count.

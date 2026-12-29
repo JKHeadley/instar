@@ -392,6 +392,54 @@ describe('PostUpdateMigrator.migrateClaudeMd (retire-staged-features card cleanu
     expect(read('CLAUDE.md')).not.toContain('Jev Review-Flag');
   });
 
+  // The card as it was delivered, written out here: a frozen copy that differs by one character would leave it standing.
+  const heading = '### Machine Load Second Opinion (advisory model label of machine load)';
+  const shipped = '\n\n' + heading + '\n\n' + 'When a machine\'s own load verdict and the outside view of it disagree (it says it is fine but requests to it keep failing), or its own readings contradict each other (much memory reads as available while macOS reports memory pressure; an idle processor with a high load average), the serving machine asks Jev (TypeSafe) to label it: busy but healthy, overloaded, impaired, a network problem, or cannot tell. GPT-6 Luna referees when Jev is unsure. Fifteen minutes later the same pass reads what actually happened (recovered, still overloaded, timed out, restarted) and grades the label right or wrong. It is advisory and log-only: no placement, admission, overload shed, attention item or message reads it; rows go to `logs/machine-load-assessment.jsonl` (numbers and labels only). Summary: `curl -H "Authorization: Bearer $AUTH" http://localhost:4042/load-assessment/summary` (labels, who decided, triggering conflicts, outcomes, right/wrong grades, accuracy). Live on a development agent, dark on the fleet (omitted `enabled`); `intelligence.jevLoadAssessment.enabled: false` is the kill switch, read live. It needs the vault `typesafe_api_key`, asks at most once per machine every 10-30 minutes, and has a daily call cap. If the user asks "is that machine really overloaded or just busy?" or "can a model tell overload from a network problem?" — read the summary; a label is a second opinion, never a fact.' + '\n';
+  it('the machine load second-opinion card: the shipped text leaves CLAUDE.md and AGENTS.md, an edited one stays and is named, and the script card beside it stays', () => {
+    const m = buildMigrator(projectDir);
+    const before = '# Agent\n\nBody.\n';
+    const after = '\nMy own note about load.\n';
+    fs.writeFileSync(path.join(projectDir, 'CLAUDE.md'), before + shipped + card + after); // both retired cards in one file
+    fs.writeFileSync(path.join(projectDir, 'AGENTS.md'), before + shipped + card + after);
+    const edited = before + '\n' + heading + '\n\nMy operator rewrote this.\n';
+    fs.writeFileSync(path.join(projectDir, 'GEMINI.md'), edited);
+    const r = fresh();
+    runClaudeMdStep(m, r);
+    expect(r.errors).toEqual([]);
+    const claude = read('CLAUDE.md');
+    expect(claude).not.toContain('Machine Load Second Opinion');
+    expect(claude).not.toContain('/load-assessment/summary');
+    expect(claude.startsWith(before + after.trimEnd())).toBe(true);
+    expect(claude).toContain('load-assess.sh'); // the script's own card is another one
+    expect(read('AGENTS.md')).toBe(before + after);
+    expect(read('GEMINI.md')).toBe(edited);
+    expect(r.upgraded.filter((l) => l.startsWith('REVIEW:') && l.includes(heading))).toHaveLength(1);
+    const again = fresh();
+    runClaudeMdStep(m, again);
+    expect(read('CLAUDE.md')).toBe(claude);
+    const tpl = generateClaudeMd('x', 'Agent', port, false);
+    expect(tpl).not.toContain('Machine Load Second Opinion');
+    expect(tpl).toContain('load-assess.sh');
+  });
+
+  it('the machine load second-opinion card as the template set it, one line break before the next heading, leaves too and the next card stays whole', () => {
+    const m = buildMigrator(projectDir);
+    const before = '# Agent\n\nBody.\n';
+    const next = '### Another Card\n\nIts own text.\n';
+    fs.writeFileSync(path.join(projectDir, 'CLAUDE.md'), before + shipped + next);
+    fs.writeFileSync(path.join(projectDir, 'AGENTS.md'), before + shipped + next);
+    const extended = before + shipped + 'A line somebody added.\n';
+    fs.writeFileSync(path.join(projectDir, 'GEMINI.md'), extended);
+    const r = fresh();
+    runClaudeMdStep(m, r);
+    expect(r.errors).toEqual([]);
+    expect(read('CLAUDE.md').startsWith(before + '\n' + next.trimEnd())).toBe(true);
+    expect(read('CLAUDE.md')).not.toContain('Machine Load Second Opinion');
+    expect(read('AGENTS.md')).toBe(before + '\n' + next);
+    expect(read('GEMINI.md')).toBe(extended);
+    expect(r.upgraded.filter((l) => l.startsWith('REVIEW:') && l.includes(heading))).toHaveLength(1);
+  });
+
   const OLD_TRANSFER_TEMPLATE = '- **Reliable transfer (phrasing-independent):** `curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:4042/pool/transfer -H \'Content-Type: application/json\' -d \'{"topic":N,"to":"<nickname|machineId>"}\'` → runs the same validated planner as "move this to <nickname>" but deterministically (no NL recognition). 404 unknown machine · 409 rate-limited · 409 `needsConfirmation` for an offline target OR an in-flight autonomous run. To confirm, re-send the same request with `"confirm":true` AND the returned `confirmationChallenge`; changed conditions return a fresh challenge instead of consuming stale consent. This is the lever to call directly when a natural-language move didn\'t catch.';
   const OLD_TRANSFER_MIGRATOR = '- **Reliable transfer (phrasing-independent):** `POST /pool/transfer` with `{"topic":N,"to":"<nickname|machineId>"}` runs the same validated planner as "move this to <nickname>" but deterministically. 404 unknown · 409 rate-limited · 409 `needsConfirmation` for an offline target (re-send with `"confirm":true`). The lever to call directly when a natural-language move didn\'t catch.';
   const OLD_TRIGGERS_TEMPLATE = '- **Proactive triggers:** when the user says "run this on <nickname>" / "move this to <nickname>" → that\'s a placement/transfer-by-nickname (a session moves to the named machine, resuming like a session restart). "where is this running / why?" → `GET /pool/placement?topic=N`. "move it reliably / it didn\'t move" → `POST /pool/transfer`. Deep mechanics: the Machines tab + `docs/specs/MULTI-MACHINE-SESSION-POOL-SPEC.md`.';

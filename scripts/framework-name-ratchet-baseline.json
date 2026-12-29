@@ -1,12 +1,12 @@
 {
-  "total": 1091,
+  "total": 1090,
   "perFile": {
     "src/cli.ts": 1,
     "src/commands/init.ts": 35,
     "src/commands/install.ts": 3,
     "src/commands/reflect.ts": 1,
     "src/commands/route.ts": 1,
-    "src/commands/server.ts": 81,
+    "src/commands/server.ts": 80,
     "src/commands/setup-wizard/codex-driver.ts": 1,
     "src/commands/setup-wizard/gemini-driver.ts": 1,
     "src/commands/setup-wizard/state-machine.ts": 4,
