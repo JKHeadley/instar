@@ -25,7 +25,7 @@ export function projectStatusOf(p) {
   return { label, tone };
 }
 
-/** A conversation key ("telegram:142909", or a bare app conversation id) as the console's chat link. */
+/** A conversation key ("telegram:107", or a bare app conversation id) as the console's chat link. */
 export function conversationHref(key) {
   const k = String(key || '');
   if (!k) return null;
@@ -125,9 +125,19 @@ export function projectsView(data, now = Date.now()) {
   for (const p of data.projects) {
     const state = String(p.state || 'unknown');
     const status = projectStatusOf(p);
+    let words = status.label;
+    if (state === 'quiet' && p.workElsewhere) {
+      const { project, reviewedAt } = p.workElsewhere;
+      const at = Date.parse(reviewedAt);
+      if (project) words += ` · Work goes on in ${project}`;
+      else if (Number.isFinite(at)) {
+        const day = new Date(at).toDateString() === new Date(now).toDateString() ? 'today' : shortDate(reviewedAt);
+        words += ` · Last review ${day}, ${new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
+      }
+    }
     const done = p.done && Number.isFinite(p.done.total) ? p.done : { items: [], met: 0, total: 0 };
     const row = {
-      key: String(p.key), title: verifiedDisplayName(p.title, p.key) || 'Project name unavailable', goal: String(p.goal || ''), state, stateWords: status.label, tone: status.tone,
+      key: String(p.key), title: verifiedDisplayName(p.title, p.key) || 'Project name unavailable', goal: String(p.goal || ''), state, stateWords: words, tone: status.tone,
       // Items nobody has checked yet are not "not done": say so instead of "0 of 3 done".
       doneLine: !done.total ? null : (done.items || []).every((i) => i.state !== 'pass' && i.state !== 'fail') ? `${done.total} to finish, not checked yet` : `${done.met} of ${done.total} done`,
       checksComplete: data.complete !== false && !data.couldNotCheck?.length && done.total === done.items?.length,
