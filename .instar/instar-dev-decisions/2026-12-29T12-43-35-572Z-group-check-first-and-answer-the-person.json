@@ -1,0 +1,177 @@
+{
+  "ts": "2026-12-29T12:43:35.572Z",
+  "slug": "group-check-first-and-answer-the-person",
+  "headCommit": "bdd039bdba8970d05a52079740e8aa8824d2f950",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/shared/telegramRelayPrompt.ts matches relay / delivery path",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 12,
+  "loc": 170,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/commands/init.ts",
+      "src/commands/server.ts",
+      "src/core/IdentityRenderer.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/appInboundDispatch.ts",
+      "src/messaging/shared/answerPeople.ts",
+      "src/messaging/shared/telegramRelayPrompt.ts",
+      "src/scaffold/messagingGuide.ts",
+      "src/scaffold/templates.ts",
+      "src/templates/hooks/compaction-recovery.sh",
+      "src/templates/hooks/slack-channel-context.sh"
+    ],
+    "addedLines": 131,
+    "deletedLines": 39
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "97993481924b5355048c93eadfab484f29d91c8f6b49e78edc40169aef2d7078",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two sets of words in instructions every agent already has, and no new mechanism.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T12-43-10-865Z-group-check-first-and-answer-the-person-873200ad.json",
+      "hash": "28a5b365b5f6f924efaa447439392adf8cc5839d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-check-first-and-answer-the-person.md",
+      "hash": "fd4097bb9df33b7edd3b7494952486aab0030b03",
+      "stagedHash": "fd4097bb9df33b7edd3b7494952486aab0030b03"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 61
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "bc0ad9aa6ea5c1ecaf0f4c8dfa26c13cbaedd2df",
+        "stagedBlob": "89a70792bfe271580cb22c710fd95a50f0c124aa"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "24d3a7b833cd090000f64c7e2c96cb898e456134",
+        "stagedBlob": "a248a238d9feb02e7fd814c253f154cb1e970fc9"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 6,
+        "baseBlob": "352c7f2eb9326e04cb6c17cc45e7d0bc4ec85cd4",
+        "stagedBlob": "62fcdef4a7aa7114c6566263ecef5a2fd5ed036d"
+      },
+      {
+        "path": "src/core/IdentityRenderer.ts",
+        "added": 6,
+        "deleted": 5,
+        "baseBlob": "705941099ada1a3a6187cc0d3360f87a5f945547",
+        "stagedBlob": "468c6e989097bce4fd23158a5c82bea56a330af5"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 55,
+        "deleted": 4,
+        "baseBlob": "4079424463c977cfd3886b276df760dc5c4a0d4d",
+        "stagedBlob": "c9b0c71fe3593ad26dc11498c9d71dfb5e271806"
+      },
+      {
+        "path": "src/core/appInboundDispatch.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "c06641723a90250a065d5f2f25709daac17e924a",
+        "stagedBlob": "1f661e4684a80cba1f02eac4f77b937d089db42a"
+      },
+      {
+        "path": "src/messaging/shared/answerPeople.ts",
+        "added": 27,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "cf5fe3e45f92a4abdf5043bb54aef3274dfdbfaf"
+      },
+      {
+        "path": "src/messaging/shared/telegramRelayPrompt.ts",
+        "added": 8,
+        "deleted": 5,
+        "baseBlob": "f0cc1e09d9dd860c84d0079d4ece58f63f541eaa",
+        "stagedBlob": "8c455cbf85fd4422290ebc269f830dd9c6139248"
+      },
+      {
+        "path": "src/scaffold/messagingGuide.ts",
+        "added": 7,
+        "deleted": 4,
+        "baseBlob": "e4afb76b9ac877b11f4eb3f0384293ba9c4c1b6c",
+        "stagedBlob": "f329d3e7ba53e92ba8f8821a4da0bb50210621a8"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 7,
+        "deleted": 4,
+        "baseBlob": "90c0a13c5fac93829c06fa428bd86df5af520dce",
+        "stagedBlob": "b9503b206605677323bc1439d8b72f7df8aa30d1"
+      },
+      {
+        "path": "src/templates/hooks/compaction-recovery.sh",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "03b42c5b79fd332f3d33e4e7054616a5668470f8",
+        "stagedBlob": "581745339cc5e1fc38f80cdfe34fc6a47c988f53"
+      },
+      {
+        "path": "src/templates/hooks/slack-channel-context.sh",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9a4e3f1da7a8a31eb110ecc05fc1b5ec48fd8f3d",
+        "stagedBlob": "fce20a31c6b1471160aea6cfcf78473c5633fcec"
+      }
+    ]
+  }
+}

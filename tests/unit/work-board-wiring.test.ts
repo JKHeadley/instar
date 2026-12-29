@@ -177,6 +177,16 @@ describe('Work Board wiring — 2. FUNCTIONAL', () => {
     try {
       expect(await ok.dispatch.detailed!({ ...input, origin: 'system' })).toEqual({ outcome: 'injected' });
       expect(ok.injected[0]).toContain('system:work-board');
+      // Nobody wrote a message here: the line and the file it names both ask for what came of the card.
+      const outcome = 'This turn comes from a work card: send here what came of it, or what blocks it.';
+      const context = (line: string) => fs.readFileSync(/Read (\S+) for/.exec(line)![1], 'utf-8');
+      expect(ok.injected[0]).toContain(outcome);
+      expect(context(ok.injected[0])).toContain(outcome);
+      // A message a person wrote stays one line that asks for the answer; the whole sentence stands in the file.
+      expect(await ok.dispatch.detailed!(input)).toEqual({ outcome: 'injected' });
+      expect(ok.injected[1]).toContain('You MUST send the person your answer there');
+      expect(context(ok.injected[1])).toContain('After every message from a PERSON, send your answer');
+      expect(ok.injected[1] + context(ok.injected[1])).not.toContain('comes from a work card');
       expect(ok.spawns).toHaveLength(0);
     } finally { SafeFsExecutor.safeRmSync(ok.dir, { recursive: true, force: true, operation: 'tests/unit/work-board-wiring.test.ts' }); }
     const stuck = dispatchRig({ live: true, injectOk: false });

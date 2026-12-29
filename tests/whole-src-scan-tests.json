@@ -97,6 +97,7 @@
     "tests/unit/supertest-retry-alias.test.ts",
     "tests/unit/telegram-origin/origin-stage-deadlines.test.ts",
     "tests/unit/telegram-origin/origin-store-request-default.test.ts",
+    "tests/unit/telegramRelayPrompt.test.ts",
     "tests/unit/template-agent-id-header.test.ts",
     "tests/unit/test-runner-config-guard.test.ts",
     "tests/unit/test-setup-hermetic-codex-home.test.ts",
