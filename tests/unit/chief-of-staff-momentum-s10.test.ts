@@ -135,6 +135,24 @@ describe('C19: foldProjectCheckState with the progress-chained continuation (§7
     expect(links.get(a1.key)).toMatchObject({ turnEndAt: iso(T0 + H + 4 * MIN), changeKey: changeKey(2) });
   });
 
+  it('keeps the delivered wake at 15:42:56 on the clock after a refusal and a change of episode', () => {
+    const delivered = 15 * H + 42 * MIN + 56_000;
+    const first = attempt(1, delivered - 2);
+    const refused = attempt(2, 15 * H + 47 * MIN + 29_000 - 2);
+    refused.recs[2].data.injectId = 'sample:' + refused.key + ':turn-running';
+    const background = entry(buildBackgroundLiveEvent(CK, BHLC, first.key, false, iso(T0 + delivered + MIN)), hlc(++clock));
+    const events = [check(delivered - 28_000, false), ...first.recs, background, ...refused.recs];
+    const now = T0 + 15 * H + 49 * MIN + 28_000;
+    const cfg = { ...chainCfg(), momentumObservation: { state: 'stalled' as const, at: now, reason: 'No change' } };
+    const due = iso(T0 + delivered + 30 * MIN);
+    const st = foldProjectCheckState(events, CK, cfg, new Date(now));
+    expect(st).toMatchObject({ restartsWithoutProgress: 0, breakerTripped: false, nextActionAllowedAt: due, nextCheckAt: due });
+    const progress = [...events, check(delivered + 8 * MIN, true), check(delivered + 9 * MIN, false)];
+    expect(foldProjectCheckState(progress, CK, cfg, new Date(now + 10 * MIN)).nextActionAllowedAt).toBeNull();
+    const credited = [...events.slice(0, 5), linked(first.key, delivered + MIN, 1), chainLink(first.key, delivered + 5 * MIN)];
+    expect(foldProjectCheckState(credited, CK, cfg, new Date(now)).allowedBy).toBe('chain');
+  });
+
   it('C19: background-live excludes its attempt from restartsWithoutProgress and the breaker; background-live-void undoes it', () => {
     const a = [attempt(1, H), attempt(2, 2 * H), attempt(3, 3 * H)];
     const cfg: CheckStateConfig = { ...chainCfg(), maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 2 };

@@ -14,7 +14,7 @@ import {
   type OwnerWaitInfo, type OwnerCardState, type RemedyNode, type RegistryState,
 } from '../../src/core/MomentumOwnerFix.js';
 import type { ProjectWaitStates } from '../../src/core/MomentumWaitStates.js';
-import { deliveryStuckLineage, projectMomentumStoreSchema } from '../../src/core/ProjectMomentumRecords.js';
+import { acceptanceHash, deliveryStuckLineage, projectMomentumStoreSchema } from '../../src/core/ProjectMomentumRecords.js';
 import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
 
 const KEY = 'telegram:150870';
@@ -294,12 +294,13 @@ describe('one project alarm across repairs and unreadable evidence', () => {
     const diagnosis = { conversationKey: 'telegram:4', machineId: 'm', session: 'diagnosis' };
     const send = vi.fn(async (to: typeof chief) => { sent.push(to.session); return { delivered: true }; });
     const resolve = vi.fn(async (route: 'chief' | 'diagnosis'): Promise<typeof chief | null> => route === 'chief' ? chief : diagnosis);
+    const state: { paused: () => boolean; parked: boolean; closed: boolean } = { paused: () => false, parked: false, closed: false };
     const service = (sendRequest: ReturnType<typeof buildS12bDeps>['sendRequest'] = send) => new MomentumOwnerFixService({
       enabled: () => true, gateOpen: () => true, holdsLease: () => true, leaseEpoch: () => 1, now: () => now,
       readUnion: () => ({ complete: true, entries }), resourcesConfig: () => [],
       write: r => { entries.push(rec(r.type, r.body, now, r.conversationKey)); return { outcome: 'emitted' }; },
       resolveChiefOfStaff: async () => chief, resolveAlarm: resolve, resolveConversation: async () => null,
-      sendRequest, dailyNote: daily, wake: async () => ({ sent: false }), isOwnerPaused: () => false, isParked: () => false,
+      sendRequest, dailyNote: daily, wake: async () => ({ sent: false }), isOwnerPaused: () => state.paused(), isParked: () => state.parked, isClosed: () => state.closed,
     });
     const add = (requestId: string, fields: Record<string, unknown>) => entries.push(rec('cos-request',
       { requestId, kind: 'escalation', lineage: L1, sendAttempts: 0, state: 'pending', ...fields }, now));
@@ -311,7 +312,16 @@ describe('one project alarm across repairs and unreadable evidence', () => {
       instarSessionId: 'session', turnId: 'turn', turnSeq: 1, turnEndAt: now, turnEndEventId: 'ended',
       deliveries: [{ id: deliveryId, source: 'momentum', markerAt: now, kind: 'new-turn' }], episodeKeys: [], linkedProgress: false, scan,
     }, now, key));
-    return { service, entries, sent, resolve, daily, send, add, repair, unknown, receipt, chief,
+    const node = (dropped = false) => {
+      const body = { conversationKey: KEY, nodeId: 'n1', parentId: 'root', title: 't', result: 'r', check: { type: 'pr-merged', spec: '1' }, target: '2026-11-30T00:00:00Z', forecast: 'f', status: dropped ? 'dropped' : 'active', confidence: 'medium', dependsOn: [] };
+      const put = (recordType: string, writerRole: string, b: Record<string, unknown>) => entries.push({ origin: 'm', data: { recordType, writerRole, conversationKey: KEY, recordKey: recordType, op: 'put', hlc: { physical: now, logical: ++seq, node: 'm' }, body: b } });
+      put('milestone-node', 'project-session', body);
+      if (dropped) put('done-judgment', 'judge', { conversationKey: KEY, kind: 'drop', nodeId: 'n1', acceptanceHash: acceptanceHash(body as never), verdict: 'accepted' });
+    };
+    // What a machine notes about reading the project: a failed look says since when, a successful one ends it.
+    let readAt = 0;
+    const look = (since: number | null) => { if (since === null) readAt = now; entries.push(rec('momentum-state', { kind: 'unread', since, readAt }, now)); };
+    return { service, entries, sent, resolve, daily, send, add, repair, unknown, receipt, chief, state, node, look, now: () => now,
       advance: (ms = MIN) => { now += ms; }, requests: () => foldCosRequests(entries) };
   }
 
@@ -585,6 +595,93 @@ describe('one project alarm across repairs and unreadable evidence', () => {
     expect(f.requests().get('probe')?.state).toBe('pending');
     expect(f.send).toHaveBeenCalledTimes(1);
     expect(f.daily).not.toHaveBeenCalled();
+  });
+
+  it('sends one internal letter when a project could not be read for 30 minutes, and one more only after somebody read it', async () => {
+    const f = fixture();
+    f.node(); f.look(T0);
+    f.advance(30 * MIN - 1); f.look(T0);
+    await f.service().tick();
+    expect(f.sent).toEqual([]);
+    f.advance(1); f.look(T0);
+    await f.service().tick();
+    expect(f.sent).toEqual(['diagnosis']);
+    expect(f.send.mock.calls[0]).toMatchObject([{ session: 'diagnosis' }, { subject: 'A tracked project could not be read for 30 minutes', body: expect.stringContaining(new Date(T0).toISOString()) }]);
+    f.advance(5 * H); f.look(T0);
+    await f.service().tick();
+    expect(f.sent).toHaveLength(1);
+    f.advance(); f.look(null);
+    await f.service().tick();
+    expect([...f.requests().values()].map(r => r.state)).toEqual(['withdrawn']);
+    f.advance(); const again = f.now(); f.look(again);
+    f.advance(30 * MIN); f.look(again);
+    await f.service().tick();
+    expect(f.sent).toEqual(['diagnosis', 'diagnosis']);
+    expect(f.daily).not.toHaveBeenCalled();
+  });
+
+  it('an older end that arrives late gives no second letter; a new time after a real end does, also when both arrive together', async () => {
+    const f = fixture();
+    const note = (since: number | null, at: number, readAt: number) => f.entries.push({ origin: 'b', data: { recordType: 'momentum-state', writerRole: 'server', conversationKey: KEY, recordKey: 'late' + at, op: 'put',
+      hlc: { physical: at, logical: 0, node: 'b' }, body: { kind: 'unread', since, at, readAt } } } as never);
+    const at = (minute: number) => T0 + minute * MIN;
+    f.node(); f.advance(40 * MIN);
+    note(at(10), at(40), 0);
+    await f.service().tick();
+    f.advance(MIN);
+    note(null, at(5), at(5)); note(at(8), at(8), at(5));
+    await f.service().tick(); await f.service().tick();
+    expect([...f.requests().values()].map(r => r.state)).toEqual(['sent']);
+    expect(f.sent).toEqual(['diagnosis']);
+    f.advance(40 * MIN);
+    note(null, at(45), at(45)); note(at(50), at(80), at(45));
+    await f.service().tick(); await f.service().tick();
+    expect([...f.requests().values()].map(r => r.state)).toEqual(['withdrawn', 'sent']);
+    expect(f.sent).toEqual(['diagnosis', 'diagnosis']);
+  });
+
+  it('sends that letter beside another open alarm, and also when the pause cannot be read', async () => {
+    const f = fixture();
+    f.unknown();
+    await f.service().tick();
+    expect(f.sent).toEqual(['diagnosis']);
+    f.state.paused = () => { throw new Error('unreadable'); };
+    f.node(); f.advance(30 * MIN); f.look(T0);
+    await f.service().tick();
+    expect(f.sent).toEqual(['diagnosis', 'diagnosis']);
+  });
+
+  for (const rest of ['paused', 'parked', 'closed', 'finished'] as const) it('sends no such letter for a project that is ' + rest, async () => {
+    const f = fixture();
+    if (rest === 'paused') f.state.paused = () => true; else if (rest !== 'finished') f.state[rest] = true;
+    f.node(rest === 'finished'); f.advance(30 * MIN); f.look(T0);
+    await f.service().tick();
+    expect(f.sent).toEqual([]);
+    expect(f.requests().size).toBe(0);
+  });
+
+  it('keeps that letter while it has no recipient and sends it only if the project still needs it then', async () => {
+    const f = fixture();
+    let rests = false;
+    f.state.paused = () => rests;
+    f.resolve.mockResolvedValue(null);
+    f.node(); f.advance(30 * MIN); f.look(T0);
+    await f.service().tick();
+    expect([...f.requests().values()].map(r => r.state)).toEqual(['pending']);
+    // The project is paused while the recipient is being looked up.
+    f.resolve.mockImplementation(async () => { rests = true; return f.chief; });
+    f.advance(25 * H); f.look(T0);
+    await f.service().tick();
+    expect(f.sent).toEqual([]);
+    rests = false;
+    f.resolve.mockResolvedValue({ conversationKey: 'telegram:4', machineId: 'm', session: 'diagnosis' });
+    f.node(true);
+    await f.service().tick();
+    expect(f.sent).toEqual([]);
+    f.advance(); f.node();
+    await f.service().tick();
+    await f.service().tick();
+    expect(f.sent).toEqual(['diagnosis']);
   });
 
   it('requires a successful probe for the same source and leaves approval and credential requests separate', async () => {

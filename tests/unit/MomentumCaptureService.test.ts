@@ -405,6 +405,73 @@ describe('MomentumWakeService', () => {
     }
   });
 
+  it('delivers a released wait without the stall reminder delay', async () => {
+    const s = await stalled();
+    const { svc } = capture(s);
+    expect(await svc.released(KEY, ['n1'])).toBe(true);
+    expect(momentumRetryObservation(s.entries, KEY, T0)).toMatchObject({ released: true });
+    const w = wake(s);
+    expect(await w.svc.tick()).toMatchObject({ sent: 1 });
+    expect(w.claims[0]).toContain('The wait ended');
+    expect(w.claims[0]).not.toContain('no progress');
+  });
+
+  it('does not treat a released step as news when only the owner can confirm it', async () => {
+    for (const mode of ['s7', 's10'] as const) {
+      const s = store([node({ check: { type: 'owner-confirms', spec: 'the gate is painted' } })]);
+      const { svc, q } = capture(s);
+      q.append(turnEnd(T0));
+      await svc.drain();
+      await svc.released(KEY, ['n1']);
+      expect(momentumRetryObservation(s.entries, KEY, T0)?.released).toBeUndefined();
+      const w = wake(s, { s10: { gateOpen: () => true, mode: () => mode } });
+      await w.svc.tick();
+      expect(w.claims.filter(c => c.includes('The wait ended'))).toEqual([]);
+      if (mode === 's10') expect(w.claims).toEqual([]);
+    }
+  });
+
+  it('names the workable step when an owner step is released with it', async () => {
+    const s = store([
+      node({ nodeId: 'a-owner', title: 'Owner look', check: { type: 'owner-confirms', spec: 'the gate is painted' } }),
+      node({ nodeId: 'b-work', title: 'Water the pots' }),
+    ]);
+    const { svc, q } = capture(s);
+    q.append(turnEnd(T0));
+    await svc.drain();
+    await svc.released(KEY, ['a-owner', 'b-work']);
+    expect(momentumRetryObservation(s.entries, KEY, T0)).toMatchObject({ released: true });
+    const w = wake(s);
+    expect(await w.svc.tick()).toMatchObject({ sent: 1 });
+    expect(w.claims[0]).toContain('The wait ended');
+    expect(w.claims[0]).toContain('Water the pots');
+  });
+
+  it('only selects the released step when another wait no longer holds it', async () => {
+    for (const held of [true, false]) {
+      const s = store([node({ title: 'Other step' }), node({ nodeId: 'n2', title: 'Newly ready' })]);
+      const { svc, q } = capture(s);
+      q.append(turnEnd(T0));
+      await svc.drain();
+      if (held) s.entries.push(rec('momentum-wait', { conversationKey: KEY, waitId: 'w', objective: 'o',
+        accountableParty: 'outside-party', reason: 'external', holds: ['n2'], evidence: [{ type: 'pr', ref: '1' }],
+        reviewDeadline: '2026-12-01T00:00:00Z' }));
+      await svc.released(KEY, ['n2']);
+      const observation = momentumRetryObservation(s.entries, KEY, T0);
+      expect(!!observation?.released).toBe(!held);
+      const w = wake(s, { s10: { gateOpen: () => true, mode: () => 's10' } });
+      await w.svc.tick();
+      expect(w.claims).toHaveLength(1);
+      if (held) {
+        expect(w.claims[0]).toContain('Other step');
+        expect(w.claims[0]).not.toContain('Newly ready');
+      } else {
+        expect(w.claims[0]).toContain('Newly ready');
+        expect(w.claims[0]).not.toContain('Other step');
+      }
+    }
+  });
+
   it('one wake per open episode, through the attempt path, with the intent durable first', async () => {
     const s = await stalled();
     const w = wake(s);

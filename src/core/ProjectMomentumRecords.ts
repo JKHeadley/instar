@@ -533,6 +533,7 @@ export function validateServerCaptureBody(type: 'momentum-freshness' | 'stop-rec
     const optStr = (v: unknown, max: number) => v === undefined || v === null || str(v, max);
     const optNum = (v: unknown) => v === undefined || v === null || num(v);
     if (!(num(o.at) && num(o.lastTurnEndAt) && str(o.verdict, 20) && ids(o.stalledNodes, 200) && numOrNull(o.nextAssessmentAt) && fpOk && optStr(o.eventId, 64) && optStr(o.fingerprintScope, 64) && optNum(o.baseLastTurnEndAt) && optNum(o.reassessStep))) throw new MomentumValidationError('body', 'a freshness record');
+    if (o.releasedNode !== undefined && !str(o.releasedNode, 80)) throw new MomentumValidationError('releasedNode', 'a node id');
     // s12 §6: the drift label could not be decided (an over-bound progress id set). Optional; an older reader drops it.
     if (o.driftLabel !== undefined && o.driftLabel !== null && o.driftLabel !== 'couldnt-check') throw new MomentumValidationError('driftLabel', 'couldnt-check');
     // s12 §3: registered resources the latest turn end referenced (a booking or cancellation record), by id. Optional.
@@ -543,6 +544,7 @@ export function validateServerCaptureBody(type: 'momentum-freshness' | 'stop-rec
     if (o.captureMachineId !== undefined && o.captureMachineId !== null && !(typeof o.captureMachineId === 'string' && S10_MACHINE_RE.test(o.captureMachineId))) throw new MomentumValidationError('captureMachineId', 'a machine id');
     if (o.receiptScan !== undefined && o.receiptScan !== null && !(RECEIPT_SCANS as ReadonlyArray<unknown>).includes(o.receiptScan)) throw new MomentumValidationError('receiptScan', RECEIPT_SCANS.join(' | '));
     return {
+      ...(o.releasedNode ? { releasedNode: o.releasedNode } : {}),
       conversationKey: o.conversationKey, at: o.at, lastTurnEndAt: o.lastTurnEndAt, verdict: o.verdict, stalledNodes: o.stalledNodes, nextAssessmentAt: o.nextAssessmentAt,
       ...(o.fingerprints ? { fingerprints: o.fingerprints } : {}), ...(o.baseFingerprints ? { baseFingerprints: o.baseFingerprints } : {}), ...(o.turnFingerprints ? { turnFingerprints: o.turnFingerprints } : {}),
       eventId: o.eventId ?? null, fingerprintScope: o.fingerprintScope ?? null, baseLastTurnEndAt: o.baseLastTurnEndAt ?? null, reassessStep: o.reassessStep ?? 0,

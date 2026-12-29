@@ -39,6 +39,7 @@ import {
 } from './MomentumOwnerFix.js';
 import type { MomentumCardOps } from './ChiefOfStaffWaitCards.js';
 import { latestFreshness } from './MomentumCaptureService.js';
+import { unreadTimes, UNREAD_ALARM_MS } from './MomentumUnread.js';
 
 /** Where a typed message goes: a conversation and the session and machine that hold it now. */
 export interface Recipient { conversationKey: string; machineId: string; session: string }
@@ -85,6 +86,8 @@ export interface OwnerFixServiceDeps {
   markDirty?: (conversationKey: string) => void;
   isOwnerPaused: (conversationKey: string) => boolean;
   isParked: (conversationKey: string) => boolean;
+  /** True only when the project's record says it is closed or was never confirmed; an unreadable record throws. */
+  isClosed?: (conversationKey: string) => boolean;
   /** The binding's linked repositories and branches and where it records write access (the scope downgrade). */
   bindingScope?: (conversationKey: string) => { repos: string[]; branches: string[]; writeAccess: string[] } | null;
   projectTitle?: (conversationKey: string) => string;
@@ -119,6 +122,12 @@ interface ProjectRead {
 function projectAlarm(r: CosRequestState): boolean {
   return r.kind === 'escalation' && r.cause !== 'security-category';
 }
+
+// "Nobody can read this project" is an incident of its own: another open alarm of the project must not hold its letter back.
+const UNREADABLE = 'project-unreadable';
+function unreadAlarm(r: CosRequestState): boolean { return r.fields.alarmSource === UNREADABLE; }
+// It carries the start it was raised for. While no look has succeeded since then it stands for the time that is open now, whatever older notes still arrive.
+function unreadEnded(r: CosRequestState, readAt: number): boolean { return readAt >= Number(r.fields.alarmRevision); }
 
 // A historical acknowledgment or daily note predates grouping. Keep its
 // record, without adopting it as an incident or claiming it was repaired.
@@ -274,6 +283,7 @@ export class MomentumOwnerFixService {
           await this.releaseWakes(pr, entries, episodes, paused, parked, now, limits, res);
           if (!this.mayAct()) return { ...res, reason: 'authority-changed' };
           this.notesFor(pr, requests, entries, now, limits);
+          this.unreadable(pr, entries, now);
           this.withdrawEnded(key, this.liveLineages(pr, entries, episodes, now), now);
         } catch (e) { // @silent-fallback-ok: logged; one project never stops the others
           this.log(`pass skipped ${key}: ${(e as Error)?.message ?? 'error'}`); // @silent-fallback-ok: one project's failure never stops the others; the next pass retries
@@ -686,6 +696,28 @@ export class MomentumOwnerFixService {
     }
   }
 
+  /**
+   * One internal letter when a tracked project could not be read for 30 minutes. Two failed looks that far apart prove
+   * it, never silence after one. The times stand in a replicated record (MomentumUnread), so a restart or a move keeps
+   * them. One letter per spell: a second one needs a successful look after the start of the first.
+   */
+  private unreadable(pr: ProjectRead, entries: ReadonlyArray<MomentumUnionEntry>, now: number): void {
+    const t = unreadTimes(entries, pr.key);
+    if (t.since === null || t.at - t.since < UNREAD_ALARM_MS || !this.unreadMatters(pr.view)) return;
+    if ([...this.reqs.values()].some(r => r.conversationKey === pr.key && unreadAlarm(r) && !unreadEnded(r, t.readAt))) return;
+    const start = String(t.since);
+    const lineage = cosRequestId([UNREADABLE, pr.key, start]).slice(4, 36); // the 32 hex digits a record's lineage has to be
+    this.request(pr.key, 'escalation', 'unknown', lineage, [UNREADABLE], { alarmSource: UNREADABLE, alarmRevision: start }, null, now);
+  }
+
+  /** Asked when the request is made and again just before it goes out: a project that rests meanwhile needs no letter. */
+  private unreadMatters(view: ProjectRead['view']): boolean {
+    const key = view.conversationKey;
+    // A state that cannot be read does not silence this letter: that is what it is about.
+    return view.nodes.some(n => n.status !== 'done' && n.status !== 'dropped') && !this.safe(() => this.d.isOwnerPaused(key), false)
+      && !this.safe(() => this.d.isParked(key), false) && !this.safe(() => this.d.isClosed?.(key) === true, false);
+  }
+
   private alarmRecord(r: CosRequestState, suffix: string, now: number, patch: Record<string, unknown>): boolean {
     return this.write('cos-request', r.conversationKey, ['req', r.requestId, suffix], {
       requestId: r.requestId, kind: r.kind, ...(r.cause ? { cause: r.cause } : {}), lineage: r.lineage,
@@ -697,6 +729,7 @@ export class MomentumOwnerFixService {
   /** Only positive evidence can retire a cause. Other causes keep their own ids and stay open. */
   private resolved(r: CosRequestState, entries: ReadonlyArray<MomentumUnionEntry>): boolean {
     const key = r.conversationKey;
+    if (unreadAlarm(r)) return unreadEnded(r, unreadTimes(entries, key).readAt);
     const id = r.fields.deliveryId;
     if (r.cause === 'delivery-stuck' && typeof id === 'string') {
       if (receiptsListing(entries, key, id).length ||
@@ -778,13 +811,14 @@ export class MomentumOwnerFixService {
     return true;
   }
 
-  private async alarmPass(key: string, now: number, limits: OwnerFixLimits, res: OwnerFixPassResult): Promise<void> {
-    if (sendingAlarms.has(key)) return;
-    sendingAlarms.add(key);
+  private async alarmPass(key: string, unread: boolean, now: number, limits: OwnerFixLimits, res: OwnerFixPassResult): Promise<void> {
+    const group = `${key}\u0000${unread}`;
+    if (sendingAlarms.has(group)) return;
+    sendingAlarms.add(group);
     try {
       const read = this.d.readUnion();
       if (!read.complete || !this.mayAct()) return;
-      const history = [...foldCosRequests(read.entries).values()].filter(r => r.conversationKey === key && projectAlarm(r));
+      const history = [...foldCosRequests(read.entries).values()].filter(r => r.conversationKey === key && projectAlarm(r) && unreadAlarm(r) === unread);
       // Attach before retiring. A receipt may have arrived between the second
       // cause and this pass. Replay only this project's evidence at intake so a
       // repair proven before the new cause still permits a new alarm.
@@ -839,12 +873,16 @@ export class MomentumOwnerFixService {
           if (!latest || latest.state === 'withdrawn' || latest.sentAt !== null || latest.ackAt !== null ||
               latest.fields.alarmSending || latest.sendAttempts !== r.sendAttempts) return;
           if (this.retire(r, current.entries)) continue;
+          if (unread && !this.unreadMatters(foldProjectMomentum(key, current.entries, now))) return;
           const attempts = Math.min(3, r.sendAttempts + 1);
           // Journal before sending. An interrupted send is uncertain and must not
           // become a duplicate Chief alert after a restart or change of lease.
           const dispatch = { alarmRoute: route, sendAttempts: attempts };
           if (!this.alarmRecord(r, 'dispatch-' + attempts + '-' + now, now, { ...dispatch, alarmSending: true })) return;
-          const msg = route === 'chief' ? cosRequestMessage({ ...r, fixStep: this.fixSteps.get(r.lineage) ?? null }) : {
+          const msg = unread ? {
+            subject: 'A tracked project could not be read for 30 minutes',
+            body: `Nobody could read the progress of ${key} since ${new Date(unreadTimes(current.entries, key).since ?? r.firstAt).toISOString()}. Please find out which machine has it, whether its session runs, and what is missing. This is internal: no message to a person and no wake. Request ${r.requestId}.`,
+          } : route === 'chief' ? cosRequestMessage({ ...r, fixStep: this.fixSteps.get(r.lineage) ?? null }) : {
             subject: 'Project Momentum needs to diagnose an open project alarm',
             body: `Please identify the cause and the next repair for ${key}. Check request ${r.requestId} in alarm ${alarmId} (${r.cause ?? 'cause missing'}). Keep this investigation internal.`,
           };
@@ -864,7 +902,7 @@ export class MomentumOwnerFixService {
           break;
         }
       }
-    } finally { sendingAlarms.delete(key); }
+    } finally { sendingAlarms.delete(group); }
   }
 
   // ── §2a sending requests ────────────────────────────────────────────────────────────────────────────────────
@@ -883,9 +921,10 @@ export class MomentumOwnerFixService {
           this.withdraw(r, { requestId: r.requestId, kind: r.kind, ...(r.cause ? { cause: r.cause } : {}), lineage: r.lineage, ...r.fields }, now, 'stale');
           continue;
         }
-        if (activeAlarm(r, now, limits) && !alarms.has(r.conversationKey)) {
-          alarms.add(r.conversationKey);
-          await this.alarmPass(r.conversationKey, now, limits, res);
+        const group = `${r.conversationKey}\u0000${unreadAlarm(r)}`;
+        if (activeAlarm(r, now, limits) && !alarms.has(group)) {
+          alarms.add(group);
+          await this.alarmPass(r.conversationKey, unreadAlarm(r), now, limits, res);
         }
         continue;
       }
