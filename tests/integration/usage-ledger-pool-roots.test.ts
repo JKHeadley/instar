@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Worker } from 'node:worker_threads';
 import express from 'express';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -54,18 +55,19 @@ describe('subscription pool and usage HTTP coverage', () => {
     const blocked = writeRollout(slot, 'a', home);
     const other = writeRollout(slot, 'b', home);
     const original = fs.readFileSync(blocked);
-    const stat = fs.promises.stat.bind(fs.promises);
+    const post = Worker.prototype.postMessage;
     let changed = false;
-    const replaceAfterListing = vi.spyOn(fs.promises, 'stat').mockImplementation((async (file: fs.PathLike, ...args: unknown[]) => {
-      const metadata = await (stat as (...values: unknown[]) => Promise<fs.Stats>)(file, ...args);
-      if (!changed && file === blocked) {
-        changed = true;
+    const replaceAfterListing = vi.spyOn(Worker.prototype, 'postMessage').mockImplementation(function (
+      this: Worker, ...args: Parameters<Worker['postMessage']>
+    ) {
+      if (!changed && args[0]?.file === blocked) {
         // A regular file becomes a symlink after discovery and before the worker opens it.
         SafeFsExecutor.safeUnlinkSync(blocked, { operation: 'usage-ledger-pool-roots:replace-fixture' });
         fs.symlinkSync(other, blocked);
+        changed = true;
       }
-      return metadata;
-    }) as typeof fs.promises.stat);
+      return post.apply(this, args);
+    });
     await ledger.scanTickAsync();
     const coverage = await request(app).get('/usage/coverage').expect(200);
     expect(coverage.body.rootMachineId).toBe('m_local');

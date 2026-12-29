@@ -1,9 +1,48 @@
+import fs, { constants } from 'node:fs';
+import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 
 export type TranscriptKind = 'claude' | 'codex';
 
+export interface CodexListRequest {
+  root: string;
+  cutoff: number;
+}
+
+export interface CodexListing {
+  files: string[];
+  listing: 'scanning' | 'partial' | 'unavailable';
+  filesTooDeep: number;
+  filesOutOfWindow: number;
+}
+
+/** Shared by the direct scan and the transcript worker. Always revisit old folders. */
+export function listCodexRollouts({ root, cutoff }: CodexListRequest): CodexListing {
+  const base = path.join(root, 'sessions');
+  const out: string[] = [];
+  const cov: CodexListing = { files: out, listing: 'scanning', filesTooDeep: 0, filesOutOfWindow: 0 };
+  const walk = (dir: string, depth: number): void => {
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { /* @silent-fallback-ok: reported in root coverage */ cov.listing = depth === 0 ? 'unavailable' : 'partial'; return; }
+    for (const e of entries) {
+      if (e.isSymbolicLink()) continue;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory() && depth < 3) walk(p, depth + 1);
+      else if (e.isDirectory()) cov.filesTooDeep++;
+      else if (e.isFile() && e.name.startsWith('rollout-') && e.name.endsWith('.jsonl')) {
+        try { if (fs.statSync(p).mtimeMs < cutoff) { cov.filesOutOfWindow++; continue; } } catch { /* @silent-fallback-ok: reported in root coverage */ cov.listing = 'partial'; continue; }
+        out.push(p);
+      }
+    }
+  };
+  try {
+    if (!(fs.lstatSync(root)).isDirectory() || !(fs.lstatSync(base)).isDirectory()) { cov.listing = 'unavailable'; return cov; }
+  } catch { /* @silent-fallback-ok: reported in root coverage */ cov.listing = 'unavailable'; return cov; }
+  walk(base, 0);
+  out.sort();
+  return cov;
+}
 export interface TranscriptCheckpoint {
   inode: number;
   head_hash: string;
