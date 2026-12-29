@@ -137,6 +137,32 @@ export function conversationKeyOf(c: Pick<GateCommitmentRow, 'sourceConversation
   return null;
 }
 
+/** Remove recording references only from the display title, before applying its length limit. */
+
+function requestTitle(text: string, sourceMessageId?: string): string {
+  // Short unlabelled numbers can be versions, quantities or years. Require a known source for those.
+  const isReference = (id: string) => id.length >= 5 || id === sourceMessageId;
+  const title = text.trim()
+    .replace(/^(?:\p{L}[\p{L}'’-]*['’]s\s+)?Message\s+#?\d+\s*(?:\([^()]*\)\s*)?:\s*/iu, '')
+    .replace(/^(?:\p{Lu}[\p{L}'’-]+\s+)?(\d+):(?!\d)\s*/u, (prefix, id: string) => isReference(id) ? '' : prefix)
+    .replace(/^R-\d+(?:\.\d+)?(?:(?:\s*,\s*|\s+and\s+)R-\d+(?:\.\d+)?)*(?:\s*:\s*|\s+|$)/i, '')
+    .replace(/\s*(?:\(([^()[\]]*)\)|\[([^()[\]]*)\])/g, (group, round, square) => {
+      const body: string = round ?? square;
+      let found = false;
+      const rest = body
+        .replace(/^\s*\p{Lu}[\p{L}'’-]+(?:\s*[,;]\s*|\s+(?=\d))/u, ' ')
+        .replace(/\b\d{4}-\d{1,2}-\d{1,2}\b/g, ' ')
+        .replace(/\b(?:R-\d+(?:\.\d+)?|(?:message|request|topic)\s+#?\d+|\d+)\b/gi, (ref) => {
+          if (/^\d/.test(ref) && !isReference(ref)) return ref;
+          found = true;
+          return ' ';
+        })
+        .replace(/[\s,;]/g, '');
+      return found && !rest ? '' : group;
+    }).trim();
+  return /[\p{L}\p{N}]/u.test(title) ? title : text;
+}
+
 export class WorkBoardRequestGate {
   /** Replica commitments the sweep skipped as stale backfill (the origin's bookkeeping is not ours to write). */
   private readonly skipped = new Set<string>();
@@ -328,7 +354,7 @@ export class WorkBoardRequestGate {
     const L = this.d.settings().limits;
     const verified = c.sourceVerified === true && typeof c.requestText === 'string' && typeof c.requestTextHash === 'string' && typeof c.requesterPersonKey === 'string';
     const fields: Record<string, unknown> = {
-      title: cutAtWord(c.userRequest, L.title),
+      title: cutAtWord(requestTitle(c.userRequest, c.sourceMessageId), L.title),
       // A sender-verified request is never cut: its whole text is the need (an approval anchored to less than what was asked would be wrong).
       need: verified ? (c.requestText as string) : cutAtWord(c.userRequest, L.need),
       doneWhen: (Array.isArray(c.milestones) && c.milestones.length ? c.milestones : [`Done: ${c.agentResponse}`]).slice(0, 256).map((t, i) => ({ id: `m${i + 1}`, text: cutAtWord(String(t), L.doneItemText), certify: 'agent-may-certify' })),
