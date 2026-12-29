@@ -931,9 +931,15 @@ export function buildPayload(agentName: string, agentId: string, deviceId: strin
   const { instar, badge: b } = payloadParts(agentId, deviceId, p);
   const badge = b !== undefined ? { badge: b } : {};
   return {
-    aps: { alert: { title: agentName, body }, sound: 'default', 'mutable-content': 1, 'thread-id': agentName, ...badge },
+    aps: { alert: { title: agentName, body }, sound: 'default', 'mutable-content': 1, 'thread-id': pileOf(agentName, agentId, p), ...badge },
     instar,
   };
+}
+
+/** The pile a notification lies in on the iPhone: one per chat for replies, one per agent for the rest. A hash, so the pile names no chat. */
+function pileOf(agentName: string, agentId: string, p: PushPayloadInput): string {
+  if (p.kind !== 'reply' || !p.conversationKey) return agentName;
+  return crypto.createHash('sha256').update(JSON.stringify(['reply-pile', agentId, p.conversationKey])).digest('hex').slice(0, 32);
 }
 
 function bodyText(p: PushPayloadInput, subjects: Record<PushSubject, string>): string {

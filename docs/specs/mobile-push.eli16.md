@@ -34,3 +34,5 @@ Nothing new. One setup step remains on my side: creating the push key in your Ap
 A config with no project name no longer stops the server starting.
 
 An updated phone can report its app build when it registers for notifications. The agent keeps the most recent build reported by that pairing, so an owner can distinguish an app that has checked in from an update that is simply available for download. A missing report leaves the installed build unknown. This observation gives the phone no new permissions.
+
+On the iPhone, the notifications of new replies lie in one pile for each chat, so you can see where something is new. Everything else that needs you stays in one pile for the agent. The mark that sorts them is a jumble of letters and numbers and names no chat.
