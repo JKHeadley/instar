@@ -173,6 +173,25 @@ describe('PreCompactionFlush', () => {
       expect(JSON.stringify(capturedOptions.provenance.context)).not.toContain('sess-private');
     });
 
+    it('keeps the number of the conversation beside the decision, and nothing when it is not known', async () => {
+      const seen: Array<Record<string, unknown>> = [];
+      const prompts: string[] = [];
+      const intelligence: IntelligenceProvider = {
+        evaluate: async (prompt: string, options?: any) => { prompts.push(prompt); seen.push(options.provenance.context); return 'NONE'; },
+      };
+      writeFakeTranscript(claudeProjectsRoot, projectDir, 'sess-1', 'recent conversation about routing patterns');
+      for (const topicOf of [() => 4711, () => null, () => { throw new Error('not readable'); }]) {
+        const flush = new PreCompactionFlush(
+          { intelligence, projectDir, claudeProjectsRoot, now: fixedNow, topicOf } as never,
+          { ...DEFAULT_PRE_COMPACTION_FLUSH_CONFIG, enabled: true },
+        );
+        expect((await flush.handle({ session_id: 'sess-1' })).outcome).toBe('no-facts');
+      }
+      expect(seen.map((context) => context.topicId)).toEqual([4711, undefined, undefined]);
+      expect(prompts[0]).toBe(prompts[1]);
+      expect(prompts[0]).not.toContain('4711');
+    });
+
     it('writes per-fact files and an audit entry on a successful flush', async () => {
       writeFakeTranscript(claudeProjectsRoot, projectDir, 'sess-1', 'recent conversation about routing patterns');
       const response = JSON.stringify([

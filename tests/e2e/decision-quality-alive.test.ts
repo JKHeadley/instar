@@ -75,7 +75,8 @@ describe('Decision-Quality E2E lifecycle (feature is alive)', () => {
     scheduler = new JobScheduler({ jobsFile, enabled: false, maxParallelJobs: 1,
       quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } },
     sessionManager as any, state, stateDir);
-    server = new AgentServer({ config, sessionManager: sessionManager as any, state, scheduler });
+    server = new AgentServer({ config, sessionManager: sessionManager as any, state, scheduler,
+      judgmentProvenance: new JudgmentProvenanceLog({ dir: path.join(stateDir, 'state', 'judgment-provenance') }) });
     await server.start();
     app = server.getApp();
   });
@@ -92,6 +93,28 @@ describe('Decision-Quality E2E lifecycle (feature is alive)', () => {
     const res = await request(app).get('/jev-first/summary').set(auth());
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ sinceHours: 168, points: [] });
+  });
+
+  it('the running server serves a check with its conversation, and never what was judged or answered', async () => {
+    const bootSource = fs.readFileSync(path.join(__dirname, '../../src/commands/server.ts'), 'utf8');
+    expect(bootSource).toMatch(/setJudgedInputCapture\(\(\) => toneGateConfig\(\)\.replayInput\?\.enabled === true\)/);
+    expect(bootSource).toMatch(/topicOf: \(tmuxSession\) => telegram\?\.getTopicForSession\(tmuxSession\)/);
+    const captureFile = '../../src/core/judgedInputCapture.js';
+    const { setJudgedInputCapture } = await import(/* @vite-ignore */ captureFile) as { setJudgedInputCapture(read: () => boolean): void };
+    const { IntelligenceRouter } = await import('../../src/core/IntelligenceRouter.js');
+    const { AttributionJudge } = await import('../../src/core/attribution/AttributionJudge.js');
+    const router = new IntelligenceRouter({ defaultProvider: { evaluate: async () => 'a violet kettle, not json' }, defaultFramework: 'claude-code' as never, resolveConfig: () => undefined, buildProvider: () => null });
+    setJudgedInputCapture(() => true);
+    try {
+      expect(await new AttributionJudge(router).extract('the violet kettle is on the shelf', 'note', undefined, 4711)).toBeNull();
+    } finally { setJudgedInputCapture(() => false); }
+    await vi.waitFor(async () => {
+      const res = await request(app).get('/judgment-provenance?limit=50').set(auth());
+      expect(res.status).toBe(200);
+      const row = (res.body.rows as Array<Record<string, unknown>>).find((r) => r.decisionPoint === 'attribution-judge');
+      expect(String(row?.contextRedacted)).toContain('"topicId":4711');
+      expect(JSON.stringify(res.body)).not.toContain('kettle');
+    }, { timeout: 5_000 });
   });
 
   it('production Jev factory keeps the commitment scan alive with one provider and real metrics wiring', async () => {

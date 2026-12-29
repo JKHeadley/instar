@@ -1,0 +1,189 @@
+{
+  "ts": "2026-12-29T05:10:00.167Z",
+  "slug": "group-judged-input-kept-and-short-message-unchanged",
+  "headCommit": "4891e11116ca9e4ce9c64b35bd4c52dc78ea2fad",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 14,
+  "loc": 269,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/DecisionQualityRecorderImpl.ts",
+      "src/core/IntelligenceRouter.ts",
+      "src/core/JudgmentProvenanceLog.ts",
+      "src/core/PreCompactionFlush.ts",
+      "src/core/SessionManager.ts",
+      "src/core/TopicIntentExtractor.ts",
+      "src/core/attribution/AttributionJudge.ts",
+      "src/core/decisionQualityTypes.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/judgedInputCapture.ts",
+      "src/data/awareness/tone-gate-replay-input.md",
+      "src/data/provenanceCoverage.ts",
+      "src/monitoring/SessionWatchdog.ts"
+    ],
+    "addedLines": 200,
+    "deletedLines": 69
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7135cd12b32070855f525045399ed21e00e255ea2f0b0ccaf42a5c5b136b753a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more use of a private record that exists, and one more condition where the server already chooses between typing and pasting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T05-09-30-627Z-group-judged-input-kept-and-short-message-unchanged-4c015b91.json",
+      "hash": "d5eeed586740dc3ddeaa6858221544af186bb21a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-judged-input-kept-and-short-message-unchanged.md",
+      "hash": "8efdbf21193326e6e6c763b4247df7b92c5a8dc6",
+      "stagedHash": "8efdbf21193326e6e6c763b4247df7b92c5a8dc6"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 61
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 17,
+        "deleted": 7,
+        "baseBlob": "33986a23c1b670f5b8b3943b20171f24f780b13c",
+        "stagedBlob": "67f25c7124b3d4c29842be8fa455ca60143e0505"
+      },
+      {
+        "path": "src/core/DecisionQualityRecorderImpl.ts",
+        "added": 14,
+        "deleted": 4,
+        "baseBlob": "116efdc208fae63d581767c38825807f5aee023b",
+        "stagedBlob": "ff5fa486ec59193fc10b130f31d1fdfb989f5344"
+      },
+      {
+        "path": "src/core/IntelligenceRouter.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "fd74a2c5f9ed237d81e8c991d71c3a7ba78b4921",
+        "stagedBlob": "d2a5a87990a41e2148b02f315f50472470d7ae2c"
+      },
+      {
+        "path": "src/core/JudgmentProvenanceLog.ts",
+        "added": 6,
+        "deleted": 5,
+        "baseBlob": "b19a26c8a5a0185d702306bcc9353f03acd8dd2e",
+        "stagedBlob": "549267f4e2d9d80b7b7445f9829c1d23c68dc6e7"
+      },
+      {
+        "path": "src/core/PreCompactionFlush.ts",
+        "added": 15,
+        "deleted": 6,
+        "baseBlob": "8a8cbda619d0ad61ef038e3e2ac6d13d4bcb924f",
+        "stagedBlob": "06eac33ab526f9d8978f1c8cee860901b91ca76d"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 10,
+        "deleted": 5,
+        "baseBlob": "14a36e356577595539266e2a68716dc7b086585d",
+        "stagedBlob": "e057ef322207a9f60b14971872cbb1c92d78cadf"
+      },
+      {
+        "path": "src/core/TopicIntentExtractor.ts",
+        "added": 26,
+        "deleted": 11,
+        "baseBlob": "6144314d297f64015716e72d1fb2b83434cfcb6f",
+        "stagedBlob": "47da24ba71dbc517e6ede581ed64dc38d2c4405e"
+      },
+      {
+        "path": "src/core/attribution/AttributionJudge.ts",
+        "added": 14,
+        "deleted": 16,
+        "baseBlob": "89efb5fdc89eeb3c5992e89ebe8a73d749395b7e",
+        "stagedBlob": "53efbee8becaf6cc6b515ba1fde4e28162c40302"
+      },
+      {
+        "path": "src/core/decisionQualityTypes.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "f77f38104ef029319d02167a5b5a41ce38dbad03",
+        "stagedBlob": "0efabb9c11171a34055ba65f5b459645da6f56e7"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3d6cda02da0b0a657cb372004559063b2440d3af",
+        "stagedBlob": "f24b090a8914bc9cb0e544aa067bc60f2a6c1d5b"
+      },
+      {
+        "path": "src/core/judgedInputCapture.ts",
+        "added": 52,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ea4898ddffa2791b7325f269559c1b5c518cde00"
+      },
+      {
+        "path": "src/data/awareness/tone-gate-replay-input.md",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "efb494efcd4b4c1effb1889e5e2cf8dfaac64ad1",
+        "stagedBlob": "634fdd257c656ce7430c51708f7275cb0391a2e0"
+      },
+      {
+        "path": "src/data/provenanceCoverage.ts",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "3c948a18ebe922d6987a0d800684d791a1fe8c22",
+        "stagedBlob": "1596e95d41352b1b51a7ec5f89640e402a46f40c"
+      },
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 28,
+        "deleted": 8,
+        "baseBlob": "57340db2dbd155a241d41957cf6c30f3ed684cc3",
+        "stagedBlob": "f9f1ddedf88ae2842a9387302a54b48ddc00cb7e"
+      }
+    ]
+  }
+}

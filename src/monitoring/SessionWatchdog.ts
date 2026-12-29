@@ -111,6 +111,7 @@ import type { InstarConfig, IntelligenceProvider } from '../core/types.js';
 import { createRequire } from 'node:module';
 import { buildBoundedContext, buildStructuredSha256Identity } from '../core/JudgmentProvenanceLog.js';
 import { DP_WATCHDOG_STUCK_JUDGE } from '../data/provenanceCoverage.js';
+import { judgedInput } from '../core/judgedInputCapture.js';
 import { FrameworkProcessProvenanceVerifier } from './FrameworkProcessProvenance.js';
 import {
   TestRunnerProgressTracker,
@@ -894,6 +895,7 @@ export class SessionWatchdog extends EventEmitter {
   private readonly observedIncarnations = new Set<string>();
   private provenanceCanaryInterval: ReturnType<typeof setInterval> | null = null;
   private readonly onProvenanceCanaryAlert?: (message: string) => void;
+  private readonly topicOf?: (tmuxSession: string) => number | null | undefined;
   /** Optional live reader for `monitoring.watchdog` so threshold edits apply
    *  without a restart. Boot values remain the fallback. */
   private readonly readLiveWatchdogConfig?: () => { stuckCommandSec?: unknown; hardCeilingSec?: unknown } | undefined;
@@ -973,6 +975,8 @@ export class SessionWatchdog extends EventEmitter {
   constructor(config: InstarConfig, sessionManager: SessionManager, state: StateManager, options: {
     onProvenanceCanaryAlert?: (message: string) => void;
     readLiveWatchdogConfig?: () => { stuckCommandSec?: unknown; hardCeilingSec?: unknown } | undefined;
+    /** The conversation a terminal serves, if any. */
+    topicOf?: (tmuxSession: string) => number | null | undefined;
   } = {}) {
     super();
     this.config = config;
@@ -982,6 +986,7 @@ export class SessionWatchdog extends EventEmitter {
     try { const persisted = JSON.parse(fs.readFileSync(this.inspectionAuthorityPath, 'utf8')) as { key: string; epoch: string; pollRevision: number; decisions?: Record<string, string> }; this.inspectionAuthorityKey = Buffer.from(persisted.key, 'base64'); this.inspectionAuthorityEpoch = persisted.epoch; this.pollRevision = persisted.pollRevision; for (const [name, at] of Object.entries(persisted.decisions ?? {})) this.lastStallDecisionAt.set(name, at); if (this.inspectionAuthorityKey.length !== 32 || !this.inspectionAuthorityEpoch || !Number.isSafeInteger(this.pollRevision)) throw new Error('invalid-watchdog-authority'); }
     catch { /* @silent-fallback-ok — first boot creates durable inspection authority */ this.inspectionAuthorityKey = crypto.randomBytes(32); this.inspectionAuthorityEpoch = crypto.randomUUID(); this.persistInspectionAuthority(); }
     this.onProvenanceCanaryAlert = options.onProvenanceCanaryAlert;
+    this.topicOf = options.topicOf;
     this.readLiveWatchdogConfig = options.readLiveWatchdogConfig;
 
     const wdConfig = config.monitoring.watchdog;
@@ -1285,7 +1290,7 @@ export class SessionWatchdog extends EventEmitter {
       if (this.pipelineReaders.delete(stuckChild.pid)) {
         if (await this.liveTransportWait(tmuxSession, stuckChild, true)) return;
       }
-      const judged = await this.judgeCommand(stuckChild.command, stuckChild.elapsedMs, recentOutput);
+      const judged = await this.judgeCommand(stuckChild.command, stuckChild.elapsedMs, recentOutput, tmuxSession);
       this.undecidedPids.delete(stuckChild.pid);
       if (judged.verdict === 'legitimate') {
         // The judge said legitimate — temporarily exclude this PID from future checks
@@ -1741,6 +1746,7 @@ export class SessionWatchdog extends EventEmitter {
     command: string,
     elapsedMs: number,
     recentOutput = '',
+    tmuxSession?: string,
   ): Promise<{ verdict: 'stuck' | 'legitimate' | 'undecided'; by: 'judge' | 'ceiling' }> {
     const byCeiling = (): { verdict: 'stuck' | 'undecided'; by: 'ceiling' } =>
       ({ verdict: this.hardCeilingExceeded(elapsedMs) ? 'stuck' : 'undecided', by: 'ceiling' });
@@ -1811,13 +1817,17 @@ export class SessionWatchdog extends EventEmitter {
         attribution: { component: 'SessionWatchdog' }, // attribution for /metrics/features
         provenance: {
           decisionPoint: DP_WATCHDOG_STUCK_JUDGE,
-          context: buildWatchdogStuckDecisionContext({
-            promptText: prompt,
-            commandSlice,
-            commandWasTruncated: false, // a command that would need cutting is never judged (see above)
-            outputSample,
-            elapsedMinutes: elapsedMin,
-          }),
+          context: {
+            ...this.conversationFor(tmuxSession),
+            ...buildWatchdogStuckDecisionContext({
+              promptText: prompt,
+              commandSlice,
+              commandWasTruncated: false, // a command that would need cutting is never judged (see above)
+              outputSample,
+              elapsedMinutes: elapsedMin,
+            }),
+            ...judgedInput({ command: commandSlice, runningForMinutes: String(elapsedMin), output: outputSample }),
+          },
           optionsPresented: ['stuck', 'legitimate'],
           promptId: WATCHDOG_STUCK_JUDGE_PROMPT_ID,
         },
@@ -1841,6 +1851,16 @@ export class SessionWatchdog extends EventEmitter {
         err,
       );
       return out;
+    }
+  }
+
+  /** The conversation a judged terminal belongs to, for the decision record only: never in the prompt. */
+  private conversationFor(tmuxSession: string | undefined): { topicId?: number } {
+    try {
+      const topicId = tmuxSession ? this.topicOf?.(tmuxSession) : undefined;
+      return typeof topicId === 'number' ? { topicId } : {};
+    } catch {
+      return {}; // @silent-fallback-ok — a record without its conversation; the judgement itself is unchanged
     }
   }
 

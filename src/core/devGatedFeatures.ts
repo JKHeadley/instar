@@ -604,7 +604,7 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
   {
     name: 'toneGateReplayInput',
     configPath: 'toneGate.replayInput.enabled',
-    description: 'Development agents keep screened prompt sections locally so that a message review can be reconstructed and its fingerprint checked.',
+    description: 'Development agents keep screened prompt sections locally so that a message review can be reconstructed and its fingerprint checked. The same switch keeps, masked, what three other checks were shown and answered (stuck command, conversation intent, attribution).',
     justification: 'The existing decision log retains the private copy for 14 days by default. Reports, backups and sync omit the copy. An incomplete capture cannot qualify as exact. Other agents leave capture off even with an explicit opt-in.',
   },
   {

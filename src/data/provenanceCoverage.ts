@@ -559,7 +559,7 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
     volumeClass: 'budget:500',
     contentClass: 'content-bearing',
     reason:
-      'Rules on what a note or message credits to a person. Provenance stores only hashes and bounds of the text; the claim text lives in the feature\'s own scrubbed ledger.',
+      'Rules on what a note or message credits to a person. The served context stores only hashes and bounds of the text; a development agent also keeps the masked input and answer in the machine-local part. The claim text lives in the feature\'s own scrubbed ledger.',
     gradingPosture: 'measurement-only',
     gradingReason:
       'The shadow step compares verdicts against a labelled set by hand; an outcome rule needs those labels first (docs/specs/attribution-paper-trail.md, maturation plan).',
@@ -837,7 +837,7 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
       'label is correlated to each stuck/legitimate decision. Identity-only provenance banks real command ' +
       'evidence without treating elapsed time or the parser as ground truth.',
     reason:
-      'Stuck-command judgment over bounded command and terminal evidence; identity-only context stores exact prompt and constituent digests, never terminal text.',
+      'Stuck-command judgment over bounded command and terminal evidence; the served context stores exact prompt and constituent digests, never terminal text. A development agent also keeps the masked input and answer in the machine-local part.',
   },
   {
     decisionPoint: DP_MACHINE_WEDGE_JUDGE,
@@ -1285,9 +1285,9 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
     // provenance archive is capped.
     volumeClass: 'budget:200',
     // Content-bearing: the extractor reads a user TURN and a rolling
-    // conversational summary — both untrusted, both quotable. Entered as
-    // IDENTITY ONLY (hashes, counts, code-derived booleans); never the message
-    // text, never the summary.
+    // conversational summary — both untrusted, both quotable. Served as
+    // IDENTITY ONLY (hashes, counts, code-derived booleans); the masked text is
+    // kept in the machine-local part, on a development agent only.
     contentClass: 'content-bearing',
     gradingPosture: 'measurement-only',
     gradingReason:

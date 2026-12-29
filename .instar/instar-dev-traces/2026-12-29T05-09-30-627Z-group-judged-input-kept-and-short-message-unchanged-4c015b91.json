@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-judged-input-kept-and-short-message-unchanged",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T05:09:30.627Z",
+  "artifactPath": "upgrades/side-effects/group-judged-input-kept-and-short-message-unchanged.md",
+  "artifactSha256": "2f0ed4777e2c2ec42556f34a2929abca9d8908b11691fac83be66dd08c194203",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/DecisionQualityRecorderImpl.ts",
+    "src/core/IntelligenceRouter.ts",
+    "src/core/JudgmentProvenanceLog.ts",
+    "src/core/PreCompactionFlush.ts",
+    "src/core/SessionManager.ts",
+    "src/core/TopicIntentExtractor.ts",
+    "src/core/attribution/AttributionJudge.ts",
+    "src/core/decisionQualityTypes.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/judgedInputCapture.ts",
+    "src/data/awareness/tone-gate-replay-input.md",
+    "src/data/provenanceCoverage.ts",
+    "src/monitoring/SessionWatchdog.ts",
+    "tests/e2e/decision-quality-alive.test.ts",
+    "tests/integration/stop-gate-replay-input-provenance.test.ts",
+    "tests/unit/DecisionQualityRecorderImpl.test.ts",
+    "tests/unit/PreCompactionFlush.test.ts",
+    "tests/unit/attribution/AttributionJudge.test.ts",
+    "tests/unit/message-delivery-codex-submit.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more use of a private record that exists, and one more condition where the server already chooses between typing and pasting.",
+  "eli16Path": "upgrades/side-effects/judged-input-kept-and-short-message-unchanged.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-judged-input-kept-and-short-message-unchanged.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7135cd12b32070855f525045399ed21e00e255ea2f0b0ccaf42a5c5b136b753a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T05:09:31.737Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

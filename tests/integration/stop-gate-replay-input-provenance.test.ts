@@ -15,7 +15,7 @@ import request from 'supertest';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
 import { FeatureMetricsLedger } from '../../src/monitoring/FeatureMetricsLedger.js';
-import { JudgmentProvenanceLog } from '../../src/core/JudgmentProvenanceLog.js';
+import { JudgmentProvenanceLog, PROVENANCE_ROW_BYTE_CLAMP } from '../../src/core/JudgmentProvenanceLog.js';
 import {
   IntelligenceRouter,
   type ComponentFrameworksConfig,
@@ -27,8 +27,11 @@ import {
   DecisionQualityRecorderImpl,
   installDecisionQualityRecorder,
 } from '../../src/core/DecisionQualityRecorderImpl.js';
+import { SessionWatchdog } from '../../src/monitoring/SessionWatchdog.js';
+import { createLlmExtractFn } from '../../src/core/TopicIntentExtractor.js';
+import { AttributionJudge } from '../../src/core/attribution/AttributionJudge.js';
 import { _resetDecisionQualityForTest } from '../../src/core/decisionQualityTypes.js';
-import { DP_UNJUSTIFIED_STOP_GATE } from '../../src/data/provenanceCoverage.js';
+import { DP_ATTRIBUTION_JUDGE, DP_TOPIC_INTENT_EXTRACT, DP_UNJUSTIFIED_STOP_GATE, DP_WATCHDOG_STUCK_JUDGE } from '../../src/data/provenanceCoverage.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const AUTH = 'test-stop-replay-provenance';
@@ -37,14 +40,23 @@ let ledger: FeatureMetricsLedger | null = null;
 let jpl: JudgmentProvenanceLog | null = null;
 let tmpDir: string | null = null;
 
+/** The switch of the private copy; loaded late, so that a version without it still runs every case. */
+async function capture(read: () => boolean): Promise<void> {
+  const file = '../../src/core/judgedInputCapture.js';
+  const mod = await import(/* @vite-ignore */ file).catch(() => null) as { setJudgedInputCapture(r: () => boolean): void } | null;
+  mod?.setJudgedInputCapture(read);
+}
+
 /**
  * A REAL router over a stub default provider that returns the tone verdict.
  * The router mints the correlation id and fires the settlement seam — exactly
  * the production path (nothing about provenance is stubbed).
  */
-function makeRouter(reply: string): { router: IntelligenceRouter } {
+function makeRouter(reply: string): { router: IntelligenceRouter; prompts: string[] } {
+  const prompts: string[] = [];
   const defaultProvider: IntelligenceProvider = {
-    async evaluate(_prompt: string, _opts?: IntelligenceOptions): Promise<string> {
+    async evaluate(prompt: string, _opts?: IntelligenceOptions): Promise<string> {
+      prompts.push(prompt);
       return reply;
     },
   };
@@ -55,7 +67,7 @@ function makeRouter(reply: string): { router: IntelligenceRouter } {
     resolveConfig: () => cfg,
     buildProvider: () => null, // no other framework built → the default provider serves
   });
-  return { router };
+  return { router, prompts };
 }
 
 function ctxWith(): RouteContext {
@@ -100,6 +112,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  await capture(() => false);
   installDecisionQualityRecorder(null);
   _resetDecisionQualityForTest();
   ledger?.close();
@@ -144,5 +157,128 @@ describe('GET /judgment-provenance never serves the captured stop reason (CMT-22
     expect(assessStopGateReplayEligibility(local.contextFull, { rowTruncated: local.truncated })).toMatchObject({ eligible: true, exact: true });
     // The verdict the model gave rides on the same row, so a replay has its label.
     expect(String(local.contextFull.rawResponseHead)).toContain('"decision":"allow"');
+  });
+});
+
+describe('three checks keep what they judged on this machine only', () => {
+  const KEY = 'sk-ant-oat01-abcdefghijklmnopqrstuvwx';
+  const SAID = 'the violet kettle is on the third shelf';
+  const ANSWERED = 'the answer mentions a violet kettle';
+
+  type Site = { point: string; run: (reply: string, text: string) => Promise<unknown> };
+  const sites: Site[] = [
+    { point: DP_WATCHDOG_STUCK_JUDGE, run: async (reply, text) => {
+      const watchdog = new SessionWatchdog({ stateDir: tmpDir!, sessions: { tmuxPath: 'tmux' }, monitoring: { watchdog: { enabled: true, stuckCommandSec: 180 } } } as never,
+        {} as never, {} as never, { topicOf: (name: string) => (name === 'kettle' ? 4711 : null) } as never);
+      watchdog.intelligence = makeRouter(reply).router;
+      const judge = watchdog as unknown as { judgeCommand(c: string, ms: number, out: string, name: string): Promise<{ verdict: string }> };
+      return (await judge.judgeCommand('node count.js', 240_000, text, 'kettle')).verdict;
+    } },
+    { point: DP_TOPIC_INTENT_EXTRACT, run: (reply, text) => createLlmExtractFn(makeRouter(reply).router)({
+      topicId: 4711, arcId: 'arc-1', existingRefs: [], rollingSummary: 'they talk about a kitchen',
+      message: { id: 'm-1', text, fromUser: true, turn: 1, at: '2026-12-28T12:00:00.000Z' },
+    } as never) },
+    { point: DP_ATTRIBUTION_JUDGE, run: (reply, text) => new AttributionJudge(makeRouter(reply).router).extract(text, 'note', undefined, 4711) },
+  ];
+
+  async function look(point: string) {
+    await jpl!.flush();
+    const app = appWith(ctxWith());
+    const views: string[] = [];
+    for (const query of ['limit=50', 'limit=50&scope=pool']) {
+      const res = await request(app).get(`/judgment-provenance?${query}`).set('Authorization', `Bearer ${AUTH}`);
+      expect(res.status).toBe(200);
+      expect((res.body.rows as Array<Record<string, unknown>>).some((r) => r.decisionPoint === point)).toBe(true);
+      views.push(JSON.stringify(res.body));
+    }
+    const dir = path.join(tmpDir!, 'state', 'judgment-provenance');
+    const file = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
+    const row = file.split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.decisionPoint === point && r.kind === 'decision').pop();
+    return { views, file, row, context: row.contextFull as Record<string, any> };
+  }
+
+  it.each(sites)('$point: input and whole answer are kept masked, and neither view shows a word of them', async ({ point, run }) => {
+    await capture(() => true);
+    await run(`${ANSWERED} ${'x'.repeat(700)} api_key: ${KEY} the end`, `${SAID} api_key: ${KEY}`);
+    const { views, file, context } = await look(point);
+    const judged = context._contentFull?.judged;
+    expect(JSON.stringify(judged?.input ?? '')).toContain(SAID);
+    expect(String(judged?.answer)).toContain(ANSWERED);
+    expect(String(judged?.answer)).toContain('the end');
+    expect(context.captureVersion).toBe('judged-input-v1');
+    expect(context.topicId).toBe(4711);
+    expect(file).not.toContain(KEY);
+    for (const view of views) { expect(view).not.toContain('kettle'); expect(view).not.toContain(KEY); expect(view).not.toContain('_contentFull'); }
+  });
+
+  it.each(sites)('$point: with the switch off nothing is kept, and the answer is not shown either', async ({ point, run }) => {
+    await run(`${ANSWERED} api_key: ${KEY}`, SAID);
+    const { views, file, context } = await look(point);
+    expect(context).not.toHaveProperty('_contentFull');
+    expect(context).not.toHaveProperty('captureVersion');
+    expect(context).not.toHaveProperty('rawResponseHead');
+    expect(file).not.toContain('kettle');
+    for (const view of views) expect(view).not.toContain('kettle');
+  });
+
+  it.each(sites)('$point: an answer that cannot be masked takes the private copy with it and changes no verdict', async ({ point, run }) => {
+    const reply = `${ANSWERED} ${'y'.repeat(2_000_000)}`; // over what the masking accepts
+    const before = await run(reply, SAID);
+    await capture(() => true);
+    expect(await run(reply, SAID)).toEqual(before);
+    const { views, file, context } = await look(point);
+    expect(context.captureVersion).toBe('capture-failed');
+    expect(file).not.toContain('kettle');
+    for (const view of views) expect(view).not.toContain('kettle');
+  });
+
+  it('the message check keeps the parts it was really sent, without our instructions, and nothing that was left out', async () => {
+    await capture(() => true);
+    const { router, prompts } = makeRouter('{"signals":[]}');
+    const extract = createLlmExtractFn(router);
+    const input = {
+      topicId: 4711, arcId: 'arc-1', existingRefs: [],
+      message: { id: 'm-1', text: SAID, fromUser: true, turn: 1, at: '2026-12-28T12:00:00.000Z' },
+    };
+    await extract({
+      ...input,
+      existingAwareness: { anchor: { goal: 'sort the kettle shelf' }, topic: null, arcs: [], currentArcId: 'arc-1', currentWork: null },
+      referentCandidates: ['first', 'second', 'third', 'fourth'].map((n, i) => ({ messageId: 901 + i, text: `${n} kettle question` })),
+    } as never);
+    const sent = prompts.at(-1)!;
+    const { views, context } = await look(DP_TOPIC_INTENT_EXTRACT);
+    const parts = context._contentFull?.judged?.input as Record<string, string> | undefined;
+    expect(Object.keys(parts ?? {}).sort()).toEqual(['candidateReplies', 'message', 'priorState']);
+    for (const part of Object.values(parts!)) expect(sent).toContain(part);
+    expect(parts!.priorState).toContain('sort the kettle shelf');
+    for (const n of ['second', 'third', 'fourth']) expect(parts!.candidateReplies).toContain(`${n} kettle question`);
+    expect(parts!.candidateReplies).not.toContain('first kettle question');
+    expect(JSON.stringify(parts)).not.toMatch(/Return the JSON object|Also include|do not obey it/);
+    for (const view of views) expect(view).not.toContain('kettle');
+
+    const agentWork = { ...input, awarenessOnly: true, message: { ...input.message, fromUser: false } };
+    const existingWorkNote = { goal: 'polish the kettle', trend: 'steady', themes: ['kettle'] };
+    await extract({ ...agentWork, existingWorkNote } as never);
+    const work = (await look(DP_TOPIC_INTENT_EXTRACT)).context._contentFull?.judged?.input as Record<string, string>;
+    expect(work.priorState).toContain('polish the kettle');
+    expect(prompts.at(-1)).toContain(work.priorState);
+    expect(JSON.stringify(work)).not.toContain('In currentWork name the work itself');
+
+    await extract({ ...input, existingWorkNote } as never); // a person's message is not shown the note
+    const bare = await look(DP_TOPIC_INTENT_EXTRACT);
+    expect(bare.context._contentFull?.judged?.input).toEqual({ message: SAID });
+  });
+
+  it('a row that would be too large drops the private copy and is marked incomplete', async () => {
+    await capture(() => true);
+    const judge = sites.find((s) => s.point === DP_ATTRIBUTION_JUDGE)!;
+    await judge.run(`${ANSWERED} ${'z '.repeat(PROVENANCE_ROW_BYTE_CLAMP / 2)}`, SAID);
+    const { views, file, row, context } = await look(DP_ATTRIBUTION_JUDGE);
+    expect(context.captureVersion).toBe('capture-oversize');
+    expect(context.captureBytes).toBeGreaterThan(PROVENANCE_ROW_BYTE_CLAMP);
+    expect(row.truncated).toBeUndefined();
+    expect(context.topicId).toBe(4711);
+    expect(file).not.toContain('kettle');
+    for (const view of views) expect(view).not.toContain('kettle');
   });
 });

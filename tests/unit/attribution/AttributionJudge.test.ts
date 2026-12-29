@@ -51,6 +51,21 @@ describe('extract', () => {
   });
 });
 
+describe('the prompt', () => {
+  it('is the rules and then exactly what is judged, for each question', async () => {
+    const { judge, evaluate } = judgeReturning('{}');
+    await judge.extract('a note', 'send', 'earlier words');
+    await judge.support('a claim', 'a record', { markerParsed: true, dateMatches: null, quoteInRecord: null, outcome: 'found' });
+    await judge.matchLineage('new one', ['old one']);
+    await judge.rerank('a claim', ['first', 'second']);
+    const prompts = evaluate.mock.calls.map((call: unknown[]) => call[0] as string);
+    expect(prompts[0]).toMatch(/is not a credit\.\n\n<untrusted name="recent-conversation">\nearlier words\n<\/untrusted>\n\n<untrusted name="text">\na note\n<\/untrusted>$/);
+    expect(prompts[1]).toMatch(/short sentence\.\n\nExact-fact signals: \{.*\}\n\n<untrusted name="claim">\na claim\n<\/untrusted>\n\n<untrusted name="record">\na record\n<\/untrusted>$/);
+    expect(prompts[2]).toMatch(/or null\.\n\n<untrusted name="new-claim">\nnew one\n<\/untrusted>\n\n<untrusted name="earlier-claims">\n0: old one\n<\/untrusted>$/);
+    expect(prompts[3]).toMatch(/at most 3\.\n\n<untrusted name="claim">\na claim\n<\/untrusted>\n\n<untrusted name="messages">\n0: first\n1: second\n<\/untrusted>$/);
+  });
+});
+
 describe('support', () => {
   const signals = { markerParsed: true, dateMatches: true, quoteInRecord: true, outcome: 'found' };
 
