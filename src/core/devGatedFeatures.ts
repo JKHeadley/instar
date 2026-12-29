@@ -672,8 +672,8 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
   {
     name: 'singleMachineFailoverGap',
     configPath: 'monitoring.singleMachineFailoverGap.enabled',
-    description: 'Single-machine failover-gap detector (increment 2) — raises ONE deduped HIGH attention item when this agent is single-machine (no online mesh peer) WHILE it has active autonomous runs (the "no failover target for active autonomous work" gap; the 2026-07-22 Codey overnight loss).',
-    justification: 'SIGNAL-ONLY — it never blocks, provisions a peer, or touches a session; its sole output is ONE deduped attention item. Fully deterministic (Tier 0, no LLM call, no spend), no egress beyond the existing machine-pool + autonomous-run-state reads it already has, fails toward silence on any tick error. Ships dryRun:true even on dev (dry-run FIRST: counters record would-raise, NO item raised) until a deliberate dryRun:false flip; single-machine-with-no-active-work is a strict no-op inside tick(). Routes 503 when off.',
+    description: 'Failover-gap detector — on the leading machine, raises ONE deduped HIGH attention item when for fifteen minutes no other machine may lead and can answer, and closes it when one is ready.',
+    justification: 'SIGNAL-ONLY — it never blocks, provisions a peer, or touches a session; its sole output is ONE deduped attention item. Fully deterministic (Tier 0, no LLM call, no spend), no egress beyond the existing machine-pool heartbeat it already has, fails toward silence on any tick error. Ships dryRun:true even on dev (dry-run FIRST: counters record would-raise, NO item raised) until a deliberate dryRun:false flip; a machine that does not lead asks nothing. Routes 503 when off.',
   },
   {
     name: 'missingLoginSession',
