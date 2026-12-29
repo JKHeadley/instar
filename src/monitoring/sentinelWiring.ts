@@ -40,6 +40,7 @@ import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 
 /** Minimal SessionManager surface the wiring depends on. */
 export interface SentinelSessionSurface {
+  observeScreens?: import('../core/SessionManager.js').SessionManager['observeScreens'];
   captureOutput(tmuxSession: string, lines?: number): string | null;
   captureOutputAsync?(tmuxSession: string, lines?: number): Promise<string | null>;
   listCachedSessions?(): ReturnType<SentinelSessionSurface['listRunningSessions']>;
@@ -97,6 +98,14 @@ export function makeAttentionPoster(opts: {
   };
 }
 
+function observationPass(sessions: SentinelSessionSurface, lines: number) {
+  const observe = sessions.observeScreens;
+  return observe && (async (names: string[]) => {
+    const read = await observe(names);
+    return (name: string) => read(name, lines);
+  });
+}
+
 const SOCKET_CAPTURE_LINES = 40;
 const SILENCE_CAPTURE_LINES = 40;
 const WEDGE_CAPTURE_LINES = 30;
@@ -117,6 +126,7 @@ export function buildSocketDisconnectDeps(opts: {
   return {
     getRecentOutput: (sessionName) =>
       opts.sessions.captureOutput(sessionName, SOCKET_CAPTURE_LINES) ?? '',
+    observePass: observationPass(opts.sessions, SOCKET_CAPTURE_LINES),
     getRecentOutputAsync: opts.sessions.captureOutputAsync
       ? (sessionName) => opts.sessions.captureOutputAsync!(sessionName, SOCKET_CAPTURE_LINES)
       : undefined,
@@ -155,6 +165,7 @@ export function buildContextWedgeDeps(opts: {
   freshRespawn: (sessionName: string) => Promise<boolean>;
 }): ContextWedgeSentinelDeps {
   return {
+    observePass: observationPass(opts.sessions, WEDGE_CAPTURE_LINES),
     getRecentOutput: (sessionName) => opts.sessions.captureOutputAsync
       ? opts.sessions.captureOutputAsync(sessionName, WEDGE_CAPTURE_LINES)
       : opts.sessions.captureOutput(sessionName, WEDGE_CAPTURE_LINES) ?? '',
@@ -262,7 +273,9 @@ export class OutputActivityTracker {
     const running = this.sessions.listCachedSessions?.() ?? this.sessions.listRunningSessions();
     this.pending = (async () => {
       const outputs: Array<string | null> = [];
-      for (const session of running) outputs.push(await capture(session.tmuxSession, SILENCE_CAPTURE_LINES));
+      const read = await this.sessions.observeScreens?.(running.map(s => s.tmuxSession));
+      for (const session of running) outputs.push(read?.(session.tmuxSession, SILENCE_CAPTURE_LINES)
+        ?? await capture(session.tmuxSession, SILENCE_CAPTURE_LINES));
       return this.recordSnapshot(running, outputs);
     })().finally(() => { this.pending = undefined; });
     return this.pending;

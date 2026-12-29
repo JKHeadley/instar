@@ -5332,7 +5332,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // An empty capture of a pane not yet visible stores nothing.
         if (ageMs !== undefined && ageMs < STARTUP_TAIL_WINDOW_MS) {
           try {
-            const tail = await this.captureOutputMaybeAsync(session.tmuxSession, STARTUP_TAIL_LINES);
+            const tail = readTogether.get(session.tmuxSession)?.rows(STARTUP_TAIL_LINES)
+              ?? await this.captureOutputMaybeAsync(session.tmuxSession, STARTUP_TAIL_LINES);
             if (tail && tail.trim().length > 0) {
               this.startupTails.set(session.tmuxSession, { tail, at: Date.now() });
             }
@@ -8346,6 +8347,28 @@ rm()  { "${shimRunner}" rm  "$@"; }
       if (frame === null) return undefined;
       return { frame, pid: fact.pid, home: fact.home };
     };
+  };
+
+  /** Preliminary observations only. Confirm any action with a separate direct read. */
+  readonly observeScreens = async (names: string[]): Promise<(name: string, lines: number) => string | undefined> => {
+    const empty = () => undefined;
+    if (!this.tmuxAsyncEnabled || !names.length) return empty;
+    try {
+      const list = await this.observedFacts();
+      if (!list.fresh() || list.result.state !== 'success') return empty;
+      const facts = paneFacts(list.result.stdout);
+      const panes = await this.sharedScreens(names.filter(name => facts.has(name)));
+      return (name, lines) => {
+        const pane = panes.get(name);
+        const fact = facts.get(name);
+        if (!pane || !fact || !list.fresh() || !Number.isInteger(lines) || lines < 1 || lines > 200 ||
+            pane.id !== fact.id || pane.panePid() !== fact.pid) return undefined;
+        return pane.rows(lines) ?? undefined;
+      };
+    } catch {
+      // @silent-fallback-ok: every missing observation is fetched directly by its caller.
+      return empty;
+    }
   };
 
   private readonly recentScreens = new Map<string, Promise<PaneRead | undefined>>();

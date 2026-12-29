@@ -518,3 +518,30 @@ describe('buildActiveWorkSilenceDeps — wiring integrity', () => {
     expect(recoverCalls).toEqual(['agent-1']);
   });
 });
+
+it('a missing screen still uses the direct silence reader and stays unknown on failure', async () => {
+  const names = ['alpha', 'beta'];
+  const direct: string[] = [];
+  const tracker = new OutputActivityTracker({
+    ...makeSurface({ sessions: names.map(tmuxSession => ({ tmuxSession })) }),
+    observeScreens: async () => (name, lines) => name === 'alpha' && lines === 40 ? 'working' : undefined,
+    captureOutputAsync: async name => { direct.push(name); return null; },
+  });
+  const rows = await tracker.snapshotForMonitoring();
+  expect(direct).toEqual(['beta']);
+  expect(rows[1]).toMatchObject({ sessionName: 'beta', observationUnavailable: true });
+});
+
+it('the socket scanner uses a grouped frame and checks directly before sending Enter', async () => {
+  const calls: Call[] = [];
+  const deps = buildSocketDisconnectDeps({
+    sessions: { ...makeSurface({ captureCalls: calls, output: null }),
+      observeScreens: async () => (_name, lines) => 'rows ' + lines },
+    escalate: async () => {},
+  });
+  expect(deps.observePass).toBeTypeOf('function');
+  const read = await deps.observePass!(['agent-1']);
+  expect(read('agent-1')).toBe('rows 40');
+  expect(await deps.resumeFn('agent-1')).toBe(false);
+  expect(calls).toEqual([{ tmuxSession: 'agent-1', lines: 40 }]);
+});
