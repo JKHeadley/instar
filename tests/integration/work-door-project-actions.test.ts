@@ -35,7 +35,7 @@ afterAll(() => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/work-door-project-actions.test.ts' });
 });
 
-function setup() {
+function setup(withLink = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wdpr-int-'));
   dirs.push(dir);
   fs.writeFileSync(path.join(dir, 'users.json'), JSON.stringify([{ id: 'justin', name: 'Justin', channels: [], permissions: ['user'] }]));
@@ -72,6 +72,13 @@ function setup() {
   app.use(authMiddleware(() => 'tok-1', 'echo', undefined, deviceAuthenticator(svc)));
   const router = express.Router();
   const projectsRoute = mountProjectsRoutes(router, {
+    ...(withLink ? {
+      registryTopics: () => ({ topics: [
+        { conversationKey: 'telegram:101', title: '🌊 Harbour Lights', lastMessageAt: new Date().toISOString() },
+        { conversationKey: 'telegram:102', title: '🎈 Balloon Post', lastMessageAt: '2001-01-01T00:00:00Z' },
+      ], couldNotCheck: [], workLinks: new Map([['telegram:102', { topic: 101 }]]) }),
+      mayNameTopic: (id: number) => id === 101,
+    } : {}),
     projects: () => loop.projectsOverview() ?? 'failed', boardFor: () => null, bearerOk: (req) => req.headers.authorization === 'Bearer tok-1',
     checkContext: () => ({ here: loop.checksHere(), gapMs: loop.requestGapMs() }), checkNow: (k, by) => loop.checkNow(k, by),
   });
@@ -118,6 +125,18 @@ async function tap(app: express.Express, phone: Phone, issue: Record<string, unk
 const bearer = (app: express.Express) => (p: string) => request(app).post(p).set('Authorization', 'Bearer tok-1').set('X-Instar-AgentId', 'echo');
 
 describe('the owner phone pauses, checks an item and finishes a project', () => {
+  it('keeps the destination on the owner phone and out of a second reader response', async () => {
+    const c = setup(true);
+    const owner = await send(c.app, c.pair(), 'GET', '/mobile/work/projects');
+    expect(owner.status).toBe(200);
+    expect(owner.body.projects.find((p: { key: string }) => p.key === 'telegram:102')).toMatchObject({
+      state: 'quiet', workElsewhere: { project: '🌊 Harbour Lights' },
+    });
+    const other = await send(c.app, c.pair({ userId: 'mo', role: 'msp' }), 'GET', '/mobile/work/projects');
+    expect(other.text).not.toContain('workElsewhere');
+    expect(other.text).not.toContain('Harbour Lights');
+  });
+
   it('does not fold a project awaiting the owner into background chats', async () => {
     const c = setup();
     const res = await request(c.app).get('/work/projects').set('Authorization', 'Bearer tok-1').set('X-Instar-AgentId', 'echo');

@@ -8,6 +8,7 @@
  * Read-only; no new store. A source that cannot be read is named in `couldNotCheck`, never shown as empty.
  * Owner only in 2a: a member's or guest's phone gets no project names (spec §4.4) and an empty answer.
  */
+import { Cron } from 'croner';
 import { createHash } from 'node:crypto';
 import type { Request, Response, Router } from 'express';
 import { needsViewer, type NeedsViewerRole } from './needsRoutes.js';
@@ -114,6 +115,7 @@ export interface ProjectRow {
   why: string | null;
   done: { items: ProjectDoneItem[]; met: number; total: number; checkedByYou: number; waitingForYou: number };
   cards: ProjectCard[]; moreCards: number; conversationKey: string;
+  workElsewhere?: { project: string } | { reviewedAt: string };
   /** Conversations that go on under this project now: their rows are left out, their cards stand here. Absent: none. */
   earlier?: Array<{ key: string; title: string }>;
   // ── work-door-project-rows §3.1 ──
@@ -143,7 +145,20 @@ export const UNTRACKED_UNKNOWN_WORDS = "Couldn't check: the last message in its 
 /** The registry's active topics with the name to show (null: none known), the recorded purpose, and what could not be read, in words. */
 export interface RegistryTopics { topics: Array<{ conversationKey: string; name?: string | null; title: string | null; goal?: string; lastMessageAt?: string | null; paused?: { at: string | null } }>; couldNotCheck: string[];
   /** Conversations that go on under another project: conversation key → that project's key (`continuedTopics`). */
-  partOf?: ReadonlyMap<string, string> }
+  partOf?: ReadonlyMap<string, string>;
+  workLinks?: ReadonlyMap<string, { topic: number } | { job: string }> }
+
+interface WorkLinks {
+  mayNameTopic?: (id: number) => boolean;
+  reviewRunning?: (slug: string, runId: string, sessionId: string) => boolean;
+  reviewJobs?: {
+    getStatus(): { running: boolean; paused: boolean };
+    getJobs(): Array<{ slug: string; enabled: boolean; schedule: string }>;
+    getRunHistory(): { query(options: { slug: string; limit: number; excludeSideRuns: boolean }): {
+      runs: Array<{ result: string; completedAt?: string; runId: string; sessionId: string; startedAt: string }>;
+    } };
+  } | null;
+}
 
 export interface ProjectsAnswer {
   schemaVersion: number; viewer: { role: NeedsViewerRole };
@@ -199,7 +214,7 @@ export function reportWords(note: string): string {
 }
 
 /** Context the read needs from the loop beyond the rows: whether checks run here, and the tick interval. */
-export interface ProjectsContext { here: boolean; tickMs: number; now: number; /** The owner's IANA zone for day words; absent = this machine's. */ timeZone?: string;
+export interface ProjectsContext extends WorkLinks { here: boolean; tickMs: number; now: number; /** The owner's IANA zone for day words; absent = this machine's. */ timeZone?: string;
   /** The day (YYYY-MM-DD) the owner started a project again, by conversation key. */ restartedOn?: Record<string, string>;
   /** When the conversation's own session last worked (ms); null: not known. */ workedAt?: (conversationKey: string) => number | null }
 
@@ -448,7 +463,14 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
     // The extras (actions, waiting-on-you, stopped) key off the verdict's state; a settled quiet/stalled changes only the words.
     const { items, ...extras } = rowExtras(r, base, ctx);
     const settled = settleState(r, base, items, ctx);
-    const byRecord = (settled.state === 'stalled' || settled.state === 'quiet' || settled.state === 'unknown') && pausedRecords.has(r.conversationKey);
+    // A message alone cannot lift a recorded pause. Recent evidence or progress can.
+    const pausedAt = pausedRecords.get(r.conversationKey);
+    const recentWork = pausedAt !== undefined && [r.lastEvidenceChangeAt, r.lastProgressAt].some(at => {
+      const time = Date.parse(at ?? '');
+      return time <= ctx.now && ctx.now - time < MOVING_MS && (!pausedAt || time > Date.parse(pausedAt));
+    });
+    const byRecord = (settled.state === 'stalled' || settled.state === 'quiet' || settled.state === 'unknown'
+      || (settled.state === 'moving' && !settled.active && !recentWork && settled.stateWords === PROJECT_STATE_WORDS.moving)) && pausedRecords.has(r.conversationKey);
     const { state, stateWords, stateSince, active } = byRecord ? { ...settled, state: 'paused' as const, stateWords: pausedWords(pausedRecords.get(r.conversationKey) ?? null), stateSince: null } : settled;
     const cards = cardsOf(r.conversationKey);
     // A moving verdict can describe a hold, an owner decision or even measured completion.
@@ -492,6 +514,49 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
     home.moreCards += row.moreCards + Math.max(0, cards.length - PROJECTS_MAX_CARDS_PER_PROJECT);
   }
   const projects = all.filter((p) => !folded.has(p.key)).sort((x, y) => STATE_ORDER.indexOf(x.state) - STATE_ORDER.indexOf(y.state) || x.title.localeCompare(y.title));
+  // Work elsewhere never changes a verdict, moves cards or combines rows.
+  // Only owners reach this read. Check the destination's own audience as well.
+  if (registry.workLinks?.size && !registry.couldNotCheck.length && cos !== 'failed') {
+    const visible = new Map(projects.map(p => [p.key, p]));
+    for (const [from, target] of registry.workLinks) {
+      const row = visible.get(from);
+      if (row?.state !== 'quiet') continue;
+      try {
+        if ('topic' in target) {
+          const home = visible.get(`telegram:${target.topic}`);
+          if (home?.state !== 'moving' || !home.stateWords.startsWith('Moving') || home.waitFacet || !ctx.mayNameTopic?.(target.topic)) continue;
+          const project = verifiedEntityName(target.topic, home.title);
+          if (project) row.workElsewhere = { project };
+        } else {
+          const jobs = ctx.reviewJobs;
+          if (!jobs) continue;
+          const status = jobs.getStatus();
+          if (!status.running || status.paused) continue;
+          const job = jobs.getJobs().find(j => j.slug === target.job);
+          if (!job?.enabled) continue;
+          // A job has one active run. A launch does not replace the last finished review.
+          const { runs } = jobs.getRunHistory().query({ slug: job.slug, limit: 2, excludeSideRuns: true });
+          const run = runs.find(r => r.completedAt);
+          if (run?.result !== 'success' || !run.completedAt) continue;
+          const end = Date.parse(run.completedAt);
+          if (!Number.isFinite(end) || end > ctx.now) continue;
+          const cron = new Cron(job.schedule, { paused: true });
+          try {
+            const [due, following] = cron.nextRuns(2, new Date(end));
+            if (!due) continue;
+            const latest = runs[0];
+            // Only the current scheduled review may carry the time past its due date.
+            // A stale pending entry, a missed run or another missed interval cannot.
+            if (due.getTime() > ctx.now || (following && ctx.now < following.getTime()
+              && latest.result === 'pending' && !latest.completedAt && Date.parse(latest.startedAt) >= due.getTime()
+              && Date.parse(latest.startedAt) <= ctx.now && ctx.reviewRunning?.(job.slug, latest.runId, latest.sessionId))) {
+              row.workElsewhere = { reviewedAt: run.completedAt };
+            }
+          } finally { cron.stop(); }
+        }
+      } catch { /* @silent-fallback-ok: no evidence of work elsewhere, keep the ordinary quiet row */ }
+    }
+  }
   const couldNotCheck = [...sources.filter((s) => s.state === 'failed').map((s) => s.label), ...registry.couldNotCheck];
   return { schemaVersion: PROJECTS_SCHEMA_VERSION, projects, notInProject, sources, complete: couldNotCheck.length === 0, couldNotCheck };
 }
@@ -554,8 +619,28 @@ export function readRegistryTopics(src: RegistryTopicSources): RegistryTopics {
     const at = typeof r.pausedAt === 'string' && Number.isFinite(Date.parse(r.pausedAt)) ? r.pausedAt : null;
     topics.push({ conversationKey: `telegram:${topicId}`, ...namesOf(topicId, r.title), goal: typeof r.description === 'string' ? r.description.trim() : '', paused: { at } });
   }
+  // Like now-part-of, use the stable project id in the link ref, never the label.
+  // Multiple active records for a topic must agree on the same destination.
+  const ids = new Map<string, number>();
+  const refs = new Map<number, string | null>();
+  for (const r of open) {
+    const id = registryTopicId(r.telegramTopicId);
+    if (r.status !== 'active' || id === null || !active.has(id)) continue;
+    if (typeof r.id === 'string') ids.set(r.id, id);
+    const links = (Array.isArray(r.links) ? r.links : []).filter(l => typeof l?.ref === 'string' && l.ref.startsWith('work-goes-on-in:'));
+    const ref = links.length === 1 ? links[0].ref.slice('work-goes-on-in:'.length) : null;
+    refs.set(id, refs.has(id) && refs.get(id) !== ref ? null : ref);
+  }
+  const workLinks = new Map<string, { topic: number } | { job: string }>();
+  for (const [from, ref] of refs) {
+    if (!ref) continue;
+    const topic = ids.get(ref);
+    const job = /^job:([a-zA-Z0-9_-]{1,100})$/.exec(ref);
+    if (job) workLinks.set(`telegram:${from}`, { job: job[1] });
+    else if (topic && topic !== from) workLinks.set(`telegram:${from}`, { topic });
+  }
   const partOf = new Map([...continuedTopics(open)].map(([from, to]) => [`telegram:${from}`, `telegram:${to}`] as const));
-  return { topics, partOf, couldNotCheck: namesFailed ? [...couldNotCheck, 'the topic names'] : couldNotCheck };
+  return { topics, partOf, ...(workLinks.size ? { workLinks } : {}), couldNotCheck: namesFailed ? [...couldNotCheck, 'the topic names'] : couldNotCheck };
 }
 
 type WorkRecord = { data: Record<string, unknown>; asOf?: { at: number } };
@@ -581,7 +666,7 @@ export function lastWorkOf(work: ReturnType<typeof newestWork>, now: number): { 
   return { text, at: new Date(work.at).toISOString() };
 }
 
-export interface ProjectsDeps {
+export interface ProjectsDeps extends WorkLinks {
   inboxOwner?: (req: Request) => boolean;
   verifiedClosings?: import('../core/ChiefOfStaffLoop.js').ChiefOfStaffLoop['verifiedClosings'];
   inboxMarkers?: import('../core/ConversationReadMarkers.js').ConversationReadMarkerStore | null;
@@ -670,7 +755,7 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
     try { c = deps.checkContext?.() ?? c; } catch { /* @silent-fallback-ok: an unreadable context shows checks as not running here; the action routes answer for themselves */ }
     let timeZone: string | undefined;
     try { timeZone = deps.timeZone?.() || undefined; } catch { timeZone = undefined; } // @silent-fallback-ok: day words read in this machine's zone
-    return { here: c.here, tickMs: c.gapMs, now: now(), workedAt, ...(timeZone ? { timeZone } : {}), ...(c.restartedOn ? { restartedOn: c.restartedOn } : {}) };
+    return { mayNameTopic: deps.mayNameTopic, reviewJobs: deps.reviewJobs, reviewRunning: deps.reviewRunning, here: c.here, tickMs: c.gapMs, now: now(), workedAt, ...(timeZone ? { timeZone } : {}), ...(c.restartedOn ? { restartedOn: c.restartedOn } : {}) };
   };
   const closings = () => {
     try { return deps.verifiedClosings?.() ?? []; }

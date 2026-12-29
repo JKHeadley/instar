@@ -3870,6 +3870,10 @@ export function createRoutes(ctx: RouteContext): Router {
     };
   };
   const _projectsRoute = mountProjectsRoutes(router, {
+    reviewJobs: ctx.scheduler,
+    reviewRunning: (slug, runId, sessionId) => !!ctx.scheduler?.getActiveScriptRunIds().includes(runId)
+      || ctx.sessionManager.listRunningSessions().some(s => s.jobSlug === slug && s.name === sessionId),
+    mayNameTopic: id => ['open', 'owner'].includes(ctx.sessionManager.memoryAudienceKind?.({ telegramTopicId: id }) ?? 'none'),
     topicName: projectTopicName,
     inboxMarkers: ctx.inboxMarkers, inboxOwner,
     verifiedClosings: () => ctx.chiefOfStaffLoop?.verifiedClosings() ?? [],
