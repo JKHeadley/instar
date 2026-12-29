@@ -336,6 +336,38 @@ describe('TopicAwareness', () => {
     expect(reconciled.state.pendingArcCandidate?.goal).toContain('transport evidence');
   });
 
+  it('keeps the phase a user began, however much agent work follows', () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
+    const quote = "Let's switch to painting the shed now";
+    const shift = { ...draft(), arcTransition: { kind: 'new' as const, evidenceQuote: quote } };
+    let start = update(undefined, draft(), { id: 'u1', text: 'Plant the beds', turn: 1, at: at(0) })!.state;
+    start = update(start, shift, { id: 'u2', text: quote, turn: 2, at: at(1) })!.state;
+    const phase = start.currentArcId;
+
+    let oneTurn = start;
+    for (let i = 1; i <= 70; i++) oneTurn = update(oneTurn, draft(), { id: `tick-${i}`, text: 'x', turn: 2, fromUser: false, at: at(1 + i) })!.state;
+    let manyTurns = start;
+    for (let turn = 2; turn <= 80; turn++) {
+      if (turn > 2) manyTurns = update(manyTurns, draft(), { id: `u${turn}`, text: 'Go on', turn, at: at(turn * 2) })!.state;
+      manyTurns = update(manyTurns, draft(), { id: `a${turn}`, text: 'Done', turn, fromUser: false, at: at(turn * 2 + 1) })!.state;
+    }
+    expect([oneTurn.currentArcId, manyTurns.currentArcId]).toEqual([phase, phase]);
+
+    // A phase begun in two messages, with and without an answer in each turn, and with a turn that holds only an answer.
+    for (const answers of ['none', 'each', 'alone']) {
+      let two = update(undefined, draft(), { id: 'v1', text: 'Plant the beds', turn: 1, at: at(0) })!.state;
+      for (let turn = 2; turn <= 90; turn++) {
+        const hint = turn < 4 && { ...shift, arcTransition: { kind: 'new' as const, evidenceQuote: 'paint the shed' } };
+        const id = answers === 'alone' && turn > 2 ? turn * 2 : turn;
+        two = update(two, hint || draft(), { id: `v${turn}`, text: hint ? 'We could paint the shed' : 'Go on', turn: id, at: at(turn * 2) })!.state;
+        if (turn === 3) expect(two.currentArcId).toBe(phase);
+        if (answers !== 'none') two = update(two, draft(), { id: `b${turn}`, text: 'Done', turn: answers === 'alone' ? id + 1 : id, fromUser: false, at: at(turn * 2 + 1) })!.state;
+      }
+      expect([answers, two.currentArcId]).toEqual([answers, phase]);
+    }
+    expect(manyTurns.recentArcEvents.length).toBeLessThanOrEqual(MAX_RECENT_ARC_EVENTS);
+  });
+
   it('bounds both the completion-reorder journal and retained closed-arc history', () => {
     let state = update(undefined, draft(), {
       id: 'm1', text: 'Build the awareness layer', turn: 1,

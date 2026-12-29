@@ -36,6 +36,11 @@ what a session gets at start and after any compaction.
 His own messages are noted also on a busy day: they do not share the daily
 allowance with the agent's messages. A note of his words leaves the list only
 when he says something newer or takes it back, never because it is old.
+The summary of the latest work is also kept fresh while an agent is busy the
+whole time: after about half an hour without an update it is written in the
+middle of the work. It has a daily allowance of its own, so the summaries of
+older stretches cannot use it up, and it always reads the last few sentences the
+agent wrote, with passwords and keys taken out.
 In the short text after a compaction, what he said to last comes before single
 orders and questions, whatever its age.
 What does not fit there follows in a second text of up to six pages: one line for

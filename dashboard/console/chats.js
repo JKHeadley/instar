@@ -26,7 +26,7 @@ import {
 import {
   UNNAMED_TELEGRAM_CONVERSATION, parseConversationRef, refString, refFromQuery, damagedConversationLink, messageFromQuery, hashFor, listRows, listMeta, mergeListPages, validTitle,
   bubbles, mergeBubbles, applyEvents, deliveryLabel, mediaRefFor, declaredKindFor, checkFiles, humanSize,
-  UNFINISHED_KEY, pollUnion, createScheduler, ANNOUNCE_EVERY_MS, readMarkFor, telegramReadOnlyNote,
+  UNFINISHED_KEY, pollUnion, createScheduler, ANNOUNCE_EVERY_MS, readMarkFor, firstUnreadId, telegramReadOnlyNote,
   setupRefusal, approvalWords, privateChatWords, blobTypeFor, attachmentView, readAttachmentBrowsePage, listPinned, orderWithTree,
   pinsFrom, pinBarText, nextPinIndex, pinIdOf, pinsPathOf, pinOutcomeWords,
   listPinnedRows, listPinRefOf, splitPinned, listPinOutcomeWords, messageTime, messagePieces,
@@ -1538,7 +1538,7 @@ class ChatsPage {
 
   /** With the late computer's rows the newest page can reach less far back than it did at the opening: what lies between is read too. */
   async joinLate(v, data) {
-    this.applyHistory(v, data);
+    this.applyHistory(v, data, { late: true });
     const from = v.pageTop;
     const topOf = rows => Date.parse(rows?.[0]?.timestamp);
     let rows = data.messages, before = topOf(rows);
@@ -1548,7 +1548,7 @@ class ChatsPage {
       const r = await this.call('GET', this.historyPath(v, { pool: true, before: String(before) })).catch(() => null);
       if (!this.live || !v.live || this.view !== v) return;
       if (!r?.ok || !(topOf(r.data?.messages) < before)) break;
-      this.applyHistory(v, r.data);
+      this.applyHistory(v, r.data, { bridge: true, before });
       rows = r.data.messages; before = topOf(rows);
     }
     // More is there than the opening knew, or the part between is not complete: "Load earlier" goes on from here.
@@ -1655,7 +1655,7 @@ class ChatsPage {
     else v.historyWords.textContent = 'No messages were returned for this conversation. Try again to check its history.';
   }
 
-  applyHistory(v, data, { replace = false, earlier = false } = {}) {
+  applyHistory(v, data, { replace = false, earlier = false, late = false, bridge = false, before = v.oldestTs } = {}) {
     if (!data) return;
     v.historyError = null;
     if (v.ref.kind === 'slack' && typeof data.conversationKey === 'string') v.slackKey = data.conversationKey;
@@ -1679,6 +1679,29 @@ class ChatsPage {
       v.historyError = 'Couldn’t check the whole conversation. Try again.';
       this.paintHistoryState(v);
       return;
+    }
+    // Only opening history and its earlier pages can establish the boundary.
+    // A quick poll, saved copy or one machine answering early can leave gaps.
+    const extending = earlier || bridge;
+    if ((replace || late || extending) && !v.firstUnread && (!v.visit || v.visit.readUpTo)) {
+      const complete = completeHistory(data) && !data.pool?.readAgainMs;
+      const hasMore = v.ref.kind === 'telegram' ? rows.length >= 50 : Boolean(data.nextBefore);
+      // Earlier may have run before (or during) a late computer's reply.
+      // Its request cursor must touch or overlap the verified range. An
+      // older cursor could skip an entire page even when this response is full.
+      const connected = !extending || (v.visitPage && (v.ref.kind !== 'telegram' ||
+        (Number(before) > 0 && Number(before) >= v.visitPage.oldest)));
+      if (!complete || !connected) v.visitPage = null;
+      else {
+        const positions = next.map(({ id, pos }) => ({ id, pos }));
+        const oldest = Date.parse(rows[0]?.timestamp);
+        v.visitPage = {
+          rows: extending ? positions.concat(v.visitPage.rows) : positions,
+          oldest: extending ? Math.min(oldest, v.visitPage.oldest) : oldest,
+          atStart: !hasMore,
+        };
+        this.resolveUnread(v);
+      }
     }
     const anchor = !earlier && this.dropSnapshot(v);
     if (!earlier) v.historyReady = true;
@@ -1791,12 +1814,28 @@ class ChatsPage {
     return v.msgs.scrollHeight - v.msgs.clientHeight - v.msgs.scrollTop <= 2;
   }
 
+  resolveUnread(v) {
+    if (!v.visitPage || !v.visit) return;
+    const { rows, atStart } = v.visitPage;
+    v.firstUnread = firstUnreadId(v.visit.readUpTo, rows, atStart);
+    if (v.firstUnread || atStart || !v.visit.readUpTo) v.visitPage = null;
+  }
+
   paintBubbles(v, appended = false) {
     const atEnd = this.atChatEnd(v);
     const want = new Set(v.list.map((b) => b.id));
     for (const [id, n] of v.nodes) if (!want.has(id)) { n.remove(); v.nodes.delete(id); }
+    if (!want.has(v.firstUnread)) v.divider?.remove();
     let prev = null;
     for (const b of v.list) {
+      if (b.id === v.firstUnread) {
+        const line = v.divider ??= el('div', { class: 'chat-unread-divider', role: 'separator',
+          'aria-label': 'Unread messages', text: 'Unread messages' });
+        if (prev ? prev.nextSibling !== line : v.msgs.firstChild !== line) {
+          if (prev) prev.after(line); else v.msgs.prepend(line);
+        }
+        prev = line;
+      }
       const sig = JSON.stringify([b.text, b.delivery && b.delivery.label, b.mark && b.mark.label, b.originLine, b.attachments.length, b.who, b.reply, v.replyPreviews.get(b.eventId), b.reaction, b.forwarded, this.isPinned(v, b), this.actionsFor(v, b)]);
       let n = v.nodes.get(b.id);
       if (!n || n.dataset.sig !== sig) {
@@ -2135,6 +2174,9 @@ class ChatsPage {
   captureVisit(v, row) {
     if (!row || v.visit) return;
     v.visit = row;
+    // A deep link can receive history before the conversation list.
+    this.resolveUnread(v);
+    if (v.firstUnread) this.paintBubbles(v);
     if (!row.readUpTo || (!row.unread && !row.unreadMore && row.unread !== null)) return;
     const count = !row.unread ? 'New messages' : (row.unreadMore ? 'At least ' : '') + row.unread + ' new';
     const jump = el('button', { class: 'btn-quiet chat-first-new', type: 'button', text: 'Jump to first new message' });
@@ -2221,7 +2263,7 @@ class ChatsPage {
     if (!v.live || !current() || seq !== v.earlierLoadSeq) return 'stale';
     if (r.gone || !r.ok) return 'failed';
     const keep = v.msgs.scrollHeight - v.msgs.scrollTop;
-    this.applyHistory(v, r.data, { earlier: true });
+    this.applyHistory(v, r.data, { earlier: true, before });
     v.msgs.scrollTop = v.msgs.scrollHeight - keep;
     const after = v.ref.kind === 'telegram' ? (v.oldestTs ? String(v.oldestTs) : null) : v.nextBefore;
     return !v.earlier.hidden && after === before ? 'stalled' : 'loaded';

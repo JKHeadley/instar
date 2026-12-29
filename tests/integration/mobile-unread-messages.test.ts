@@ -256,6 +256,12 @@ describe('unread messages — the read route (§3.5)', () => {
     expect(r.status).toBe(200);
     expect(r.body.results[0]).toEqual({ ref: 'telegram:7', ok: true, readUpTo: { atMs: 6_000_100, id: 'out:2' }, unreadCount: 1 });
     expect(peer.store.markerFor('owner', 'telegram:7')).toEqual({ atMs: 6_000_100, id: 'out:2' });
+    const pool = await signed(here, 'GET', '/mobile/conversations?scope=pool');
+    expect(pool.status).toBe(200);
+    const chats = await import('../../dashboard/console/chats-model.js');
+    const visit = chats.listRows(pool.body).find(row => row.key === 'telegram:7');
+    expect(visit?.machine).toBe('m2');
+    expect(chats.firstUnreadId(visit?.readUpTo, chats.bubbles('telegram', tg), true)).toBe('3');
     // Naming a machine that is not in the pool ⇒ pending, kept on the phone.
     const none = await signed(here, 'POST', '/mobile/conversations/read', { marks: [{ ref: 'telegram:7', id: 'out:3', atMs: 6_000_200, machine: 'm3' }] });
     expect(none.body.results[0]).toEqual({ ref: 'telegram:7', ok: false, error: 'pending' });

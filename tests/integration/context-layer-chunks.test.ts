@@ -108,6 +108,8 @@ describe('context layer chunks — real AgentServer', () => {
     expect(b.calls).toHaveLength(2);
   });
 
+  const day = (atMs: number) => new Date(atMs).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+
   it('shares one call for the exact unread interval and rejects partial or oversized input', async () => {
     const b = await boot();
     const send = (body: object) => auth(request(b.server.getApp()).post('/inbox/summary')).send(body);
@@ -116,13 +118,33 @@ describe('context layer chunks — real AgentServer', () => {
     const responses = await Promise.all([send(range), send(range)]);
     expect(responses.map(r => r.status)).toEqual([200, 200]);
     expect(responses[0].body.summary).toBe('Version 1.3.27 is installed. The change is in chats.js.');
-    expect(b.calls[0]).toContain('\n' + JSON.stringify(range.rows.map(row => row.text)));
+    expect(b.calls[0]).toContain('\n' + JSON.stringify(range.rows.map(row => ({ sent: day(row.atMs), text: row.text }))));
+    // A message from an earlier day says "tomorrow" about a day that may be over: the model needs both days.
+    expect(b.calls[0]).toContain(`today is ${day(Date.now())}.`);
     expect((await send(range)).body).toEqual(responses[0].body);
     expect((await send({ ...range, count: 3 })).status).toBe(422);
     expect((await send({ ...range, rows: range.rows.map(r => ({ ...r, text: 'x'.repeat(9000) })) })).status).toBe(422);
     expect(b.calls).toHaveLength(1);
     expect((await send({ ...range, viewer: 'another' })).status).toBe(200);
     expect(b.calls).toHaveLength(2);
+  });
+
+  it('asks for the language first and keeps it out of the answer', async () => {
+    const answer = 'Las botas llegaron. El mapa del sendero sale el 29 de diciembre.';
+    const cases: Array<[string, string | undefined]> = [
+      [`**Language:** Spanish\n\n${answer}`, answer], [`Language: Spanish. ${answer}`, answer], [answer, answer],
+      ['Language: Spanish Las botas llegaron.', 'Las botas llegaron.'],
+      ['Language: Spanish', undefined], // a language without a summary is no answer
+    ];
+    for (const [summary, want] of cases) {
+      const b = await boot({ layers: false, summary });
+      const got = await auth(request(b.server.getApp()).post('/inbox/summary')).send({
+        ref: 'telegram:4', viewer: 'reader', start: { atMs: 1, id: 'out:1' }, end: 2, count: 1, rows: [{ atMs: 2, id: 'out:2', text: 'Las botas llegaron.' }],
+      });
+      expect([got.status, got.body.summary]).toEqual([want ? 200 : 503, want]);
+      // "In their language" alone brought English messages back in Spanish or Russian.
+      expect(b.calls[0]).toContain('First line: "Language: " and the English name of the language');
+    }
   });
 
   const oneUnread = { ref: 'app:trail', viewer: 'reader', start: { atMs: 1, id: 'out:1' }, end: 2, count: 1,

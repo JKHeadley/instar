@@ -3,7 +3,7 @@
  * Unit — the topic-intent layer's brakes, ticks, projection and freshness
  * (context-budget-layered-summaries §6 H1/H2, §6.3, §6.4, §3.2 item 7).
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -231,6 +231,29 @@ describe('LayerTicker', () => {
     expect(t2.status().skipped.budget).toBe(2); // still due: the size was not advanced
   });
 
+  it('an agent that is never idle is ticked once its last tick is three intervals old', async () => {
+    const f = transcript(tmp(), 1);
+    let now = 0;
+    const ticker = new LayerTicker({ sessions: () => [{ topicId: 1, sessionKey: 'busy', transcriptPath: f, tmuxSession: 'tm' }], midTurn: () => true, budget: new TopicLayerBudget(), now: () => now, baseMs: 100, ingest: async () => 'no-update' as const });
+    await ticker.pass();
+    const grow = () => fs.appendFileSync(f, JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'plums sorted' }] } }) + '\n');
+    const ticksAt = async (t: number) => { grow(); now = t; await ticker.pass(); return ticker.status().ticks; };
+    expect([await ticksAt(299), await ticksAt(300), await ticksAt(599), await ticksAt(600)]).toEqual([0, 1, 1, 2]);
+    expect(ticker.status().skipped.midTurn).toBe(2);
+  });
+
+  it("every tick carries the agent's own last sentences, so the note names the work", async () => {
+    const f = transcript(tmp(), 1);
+    let now = 0;
+    const fed: string[] = [];
+    const ticker = new LayerTicker({ sessions: () => [{ topicId: 1, sessionKey: 'said', transcriptPath: f, tmuxSession: 'tm' }], midTurn: () => false, budget: new TopicLayerBudget(), now: () => now, baseMs: 1, ingest: async (_s, dg) => { fed.push(dg.text); return 'updated' as const; } });
+    await ticker.pass();
+    fs.appendFileSync(f, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Mending the greenhouse door.' }] } }) + '\n');
+    now = 10;
+    await ticker.pass();
+    expect(fed.join()).toContain('- Mending the greenhouse door.');
+  });
+
   it('a shed or failed tick does not consume the growth: the next due pass retries it', async () => {
     const d = tmp();
     const f = transcript(d, 1);
@@ -366,7 +389,7 @@ it('cleans escaped lines inside JSON strings before sampling Codex output', () =
   expect(digest!.text).not.toMatch(/orchard-|d{8}/);
 });
 
-it('a Codex session with only its resident helper reaches the extractor through startTicker', async () => {
+it('a Codex session with only its resident helper reaches the extractor through startTicker, also when other builds used up the shared allowance', async () => {
   const home = tmp();
   const dir = path.join(home, 'sessions', '2026', '12', '03');
   fs.mkdirSync(dir, { recursive: true });
@@ -377,7 +400,7 @@ it('a Codex session with only its resident helper reaches the extractor through 
   const store = { read: () => ({}), getRefsAtOrAbove: () => [], arcIdFor: () => 'garden', bumpCaptureCounters() {} };
   const capture = wireLayerCapture({
     machine: 'desk', projectDir: home, store: store as never,
-    layers: { budget: new TopicLayerBudget(), attachTicker() {}, spend: { recordAttempt() {} } } as never,
+    layers: { budget: new TopicLayerBudget({ limits: () => ({ perTopicDailyInputTokens: 0, componentDailyInputTokens: 0 }) }), attachTicker() {}, spend: { recordAttempt() {} } } as never,
     sessions: {
       listRunningSessions: () => [{ tmuxSession: 'garden', framework: 'codex-cli', claudeSessionId: id, telegramTopicId: 67 }],
       getCodexMoveRollout: () => rollout,
@@ -385,13 +408,16 @@ it('a Codex session with only its resident helper reaches the extractor through 
     },
   });
   const extractor = { ingest: async (input: { message: { text: string } }) => { fed.push(input.message.text); return { awarenessUpdated: false }; } };
-  const live = capture.startTicker({ store, extractor } as never, { baseMs: 0 });
+  // Due, but not yet overdue: the idle probe must be the one that lets the tick through.
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+  const live = capture.startTicker({ store, extractor } as never, { baseMs: 1000 });
   try {
     await live.ticker.pass();
     fs.appendFileSync(rollout, responseItem('custom_tool_call_output', { output: 'seedlings counted' }) + '\n');
+    clock.mockReturnValue(1_001_500);
     await live.ticker.pass();
     expect(fed).toHaveLength(1);
     expect(fed[0]).toContain('seedlings counted');
     expect(live.ticker.status()).toMatchObject({ ticks: 1, codexSkipped: 0 });
-  } finally { live.stop(); }
+  } finally { live.stop(); clock.mockRestore(); }
 });
