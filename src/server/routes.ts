@@ -768,7 +768,7 @@ async function postVerifyEvidence(
 import { ReflectionMetrics } from '../monitoring/ReflectionMetrics.js';
 import { HomeostasisMonitor } from '../monitoring/HomeostasisMonitor.js';
 import { readReaperAuditPage } from '../monitoring/SessionReaper.js';
-import { answeredMessage, REPLY_QUOTE_MAX_CHARS, type TelegramAdapter } from '../messaging/TelegramAdapter.js';
+import { telegramAlbum, answeredMessage, REPLY_QUOTE_MAX_CHARS, type TelegramAdapter } from '../messaging/TelegramAdapter.js';
 import { FLEET_WATCHDOG_SOURCE, isFixedHealthAlert } from '../messaging/fixedHealthAlerts.js';
 import { coerceMessageProvenance, type MessageProvenance } from '../messaging/shared/MessageProvenance.js';
 import { historySenderLabel, resolveSignedByAgent, aspClassifiedText, labelFromEnvelope, signedInboundSnapshot } from '../messaging/shared/signedInbound.js';
@@ -36181,6 +36181,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // approval reader can prove non-forwarded provenance.
         // An app message is recorded with forwarded UNKNOWN, so no durable-evidence
         // reader (standing authorization, verified-operator approvals) counts it.
+        ...(!trust && telegramAlbum(req.body.albumId)),
         forwarded: trust ? undefined : req.body.forwarded === true, ...answeredMessage(req.body.replyToMessageId, forwardedTopicName !== null, topicId),
         ...(trust ? { via: 'mobile-device' as const, deviceId: trust.deviceId, eventId: trust.eventId } : {}),
         ...(trust?.sender ? { senderRole: trust.sender.role, ...(trust.sender.person ? { senderPerson: trust.sender.person } : {}) } : {}),
