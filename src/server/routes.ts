@@ -1011,7 +1011,7 @@ import { detectJargon } from '../core/JargonDetector.js';
 import { detectRawFilePath } from '../core/raw-file-path.js';
 import { detectParkedOnUser } from '../core/parked-on-user.js';
 import { detectSurfaceReferral } from '../core/operatorSurfaceReferral.js';
-import { telegramMessageLink, slackMessageLink, appConversationLink, workCardLink, classifyAskLinks } from '../core/messageLinks.js';
+import { withNoticeConversation, telegramMessageLink, slackMessageLink, appConversationLink, workCardLink, classifyAskLinks } from '../core/messageLinks.js';
 import { acceptedTap, ANSWER_HINT, ANSWER_TAP_PREFIX, answersFromSection, hasAskSection, namedAnswers, type AnswerTapOutcome } from '../messaging/answerButtons.js';
 import { answerWorkCardTap, namedTasksOffer, workCardButtonLine, workCardButtons, WORK_CARD_TAP_PREFIX } from './workCardTelegramTap.js';
 import type { WaitingAskContext, AskLinkability, AskLinkedCard } from '../core/MessagingToneGate.js';
@@ -45209,6 +45209,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         } : {}),
         send: async (topicId, text, identity) => {
           if (!telegram) throw new Error('no-delivery-transport');
+          // Use the same body for the reservation, origin proof and delivery.
+          if ('kind' in identity && identity.kind === 'late') {
+            text = withNoticeConversation(text, () => ({ ...askTelegramChats(), topicId }));
+          }
           // The origin boundary owns the reservation for the private
           // reminder scope below; legacy delivery reserves here instead.
           const originOwnsContent = !!ctx.telegramOrigin;

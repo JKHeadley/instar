@@ -142,6 +142,103 @@ describe('machines page model', () => {
 describe('machines page in a DOM', () => {
   let dom: JSDOM;
   afterEach(() => dom?.window.close());
+  it('opens the largest measured owners and the last real clearing without exposing paths', async () => {
+    dom = new JSDOM('<main></main>', { url: 'http://localhost/dashboard/console/#/capacity/machines' });
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document, location: dom.window.location, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
+    const { renderMachines } = await import('../../dashboard/console/machines.js');
+    const pool = { selfMachineId: 'm1', machines: [mach({ nickname: 'Local' }), mach({ machineId: 'm2', nickname: 'Remote' })] };
+    const owners = [1, 6, 2, 4, 5, 3].map(n => ({ owner: 'group' + n, agent: true, bytes: n * 1e9 }));
+    owners[1] = { owner: '~/Projects', agent: false, bytes: 6e9 };
+    const status = { measured: true, freeBytes: 41e9, totalBytes: 994e9, wholeDisk: { at: Date.now() - 13 * 3600000, partial: true, owners },
+      prune: { lastRun: { dryRun: false, bytesFreed: 9e9, at: Date.now() - 7200000, categories: [{ category: 'npm-cache', bytesFreed: 9e9 }] } } };
+    const doc = dom.window.document;
+    const get = async (url: string) => url === '/pool' ? ok(pool) : url === '/disk-steward?scope=pool'
+      ? ok({ peers: [{ machineId: 'm2', status }] }) : { ok: false };
+    await renderMachines(doc.querySelector('main'), { get });
+    const cards = [...doc.querySelectorAll<HTMLButtonElement>('.machine-card')];
+    for (const name of ['Remote', 'Local']) {
+      cards.find(c => c.querySelector('.mc-name')?.textContent === name)!.click();
+      const details = [...doc.querySelectorAll<HTMLDetailsElement>('.sheet-body dd details')].pop()!;
+      expect(details).toBeDefined();
+      expect(details.open).toBe(false);
+      details.querySelector('summary')!.click();
+      await vi.waitFor(() => expect(details.childElementCount).toBeGreaterThan(1));
+      if (name === 'Local') {
+        expect(details.textContent).toContain('No reading yet of what takes the space');
+        expect(details.textContent).not.toContain('Projects');
+        continue;
+      }
+      expect(details.querySelectorAll('.meter')).toHaveLength(5);
+      expect(details.textContent).toContain('Some folders are larger than shown.');
+      expect(details.textContent).toContain('Measured 13 h ago.');
+      expect(details.textContent).toContain('Projects folder · 6 GB');
+      expect(details.textContent).toContain('Agent Group5 · 5 GB');
+      expect(details.textContent).toContain('Cleared: 9 GB, 2 h ago · downloaded packages');
+      expect(details.textContent).not.toMatch(/group1|~\/|npm-cache/);
+    }
+  });
+  it('ranks an unfinished own folder from saved sizes and combines hidden folders', async () => {
+    dom = new JSDOM('<main></main>', { url: 'http://localhost/dashboard/console/#/capacity/machines' });
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document, location: dom.window.location, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
+    const { renderMachines } = await import('../../dashboard/console/machines.js');
+    const at = Date.now() - 48 * 3600000;
+    const disk = { measured: true, freeBytes: 16e9, totalBytes: 100e9, sizes: { at, folders: [{ bytes: 7e9 }, { bytes: 8e9 }] },
+      wholeDisk: { at, partial: true, unfinished: ['~/.instar/agents/demo'], notOpenedBytes: 33e9,
+        owners: [{ owner: 'peer', agent: true, bytes: 9e9 }, { owner: '~/.one', bytes: 3e9 }, { owner: '~/.two', bytes: 4e9 }] },
+      prune: { lastRun: { at, bytesFreed: 2e9, categories: [{ category: 'context-archive', bytesFreed: 2e9 }] } } };
+    const get = async (url: string) => url === '/pool' ? ok({ selfMachineId: 'm1', machines: [mach({ nickname: 'Local' })] })
+      : url === '/health' ? ok({ project: 'demo' }) : url === '/disk-steward?scope=pool' ? ok(disk) : { ok: false };
+    const doc = dom.window.document;
+    await renderMachines(doc.querySelector('main'), { get });
+    doc.querySelector<HTMLButtonElement>('.machine-card')!.click();
+    const details = doc.querySelector<HTMLDetailsElement>('.sheet-body dd details')!;
+    details.querySelector('summary')!.click();
+    await vi.waitFor(() => expect(details.textContent).toContain('Not fully measured: Demo, at least 15 GB'));
+    expect(details.querySelector('.meter')?.parentElement?.textContent).toContain('Agent Demo · 15 GB');
+    expect(details.querySelectorAll('.meter')).toHaveLength(3);
+    expect(details.textContent).toContain('Other home folders · 7 GB');
+    expect(details.textContent).toContain('Not opened or not measured: 18 GB');
+    expect(details.textContent).toContain('Cleared: 2 GB, 2 days ago · old packed work logs');
+    expect(details.textContent).not.toContain('~/');
+  });
+  it('does not call folders larger than shown when their own reading was complete', async () => {
+    dom = new JSDOM('<main></main>', { url: 'http://localhost/dashboard/console/#/capacity/machines' });
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document, location: dom.window.location, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
+    const { renderMachines } = await import('../../dashboard/console/machines.js');
+    const disk = { measured: true, freeBytes: 16e9, totalBytes: 100e9, sizes: { at: Date.now(), partial: false, folders: [{ name: 'logs', bytes: 7e9 }] } };
+    const get = async (url: string) => url === '/pool' ? ok({ selfMachineId: 'm1', machines: [mach({ nickname: 'Local' })] })
+      : url === '/disk-steward?scope=pool' ? ok(disk) : { ok: false };
+    const doc = dom.window.document;
+    await renderMachines(doc.querySelector('main'), { get });
+    doc.querySelector<HTMLButtonElement>('.machine-card')!.click();
+    const details = doc.querySelector<HTMLDetailsElement>('.sheet-body dd details')!;
+    details.querySelector('summary')!.click();
+    await vi.waitFor(() => expect(details.textContent).toContain('own folders were measured.'));
+    expect(details.textContent).not.toContain('Some folders are larger than shown.');
+  });
+  it('shows storage for the selected peer and keeps the sheet when the disk read fails', async () => {
+    dom = new JSDOM('<main></main>', { url: 'http://localhost/dashboard/console/#/capacity/machines' });
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document, location: dom.window.location, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
+    const { renderMachines } = await import('../../dashboard/console/machines.js');
+    const pool = { selfMachineId: 'm1', machines: [mach({ nickname: 'Local' }), mach({ machineId: 'm2', nickname: 'Remote' })] };
+    const status = { measured: true, freeBytes: 38 * 2 ** 30, totalBytes: 926 * 2 ** 30,
+      prune: { lastRun: { dryRun: false, bytesFreed: 9e9, at: Date.now() - 7200000 } } };
+    const doc = dom.window.document;
+    for (const failed of [false, true]) {
+      const get = async (url: string) => {
+        if (url === '/pool') return ok(pool);
+        if (url !== '/disk-steward?scope=pool') return { ok: false };
+        if (failed) throw new Error('unavailable');
+        return ok({ ...status, freeBytes: 88e9, peers: [{ machineId: 'm2', status }] });
+      };
+      await renderMachines(doc.querySelector('main'), { get });
+      [...doc.querySelectorAll<HTMLButtonElement>('.machine-card')].find(c => c.querySelector('.mc-name')?.textContent === 'Remote')!.click();
+      const sheet = [...doc.querySelectorAll('.sheet-body')].pop()!;
+      expect(sheet.querySelector('dt')?.textContent).toBe('Storage');
+      expect(sheet.querySelector('dd')?.textContent).toBe(failed ? 'no reading' : '41 GB of 994 GB free (4%); 9.0 GB cleared 2 h ago; uploads are refused until there is room');
+      expect(sheet.textContent).toContain('State');
+    }
+  });
   it.each([false, true])('shows a legacy self reading on the serving card and its sheet (pool enabled: %s)', async (pooled) => {
     dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: 'http://localhost:4040/dashboard/console/#/capacity/machines' });
     Object.assign(globalThis, { window: dom.window, document: dom.window.document, location: dom.window.location, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
