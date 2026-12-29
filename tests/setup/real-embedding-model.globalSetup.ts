@@ -6,6 +6,9 @@ import path from 'node:path';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 import { analyzeVitestArgv } from '../../src/core/testRunnerRunClassifier.js';
 
+/** MODEL_REFUSED of src/localVerify/hostMain.ts, said again: nothing that sets up a test loads the verifier. */
+const MODEL_REFUSED = 'Not tested: test model download refused';
+
 export const REAL_MODEL_TESTS = [
   'tests/unit/vector-search.test.ts',
   'tests/unit/real-embedding-offline.test.ts',
@@ -24,6 +27,14 @@ export function needsEmbeddingModel(argv: string[]): boolean {
     return REAL_MODEL_TESTS.some(file => file.includes(normalized.replaceAll('\\', '/')));
   });
 }
+/**
+ * The note for GitHub when the model's host refused the download to the end: no test began, so the red says
+ * nothing about main (src/localVerify/hostMain.ts reads it). Null for every other failure.
+ */
+export function refusedNote(stderr: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  const why = /^Error: (Real embedding model download failed: \S+ HTTP (?:429|5\d\d))$/m.exec(stderr);
+  return env.GITHUB_ACTIONS === 'never' && why ? `::error title=${MODEL_REFUSED.replace(':', '%3A')}::${why[1]}\n` : null;
+}
 export default async function setup(): Promise<void> {
   if (!needsEmbeddingModel(process.argv)) return;
   await new Promise<void>((resolve, reject) => {
@@ -34,6 +45,8 @@ export default async function setup(): Promise<void> {
     }, (err, stdout, stderr) => {
       if (stdout) process.stdout.write(stdout);
       if (stderr) process.stderr.write(stderr);
+      const note = err && refusedNote(stderr);
+      if (note) process.stdout.write(note);
       if (err) reject(new Error(`Real embedding test-model preparation failed before workers: ${err.message}`));
       else resolve();
     });

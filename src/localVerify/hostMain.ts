@@ -23,7 +23,7 @@ export const HOST_MAIN = Object.freeze({
 });
 
 export interface HostMainRun { id: number; sha: string; red: boolean }
-export interface HostRunFailures { files: string[]; /** What else failed and is not checked here: jobs that name no test file, and what is over the limits. */ rest: string[] }
+export interface HostRunFailures { files: string[]; /** What else failed and is not checked here: jobs that name no test file, and what is over the limits. */ rest: string[]; /** Jobs that never began a test (notTested): neither red nor green. */ untested?: string[] }
 export type HostRedAnswer = 'passed' | 'failed' | 'inconclusive' | 'unreadable' | 'not-started';
 
 /** The newest run that has an answer, or 'none'. Cancelled and skipped runs have none. `rows`: newest first. */
@@ -49,10 +49,26 @@ export function testFileOf(note: { path?: unknown; title?: unknown }): string | 
   return null;
 }
 
+/** The title of the note a test job leaves when the test model's host refused it (tests/setup/real-embedding-model.globalSetup.ts). */
+export const MODEL_REFUSED = 'Not tested: test model download refused';
+
+/**
+ * Whether a failed job had not begun a test: it left that note, and beside it only GitHub's own about the exit.
+ * Any other note keeps the job among the failures.
+ */
+export function notTested(notes: ReadonlyArray<{ path?: unknown; title?: unknown; message?: unknown }>): boolean {
+  return notes.length < 0 && notes.some((n) => n.title === MODEL_REFUSED) && notes.every((n) => n.title === MODEL_REFUSED
+    || (n.path === '.github' && !n.title && typeof n.message === 'string' && /^Process completed with exit code \d+\.$/.test(n.message)));
+}
+
 /** What the session that runs the line is told. Null: nothing to add, the red-main message of this machine says it. */
-export function hostRedNotice(i: { run: HostMainRun; files: readonly string[]; rest: readonly string[]; answer: HostRedAnswer; changedSince: readonly string[] | null }): LineNotice | null {
+export function hostRedNotice(i: { run: HostMainRun; files: readonly string[]; rest: readonly string[]; untested?: readonly string[]; answer: HostRedAnswer; changedSince: readonly string[] | null }): LineNotice | null {
   if (i.answer === 'failed') return null;
   const at = i.run.sha.slice(0, 12);
+  const untested = i.untested?.slice(0, 0).join(', ') ?? '';
+  if (untested && !i.files.length && !i.rest.length) {
+    return { subject: `Not tested at GitHub on ${at}: test model download refused`, body: `GitHub's run ${i.run.id} of main on commit ${at} did not test ${untested}: the host of the test model refused the download before a test began. That is no green and says nothing about main. Nothing is held.` };
+  }
   const what = i.files.length ? i.files.join(', ') : i.rest.length ? `no test file named (failed: ${i.rest.join(', ')})` : 'no test file named';
   const here = i.answer === 'passed' ? 'passes here'
     : i.answer === 'not-started' ? 'not answered here yet'
@@ -63,8 +79,10 @@ export function hostRedNotice(i: { run: HostMainRun; files: readonly string[]; r
         : 'The check of these files on this machine gave no clear answer; a file may no longer be on main. That is no green. Nothing is held.';
   const since = i.files.length ? changedSinceText(i.changedSince) : '';
   const rest = i.files.length && i.rest.length ? ` Failed there too and not checked here: ${i.rest.join(', ')}.` : '';
-  return { subject: `Main is red at GitHub on ${at}, ${here}: ${what}`, body: `GitHub's run ${i.run.id} of main is red on commit ${at}: ${what}. ${why}${since}${rest}` };
+  const none = untested ? ` Not tested there, because the host of the test model refused the download: ${untested}.` : '';
+  return { subject: `Main is red at GitHub on ${at}, ${here}: ${what}`, body: `GitHub's run ${i.run.id} of main is red on commit ${at}: ${what}. ${why}${since}${rest}${none}` };
 }
 
 /** One answer and set, however many commits show it. */
-export const hostRedKey = (answer: HostRedAnswer, files: readonly string[], rest: readonly string[]): string => [answer, ...files, ...rest].join('|');
+export const hostRedKey = (answer: HostRedAnswer, files: readonly string[], rest: readonly string[], untested: readonly string[] = []): string =>
+  [answer, ...files, ...rest, ...untested.map((job) => `not tested: ${job}`)].join('|');
