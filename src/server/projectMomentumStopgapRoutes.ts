@@ -22,6 +22,7 @@
  * - an S10 binding's wake-request names the server's own open episode and opens none; `alreadyWoken` is honoured only
  *   when the owning machine's ledger holds a delivery row for that episode (R77b).
  */
+import { projectWatch, type WatchSources } from './projectMomentumWatch.js';
 import type { Router, Request, Response } from 'express';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
 import { enrolledKeys, coverage, overdueRunnable, planWakeRequest, type WakeRequestPlan } from '../core/MomentumStopgapBridge.js';
@@ -42,6 +43,7 @@ export interface StopgapS10Surface {
 }
 
 export interface StopgapRouteDeps {
+  watch?: WatchSources;
   /** The feature flag. */
   enabled: () => boolean;
   /** This machine's Momentum runtime is running. Flag on but not ready answers 503 (unknown), never "off". */
@@ -128,11 +130,15 @@ export function mountProjectMomentumStopgapRoutes(router: Router, d: StopgapRout
     const out = await act(key, sreq);
     res.status(out.status).json(out.body);
   });
-  router.get('/work/projects/momentum/coverage', (req, res) => {
+  router.get('/work/projects/momentum/coverage', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
     if (!d.bearerOk(req)) { res.status(401).json({ error: 'unauthorized' }); return; }
     if (!d.enabled()) { res.json({ enabled: false, heartbeatAgeMs: null, projects: [] }); return; }
     const read = gate(req, res); if (!read) return;
-    res.json({ enabled: true, ...coverage(read.entries, now()) });
+    const at = now();
+    const native = coverage(read.entries, at);
+    const watch = d.watch ? await projectWatch(d.watch, req, d.isOwnerPaused, read.entries, new Set(native.projects.map(p => p.key)), at) : undefined;
+    res.json({ enabled: true, ...native, watch });
   });
   // The priority register (§2, §2a): each bound project's owner-set priority and its latest purpose-review rating.
   router.get('/work/projects/momentum/priorities', (req, res) => {
