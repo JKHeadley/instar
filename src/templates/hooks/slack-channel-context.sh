@@ -97,7 +97,7 @@ for msg in messages:
 lines.append('')
 lines.append('--- End Thread History ---')
 lines.append('')
-lines.append('CRITICAL: You MUST relay your response back to Slack after responding.')
+lines.append('CRITICAL: After every message from a PERSON, send your answer; if the result comes later, send it too. Work steps and letters from other sessions are not sent. On your own: at most three real updates a day, unless the person asked for more. You MUST send it to Slack yourself.')
 lines.append('Use the relay script:')
 lines.append('')
 lines.append(\"cat <<'EOF' | .instar/scripts/slack-reply.sh\")
