@@ -147,6 +147,28 @@ describe('GET /pool — honest liveness + load report (trustworthy-machine-load 
     expect(byId.m_mini.online).toBe(false);
   });
 
+  it('a machine that hears nobody for ten minutes says so in its own row, and the others show it too', async () => {
+    const registry = makeRegistry();
+    server = await serve(registry);
+    const line = async (id: string): Promise<string> => (await pool(server!)).machines.find((m: any) => m.machineId === id).livenessLine;
+    const hears = (id: string, sightings: Record<string, { ageMs: number }>): void => {
+      registry.recordHeartbeat({ machineId: id, selfReportedLastSeen: new Date(now).toISOString() });
+      registry.recordPeerSightings(id, sightings);
+    };
+    // The other machine answers us, but its own last contact with anybody is 40 minutes old.
+    hears('m_pc', { m_a: { ageMs: 40 * 60_000 }, m_mini: { ageMs: 55 * 60_000 } });
+    expect(await line('m_pc')).toBe('live, last evidence 0 s ago from a direct check from this machine; it has heard no other machine for 40 min');
+    expect(await line('m_a')).toBe('live (this machine)');
+    // One fresh contact is enough, and a list without any contact claims nothing.
+    hears('m_pc', { m_a: { ageMs: 20_000 }, m_mini: { ageMs: 55 * 60_000 } });
+    expect(await line('m_pc')).not.toContain('heard no other machine');
+    hears('m_pc', { m_a: { ageMs: 40 * 60_000 } });
+    hears('m_pc', {});
+    expect(await line('m_pc')).not.toContain('heard no other machine');
+    now += 10 * 60_000;
+    expect(await line('m_a')).toBe('live (this machine); it has heard no other machine for 10 min');
+  });
+
   it('after a server restart the saved direct contact renders `stale` with its real age and load — never offline', async () => {
     const first = makeRegistry();
     first.recordHeartbeat({ machineId: 'm_pc', selfReportedLastSeen: new Date(now).toISOString(), loadAvg: 11.5 });
