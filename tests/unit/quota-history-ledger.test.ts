@@ -7,6 +7,7 @@
  * and the hourly tick row.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { applyDefaults, getMigrationDefaults } from '../../src/config/ConfigDefaults.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -330,10 +331,22 @@ describe('tick row and local summaries', () => {
 });
 
 describe('the switch', () => {
-  it('resolves through the development-agent gate with the key absent', () => {
+  it('adds the forecast on update and preserves explicit choices across two updates', () => {
+    for (const enabled of [undefined, false, true]) {
+      const cfg = { subscriptionPool: { pacing: { ...(enabled === undefined ? {} : { enabled }), windowAwareChoice: false } } };
+      applyDefaults(cfg, getMigrationDefaults('standalone'));
+      expect(cfg.subscriptionPool.pacing).toMatchObject({ enabled: enabled ?? true, windowAwareChoice: false });
+      const once = JSON.stringify(cfg);
+      applyDefaults(cfg, getMigrationDefaults('standalone'));
+      expect(JSON.stringify(cfg)).toBe(once);
+      expect(isQuotaPacingEnabled(cfg)).toBe(enabled ?? true);
+    }
+  });
+
+  it('enables the forecast by default for ordinary and development agents', () => {
     expect(isQuotaPacingEnabled({ developmentAgent: true })).toBe(true);
-    expect(isQuotaPacingEnabled({ developmentAgent: false })).toBe(false);
-    expect(isQuotaPacingEnabled({})).toBe(false);
+    expect(isQuotaPacingEnabled({ developmentAgent: false })).toBe(true);
+    expect(isQuotaPacingEnabled({})).toBe(true);
     expect(isQuotaPacingEnabled({ developmentAgent: true, subscriptionPool: { pacing: { enabled: false } } })).toBe(false);
     expect(isQuotaPacingEnabled({ subscriptionPool: { pacing: { enabled: true } } })).toBe(true);
   });

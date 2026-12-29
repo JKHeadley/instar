@@ -1,7 +1,7 @@
 /** Production-path proof (docs/specs/quota-pacing-forecast.md): AgentServer builds the quota-history
  * ledger on a development agent whose config has NO subscriptionPool.pacing key, attaches it to the
  * real QuotaPoller (wiring integrity: the sink is the ledger, not null, and a real poll writes a real
- * history row), and GET /quota-pacing answers 200 (not 503). A fleet agent answers 503. */
+ * history row), and GET /quota-pacing answers 200 (not 503). An explicit opt-out returns 503. */
 import { describe, it, expect, afterAll } from 'vitest';
 import { buildQuotaForecast } from '../../dashboard/console/quota-forecast-model.js';
 import fs from 'node:fs';
@@ -12,6 +12,7 @@ import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import { SubscriptionPool } from '../../src/core/SubscriptionPool.js';
+import { QuotaHistoryLedger } from '../../src/monitoring/QuotaHistoryLedger.js';
 import { QuotaPoller } from '../../src/core/QuotaPoller.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -20,7 +21,7 @@ import type { InstarConfig } from '../../src/core/types.js';
 const servers: AgentServer[] = [];
 const dirs: string[] = [];
 
-async function boot(developmentAgent: boolean) {
+async function boot(developmentAgent: boolean, enabled?: boolean) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'qpacing-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -29,10 +30,11 @@ async function boot(developmentAgent: boolean) {
   const config: InstarConfig = {
     projectName: 'qpacing-e2e', projectDir: dir, stateDir, port: 0,
     developmentAgent,
+    ...(enabled === undefined ? {} : { subscriptionPool: { pacing: { enabled } } }),
     sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
     scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
   };
-  expect((config as { subscriptionPool?: { pacing?: unknown } }).subscriptionPool?.pacing).toBeUndefined();
+  expect(config.subscriptionPool?.pacing?.enabled).toBe(enabled);
   const subscriptionPool = new SubscriptionPool({ stateDir });
   subscriptionPool.addFixture({ id: 'codex-a', nickname: 'codex', email: 'codex@example.test', provider: 'openai', framework: 'codex-cli', configHome: path.join(dir, '.codex') });
   const quotaPoller = new QuotaPoller({
@@ -83,8 +85,14 @@ describe('quota pacing — production wiring', () => {
     expect(local.body.logins[0].newestPolledAt).not.toBeNull();
   });
 
-  it('is off on a fleet agent: 503 quota-pacing-off and no ledger', async () => {
+  it('attaches quota history on an ordinary agent without a saved setting', async () => {
     const { server, quotaPoller } = await boot(false);
+    expect((quotaPoller as unknown as { history: unknown }).history).toBeInstanceOf(QuotaHistoryLedger);
+    expect((await request(server.getApp()).get('/quota-pacing')).status).toBe(200);
+  });
+
+  it('respects an explicit opt-out on an ordinary agent', async () => {
+    const { server, quotaPoller } = await boot(false, false);
     expect((server as unknown as { quotaPacingLedger: unknown }).quotaPacingLedger).toBeNull();
     expect((quotaPoller as unknown as { history: unknown }).history).toBeNull();
     const res = await request(server.getApp()).get('/quota-pacing');

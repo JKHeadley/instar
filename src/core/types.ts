@@ -5584,9 +5584,8 @@ export interface InstarConfig {
     setupTokens?: Array<{ accountId: string; vaultName: string; createdOn?: string; startsSessions?: boolean }>;
     /**
      * Quota pacing, step 1 (docs/specs/quota-pacing-forecast.md): a durable history of every
-     * quota reading and a read-only forecast (GET /quota-pacing). `enabled` is OMITTED from the
-     * defaults and resolved through resolveDevAgentGate: live on a development agent, off on the
-     * fleet; an explicit value always wins. Signal only: nothing reads the forecast to decide.
+     * quota reading and a read-only forecast (GET /quota-pacing). Enabled by default. Set enabled to false
+     * to disable history and the forecast. This does not enable account selection.
      */
     pacing?: {
       enabled?: boolean;

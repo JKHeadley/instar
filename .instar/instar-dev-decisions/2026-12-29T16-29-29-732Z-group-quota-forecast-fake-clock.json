@@ -1,0 +1,136 @@
+{
+  "ts": "2026-12-29T16:29:29.732Z",
+  "slug": "group-quota-forecast-fake-clock",
+  "headCommit": "5e0f4c8b41017b96734dd79a4ef99190e86da040",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 31,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/config/ConfigDefaults.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json",
+      "src/monitoring/QuotaHistoryLedger.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 16,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7a5122597fc1e5e7ff85dadd352e6dc9d41dd107cad95fa650961c9364287309",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One default that keeps every explicit choice, and one test case with a clock of its own.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T16-29-06-732Z-group-quota-forecast-fake-clock-822d41c0.json",
+      "hash": "ebf1d6f470555d5e217c1689c26174f831e41c52",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-quota-forecast-fake-clock.md",
+      "hash": "08e4505f98fc9c75ca635e1269e2081747addf80",
+      "stagedHash": "08e4505f98fc9c75ca635e1269e2081747addf80"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 61
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "2196b8238b7eaa1d5b6c6311de5355c0e16fe45d",
+        "stagedBlob": "35c980f099409525d8773bff3d17aff0e0dc7e26"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "501eb032cd3e64aa4c7e0464be48dd018b805a91",
+        "stagedBlob": "a660347d8fe30613ef00f74fb691c53da78ce9c5"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 6,
+        "baseBlob": "a93d677fcbd656b0a4f24111d9ef3205746e2731",
+        "stagedBlob": "1b70e2f60f83666b9d7b0346b627c03901a80838"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 3,
+        "baseBlob": "c9cb76e8141902ee9cb8bb8b7b533e2290ea5548",
+        "stagedBlob": "e20f4dcee8dd9169dfdd87164e68d032d77d143f"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "e754651ef38ebee8ef78828a61bd7e72575a7f98",
+        "stagedBlob": "bda9a6a9170a0530bde7f64dbe888af1ea826066"
+      },
+      {
+        "path": "src/monitoring/QuotaHistoryLedger.ts",
+        "added": 3,
+        "deleted": 5,
+        "baseBlob": "f19a8ce56bd713bc451a37946d8b528bcd9abd88",
+        "stagedBlob": "c225700407113273968a9b1f4396ee4b191f9250"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "2c02b0cc84c205b63f2159455e18b2709d74eec0",
+        "stagedBlob": "8eb58e1c7a637410fd67b0bd914d9e8fe503f80c"
+      }
+    ]
+  }
+}

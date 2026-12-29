@@ -15,7 +15,7 @@ import express from 'express';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createQuotaPacingRoutes } from '../../src/server/quotaPacingRoutes.js';
-import { QuotaHistoryLedger } from '../../src/monitoring/QuotaHistoryLedger.js';
+import { QuotaHistoryLedger, isQuotaPacingEnabled } from '../../src/monitoring/QuotaHistoryLedger.js';
 import { HOUR_MS, identityKey, type HistoryRow } from '../../src/monitoring/quotaPacing.js';
 import { SubscriptionPool } from '../../src/core/SubscriptionPool.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -57,7 +57,7 @@ afterEach(() => {
 });
 
 function ledger(config: Record<string, unknown>) {
-  return new QuotaHistoryLedger({ stateDir: dir, logsDir: path.join(dir, 'logs'), machineId: 'm_self', pool, enabled: () => (config.developmentAgent as boolean) === true, now: () => NOW });
+  return new QuotaHistoryLedger({ stateDir: dir, logsDir: path.join(dir, 'logs'), machineId: 'm_self', pool, enabled: () => isQuotaPacingEnabled(config), now: () => NOW });
 }
 function app(config: Record<string, unknown>, l: QuotaHistoryLedger | null, peers: Array<{ machineId: string; url: string; kind: 'lan' }> = []) {
   const ctx = {
@@ -81,10 +81,9 @@ async function peer(handler: express.RequestHandler): Promise<string> {
 }
 
 describe('GET /quota-pacing', () => {
-  it('503 quota-pacing-off when the switch resolves off (fleet agent, key absent)', async () => {
+  it('serves the forecast on an ordinary agent without a saved setting', async () => {
     const res = await request(app({ developmentAgent: false }, ledger({ developmentAgent: false }))).get('/quota-pacing');
-    expect(res.status).toBe(503);
-    expect(res.body.error).toBe('quota-pacing-off');
+    expect(res.status).toBe(200);
   });
 
   it('503 when an operator wrote an explicit false, even on a development agent', async () => {

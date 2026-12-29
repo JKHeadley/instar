@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-quota-forecast-fake-clock",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T16:29:06.732Z",
+  "artifactPath": "upgrades/side-effects/group-quota-forecast-fake-clock.md",
+  "artifactSha256": "23e3a39637efafd7e1c5ec0e02e2d552027f816af62017598ea06177ce9c69ab",
+  "coveredFiles": [
+    "src/config/ConfigDefaults.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/types.ts",
+    "src/data/feature-ladders.json",
+    "src/monitoring/QuotaHistoryLedger.ts",
+    "src/scaffold/templates.ts",
+    "tests/e2e/manual-quota-balance-alive.test.ts",
+    "tests/e2e/quota-pacing-alive.test.ts",
+    "tests/integration/quota-pacing-routes.test.ts",
+    "tests/unit/lease-renew-unreachable-peers.test.ts",
+    "tests/unit/quota-history-ledger.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One default that keeps every explicit choice, and one test case with a clock of its own.",
+  "eli16Path": "upgrades/side-effects/quota-forecast-fake-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-quota-forecast-fake-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7a5122597fc1e5e7ff85dadd352e6dc9d41dd107cad95fa650961c9364287309",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T16:29:07.267Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
