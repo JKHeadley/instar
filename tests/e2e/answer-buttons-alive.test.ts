@@ -355,6 +355,15 @@ describe('answers as buttons', () => {
     expect(calls.at(-1)).toMatchObject({ m: 'editMessageText', p: { message_id: q.id, text: `${LAMP}\n\nYou answered: yes, buy it`, reply_markup: { inline_keyboard: [] } } });
   });
 
+  it('one named word gets "Not now" beside it, and its tap arrives like the typed word', async () => {
+    const word = 'pay for the seeds';
+    const q = await ask(`The garden is quiet.\n\nWhat I need from you\nReply "${word}" once the shop is open.`);
+    expect(q.rows?.flat().map((b) => b.text)).toEqual([word, 'Not now']);
+    await tap(q, word); await typed(word, { replyToMessageId: q.id });
+    const [tapped, written] = heard.map((m) => [m.content, m.userId, m.channel, m.metadata?.telegramUserId, m.metadata?.replyToMessageId, m.metadata?.forwarded]);
+    expect(tapped).toEqual(written); expect(tapped[0]).toBe(word);
+  });
+
   it('a second tap changes nothing, also after a restart', async () => {
     const q = await ask(LAMP);
     await tap(q, 'no'); await tap(q, 'yes, buy it');

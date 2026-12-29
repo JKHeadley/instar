@@ -3,6 +3,7 @@
  * the boot-time TCC-protected path detection + /guards row (see the
  * TccProtectedPathGuard block beside the worktree detector).
  */
+import { NativeModuleHealer } from '../memory/NativeModuleHealer.js';
 import { unixSocketPath } from '../core/unixSocketPath.js';
 import { createPoolRouteGetHandler } from '../core/poolRouteGet.js';
 import { applyDiskStewardAck, applyDiskStewardPrune } from '../server/diskStewardRoutes.js';
@@ -5529,6 +5530,8 @@ export async function startServer(options: StartOptions): Promise<void> {
   // that holds the event loop >= 250 ms — command basename, duration, caller — in
   // logs/sync-calls.jsonl. Installed first so every later subsystem's calls are covered. Signal only.
   installSyncCallRecorder(config as { projectDir: string; monitoring?: { syncCallRecorder?: { enabled?: boolean; thresholdMs?: number } } });
+  // Before the first database is opened: the repair must know which agent is starting.
+  NativeModuleHealer.configure({ stateDir: config.stateDir });
   // A13: put back the default engine an Antigravity downgrade repointed (antigravityWiring.ts).
   await agyWiring.restoreAgyDefaultAtBoot(config);
   await agyWiring.armAgySpawnGatesAtBoot(config); // B3: refuse Antigravity spawns until the gates are configured

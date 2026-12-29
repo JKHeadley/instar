@@ -69,6 +69,9 @@ const QUOTED = `"([^"\\n]{1,${ANSWER_MAX_CHARS + 1}})"`;
 const CLAUSE = new RegExp(`\\breply\\s+(?:here\\s+)?(?:with\\s+)?(?:(yes) or (no)\\b|${QUOTED}((?:(?:,? or |, | to [^".?\\n]{1,90}, or )"[^"\\n]{1,${ANSWER_MAX_CHARS + 1}}")*))`, 'gi');
 /** "the reply", "your reply": the word as a thing, not a request. */
 const REPLY_AS_THING = /\b(?:the|your|my|a|one|this|that|no|any)\s+reply\b/gi;
+/** Beside one named word: signs of a side case, a choice, a second request or a refusal. */
+const MORE_THAN_ONE_WAY = /\?|\b(?:if(?! you can\b)|unless|or|otherwise|when it(?:['’]s| is)|in case|should it|which|pick|choose|select|prefer|tell|call|send me|let me know|also|too|as well|both|(?:two|three) steps|never|(?:do|must) not|don['’]t|nothing|example|for instance|plus)\b/i;
+const WAITING = /\b(?:wait|later|hold|not yet|not now|yes|no)\b/i;
 const clean = (a: string): string => a.replace(/[.,;]+$/, '').trim();
 const count = (s: string, re: RegExp): number => (s.match(re) ?? []).length;
 
@@ -108,6 +111,8 @@ export function answersFromSection(text: string): string[] | null {
   if ([...s.matchAll(/"([^"\n]{1,40})"/g)].map((m) => clean(m[1])).some((q) => (isYes(q) || isNo(q)) && !known.has(q.toLowerCase()))) return null;
   // Only a yes was named: the owner still gets a clear no.
   if (answers.length === 1 && isYes(answers[0]) && !/\botherwise\b/i.test(s)) answers = [answers[0], 'no'];
+  // Only the word for one step was named: the owner may also put it off.
+  else if (answers.length === 1 && !WAITING.test(answers[0]) && !MORE_THAN_ONE_WAY.test(asked) && count(s, /^\s*(?:[-•]|\d+[.)])\s/gm) < 2) answers = [answers[0], 'Not now'];
   const checked = namedAnswers(answers);
   return Array.isArray(checked) && checked.length > 1 ? checked : null;
 }
