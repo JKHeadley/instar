@@ -1,0 +1,192 @@
+{
+  "ts": "2026-12-29T20:09:07.414Z",
+  "slug": "group-files-beside-relief-plan-true-notices-round-ends",
+  "headCommit": "7103de212dcbd3cb892198d02b5e27916897865d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 14,
+  "loc": 304,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/MachineIdentityActivationGate.ts",
+      "src/core/MachinePoolRegistry.ts",
+      "src/core/OverloadShedPlanner.ts",
+      "src/core/PeerPresencePuller.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/machineLiveness.ts",
+      "src/monitoring/SessionWatchdog.ts",
+      "src/monitoring/UsageLedger.ts",
+      "src/monitoring/UsageLedgerTranscript.ts",
+      "src/monitoring/UsageLedgerTranscript.worker.ts",
+      "src/monitoring/watchdog-notifications.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 227,
+    "deletedLines": 77
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "050edd9fbb52bff67dc6107243a07ea00bc03891dbd2968487d2098b60255aca",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections in places that exist; none of them gains authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T20-08-38-868Z-group-files-beside-relief-plan-true-notices-round-ends-84c3b4d9.json",
+      "hash": "1d5156cac279e95b56298e69295a8b492fe4ff45",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-files-beside-relief-plan-true-notices-round-ends.md",
+      "hash": "f6665b5bcd4a878b34bb3dc1c7eda747a6b4a466",
+      "stagedHash": "f6665b5bcd4a878b34bb3dc1c7eda747a6b4a466"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 150
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 28,
+        "deleted": 18,
+        "baseBlob": "a2fd8e13311e3edfe84d9b1555d351d0da37ce42",
+        "stagedBlob": "b1354059cb73565af0a9bb0bbd54eb07acc0da47"
+      },
+      {
+        "path": "src/core/MachineIdentityActivationGate.ts",
+        "added": 48,
+        "deleted": 0,
+        "baseBlob": "d0ade9833a509ae6e4e59d064b12a2b7870aef44",
+        "stagedBlob": "4d382665f84edc955e22951c8f5eac1b76079b09"
+      },
+      {
+        "path": "src/core/MachinePoolRegistry.ts",
+        "added": 10,
+        "deleted": 1,
+        "baseBlob": "a249a6738cbe8d7bca9bc1e192aed96571a6da54",
+        "stagedBlob": "36af1e2ae143fbda84e8a8fe3e126f516c9b2a7f"
+      },
+      {
+        "path": "src/core/OverloadShedPlanner.ts",
+        "added": 4,
+        "deleted": 7,
+        "baseBlob": "6fdbdfb498db8cc3e6849c1cd470d23ec1a43d2d",
+        "stagedBlob": "49f36676611ed56f8bf4d5425a1f0f9393683d78"
+      },
+      {
+        "path": "src/core/PeerPresencePuller.ts",
+        "added": 22,
+        "deleted": 3,
+        "baseBlob": "800b1f11ff2a6928a0ea6962718d31814b59abc3",
+        "stagedBlob": "9049d9ceaa92e1e975936e93081af37a0bf11030"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "a660347d8fe30613ef00f74fb691c53da78ce9c5",
+        "stagedBlob": "d3fbfcc5e7b17932730051334753633efc463f09"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "1b70e2f60f83666b9d7b0346b627c03901a80838",
+        "stagedBlob": "26c14e7c2b0fde664607a72c4090112ff2da16ef"
+      },
+      {
+        "path": "src/core/machineLiveness.ts",
+        "added": 15,
+        "deleted": 4,
+        "baseBlob": "0de6a32a38bf5a521ad0557b40f278c9f1f7367e",
+        "stagedBlob": "157f0bf0da67677231740677271cba6c4bee7612"
+      },
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "f9f1ddedf88ae2842a9387302a54b48ddc00cb7e",
+        "stagedBlob": "1c347bac1aa75ce5b1ed615345b296a07b1edd96"
+      },
+      {
+        "path": "src/monitoring/UsageLedger.ts",
+        "added": 36,
+        "deleted": 34,
+        "baseBlob": "f8709400721272d9af716702e9800e8749bf13ed",
+        "stagedBlob": "a387c736859d32d1784e61a90f9c0e1489b6b355"
+      },
+      {
+        "path": "src/monitoring/UsageLedgerTranscript.ts",
+        "added": 40,
+        "deleted": 1,
+        "baseBlob": "1dd7a35b26ef043c25fe9b96e05e597d95a73579",
+        "stagedBlob": "d502daaeceec87b8ad5870a51fe5046fef9b1d3f"
+      },
+      {
+        "path": "src/monitoring/UsageLedgerTranscript.worker.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "d56bc79e3b19a54a31ec72b000d007da85f8dd55",
+        "stagedBlob": "549d74f593583f78c2a9d0cf502c9df8fa007003"
+      },
+      {
+        "path": "src/monitoring/watchdog-notifications.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "9fb29389aa29343966dede9578404b111c255273",
+        "stagedBlob": "13dcf891eccedb8d655f4319b7f4542e00023954"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8eb58e1c7a637410fd67b0bd914d9e8fe503f80c",
+        "stagedBlob": "daabb8db866b96247d26e1261c1620228442f63d"
+      }
+    ]
+  }
+}

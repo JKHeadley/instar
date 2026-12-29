@@ -11,7 +11,7 @@
  *       owner-side drain, which closes the session and hands over custody. Nothing is written to the pin store.
  *       The target is chosen by RebalancePlanner + PlacementExecutor.decide.
  *   D2  A source is THIS machine once its admission has stayed closed for
- *       `sourceAfterMs` (3 min) AND it is short of session slots (`sourceSessionRatio`).
+ *       `sourceAfterMs` (3 min), even with free session slots.
  *       Candidates are topics with a running session that has sat quiet
  *       (QuietTopicScanner). A target must have live direct evidence under
  *       2 min, verdict `ok`, not be refusing work, and have headroom after the
@@ -45,7 +45,7 @@ import fs from 'node:fs';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import path from 'node:path';
 
-import { planRebalance, sessionRatio, type RebalanceSession } from './RebalancePlanner.js';
+import { planRebalance, type RebalanceSession } from './RebalancePlanner.js';
 import { isRefusingWork, type PlacementExecutor } from './PlacementExecutor.js';
 import type { MachineCapacity } from './types.js';
 import { governor, consumeAdmissionToken } from '../monitoring/selfaction/governor.js';
@@ -59,8 +59,6 @@ export interface OverloadShedConfig {
   recentShedMs: number;
   /** A topic that arrived here, or moved, is left alone this long. Follows the topic across machines. */
   topicCooldownMs: number;
-  /** A machine sheds only at or above this session ratio: short of slots, not just a CPU spike. */
-  sourceSessionRatio: number;
   reservationTtlMs: number;
   entryTtlMs: number;
   minTargetHeadroom: number;
@@ -76,7 +74,6 @@ export const DEFAULT_OVERLOAD_SHED: Omit<OverloadShedConfig, 'enabled'> = {
   maxMovesPerHour: 2,
   recentShedMs: 30 * 60_000,
   topicCooldownMs: 6 * 60 * 60_000,
-  sourceSessionRatio: 0.85,
   reservationTtlMs: 10 * 60_000,
   entryTtlMs: 10 * 60_000,
   minTargetHeadroom: 2,
@@ -381,7 +378,7 @@ export class OverloadShedPlanner {
 
     const episodeId = `${self}:${this.state.episode?.startedAt ?? this.closedSince}`;
     // The stage is the gate (session-pool-rebalancing-finish). Admission enforcement no
-    // longer is: the source already needs real slot pressure, and tying moves to
+    // longer is: the source already needs sustained closure, and tying moves to
     // enforcement would hold them behind that feature's own open flapping question.
     const held = this.heldReason(cfg);
     if (held) {
@@ -495,7 +492,7 @@ export class OverloadShedPlanner {
   private isSourceNow(cfg: OverloadShedConfig, now: number, caps: MachineCapacity[], self: string): boolean {
     if (this.closedSince === null || now - this.closedSince < cfg.sourceAfterMs) return false;
     const row = caps.find((m) => m.machineId === self);
-    return !!row && typeof row.maxSessions === 'number' && row.maxSessions > 0 && sessionRatio(row) >= cfg.sourceSessionRatio;
+    return !!row && typeof row.maxSessions === 'number' && row.maxSessions > 0;
   }
 
   private isEligibleTarget(m: MachineCapacity, cfg: OverloadShedConfig, self: string): boolean {

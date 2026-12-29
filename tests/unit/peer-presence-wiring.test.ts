@@ -42,7 +42,11 @@ describe('server-boot wiring: PeerPresencePuller (HTTP presence transport)', () 
     expect(src).not.toContain('await reconcileIdentityActivation()');
     const reconcileIdx = src.indexOf('const reconcileIdentityActivation = ()');
     expect(reconcileIdx).toBeGreaterThan(0);
-    expect(src.slice(reconcileIdx, reconcileIdx + 900)).toContain('await peerPresencePuller.pullOnce()');
+    expect(src.slice(reconcileIdx, reconcileIdx + 900)).toContain('await peerPresencePuller.pullOnce(round)');
+    // A pull that never ends must not keep the next ones away: each round has an upper time.
+    expect(src).toContain('const runIdentityActivationRound = activationGateMod.createActivationRounds();');
+    expect(src.slice(reconcileIdx, reconcileIdx + 200)).toContain('return runIdentityActivationRound(async (round) => {');
+    expect(src).toContain("await peerPresencePuller.pullOnce(round); round.step('verdict');");
     // The recurring tick is a named callback (peerPresenceTick) — see mesh-coherence-live-
     // state-honesty Fix (b), which appends the live-coherence recheck to it — so the timer
     // is registered with the named fn and the pull lives inside that fn.

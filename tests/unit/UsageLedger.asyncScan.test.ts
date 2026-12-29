@@ -118,6 +118,65 @@ describe('UsageLedger.scanTickAsync', () => {
     expect((await asyncLedger.scanTickAsync()).filesRead).toBe(0);
   });
 
+  it('keeps all 2000 expired rollout date checks off the main thread', async () => {
+    const archive = path.join(codexDir, 'sessions', 'archive');
+    fs.mkdirSync(archive);
+    const expired = new Date(T0 - 90 * DAY);
+    for (let i = 0; i < 2000; i++) {
+      const file = path.join(archive, `rollout-${i}.jsonl`);
+      fs.writeFileSync(file, '');
+      fs.utimesSync(file, expired, expired);
+    }
+    const ledger = newLedger();
+    const stat = vi.spyOn(fs.promises, 'stat');
+    await ledger.scanTickAsync();
+    expect(ledger.listRoots().find(row => row.root === codexDir)?.filesOutOfWindow).toBe(2001);
+    expect(stat.mock.calls.filter(([file]) => String(file).startsWith(archive + path.sep))).toHaveLength(0);
+  });
+
+  it('lists the same sorted rollouts and coverage across links, depth limits and unreadable folders', async () => {
+    const sessions = path.join(codexDir, 'sessions');
+    const day = path.join(sessions, '2026', '11', '10');
+    const first = path.join(day, 'rollout-a.jsonl');
+    const second = path.join(sessions, 'rollout-z.jsonl');
+    fs.copyFileSync(first, second);
+    fs.symlinkSync(first, path.join(day, 'rollout-link.jsonl'));
+    fs.symlinkSync(day, path.join(sessions, 'alias'));
+    fs.mkdirSync(path.join(day, 'deeper'));
+    fs.copyFileSync(first, path.join(day, 'deeper', 'rollout-deep.jsonl'));
+    const blocked = path.join(sessions, 'blocked');
+    fs.mkdirSync(blocked, { mode: 0 });
+    const direct = newLedger();
+    const asyncLedger = newLedger();
+    const syncFiles = vi.spyOn(direct, 'ingestCodexFile');
+    const asyncFiles = vi.spyOn(asyncLedger, 'ingestCodexFile');
+    try {
+      const report = direct.scanTick();
+      expect(await asyncLedger.scanTickAsync()).toEqual(report);
+      expect(syncFiles.mock.calls.map(call => call[1])).toEqual([first, second]);
+      expect(asyncFiles.mock.calls.map(call => call[1])).toEqual([first, second]);
+      expect(asyncLedger.listRoots()).toEqual(direct.listRoots());
+      expect(asyncLedger.listRoots().find(row => row.root === codexDir)).toMatchObject({
+        filesTooDeep: 1, filesOutOfWindow: 1,
+        listing: process.getuid?.() === 0 ? 'listed' : 'partial',
+      });
+      expect(asyncLedger.listRoots().find(row => row.root === path.join(tmp, 'codex-empty'))?.listing).toBe('unavailable');
+    } finally {
+      fs.chmodSync(blocked, 0o700);
+    }
+  });
+
+  it('finds a previously expired rollout on the next scan after an append', async () => {
+    const ledger = newLedger();
+    await ledger.scanTickAsync();
+    const old = path.join(codexDir, 'sessions', '2026', '11', '10', 'rollout-old.jsonl');
+    fs.appendFileSync(old, JSON.stringify(tc(T0, 20, 5, 2)) + '\n');
+    const ingest = vi.spyOn(ledger, 'ingestCodexFile');
+    expect(await ledger.scanTickAsync()).toMatchObject({ filesRead: 1 });
+    expect(ingest.mock.calls.map(call => call[1])).toEqual([old]);
+    expect(ledger.listRoots().find(row => row.root === codexDir)?.filesOutOfWindow).toBe(0);
+  });
+
   it('keeps the same pending count and budget behaviour when the budget is smaller than the work', async () => {
     const syncLedger = newLedger({ filesPerTick: 2 });
     const asyncLedger = newLedger({ filesPerTick: 2 });

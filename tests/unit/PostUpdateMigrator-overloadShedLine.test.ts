@@ -37,6 +37,19 @@ describe('PostUpdateMigrator — overload shed line', () => {
     expect(out).toContain(`before\n${OVERLOAD_SHED_CLAUDE_MD_LINE}\nafter`);
   });
 
+  it('takes the session limit out of a line that still names it, once', () => {
+    const phrase = 'refused new work for 3 minutes';
+    expect(OVERLOAD_SHED_CLAUDE_MD_LINE).toContain(phrase);
+    expect(OVERLOAD_SHED_CLAUDE_MD_LINE).not.toContain('of its session limit');
+    const withLimit = OVERLOAD_SHED_CLAUDE_MD_LINE.replace(phrase, `${phrase} AND is at 85% or more of its session limit`);
+    fs.writeFileSync(claudeMd, `# Agent\n\nbefore\n${withLimit}\nafter\n`);
+    run();
+    const out = fs.readFileSync(claudeMd, 'utf-8');
+    expect(out).toContain(`before\n${OVERLOAD_SHED_CLAUDE_MD_LINE}\nafter`);
+    expect(run().upgraded.filter((u) => u.includes('overload shed'))).toEqual([]);
+    expect(fs.readFileSync(claudeMd, 'utf-8')).toBe(out);
+  });
+
   it('is idempotent', () => {
     fs.writeFileSync(claudeMd, `# Agent\n${OLD}\n`);
     run();

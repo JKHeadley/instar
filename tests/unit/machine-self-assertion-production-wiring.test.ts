@@ -17,6 +17,18 @@ describe('machine self-assertion production wiring integrity', () => {
     expect(source).toMatch(/const reconcileIdentityActivation = \(\): Promise<void>[\s\S]*?activateMachineIdentityAfterAuthenticatedPull\([\s\S]*?const peerPresenceTick = \(\): void => \{\s*void reconcileIdentityActivation\(\)/);
   });
 
+  it('a step of a round that was given up commits nothing late, and the timers of their own stay as they are', () => {
+    // Each check stands between the slow part of a step and the first thing it would write.
+    expect(source).toMatch(/if \(!candidate \|\| over\?\.\(\)\) return false;\s*if \(!identityRecoveryBearerAuthority\.confirm\(channelRoot, candidate\)\)/);
+    expect(source).toMatch(/if \(over\?\.\(\)\) return false;\s*if \(identityRecoveryBearerToken && identityRecoveryBearerToken !== configuredToken\) \{\s*liveConfig\.set\(/);
+    expect(source).toMatch(/await import\('\.\.\/core\/SecretStore\.js'\);\s*if \(recoveryEscrowInitialized \|\| over\?\.\(\)\) return;/);
+    expect(source).toMatch(/await import\('\.\.\/core\/IdentityReannounceClaimant\.js'\);\s*if \(over\?\.\(\)\) return;/);
+    expect(source).toMatch(/await identityAckPropagation\?\.tick\(\);\s*if \(over\?\.\(\)\) return;\s*await reconcileIdentityRootPropagation\(\);/);
+    // Only the round hands its end over.
+    expect(source.match(/\(round\.over\)/g)).toHaveLength(4);
+    expect(source).toContain('return tryEstablishIdentityRecoveryBearer();');
+  });
+
   it('writes a held activation only when its reasons change', () => {
     const line = 'live activation held by pool coherence gate';
     expect(source.split(line)).toHaveLength(2);

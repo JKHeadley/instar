@@ -10,11 +10,11 @@ import { describe, it, expect } from 'vitest';
 import { formatWatchdogUserMessage } from '../../src/monitoring/watchdog-notifications.js';
 import { EscalationLevel } from '../../src/monitoring/SessionWatchdog.js';
 
-function event(level: EscalationLevel) {
+function event(level: EscalationLevel, action = 'raw action') {
   return {
     sessionName: 'test-session',
     level,
-    action: 'raw action',
+    action,
     stuckCommand: '/opt/homebrew/bin/uv tool uvx workspace-mcp --tool-tier complete',
     stuckPid: 1234,
     timestamp: Date.now(),
@@ -41,11 +41,15 @@ describe('formatWatchdogUserMessage', () => {
     expect(msg).toMatch(/force/i);
   });
 
-  it('returns a plain-English message for KillSession level', () => {
-    const msg = formatWatchdogUserMessage(event(EscalationLevel.KillSession));
+  it('returns a plain-English message for KillSession level when the session was closed', () => {
+    const msg = formatWatchdogUserMessage(event(EscalationLevel.KillSession, 'terminated via ReapAuthority'));
     expect(msg).not.toBeNull();
     expect(msg).toMatch(/stuck/i);
     expect(msg).toMatch(/fresh|new/i);
+  });
+
+  it.each(['kept (protected)', 'session already gone'])('says nothing at KillSession level when no session was closed: %s', (action) => {
+    expect(formatWatchdogUserMessage(event(EscalationLevel.KillSession, action))).toBeNull();
   });
 
   it('SIGKILL message contains no jargon', () => {
@@ -58,7 +62,7 @@ describe('formatWatchdogUserMessage', () => {
   });
 
   it('KillSession message contains no jargon', () => {
-    const msg = formatWatchdogUserMessage(event(EscalationLevel.KillSession))!;
+    const msg = formatWatchdogUserMessage(event(EscalationLevel.KillSession, 'terminated via ReapAuthority'))!;
     expect(msg).not.toMatch(/SIGKILL|SIGTERM|Ctrl\+C|escalation|watchdog/i);
     expect(msg).not.toContain('workspace-mcp');
     expect(msg).not.toContain('/opt/homebrew');
