@@ -15,6 +15,7 @@ import {authMiddleware} from '../../src/server/middleware.js';
 import {createConversationGraphViewerResolver} from '../../src/server/conversationGraphViewer.js';
 import {createConversationGraphRouter} from '../../src/server/conversationGraphRoutes.js';
 import {ConversationGraphReadModel} from '../../src/core/conversationGraphRead.js';
+import {ownerTreeProjectMembership} from '../../src/core/ownerTreeProjectMembership.js';
 import type {GraphEvent} from '../../src/core/conversationGraph.js';
 import {canonicalString} from '../../src/core/MobileDeviceKeys.js';
 import {makeDevice} from '../helpers/mobileDevice.js';
@@ -31,7 +32,7 @@ const placeFront=ev(2,{subject:FRONT,op:'set-primary-placement',parent:EFFORT,re
 const EVENTS=[ev(1,{subject:EFFORT,op:'create-effort',projectScope:[],headerId:'hdr-012fdaec70de43249ef322b616fc83ce'}),placeFront,
  ev(3,{subject:EFFORT,op:'set-front-door',frontDoor:FRONT,replacesFrontDoorEventIds:[],observedPlacementEventIds:[placeFront.eventId]}),
  ev(4,{subject:WORKER,op:'set-primary-placement',parent:EFFORT,relation:'coordinates',replacesPlacementEventIds:[]})];
-async function boot(){
+async function boot(loose=0){
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'graph-tree-auth-'));
  cleanup.push(()=>SafeFsExecutor.safeRmSync(directory,{recursive:true,force:true,operation:'graph-tree-auth-test:cleanup'}));
  const config={projectName:'echo',stateDir:directory,projectDir:directory,port:0,authToken:'test-bearer',developmentAgent:true,
@@ -41,7 +42,9 @@ async function boot(){
  pairing.nativeOn=true;pairing.keyLedger=new MobileDeviceKeyLedger({stateDir:directory,signer:loadMachineSigner(directory)!,keyLookup:identityKeyLookup(directory)});
  let ready=true,reads=0;
  const model=new ConversationGraphReadModel({readiness:()=>ready?{ready:true}:{ready:false,reason:'a-proof-missing'},certifiedEvents:()=>EVENTS,verify:()=>true,
-  conversations:()=>{reads++;return[{ref:FRONT,conversationId:42,title:'Owner private title',lastActivity:'2026-11-05T09:00:00.000Z'},{ref:WORKER,conversationId:43,title:'Worker chat',lastActivity:'2026-11-05T09:01:00.000Z'}];},
+  conversations:()=>{reads++;return[{ref:FRONT,conversationId:42,title:'Owner private title',lastActivity:'2026-11-05T09:00:00.000Z'},{ref:WORKER,conversationId:43,title:'Worker chat',lastActivity:'2026-11-05T09:01:00.000Z'},
+   ...Array.from({length:loose},(_,i)=>({ref:{...FRONT,topicId:1000+i},conversationId:1000+i,title:`Loose chat ${i}`,lastActivity:'2026-11-05T08:00:00.000Z'}))];},
+  ...(loose?{treeProjectMembership:(refs:Parameters<typeof ownerTreeProjectMembership>[0])=>ownerTreeProjectMembership(refs,{version:'v',complete:true,parents:new Map(),confirmedProjects:new Set()} as never)}:{}),
   effortTitle:()=>'Shop launch group',replication:()=>({replicaLag:false,eventGap:false,evidenceMissing:false}),now:()=>new Date()});
  const app=express();app.use(express.json());app.use(authMiddleware(()=>config.authToken,'echo',undefined,deviceAuthenticator(pairing)));
  app.use(createConversationGraphRouter({model,resolveViewer:createConversationGraphViewerResolver({agentId:'echo',pairing,
@@ -62,6 +65,19 @@ describe('the phone tree through real device request authority',()=>{
   expect(launch).toMatchObject({ref:EFFORT,title:'Shop launch group',kind:'effort',frontDoor:FRONT,visibleChildCount:2,childrenComplete:true,
    project:{title:'Shop launch',conversationKey:'telegram:42'}});
   expect(launch.children.map((c:{role:string;source:{conversationId:number}})=>[c.role,c.source.conversationId])).toEqual([['worker',43],['front-door',42]]);
+ });
+ it('serves a placement larger than one page over several signed requests, and to the owner alone',async()=>{
+  const e=await boot(500);const phone=e.phone();
+  const first=(await e.signed(phone)).body;
+  expect(first).toMatchObject({placementComplete:false,placementRevision:expect.any(String)});
+  const next=`${ROUTE}?cursor=${encodeURIComponent(first.nextCursor)}`;
+  const last=await e.signed(phone,next);
+  expect(last.status).toBe(200);
+  expect(last.body).toMatchObject({placementComplete:true,placementRevision:first.placementRevision,nextCursor:null});
+  const seen=[first,last.body].flatMap(p=>p.sections.ungrouped.map((n:{ref:{topicId:number}})=>n.ref.topicId));
+  expect(seen).toHaveLength(500);expect(new Set(seen).size).toBe(500);
+  expect((await e.signed(phone,next,true)).status).toBe(401);
+  expect((await e.signed(e.phone(true),next)).status).toBe(403);
  });
  it('refuses bearer, member and forged requests before reading the inventory',async()=>{
   const e=await boot();const owner=e.phone(),member=e.phone(true);

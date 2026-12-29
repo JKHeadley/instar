@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  validateNodeRef, encodeRouteRef, decodeRouteRef, nodeKey, validateGraphEvent, reduceGraph, GraphProjection, moveEligibility,
+  validateNodeRef, encodeRouteRef, decodeRouteRef, nodeKey, canonicalJson, validateGraphEvent, reduceGraph, GraphProjection, moveEligibility,
   type NodeRef, type EffortRef, type ConversationRef, type GraphEvent, type Authority, type ConversationSource,
 } from '../../src/core/conversationGraph.js';
 
@@ -56,6 +56,12 @@ describe('NodeRef (§7.5)', () => {
     expect(alt).not.toBe(encodeRouteRef(tg(42)));
     expect(decodeRouteRef(alt)).toBeNull(); // same object, different key order: refused
     expect(decodeRouteRef(encodeRouteRef(tg(42)))).toEqual(tg(42));
+  });
+  it('the key of every node is its canonical JSON, in any field order and for refs that are not quite one', () => {
+    const odd = [{ topicId: 42, platform: 'telegram', kind: 'conversation', chatId: '-1001' }, { ...tg(42), alias: 7 }, { ...tg(42), chatId: 'a"\\\u2028' },
+      { ...tg(42), topicId: 1.5 }, { ...tg(42), topicId: -0 }, { ...tg(42), chatId: undefined }, { kind: 'conversation', platform: 'app' },
+      { conversationKey: 'x"y', platform: 'app', kind: 'conversation' }] as unknown as NodeRef[];
+    for (const v of [...variants, ...odd]) expect(nodeKey(v)).toBe(canonicalJson(v));
   });
   it('a Telegram ref carries the chat, so equal topic ids in two groups never collide', () => {
     expect(nodeKey(tg(5, '-1001'))).not.toBe(nodeKey(tg(5, '-1002')));
