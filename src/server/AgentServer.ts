@@ -29,7 +29,7 @@ import { approverPresenceKey, ensureApproverMigration, setKeptDevicesNotice, may
 import { bootReadiness } from './BootReadiness.js';
 import { ownerTreeProjectMembership } from '../core/ownerTreeProjectMembership.js';
 import { cardPlacementsFromBoard, openAfterClosing, registryTopicId, projectSuggestionSources } from '../core/workFrontDoorsGraph.js';
-import { machinesWithoutPlacements, ownerChoices, ownerPlacedInTree } from './chatPlacementServer.js';
+import { machinesWithoutPlacements, machinesWithoutQuotedReplies, ownerChoices, ownerPlacedInTree } from './chatPlacementServer.js';
 import { readRegistryTopics } from './workProjectsRoutes.js';
 import { createPairingOutcomeNotice } from './pairingOutcomeNotice.js';
 import {GraphSourceInventoryBinding} from './GraphSourceInventoryBinding.js';
@@ -8847,6 +8847,7 @@ export class AgentServer {
         credentialNotice: (input) => routeCtx.appCredentialNotice?.(input),
         mediaEnabled: isMobileMediaEnabled(options.config),
         machineId: () => this.appConversations?.deps.machineId() ?? 'local',
+        quotedReplies: () => machinesWithoutQuotedReplies(this.docPoolRegistry?.getCapacities() ?? null, this.meshSelfId ?? null)?.length === 0,
         sentinel: options.sentinel ?? null,
         // `?scope=pool` on the list and browse reads (§4.8): the same peer fan-out other pool reads use.
         pool: routeCtx,
