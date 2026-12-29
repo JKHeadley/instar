@@ -621,7 +621,25 @@ describe('Phase 2C: Notify-only mode (autoApply: false)', () => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/graceful-updates-phase2.test.ts:563' });
   });
 
+  const DAY = 24 * 60 * 60_000;
+  const daysAgo = (days: number) => new Date(Date.now() - days * DAY).toISOString();
+  const seed = (saved: Record<string, unknown>) =>
+    fs.writeFileSync(path.join(tmpDir, 'state', 'auto-updater.json'), JSON.stringify(saved));
+  const sent = (telegram: TelegramAdapter) => (telegram.sendToTopic as any).mock.calls.map((call: unknown[]) => String(call[1]));
+  /** A server start: a new updater that reads the saved state. */
+  const start = (telegram: TelegramAdapter, currentVersion = '0.9.8', latestVersion = '0.9.9', holdsLease?: () => boolean) =>
+    new AutoUpdater(
+      createMockUpdateChecker({
+        check: vi.fn().mockResolvedValue({ currentVersion, latestVersion, updateAvailable: true, checkedAt: new Date().toISOString() }),
+      }),
+      createMockState(),
+      tmpDir,
+      { autoApply: false, holdsLease },
+      telegram,
+    );
+
   it('does not auto-apply when autoApply is false', async () => {
+    seed({ runningVersion: '0.9.8', runningVersionChangedAt: daysAgo(8) });
     const mockChecker = createMockUpdateChecker();
     const telegram = createMockTelegram();
 
@@ -648,6 +666,7 @@ describe('Phase 2C: Notify-only mode (autoApply: false)', () => {
   });
 
   it('does not re-notify on subsequent ticks for same version', async () => {
+    seed({ runningVersion: '0.9.8', runningVersionChangedAt: daysAgo(8) });
     const mockChecker = createMockUpdateChecker();
     const telegram = createMockTelegram();
 
@@ -665,6 +684,60 @@ describe('Phase 2C: Notify-only mode (autoApply: false)', () => {
 
     // Should have notified only once
     expect((telegram.sendToTopic as any).mock.calls.length).toBe(1);
+  });
+
+  it('asks at most once in seven days, also after a restart and for a newer version', async () => {
+    seed({ runningVersion: '0.9.8', runningVersionChangedAt: daysAgo(30), installQuestionAskedAt: daysAgo(3) });
+    const telegram = createMockTelegram();
+
+    await (start(telegram, '0.9.8', '0.9.10') as any).tick();
+    expect(sent(telegram)).toEqual([]);
+
+    vi.setSystemTime(Date.now() + 5 * DAY);
+    await (start(telegram, '0.9.8', '0.9.11') as any).tick();
+    await (start(telegram, '0.9.8', '0.9.12') as any).tick();
+    expect(sent(telegram)).toEqual([expect.stringContaining('install v0.9.11 now?')]);
+  });
+
+  it('stays quiet for seven days after the running version changed, and a restart does not begin them again', async () => {
+    seed({ runningVersion: '0.9.7', runningVersionChangedAt: daysAgo(30) });
+    const telegram = createMockTelegram();
+
+    await (start(telegram) as any).tick();
+    vi.setSystemTime(Date.now() + 5 * DAY);
+    await (start(telegram) as any).tick();
+    expect(sent(telegram)).toEqual([]);
+
+    vi.setSystemTime(Date.now() + 3 * DAY);
+    await (start(telegram) as any).tick();
+    expect(sent(telegram)).toHaveLength(1);
+  });
+
+  it('counts the first start with this rule as a change of the running version', async () => {
+    const telegram = createMockTelegram();
+    const updater = start(telegram);
+
+    await (updater as any).tick();
+    expect(sent(telegram)).toEqual([]);
+    expect(updater.getStatus().pendingUpdate).toBe('0.9.9');
+
+    vi.setSystemTime(Date.now() + 8 * DAY);
+    await (updater as any).tick();
+    expect(sent(telegram)).toHaveLength(1);
+  });
+
+  it('asks only from the machine that leads', async () => {
+    seed({ runningVersion: '0.9.8', runningVersionChangedAt: daysAgo(8) });
+    const telegram = createMockTelegram();
+    let leads = false;
+    const updater = start(telegram, '0.9.8', '0.9.9', () => leads);
+
+    await (updater as any).tick();
+    expect(sent(telegram)).toEqual([]);
+
+    leads = true;
+    await (updater as any).tick();
+    expect(sent(telegram)).toHaveLength(1);
   });
 
   it('manual apply via applyPendingUpdate() works', async () => {

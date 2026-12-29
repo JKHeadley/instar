@@ -210,6 +210,9 @@ describe('AutoUpdater — turning autoApply off cancels a queued update', () => 
 
   it('after a cancel, the next check sends the "auto-updates are off" notice once', async () => {
     writeConfig(true);
+    fs.writeFileSync(path.join(tmpDir, 'state', 'auto-updater.json'), JSON.stringify({
+      runningVersion: '1.3.1939', runningVersionChangedAt: new Date(Date.now() - 8 * 24 * 60 * 60_000).toISOString(),
+    }));
     const c = checker();
     const tg = telegram();
     const updater = makeUpdater(c, undefined, tg);
