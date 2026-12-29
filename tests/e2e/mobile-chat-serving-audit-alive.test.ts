@@ -12,6 +12,7 @@ import { MultiMachineCoordinator } from '../../src/core/MultiMachineCoordinator.
 import { LeaseCoordinator } from '../../src/core/LeaseCoordinator.js';
 import { LocalLeaseStore } from '../../src/core/LocalLeaseStore.js';
 import { FencedLease } from '../../src/core/FencedLease.js';
+import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
@@ -24,6 +25,7 @@ it('production app chat records a real lease lapse while preserving its refusal'
   let server: AgentServer | undefined;
   let coordinator: MultiMachineCoordinator | undefined;
   const log = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  ProcessIntegrity.reset(); ProcessIntegrity.initialize('1.2.36', null);
   try {
     const stateDir = path.join(dir, '.instar');
     const state = new StateManager(stateDir);
@@ -53,28 +55,43 @@ it('production app chat records a real lease lapse while preserving its refusal'
       scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
     } as unknown as InstarConfig;
     const telegram = Object.create(TelegramAdapter.prototype) as TelegramAdapter;
-    Object.assign(telegram, { getOwnerUserId: () => 4242, getVerifiedOwner: () => 4242, createAttentionItem: async () => undefined });
+    const modes: unknown[] = [];
+    Object.assign(telegram, {
+      config: { chatId: '-1001' }, matchesStopSource: () => false,
+      getOwnerUserId: () => 4242, getVerifiedOwner: () => 4242, createAttentionItem: async () => undefined,
+      getAllTopicMappings: () => [{ topicId: 42, topicName: 'Garden', sessionName: null }], getTopicHistory: () => [], getSessionForTopic: () => null,
+      getTopicName: () => 'Garden', isAuthorizedSender: () => true, isInboundRefused: () => false, dispatchAgentMessageHook: async () => false,
+      logInboundMessage: () => undefined, sendToTopic: async () => ({ messageId: 1 }),
+      onTopicMessage: async (_m: unknown, mode: unknown) => { modes.push(mode); return 'failed'; },
+    });
     const sessionManager = createMockSessionManager() as any;
     sessionManager.on = () => undefined;
     server = new AgentServer({ config, sessionManager, state, initiativeTracker: new InitiativeTracker(stateDir), coordinator, telegram });
     const svc = server.mobilePairing!;
     expect(svc).not.toBeNull();
     expect(svc.deps.leaseFreshness!()).toMatchObject({ verdict: 'holding', ttlMs: 60_000 });
-    // Change the real lease clock after construction: the production callback
-    // must read live state, rather than a boot-time snapshot or no-op.
-    clock += 60_001;
-    expect(svc.holdsLease()).toBe(false);
-    expect(svc.deps.leaseFreshness!()).toMatchObject({ verdict: 'renewal-lapsed', msSinceConfirmedRenewal: 60_001 });
     const dev = makeDevice();
     const created = svc.devices.createPending({ deviceName: 'fixture phone', label: null, publicKey: dev.publicKey, host: 'audit.example.dev' });
     if (!created.ok) throw new Error('fixture device creation failed');
     svc.devices.applyConfirm(created.device.id, { ok: true });
     const route = '/mobile/chat/42';
-    const raw = Buffer.from(JSON.stringify({ text: 'private-message', requestId: `${Date.now()}-${crypto.randomUUID()}` }));
-    const time = String(Date.now());
-    const signature = dev.sign(canonicalString(created.device.id, 'audit.example.dev', 'POST', route, time, raw));
-    const response = await request(server.getApp()).post(route).set('Host', 'audit.example.dev').set('Content-Type', 'application/json')
-      .set('X-Instar-Device', created.device.id).set('X-Instar-Device-Time', time).set('X-Instar-Device-Sig', signature).send(raw.toString());
+    const send = (text: string) => {
+      const raw = Buffer.from(JSON.stringify({ text, requestId: `${Date.now()}-${crypto.randomUUID()}` }));
+      const time = String(Date.now());
+      const signature = dev.sign(canonicalString(created.device.id, 'audit.example.dev', 'POST', route, time, raw));
+      return request(server!.getApp()).post(route).set('Host', 'audit.example.dev').set('Content-Type', 'application/json')
+        .set('X-Instar-Device', created.device.id).set('X-Instar-Device-Time', time).set('X-Instar-Device-Sig', signature).send(raw.toString());
+    };
+    // While it serves: a message the conversation did not take is not called delivered.
+    const lost = await send('feed the cat');
+    expect([lost.status, lost.body.error], JSON.stringify(lost.body)).toEqual([409, 'not-delivered']);
+    expect(modes).toEqual(['app']);
+    // Change the real lease clock after construction: the production callback
+    // must read live state, rather than a boot-time snapshot or no-op.
+    clock += 60_001;
+    expect(svc.holdsLease()).toBe(false);
+    expect(svc.deps.leaseFreshness!()).toMatchObject({ verdict: 'renewal-lapsed', msSinceConfirmedRenewal: 60_001 });
+    const response = await send('private-message');
     expect(response.status).toBe(409);
     expect(response.body.error).toBe('not-serving');
     const lines = log.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('mobile-chat-not-serving'));
@@ -85,6 +102,7 @@ it('production app chat records a real lease lapse while preserving its refusal'
   } finally {
     await server?.stop();
     coordinator?.stop();
+    ProcessIntegrity.reset();
     log.mockRestore();
     SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'mobile-chat-serving-audit-alive fixture teardown' });
   }

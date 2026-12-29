@@ -201,6 +201,26 @@ describe('SessionManager pending-inject wiring (finding 8d300555)', () => {
     expect(pendingFiles()).toHaveLength(0);
   });
 
+  it('a followed first message does not hold the start back, and a refused one is not sent again on server boot', async () => {
+    let ready!: (v: boolean) => void;
+    vi.spyOn(manager as unknown as { waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean> }, 'waitForClaudeReadyWithRetry')
+      .mockImplementation(() => new Promise((r) => { ready = r; }));
+    const inject = vi.spyOn(manager, 'injectMessage').mockReturnValue(false);
+    let settled!: Promise<void>;
+    await manager.spawnInteractiveSession('feed the cat', 'app-first', {
+      telegramTopicId: 2271, answerTap: true, onFirstMessage: (p) => { settled = p; },
+    });
+    expect(settled, 'the start hands its first message over').toBeDefined();
+    const refused = expect(settled).rejects.toThrow('Initial message injection refused');
+    expect(inject).not.toHaveBeenCalled(); // the start is over, the message still waits for the prompt
+    expect(pendingFiles()).toHaveLength(1);
+    ready(true);
+    await refused;
+    expect(pendingFiles()).toHaveLength(0);
+    expect((await manager.recoverPendingInjects()).redelivered).toEqual([]);
+    expect(inject).toHaveBeenCalledOnce();
+  });
+
   it('retains bootstrap custody when the injection authority refuses', async () => {
     vi.spyOn(manager as unknown as { waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean> }, 'waitForClaudeReadyWithRetry')
       .mockResolvedValue(true);
