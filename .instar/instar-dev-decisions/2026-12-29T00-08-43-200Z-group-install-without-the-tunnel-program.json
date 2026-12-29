@@ -1,0 +1,95 @@
+{
+  "ts": "2026-12-29T00:08:43.200Z",
+  "slug": "group-install-without-the-tunnel-program",
+  "headCommit": "75e6a2c164b905a2044fd4e6eb5f00d6e766c6b7",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 22,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/install-without-tunnel.sh",
+      "src/localVerify/orchestrator.ts"
+    ],
+    "addedLines": 18,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b2f697c341b0c0c99e6d8499578d4b6c0f7e13e0f2469a534e378ae86b98ec90",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/orchestrator.test.ts",
+      "howCaught": "Every npm ci of a run must carry the shell, and the shell must leave out the one script and nothing else; an install without it, or one that changes another script, turns the case red."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One fixed name in a shell of five lines, with cases on both sides.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T00-08-12-479Z-group-install-without-the-tunnel-program-cbe3a08e.json",
+      "hash": "c0fe7890d992740bbe86e9063068bd92d18c33d4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-install-without-the-tunnel-program.md",
+      "hash": "0b801b052f55feebc3a871638c31faae8b51f30e",
+      "stagedHash": "0b801b052f55feebc3a871638c31faae8b51f30e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 114
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 136
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 889
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/install-without-tunnel.sh",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "5242d982feee70e3a6110f21e0cabce9a750fdfd"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 13,
+        "deleted": 4,
+        "baseBlob": "620408ddb52aebe44b26c7cef370176a526cbec0",
+        "stagedBlob": "c6a5b370c2999014d52d135c052a3f7ebccb244c"
+      }
+    ]
+  }
+}

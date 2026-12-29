@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-install-without-the-tunnel-program",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-29T00:08:12.479Z",
+  "artifactPath": "upgrades/side-effects/group-install-without-the-tunnel-program.md",
+  "artifactSha256": "841c4dc95ec62c492c34f93b8001cde05f5406015c074cfa843095e53782e594",
+  "coveredFiles": [
+    "scripts/install-without-tunnel.sh",
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/localVerify/orchestrator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One fixed name in a shell of five lines, with cases on both sides.",
+  "eli16Path": "upgrades/side-effects/install-without-the-tunnel-program.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-install-without-the-tunnel-program.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b2f697c341b0c0c99e6d8499578d4b6c0f7e13e0f2469a534e378ae86b98ec90",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T00:08:12.693Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/orchestrator.test.ts",
+      "howCaught": "Every npm ci of a run must carry the shell, and the shell must leave out the one script and nothing else; an install without it, or one that changes another script, turns the case red."
+    }
+  }
+}
