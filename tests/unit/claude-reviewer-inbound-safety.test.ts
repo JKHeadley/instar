@@ -72,6 +72,17 @@ describe('hardened reviewer ENV allowlist (§1.4 — deterministic)', () => {
       .MAX_STRUCTURED_OUTPUT_RETRIES).toBeUndefined();
   });
 
+  it('keeps subscription reviews independent of paid environment keys and user settings', () => {
+    const standalone = { ANTHROPIC_BASE_URL: 'https://proxy.invalid', CLAUDE_CONFIG_DIR: '/fixture' };
+    for (const credentials of [{ ANTHROPIC_API_KEY: 'fixture' }, { ANTHROPIC_AUTH_TOKEN: 'fixture' }]) {
+      expect(buildClaudeReviewerChildEnv({ ...standalone, ...credentials }, false, true))
+        .toEqual({ CLAUDE_CONFIG_DIR: '/fixture' });
+    }
+    expect(buildClaudeReviewerChildEnv(standalone, false, true)).toEqual(standalone);
+    const args = buildClaudeReviewerArgs('claude-opus-5-6', undefined, false, true);
+    expect(args[args.indexOf('--setting-sources') + 1]).toBe('');
+  });
+
   it('STRIPS agent secrets (INSTAR_AUTH_TOKEN, GITHUB_TOKEN) and session markers', () => {
     const env = buildClaudeReviewerChildEnv({
       PATH: '/usr/bin',

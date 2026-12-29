@@ -69,12 +69,25 @@ describe('runRecordedDesignReview', () => {
     expect(out.passes.find((p) => p.family === 'codex')).toMatchObject({ status: 'unavailable', reason: 'not-installed' });
   });
 
-  it('standard off (fleet): the Claude family keeps its existing gating; explicit off is honoured where on', async () => {
+  it('an ordinary agent requests Claude while a development agent can opt out', async () => {
     const review = vi.fn(async (a: any) => ok(a.family, a.detectionOverride.model));
     const fleet = await runRecordedDesignReview({ framework: 'claude-code', assembled, config: { enabledFrameworks: ['claude-code'] }, review: review as never, detectFor: detectAll });
-    expect(fleet.passes.find((p) => p.family === 'claude')).toMatchObject({ status: 'unavailable', reason: 'disabled' });
+    expect(fleet.passes.find((p) => p.family === 'claude')).toMatchObject({ status: 'ok', modelBasis: 'requested' });
     const off = await runRecordedDesignReview({ framework: 'claude-code', assembled, config: { ...DEV, specConverge: { reviewers: { anthropic: { enabled: false } } } }, review: review as never, detectFor: detectAll });
     expect(off.passes.find((p) => p.family === 'claude')).toMatchObject({ status: 'unavailable', reason: 'disabled' });
+  });
+
+  it('distinguishes a missing Claude executable from a missing login without making a call', async () => {
+    const review = vi.fn();
+    for (const claudePathDetected of [null, '/fixture/claude']) {
+      const out = await runRecordedDesignReview({ framework: 'claude-code', assembled,
+        config: { enabledFrameworks: ['claude-code'] }, review,
+        detectInputs: { claudePathDetected, claudeConfigHomePresent: false } });
+      expect(out.passes.find(p => p.family === 'claude')).toMatchObject({
+        status: 'unavailable', reason: claudePathDetected ? 'not-signed-in' : 'not-installed', attempts: [],
+      });
+    }
+    expect(review).not.toHaveBeenCalled();
   });
 
   it('an unknown module reason is transient and reported as unmapped', async () => {
@@ -84,10 +97,24 @@ describe('runRecordedDesignReview', () => {
     expect(out.unmappedReasons).toEqual(['brand-new-thing']);
   });
 
+  it('keeps both attempts if a fallback throws after a refusal', async () => {
+    const review = vi.fn(async (args: { detectionOverride?: { model?: string } }) => {
+      const model = args.detectionOverride?.model;
+      if (model === 'claude-opus-5-6') return degraded('claude-code', model, 'model-not-on-plan');
+      throw new Error('review interrupted');
+    });
+    const out = await runRecordedDesignReview({ framework: 'claude-code', assembled,
+      config: { enabledFrameworks: ['claude-code'] }, review, detectFor: detectAll });
+    expect(out.passes.find(p => p.family === 'claude')).toMatchObject({ status: 'degraded', model: null,
+      attempts: [{ askedModel: 'claude-opus-5-6', outcome: 'refused' }, { askedModel: 'claude-opus-5-5', outcome: 'failed' }] });
+    expect(review).toHaveBeenCalledTimes(2);
+  });
+
   it('a reviewer that throws cannot fail the run', async () => {
     const review = vi.fn(async (a: any) => { if (a.family === 'codex-cli') throw new Error('boom'); return ok(a.family, a.detectionOverride.model); });
     const out = await runRecordedDesignReview({ framework: 'claude-code', assembled, config: DEV, review: review as never, detectFor: detectAll });
-    expect(out.passes.find((p) => p.family === 'codex')).toMatchObject({ status: 'degraded', reason: 'call-failed' });
+    expect(out.passes.find((p) => p.family === 'codex')).toMatchObject({ status: 'degraded', reason: 'call-failed',
+      attempts: [{ askedModel: 'gpt-6-astra', outcome: 'failed' }] });
   });
 });
 
