@@ -9911,7 +9911,7 @@ describe('failed files on green main', () => {
       s.svc.noteMainHead(head, false);
       const p = s.svc as unknown as { localMainBaselineAt: number; hostRed: unknown; trustState: unknown; checkHostMain(): Promise<void>; seams: LocalVerifyServiceSeams };
       p.localMainBaselineAt = s.now();
-      const github: { run: Awaited<ReturnType<NonNullable<LocalVerifyServiceSeams['hostMainRun']>>>; failures: { files: string[]; rest: string[] } | null; reads: number } = {
+      const github: { run: Awaited<ReturnType<NonNullable<LocalVerifyServiceSeams['hostMainRun']>>>; failures: { files: string[]; rest: string[]; untested?: string[] } | null; reads: number } = {
         run: { id: 1, sha: failing, red: true }, failures: { files, rest: [] }, reads: 0 };
       p.seams.hostMainRun = async () => { github.reads++; return github.run; };
       p.seams.hostRunFailures = async () => github.failures;
@@ -9994,6 +9994,28 @@ describe('failed files on green main', () => {
         await read();
         expect([s.spawned.length, told.length]).toEqual([0, 1]);
         expect(told[0].subject).toContain('Type Check');
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('a part that never began is told as not tested, is no green, and does not hide a later red of the same part', async () => {
+      const { s, github, told, read } = await atGithub();
+      try {
+        const part = 'Unit Tests (part 2)';
+        github.failures = { files: [], rest: [], untested: [part] };
+        await read();
+        await read();
+        expect([s.spawned.length, told.length]).toEqual([0, 1]);
+        expect(told[0].subject).toBe(`Not tested at GitHub on ${failing.slice(0, 12)}: test model download refused`);
+        expect(told[0].body).toContain('That is no green');
+        github.run = { id: 2, sha: sha('d'), red: true };
+        github.failures = { files: [], rest: [part] };
+        await read();
+        expect(told[1].subject).toContain(`Main is red at GitHub on ${sha('d').slice(0, 12)}`);
+        github.run = { id: 3, sha: sha('e'), red: true };
+        github.failures = { files: [], rest: ['Type Check'], untested: [part] };
+        await read();
+        expect(told[2].subject).toContain('Main is red at GitHub');
+        expect(told[2].body).toContain(`Not tested there, because the host of the test model refused the download: ${part}.`);
       } finally { s.svc.shutdown(); }
     });
 

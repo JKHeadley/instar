@@ -5,7 +5,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { MODEL, MODEL_ASSETS, embeddingCacheRoot, cacheComplete, requireEmbeddingCache, prepareEmbeddingCache, fetchAsset } from '../setup/real-embedding-cache.mjs';
-import { needsEmbeddingModel } from '../setup/real-embedding-model.globalSetup.js';
+import { needsEmbeddingModel, refusedNote } from '../setup/real-embedding-model.globalSetup.js';
 
 const roots: string[] = [];
 const temp = () => { const p = fs.mkdtempSync(path.join(os.tmpdir(), 'embedding-cache-test-')); roots.push(p); return p; };
@@ -126,6 +126,17 @@ describe('real embedding model test preparation', () => {
 });
 
 describe('real-model setup selection', () => {
+  it('leaves GitHub a note only when the host refused the download to the end', () => {
+    const at = { GITHUB_ACTIONS: 'true' };
+    const end = (message: string) => `[embedding-test-model] Real embedding model download failed: a.json HTTP 429; asking again in 5 s\nfile:///made-up/cache.mjs:37\n    throw\n\nError: ${message}\n    at fetchAsset {\n  passing: true\n}\n`;
+    for (const status of [429, 503]) {
+      const why = `Real embedding model download failed: a.json HTTP ${status}`;
+      expect(refusedNote(end(why), at)).toBe(`::error title=Not tested%3A test model download refused::${why}\n`);
+      expect(refusedNote(end(why), {})).toBeNull();
+    }
+    for (const other of ['Real embedding model checksum mismatch: a.json', 'Real embedding model download failed: a.json HTTP 404']) expect(refusedNote(end(other), at)).toBeNull();
+  });
+
   it.each([
     [[], true],
     [['run', 'tests/unit/vector-search.test.ts'], true],
