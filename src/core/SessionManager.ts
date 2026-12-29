@@ -67,6 +67,7 @@ import { paneShowsClaudeWorking } from './claudeActivityIndicators.js';
 import { BASELINE_PROCESS_PATTERNS, CLAUDE_FILE_WATCHER_PATTERN, CLAUDE_TOOL_SHELL_PATTERN, FRAMEWORK_RESIDENT_HELPER_PATTERNS, isMcpLauncherShell, isToolShellCommand } from './baselineProcessPatterns.js';
 import { chunkLiteralForTmux, buildLiteralSendArgs, noteLiteralSend, withLiteralSendSource, currentLiteralSendSource } from './tmuxLiteralSend.js';
 import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from './safeErrorDetail.js';
+import { tmuxSaysSessionGone } from './tmuxCleanServer.js';
 import { isReadyPromptTail, classifyPaneReadiness, paneShowsDialogFooter, tailHasPromptEvidence, tailShowsComposerWithText, type PaneReadiness } from './claudeReadinessProbe.js';
 import { isPassingKeyRefusal, keyRefusal } from './openMenu.js';
 import { answerAccountOwnerDialog, paneShowsAccountOwnerDialog, MAX_OWNER_DIALOG_ATTEMPTS } from './accountOwnerDialog.js';
@@ -2169,14 +2170,7 @@ export class SessionManager extends EventEmitter {
       // A definitive negative: the tmux server answered and named the session
       // absent. Treated as a SUCCESSFUL probe for latency (the call returned fast
       // with a real answer; it is not a slow/degraded call).
-      // "error connecting to <socket> (No such file or directory)" is the same
-      // definitive negative from one step earlier: there is no socket, so there
-      // is no tmux server and no session (what tmux prints after a reboot or a
-      // cleaned temp directory; "no server running" is what it prints when the
-      // socket file is still there). Only that errno: a socket that exists but
-      // cannot be reached (permission denied, connection refused mid-start) says
-      // nothing about the session and stays indeterminate.
-      if (/can't find session|no such session|no server running|session not found|error connecting to .*\(No such file or directory\)/i.test(msg)) {
+      if (tmuxSaysSessionGone(err)) {
         this.degradedTmuxGuard?.observeTmuxCall(Date.now() - t0, 'success');
         return { state: 'definitely-absent', reason: msg.slice(0, 120) };
       }
@@ -4752,9 +4746,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
             { encoding: 'utf-8', timeout: this.tmuxCallTimeoutMs, killSignal: 'SIGKILL' },
           ));
         } catch (err) {
-          const killErrorText = err instanceof Error ? err.message : String(err);
-          const definitelyAbsent = /can't find session|no such session|no server running|session not found/i.test(killErrorText);
-          if (!definitelyAbsent) {
+          if (!tmuxSaysSessionGone(err)) {
             // The process may still be alive. Compensate the write-first record
             // back to its exact live snapshot and never emit a false reap event.
             let compensationFailed = false;

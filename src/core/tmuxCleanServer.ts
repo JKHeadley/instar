@@ -107,6 +107,20 @@ export function ensureCleanTmuxServer(tmuxPath: string, opts: CleanTmuxServerOpt
   throw new TmuxCleanServerUnavailableError(second === null ? 'no server answered after the clean start' : `exit-empty reads ${JSON.stringify(second.exitEmpty.slice(0, 16))}`);
 }
 
+/**
+ * True only when tmux itself answered that the session, or the whole server, is not there.
+ * "no current target" is its answer when the server is up without any session, which `exit-empty off`
+ * allows. It counts only as the whole answer, never as words inside another one. "(No such file or
+ * directory)" means there is no socket, so no server. A socket that cannot be reached (permission
+ * denied, connection refused) says nothing about the session, and so does every other answer.
+ */
+export function tmuxSaysSessionGone(answer: unknown): boolean {
+  const e = answer && typeof answer === 'object' ? (answer as { stderr?: unknown; message?: unknown }) : {};
+  const tmuxAnswer = String(e.stderr || e.message || answer).trim();
+  return tmuxAnswer === 'no current target'
+    || /can't find session|no such session|no server running|session not found|error connecting to .*\(No such file or directory\)/i.test(tmuxAnswer);
+}
+
 let activeCheck: (tmuxPath: string) => void = (tmuxPath) => ensureCleanTmuxServer(tmuxPath);
 
 /** The check SessionManager runs before every `new-session`. */
