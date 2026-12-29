@@ -32798,7 +32798,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // conversations the session served so the machine answering a person applies the audience.
         // signed-helper-placement: the receive side, built on first use (signedPlacementBootWiring.ts).
         const _helperPlacement = signedPlacementReceiverOnFirstUse({ config, meshSelfId, meshIdMgr, state });
-        let _poolReadServers: { history: ReturnType<typeof createTopicHistoryPoolHandler>; transcript: ReturnType<typeof createSessionTranscriptPullHandler>; subscriptionPool: () => Promise<{ ok: true; pool: unknown } | { ok: false; reason: string }>; routeGet: (target: unknown, sender?: string) => Promise<import('../core/poolRouteGet.js').PoolRouteGetAnswer> } | null = null;
+        let _poolReadServers: { history: ReturnType<typeof createTopicHistoryPoolHandler>; transcript: ReturnType<typeof createSessionTranscriptPullHandler>; subscriptionPool: () => Promise<{ ok: true; pool: unknown } | { ok: false; reason: string }>; routeGet: (target: unknown, sender?: string, have?: unknown) => Promise<import('../core/poolRouteGet.js').PoolRouteGetAnswer> } | null = null;
         const _servePoolReads = () => {
           if (_poolReadServers) return _poolReadServers;
           const clean = (t: string) => redactForDevice(t, [config.authToken, config.dashboardPin]);
@@ -33290,7 +33290,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // pool-account-view-signed-read: this machine's account list for a peer's pool view.
             'subscription-pool-pull': () => _servePoolReads().subscriptionPool(),
             // pool-route-get: one of this machine's allowlisted read-only routes for a peer's pool view.
-            'pool-route-get': (cmd, sender) => _servePoolReads().routeGet((cmd as { path?: unknown }).path, sender),
+            'pool-route-get': (cmd, sender) => _servePoolReads().routeGet((cmd as { path?: unknown }).path, sender, (cmd as { have?: unknown }).have),
             'disk-steward-prune': (cmd) => applyDiskStewardPrune(_diskStewardRoutes?.(), cmd),
             // disk-steward-ack: the lead's answer to this machine's own disk notice (the peer half of POST /disk-steward/posted).
             'disk-steward-ack': (cmd) => ({ ok: applyDiskStewardAck(_diskStewardRoutes?.()?.steward, cmd) }),
@@ -34793,7 +34793,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             return meshClient.send({ machineId, url }, command, 0, { timeoutMs });
           };
           // pool-route-get: pool fan-outs that sent this machine's token now read allowlisted routes signed.
-          installPoolRouteGet((machineId, path, timeoutMs) => _meshSignedRead!(machineId, { type: 'pool-route-get', path }, timeoutMs));
+          installPoolRouteGet((machineId, path, timeoutMs, have) => _meshSignedRead!(machineId, { type: 'pool-route-get', path, ...(have ? { have } : {}) }, timeoutMs));
           // Pool-scope readers must use the same validated multi-rope resolver as
           // routing and lease traffic. A freshly enrolled peer can have live
           // LAN/Tailscale endpoints without the legacy lastKnownUrl field; the

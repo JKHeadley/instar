@@ -5,11 +5,12 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
-  classifyPoolRouteGet, poolRouteGetAllowed, createPoolRouteGetHandler, redactPoolRouteBody, POOL_ROUTE_GET_MAX_BYTES,
+  classifyPoolRouteGet, poolRouteGetAllowed, poolRouteMayKeep, createPoolRouteGetHandler, redactPoolRouteBody, POOL_ROUTE_GET_MAX_BYTES,
 } from '../../src/core/poolRouteGet.js';
-import { installPoolRouteGet, signedPoolRouteGet } from '../../src/server/poolPeerFetch.js';
+import { installPoolRouteGet, KEPT_TOTAL_BYTES, keptPoolAnswers, signedPoolRouteGet } from '../../src/server/poolPeerFetch.js';
 import { redactForDevice } from '../../src/server/mobileSessionTerminalRoutes.js';
 
 // Built the way each caller builds it (Stewardship's list on cdc9d4bd, plus both /jobs readers).
@@ -399,5 +400,175 @@ describe('the byte bounds', () => {
     const body = JSON.stringify({ a: 'abcd'.repeat(20_000) }); // ~80 KB in, ~200 KB out
     const answer = await handlerFor(() => new Response(body), 100 * 1024, (t) => t.split('abcd').join('[redacted]'))('/jobs');
     expect(answer).toEqual({ ok: false, reason: 'too-large' });
+  });
+});
+
+/**
+ * 28 December 2026: one machine sent another the same list of topics about 290 times an hour, whole each time.
+ * The asker now names the answer it holds, and an unchanged answer is one short line.
+ */
+describe('an answer that did not change is not sent again', () => {
+  const LIST = (name: string) => JSON.stringify({ topics: Array.from({ length: 60 }, (_, i) => ({ id: i, name: `${name} ${i}` })) });
+  /** The mark as the change describes it: SHA-256 of the text that was sent. */
+  const mark = (body: string) => createHash('sha256').update(body, 'utf8').digest('hex');
+  type Asked = { path: string; have?: string };
+  /** One answering machine that runs the real handler; `old` = a version that does not know the mark. */
+  const machine = (body: (path: string) => Response, o: { old?: boolean; clean?: (t: string) => string } = {}) => {
+    const asked: Asked[] = []; const sent: number[] = [];
+    const handle = createPoolRouteGetHandler({ baseUrl: 'http://127.0.0.1:1', token: 't', clean: o.clean ?? ((t) => t),
+      fetchImpl: (async (url: string) => body(url.slice('http://127.0.0.1:1'.length))) as unknown as typeof fetch });
+    installPoolRouteGet(async (_id, path, _ms, have) => {
+      asked.push(have === undefined ? { path } : { path, have });
+      const result = o.old ? await handle(path, 'm_asker') : await handle(path, 'm_asker', have);
+      sent.push(JSON.stringify(result).length);
+      return { ok: true, status: 200, result };
+    });
+    return { asked, sent };
+  };
+  const read = async (path = '/telegram/topics', id = 'm_peer') => (await signedPoolRouteGet(id, path))!.text();
+
+  it('the second reading is short, and the caller gets the same list', async () => {
+    const m = machine(() => new Response(LIST('garden')));
+    try {
+      expect(await read()).toBe(LIST('garden'));
+      expect(await read()).toBe(LIST('garden'));
+      expect(m.asked).toEqual([{ path: '/telegram/topics' }, { path: '/telegram/topics', have: mark(LIST('garden')) }]);
+      expect(m.sent[0]).toBeGreaterThan(1500);
+      expect(m.sent[1]).toBeLessThan(120);
+    } finally { installPoolRouteGet(null); }
+  });
+
+  it('a changed list comes whole, and is the one compared from then on', async () => {
+    let name = 'garden';
+    const m = machine(() => new Response(LIST(name)));
+    try {
+      await read(); name = 'orchard';
+      expect(await read()).toBe(LIST('orchard'));
+      expect(await read()).toBe(LIST('orchard'));
+      expect(m.sent[1]).toBeGreaterThan(1500);
+      expect(m.sent[2]).toBeLessThan(120);
+    } finally { installPoolRouteGet(null); }
+  });
+
+  it('an older machine on the other side answers whole every time', async () => {
+    const m = machine(() => new Response(LIST('garden')), { old: true });
+    try {
+      await read();
+      expect(await read()).toBe(LIST('garden'));
+      expect(m.sent[1]).toBe(m.sent[0]);
+    } finally { installPoolRouteGet(null); }
+  });
+
+  it('a silent machine stays a failure, and the held list is never given in its place', async () => {
+    let down = false;
+    const m = machine(() => { if (down) throw new TypeError('closed'); return new Response(LIST('garden')); });
+    try {
+      await read(); down = true;
+      await expect(signedPoolRouteGet('m_peer', '/telegram/topics')).rejects.toThrow('local-read-failed');
+      installPoolRouteGet(async () => { throw new Error('no answer'); });
+      await expect(signedPoolRouteGet('m_peer', '/telegram/topics')).rejects.toThrow('no answer');
+      expect(m.asked).toHaveLength(2);
+    } finally { installPoolRouteGet(null); }
+  });
+
+  it('two readers and two machines never share a held answer', async () => {
+    const m = machine((p) => new Response(LIST(p.includes('ann') ? 'ann' : 'ben')));
+    const of = (who: string) => `/mobile/conversations?limit=50&reader=team%3Ainvented-${who}`;
+    try {
+      expect(poolRouteGetAllowed(of('ann'))).toBe(true);
+      expect(await read(of('ann'))).toBe(LIST('ann'));
+      expect(await read(of('ben'))).toBe(LIST('ben'));
+      await read(of('ann'), 'm_other');
+      expect(m.asked.map((a) => a.have)).toEqual([undefined, undefined, undefined]);
+      expect(await read(of('ann'))).toBe(LIST('ann'));
+      expect(m.asked[3].have).toBe(mark(LIST('ann')));
+    } finally { installPoolRouteGet(null); }
+  });
+
+  it('a mark that is wrong, broken or answered for another list never brings the held list back', async () => {
+    const f = recordingFetch(() => new Response(LIST('garden')));
+    const handle = createPoolRouteGetHandler({ baseUrl: 'http://127.0.0.1:1', token: 't', clean: (t) => t, fetchImpl: f.fetchImpl });
+    for (const have of ['', 'x', 7, null, {}, mark('other')]) {
+      expect(await handle('/telegram/topics', 'm_asker', have)).toEqual({ ok: true, status: 200, body: LIST('garden') });
+    }
+    expect(keptPoolAnswers).toBeTypeOf('function');
+    let same: unknown = null;
+    installPoolRouteGet(async () => ({ ok: true, status: 200, result: same === null ? { ok: true, status: 200, body: LIST('garden') } : { ok: true, status: 200, same } }));
+    try {
+      same = mark('never asked');
+      await expect(signedPoolRouteGet('m_peer', '/telegram/topics')).rejects.toThrow('malformed answer'); // nothing held yet
+      same = null; await read();
+      same = mark('other');
+      await expect(signedPoolRouteGet('m_peer', '/telegram/topics')).rejects.toThrow('malformed answer');
+      expect(keptPoolAnswers().count).toBe(0);
+    } finally { installPoolRouteGet(null); }
+  });
+
+  it('an answer with both the mark and a text is refused, with a right mark, a wrong one, and nothing held', async () => {
+    expect(keptPoolAnswers).toBeTypeOf('function');
+    let both: string | null = mark(LIST('garden'));
+    installPoolRouteGet(async () => ({ ok: true, status: 200, result: { ok: true, status: 200, body: LIST(both === null ? 'garden' : 'orchard'), ...(both === null ? {} : { same: both }) } }));
+    const refused = () => expect(signedPoolRouteGet('m_peer', '/telegram/topics')).rejects.toThrow('malformed answer');
+    try {
+      await refused(); // nothing held
+      for (const m of [mark(LIST('garden')), mark('other')]) {
+        both = null;
+        expect(await read()).toBe(LIST('garden'));
+        both = m;
+        await refused();
+        expect(keptPoolAnswers().count).toBe(0);
+      }
+    } finally { installPoolRouteGet(null); }
+  });
+
+  it('the mark is made over what the asker gets, so something removed from it does not show', async () => {
+    let hidden = 'alpha';
+    const m = machine(() => new Response(JSON.stringify({ note: `secret-${hidden}`, rest: LIST('garden') })), { clean: (t) => t.replace(/secret-\w+/g, '[gone]') });
+    try {
+      const first = await read(); hidden = 'omega';
+      expect(await read()).toBe(first);
+      expect(m.sent[1]).toBeLessThan(120);
+    } finally { installPoolRouteGet(null); }
+  });
+
+  it('an error answer, a small one, a one-time read and the passkey read are not held', async () => {
+    expect(poolRouteMayKeep).toBeTypeOf('function');
+    const nonce = `/jobs/coverage-snapshot?nonce=${'a'.repeat(64)}`;
+    const m = machine((p) => p === '/jobs' ? new Response(LIST('garden'), { status: 503 }) : p === '/repos' ? new Response('{"repos":[]}') : new Response(LIST('garden')));
+    try {
+      for (const p of ['/jobs', '/repos', nonce, '/passkeys/pool-state']) { await read(p); await read(p); }
+      expect(m.asked).toHaveLength(8);
+      expect(m.asked.every((a) => a.have === undefined)).toBe(true);
+      expect(poolRouteMayKeep(nonce)).toBe(false);
+      expect(poolRouteMayKeep('/passkeys/pool-state')).toBe(false);
+      expect(keptPoolAnswers()).toEqual({ count: 0, bytes: 0 });
+    } finally { installPoolRouteGet(null); }
+  });
+
+  it('what is held stays bounded: the answer used longest ago goes first', async () => {
+    expect(keptPoolAnswers).toBeTypeOf('function');
+    const big = 'x'.repeat(1_900_000);
+    machine((p) => new Response(JSON.stringify({ p, big })));
+    try {
+      for (let i = 0; i < 20; i++) { await read(`/telegram/topics/${i}/messages?limit=20`); await read('/telegram/topics'); }
+      const now = keptPoolAnswers();
+      expect(now.bytes).toBeLessThanOrEqual(KEPT_TOTAL_BYTES);
+      expect(now.count).toBe(17);
+    } finally { installPoolRouteGet(null); }
+  });
+
+  it('one round of the archive, the topics and the attention list of three machines fits, so the next round sends none again', async () => {
+    const paths = [...Array.from({ length: 60 }, (_, i) => `/evolution/archive?offset=${i * 50}&limit=50`), '/telegram/topics', '/attention'];
+    const size = (p: string) => p === '/attention' ? 3_900_000 : p === '/telegram/topics' ? 65_000 : 50_000;
+    const m = machine((p) => new Response(JSON.stringify({ p, big: 'x'.repeat(size(p)) })));
+    try {
+      for (let round = 0; round < 2; round++) {
+        for (const id of ['machine-a', 'machine-b', 'machine-c']) for (const p of paths) await (await signedPoolRouteGet(id, p))!.text();
+      }
+      const second = m.asked.slice(3 * paths.length);
+      expect(second).toHaveLength(3 * paths.length);
+      expect(second.filter((a) => a.have === undefined)).toEqual([]);
+      expect(Math.max(...m.sent.slice(3 * paths.length))).toBeLessThan(120);
+    } finally { installPoolRouteGet(null); }
   });
 });
