@@ -15,6 +15,7 @@ import { FencedLease } from '../../src/core/FencedLease.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
+import { MobileChatRequestStore } from '../../src/core/MobileChatRequests.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
@@ -59,6 +60,17 @@ it('production app chat records a real lease lapse while preserving its refusal'
     server = new AgentServer({ config, sessionManager, state, initiativeTracker: new InitiativeTracker(stateDir), coordinator, telegram });
     const svc = server.mobilePairing!;
     expect(svc).not.toBeNull();
+    expect(typeof svc.deps.anotherChatHolder).toBe('function');
+    expect(svc.deps.anotherChatHolder!()).toBe(false);
+    const holder = vi.spyOn(lease, 'currentHolder').mockReturnValue('synthetic-peer');
+    const healthy = vi.spyOn(lease, 'isHolderHealthy').mockReturnValue(false);
+    try {
+      expect(svc.deps.anotherChatHolder!()).toBe(false);
+      healthy.mockReturnValue(true);
+      expect(svc.deps.anotherChatHolder!()).toBe(true);
+      expect(healthy).toHaveBeenCalledWith('synthetic-peer');
+    } finally { holder.mockRestore(); healthy.mockRestore(); }
+    svc.useChatRequests(new MobileChatRequestStore(stateDir, Date.now, 50));
     expect(svc.deps.leaseFreshness!()).toMatchObject({ verdict: 'holding', ttlMs: 60_000 });
     // Change the real lease clock after construction: the production callback
     // must read live state, rather than a boot-time snapshot or no-op.
@@ -76,6 +88,7 @@ it('production app chat records a real lease lapse while preserving its refusal'
     const response = await request(server.getApp()).post(route).set('Host', 'audit.example.dev').set('Content-Type', 'application/json')
       .set('X-Instar-Device', created.device.id).set('X-Instar-Device-Time', time).set('X-Instar-Device-Sig', signature).send(raw.toString());
     expect(response.status).toBe(409);
+    expect(response.body.detail).toContain('Your message was not sent');
     expect(response.body.error).toBe('not-serving');
     const lines = log.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('mobile-chat-not-serving'));
     expect(lines).toHaveLength(1);

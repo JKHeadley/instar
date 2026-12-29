@@ -28014,7 +28014,8 @@ export async function startServer(options: StartOptions): Promise<void> {
         // Backs cpuAwareActiveProcessKeep: lets the reaper tell a wedged/idle
         // child (CPU-flat) from a working one, so an idle MCP child no longer
         // holds an otherwise-reapable session hostage under host load.
-        descendantCpuSeconds: (s) => sessionManager.descendantCpuSeconds(s),
+        descendantCpuSeconds: (s, pid) => sessionManager.descendantCpuSeconds(s, pid),
+        watchPanes: sessionManager.watchPanes,
         warmProcessTable: () => sessionManager.warmProcessTable(),
         observeProcesses: (read) => sessionManager.observeProcesses(read),
         // Post-transfer closeout (2026-06-05): the OTHER machine that owns this
@@ -28828,16 +28829,17 @@ export async function startServer(options: StartOptions): Promise<void> {
           attention: telegram ?? undefined,
           listRunningSessions: () => sessionManager.listRunningSessions(),
           probeLiveness: (names) => sessionManager.probeLivenessBatch(names),
+          watchPanes: sessionManager.watchPanes,
           warmProcessTable: () => sessionManager.warmProcessTable(),
           observeProcesses: (read) => sessionManager.observeProcesses(read),
-          snapshot: (session) => {
+          snapshot: (session, pane) => {
             const framework = session.framework ?? sessionManager.frameworkForSession(session.tmuxSession) ?? 'claude-code';
             const sessionId = framework === 'claude-code' ? (session.claudeSessionId ?? '') : '';
             // Real projectDir (the agent's session-launch cwd) so the transcript
             // resolves; '' would encode to an empty dir that never exists →
             // always-unresolved (the bug that made the reaper's idle-proof never work).
             // See SessionReaper.probe().
-            const backstopProbeHome = framework === 'claude-code' ? sessionManager.configHomeForSession(session.tmuxSession) : undefined;
+            const backstopProbeHome = framework === 'claude-code' ? (pane ? pane.home : sessionManager.configHomeForSession(session.tmuxSession)) : undefined;
             const tp = probeTranscript({ framework, sessionId, projectDir: config.projectDir, ...(backstopProbeHome ? { configHome: backstopProbeHome } : {}) });
             // Tail hash: read the last progressFloorBytes so a heartbeat-byte append
             // (same tail) is NOT counted as a meaningful advance.
@@ -28859,14 +28861,14 @@ export async function startServer(options: StartOptions): Promise<void> {
                 tailHash = null;
               }
             }
-            const frame = sessionManager.captureOutput(session.tmuxSession, 8) ?? '';
+            const frame = pane?.frame ?? sessionManager.captureOutput(session.tmuxSession, 8) ?? '';
             return {
               transcriptResolved: tp.resolved,
               transcriptSize: tp.size,
               transcriptTailHash: tailHash,
-              mainProcessActive: sessionManager.hasActiveProcesses(session.tmuxSession),
+              mainProcessActive: sessionManager.hasActiveProcesses(session.tmuxSession, false, pane?.pid),
               idleStateToken: hash(frame),
-              descendantCpuSeconds: sessionManager.descendantCpuSeconds(session.tmuxSession),
+              descendantCpuSeconds: sessionManager.descendantCpuSeconds(session.tmuxSession, pane?.pid),
               isJobSession: !!session.jobSlug,
             };
           },

@@ -55,7 +55,7 @@ import type { InstarConfig } from '../core/types.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { parseNonce, proofTranscript, readLinkIdentity, signProof } from '../core/AgentLinks.js';
 import {
-  ConfirmationCodes, DeviceRegistry, displayCode, type ApprovedVia, type CodeFormat, ReplayGuard, parseDevicePublicKey, verifyDeviceRequest,
+  DEVICE_TIME_WINDOW_MS, ConfirmationCodes, DeviceRegistry, displayCode, type ApprovedVia, type CodeFormat, ReplayGuard, parseDevicePublicKey, verifyDeviceRequest,
   type DeviceRecord, type DeviceStatus, admittedAtComputer, deviceKeyOf, isBrowserDevice, keyHashOf,
 } from '../core/MobileDeviceKeys.js';
 import { mirrorPrefix, requestDeviceClient } from '../core/deviceClientWording.js';
@@ -142,6 +142,8 @@ export interface MobilePairingDeps {
   telegramOwnerPresent?: () => boolean;
   /** Whether this machine holds the serving lease (single machine: true). */
   holdsLease?: () => boolean;
+  /** True only for an unexpired, unreleased lease on a different machine. */
+  anotherChatHolder?: () => boolean;
   /** Read-only lease diagnosis sampled after an app chat preflight refusal. */
   leaseFreshness?: () => unknown;
   /** Raise one attention item (pairing paused by wrong codes). */
@@ -2407,10 +2409,64 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     // answer authority-bearing buttons use). An agent set up without ownerUserId still has an owner.
     const ownerId = tg?.getVerifiedOwner?.() ?? tg?.getOwnerUserId?.();
     if (!tg || !ingest || !ownerId) { res.status(503).json({ error: 'chat-unavailable', detail: 'This agent has no Telegram owner to speak as.' }); return; }
-    if (!svc.holdsLease()) {
+    const held = !svc.holdsLease();
+    const admission = deviceAdmittedAt(req);
+    const otherLeads = () => deps.anotherChatHolder?.() === true;
+    const refuseLapse = (stop = false): void => {
       svc.recordChatServingRefusal();
-      res.status(409).json({ error: 'not-serving', detail: 'Messages aren\'t being received right now. Try again shortly or use Telegram.' });
-      return;
+      res.status(409).json({ error: 'not-serving', detail: stop
+        ? 'This machine could not confirm the stop. Try Telegram now.'
+        : 'This machine is not receiving messages. Your message was not sent.' });
+    };
+    const stillAuthorized = (): boolean => {
+      // Same request on its original socket. No peer may assert local arrival.
+      const identity = deviceAdmissionIdentity(req);
+      const d = svc.devices.get(p.deviceId);
+      const key = deviceKeyOf(d);
+      const host = deviceAdmittedHost(req);
+      if (!svc.enabled() || !isMobileChatEnabled(deps.config) || !identity || !host || !d || d.status !== 'active' || !key ||
+          deviceKeyHashOf(key) !== identity.keyHash || svc.keyLedger?.isRevoked(identity.keyHash, d.id) ||
+          (d.role ?? 'owner') !== identity.role || (d.userId ?? null) !== identity.userId) return false;
+      const address = deviceRequestAddress(req, svc, d, () => 'refused');
+      if (address === 'refused' || (address.host ?? d.host) !== host) return false;
+      if (isBrowserDevice(d) && setUpStanding(svc, d) !== 'ok') return false;
+      if (isBrowserDevice(d) && d.scope) {
+        if (!d.linkExpiresAt || !(Date.parse(d.linkExpiresAt) > Date.now())) return false;
+        const pathNorm = req.path.toLowerCase().replace(/\/+$/, '') || '/';
+        const raw = (req as Request & { rawBody?: Buffer }).rawBody;
+        if (d.scope !== 'documents' || !documentScopedSend?.(d, pathNorm, raw)) return false;
+      }
+      const current = svc.personOfDevice(d);
+      const ref = 'telegram:' + topicId;
+      if (!current.ok || current.userId !== sender.userId || current.role !== sender.role ||
+          (current.role === 'team' && (!current.tier || !tierAtLeast(current.tier, 'member') ||
+            svc.teamRefusal() || !svc.mayUse(current, ref, 'send'))) ||
+          (!isOwnerPerson(current) && svc.sendReachesOwner(current, ref))) return false;
+      return (tg.getVerifiedOwner?.() ?? tg.getOwnerUserId?.()) === ownerId;
+    };
+    const readyToAct = (): boolean => {
+      if (res.destroyed) return false;
+      const at = Date.now();
+      const time = Number(req.headers['x-instar-device-time']);
+      if (admission === null || at >= admission + 20_000 || !Number.isFinite(time) ||
+          Math.abs(at - time) > DEVICE_TIME_WINDOW_MS || !requestIdAgeOk(requestId, at) ||
+          otherLeads() || !svc.holdsLease()) { refuseLapse(); return false; }
+      if (!stillAuthorized()) {
+        res.status(401).json({ error: 'device-unauthorized', machineId: svc.deps.selfMachineId ?? null });
+        return false;
+      }
+      return true;
+    };
+    const stop = isExactStopMessage(text);
+    const scope = JSON.stringify([topicId, isOwnerPerson(sender) ? ['owner', ownerId]
+      : sender.userId ? ['person', sender.userId] : ['device', p.deviceId]]);
+    if (stop && requestIdAgeOk(requestId, Date.now())) store.cancelWaiting(scope);
+    if (held) {
+      const ready = !stop && admission !== null && await store.waitForLocalLead(
+        p.deviceId, requestId, hash, admission, () => svc.holdsLease(), () => !res.destroyed, otherLeads, scope);
+      if (res.destroyed || answer(store.lookup(p.deviceId, requestId, hash))) return;
+      if (!ready) { refuseLapse(stop); return; }
+      if (!readyToAct()) return;
     }
     const t = Date.now();
     const recent = (chatRate.get(p.deviceId) ?? []).filter((x) => t - x < 60_000);
@@ -2418,6 +2474,70 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     recent.push(t); chatRate.set(p.deviceId, recent);
     if (!telegramTopicKnown(tg, topicId)) { res.status(404).json({ error: 'unknown-topic' }); return; }
     if (!requestIdAgeOk(requestId, t)) { res.status(400).json({ error: 'request-id-too-old' }); return; }
+    // Signed records (mobile-native-conversations §4.9): with native conversations on, the message
+    // is ALSO kept in the app conversation store under `telegram:<topicId>` with its signed origin
+    // and this machine's receipt, persisted BEFORE dispatch; the Telegram history row carries the
+    // same eventId, so a device's history read can join to it and return `originVerified`.
+    const app = svc.nativeOn ? poolCtx?.appConversations ?? null : null;
+    // The signed path must name the stored conversation exactly (`/mobile/chat/7`, never `/007`).
+    if (app && String(req.params.topicId) !== String(topicId)) { res.status(400).json({ error: 'bad-topic' }); return; }
+    const storeKey = `telegram:${topicId}`;
+    // The payload hash is part of the seed: an early refusal releases the request id, and a retry
+    // with the same id but different text must be a different stored message, never the old one.
+    const seed = `${p.deviceId}\u0000${requestId}\u0000${hash}`;
+    const storeMessageId = derivedEventId('msg', seed);
+    const storeEventId = derivedEventId('op', seed);
+
+    // Resolve any known repeat before scanInbound can cancel a pairing.
+    let saved: ReturnType<NonNullable<typeof app>['store']['getEvent']> = null;
+    if (app && !isExactStopMessage(text)) {
+      try {
+        saved = app.store.getEvent(storeKey, storeEventId);
+      } catch (err) {
+        // No record was obtained. Preserve ordinary local handling on unreadable history.
+        deps.reportDegradation?.('MobileChat.history', err);
+      }
+      if (saved) {
+        let retryable = false;
+        try {
+          if (((signedFiles && saved.kind === 'media-message') || (!signedFiles && saved.kind === 'message')) &&
+              saved.conversationKey === storeKey && saved.eventId === storeEventId &&
+              saved.role === 'operator' && saved.messageId === storeMessageId &&
+              saved.origin?.deviceId === p.deviceId) {
+            const verdict = app.verify(saved);
+            if (verdict === 'verified' || verdict === 'redacted') {
+              const state = app.store.deliveryState(storeMessageId);
+              if (state === 'delivered' || state === 'intercepted') {
+                res.status(200).json({ ok: true, outcome: 'deduped', eventId: storeEventId, mirrored: false });
+                return;
+              }
+              if (state === 'refused') {
+                // The event IDs are derived metadata. Bind a retry to the signed request too.
+                const signed = saved.origin.bodyB64;
+                const raw = (req as Request & { rawBody?: Buffer }).rawBody;
+                if (signed) {
+                  const old = JSON.parse(Buffer.from(signed, 'base64').toString('utf8')) as Record<string, unknown>;
+                  const oldText = typeof old.text === 'string' ? old.text.trim() : '';
+                  const oldFiles = old.attachments === undefined ? null : checkSignedFiles(old.attachments);
+                  if (old.requestId === requestId && oldText === text) {
+                    retryable = signedFiles
+                      ? !!oldFiles && 'files' in oldFiles &&
+                        payloadHash(topicId, ['\u0000media', oldText, ...signedFileHashParts(oldFiles.files)].join('\n')) === hash
+                      : oldFiles === null;
+                  }
+                } else {
+                  retryable = !!raw && crypto.createHash('sha256').update(raw).digest('hex') === saved.origin.bodySha256;
+                }
+              }
+            }
+          }
+        } catch (err) {
+          // A known record with no verifiable outcome must not start another effect.
+          deps.reportDegradation?.('MobileChat.historyOutcome', err);
+        }
+        if (!retryable) { answer({ kind: 'outcome-unknown' }); return; }
+      }
+    }
     svc.scanInbound(text); // may cancel a pending pairing; never refuses the message
     // With native conversations on (mobile-native-conversations §4.2, §4.9) no content check
     // refuses the message: exact authority tokens (pairing invites, desktop codes) are REMOVED and
@@ -2443,20 +2563,6 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
         return;
       }
     }
-    // Signed records (mobile-native-conversations §4.9): with native conversations on, the message
-    // is ALSO kept in the app conversation store under `telegram:<topicId>` with its signed origin
-    // and this machine's receipt, persisted BEFORE dispatch; the Telegram history row carries the
-    // same eventId, so a device's history read can join to it and return `originVerified`.
-    const app = svc.nativeOn ? poolCtx?.appConversations ?? null : null;
-    // The signed path must name the stored conversation exactly (`/mobile/chat/7`, never `/007`).
-    if (app && String(req.params.topicId) !== String(topicId)) { res.status(400).json({ error: 'bad-topic' }); return; }
-    const storeKey = `telegram:${topicId}`;
-    // The payload hash is part of the seed: an early refusal releases the request id, and a retry
-    // with the same id but different text must be a different stored message, never the old one.
-    const seed = `${p.deviceId}\u0000${requestId}\u0000${hash}`;
-    const storeMessageId = derivedEventId('msg', seed);
-    const storeEventId = derivedEventId('op', seed);
-
     // Media preflight (chat-media §4.3, §4.9): each named upload is this device's finished upload
     // for THIS topic, with exactly the signed fields; filenames and transcripts get the caption's
     // treatment. Transcripts join the text for the credential signal, as in app conversations.
@@ -2465,7 +2571,6 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     // A retry of a request the inbound core refused early (its id was released AFTER the message
     // and its files were saved): the uploads are already sent into THIS message, so the saved
     // record is reused as it is, never claimed or written twice.
-    const saved = signedFiles && app ? app.store.getEvent(storeKey, storeEventId) : null;
     const resent = saved?.kind === 'media-message' && saved.messageId === storeMessageId ? saved : null;
     if (resent) {
       stored = resent.attachments;
@@ -2504,6 +2609,7 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
       }
     }
 
+    if (held && !readyToAct()) return;
     // Reserve (synchronous with the decisive lookup).
     let r: ReturnType<MobileChatRequestStore['reserve']>;
     try { r = store.reserve(p.deviceId, requestId, hash, topicId, app ? { op: 'send', conversationKey: storeKey, messageId: storeMessageId } : undefined); } catch (err) {
@@ -2519,6 +2625,12 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
       if (record.kind === 'media-message') {
         const refused = await claimMediaUploads(app, uploadIds, storeMessageId, (detail) => app.deps.reportDegradation?.('AppMedia.publish', detail));
         if (refused) { store.release(p.deviceId, requestId); res.status(refused.status).json(refused.body); return; }
+        if (held && (!readyToAct() || !telegramTopicKnown(tg, topicId))) {
+          app.media.releaseClaim(uploadIds, storeMessageId);
+          store.release(p.deviceId, requestId);
+          if (!res.destroyed && !res.headersSent) res.status(404).json({ error: 'unknown-topic' });
+          return;
+        }
       }
       try {
         if (record.kind === 'media-message') publishMediaMessage(app, uploadIds, record);
@@ -3262,6 +3374,51 @@ const NOTIFY_TOKEN_PATHS: ReadonlyArray<RegExp> = [
   /^\/mobile\/docs\/[0-9a-f-]{36}\/summary$/,
 ];
 
+function deviceRequestAddress(
+  req: Request, svc: MobilePairingService, peek: DeviceRecord | null | undefined,
+  refuse: (status: number, error: string) => 'refused',
+): { host: string | undefined } | 'refused' {
+  const browserDevice = !!peek && isBrowserDevice(peek);
+  // Multi-route (spec 4.2): the signature names the Host it was sent to. That Host counts only
+  // if it is a listed own name still named by local configuration AND this request itself
+  // arrived through this machine's own local TLS front. Flag off: the stored paired host.
+  let host: string | undefined;
+  // Browser devices (dashboard-conversations-browser-device §4.4–4.5): refused while the switch is
+  // off; a loopback-bound browser is checked against its exact stored loopback host, from a
+  // loopback peer with no forwarding header, in both multi-route modes.
+  // Identity A4: a phone paired on the same-network address signs only on that listener, and that
+  // listener accepts no other device; neither falls through to another branch.
+  const sameNetworkArrival = arrivalOf(req) === 'same-network';
+  if (sameNetworkArrival || peek?.addressKind === 'same-network') {
+    const own = svc.sameNetwork?.listening() ? svc.sameNetwork.host() : null;
+    if (!sameNetworkArrival || !peek || peek.addressKind !== 'same-network' || !own || peek.host !== own || peek.localBinding || browserDevice) {
+      featureEvidence.recordAtMostEvery('mobilePairing.sameNetwork', `signature-refused|${sameNetworkArrival}`, 60_000, { kind: 'held', reason: sameNetworkArrival ? 'refused on the same-network listener: not a phone paired there' : 'refused: a same-network phone off its listener' });
+      return refuse(401, 'device-unauthorized');
+    }
+    host = peek.host;
+  } else if (peek?.localBinding) {
+    // The Mac app that created this agent on this Mac (mac-app-creates-agent §A): its own branch,
+    // in both multi-route modes, and never a fall-through to the stored host.
+    if (!localBindingOk(peek, req, svc.deps.selfMachineId)) return refuse(401, 'device-unauthorized');
+    host = peek.host;
+  } else if (browserDevice && !svc.browserOn()) return refuse(403, 'browser-devices-off');
+  else if (browserDevice && isLoopbackHost(peek!.host)) {
+    if (!loopbackBindingOk(peek!, req)) { svc.browser.noteRefusal(peek!.id, 'host-refused'); return refuse(401, 'device-unauthorized'); }
+    host = peek!.host;
+  } else if (svc.ownNames) {
+    const h = normalizeRequestHost(req.headers.host);
+    if (!h || !svc.ownNames.accepts(h) || !arrivedOverLocalTls(req.secure, req.socket.remoteAddress, req.headers['x-forwarded-proto'])) {
+      // The bar is about OWN names: a name that is not ours is someone knocking, not a refusal of a real route.
+      const ownName = !!h && svc.ownNames.accepts(h);
+      featureEvidence.recordAtMostEvery('mobilePairing.multiRoute', `host-refused|${ownName}`, 60_000, { kind: ownName ? 'error' : 'held', reason: ownName ? 'refused on an own name: not over local TLS' : 'refused: host is not an own name', context: { ownName, routeKind: ownName ? svc.ownNames.listed().find((n) => n.host === h)?.kind ?? 'unknown' : null } });
+      if (browserDevice) svc.browser.noteRefusal(peek!.id, 'host-refused');
+      return refuse(401, 'device-unauthorized');
+    }
+    host = h;
+  }
+  return { host };
+}
+
 export function deviceAuthenticator(svc: MobilePairingService) {
   return (req: Request, res: Response): 'none' | 'ok' | 'refused' => {
     const id = req.headers['x-instar-device'];
@@ -3316,45 +3473,11 @@ export function deviceAuthenticator(svc: MobilePairingService) {
     const octet = /^application\/octet-stream\b/i.test(String(req.headers['content-type'] ?? ''));
     if (rule.body === 'octet' ? !(octet && raw) : octet) return refuse(415, rule.body === 'octet' ? 'this route takes application/octet-stream' : 'device requests must send JSON');
     if (rule.body === 'none' && contentLength > 0) return refuse(415, 'this route takes no body');
-    // Multi-route (spec 4.2): the signature names the Host it was sent to. That Host counts only
-    // if it is a listed own name still named by local configuration AND this request itself
-    // arrived through this machine's own local TLS front. Flag off: the stored paired host.
-    let host: string | undefined;
-    // Browser devices (dashboard-conversations-browser-device §4.4–4.5): refused while the switch is
-    // off; a loopback-bound browser is checked against its exact stored loopback host, from a
-    // loopback peer with no forwarding header, in both multi-route modes.
     const peek = typeof id === 'string' ? svc.devices.get(id) : null;
     const browserDevice = !!peek && isBrowserDevice(peek);
-    // Identity A4: a phone paired on the same-network address signs only on that listener, and that
-    // listener accepts no other device; neither falls through to another branch.
-    const sameNetworkArrival = arrivalOf(req) === 'same-network';
-    if (sameNetworkArrival || peek?.addressKind === 'same-network') {
-      const own = svc.sameNetwork?.listening() ? svc.sameNetwork.host() : null;
-      if (!sameNetworkArrival || !peek || peek.addressKind !== 'same-network' || !own || peek.host !== own || peek.localBinding || browserDevice) {
-        featureEvidence.recordAtMostEvery('mobilePairing.sameNetwork', `signature-refused|${sameNetworkArrival}`, 60_000, { kind: 'held', reason: sameNetworkArrival ? 'refused on the same-network listener: not a phone paired there' : 'refused: a same-network phone off its listener' });
-        return refuse(401, 'device-unauthorized');
-      }
-      host = peek.host;
-    } else if (peek?.localBinding) {
-      // The Mac app that created this agent on this Mac (mac-app-creates-agent §A): its own branch,
-      // in both multi-route modes, and never a fall-through to the stored host.
-      if (!localBindingOk(peek, req, svc.deps.selfMachineId)) return refuse(401, 'device-unauthorized');
-      host = peek.host;
-    } else if (browserDevice && !svc.browserOn()) return refuse(403, 'browser-devices-off');
-    else if (browserDevice && isLoopbackHost(peek!.host)) {
-      if (!loopbackBindingOk(peek!, req)) { svc.browser.noteRefusal(peek!.id, 'host-refused'); return refuse(401, 'device-unauthorized'); }
-      host = peek!.host;
-    } else if (svc.ownNames) {
-      const h = normalizeRequestHost(req.headers.host);
-      if (!h || !svc.ownNames.accepts(h) || !arrivedOverLocalTls(req.secure, req.socket.remoteAddress, req.headers['x-forwarded-proto'])) {
-        // The bar is about OWN names: a name that is not ours is someone knocking, not a refusal of a real route.
-        const ownName = !!h && svc.ownNames.accepts(h);
-        featureEvidence.recordAtMostEvery('mobilePairing.multiRoute', `host-refused|${ownName}`, 60_000, { kind: ownName ? 'error' : 'held', reason: ownName ? 'refused on an own name: not over local TLS' : 'refused: host is not an own name', context: { ownName, routeKind: ownName ? svc.ownNames.listed().find((n) => n.host === h)?.kind ?? 'unknown' : null } });
-        if (browserDevice) svc.browser.noteRefusal(peek!.id, 'host-refused');
-        return refuse(401, 'device-unauthorized');
-      }
-      host = h;
-    }
+    const address = deviceRequestAddress(req, svc, peek, refuse);
+    if (address === 'refused') return address;
+    const { host } = address;
     // Immutable evidence from the key lookup used by THIS signature verification, not a later
     // registry snapshot. Async private reads compare current authority to this admission.
     let admittedIdentity: MobileDeviceAdmissionIdentity | null = null;

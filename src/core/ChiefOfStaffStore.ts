@@ -751,6 +751,11 @@ function lastOwnerDecision(entries: UnionEntry[], conversationKey: string): { at
   return last;
 }
 
+/** Whether the owner paused, resumed, closed or reopened a project after `atMs`: by when it was recorded, because a written word counts from when it was written. */
+export function ownerDecidedAfter(entries: UnionEntry[], conversationKey: string, atMs: number): boolean {
+  return lastOwnerDecisionTime(entries, conversationKey) !== lastOwnerDecisionTime(entries.filter((e) => (hlcOf(e.data)?.physical ?? 0) <= atMs), conversationKey);
+}
+
 /** When the owner resumed or reopened a project, if that is their newest decision about it; else ''. */
 export function ownerGoOnTime(entries: UnionEntry[], conversationKey: string): string {
   const last = lastOwnerDecision(entries, conversationKey);
@@ -943,6 +948,16 @@ export function deliveredNoteCount(entries: UnionEntry[], itemKey: string, since
 /** True when a note carrying this line was sent, or tried, at or after `since`. */
 export function noteTriedSince(entries: UnionEntry[], itemKey: string, since: string): boolean {
   return entries.some(({ data: d }) => d.recordType === 'note' && isIso(d.at) && d.at >= since && Array.isArray(d.itemKeys) && d.itemKeys.includes(itemKey));
+}
+
+/** The newest note carrying this line, sent or tried: its nonce and its time. */
+export function newestNoteWith(entries: UnionEntry[], itemKey: string): { nonce: string; at: string } | null {
+  let newest: { nonce: string; at: string } | null = null;
+  for (const { data: d } of entries) {
+    if (d.recordType !== 'note' || !isIso(d.at) || !Array.isArray(d.itemKeys) || !d.itemKeys.includes(itemKey) || (newest && d.at <= newest.at)) continue;
+    const key = String(d.recordKey); newest = { nonce: key.slice(key.lastIndexOf(':') + 1), at: d.at };
+  }
+  return newest;
 }
 
 export interface NoteAttempt { machine: string; at: string; kind: 'note'; itemKeys: string[]; nonce: string; delivered: boolean; textHash: string; receipt?: number }

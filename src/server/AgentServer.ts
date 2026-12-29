@@ -2991,6 +2991,13 @@ export class AgentServer {
       peopleMachineId: () => options.meshSelfId ?? options.coordinator?.identity?.machineId ?? 'local',
       holdsLease: () => (options.coordinator?.enabled ? options.coordinator.holdsLease() : true),
       leaseFreshness: () => options.coordinator?.enabled ? options.coordinator.leaseFreshness() : null,
+      anotherChatHolder: () => {
+        const coordinator = options.coordinator;
+        if (!coordinator?.enabled) return false;
+        const holder = coordinator.currentLeaseHolder();
+        const self = options.meshSelfId ?? coordinator.identity?.machineId;
+        return !!holder && holder !== self && coordinator.isLeaseHolderLive(holder) === true;
+      },
       // Multi-route: the real Tailscale CLI only outside a test run (a test injects its own).
       tailscaleExec: options.mobileRoutes && 'tailscaleExec' in options.mobileRoutes
         ? options.mobileRoutes.tailscaleExec ?? null

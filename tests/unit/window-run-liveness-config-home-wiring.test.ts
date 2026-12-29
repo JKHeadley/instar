@@ -34,11 +34,11 @@ describe('claude transcript config-home wiring', () => {
     const server = read('src/commands/server.ts');
     expect(server).toMatch(/const recoveryProbeHome = \(session\.framework \?\? 'claude-code'\) === 'claude-code'\s*\? sessionManager\.configHomeForSession\(session\.tmuxSession\) : undefined;/);
     expect(server).toMatch(/\.\.\.\(recoveryProbeHome \? \{ configHome: recoveryProbeHome \} : \{\}\)/);
-    expect(server).toMatch(/const backstopProbeHome = framework === 'claude-code' \? sessionManager\.configHomeForSession\(session\.tmuxSession\) : undefined;/);
+    expect(server).toContain("const backstopProbeHome = framework === 'claude-code' ? (pane ? pane.home : sessionManager.configHomeForSession(session.tmuxSession)) : undefined;");
     expect(server).toMatch(/configHomeForSession: \(s\) => sessionManager\.configHomeForSession\(s\),/);
     const reaper = read('src/monitoring/SessionReaper.ts');
     expect(reaper).toMatch(/configHomeForSession\?: \(tmuxSession: string\) => string \| undefined;/);
-    expect(reaper).toMatch(/const configHome = framework === 'claude-code' \? this\.#deps\.configHomeForSession\?\.\(session\.tmuxSession\) : undefined;/);
+    expect(reaper).toContain("const configHome = framework === 'claude-code' ? (pane ? pane.home : this.#deps.configHomeForSession?.(session.tmuxSession)) : undefined;");
   });
 
   it('both SessionManager transcript probes pass the claude config-home option', () => {

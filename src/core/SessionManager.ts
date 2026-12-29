@@ -1,3 +1,4 @@
+import { paneFacts, paneFormat, WatchSample, type WatchRead } from './watchPanes.js';
 import { TelegramInboundHandoff, type TelegramInboundIdentity } from './TelegramInboundHandoff.js';
 import type { RoutineCodexPlacementContext } from './routineCodexPlacement.js';
 import { studioTraceBegin, studioTraceEnd, traceStudioSync } from '../monitoring/StudioServingTrace.js';
@@ -487,8 +488,8 @@ export const RESUME_REOPEN_FAILED_NOTE =
 const STARTUP_TAIL_LINES = 15;
 /** Rows of history one shared pane read brings; every reader in the monitor beat wants this many or fewer. */
 const PANE_READ_ROWS = 80;
-/** Sessions per shared read. Below both limits even when every row is full: tmux takes 16 KB of
- *  command (a session needs about 200 characters), a child process may answer with 1 MB. */
+/** Sessions per shared read. tmux takes 16 KB of
+ *  command (a session needs about 200 characters), allow 8 MiB for the result including full multibyte rows. */
 const PANES_PER_READ = 20;
 
 const DEFAULT_MAX_DURATION_MINUTES = 240;
@@ -716,7 +717,7 @@ export interface SessionManagerEvents {
 class StageBInactiveError extends Error {}
 
 /** One session as `readPanesTogether` saw it; `null` = too old by now, read it on its own. */
-interface PaneRead { cwd: string; panePid: () => string | null; rows: (lines: number) => string | null }
+interface PaneRead { id?: string; cwd: string; panePid: () => string | null; rows: (lines: number) => string | null }
 
 /**
  * Tri-state outcome of a hot-path tmux call (tmux-event-loop-resilience §A).
@@ -2157,11 +2158,11 @@ export class SessionManager extends EventEmitter {
    * (C) DegradedTmuxGuard latency signal; optional-chained so (A) is independent
    * of whether (C) is wired yet (until then the calls are a no-op).
    */
-  private async tmuxExecAsync(args: string[], opts: { timeoutMs?: number } = {}): Promise<TmuxOutcome> {
+  private async tmuxExecAsync(args: string[], opts: { timeoutMs?: number; maxBuffer?: number } = {}): Promise<TmuxOutcome> {
     const timeout = opts.timeoutMs ?? this.tmuxCallTimeoutMs;
     const t0 = Date.now();
     try {
-      const { stdout } = await execFileAsync(this.config.tmuxPath, args, { timeout, killSignal: 'SIGKILL' });
+      const { stdout } = await execFileAsync(this.config.tmuxPath, args, { timeout, killSignal: 'SIGKILL', ...(opts.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}) });
       this.degradedTmuxGuard?.observeTmuxCall(Date.now() - t0, 'success');
       return { state: 'success', stdout };
     } catch (err) {
@@ -2170,6 +2171,11 @@ export class SessionManager extends EventEmitter {
           ? (err as { stderr?: string; message?: string; killed?: boolean; signal?: string })
           : {};
       const msg = (e.stderr || e.message || String(err)).toString();
+      if (args[0] === 'show-environment' && args[1] === '-g' && args[2] === 'CLAUDE_CONFIG_DIR'
+          && /^unknown variable: CLAUDE_CONFIG_DIR$/.test(msg.trim())) {
+        this.degradedTmuxGuard?.observeTmuxCall(Date.now() - t0, 'success');
+        return { state: 'success', stdout: '' };
+      }
       // A definitive negative: the tmux server answered and named the session
       // absent. Treated as a SUCCESSFUL probe for latency (the call returned fast
       // with a real answer; it is not a slow/degraded call).
@@ -2207,7 +2213,7 @@ export class SessionManager extends EventEmitter {
     op: string,
     tmuxSession: string,
     args: string[],
-    opts: { timeoutMs?: number } = {},
+    opts: { timeoutMs?: number; maxBuffer?: number } = {},
   ): Promise<TmuxOutcome> {
     const key = `${op}:${tmuxSession}`;
     const existing = this.tmuxInflight.get(key);
@@ -8294,9 +8300,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (!this.tmuxAsyncEnabled || running.length < 2) return shown;
     const wanted = new Set(running.map((s) => s.tmuxSession));
     // 64 characters of the start command decide the same as all of it: it is only compared with bash, zsh and sh.
-    const panes = await this.tmuxExecCoalesced('list-panes-all', '*', ['list-panes', '-a', '-F',
-      '#{session_name}||#{window_active}#{pane_active}#{pane_dead}||#{pane_current_command}||#{=64:pane_start_command}']);
-    if (panes.state !== 'success') return shown;
+    const panes = await this.tmuxExecCoalesced('list-panes-all', '*', ['list-panes', '-a', '-F', paneFormat]);
+    if (panes?.state !== 'success') return shown;
     for (const line of panes.stdout.split('\n')) {
       const [name, flags, command, startCommand] = line.split('||');
       if (flags !== '110' || !command || !wanted.has(name)) continue;
@@ -8305,33 +8310,94 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return shown;
   }
 
+  private readonly paneSample = new WatchSample<TmuxOutcome>();
+  private readonly globalHome = new WatchSample<TmuxOutcome>();
+  private observedFacts() {
+    return this.paneSample.read(() =>
+      this.tmuxExecCoalesced('list-panes-all', '*', ['list-panes', '-a', '-F', paneFormat]));
+  }
+
+  // Use only for preliminary observations. An absent name, dead pane, multiple panes,
+  // changed process or expired sample sends the caller back to its direct read.
+  readonly watchPanes: WatchRead = async (names, lines) => {
+    const empty = () => undefined;
+    if (!this.tmuxAsyncEnabled || !names.length || lines < 1 || lines > 200) return empty;
+    const at = performance.now();
+    // The format inherits a global folder when the session has no entry.
+    // In that case only the direct session query can tell the two apart.
+    const [list, folder] = await Promise.all([
+      this.observedFacts(),
+      this.globalHome.read(() => this.tmuxExecCoalesced('global-home', '*', ['show-environment', '-g', 'CLAUDE_CONFIG_DIR'])),
+    ]);
+    if (!list.fresh() || !folder.fresh() || folder.result.state !== 'success') return empty;
+    const out = list.result;
+    const value = folder.result.stdout.trim();
+    if (value && !/^CLAUDE_CONFIG_DIR=.*$/.test(value)) return empty;
+    const inherited = value.slice('CLAUDE_CONFIG_DIR='.length);
+    if (out?.state !== 'success') return empty;
+    const facts = paneFacts(out.stdout);
+    const valid = names.filter(name => facts.has(name) && (!inherited || facts.get(name)?.home !== inherited));
+    const screens = await this.sharedScreens(valid);
+    return name => {
+      const fact = facts.get(name);
+      const pane = screens.get(name);
+      if (!fact || !pane || !list.fresh() || !folder.fresh() || performance.now() - at >= 1000 || pane.panePid() !== fact.pid || pane.id !== fact.id) return undefined;
+      const frame = pane.rows(lines);
+      if (frame === null) return undefined;
+      return { frame, pid: fact.pid, home: fact.home };
+    };
+  };
+
+  private readonly recentScreens = new Map<string, Promise<PaneRead | undefined>>();
+
+  private async sharedScreens(names: string[]): Promise<Map<string, PaneRead>> {
+    const fresh = [...new Set(names)].filter(name => !this.recentScreens.has(name));
+    if (fresh.length) {
+      const started = performance.now();
+      const batch = this.readPanesTogether(fresh, 200);
+      for (const name of fresh) {
+        this.recentScreens.set(name, batch.then(panes =>
+          performance.now() - started < 1000 ? panes.get(name) : undefined));
+      }
+      setTimeout(() => {
+        for (const name of fresh) this.recentScreens.delete(name);
+      }, 1000).unref?.();
+    }
+    const result = new Map<string, PaneRead>();
+    await Promise.all(names.map(async name => {
+      const pane = await this.recentScreens.get(name);
+      if (pane) result.set(name, pane);
+    }));
+    return result;
+  }
+
   /**
    * Folder, process number and last rows of many sessions from one tmux start, so a monitor beat does
    * not start tmux up to four times per session. The rows are the exact text of a single
-   * `capture-pane -S -N`. A session that is not answered here, and any answer older than two seconds
-   * (the age the shared process table may have), is read on its own as before.
+   * `capture-pane -S -N`. A session that is not answered here, and any answer older than two seconds on the monitor or one second for observers,
+   * is read on its own as before.
    */
-  private async readPanesTogether(names: string[]): Promise<Map<string, PaneRead>> {
+  private async readPanesTogether(names: string[], depth = PANE_READ_ROWS): Promise<Map<string, PaneRead>> {
     const read = new Map<string, PaneRead>();
-    if (names.length < 2) return read;
-    const mark = randomUUID(); // new each time: no pane can already show it
+    if (!names.length) return read;
+    const mark = randomUUID(); // private delimiter for this observation
     for (let i = 0; i < names.length; i += PANES_PER_READ) {
       const at = Date.now();
       const args = names.slice(i, i + PANES_PER_READ).flatMap((name) => [
-        'display-message', '-p', '-t', `=${name}:`, `${mark} #{history_size} #{pane_height} #{window_panes} #{pane_pid} #{session_name}||#{pane_current_path}`, ';',
-        'capture-pane', '-p', '-t', `=${name}:`, '-S', `-${PANE_READ_ROWS}`, ';',
+        'display-message', '-p', '-t', `=${name}:`, `${mark} #{history_size} #{pane_height} #{window_panes} #{pane_pid} #{pane_id} #{session_name}||#{pane_current_path}`, ';',
+        'capture-pane', '-p', '-t', `=${name}:`, '-S', `-${depth}`, ';',
       ]);
-      const out = await this.tmuxExecCoalesced('read-together', String(i), args.slice(0, -1));
+      const out = await this.tmuxExecCoalesced('read-together', mark + i, args.slice(0, -1), { maxBuffer: 8 * 1024 * 1024 });
       if (out.state !== 'success') continue;
       for (const part of out.stdout.split(`${mark} `).slice(1)) {
         const end = part.indexOf('\n');
-        const head = /^(\d+) (\d+) (\d+) (\d+) (.+?)\|\|(.*)$/.exec(part.slice(0, end));
+        const head = /^(\d+) (\d+) (\d+) (\d+) (?:(%\d+) )?(.+?)\|\|(.*)$/.exec(part.slice(0, end));
         if (!head) continue;
-        const [, history, height, panes, pid, name, cwd] = head;
+        const [, history, height, panes, pid, id, name, cwd] = head;
         const rows = part.slice(end + 1).split('\n').slice(0, -1);
-        const fresh = () => Date.now() - at <= 2000;
+        const fresh = () => depth === PANE_READ_ROWS ? Date.now() - at <= 2000 : Date.now() - at < 1000;
         read.set(name, {
-          cwd,
+          id, cwd,
           panePid: () => (panes === '1' && fresh() ? pid : null),
           rows: (lines) => (fresh() ? rows.slice(-(Math.min(Number(history), lines) + Number(height))).join('\n') + '\n' : null),
         });
@@ -8617,10 +8683,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return nonClaude.length > 0;
   }
 
-  hasActiveProcesses(tmuxSession: string, fresh = false): boolean {
+  hasActiveProcesses(tmuxSession: string, fresh = false, observedPid?: string): boolean {
     try {
       // Get the tmux pane's shell PID
-      const panePid = withSyncOp(() => execFileSync(
+      const panePid = observedPid ?? withSyncOp(() => execFileSync(
         this.config.tmuxPath,
         ['list-panes', '-t', `=${tmuxSession}:`, '-F', '#{pane_pid}'],
         { encoding: 'utf-8', timeout: 5000 }
@@ -8819,9 +8885,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * Returns NaN when the processes could not be read. That is "unknown", never "used
    * no CPU": the reaper then keeps the session, the backstop does not call it stale.
    */
-  descendantCpuSeconds(tmuxSession: string): number {
+  descendantCpuSeconds(tmuxSession: string, observedPid?: string): number {
     try {
-      const panePid = withSyncOp(() => execFileSync(
+      const panePid = observedPid ?? withSyncOp(() => execFileSync(
         this.config.tmuxPath,
         ['list-panes', '-t', `=${tmuxSession}:`, '-F', '#{pane_pid}'],
         { encoding: 'utf-8', timeout: 5000 },

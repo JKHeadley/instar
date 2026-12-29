@@ -63,8 +63,40 @@ export class MobileChatRequestStore {
   private readonly file: string;
   private records = new Map<string, ChatRecord>();
   private readonly active = new Set<string>();
+  // No message text or durable custody. A stop wakes only this person's pending topic.
+  private readonly waiting = new Map<string, { hash: string; scope?: string; cancel: () => void }>();
 
-  constructor(stateDir: string, private readonly now: () => number = Date.now) {
+  cancelWaiting(scope: string): void {
+    for (const wait of this.waiting.values()) if (wait.scope === scope) wait.cancel();
+  }
+
+  async waitForLocalLead(deviceId: string, requestId: string, hash: string,
+    admittedAt: number, holds: () => boolean, connected: () => boolean,
+    anotherHolder: () => boolean = () => false, scope?: string): Promise<boolean> {
+    const k = key(deviceId, requestId);
+    if (this.waiting.has(k) || this.waiting.size >= 128) return false;
+    const deadline = admittedAt + Math.min(20_000, this.waitLimitMs);
+    const end = performance.now() + Math.min(20_000, deadline - this.now());
+    let cancelled = false;
+    let wake: (() => void) | undefined;
+    this.waiting.set(k, { hash, scope, cancel: () => { cancelled = true; wake?.(); } });
+    try {
+      while (!cancelled && connected()) {
+        const left = Math.min(end - performance.now(), deadline - this.now());
+        if (!(left > 0) || anotherHolder()) return false;
+        if (holds()) return true;
+        await new Promise<void>(resolve => {
+          const timer = setTimeout(resolve, Math.min(250, left));
+          wake = () => { clearTimeout(timer); resolve(); };
+        });
+      }
+      return false;
+    } finally {
+      this.waiting.delete(k);
+    }
+  }
+
+  constructor(stateDir: string, private readonly now: () => number = Date.now, private readonly waitLimitMs = 20_000) {
     this.file = path.join(stateDir, 'state', 'mobile-chat-requests.json');
     try {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { records?: ChatRecord[] };
@@ -82,7 +114,11 @@ export class MobileChatRequestStore {
     this.prune();
     const k = key(deviceId, requestId);
     const r = this.records.get(k);
-    if (!r) return { kind: 'none' };
+    if (!r) {
+      const pending = this.waiting.get(k);
+      if (pending === undefined) return { kind: 'none' };
+      return pending.hash === hash ? { kind: 'in-progress' } : { kind: 'request-id-reused' };
+    }
     if (r.payloadHash !== hash) return { kind: 'request-id-reused' };
     if (r.state === 'done' && r.result) return { kind: 'done', status: r.result.status, body: r.result.body };
     if (r.state === 'entered' && this.active.has(k) && r.bootId === this.bootId) return { kind: 'in-progress' };

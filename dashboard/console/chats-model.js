@@ -575,7 +575,7 @@ export function sendOutcome(status, data) {
     return { final: state !== 'pending' && state !== 'forwarded' && state !== 'waiting', state, label: deliveryLabel(state, d.detail || d.deliveryDetail) };
   }
   // warning-exempt: a delivery or signature state on the operator's own message, shown inside the open conversation where it is read and answered
-  if (status === 404) return { final: true, state: 'gone', label: { label: 'the conversation is gone', tone: 'bad' } };
+  if (status === 404 && d.error === 'unknown-conversation') return { final: true, state: 'gone', label: { label: 'the conversation is gone', tone: 'bad' } };
   // warning-exempt: a delivery or signature state on the operator's own message, shown inside the open conversation where it is read and answered
   if (status === 403) return { final: true, state: 'refused', label: { label: d.detail ? `not delivered — ${d.detail}` : 'not delivered', tone: 'bad' } };
   // warning-exempt: a delivery or signature state on the operator's own message, shown inside the open conversation where it is read and answered

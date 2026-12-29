@@ -1,0 +1,176 @@
+{
+  "ts": "2026-12-29T13:16:11.199Z",
+  "slug": "group-brief-gap-old-button-shared-look",
+  "headCommit": "bdd039bdba8970d05a52079740e8aa8824d2f950",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/monitoring/SessionReaper.ts matches session reaper",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 12,
+  "loc": 569,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "dashboard/console/outbox-runner.js",
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffStore.ts",
+      "src/core/MobileChatRequests.ts",
+      "src/core/SessionManager.ts",
+      "src/core/watchPanes.ts",
+      "src/monitoring/SessionReaper.ts",
+      "src/monitoring/StaleSessionBackstop.ts",
+      "src/server/AgentServer.ts",
+      "src/server/mobilePairingRoutes.ts"
+    ],
+    "addedLines": 454,
+    "deletedLines": 115
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1960401a2ca4efc7d841e84b158ba87e547fc462b5a5c7e164bb37cc43b29207",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One wait with an end, one comparison before a project closes, one more answer in an existing schedule, and one shared look for two monitors.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T13-15-46-944Z-group-brief-gap-old-button-shared-look-8542b26b.json",
+      "hash": "ba69d1913abf837c064be16b9a18994722f0a29d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-brief-gap-old-button-shared-look.md",
+      "hash": "82fe8dc451869c0bacd5feaf468b2a68449bd3cb",
+      "stagedHash": "82fe8dc451869c0bacd5feaf468b2a68449bd3cb"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 185
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 568
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 966
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "30740803662126a76352ecf9c5d79bf27350f1a3",
+        "stagedBlob": "906996349c29929c97a70fa99e8ae5c9cd182f59"
+      },
+      {
+        "path": "dashboard/console/outbox-runner.js",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "2fdec581abb522d0661de8f3566712f9ac2bf8dd",
+        "stagedBlob": "154d6b9a59505afd27b8c6ec95c6da519cc37217"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 8,
+        "deleted": 6,
+        "baseBlob": "352c7f2eb9326e04cb6c17cc45e7d0bc4ec85cd4",
+        "stagedBlob": "898659269399ff0264479defd25f9002397ac595"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 38,
+        "deleted": 10,
+        "baseBlob": "40b9e1b490429e84a6afca11c7415abc0951302a",
+        "stagedBlob": "6fa3e780b89bd90abac4a058e41543e447fe694e"
+      },
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "6b4306bcc3e2b1ba7e0539d4d7f70b0d160cdcfd",
+        "stagedBlob": "2fc7f8af7f978299115a89f0518e92ada31a46b2"
+      },
+      {
+        "path": "src/core/MobileChatRequests.ts",
+        "added": 38,
+        "deleted": 2,
+        "baseBlob": "86eaf3a6b38b4f4ff6af826664b4f16e9cfe0d15",
+        "stagedBlob": "650b0d3446984b94cf340fb5e66081c6bfbd9c98"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 91,
+        "deleted": 25,
+        "baseBlob": "0351e450f6f197261707fad9e11ac368eafc60a9",
+        "stagedBlob": "513404ec53e14aa1bb9d3fb14eb37e6cd9410fff"
+      },
+      {
+        "path": "src/core/watchPanes.ts",
+        "added": 48,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "77924b16e0c52afd5bb049a0704b6c945feea17d"
+      },
+      {
+        "path": "src/monitoring/SessionReaper.ts",
+        "added": 19,
+        "deleted": 11,
+        "baseBlob": "454c844478f498697896c3f5f0ee7a7d145020eb",
+        "stagedBlob": "d7cec6538835349d4c8a8285f2538c26c9786e5c"
+      },
+      {
+        "path": "src/monitoring/StaleSessionBackstop.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "2fbdc29a6baae5d75e34db77a631c1a7e1c9322f",
+        "stagedBlob": "8e5772664403fe3571945cea1dcbcfee30db78bb"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "4ed5609ab353352db18b70ab7fae693f6deaef12",
+        "stagedBlob": "14e67ee3d4bdee814384aed640d89889fddac3fe"
+      },
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 179,
+        "deleted": 56,
+        "baseBlob": "c37d867d30d090d9681ca12095ee8644fd457db3",
+        "stagedBlob": "3a0362c60da44c76bfbf79223bc529216bba22c0"
+      }
+    ]
+  }
+}

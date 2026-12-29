@@ -14,6 +14,35 @@ const rid = (t = Date.now()) => `${t}-${crypto.randomUUID()}`;
 const ok = { status: 200, body: { ok: true, outcome: 'delivered' } };
 
 describe('MobileChatRequestStore', () => {
+  it('only joins a matching in-flight request on this device and never restarts its clock', async () => {
+    vi.useFakeTimers();
+    try {
+      const dir = tmp();
+      const store = new MobileChatRequestStore(dir);
+      const id = rid();
+      const started = Date.now();
+      expect(typeof store.waitForLocalLead).toBe('function');
+      const wait = store.waitForLocalLead('phone-a', id, 'same', started, () => false, () => true);
+      expect(store.lookup('phone-a', id, 'same').kind).toBe('in-progress');
+      expect(store.lookup('phone-a', id, 'changed').kind).toBe('request-id-reused');
+      expect(store.lookup('phone-b', id, 'same').kind).toBe('none');
+      expect(new MobileChatRequestStore(dir).lookup('phone-a', id, 'same').kind).toBe('none');
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(store.lookup('phone-a', id, 'same').kind).toBe('in-progress');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await wait).toBe(false);
+      expect(store.lookup('phone-a', id, 'same').kind).toBe('none');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('abandons a disconnected wait even when the lead comes back', async () => {
+    const store = new MobileChatRequestStore(tmp());
+    const id = rid();
+    expect(typeof store.waitForLocalLead).toBe('function');
+    expect(await store.waitForLocalLead('a', id, 'hash', Date.now(), () => true, () => false)).toBe(false);
+    expect(store.lookup('a', id, 'hash').kind).toBe('none');
+  });
+
   it('request ids: grammar and the -24h/+5m window', () => {
     const now = Date.now();
     expect(requestIdTime('nope')).toBeNull();

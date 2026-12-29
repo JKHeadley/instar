@@ -310,7 +310,9 @@ export class OutboxRunner {
         return { kind: 'held', response: r };
       }
       const code = r.data?.error;
-      const transient = r.status === 0 || r.status === 202 || r.status === 429 || r.status >= 500 || r.status === 401 || (key.startsWith('status:') && r.ok && r.data?.state === 'assembling');
+      // A gateway can return 404 before the send reaches the agent. Uploads have their own 404 rules.
+      const retrySend = final && r.status === 404 && !sendOutcome(r.status, r.data).final;
+      const transient = retrySend || r.status === 0 || r.status === 202 || r.status === 429 || r.status >= 500 || r.status === 401 || (key.startsWith('status:') && r.ok && r.data?.state === 'assembling');
       const count = row.attempts?.[key]?.count || 1;
       const delay = Number.isFinite(r.retryAfterMs) && r.retryAfterMs > 0 ? r.retryAfterMs : Math.min(2000 * 2 ** Math.max(0, count - 1), 30_000);
       const retryAt = transient ? this.now() + delay : 0;
