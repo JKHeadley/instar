@@ -11,6 +11,8 @@
  *   resolved at send time (an agent with no Chief of Staff: its operator-facing conversation). A failed send is retried
  *   once per pass, at most 3 times; one unacknowledged after 3 passes falls back to the loop's daily note. Deduped per
  *   wait lineage and kind. Approvals and credentials are only ever requests, never a Momentum card.
+ * - A project alarm links each outstanding escalation by alarmId. The lease holder sends at most
+ *   one request per internal role while any cause remains, with no daily note or operator fallback.
  * - Instruction cards (§2b): at most one per project, earliest horizon first; the Done tap records
  *   `owner-reported-done` and asks one judge look (at most one per tap, 15 minutes apart, three a day).
  * - Agent-fixable waits (§3): a `fix-episode` per lineage, bound to a registered resource; one fix wake per lineage
@@ -21,13 +23,14 @@
  *
  * Signal vs authority: a request, a handoff or a card is a signal. What ends a wait is always a judge look.
  */
+import { receiptsListing } from './MomentumS10.js';
 import type { MomentumUnionRead } from './ProjectMomentumUnion.js';
-import { foldProjectMomentum, type MomentumUnionEntry, type ProjectMomentumView, type FoldedWait } from './ProjectMomentumFold.js';
-import { computeWaitStates, rawRevisions, waitLineage, WAIT_STATE_LIMITS, type WaitStateLimits, type ProjectWaitStates } from './MomentumWaitStates.js';
-import { MOMENTUM_AGENT_KEY, type S12RecordType, type FixKind, type CosRequestCause, type FixEpisodeStage, type InventoryProvenance } from './ProjectMomentumRecords.js';
+import { dependencyWaitId, foldProjectMomentum, type MomentumUnionEntry, type ProjectMomentumView, type FoldedWait } from './ProjectMomentumFold.js';
+import { probeRows, probeStreak, settledByLineage, storedSourceId, computeWaitStates, rawRevisions, waitLineage, WAIT_STATE_LIMITS, type WaitStateLimits, type ProjectWaitStates } from './MomentumWaitStates.js';
+import { deliveryStuckLineage, MOMENTUM_AGENT_KEY, type S12RecordType, type FixKind, type CosRequestCause, type FixEpisodeStage, type InventoryProvenance } from './ProjectMomentumRecords.js';
 import { awayMachines, awayHoldFor, planAwayWrites, presenceDigest, type HeldAccessInventory, type InventorySnapshot } from './MomentumHeldAccess.js';
 import {
-  OWNER_FIX_DEFAULTS, cosRequestId, momentumCardId, boardCardIdFor, utcDay, episodeIdOf, foldCosRequests, foldFixEpisodes, foldOwnerCards,
+  OWNER_FIX_DEFAULTS, cosRequestId, momentumCardId, boardCardIdFor, episodeIdOf, foldCosRequests, foldFixEpisodes, foldOwnerCards,
   ownerWaitInfos, planOwnerCards, activeOwnerWaits, remedyNodes, momentumFacet, fixCandidates, resolveResource, scopeDecision, latestRegistry,
   registryDigest, registryShape, resourcesFromConfig, fixWakesInWeek, handoffsToToday, unresolvedLineages, remedyNotStarted, episodeDelivered,
   episodeActive, standingJudgments, doneLookDecision, ownerReportedDone, cosRequestMessage, handoffMessage, fixWakeBrief, releaseWakeBrief,
@@ -36,6 +39,7 @@ import {
 } from './MomentumOwnerFix.js';
 import type { MomentumCardOps } from './ChiefOfStaffWaitCards.js';
 import { latestFreshness } from './MomentumCaptureService.js';
+import { unreadTimes, UNREAD_ALARM_MS } from './MomentumUnread.js';
 
 /** Where a typed message goes: a conversation and the session and machine that hold it now. */
 export interface Recipient { conversationKey: string; machineId: string; session: string }
@@ -65,10 +69,12 @@ export interface OwnerFixServiceDeps {
   waitStateLimits?: () => WaitStateLimits;
   /** The conversation bound to the Chief of Staff ROLE, mapped to its current session and machine; else the operator-facing one. */
   resolveChiefOfStaff: () => Promise<Recipient | null>;
+  /** Internal roles only. No operator-facing fallback for a project alarm. */
+  resolveAlarm?: (route: 'chief' | 'diagnosis') => Promise<Recipient | null>;
   /** Any conversation's current session and machine (a handoff's owning conversation, from the pool session list). */
   resolveConversation: (conversationKey: string) => Promise<Recipient | null>;
   /** The agent-message route (POST /messages/send semantics), type `request`. */
-  sendRequest: (to: Recipient, msg: { subject: string; body: string }) => Promise<{ delivered: boolean; messageId?: string; reason?: string }>;
+  sendRequest: (to: Recipient, msg: { subject: string; body: string }) => Promise<{ delivered: boolean; uncertain?: boolean; messageId?: string; reason?: string }>;
   /** A fix or release wake through the real wake admission (outside the attempt set, the backoff, the park and the breaker). */
   wake: (conversationKey: string, text: string, kind: 'fix-wake' | 'release-wake', maySend: () => boolean) => Promise<{ sent: boolean; reason?: string }>;
   /** The loop's daily note (the fallback for an unacknowledged request). */
@@ -80,6 +86,8 @@ export interface OwnerFixServiceDeps {
   markDirty?: (conversationKey: string) => void;
   isOwnerPaused: (conversationKey: string) => boolean;
   isParked: (conversationKey: string) => boolean;
+  /** True only when the project's record says it is closed or was never confirmed; an unreadable record throws. */
+  isClosed?: (conversationKey: string) => boolean;
   /** The binding's linked repositories and branches and where it records write access (the scope downgrade). */
   bindingScope?: (conversationKey: string) => { repos: string[]; branches: string[]; writeAccess: string[] } | null;
   projectTitle?: (conversationKey: string) => string;
@@ -110,6 +118,37 @@ interface ProjectRead {
   cards: ReturnType<typeof foldOwnerCards>['cards'];
 }
 
+// Repair attempts, security decisions, approvals and sign-ins retain their own paths.
+function projectAlarm(r: CosRequestState): boolean {
+  return r.kind === 'escalation' && r.cause !== 'security-category';
+}
+
+// "Nobody can read this project" is an incident of its own: another open alarm of the project must not hold its letter back.
+const UNREADABLE = 'project-unreadable';
+function unreadAlarm(r: CosRequestState): boolean { return r.fields.alarmSource === UNREADABLE; }
+// It carries the start it was raised for. While no look has succeeded since then it stands for the time that is open now, whatever older notes still arrive.
+function unreadEnded(r: CosRequestState, readAt: number): boolean { return readAt >= Number(r.fields.alarmRevision); }
+
+// A historical acknowledgment or daily note predates grouping. Keep its
+// record, without adopting it as an incident or claiming it was repaired.
+function activeAlarm(r: CosRequestState, now: number, limits: OwnerFixLimits): boolean {
+  // Pre-upgrade takeovers shared one lineage and cannot identify a successor.
+  if (r.fields.subCause === 'takeover-unfenced' && r.lineage === deliveryStuckLineage(r.conversationKey, 'takeover')) return false;
+  return projectAlarm(r) && (r.state !== 'withdrawn' || r.fields.alarmStale === true) &&
+    (!!r.fields.alarmId || (now - r.firstAt <= limits.requestStaleMs && r.ackAt === null && r.state !== 'fallback-note'));
+}
+
+function alarmRoute(r: CosRequestState, fixStep?: string): 'chief' | 'diagnosis' {
+  // A failed evidence read alone does not identify a repair. A typed delivery
+  // fault has a next step for the Machine Steward, even at the fence before a reservation.
+  if (r.cause === 'delivery-stuck') return r.fields.subCause && r.fields.step ? 'chief' : 'diagnosis';
+  if (!r.cause || r.cause === 'unknown' || r.cause === 'horizon') return 'diagnosis';
+  return fixStep?.trim() ? 'chief' : 'diagnosis';
+}
+
+// The lease serializes machines. This also covers overlapping service instances on a local restart.
+const sendingAlarms = new Set<string>();
+
 export class MomentumOwnerFixService {
   private ticking = false;
   private leaseAtPassStart: number | null = null;
@@ -120,6 +159,7 @@ export class MomentumOwnerFixService {
   private routedLookAt = new Map<string, number>();
   /** Fix steps (judge-written), by lineage, for the messages of this pass (never stored outside the judge's record). */
   private fixSteps = new Map<string, string>();
+  private waitRefs = new Map<string, { alarmWait: string; alarmRevision: string }>();
   /** This pass's view of the requests (records written this pass included), so a request is written once. */
   private reqs = new Map<string, CosRequestState>();
   /** Per pass: fix wakes sent per project, handoffs sent per receiving conversation, episodes opened. */
@@ -166,6 +206,13 @@ export class MomentumOwnerFixService {
     const active = activeOwnerWaits(owner, closes, now, limits);
     const remedies = remedyNodes(key, foldFixEpisodes(entries), remedyNotStarted(entries, key), now);
     return { key, view, states, owner, facet: momentumFacet(states, active, remedies), closes, cards };
+  }
+
+  alarmCauses(entries: ReadonlyArray<MomentumUnionEntry>, key: string) {
+    const now = this.now();
+    const limits = this.limits();
+    return [...foldCosRequests(entries).values()].filter(r => r.conversationKey === key && activeAlarm(r, now, limits))
+      .map(r => ({ cause: r.cause, state: r.fields.alarmSending ? 'uncertain' : r.state }));
   }
 
   /**
@@ -220,13 +267,23 @@ export class MomentumOwnerFixService {
           let paused = true; let parked = true;
           paused = this.safe(() => this.d.isOwnerPaused(key), true);
           parked = this.safe(() => this.d.isParked(key), true);
+          this.waitRefs.clear();
+          const refs = latestFreshness(entries, key)?.resourceRefs;
+          const attached = Array.isArray(refs) ? refs.filter((v): v is string => typeof v === 'string') : [];
+          for (const w of pr.view.waits) {
+            const ref = { alarmWait: cosRequestId([w.waitId]), alarmRevision: cosRequestId([w.revision]) };
+            const state = pr.states.waits.find(x => x.waitId === w.waitId);
+            if (state) this.waitRefs.set(state.lineage, ref);
+            if (w.synthetic === 'root-idle') this.waitRefs.set(rootIdleLineage(key, w.holds[0] ?? '', resourceIdsOf(w, attached)), ref);
+          }
           this.ownerWaits(pr, entries, requests, now, limits, reassessMachines, gainedLease, res);
           this.cardsFor(pr, entries, paused, parked, now, limits, res);
           await this.fixesFor(pr, entries, episodes, registry, config, paused, parked, now, limits, res);
           if (!this.mayAct()) return { ...res, reason: 'authority-changed' };
           await this.releaseWakes(pr, entries, episodes, paused, parked, now, limits, res);
           if (!this.mayAct()) return { ...res, reason: 'authority-changed' };
-          this.notesFor(pr, requests, now);
+          this.notesFor(pr, requests, entries, now, limits);
+          this.unreadable(pr, entries, now);
           this.withdrawEnded(key, this.liveLineages(pr, entries, episodes, now), now);
         } catch (e) { // @silent-fallback-ok: logged; one project never stops the others
           this.log(`pass skipped ${key}: ${(e as Error)?.message ?? 'error'}`); // @silent-fallback-ok: one project's failure never stops the others; the next pass retries
@@ -295,6 +352,7 @@ export class MomentumOwnerFixService {
     const requests = this.reqs;
     const requestId = cosRequestId([key, lineage, kind, ...dedupe]);
     if (requests.has(requestId)) return requestId;
+    if (kind === 'escalation' && cause !== 'security-category') fields = { ...this.waitRefs.get(lineage), ...fields };
     const body = { requestId, kind, cause, lineage, sendAttempts: 0, state: 'pending', at: now, ...fields };
     if (this.write('cos-request', key, ['req', requestId, 'pending'], body)) {
       requests.set(requestId, { requestId, conversationKey: key, kind, cause, lineage, state: 'pending', sendAttempts: 0, firstAt: now, at: now, sentAt: null, sentTo: null, ackAt: null, ackBy: null, fields });
@@ -307,7 +365,10 @@ export class MomentumOwnerFixService {
     for (const o of pr.owner) {
       if (o.status === 'not-confirmed') {
         // One note at that first answer, naming the corrected accountable party; it never counts toward all-held.
-        this.request(pr.key, 'escalation', 'owner-not-confirmed', o.lineage, ['owner-not-confirmed'], o.correctedAccountableParty ? { corrected: o.correctedAccountableParty } : {}, requests, now);
+        this.request(pr.key, 'escalation', 'owner-not-confirmed', o.lineage, ['owner-not-confirmed', o.revision], {
+          alarmWait: cosRequestId([o.waitId]), alarmRevision: cosRequestId([o.revision]),
+          ...(o.correctedAccountableParty ? { corrected: o.correctedAccountableParty } : {}),
+        }, requests, now);
       } else if (o.status === 'routed' && o.action) {
         const kind: CosRequestKind = o.action.kind === 'approval' ? 'approval' : 'credential';
         // Deduped per lineage and kind; the operation and its terms tell two requests at one service apart.
@@ -605,16 +666,242 @@ export class MomentumOwnerFixService {
 
   // ── escalation notes (§1, §5) ───────────────────────────────────────────────────────────────────────────────
 
-  private notesFor(pr: ProjectRead, requests: Map<string, CosRequestState>, now: number): void {
-    const day = utcDay(now);
-    // A wait that leaves its horizon stops counting: one Chief of Staff note per project per day.
-    const left = pr.states.waits.find((w) => w.why === 'horizon');
-    if (left) this.request(pr.key, 'escalation', 'horizon', left.lineage, ['horizon', day], {}, requests, now);
-    // Unknown: grouped per evidence source per project per day.
-    for (const src of pr.states.unknownSources) {
-      const w = pr.states.waits.find((x) => x.unknown && x.sourceIds.includes(src));
-      if (w) this.request(pr.key, 'escalation', 'unknown', w.lineage, ['unknown', src, day], {}, requests, now);
+  private notesFor(pr: ProjectRead, requests: Map<string, CosRequestState>, entries: ReadonlyArray<MomentumUnionEntry>, now: number, limits: OwnerFixLimits): void {
+    if (!pr.states.waits.some(w => w.unknown || w.why === 'horizon')) return;
+    const probes = probeRows(entries, pr.key);
+    const settled = settledByLineage(entries, pr.key, pr.view);
+    const threshold = this.safe(() => this.d.waitStateLimits?.() ?? WAIT_STATE_LIMITS, WAIT_STATE_LIMITS).unknownAfterFailedProbes;
+    for (const wait of pr.states.waits) {
+      const row = pr.view.waits.find(w => w.waitId === wait.waitId);
+      if (!row) continue;
+      const add = (cause: 'horizon' | 'unknown', began: number, alarmSource?: string) => {
+        const alarmWait = cosRequestId([wait.waitId]);
+        const alarmRevision = cosRequestId([row.revision]);
+        const prior = [...requests.values()].filter(r => r.conversationKey === pr.key && r.lineage === wait.lineage &&
+          r.cause === cause && (!r.fields.alarmSource || r.fields.alarmSource === alarmSource) &&
+          (!r.fields.alarmWait || r.fields.alarmWait === alarmWait));
+        // Old rows lack source identity. Do not replay their original event,
+        // but a new failed streak or a later horizon starts a new incident.
+        if (prior.some(r => activeAlarm(r, now, limits) || r.firstAt >= began)) return;
+        const last = prior.sort((a, b) => b.at - a.at)[0];
+        this.request(pr.key, 'escalation', cause, wait.lineage, [cause, alarmWait, alarmSource ?? '', last?.requestId ?? 'first'],
+          { alarmWait, alarmRevision, ...(alarmSource ? { alarmSource } : {}) }, requests, now);
+      };
+      if (wait.why === 'horizon') add('horizon', wait.horizonAt ?? row.hlc.physical);
+      if (wait.unknown) for (const src of wait.sourceIds) {
+        const id = storedSourceId(src);
+        const streak = probeStreak(probes, wait.lineage, settled.get(wait.lineage) ?? null, id);
+        if (streak.failed >= threshold && streak.firstFailedAt !== null) add('unknown', streak.firstFailedAt, cosRequestId([id]));
+      }
     }
+  }
+
+  /**
+   * One internal letter when a tracked project could not be read for 30 minutes. Two failed looks that far apart prove
+   * it, never silence after one. The times stand in a replicated record (MomentumUnread), so a restart or a move keeps
+   * them. One letter per spell: a second one needs a successful look after the start of the first.
+   */
+  private unreadable(pr: ProjectRead, entries: ReadonlyArray<MomentumUnionEntry>, now: number): void {
+    const t = unreadTimes(entries, pr.key);
+    if (t.since === null || t.at - t.since < UNREAD_ALARM_MS || !this.unreadMatters(pr.view)) return;
+    if ([...this.reqs.values()].some(r => r.conversationKey === pr.key && unreadAlarm(r) && !unreadEnded(r, t.readAt))) return;
+    const start = String(t.since);
+    this.request(pr.key, 'escalation', 'unknown', cosRequestId([UNREADABLE, start]), [UNREADABLE], { alarmSource: UNREADABLE, alarmRevision: start }, null, now);
+  }
+
+  /** Asked when the request is made and again just before it goes out: a project that rests meanwhile needs no letter. */
+  private unreadMatters(view: ProjectRead['view']): boolean {
+    const key = view.conversationKey;
+    // A state that cannot be read does not silence this letter: that is what it is about.
+    return view.nodes.some(n => n.status !== 'done' && n.status !== 'dropped') && !this.safe(() => this.d.isOwnerPaused(key), false)
+      && !this.safe(() => this.d.isParked(key), false) && !this.safe(() => this.d.isClosed?.(key) === true, false);
+  }
+
+  private alarmRecord(r: CosRequestState, suffix: string, now: number, patch: Record<string, unknown>): boolean {
+    return this.write('cos-request', r.conversationKey, ['req', r.requestId, suffix], {
+      requestId: r.requestId, kind: r.kind, ...(r.cause ? { cause: r.cause } : {}), lineage: r.lineage,
+      ...r.fields, sendAttempts: r.sendAttempts, state: r.state, ...(r.sentTo ? { sentTo: r.sentTo } : {}),
+      at: now, ...patch,
+    });
+  }
+
+  /** Only positive evidence can retire a cause. Other causes keep their own ids and stay open. */
+  private resolved(r: CosRequestState, entries: ReadonlyArray<MomentumUnionEntry>): boolean {
+    const key = r.conversationKey;
+    if (unreadAlarm(r)) return unreadEnded(r, unreadTimes(entries, key).readAt);
+    const id = r.fields.deliveryId;
+    if (r.cause === 'delivery-stuck' && typeof id === 'string') {
+      if (receiptsListing(entries, key, id).length ||
+          s12Rows(entries, ['delivery-reservation'], key).some(x => x.body.deliveryId === id && (x.body.state === 'consumed' || x.body.state === 'cancelled'))) return true;
+    }
+    if (r.cause === 'delivery-stuck' && r.fields.subCause === 'takeover-unfenced') {
+      // The lineage includes the successor machine and this takeover's start.
+      // Generation alone only orders reservations within a single machine.
+      return s12Rows(entries, ['delivery-reservation'], key).some(x => x.at >= r.firstAt && x.body.fencedTakeover === r.lineage);
+    }
+    if (typeof r.fields.episodeId === 'string' || r.cause === 'fix-unresolved') {
+      const ep = foldFixEpisodes(entries).get(typeof r.fields.episodeId === 'string' ? r.fields.episodeId : episodeIdOf(key, r.lineage));
+      if (ep?.conversationKey === key && ep.lineage === r.lineage && ep.verifiedAt !== null) return true;
+    }
+    if (r.cause === 'delivery-stuck') return false;
+    if (r.cause === 'unknown') {
+      const probes = probeRows(entries, key).filter(p => p.lineage === r.lineage);
+      // Older requests do not name a source. Require recovery of every source known to have failed.
+      const sources = r.fields.alarmSource ? [r.fields.alarmSource] :
+        [...new Set(probes.filter(p => p.outcome === 'failed' && p.at <= r.firstAt).map(p => cosRequestId([p.sourceId])))];
+      if (sources.length && sources.every(src => probes.some(p =>
+          p.outcome === 'ok' && p.at > r.firstAt && cosRequestId([p.sourceId]) === src))) return true;
+    }
+    const view = foldProjectMomentum(key, entries, this.now());
+    const raw = rawRevisions(entries, key);
+    // For an older request reconstruct membership at intake. Absence by
+    // itself is never an end, even when the union read was complete.
+    const atIntake = () => entries.filter(e => {
+      const d = e.data as { hlc?: { physical: number } };
+      return d.hlc && d.hlc.physical <= r.firstAt;
+    });
+    const original = () => {
+      const before = atIntake();
+      const old = foldProjectMomentum(key, before, r.firstAt);
+      const raws = rawRevisions(before, key);
+      const refs = latestFreshness(before, key)?.resourceRefs;
+      const attached = Array.isArray(refs) ? refs.filter((v): v is string => typeof v === 'string') : [];
+      const prior = old.waits.filter(w => r.fields.alarmWait ? cosRequestId([w.waitId]) === r.fields.alarmWait :
+        waitLineage(w, raws) === r.lineage || (w.synthetic === 'root-idle' &&
+          rootIdleLineage(key, w.holds[0] ?? '', resourceIdsOf(w, attached)) === r.lineage));
+      return prior.length === 1 ? { wait: prior[0], old } : undefined;
+    };
+    const matches = view.waits.filter(w => r.fields.alarmWait ? cosRequestId([w.waitId]) === r.fields.alarmWait : waitLineage(w, raw) === r.lineage);
+    let wait = matches.length === 1 ? matches[0] : undefined;
+    if (!wait) {
+      const prior = original();
+      if (!prior) return false;
+      const prev = prior.wait;
+      wait = view.waits.find(w => w.waitId === prev.waitId);
+      if (!wait) {
+        const node = view.nodes.find(n => n.nodeId === prev.holds[0]);
+        if (!node) return false;
+        if (prev.synthetic === 'root-idle') return node.status === 'done' || node.status === 'dropped' ||
+          view.nodes.some(n => n.runnable) ||
+          computeWaitStates(view, entries, this.now(), this.safe(() => this.d.waitStateLimits?.() ?? WAIT_STATE_LIMITS, WAIT_STATE_LIMITS),
+            { confirmedOwnerWaits: true }).waits.some(w => w.counts && w.covers.length > 0);
+        if (prev.synthetic === 'dependency') {
+          const from = prior.old.nodes.find(n => n.nodeId === node.nodeId);
+          const edge = from?.externalDeps.find(e => e.kind === 'cross-project' && prev.waitId === dependencyWaitId(node.nodeId, e.ref));
+          return !!edge && (!node.dependsOn.includes(edge.ref) || node.externalDeps.some(e => e.ref === edge.ref && e.met));
+        }
+        return false;
+      }
+    }
+    if (wait.standing.ended) return true;
+    const correctedParty = r.cause === 'owner-not-confirmed' && wait.accountableParty !== 'owner' && !!r.fields.alarmRevision;
+    if (!wait.synthetic && wait.hlc.physical > r.firstAt && (correctedParty || waitLineage(wait, raw) !== r.lineage) &&
+        (!r.fields.alarmRevision || cosRequestId([wait.revision]) !== r.fields.alarmRevision)) return true;
+    if (r.cause !== 'horizon' && r.cause !== 'owner-not-confirmed') return false;
+    const judgment = standingJudgments(view, entries, this.now()).get(wait.waitId);
+    if (r.cause === 'owner-not-confirmed' && judgment?.answers?.ownerConfirm !== 'confirmed') return false;
+    return !!judgment && !judgment.selfJudged && !judgment.objectiveOnly && !judgment.couldNotCheck && judgment.hlc.physical > r.firstAt &&
+      Object.values(judgment.dispositions).some(v => v === 'blocks' || v === 'not-blocking');
+  }
+
+  private retire(r: CosRequestState, entries: ReadonlyArray<MomentumUnionEntry>): boolean {
+    if (!this.resolved(r, entries)) return false;
+    this.alarmRecord(r, 'resolved', this.now(), { state: 'withdrawn', alarmStale: undefined });
+    return true;
+  }
+
+  private async alarmPass(key: string, unread: boolean, now: number, limits: OwnerFixLimits, res: OwnerFixPassResult): Promise<void> {
+    const group = `${key}\u0000${unread}`;
+    if (sendingAlarms.has(group)) return;
+    sendingAlarms.add(group);
+    try {
+      const read = this.d.readUnion();
+      if (!read.complete || !this.mayAct()) return;
+      const history = [...foldCosRequests(read.entries).values()].filter(r => r.conversationKey === key && projectAlarm(r) && unreadAlarm(r) === unread);
+      // Attach before retiring. A receipt may have arrived between the second
+      // cause and this pass. Replay only this project's evidence at intake so a
+      // repair proven before the new cause still permits a new alarm.
+      const active = history.filter(r => activeAlarm(r, now, limits))
+        .sort((a, b) => a.firstAt - b.firstAt || a.requestId.localeCompare(b.requestId));
+      const earlier: CosRequestState[] = [];
+      for (const r of active) {
+        if (!r.fields.alarmId && earlier.length) {
+          const atIntake = read.entries.filter(e => {
+            const d = e.data as { conversationKey?: string; hlc?: { physical: number } };
+            return d.hlc && d.hlc.physical <= r.firstAt;
+          });
+          const prior = earlier.find(x => !this.resolved(x, atIntake));
+          if (prior) {
+            const alarmId = prior.fields.alarmId ?? prior.requestId;
+            if (!this.alarmRecord(r, 'attach', now, { alarmId })) return;
+            r.fields.alarmId = alarmId;
+          }
+        }
+        earlier.push(r);
+      }
+      const open = active.filter(r => !this.retire(r, read.entries));
+      if (!open.length) return;
+      // The id and the recipient survive the individual cause that first raised the alarm.
+      // Adopt sent legacy requests too, including those already acknowledged.
+      const anchor = open.find(r => r.fields.alarmId) ?? open.find(r => r.sentAt !== null) ?? open[0];
+      const alarmId = String(anchor.fields.alarmId ?? anchor.requestId);
+      for (const r of open) {
+        if (r.fields.alarmId === alarmId) continue;
+        if (!this.alarmRecord(r, 'attach', now, { alarmId })) return;
+        r.fields.alarmId = alarmId;
+      }
+      for (const route of ['chief', 'diagnosis'] as const) {
+        const sent = history.some(r => r.fields.alarmId === alarmId &&
+          (r.sentAt !== null || r.fields.alarmSending === true) && (r.fields.alarmRoute ?? 'chief') === route);
+        if (sent) continue;
+        for (const r of open) {
+          if (r.sentAt !== null || r.ackAt !== null || r.state === 'fallback-note' || alarmRoute(r, this.fixSteps.get(r.lineage)) !== route ||
+              (r.sendAttempts >= limits.sendRetries && now - r.at < 60 * 60_000) || r.fields.alarmStale) continue;
+          let to: Recipient | null = null;
+          try {
+            to = this.d.resolveAlarm ? await this.d.resolveAlarm(route) :
+              route === 'chief' ? await this.d.resolveChiefOfStaff() : null;
+          } catch { this.log('Project alarm recipient unavailable.'); }
+          if (!to || !this.mayAct()) break;
+          const current = this.d.readUnion();
+          if (!current.complete || !this.mayAct()) return;
+          const currentRequests = foldCosRequests(current.entries);
+          if ([...currentRequests.values()].some(x => x.conversationKey === key && x.fields.alarmId === alarmId &&
+              (x.fields.alarmRoute ?? 'chief') === route && (x.sentAt !== null || x.fields.alarmSending))) break;
+          const latest = currentRequests.get(r.requestId);
+          if (!latest || latest.state === 'withdrawn' || latest.sentAt !== null || latest.ackAt !== null ||
+              latest.fields.alarmSending || latest.sendAttempts !== r.sendAttempts) return;
+          if (this.retire(r, current.entries)) continue;
+          if (unread && !this.unreadMatters(foldProjectMomentum(key, current.entries, now))) return;
+          const attempts = Math.min(3, r.sendAttempts + 1);
+          // Journal before sending. An interrupted send is uncertain and must not
+          // become a duplicate Chief alert after a restart or change of lease.
+          const dispatch = { alarmRoute: route, sendAttempts: attempts };
+          if (!this.alarmRecord(r, 'dispatch-' + attempts + '-' + now, now, { ...dispatch, alarmSending: true })) return;
+          const msg = unread ? {
+            subject: 'A tracked project could not be read for 30 minutes',
+            body: `Nobody could read the progress of ${key} since ${new Date(unreadTimes(current.entries, key).since ?? r.firstAt).toISOString()}. Please find out which machine has it, whether its session runs, and what is missing. This is internal: no message to a person and no wake. Request ${r.requestId}.`,
+          } : route === 'chief' ? cosRequestMessage({ ...r, fixStep: this.fixSteps.get(r.lineage) ?? null }) : {
+            subject: 'Project Momentum needs to diagnose an open project alarm',
+            body: `Please identify the cause and the next repair for ${key}. Check request ${r.requestId} in alarm ${alarmId} (${r.cause ?? 'cause missing'}). Keep this investigation internal.`,
+          };
+          let delivered: boolean;
+          try {
+            const answer = await this.d.sendRequest(to, msg);
+            if (answer.uncertain) {
+              this.log('Project alarm delivery is uncertain.');
+              return;
+            }
+            delivered = answer.delivered;
+          }
+          catch { this.log('Project alarm delivery is uncertain.'); return; }
+          this.alarmRecord(r, 'result-' + attempts + '-' + now, now, { ...dispatch, state: delivered ? 'sent' : 'send-failed',
+            ...(delivered ? { sentTo: to.conversationKey } : {}) });
+          if (delivered) res.requestsSent++;
+          break;
+        }
+      }
+    } finally { sendingAlarms.delete(group); }
   }
 
   // ── §2a sending requests ────────────────────────────────────────────────────────────────────────────────────
@@ -623,8 +910,23 @@ export class MomentumOwnerFixService {
     const read = this.d.readUnion();
     if (!read.complete) return;
     const interval = this.d.passIntervalMs ?? 180_000;
+    const alarms = new Set<string>();
     for (const r of foldCosRequests(read.entries).values()) {
       if (!this.mayAct()) return;
+      if (projectAlarm(r)) {
+        // A legacy request that expired before grouping still needs its
+        // withdrawal record. An attached alarm needs evidence of resolution.
+        if (!r.fields.alarmId && requestOpen(r) && now - r.firstAt > limits.requestStaleMs) {
+          this.withdraw(r, { requestId: r.requestId, kind: r.kind, ...(r.cause ? { cause: r.cause } : {}), lineage: r.lineage, ...r.fields }, now, 'stale');
+          continue;
+        }
+        const group = `${r.conversationKey}\u0000${unreadAlarm(r)}`;
+        if (activeAlarm(r, now, limits) && !alarms.has(group)) {
+          alarms.add(group);
+          await this.alarmPass(r.conversationKey, unreadAlarm(r), now, limits, res);
+        }
+        continue;
+      }
       if (r.ackAt !== null) continue;
       if (r.state === 'fallback-note' || r.state === 'withdrawn') continue;
       const fields = { ...r.fields };
@@ -671,8 +973,7 @@ export class MomentumOwnerFixService {
   /** S3: open requests of a project whose wait lineage no longer stands are withdrawn. */
   private withdrawEnded(key: string, live: ReadonlySet<string>, now: number): void {
     for (const r of this.reqs.values()) {
-      // s10 §4.1: a delivery-stuck repair request belongs to no wait lineage; it stays open until acknowledged or stale.
-      if (r.conversationKey !== key || !requestOpen(r) || live.has(r.lineage) || r.cause === 'delivery-stuck') continue;
+      if (r.conversationKey !== key || projectAlarm(r) || !requestOpen(r) || live.has(r.lineage)) continue;
       const base = { requestId: r.requestId, kind: r.kind, ...(r.cause ? { cause: r.cause } : {}), lineage: r.lineage, ...r.fields };
       this.withdraw(r, base, now, 'ended');
     }

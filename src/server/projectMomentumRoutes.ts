@@ -40,7 +40,8 @@ export interface ProjectMomentumRouteDeps {
    * s12 S12b: the owner-wait and agent-fixable pass, for the Chief of Staff's and the owning sessions' acknowledgement
    * routes and the fix view. Absent or null: neither route answers and the read carries no fixes (S12a exactly).
    */
-  ownerFix?: () => Pick<import('../core/MomentumOwnerFixService.js').MomentumOwnerFixService, 'ackRequest' | 'ackHandoff'> | null;
+  ownerFix?: () => Pick<import('../core/MomentumOwnerFixService.js').MomentumOwnerFixService, 'ackRequest' | 'ackHandoff'> &
+    Partial<Pick<import('../core/MomentumOwnerFixService.js').MomentumOwnerFixService, 'alarmCauses'>> | null;
   /** The S12b version gate: closed (or absent), the read carries no `fixes` at all, byte-identical to S12a. */
   s12bGateOpen?: () => boolean;
   /** S1: the bind-token lookups, so only the receiving conversation's own session can acknowledge. Absent: refused. */
@@ -80,6 +81,7 @@ export interface ProjectMomentumAnswer {
    * `fixStep` is shown only on the owner's dashboard screen. Absent when S12b is not built.
    */
   fixes?: FixView[];
+  alarmCauses?: Array<{ cause: string | null; state: string }>;
 }
 
 /** The bearer projection of the wait states: no evidence references. */
@@ -176,7 +178,9 @@ export function mountProjectMomentumRoutes(router: Router, deps: ProjectMomentum
     // s12 §3 audiences: the bearer view never carries `fixStep`; the owner's dashboard screen does.
     let gateB = false;
     try { gateB = deps.s12bGateOpen?.() === true; } catch { gateB = false; } // @silent-fallback-ok: an unreadable pool reads as closed: the S12a answer exactly
-    const fixes = gateB && deps.ownerFix && deps.ownerFix() ? fixViews(momentum, read.entries, now, bearer ? 'neutral' : 'full') : null;
+    const service = gateB ? deps.ownerFix?.() : null;
+    const alarmCauses = read.complete && deps.syncOn() ? service?.alarmCauses?.(read.entries, key) : undefined;
+    const fixes = service ? fixViews(momentum, read.entries, now, bearer ? 'neutral' : 'full') : null;
     let continuation: { mode: string; held: unknown; stalls: unknown } | null = null;
     try {
       const s10 = deps.s10?.() ?? null;
@@ -201,6 +205,7 @@ export function mountProjectMomentumRoutes(router: Router, deps: ProjectMomentum
       momentum: bearer ? neutralView(momentum) : momentum,
       states: bearer ? neutralStates(states) : states,
       ...(fixes ? { fixes } : {}),
+      ...(alarmCauses?.length ? { alarmCauses } : {}),
       ...(continuation ? { continuation } : {}),
     } satisfies ProjectMomentumAnswer);
   });
