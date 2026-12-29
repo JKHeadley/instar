@@ -127,6 +127,7 @@ const PENDING_BASELINE = [
   // spec-approval-constitution-check (Echo Bugs topic 10000002750): the B24 Work Board card judge.
   'work-board-spec-approval-judge::WorkBoardSpecApprovalJudge::backlog:decision-quality-enrolment',
   'answered-before-judge::AnsweredBeforeJudge::backlog:decision-quality-enrolment',
+  'standing-decision-judge::StandingDecisionJudge::backlog:decision-quality-enrolment',
   'owner-permission-answer-judge::OwnerPermissionAnswerJudge::backlog:decision-quality-enrolment',
   'design-work-classifier::DesignWorkClassifier::backlog:decision-quality-enrolment', // frontier-design-review-standard §2 (2026-11-17)
   // context-budget-layered-summaries Phase 1 S8 (2026-11-10): chunk/C2 summaries; enrolment queued with the Phase 2 fold probes.

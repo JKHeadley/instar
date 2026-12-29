@@ -31,12 +31,19 @@ describe('the look for an earlier answer is alive in AgentServer', () => {
     memory = new TopicMemory(stateDir); await memory.open(); const at = (m: number) => new Date(Date.now() - 6 * 86_400_000 + m * 60_000).toISOString();
     memory.insertMessage({ messageId: 501, topicId: 42, text: 'Should the garden lights switch off at midnight every evening?', fromUser: false, timestamp: at(0), sessionName: null });
     memory.insertMessage({ messageId: 502, topicId: 42, text: 'Yes, off at midnight.', fromUser: true, timestamp: at(3), sessionName: null, telegramUserId: 7001, forwarded: false });
-    const intelligence = { evaluate: async (_p: string, o?: { attribution?: { component?: string } }) => (o?.attribution?.component === 'AnsweredBeforeJudge' ? '{"same": 1, "difference": "", "kind": "other", "words": "off at midnight"}' : '{"pass": true, "rule": "", "issue": "", "suggestion": ""}') } as unknown as IntelligenceProvider;
+    const intelligence = { evaluate: async (_p: string, o?: { attribution?: { component?: string } }) => {
+      if (o?.attribution?.component === 'StandingDecisionJudge') {
+        return JSON.stringify({ kind: 'covered', line: 'Use the timer.', messageId: 502 });
+      }
+      if (_p.includes('porch timer')) {
+        if (o?.attribution?.component === 'AnsweredBeforeJudge') return '{}';
+      }
+      return (o?.attribution?.component === 'AnsweredBeforeJudge' ? '{"same": 1, "difference": "", "kind": "other", "words": "off at midnight"}' : '{"pass": true, "rule": "", "issue": "", "suggestion": ""}'); } } as unknown as IntelligenceProvider;
     await new MachineIdentityManager(stateDir).generateIdentity({ name: 'fixture machine' });
     server = new AgentServer({
       conversationEmbedder: new FakeEmbedder(),
       config, state: new StateManager(stateDir), intelligence, topicMemory: memory, messagingToneGate: new MessagingToneGate(intelligence),
-      sessionManager: { listRunningSessions: () => [], getSession: () => null, clearInjectionTracker: () => {}, on: () => {} } as never,
+      sessionManager: { memoryAudienceKind: () => 'owner', listRunningSessions: () => [], getSession: () => null, clearInjectionTracker: () => {}, on: () => {} } as never,
       telegram: { sendToTopic: async (topicId: number, text: string) => { sent.push(text); return { messageId: 900 + sent.length, topicId }; } } as never,
     });
     await server.start();
@@ -57,5 +64,18 @@ describe('the look for an earlier answer is alive in AgentServer', () => {
     expect(held.status).toBe(422); expect(held.body).toMatchObject({ notSent: true, rule: 'B28_ANSWERED_BEFORE' }); expect(held.body.issue).toContain('message 502');
     expect(sent).toEqual([]);
     expect((await reply('The garden lights are repaired.')).status).toBe(200); expect(sent).toEqual(['The garden lights are repaired.']);
+  });
+
+  it('shows the stored date of a standing decision without logging the quote', async () => {
+    fs.writeFileSync(path.join(home, '.instar', 'state', 'owner-standing-decisions.md'), '<!-- card:start -->Use the timer. (502)<!-- card:end -->');
+    const warn = vi.spyOn(console, 'warn');
+    try {
+      const held = await reply('Should I use the porch timer?');
+      expect(held.status).toBe(422);
+      expect(held.body.issue).toMatch(/standing word \(message 502 on \d{4}-\d\d-\d\d\)/);
+      const lines = warn.mock.calls.map(c => c.join(' ')).filter(l => l.startsWith('[tone-gate] '));
+      expect(lines.some(l => l.includes('standing-word'))).toBe(true);
+      expect(lines.join()).not.toContain('Use the timer.');
+    } finally { warn.mockRestore(); }
   });
 });

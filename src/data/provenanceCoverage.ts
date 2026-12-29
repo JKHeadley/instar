@@ -521,6 +521,14 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
       'Judges whether the owner has already answered what an outgoing reply asks. Its only outcome is a hint to the sending agent, which may send anyway with a reason; no verdict lets the message go out. Every hint and every override is on the tone-gate decision line under rule B28_ANSWERED_BEFORE.',
   },
   {
+    decisionPoint: 'standing-decision-judge',
+    component: 'StandingDecisionJudge',
+    status: 'pending:backlog:decision-quality-enrolment',
+    contentClass: 'content-bearing',
+    reason:
+      'Matches a private standing decision to a question. The sending agent may proceed with a reason. The decision log identifies the hint and its override without quoting the private card.',
+  },
+  {
     decisionPoint: 'owner-permission-answer-judge',
     component: 'OwnerPermissionAnswerJudge',
     status: 'pending:backlog:decision-quality-enrolment',

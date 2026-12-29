@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-private-standing-decision-reminders",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T06:35:32.397Z",
+  "artifactPath": "upgrades/side-effects/group-private-standing-decision-reminders.md",
+  "artifactSha256": "25bd77519afb0ad2e2bcdc0d79fc07eaedd44ac4b75764116ffd5ed93c9c6bd9",
+  "coveredFiles": [
+    "src/core/answeredBefore.ts",
+    "src/core/componentCategories.ts",
+    "src/data/llmBenchCoverage.ts",
+    "src/data/provenanceCoverage.ts",
+    "src/server/routes.ts",
+    "tests/e2e/answered-before-alive.test.ts",
+    "tests/integration/telegram-reply-answered-before.test.ts",
+    "tests/unit/answered-before.test.ts",
+    "tests/unit/llm-bench-coverage-ratchet.test.ts",
+    "tests/unit/provenance-coverage-ratchet.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Unit cases exercise matching and time limits. The route test verifies a reminder can be answered. The lifecycle test reads the completed card on the next question.",
+  "eli16Path": "upgrades/side-effects/private-standing-decision-reminders.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-private-standing-decision-reminders.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "845a5b4cb7bdd2a861b217dcd61dbd0ccac0e7bbef02ee526ca1bd2e3dbb65c0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T06:35:33.339Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

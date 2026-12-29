@@ -27,7 +27,13 @@ describe('a question the owner has already answered', () => {
   const ends: Array<() => void | Promise<void>> = [];
   afterEach(async () => { for (const end of ends.splice(0).reverse()) await end(); });
 
-  async function start(o: { verdict?: string | Error; review?: string; bound?: boolean; answered?: boolean; meaning?: boolean } = {}) {
+  const words = 'Use the garden timer for the lights.';
+  const card = `outside the card
+<!-- card:start -->
+${words} (779)
+<!-- card:end -->`;
+  const match = JSON.stringify({ kind: 'covered', line: words, messageId: 779 });
+  async function start(o: { audience?: 'owner' | 'place' | 'none'; broken?: 'folder' | 'dangling' | 'unreadable'; card?: string; standing?: string | Promise<string>; verdict?: string | Error; review?: string; bound?: boolean; answered?: boolean; meaning?: boolean } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'answered-route-'));
     ends.push(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'answered-route-fixture' }));
     const memory = new TopicMemory(dir); await memory.open(); ends.push(() => memory.close());
@@ -38,23 +44,170 @@ describe('a question the owner has already answered', () => {
     if (o.answered !== false) memory.insertMessage({ messageId: 502, topicId: 43, text: 'Yes, off at midnight.', fromUser: true, timestamp: at(3), sessionName: null, telegramUserId: 7001, forwarded: false });
     const operators = new TopicOperatorStore(path.join(dir, 'state'));
     if (o.bound !== false) for (const topic of [42, 43]) operators.setAuthenticatedOperator(topic, { platform: 'telegram', uid: '7001', displayName: 'Robin' }, { kind: 'authenticated-inbound', ingress: 'telegram-polling', authorization: 'telegram-is-authorized-sender', senderUid: '7001', messageId: '1' });
+    if (o.card !== undefined) {
+      fs.mkdirSync(path.join(dir, 'state'), { recursive: true });
+      const file = path.join(dir, 'state', 'owner-standing-decisions.md');
+      if (o.broken === 'folder') fs.mkdirSync(file);
+      else if (o.broken === 'dangling') fs.symlinkSync(path.join(dir, 'absent'), file);
+      else {
+        fs.writeFileSync(file, o.card);
+        if (o.broken === 'unreadable') fs.chmodSync(file, 0);
+      }
+    }
+    const standingLooks: string[] = [];
     const looks: string[] = []; const reviews: string[] = []; const sent: string[] = [];
-    const looker = { evaluate: async (p: string, opts?: { attribution?: { component?: string } }) => { if (opts?.attribution?.component !== 'AnsweredBeforeJudge') return '{}'; looks.push(p); if (o.verdict instanceof Error) throw o.verdict; if (o.verdict === 'never') await new Promise(() => {}); return o.verdict ?? HIT; } } as unknown as IntelligenceProvider;
-    const reviewer = { evaluate: async (p: string) => { reviews.push(p); return o.review ?? PASS; } } as unknown as IntelligenceProvider;
+    const looker = { evaluate: async (p: string, opts?: { attribution?: { component?: string } }) => { if (opts?.attribution?.component === 'StandingDecisionJudge') {
+      standingLooks.push(p);
+      if (o.standing === 'late') return new Promise<string>(() => {});
+      return o.standing ?? match;
+    }
+    if (opts?.attribution?.component !== 'AnsweredBeforeJudge') return '{}'; looks.push(p); if (o.verdict instanceof Error) throw o.verdict; if (o.verdict === 'never') await new Promise(() => {}); return o.verdict ?? HIT; } } as unknown as IntelligenceProvider;
+    const reviewer = { evaluate: async (p: string) => { reviews.push(p);
+      return o.review ?? PASS; } } as unknown as IntelligenceProvider;
     const app = express(); app.use(express.json());
     app.use(createRoutes({
       config: { authToken: 'test', stateDir: dir, port: 0, projectName: 'test', projectDir: dir, developmentAgent: true, messaging: [] },
       messagingToneGate: new MessagingToneGate(reviewer), intelligence: looker, topicMemory: memory, topicOperatorStore: operators, conversationMeaning: o.meaning === false ? null : { index, embedder: new FakeEmbedder() },
       telegram: { sendToTopic: async (topicId: number, text: string) => { sent.push(text); return { messageId: 900 + sent.length, topicId }; } },
-      sessionManager: { clearInjectionTracker: () => {} },
+      sessionManager: { clearInjectionTracker: () => {}, memoryAudienceKind: () => o.audience ?? 'owner' },
     } as never));
     const server = app.listen(0); ends.push(() => new Promise<void>((done) => { server.close(() => done()); }));
     const reply = async (text: string, metadata?: Record<string, unknown>) => {
       const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/telegram/reply/42`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, ...(metadata ? { metadata } : {}) }) });
       return { status: res.status, body: await res.json() as Record<string, unknown> };
     };
-    return { reply, looks, reviews, sent };
+    return { reply, looks, reviews, sent, standingLooks, file: path.join(dir, 'state', 'owner-standing-decisions.md') };
   }
+
+  it('returns a numbered standing decision without a similar question and accepts a reason', async () => {
+    const h = await start({ card, answered: false });
+    const log: string[] = [];
+    const spy = vi.spyOn(console, 'warn').mockImplementation((...line) => { log.push(line.join(' ')); });
+    ends.push(() => spy.mockRestore());
+    const r = await h.reply(AGAIN);
+    expect(r.status).toBe(422);
+    expect(r.body).toMatchObject({ rule: RULE, error: 'tone-gate-advisory' });
+    expect(r.body.issue).toContain(words);
+    expect(r.body.issue).toContain('message 779');
+    expect(h.standingLooks).toHaveLength(1);
+    expect(h.standingLooks[0]).not.toContain('outside the card');
+    expect(h.sent).toEqual([]);
+    expect((await h.reply(AGAIN, { toneAdvisoryAck: RULE, toneAdvisoryAckReason: 'This time the garden timer is broken.' })).status).toBe(200);
+    expect(h.standingLooks).toHaveLength(1);
+    expect(h.sent).toEqual([AGAIN]);
+    const rows = log.filter(line => line.startsWith('[tone-gate] ') && line.includes('standing-word'));
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toContain('"advisoryOverridden":true');
+    expect(log.join()).not.toContain(words);
+  });
+
+  it('recognizes quoted words without quotation marks and a second citation', async () => {
+    const h = await start({ card: card.replace(words + ' (779)', '"' + words + '" (778, 779)'), answered: false });
+    const r = await h.reply(AGAIN);
+    expect(r.status).toBe(422);
+    expect(r.body.issue).toContain('message 779');
+  });
+
+  it('checks only the words before a copied citation and following text', async () => {
+    const line = words + ' (779): Water the plants.';
+    const h = await start({
+      card: card.replace('(779)', '(779): Water the plants. (780)'),
+      standing: JSON.stringify({ kind: 'covered', line, messageId: 779 }), answered: false,
+    });
+    const r = await h.reply(AGAIN);
+    expect(r.status).toBe(422);
+    expect(r.body.issue).toContain(words);
+    expect(r.body.issue).not.toContain('Water the plants.');
+  });
+
+  it('does not attach text following a citation to that earlier number', async () => {
+    const h = await start({
+      card: card.replace('(779)', '(779): Water the plants. (780)'),
+      standing: JSON.stringify({ kind: 'covered', line: 'Water the plants.', messageId: 779 }), answered: false,
+    });
+    expect((await h.reply(AGAIN)).status).toBe(200);
+  });
+
+  it('reads a verdict inside a code fence', async () => {
+    const h = await start({ card, standing: '```json\n' + match + '\n```', answered: false });
+    expect((await h.reply(AGAIN)).status).toBe(422);
+  });
+
+  it('uses the shared wait for a decision one second after review without an earlier answer', async () => {
+    let release!: (result: string) => void;
+    const standing = new Promise<string>(resolve => { release = resolve; });
+    const h = await start({ card, standing, answered: false });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const reply = h.reply(AGAIN);
+      await vi.waitFor(() => expect(h.reviews.length).toBeGreaterThan(0));
+      await vi.advanceTimersByTimeAsync(1000);
+      release(match);
+      expect((await reply).status).toBe(422);
+      expect(h.looks).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 15_000);
+
+  it('does not borrow words from the previous citation on the same line', async () => {
+    const h = await start({ card: card.replace('(779)', '(778) Water the plants. (779)'), answered: false });
+    expect((await h.reply(AGAIN)).status).toBe(200);
+  });
+
+  it('keeps an earlier answer ahead of a standing decision', async () => {
+    const h = await start({ card });
+    expect((await h.reply(AGAIN)).body.issue).toContain('message 502');
+  });
+
+  it.each([
+    ['a spending request', JSON.stringify({ kind: 'reserved', line: words, messageId: 779 }), 'May I buy a new timer?'],
+    ['invented words', JSON.stringify({ kind: 'covered', line: 'Install a timer.', messageId: 779 }), AGAIN],
+    ['a different number', JSON.stringify({ kind: 'covered', line: words, messageId: 776 }), AGAIN],
+    ['a broken verdict', '{', AGAIN],
+    ['a late verdict', 'late', AGAIN],
+  ])('sends without a standing hint for %s', async (_name, standing, question) => {
+    const h = await start({ card, standing, answered: false });
+    expect((await h.reply(question)).status).toBe(200);
+    expect(h.sent).toEqual([question]);
+  }, 15_000);
+
+  it.each(['place', 'none'] as const)('keeps a private decision out of a %s audience', async audience => {
+    const h = await start({ audience, card, answered: false });
+    expect((await h.reply(AGAIN)).status).toBe(200);
+    expect(h.standingLooks).toEqual([]);
+  });
+
+  it.each(['folder', 'dangling', 'unreadable'] as const)('sends normally when the card is %s', async broken => {
+    const h = await start({ card, broken, answered: false });
+    expect((await h.reply(AGAIN)).status).toBe(200);
+    expect(h.standingLooks).toEqual([]);
+  });
+
+  it.each([card.split('<!-- card:end -->')[0], card.split('<!-- card:start -->')[1], '<!-- card:start --><!-- card:end -->'])(
+    'ignores an incomplete or empty card', async partial => {
+      const h = await start({ card: partial, answered: false });
+      expect((await h.reply(AGAIN)).status).toBe(200);
+      expect(h.standingLooks).toEqual([]);
+    },
+  );
+
+  it('reads the completed card on the next question', async () => {
+    const h = await start({ card: '<!-- card:start -->', answered: false });
+    expect((await h.reply(AGAIN)).status).toBe(200);
+    fs.writeFileSync(h.file, card);
+    const second = await h.reply('Should I set the garden lights to use the timer?');
+    expect(second.status).toBe(422);
+    expect(second.body.issue).toContain('message 779');
+  });
+
+  it('never consults a card for an unverified conversation, a report or an unmarked file', async () => {
+    for (const o of [{ card, bound: false }, { card: words }, { card, meaning: false }, { card }]) {
+      const h = await start({ ...o, answered: false });
+      await h.reply('bound' in o || 'meaning' in o || o.card === words ? AGAIN : 'The lights are off.');
+      expect(h.standingLooks).toEqual([]);
+    }
+  });
 
   it('comes back to the agent unsent, with his answer from another conversation and its number', async () => {
     const h = await start(); const r = await h.reply(AGAIN);
@@ -98,9 +251,10 @@ describe('a question the owner has already answered', () => {
     expect(h.sent).toEqual([AGAIN]); expect(h.looks).toHaveLength(looks);
   });
   it('goes out when the look takes longer than the wait', async () => {
-    const h = await start({ verdict: 'never' }); const began = Date.now();
+    const h = await start({ verdict: 'never', card, standing: 'late' }); const began = Date.now();
     expect((await h.reply(AGAIN)).status).toBe(200); expect(h.sent).toEqual([AGAIN]);
     expect(h.looks).toHaveLength(1); expect(Date.now() - began).toBeGreaterThanOrEqual(4_900);
+    expect(Date.now() - began).toBeLessThan(9_500);
   }, 20_000);
   it('asks no model about a report that asks nothing', async () => {
     const h = await start(); expect((await h.reply('The garden lights switch off at midnight every evening.')).status).toBe(200); expect(h.looks).toEqual([]);

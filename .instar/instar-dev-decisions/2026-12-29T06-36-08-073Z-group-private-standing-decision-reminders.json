@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-29T06:36:08.073Z",
+  "slug": "group-private-standing-decision-reminders",
+  "headCommit": "0535a7946d7c93f9be5913ce3d69372fd63d0c0d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 162,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/answeredBefore.ts",
+      "src/core/componentCategories.ts",
+      "src/data/llmBenchCoverage.ts",
+      "src/data/provenanceCoverage.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 151,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "845a5b4cb7bdd2a861b217dcd61dbd0ccac0e7bbef02ee526ca1bd2e3dbb65c0",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Unit cases exercise matching and time limits. The route test verifies a reminder can be answered. The lifecycle test reads the completed card on the next question.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T06-35-32-397Z-group-private-standing-decision-reminders-5d938266.json",
+      "hash": "26e62ccc2b51c8565b026a2a28ac5f4764e99469",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-private-standing-decision-reminders.md",
+      "hash": "8658441314287d24fb736f170b65f2c978d7a14c",
+      "stagedHash": "8658441314287d24fb736f170b65f2c978d7a14c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 128
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 199
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 244
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 204
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 114
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 83
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 198
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 292
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/answeredBefore.ts",
+        "added": 89,
+        "deleted": 2,
+        "baseBlob": "ebc458d564de17a4b3b0c6b560b0374497d47d80",
+        "stagedBlob": "2338729f616485c0cf201cb93424969f23f9ca23"
+      },
+      {
+        "path": "src/core/componentCategories.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "0abae8801134c0429488e4ac971093181e6e5d01",
+        "stagedBlob": "d55bfe7e5692462d92bf3825d34d5742492a7193"
+      },
+      {
+        "path": "src/data/llmBenchCoverage.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "4826a4ca4f515bd8a9cb6ae3e9458f2689475672",
+        "stagedBlob": "57e3a449eb8e7cd98302541590cec20a9fc64456"
+      },
+      {
+        "path": "src/data/provenanceCoverage.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "3c948a18ebe922d6987a0d800684d791a1fe8c22",
+        "stagedBlob": "33453e6da46b1f49955effce747af064a1efed84"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 48,
+        "deleted": 9,
+        "baseBlob": "1a3eb01f005d65d30b3aa0e51059aa529c47f08a",
+        "stagedBlob": "c82ecec374c03b2d1d43853dc1ce30b7eb698aa6"
+      }
+    ]
+  }
+}
