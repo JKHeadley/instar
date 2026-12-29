@@ -3,6 +3,7 @@ import { timedSync } from '../monitoring/timedSync.js';
 import {LocalLeaseStore} from './LocalLeaseStore.js';
 import {GitLeaseStore} from './GitLeaseStore.js';
 import { evaluateStallReconfirm, stallGapMsFor, awakeGapMs, lostInGapMs, lostWithinMs, AWAKE_STAMP_INTERVAL_MS, type StallReconfirmSettings, type StallReconfirmVerdict } from './StallReconfirm.js';
+import type { ReadierFirst } from './readierFirst.js';
 import { judgeTakeoverWitness, type TakeoverWitnessSettings } from './TakeoverWitness.js';
 /**
  * LeaseCoordinator — drives the FencedLease over the durable (git) and fast
@@ -282,6 +283,8 @@ export interface LeaseCoordinatorDeps {
    * its peer. It cannot tell a dead peer from a lost one, so it does not take the lease at all.
    */
   acquireHeldBack?: () => boolean;
+  /** A machine that lacks something it needs to answer lets a ready one go first, for a bounded time. */
+  readierFirst?: Pick<ReadierFirst, 'holdsBack' | 'over'>;
   /**
    * stall-wake-lease-reconfirm (fb-fdb55c1c-a79) — read live. Off or absent keeps today's
    * acquisition exactly. On: after a gap in this machine's awake clock, a claim on a lease
@@ -1613,6 +1616,14 @@ export class LeaseCoordinator {
   private identityIneligibleLogged = false;
   private heldBackLogged = false;
 
+  /** Does a rule about this machine itself refuse every claim right now? The same live answers acquireIfEligible starts with. */
+  mayClaim(): boolean {
+    return (this.d.isLeaseEligible?.() ?? true) && !this.d.acquireHeldBack?.();
+  }
+
+  /** Somebody leads. Also called where this machine defers to the preferred one and never reaches a claim. */
+  noteLeadAlive(): void { this.d.readierFirst?.over(); }
+
   async acquireIfEligible(): Promise<boolean> {
     // §1.1 lease rule: an unprovisioned machine that can see a live provisioned sibling does
     // not acquire, and releases what it holds at this (the next) tick. Read live so adoption lifting the posture needs no restart.
@@ -1673,9 +1684,10 @@ export class LeaseCoordinator {
           && (view.lease.holder !== this.selfMachineId || view.epoch > this.bootReclaim.lease.epoch)) {
         this.finishReclaim('superseded', 'none', null);
       }
-      if (view.lease?.holder === this.selfMachineId && this.rivalKeepsUsOut(view.epoch)) return false;
+      if (view.lease?.holder === this.selfMachineId && this.rivalKeepsUsOut(view.epoch)) { this.noteLeadAlive(); return false; }
       const decision = this.fl.canAcquire(view.lease, dead, this.now(), this.staleHolderOpts(view.lease), undefined, this.d.belowFenceHolders?.());
       if (!decision.can) {
+        this.noteLeadAlive();
         this.log(`acquire skipped: ${decision.reason}`);
         return false;
       }
@@ -1736,6 +1748,8 @@ export class LeaseCoordinator {
         const after = this.effectiveView();
         if (after.epoch !== view.epoch || after.lease?.nonce !== view.lease?.nonce) continue;
       }
+      // Last, so that it only orders machines that may all claim; it cannot leave the lead empty.
+      if (this.d.readierFirst?.holdsBack(view.epoch)) return false;
       const candidate = this.fl.buildAcquisition(view.lease, this.now(), this.nextNonce());
       const res = this.casWrite(candidate);
       if (res.ok) {

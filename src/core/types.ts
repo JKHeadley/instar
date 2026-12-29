@@ -2712,6 +2712,8 @@ export interface MachineCapacity {
    *  on a coarse beat must never impersonate a fresh report (app-conversations-in-the-pool §2.6). */
   seamlessnessFlagsReceivedAt?: string;
   seamlessnessFlags?: {
+    /** May this machine lead, and could it answer if it did (takeoverReadiness)? ABSENT = an older version = unknown, never ready. */
+    takeover?: import('./takeoverReadiness.js').TakeoverAdvert;
     /** document-decisions §6: this build reads the decision row kinds (advertised whatever the documents switch says). */
     documentsDecisionRows?: boolean;
     /** agent-withdraw-own-card: this build's work-card reader accepts an agent archive / unarchive tap (a build
@@ -8002,11 +8004,9 @@ export interface MonitoringConfig {
    * (hardware-bound-resource — a host OS process is bound to one kernel).
    */
   /**
-   * SingleMachineFailoverGapDetector (increment 2) — a pure SIGNAL-only guard that
-   * surfaces the "no failover target for active autonomous work" gap BEFORE it bites
-   * (the 2026-07-22 Codey overnight loss): single-machine (no online mesh peer) WHILE
-   * active autonomous runs → ONE deduped HIGH attention item. Never blocks, provisions,
-   * or kills. `enabled` is OMITTED so the runtime resolves it through the
+   * SingleMachineFailoverGapDetector — a pure SIGNAL-only guard: the leading machine asks
+   * whether a second machine may lead AND can answer. If none for fifteen minutes, ONE line
+   * to the owner names each machine and its reason; it closes itself. Never changes who leads. `enabled` is OMITTED so the runtime resolves it through the
    * developmentAgent dark-feature gate (resolveDevAgentGate): LIVE on a dev agent, DARK
    * on the fleet. `dryRun: true` is the graduated-rollout first rung — it computes +
    * counts would-raise but raises NOTHING until a deliberate dryRun:false flip.
