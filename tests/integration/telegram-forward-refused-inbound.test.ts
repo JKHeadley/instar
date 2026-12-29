@@ -63,6 +63,17 @@ function adapter(owner: number | undefined) {
 }
 
 describe('/internal/telegram-forward reports an inbound-gate refusal', () => {
+  it('keeps only short decimal album marks on forwarded history rows', async () => {
+    const logInboundMessage = vi.fn();
+    const app = mount({ ...adapter(777).a, logInboundMessage });
+    const marks = ['0042', 42, '4x', '1'.repeat(33)];
+    for (const [i, albumId] of marks.entries()) {
+      await request(app).post('/internal/telegram-forward').set('Authorization', 'Bearer test')
+        .send({ topicId: COS, text: '[photo]', fromUserId: 777, messageId: 20 + i, forwarded: true, albumId }).expect(200);
+    }
+    expect(logInboundMessage.mock.calls.map(([row]) => row.albumId)).toEqual(['0042', undefined, undefined, undefined]);
+  });
+
   it('the incident: Chief of Staff with no owner → refused:true, still handed to the gate', async () => {
     const t = adapter(undefined);
     const res = await request(mount(t.a)).post('/internal/telegram-forward').set('Authorization', 'Bearer test')
