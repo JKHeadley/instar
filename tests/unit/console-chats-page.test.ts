@@ -987,6 +987,41 @@ describe('Conversations page', () => {
     }
   });
 
+  it('places a child on page one and finds reviewed work without the graph until a person replies', async () => {
+    const { idb } = await seeded();
+    const list = { listCoverageComplete: true, nextCursor: 'more', conversations: [
+      { id: 6, platform: 'telegram', title: 'Lake', parentConversationKey: 'telegram:5', projectConversationKey: 'telegram:3' },
+      { id: 7, platform: 'telegram', title: 'Ridge', importKind: 'test', unreadCount: 2 },
+      { id: UUID, platform: 'app', title: 'Low bridge', importKind: 'helper', agentWorkOnly: true },
+    ] };
+    const { doc, page } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: list };
+      if (c.url.startsWith('/mobile/conversation-graph/')) return { status: 503, body: {} };
+      if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [
+        { conversationKey: 'telegram:3', title: 'Park', conversationName: 'Park' },
+      ] } };
+      if (c.url.split('?')[0] === '/needs') return { status: 200, body: { complete: true, count: 0, items: [] } };
+    }, '#/work/chats', idb);
+    const toggle = () => doc.querySelector<HTMLButtonElement>('[data-section="agent-work"]');
+    const link = (id: number) => 'a.chat-row[href="#/work/chats?c=telegram%3A' + id + '"]';
+    await vi.waitFor(() => expect(doc.querySelector('.chat-group-children ' + link(6))).toBeTruthy());
+    await vi.waitFor(() => expect(toggle()?.getAttribute('aria-expanded')).toBe('false'));
+    expect(toggle()?.querySelector('.chat-unread')?.textContent).toBe('2');
+    expect(doc.querySelector(link(7))).toBeNull();
+    toggle()!.click();
+    const search = doc.querySelector<HTMLInputElement>('[data-work-search]')!;
+    search.value = 'LOW';
+    search.dispatchEvent(new doc.defaultView!.Event('input'));
+    expect(doc.querySelector('a.chat-row[href="#/work/chats?c=app%3A' + UUID + '"]')?.textContent).toContain('Low bridge');
+    expect(doc.querySelector(link(7))).toBeNull();
+    toggle()!.click();
+    page.applyList({ ...list, conversations: list.conversations.map(row =>
+      row.id === 7 ? { ...row, importKind: undefined, agentWorkHuman: true } : row) }, false);
+    expect(doc.querySelector(link(7))).toBeTruthy();
+    expect(toggle()?.textContent).toContain('1 conversation');
+  });
+
   it('folds only proven agent work last, keeping questions, projects, ordinary chats and incomplete answers visible', async () => {
     const { idb } = await seeded();
     const link = (id: number) => '#/work/chats?c=telegram%3A' + id;
