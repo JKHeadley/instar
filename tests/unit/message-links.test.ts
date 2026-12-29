@@ -15,6 +15,14 @@ import {
   classifyAskLinks,
 } from '../../src/core/messageLinks.js';
 
+it('opens the unanswered message or its topic and keeps the notice without an address', () => {
+  const target = { chatId: '-1007', topicId: 42 };
+  expect(links.withNoticeConversation('Waiting', () => ({ ...target, messageId: '9' }))).toBe('Waiting\nhttps://t.me/c/7/42/9');
+  expect(links.withNoticeConversation('Waiting', () => ({ ...target, messageId: 'unknown' }))).toBe('Waiting\nhttps://t.me/c/7/42');
+  expect(links.withNoticeConversation('Waiting', () => ({ ...target, topicId: null }))).toBe('Waiting');
+  expect(links.withNoticeConversation('Waiting', () => { throw new Error('offline'); })).toBe('Waiting');
+});
+
 const { telegramTopicLink, opensTelegramConversation, projectConversationLink } = links as unknown as {
   telegramTopicLink(i: { chatId?: unknown; issuesChatId?: unknown; topicId: number | string }): { ok: boolean; url?: string; reason?: string };
   opensTelegramConversation(url: string | null): boolean;

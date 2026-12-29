@@ -78,6 +78,23 @@ export function telegramTopicLink(input: { chatId: string | number | undefined |
   return internal ? { ok: true, url: `https://t.me/c/${internal}/${threadId}` } : { ok: false, reason: 'chat-not-linkable' };
 }
 
+/** A notice still goes out when a session has no topic or its address cannot be read. */
+export function withNoticeConversation(text: string, resolve: () => {
+  chatId?: string | number | null;
+  issuesChatId?: string | number | null;
+  topicId?: number | null;
+  messageId?: string;
+}): string {
+  try {
+    const { topicId, messageId, chatId, issuesChatId } = resolve();
+    const chats = { chatId, issuesChatId };
+    if (topicId == null) return text;
+    const message = messageId && telegramMessageLink({ ...chats, topicId, messageId });
+    const link = message && message.ok ? message : telegramTopicLink({ ...chats, topicId });
+    return link.ok ? `${text}\n${link.url}` : text;
+  } catch { return text; } // @silent-fallback-ok — the original notice still goes out
+}
+
 /** Does a link open a Telegram conversation (and not a page of the console)? */
 export function opensTelegramConversation(url: string | null | undefined): boolean {
   return /^https:\/\/t\.me\/c\/\d+\/\d+$/.test(url ?? '');
