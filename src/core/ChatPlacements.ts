@@ -27,8 +27,9 @@ export type PlacementSkip =
   | 'not-visible' | 'parent-not-in-a-project' | 'parent-needed' | 'loop' | 'twice' | 'changed-meanwhile' | 'not-written';
 export type PlacementOutcome = { chat: string; result: 'placed' | 'would-place' | 'taken-back' } | { chat: string; result: 'skipped'; reason: PlacementSkip };
 export type PlacementBlock =
-  | 'chief-of-staff-off' | 'not-this-machine' | 'history-unreadable' | 'projects-unreadable' | 'owner-changes-unreadable' | 'visibility-unreadable' | 'waiting-for-machines';
-export type PlacementResult = { ok: true; rows: PlacementOutcome[] } | { ok: false; reason: PlacementBlock; waitingOn?: string[] };
+  | 'chief-of-staff-off' | 'not-this-machine' | 'history-unreadable' | 'projects-unreadable' | 'owner-changes-unreadable' | 'visibility-unreadable' | 'machines-unreadable';
+/** `olderMachines` names the machines that answer now and do not know placements yet: they show the chat there, and read the record in full after their update. */
+export type PlacementResult = { ok: true; rows: PlacementOutcome[]; olderMachines?: string[] } | { ok: false; reason: PlacementBlock };
 
 /** A strict read of the request: null when any row is malformed, so a batch is never placed in part by mistake. */
 export function parsePlacementRows(raw: unknown, now = Date.now()): PlacementRow[] | null {
@@ -148,11 +149,11 @@ export class ChatPlacements {
     return next;
   }
 
-  private async read(): Promise<PlacementPlanInput | Extract<PlacementResult, { ok: false }>> {
+  private async read(): Promise<(PlacementPlanInput & { olderMachines: string[] }) | Extract<PlacementResult, { ok: false }>> {
     if (!this.d.enabled()) return { ok: false, reason: 'chief-of-staff-off' };
     if (!this.d.holdsLease()) return { ok: false, reason: 'not-this-machine' };
-    const missing = this.server?.machinesWithout() ?? null;
-    if (!missing || missing.length) return { ok: false, reason: 'waiting-for-machines', ...(missing ? { waitingOn: missing } : {}) };
+    const olderMachines = this.server?.machinesWithout() ?? null;
+    if (!olderMachines) return { ok: false, reason: 'machines-unreadable' };
     const ownerChoices = await this.server!.ownerChoices();
     if (!ownerChoices) return { ok: false, reason: 'owner-changes-unreadable' };
     const union = this.d.loadComplete();
@@ -161,7 +162,7 @@ export class ChatPlacements {
     if (!registry || !projectParents) return { ok: false, reason: 'projects-unreadable' };
     const projects = new Set(registry);
     for (const [key, b] of foldBindingState(union)) if (b.binding && b.confirmed && !b.closed) projects.add(key);
-    return { history: treeWinners(union), projects, projectParents, root: this.d.root(), ownerChoices, mayShow: (chat) => this.server!.mayShow(chat) };
+    return { olderMachines, history: treeWinners(union), projects, projectParents, root: this.d.root(), ownerChoices, mayShow: (chat) => this.server!.mayShow(chat) };
   }
 
   /** Which chats an answer may name; null when that cannot be read. A chat whose own check fails is not named. */
@@ -206,7 +207,7 @@ export class ChatPlacements {
         done.set(row.chat, ok ? { chat: row.chat, result: preview ? 'would-place' : 'placed' } : { chat: row.chat, result: 'skipped', reason: 'not-written' });
       }
       const out = rows.map((r): PlacementOutcome => done.get(r.chat) ?? { chat: r.chat, result: 'skipped', reason: plan.skipped.get(r.chat)! });
-      return { ok: true, rows: preview ? out : await this.settled(out) };
+      return { ok: true, rows: preview ? out : await this.settled(out), ...(input.olderMachines.length ? { olderMachines: input.olderMachines } : {}) };
     });
   }
 

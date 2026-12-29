@@ -91,13 +91,13 @@ describe('ChatPlacements', () => {
     expect(said(await here.placements.place('orchard', [row(CHILD)], false))).toEqual(['owner-decided']);
   });
 
-  it('writes nothing while something it needs cannot be read, a machine is too old, or an owner change waits', async () => {
+  it('writes nothing while something it needs cannot be read or an owner change waits', async () => {
     const rows = [row('telegram:1')];
     for (const [server, answer] of [
       [{ ownerChoices: async () => null }, 'owner-changes-unreadable'],
       [{ registryProjects: () => null }, 'projects-unreadable'],
       [{ projectParents: () => null }, 'projects-unreadable'],
-      [{ machinesWithout: () => null }, 'waiting-for-machines'],
+      [{ machinesWithout: () => null }, 'machines-unreadable'],
       [{ mayShow: () => { throw new Error('unreadable'); } }, 'visibility-unreadable'],
       [{ ownerChoices: async () => new Set(['telegram:1']) }, ['owner-change-waiting']],
     ] as Array<[Partial<ChatPlacementsServer>, unknown]>) {
@@ -105,10 +105,17 @@ describe('ChatPlacements', () => {
       expect(said(await m.placements.place('garden', rows, false))).toEqual(answer);
       expect(m.own).toHaveLength(0);
     }
-    expect(await machine('m_a', { machinesWithout: () => ['Attic computer'] }).placements.place('garden', rows, false)).toEqual({ ok: false, reason: 'waiting-for-machines', waitingOn: ['Attic computer'] });
-    expect(said(await machine('m_a', {}, false).placements.place('garden', rows, false))).toBe('not-this-machine');
+    // Only the machine that leads places. So an older machine that leads means: nothing is placed.
+    expect(said(await machine('m_a', { machinesWithout: () => ['Attic computer'] }, false).placements.place('garden', rows, false))).toBe('not-this-machine');
     const broken = machine('m_a'); broken.breakRead();
     expect(said(await broken.placements.place('garden', rows, false))).toBe('history-unreadable');
+  });
+
+  it('places also while a machine is too old to know placements, and names that machine', async () => {
+    const m = machine('m_a', { machinesWithout: () => ['Attic computer'] }), rows = [row('telegram:1')];
+    for (const [preview, result] of [[true, 'would-place'], [false, 'placed']] as const)
+      expect(await m.placements.place('garden', rows, preview)).toEqual({ ok: true, rows: [{ chat: 'telegram:1', result }], olderMachines: ['Attic computer'] });
+    expect(m.tree().get('telegram:1')).toMatchObject({ parentConversationKey: PROJECT, importBatch: 'garden' });
   });
 
   it('never writes over a place the owner chose or removed', async () => {
