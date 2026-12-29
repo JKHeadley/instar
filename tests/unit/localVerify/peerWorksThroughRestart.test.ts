@@ -139,6 +139,7 @@ function fakePeer() {
   const received = new Map<string, PeerRunRequest>();
   let status: PeerStatus | null = { inFlight: null, verifierVersion: '1.0.0', policyHash: POLICY, slotBusy: false, signerKeyHash: PEER_KEY_HASH };
   let resultFor: (id: string) => PeerResult | null = () => ({ state: 'running' });
+  let cancelAnswer: () => Promise<boolean> = async () => true;
   const client: PeerClient = {
     status: async () => { calls.push({ kind: 'status' }); return status; },
     run: async (_p, req) => { calls.push({ kind: 'run', arg: req }); received.set(req.attemptId, JSON.parse(JSON.stringify(req))); return { ok: true, attemptId: req.attemptId }; },
@@ -150,12 +151,13 @@ function fakePeer() {
       const digest = requestDigest(req);
       return { ...r, requestDigest: digest, sig: signPeerResult(peerSigner(), { record: r.record, run: r.run, requestDigest: digest }) };
     },
-    cancel: async (_p, id) => { calls.push({ kind: 'cancel', arg: id }); },
+    cancel: async (_p, id) => { calls.push({ kind: 'cancel', arg: id }); return cancelAnswer(); },
   };
   return {
     client, calls,
     setStatus: (s: PeerStatus | null) => { status = s; },
     setResult: (f: typeof resultFor) => { resultFor = f; },
+    setCancel: (f: typeof cancelAnswer) => { cancelAnswer = f; },
     prime: (req: PeerRunRequest) => { received.set(req.attemptId, JSON.parse(JSON.stringify(req))); },
     runs: () => calls.filter((c) => c.kind === 'run').map((c) => c.arg as PeerRunRequest),
     cancels: () => calls.filter((c) => c.kind === 'cancel').map((c) => c.arg as string),
@@ -835,6 +837,81 @@ describe('C: a peer attempt survives this coordinator\'s own restart', () => {
       expect(entry()).toBeUndefined();
       c2.svc.shutdown();
     });
+
+    describe('that its machine no longer knows', () => {
+      const unknown = () => ({ state: 'unknown' }) as PeerResult;
+      const strikes = (c: { svc: unknown }) => (c.svc as { peerHealth: Map<string, { consecutiveFailures: number }> }).peerHealth.get('peer1')?.consecutiveFailures ?? 0;
+      const idle = { inFlight: null, verifierVersion: '1.0.0', policyHash: POLICY, slotBusy: false, signerKeyHash: PEER_KEY_HASH };
+      async function forgotten(edit?: (remote: RemoteMarker) => void) {
+        const k = await kept({ edit });
+        k.c2.advance(10 * 60_000);
+        k.c2.peer.setResult(unknown);
+        return k;
+      }
+
+      it.each([
+        ['an ordinary run', undefined],
+        ['a run that was asked to stop', (r: RemoteMarker) => { r.staleRetiring = sha('d'); }],
+      ])('%s waits anew once the machine said so twice, without a strike, and a late result is not taken in', async (_name, edit) => {
+        const { c2, req, round, entry } = await forgotten(edit);
+        await round();
+        expect(reserved(c2)?.attemptId).toBe(req.attemptId);
+        await round();
+        expect(reserved(c2)).toBeUndefined();
+        expect(entry()).toBeDefined();
+        expect(c2.peer.cancels()).toEqual([req.attemptId]);
+        expect(c2.audits('peer-attempt-abandoned')).toEqual([expect.objectContaining({ reason: 'unknown-attempt' })]);
+        expect(strikes(c2)).toBe(0);
+        c2.peer.setResult(() => ({ state: 'done', record: peerRecord(req) }));
+        await round();
+        expect(c2.svc.getRecord(2, req.headSha, 'main')).toBeNull();
+        c2.svc.shutdown();
+      });
+
+      it('counts from the start again after a round without an answer', async () => {
+        const { c2, req, round } = await forgotten();
+        await round();
+        c2.peer.setResult(() => null);
+        await round();
+        c2.peer.setResult(unknown);
+        await round();
+        expect(reserved(c2)?.attemptId).toBe(req.attemptId);
+        await round();
+        expect(reserved(c2)).toBeUndefined();
+        c2.svc.shutdown();
+      });
+
+      it.each([
+        ['refuses the cancellation', { cancel: async () => false }],
+        ['does not answer the cancellation', { cancel: async () => { throw new Error('no answer'); } }],
+        ['has another run in the place', { status: { ...idle, slotBusy: true, inFlight: { attemptId: 'e'.repeat(32), pr: 9, headSha: sha('e') } } as unknown as PeerStatus }],
+        ['does not say whether the place is empty', { status: null }],
+      ] as Array<[string, { cancel?: () => Promise<boolean>; status?: PeerStatus | null }]>)('keeps the place while the machine %s, and frees it afterwards', async (_name, o) => {
+        const { c2, req, round } = await forgotten();
+        if (o.cancel) c2.peer.setCancel(o.cancel);
+        if (o.status !== undefined) c2.peer.setStatus(o.status);
+        for (let i = 0; i < 4; i++) await round();
+        expect(reserved(c2)?.attemptId).toBe(req.attemptId);
+        expect(c2.peer.runs()).toEqual([]);
+        c2.peer.setCancel(async () => true);
+        c2.peer.setStatus(idle);
+        await round();
+        expect(reserved(c2)).toBeUndefined();
+        c2.svc.shutdown();
+      });
+
+      it('is still given up when this server restarts between the two answers', async () => {
+        const { c2, req, round } = await forgotten();
+        await round();
+        expect(reserved(c2)?.attemptId).toBe(req.attemptId);
+        c2.svc.shutdown();
+        const c3 = await restarted(c2, { epoch: 7, verifierVersion: '2.0.0' });
+        c3.peer.setResult(unknown);
+        for (let i = 0; i < 2; i++) { c3.advance(PEER_LIMITS.pollMs); await c3.svc.tick(); await c3.flush(); }
+        expect(reserved(c3)).toBeUndefined();
+        c3.svc.shutdown();
+      });
+    });
   });
 
   it('only lease-changed:verifier refunds: holding-broken and entry-moved spend the attempt', async () => {
@@ -1147,6 +1224,8 @@ describe('with queue controls: hold and front on the pause path, and a hold on a
     expect(reserved(c2)?.adoptedEpoch).toBe(8);
     c2.peer.setResult(() => ({ state: 'unknown' })); // the peer no longer knows the attempt
     c2.advance(3 * MIN);
+    await c2.svc.tick();
+    c2.advance(MIN);
     await c2.svc.tick();
     await c2.runTimers();
     expect(c2.audits('peer-attempt-abandoned')).toHaveLength(1);

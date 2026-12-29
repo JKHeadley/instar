@@ -232,6 +232,7 @@ describe('front: the mark ends at a result, not at a start', () => {
     expect(h.peer.runs().map((r) => r.pr)).toEqual([3]); // not PR 1, which queued first
     expect(fronted(h)).toEqual([3]); // a reservation is not a result
     h.peer.setResult(() => ({ state: 'unknown' })); // the peer restarted and lost the attempt
+    await h.svc.tick();
     h.advance(3 * MIN);
     await h.svc.tick();
     await h.runTimers();
