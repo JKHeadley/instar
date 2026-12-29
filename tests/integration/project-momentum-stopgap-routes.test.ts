@@ -20,11 +20,12 @@ const node: MomentumUnionEntry = { origin: 'm1', data: { recordType: 'milestone-
 const fresh = (verdict: string): MomentumUnionEntry => ({ origin: 'm1', data: { recordType: 'momentum-freshness', writerRole: 'server', conversationKey: KEY, recordKey: 'f', op: 'put', hlc: { physical: NOW - 5 * MIN, logical: 0, node: 'm1' }, body: { conversationKey: KEY, at: NOW - 5 * MIN, lastTurnEndAt: NOW - 20 * MIN, verdict, stalledNodes: ['n1'], nextAssessmentAt: NOW - MIN } } });
 const heartbeat: MomentumUnionEntry = { origin: 'm1', data: { recordType: 'momentum-state', writerRole: 'server', conversationKey: 'momentum:agent', recordKey: 'h', op: 'put', hlc: { physical: NOW - 2 * MIN, logical: 0, node: 'm1' }, body: { kind: 'heartbeat', at: new Date(NOW - 2 * MIN).toISOString(), passComplete: true } } };
 
-function app(opts: { enabled?: boolean; ready?: boolean; entries?: MomentumUnionEntry[]; complete?: boolean; turnState?: 'running' | 'idle' | 'unknown'; applied?: WakeRequestPlan[]; applyOutcome?: string; paused?: boolean | 'throws' }) {
+function app(opts: { watch?: import('../../src/server/projectMomentumStopgapRoutes.js').StopgapRouteDeps['watch']; enabled?: boolean; ready?: boolean; entries?: MomentumUnionEntry[]; complete?: boolean; turnState?: 'running' | 'idle' | 'unknown'; applied?: WakeRequestPlan[]; applyOutcome?: string; paused?: boolean | 'throws' }) {
   const a = express();
   a.use(express.json());
   const router = express.Router();
   mountProjectMomentumStopgapRoutes(router, {
+    watch: opts.watch,
     enabled: () => opts.enabled ?? true,
     ready: () => opts.ready ?? true,
     bearerOk: (req) => req.header('authorization') === `Bearer ${TOKEN}`,
@@ -132,3 +133,89 @@ describe('priority register route', () => {
   });
 });
 
+
+it('protects coverage and prefers the active node without enrolling or waking shared projects', async () => {
+  const shared = 'telegram:711';
+  const topic = (conversationKey: string) => ({ conversationKey, title: 'Garden' });
+  const entry = { goal: 'Harvest', goalOrigin: 'proposed-by-us', origin: 'yours', steps: [{ words: 'Pick', due: null }] };
+  let reads = 0;
+  const applied: WakeRequestPlan[] = [];
+  const a = app({ entries: [node, fresh('stalled'), heartbeat], applied, watch: {
+    visible: id => id !== 719,
+    registry: () => ({ topics: [topic(KEY), topic(shared), topic('telegram:719')], couldNotCheck: [] }),
+    milestones: async () => {
+      reads++;
+      return { schemaVersion: 1, projects: { [KEY]: entry, [shared]: entry, 'telegram:719': { ...entry, goal: 'Hidden' } } };
+    },
+    measurement: () => undefined,
+  } });
+  const url = '/work/projects/momentum/coverage';
+  expect((await request(a).get(url)).status).toBe(401);
+  expect(reads).toBe(0);
+  const c = (await request(a).get(url).set(auth)).body;
+  expect(c.watch).toMatchObject({ watched: 2, missing: 0, projects: [
+    { key: KEY, source: 'native', step: { nodeId: 'n1' }, lastAssessmentAt: NOW - 5 * MIN },
+    { key: shared, source: 'shared', step: { words: 'Pick', origin: 'yours' } },
+  ] });
+  expect(c.watch.projects[0].step).not.toHaveProperty('origin');
+  expect(JSON.stringify(c)).not.toMatch(/Hidden|telegram:719/);
+  expect(c.projects).toEqual([{ key: KEY, nextAssessmentAt: NOW - MIN, overdueMs: MIN }]);
+  expect(c.heartbeatAgeMs).toBe(2 * MIN);
+  expect((await request(a).get('/work/projects/momentum/enrolled').set(auth)).body.keys).toEqual([KEY]);
+  expect(reads).toBe(1);
+  expect(applied).toEqual([]);
+});
+
+it('retains native coverage when shared milestones cannot be read', async () => {
+  const a = app({ entries: [node], watch: {
+    visible: id => id !== 719,
+    registry: () => ({ topics: [KEY, 'telegram:716'].map(conversationKey => ({ conversationKey, title: null })), couldNotCheck: [] }),
+    milestones: async () => { throw Error('file unavailable'); }, measurement: () => undefined,
+  } });
+  const c = (await request(a).get('/work/projects/momentum/coverage').set(auth)).body;
+  expect(c.watch).toMatchObject({ watched: 1, missing: null, couldNotCheck: ['the shared milestones'],
+    projects: [{ source: 'native' }, { source: 'unreadable' }] });
+});
+
+it('keeps an earlier native assessment off the shared step after the last node finishes', async () => {
+  const { acceptanceHash, validateNodeRevision } = await import('../../src/core/ProjectMomentumRecords.js');
+  const done = { origin: node.origin, data: { ...node.data, recordType: 'done-judgment', writerRole: 'judge', recordKey: 'finished',
+    body: { nodeId: 'n1', kind: 'done', verdict: 'done', acceptanceHash: acceptanceHash(validateNodeRevision(node.data.body)) } } };
+  const a = app({ entries: [node, fresh('stalled'), done], watch: {
+    visible: () => true,
+    registry: () => ({ topics: [{ conversationKey: KEY, title: null }], couldNotCheck: [] }),
+    milestones: async () => ({ schemaVersion: 1, projects: { [KEY]: { origin: 'yours', steps: [{ words: 'Pick' }] } } }),
+    measurement: () => undefined,
+  } });
+  const c = (await request(a).get('/work/projects/momentum/coverage').set(auth)).body;
+  expect(c.watch).toHaveProperty('projects');
+  expect(c.watch.projects[0]).toMatchObject({ source: 'shared', lastAssessmentAt: null });
+  expect(c.projects[0].nextAssessmentAt).toBe(NOW - MIN);
+});
+
+it('only folds earlier topics into visible active homes and preserves pending decisions', async () => {
+  const topic = (id: number) => ({ conversationKey: 'telegram:' + id, title: null });
+  const a = app({ watch: {
+    registry: () => ({ topics: [...[721, 722, 723, 724, 725, 728].map(topic), { ...topic(727), paused: { at: null } }], couldNotCheck: [],
+      partOf: new Map([['telegram:721', 'telegram:722'], ['telegram:723', 'telegram:724'], ['telegram:725', 'telegram:727'], ['telegram:728', 'telegram:722']]) }),
+    tracked: () => [],
+    boardFor: () => ({ status: 200, body: { lanes: [{ lane: 'waiting-on-you', cards: [{ id: 'harvest', projectKey: 'telegram:728' }] }] } }),
+    visible: id => id !== 724, milestones: async () => ({ schemaVersion: 1, projects: {} }), measurement: () => undefined,
+  } });
+  const c = (await request(a).get('/work/projects/momentum/coverage').set(auth)).body;
+  expect(c.watch).toHaveProperty('projects');
+  expect(c.watch.projects.map((p: { key: string }) => p.key)).toEqual(['telegram:722', 'telegram:723', 'telegram:725', 'telegram:728']);
+  expect(c.watch.missing).toBe(4);
+  expect(c.watch.couldNotCheck).toEqual([]);
+});
+
+it('withholds the entire watch when the audience cannot be established', async () => {
+  for (const visible of [undefined, () => undefined, () => { throw Error('unavailable'); }]) {
+    const a = app({ watch: {
+      registry: () => ({ topics: [{ conversationKey: KEY, title: null }], couldNotCheck: [] }),
+      visible: visible!, milestones: async () => ({ schemaVersion: 1, projects: {} }), measurement: () => undefined,
+    } });
+    const c = (await request(a).get('/work/projects/momentum/coverage').set(auth)).body;
+    expect(c.watch).toEqual({ watched: null, missing: null, projects: [], couldNotCheck: ['who can see the projects'] });
+  }
+});

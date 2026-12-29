@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-shared-project-milestones",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T06:16:42.245Z",
+  "artifactPath": "upgrades/side-effects/group-shared-project-milestones.md",
+  "artifactSha256": "ecc441de2efce4d1bd9697683c9f3da17f33dd651829fb2b8ea96d8658ced2a9",
+  "coveredFiles": [
+    "src/data/awareness/project-momentum.md",
+    "src/server/projectMomentumStopgapRoutes.ts",
+    "src/server/projectMomentumWatch.ts",
+    "src/server/routes.ts",
+    "tests/e2e/project-momentum-alive.test.ts",
+    "tests/integration/project-momentum-stopgap-routes.test.ts",
+    "tests/unit/project-momentum-watch.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This corrects what an existing reader shows using the same underlying records and adds no new action.",
+  "eli16Path": "upgrades/side-effects/shared-project-milestones.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-shared-project-milestones.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "427d847dc091615b126c14230df804850a8580d966c18d2452e6d0dd880c0488",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T06:16:42.673Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
