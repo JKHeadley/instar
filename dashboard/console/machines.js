@@ -16,7 +16,7 @@ const STATE_DOT = { ok: 'dot live', attn: 'dot attn', bad: 'dot bad', stale: 'do
 export async function renderMachines(main, ctx) {
   const { get } = ctx;
   firstPaint(main, el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: 'Capacity · Machines' }), el('h1', { class: 'page-title skeleton', text: 'Loading machines' })));
-  const [pool, health, guards, sessions, care, resources, attention, skew] = await Promise.all([get('/pool'), get('/health'), get('/guards'), get('/sessions?scope=pool', 8000), get('/machine-maintenance?scope=pool', 8000), get('/mobile/resources', 8000), get('/attention?scope=pool&status=OPEN', 8000), get(BREAKER_READ, 8000)]);
+  const [pool, health, guards, sessions, care, resources, attention, skew, disks] = await Promise.all([get('/pool'), get('/health'), get('/guards'), get('/sessions?scope=pool', 8000), get('/machine-maintenance?scope=pool', 8000), get('/mobile/resources', 8000), get('/attention?scope=pool&status=OPEN', 8000), get(BREAKER_READ, 8000), readDisks(get)]);
   // A machine whose automatic test-line repair stopped until someone acknowledges it: first on the page, with its one button.
   const wantAck = new URLSearchParams((location.hash.split('?')[1] || '')).get('ack');
   const found = openBreakers(skew, poolNames(pool));
@@ -50,7 +50,7 @@ export async function renderMachines(main, ctx) {
       reading ? el('span', { class: 'mc-evidence', text: usingWords(reading.line) }) : null,
       careFor(m) ? el('span', { class: 'mc-evidence', text: `Restart care: ${careFor(m)}` }) : null,
     );
-    card.addEventListener('click', () => openMachine(m, { get, health, guards, names, usage, reading }));
+    card.addEventListener('click', () => openMachine(m, { get, health, guards, names, usage, reading, disks }));
     return card;
   }));
   // A machine whose remote desktop lost its Mac permission: the problem and its one fix, first.
@@ -138,16 +138,136 @@ function rowsList(rows) {
     el('span', { class: 'row-end', text: r.end || '' }))));
 }
 
-async function openMachine(m, { get, health, guards, usage, reading }) {
+async function readDisks(get) {
+  try {
+    const result = await get('/disk-steward?scope=pool', 8000);
+    return result?.ok ? result.data : null;
+  } catch { return null; } // @silent-fallback-ok — the sheet shows no reading
+}
+
+function diskFor(m, disks) {
+  if (m.isSelf) return disks;
+  return Array.isArray(disks?.peers) ? disks.peers.find((peer) => peer?.machineId === m.id)?.status : null;
+}
+
+function gb(bytes) {
+  const value = bytes / 1_000_000_000;
+  return (value < 10 ? value.toFixed(1) : Math.round(value)) + ' GB';
+}
+
+function clearedRecently(run) {
+  const age = Date.now() - run?.at;
+  if (!run || run.dryRun || !Number.isFinite(run.bytesFreed) || run.bytesFreed <= 0 || !(age >= 0 && age < 86400000)) return '';
+  const hours = Math.floor(age / 3600000);
+  return `${gb(run.bytesFreed)} cleared ${hours ? hours + ' h ago' : 'less than an hour ago'}`;
+}
+
+function storageText(disk) {
+  const { freeBytes: free, totalBytes: total } = disk || {};
+  if (!disk?.measured || !Number.isFinite(free) || !Number.isFinite(total) || total <= 0 || free < 0 || free > total) return 'no reading';
+  const parts = [`${gb(free)} of ${gb(total)} free (${Math.round(free / total * 100)}%)`, clearedRecently(disk.prune?.lastRun)];
+  if (free < (disk.thresholds?.floor ?? Math.max(2 * 1024 ** 3, total * 0.05))) parts.push('uploads are refused until there is room');
+  return parts.filter(Boolean).join('; ');
+}
+
+function storageDetails(disk, project) {
+  const whole = disk?.wholeDisk;
+  const positive = (item) => Number.isFinite(item?.bytes) && item.bytes > 0;
+  const owners = Array.isArray(whole?.owners) ? whole.owners.filter(positive).map(o => ({ ...o })) : [];
+  const folders = Array.isArray(disk?.sizes?.folders) ? disk.sizes.folders.filter(positive) : [];
+  const items = [];
+  const own = typeof project === 'string' ? project : project?.name;
+  const unfinished = Array.isArray(whole?.unfinished) ? whole.unfinished : [];
+  const names = [];
+  const capital = (name) => name.charAt(0).toUpperCase() + name.slice(1);
+  let added = 0; // space given to a bar here, so the line for unopened space must not count it again
+  for (const path of unfinished) {
+    const agent = typeof path === 'string' && /^~\/\.instar\/agents\/([\p{L}\p{N}][\p{L}\p{N} _.-]{0,59})$/u.exec(path.replaceAll('\\', '/'))?.[1];
+    if (!agent) { if (!names.includes('another folder')) names.push('another folder'); continue; }
+    const known = owners.find(o => o.agent && o.owner === agent);
+    const saved = own?.toLowerCase() === agent.toLowerCase() ? folders.reduce((sum, f) => sum + f.bytes, 0) : 0;
+    const bytes = Math.max(known?.bytes || 0, saved);
+    added += bytes - (known?.bytes || 0);
+    if (known) known.bytes = bytes;
+    else if (bytes) owners.push({ agent: true, owner: agent, bytes });
+    names.push(capital(agent) + (bytes ? ', at least ' + storageAmount(bytes) : ''));
+  }
+  const hidden = owners.filter(o => !o.agent && o.owner?.startsWith('~/.'));
+  if (hidden.length > 1) {
+    hidden[0].bytes = hidden.reduce((sum, o) => sum + o.bytes, 0);
+    hidden[0].several = true;
+    for (const o of hidden.slice(1)) owners.splice(owners.indexOf(o), 1);
+  }
+  const top = (owners.length ? owners : folders).sort((a, b) => b.bytes - a.bytes).slice(0, 5);
+  const partial = owners.length ? whole.partial || whole.unfinished?.length : disk?.sizes?.partial;
+  if (!top.length) items.push(note('No reading yet of what takes the space.'));
+  else {
+    items.push(note(owners.length ? 'What takes the most space, of what was measured' : 'Only this agent’s own folders were measured.'));
+    items.push(note(measuredText(owners.length ? whole.at : disk.sizes.at)));
+    if (partial) items.push(note('Some folders are larger than shown.'));
+    for (const item of top) {
+      const raw = owners.length ? item.owner : item.name;
+      const name = typeof raw === 'string' ? raw.replace(/^~\//, '') : '';
+      const safe = /^[\p{L}\p{N}][\p{L}\p{N} _.-]{0,59}$/u.test(name);
+      const label = item.agent ? (safe ? 'Agent ' + capital(name) : 'Unnamed agent')
+        : safe ? name + ' folder' : owners.length ? (item.several ? 'Other home folders' : 'Other home folder') : 'Other agent folder';
+      items.push(el('div', {}, el('div', { text: label + ' · ' + storageAmount(item.bytes) }),
+        el('div', { class: 'meter', 'aria-hidden': 'true' },
+          el('span', { class: 'm-ok', style: 'width:' + (100 * item.bytes / top[0].bytes) + '%' }))));
+    }
+  }
+  if (names.length) items.push(note('Not fully measured: ' + names.join(' · ')));
+  if (top.length) items.push(note('Shared files count in each folder.'));
+  const notOpened = whole?.notOpenedBytes - added;
+  if (positive({ bytes: notOpened })) {
+    items.push(note((whole.partial ? 'Not opened or not measured: ' : 'Not opened: ') +
+      storageAmount(notOpened) + ' (system, apps, personal folders).'));
+  }
+  items.push(note(clearingDetail(disk?.prune?.lastRun)));
+  return items;
+}
+
+// Owners are measured only while space is low, so an old reading must say so.
+function measuredText(at) {
+  const hours = Number.isFinite(at) && at > 0 ? Math.floor((Date.now() - at) / 3600000) : -1;
+  if (hours < 0) return 'Time of measurement unknown.';
+  return 'Measured ' + (hours === 0 ? 'less than an hour ago' : hours < 48 ? hours + ' h ago' : Math.floor(hours / 24) + ' days ago') + '.';
+}
+
+function storageAmount(bytes) {
+  return bytes < 1e8 ? 'under 0.1 GB' : gb(bytes).replace('.0 GB', ' GB');
+}
+
+function clearingDetail(run) {
+  if (run?.dryRun) return 'The last check was a preview. Nothing was cleared by that check.';
+  if (!Number.isFinite(run?.bytesFreed) || run.bytesFreed < 0) return 'No reading for the last clearing.';
+  if (!run.bytesFreed) return 'Nothing was cleared on the last check.';
+  const labels = new Map([['npm-cache', 'downloaded packages'], ['derived-data', 'temporary app build files'],
+    ['context-archive', 'old packed work logs'], ['update-leftovers', 'old update downloads']]);
+  const kinds = Array.isArray(run.categories) ? run.categories.filter(c => c?.bytesFreed > 0)
+    .map(c => labels.get(c.category) || 'other temporary files') : [];
+  const hours = Number.isFinite(run.at) && run.at > 0 ? Math.floor((Date.now() - run.at) / 3600000) : -1;
+  const age = hours < 0 ? 'time unknown' : hours === 0 ? 'less than an hour ago' : hours < 48 ? hours + ' h ago' : Math.floor(hours / 24) + ' days ago';
+  return 'Cleared: ' + storageAmount(run.bytesFreed) + ', ' + age + (kinds.length ? ' · ' + [...new Set(kinds)].join(', ') : '');
+}
+
+async function openMachine(m, { get, health, guards, usage, reading, disks }) {
   const hw = m.hardware || {};
   const lines = [
+    { label: 'Storage', text: storageText(diskFor(m, disks)) },
     { label: 'State', text: `${m.label}${m.estimated ? ' (estimated from heartbeat age and load)' : ''}` },
     m.absence ? { label: 'Contact', text: m.absence } : { label: 'Last evidence', text: m.age || 'none since the agent last started' },
     { label: 'Load', text: typeof m.perCore === 'number' ? `${m.perCore.toFixed(2)} per core (${m.verdict})` : 'no reading' },
   ];
   if (hw.cpuModel) lines.push({ label: 'Hardware', text: `${hw.cpuModel}, ${hw.cpuCores} cores, ${Math.round((hw.totalMemBytes || 0) / 2 ** 30)} GB` });
   if (hw.instarVersion) lines.push({ label: 'Instar', text: hw.instarVersion });
-  const body = [block('How it’s doing', story(lines))];
+  const facts = story(lines);
+  const details = el('details', {}, el('summary', { text: lines[0].text }));
+  details.addEventListener('toggle', () => {
+    if (details.open && details.childElementCount === 1) details.append(...storageDetails(diskFor(m, disks), health?.data?.project));
+  });
+  facts.querySelector('dd').replaceChildren(details);
+  const body = [block('How it’s doing', facts)];
   if (!m.isSelf) {
     const ropes = ropesFor(m.id, health);
     body.push(block('Connections', ropes && ropes.some((r) => r.state === 'bad') ? askLink(`The connections to ${m.name} are failing`) : null, ropes === null ? note('Can’t tell: the connection checks did not answer.') : ropes.length ? rowsList(ropes.map((r) => ({ main: r.kind, sub: r.label, tone: r.state === 'ok' ? null : r.state }))) : note(`No connection checks recorded to ${m.name} yet.`)));

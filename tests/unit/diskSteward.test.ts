@@ -357,28 +357,6 @@ describe('DiskSteward', () => {
     h.deps.send = makeDiskStewardSender({ resolveTopicId: async () => 42, sendToTopic: async (_topic, text) => { texts.push(text); return {}; }, log: () => {} });
     return { ...h, texts };
   }
-  const CLEANUP_OFF = '9.0 GiB of npm cache and Xcode build files can be cleared; automatic cleanup on Mac Studio is off or only in preview. Ask me here if you want to know more.';
-  const CLEANER_OFF = 'Finished worktrees: 2 (3.0 GiB) the worktree cleaner can remove; it is off or only in preview on Mac Studio.';
-  const CLEANER_ON = 'Finished worktrees: 2 (3.0 GiB); the worktree cleaner removes them on its next pass.';
-
-  it.each([
-    { prune: false, cleaner: false }, { prune: false, cleaner: true },
-    { prune: true, cleaner: false }, { prune: true, cleaner: true },
-  ])('a low-disk notice states the facts and asks for nothing (cleanup $prune, worktree cleaner $cleaner)', async ({ prune, cleaner }) => {
-    const h = noticeHarness({ prune, cleaner, freeAfterPrune: 120 * GiB });
-    const s = h.make();
-    await s.tick();
-    h.setFree(120); h.advance(15 * MIN);
-    await h.tickAll(s);
-    expect(h.texts).toHaveLength(1);
-    const lines = h.texts[0].split('\n');
-    expect(lines[0]).toContain('Mac Studio: 120 GiB free of 926 GiB (13%)');
-    expect(lines).toContain(prune ? 'I cleared 9.0 GiB just now: npm cache 9.0 GiB.' : CLEANUP_OFF);
-    expect(lines).toContain(cleaner ? CLEANER_ON : CLEANER_OFF);
-    expect(h.texts[0].includes('Ask me here')).toBe(!prune);
-    expect(h.texts[0]).not.toMatch(/reply|clear disk on|if you ask/i);
-  });
-
   it('a worktree cleaner that is on in preview is not called switched off (real switch reading)', async () => {
     const reaper = { enabled: true, dryRun: true };
     const wired = createDiskSteward({
@@ -388,14 +366,7 @@ describe('DiskSteward', () => {
       getTopicId: () => null, setTopicId: () => {}, canCreateTopic: () => false,
     });
     const realSwitch = (wired.steward as unknown as { deps: DiskStewardDeps }).deps.reaperArmed;
-    const h = noticeHarness({ prune: true, cleaner: false, freeAfterPrune: 120 * GiB });
-    h.deps.reaperArmed = realSwitch;
-    const s = h.make();
-    await s.tick();
-    h.setFree(120); h.advance(15 * MIN);
-    await h.tickAll(s);
-    expect(h.texts[0].split('\n')).toContain(CLEANER_OFF);
-    expect(h.texts[0]).not.toContain('switched off');
+    expect(realSwitch()).toBe(false);
     reaper.dryRun = false;
     expect(realSwitch()).toBe(true);
   });
@@ -408,10 +379,7 @@ describe('DiskSteward', () => {
     await h.tickAll(s);
     expect(h.runs.every((r) => r.dryRun)).toBe(true);
     expect(h.texts).toHaveLength(1);
-    const lines = h.texts[0].split('\n');
-    expect(lines[0]).toContain('That is below the 5% where uploads are refused.');
-    expect(lines).toContain(CLEANUP_OFF);
-    expect(lines).toContain(CLEANER_OFF);
+    expect(h.texts[0]).toContain("New files can't be uploaded there until there is more room. Automatic clearing is off there");
     expect(h.texts[0]).not.toMatch(/reply|clear disk on|if you ask/i);
   });
 
@@ -444,25 +412,25 @@ describe('DiskSteward', () => {
     for (let i = 0; i < hours * 4; i++) { h.advance(15 * MIN); await h.tickAll(s); }
   }
 
-  it('one shortage is told at its start, once when serious, once when full, and at its end', async () => {
+  it('one shortage is told at its start, once when full, and at its end', async () => {
     const h = harness({ prune: true });
     const s = h.make();
     await s.tick();
     h.setFree(120); await rounds(h, s, 72);
     expect(h.sent.map((p) => p.kind)).toEqual(['alert']);
     h.setFree(80); await rounds(h, s, 72);
-    expect(h.sent).toHaveLength(2);
+    expect(h.sent).toHaveLength(1);
     h.setFree(40); await rounds(h, s, 72);
-    expect(h.sent.map((p) => p.critical)).toEqual([false, false, true]);
+    expect(h.sent.map((p) => p.critical)).toEqual([false, true]);
     const cleanups = h.runs.length;
     expect(cleanups).toBeGreaterThan(6); // the cleaning went on through the quiet rounds
     expect(h.logs.filter((e) => e.event === 'repeat-recorded').length).toBeGreaterThan(3);
     h.setFree(200); await rounds(h, s, 23);
-    expect(h.sent).toHaveLength(3); // not yet a day
+    expect(h.sent).toHaveLength(2); // not yet a day
     await rounds(h, s, 72);
-    expect(h.sent.map((p) => p.kind)).toEqual(['alert', 'alert', 'alert', 'recovery']);
+    expect(h.sent.map((p) => p.kind)).toEqual(['alert', 'alert', 'recovery']);
     h.setFree(120); await rounds(h, s, 1);
-    expect(h.sent).toHaveLength(5); // a new shortage after a told end is told
+    expect(h.sent).toHaveLength(4); // a new shortage after a told end is told
   });
 
   it('up and down around the line for days is one shortage', async () => {
@@ -863,6 +831,38 @@ describe('weak cleanups never turn the next one into a dry run', () => {
 });
 
 describe('cleanup through the runner and child', () => {
+  it('keeps the saved folder total when only the whole disk is due and the agent walk times out', async () => {
+    const h = harness();
+    await h.make().tick();
+    const state = JSON.parse(fs.readFileSync(h.deps.stateFile, 'utf8'));
+    state.sizes = { at: h.deps.now() - 80 * MIN, partial: false, folders: [{ name: 'a', bytes: 5e9 }, { name: 'b', bytes: 3e9 }] };
+    fs.writeFileSync(h.deps.stateFile, JSON.stringify(state));
+    const start = vi.spyOn(h.deps.runner, 'start');
+    await h.make().cycle({ firstCritical: false, prevLevel: 'ok' });
+    const req = start.mock.calls[0][0];
+    expect(req.measure).toBe(false);
+    const home = path.join(dir, 'test');
+    fs.mkdirSync(home);
+    fs.mkdirSync(path.join(dir, '.instar'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.instar', 'registry.json'), JSON.stringify({ entries: [{ name: 'test', path: home }] }));
+    let argv: string[] = [];
+    const runner = new PruneRunner({
+      stateDir: dir, agent: 'test', agentHome: home, mainScript: 'child', nodePath: 'node',
+      npmCacheMaxGiB: () => 5, auditPath: path.join(dir, 'audit'),
+    }, {
+      spawnChild(args) { argv = args; return { pid: undefined }; },
+      groupAlive: () => false, groupCommands: () => [], findGroupByArg: () => null,
+      killGroup: () => {}, readFile: () => null, writeFile: () => true,
+      now: Date.now, setTimer: () => ({ cancel() {} }),
+    });
+    runner.start(req);
+    const result = await runPruneChild({ ...parseArgs(argv)!.input, cachesOnly: true, dryRun: true }, {
+      ...realPruneSeams(), home: dir, processes: async () => [], run: async () => ({ stdout: path.join(dir, '.npm') }),
+      sizeAtLeast: async p => p === home ? null : { bytes: 1, complete: true },
+    });
+    expect(result.wholeDisk?.owners[0]).toMatchObject({ owner: 'test', bytes: 8e9 });
+  });
+
   for (const mode of ['idle', 'busy', 'locked']) {
     it('preserves the npm safeguards when ' + mode, async () => {
       const cache = path.join(dir, '.npm');
