@@ -37453,10 +37453,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             const heldNoticeGate = new originForwardMod.HeldNoticeGate({ now: Date.now });
             const raiseHeldItem = async (input: { topicId: number; holder: string | null; operationId: string; lastAttempt: string; reason: string;
               /** §4.2 — TRUE for a DIRECT-path hold, whose sealed record is owned by THIS machine and
-               * therefore cannot be forwarded. Such a hold is never retried: it waits for the serving
-               * lease to return and otherwise expires. Telling the operator it is 'retried on the
-               * recovery schedule' is false for this kind, and measurably so — of 152 direct-path holds
-               * observed on one agent, 0 were ever retried and 133 expired undelivered. */
+               * therefore cannot be forwarded. Recovery checks that this machine holds the lease
+               * again and hands stale replies back to the author. */
               awaitsLeaseReturn?: boolean }) => {
               const verdict = heldCollapser.record(input.topicId);
               const holderName = input.holder ? holderNickname(input.holder) : 'no machine currently holds the serving lease';
@@ -37469,7 +37467,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   summary: verdict.aggregate
                     ? `Replies for topics ${heldCollapser.topics().join(', ')} could not be forwarded to the lease holder (${holderName}). They are held durably and retried; see GET /telegram/origins/status → held.`
                     : input.awaitsLeaseReturn
-                      ? `My reply to ${topicRef(input.topicId)} could not be sent: this machine does not hold the serving lease (${holderName}). Its record is sealed to this machine, so it CANNOT be forwarded and is NOT retried — it can only be sent if the lease returns here, and otherwise expires undelivered.`
+                      ? `My reply to ${topicRef(input.topicId)} is waiting because this machine lost permission to send it. The reply is sealed to this machine and cannot be forwarded. I can retry it if the lease returns here within 30 minutes of writing it. After that I return it to the session for review.`
                       : `My reply to ${topicRef(input.topicId)} could not be forwarded to the lease holder (${holderName}): ${input.reason}. It is held durably (hold_reason: lease-not-held) and retried on the recovery schedule.`,
                   sourceContext: 'telegram-origin-forward-to-holder' }, { hubOnly: true });
               } catch (error) { heldAudit({ phase: 'item-failed', topicId: input.topicId, error: error instanceof Error ? error.message : String(error) }); }
@@ -37710,6 +37708,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 await clearHeldItemIfResolved(topicId);
                 await runtime.refreshHeldForward({ force: true });
               };
+              if (hasUsableBotToken) runtime.options.forwardLeaseRoute = () => originForwardMod.classifyLeaseRoute(forwardLease).kind;
               runtime.options.forwardRecovery = async (operation, row) => {
                 const outcome = await originForwardMod.recoverForwardedHold({
                 staleBound: { afterMs: originForwardMod.STALE_HELD_RELEASE_MS, retire: operationId => runtime.retireStale(operationId, 'held-lease') },

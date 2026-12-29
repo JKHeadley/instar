@@ -16,7 +16,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { generateClaudeMd } from '../../src/scaffold/templates.js';
 import { telegramOriginForwardAwareness } from '../../src/messaging/telegram-origin/OriginAwareness.js';
-import { HOLD_REASON_LEASE_NOT_HELD } from '../../src/messaging/telegram-origin/OriginForwardToHolder.js';
+import { HOLD_REASON_LEASE_NOT_HELD, UNRESOLVED_LEASE_HOLDER } from '../../src/messaging/telegram-origin/OriginForwardToHolder.js';
 import { fixtureOriginContentDedup } from '../helpers/originContentDedup.js';
 import { compileOriginWorker } from '../helpers/telegramOriginStore.js';
 
@@ -29,6 +29,51 @@ afterEach(async () => {
 }, 30_000);
 
 describe('forward-to-holder lifecycle (production init path)', () => {
+  it('a restarted origin picks up an unsettled forward on the first local lease tick', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'origin-forward-e2e-'));
+    cleanup.push(async () => { await SafeFsExecutor.safeRm(root, { recursive: true, force: true, operation: 'test:origin-forward-e2e:cleanup' }); });
+    const stateDir = path.join(root, '.instar'); await mkdir(path.join(stateDir, 'state'), { recursive: true });
+    const config = { projectDir: root, stateDir, projectName: 'echo', port: 0, authToken: 'fixture-auth',
+      messaging: [{ type: 'telegram', enabled: true, config: { token: '123:forward-fixture', chatId: '-100123', lifelineTopicId: 7848, messageOrigin: { forwardToHolder: { enabled: true } } } }] };
+    await writeFile(path.join(stateDir, 'config.json'), JSON.stringify(config));
+    // A STANDBY: it holds the bot token but not the serving lease.
+    const holdsLease = vi.fn(() => false);
+    const boot = await bootTelegramOrigin({ config: config as never, token: '123:forward-fixture', noticeOwner: true, workerUrl: worker,
+      holdsLease, isSessionLive: () => true, diagnoseUnknown: vi.fn(async () => undefined), onNoticeState: vi.fn() });
+    cleanup.push(() => boot.close());
+    boot.runtime.attachSendPolicy({ review: async () => ({ ok: true }), authorizeDispatch: () => ({ ok: true }), ...fixtureOriginContentDedup(stateDir) });
+    const service = boot.runtime.service;
+    await vi.waitFor(() => { service.options.display({ accountId: '123', chatId: '-100123', topicId: '42' }); }, { timeout: 20_000, interval: 100 });
+    const text = 'The example is ready.';
+    const operation = service.runAsUnboundAutomation('telegram-server', () => service.prepareBot({
+      method: 'sendMessage', accountId: '123', executionOwnerMachineId: UNRESOLVED_LEASE_HOLDER,
+      params: { chat_id: '-100123', message_thread_id: 42, text }, policyInput: service.currentSendPolicyInput(text),
+    }));
+    service.authorizeSendPolicyDispatch(operation.record);
+    await service.recordIntent(operation);
+    await service.admit(operation);
+    const operationId = operation.record.operationId;
+    await boot.runtime.store.recordOperationState({ operationId, state: 'held', holdReason: HOLD_REASON_LEASE_NOT_HELD,
+      holdDetail: { kind: 'forward-to-holder', lastAttempt: 'unsettled', machineId: null, topicId: 42, chatId: '-100123', text,
+        reason: 'lease-settling-no-holder', at: Date.now(), ladder: { attempts: 2, nextAt: null } } });
+    await boot.close(); cleanup.pop();
+    const again = await bootTelegramOrigin({ config: config as never, token: '123:forward-fixture', noticeOwner: true, workerUrl: worker,
+      holdsLease, isSessionLive: () => true, diagnoseUnknown: vi.fn(async () => undefined), onNoticeState: vi.fn() });
+    cleanup.push(() => again.close());
+    const received: string[] = [];
+    again.runtime.options.forwardLeaseRoute = () => holdsLease() ? 'self' : 'settling';
+    again.runtime.options.forwardRecovery = async (op) => {
+      received.push(op.record.operationId);
+      return 'retained';
+    };
+    await again.runtime.runForwardLadder();
+    expect(received).toEqual([]);
+    holdsLease.mockReturnValue(true);
+    await again.runtime.runForwardLadder();
+    await again.runtime.runForwardLadder();
+    expect(received).toEqual([operationId]);
+  }, 60_000);
+
   it('a standby boot exposes durable held forwards on /telegram/origins/status and /health (200, never 503) and names lease-not-held', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'origin-forward-e2e-'));
     cleanup.push(async () => { await SafeFsExecutor.safeRm(root, { recursive: true, force: true, operation: 'test:origin-forward-e2e:cleanup' }); });

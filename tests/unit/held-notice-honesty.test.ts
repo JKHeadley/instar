@@ -1,21 +1,5 @@
-/**
- * A held-reply notice must not promise a retry it will never perform.
- *
- * Two kinds of hold share one notice. A FORWARDED hold (handed to the lease
- * holder, handover failed) genuinely is retried. A DIRECT-PATH hold — sealed by
- * this machine before it discovered it does not hold the serving lease — cannot
- * be forwarded at all, because the sealed record is bound to the machine that
- * produced it. It is never retried; it waits for the lease and otherwise expires.
- *
- * Measured on one agent before this change: 152 direct-path operations, 0 ever
- * retried, 0 ever sent, 133 expired undelivered. Every one had produced a notice
- * saying it was "retried on the recovery schedule".
- *
- * The notice text is built inline at its call site, so these assertions are made
- * against the real source — the same approach the convergence-check tests take.
- * That verifies the wording and the wiring, not the runtime render; the honest
- * limit is stated rather than papered over.
- */
+/** Direct replies can resume only on their original machine. Forwarded replies
+ * use the existing recovery schedule. Check the wording at the actual call site. */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,14 +12,17 @@ const SRC = path.join(
 const source = fs.readFileSync(SRC, 'utf-8');
 
 describe('held-reply notice tells the truth about retrying', () => {
-  it('the direct-path branch says it is NOT retried', () => {
-    expect(source).toMatch(/awaitsLeaseReturn\s*\n?\s*\?[^]*?is NOT retried/);
+  it('explains the bounded retry and the handback when the lease stays away', () => {
+    const branch = source.split('input.awaitsLeaseReturn')[1].split('\n')[1];
+    expect(branch).toContain('retry it if the lease returns here within 30 minutes of writing it');
+    expect(branch).toContain('return it to the session for review');
+    expect(branch).not.toContain('is NOT retried');
   });
 
   it('the direct-path branch says it cannot be forwarded, and why', () => {
     const branch = source.slice(source.indexOf('input.awaitsLeaseReturn'));
     expect(branch).toMatch(/sealed to this machine/);
-    expect(branch).toMatch(/CANNOT be forwarded/);
+    expect(branch).toMatch(/cannot be forwarded/i);
   });
 
   it('the direct-path branch names the lease as the only way it can still be sent', () => {
@@ -50,9 +37,9 @@ describe('held-reply notice tells the truth about retrying', () => {
   it('the two branches are different text, not the same sentence twice', () => {
     const i = source.indexOf('input.awaitsLeaseReturn');
     const branch = source.slice(i, i + 1200);
-    const directSaysNotRetried = /is NOT retried/.test(branch);
+    const directNamesBound = /within 30 minutes of writing it/.test(branch);
     const forwardedSaysRetried = /retried on the recovery schedule/.test(branch);
-    expect(directSaysNotRetried && forwardedSaysRetried).toBe(true);
+    expect(directNamesBound && forwardedSaysRetried).toBe(true);
   });
 
   it('exactly one call site claims the direct path', () => {

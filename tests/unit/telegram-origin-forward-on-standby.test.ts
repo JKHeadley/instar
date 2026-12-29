@@ -525,6 +525,20 @@ describe('durable hold rows (OriginStoreBackend)', () => {
     expect(await store.listHeldOperations()).toHaveLength(0);
     expect(await store.markHoldExpiryReported({ operationId: b.operationId })).toBe(false);
   });
+  it('a returned lease wakes only an unattempted forward even with an exhausted ladder', async () => {
+    const store = await OriginStore.open({ stateDir: temporaryState(), agentId: 'echo' }, worker); stores.push(store);
+    for (const lastAttempt of ['unsettled', 'outcome-unknown', 'local-sent', 'refused']) {
+      const a = admission(lastAttempt, 1_000);
+      await store.admit(a);
+      await store.recordOperationState({ operationId: a.operationId, state: 'held', holdReason: 'lease-not-held',
+        holdDetail: { kind: 'forward-to-holder', lastAttempt, machineId: null, reason: 'lease-settling-self-unconfirmed',
+          ladder: { attempts: 2, nextAt: null } } });
+    }
+    expect(await store.heldForwardAdmissions({ now: 5_000, leaseRoute: 'peer' })).toHaveLength(0);
+    expect(await store.heldForwardAdmissions({ now: 5_000, leaseRoute: 'settling' })).toHaveLength(0);
+    const due = await store.heldForwardAdmissions({ now: 5_000, leaseRoute: 'self' });
+    expect(due.map(item => item.row.holdDetail?.lastAttempt)).toEqual(['unsettled']);
+  });
   it('heldForwardAdmissions lists only due ladder steps; supersedeOperation is terminal, linked, and refused once a child left queued', async () => {
     const store = await OriginStore.open({ stateDir: temporaryState(), agentId: 'echo' }, worker); stores.push(store);
     const a = admission('lad', 1_000); await store.admit(a);
