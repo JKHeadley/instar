@@ -1814,15 +1814,16 @@ class ChatsPage {
     if (!ids.length || (v.replyPreviewAt && now() - v.replyPreviewAt < 30_000)) return;
     v.replyPreviewBusy = true;
     v.replyPreviewAt = now();
-    v.replyPreviews.clear();
-    this.paintBubbles(v);
     const query = new URLSearchParams(ids.map(id => ['eventId', id]));
     const record = this.device.record;
     const current = () => v.live && record && this.sameActionDevice(record, this.device.record);
     try {
       this.spent();
       const response = await this.call('GET', this.sendPath(v.ref) + '/reply-previews?' + query, {}, current);
-      if (!current() || !response.ok || response.data?.conversationKey !== v.ref.id || !Array.isArray(response.data.messages)) return;
+      if (!current()) return;
+      // What was shown stays until an answer is here, so quotes do not flicker; an answer that names no quote takes it away.
+      v.replyPreviews.clear();
+      if (!response.ok || response.data?.conversationKey !== v.ref.id || !Array.isArray(response.data.messages)) { this.paintBubbles(v); return; }
       const requested = new Set(ids);
       for (const row of response.data.messages) {
         if (!requested.has(row?.eventId)) continue;
@@ -1895,7 +1896,7 @@ class ChatsPage {
     const pinId = this.canPin(v) ? pinIdOf(v.ref.kind, b) : null;
     if (this.isPinned(v, b)) meta.push(el('span', { class: 'chat-pinned-mark', text: 'Pinned' }));
     const actions = this.actionsFor(v, b);
-    const preview = b.reply && v.replyPreviews.get(b.eventId);
+    const preview = b.reply && (b.localQuote ? (b.reply.preview ? b.reply : null) : v.replyPreviews.get(b.eventId));
     if (actions?.emoji.length && b.reaction?.emoji) meta.push(el('span', { text: b.reaction.emoji, 'aria-label': `Your reaction: ${b.reaction.emoji}` }));
     if (pinId || actions?.reply || actions?.emoji.length || this.forwardChoices(v, b, actions).length) {
       const more = el('button', { class: 'btn-quiet chat-msg-menu', type: 'button', text: '⋯', 'aria-label': 'Message options' });
@@ -1906,7 +1907,7 @@ class ChatsPage {
       b.who ? el('div', { class: 'chat-who', text: b.who }) : null,
       b.forwarded ? el('p', { class: 'chat-muted', text: 'Forwarded message' }) : null,
       preview ? el('blockquote', { class: 'chat-reply-preview', text: [preview.senderName, preview.preview].filter(Boolean).join(' · ') })
-        : b.reply ? el('p', { class: 'chat-muted', text: 'Original message unavailable' }) : null,
+        : b.reply ? el('p', { class: 'chat-muted', text: b.reply.state === 'available' ? 'Reply to an earlier message' : 'Original message unavailable' }) : null,
       b.text ? messageTextNode(b.text) : null,
       b.attachments.length ? el('div', { class: 'chat-files' }, b.attachments.map((a) => this.attachmentNode(v, a))) : null,
       b.originLine ? el('div', { class: 'chat-origin-line', text: b.originLine }) : null,
@@ -2457,7 +2458,7 @@ class ChatsPage {
     };
     v.refreshQuestion = () => {
       if (!waiting) { refresh(); return; }
-      const { id, plan, original, files } = waiting;
+      const { id, plan, original, files, quoted } = waiting;
       const accepted = this.pendingSnapshot?.accepted;
       if (id && accepted?.entry.requestId === id && accepted.entry.ref === refString(v.ref)) waiting.data = accepted.data;
       const saved = this.pendingSnapshot?.entries.find(e => e.requestId === id);
@@ -2473,7 +2474,7 @@ class ChatsPage {
         waiting = null;
         retry = false;
         const unchanged = original === text.value && files.length === v.files.length && files.every((file, i) => v.files[i] === file);
-        if (unchanged) { text.value = ''; v.files = []; addFiles([]); }
+        if (unchanged) { text.value = ''; v.files = []; addFiles([]); if (v.replyTo === quoted) v.selectReply(null); }
         if (handled) { refresh(); return; }
         v.statusLine.textContent = 'Reply delivered.';
         if (unchanged && this.live && v.live && this.view === v && this.listView === 'inbox' &&
@@ -2533,12 +2534,7 @@ class ChatsPage {
       const body = originalText.trim();
       const files = v.files.slice();
       if (!body && !files.length) return;
-      // Quoted sends are not carried by the durable outbox yet (decision A, PR 3881): the Reply
-      // action stays dormant behind its capability, and a quote that is somehow selected keeps the draft.
-      if (v.replyTo) {
-        v.statusLine.textContent = 'Quoted reply is unavailable. You can keep your draft or remove the quote.';
-        return;
-      }
+      const quoted = v.replyTo || null;
       v.admitting = true; refresh();
       try {
         if (body && detectCredentialShape(body).detected) {
@@ -2546,15 +2542,16 @@ class ChatsPage {
           if (choice === 'drop') { location.hash = '#/people/secrets'; return; }
           if (choice !== 'send') return;
         }
-        const saved = await this.send(v, body, files, progress, box);
+        const saved = await this.send(v, body, files, quoted);
         if (!saved) return;
         if (plan) {
-          waiting = { plan, original: originalText, files, id: saved.entry?.requestId, data: saved.direct,
+          waiting = { plan, original: originalText, files, quoted, id: saved.entry?.requestId, data: saved.direct,
             note: 'Waiting for delivery. Your draft is here.' };
           v.refreshQuestion();
           return;
         }
         retry = false;
+        if (v.replyTo === quoted) v.selectReply(null);
         // A newer draft or attachment selection belongs to the person still typing.
         if (text.value === originalText) text.value = '';
         const queued = new Map();
@@ -2620,7 +2617,7 @@ class ChatsPage {
     try { return await this.outboxStart; }
     finally { this.outboxStart = null; }
   }
-  async send(v, text, files, progress, box) {
+  async send(v, text, files, quoted = null) {
     const record = this.device.record;
     let outbox;
     try { outbox = await this.ensureOutbox(); }
@@ -2636,7 +2633,7 @@ class ChatsPage {
     }
     const result = await outbox.submit({ record, status: this.status, ref: refString(v.ref), text, files,
       requestTime: this.device.clock.now(), slackHolder: v.ref.kind === 'slack' ? this.slackMachine(v.ref) : null,
-      mediaRef: mediaRefFor(v.ref, v.slackKey), isCurrent: () => this.live && v.live && outbox.active && signInFenceMatches(this.authFence) });
+      mediaRef: mediaRefFor(v.ref, v.slackKey), replyTo: quoted?.eventId || null, isCurrent: () => this.live && v.live && outbox.active && signInFenceMatches(this.authFence) });
     if (result.entry) {
       this.syncPending();
       this.scrollToEnd(v);
@@ -2670,7 +2667,8 @@ class ChatsPage {
       const deviceId = e.actor?.deviceId;
       const exact = v.ref.kind === 'app' && typeof deviceId === 'string' && deviceId && typeof e.requestId === 'string' && e.requestId
         ? appMessageIdFor(deviceId, e.requestId) : null;
-      list = mergeBubbles(list, [{ id: `local:${e.requestId}`, messageId: null, appCopyMessageId: exact, side: 'right', who: null, text: e.text,
+      const original = e.replyTo && v.list.find((b) => b.eventId === e.replyTo.eventId);
+      list = mergeBubbles(list, [{ id: `local:${e.requestId}`, ...(e.replyTo ? { reply: { state: 'available', eventId: e.replyTo.eventId, preview: (original?.text || '').slice(0, 180), senderName: original?.who || '' }, localQuote: true } : {}), messageId: null, appCopyMessageId: exact, side: 'right', who: null, text: e.text,
         at: new Date(e.firstSentAt).toISOString(), attachments: (e.files || []).map((f) => ({ sha256: '', filename: f.filename, size: f.size, blobType: 'application/octet-stream', display: 'file' })),
         // warning-exempt: the bubble has no control of its own; a held send is acted on with the Resume and Use text buttons in this page's saved-messages panel
         delivery: { label: e.phase === 'held' ? e.reason || 'Saved here — needs review' : 'Saved here — waiting for acceptance', tone: e.phase === 'held' ? 'attn' : 'plain' },
@@ -2697,6 +2695,7 @@ class ChatsPage {
       const ref = parseConversationRef(entry.ref);
       const open = el('a', { class: 'btn-quiet', href: hashFor(ref), text: 'Check conversation' });
       const actions = el('div', { class: 'chat-list-actions' }, open);
+      const quoteGone = Boolean(entry.replyTo) && entry.holdCode === 'refused'; // the text can still go without the quote
       const unsafe = ['stop', 'legacy', 'identity', 'expired', 'conflict', 'unknown', 'storage'].includes(entry.holdCode);
       if (!unsafe) {
         const resume = el('button', { class: 'btn-quiet', type: 'button', text: 'Resume original request' });
@@ -2709,7 +2708,7 @@ class ChatsPage {
         first.addEventListener('click', () => { void this.outbox.resume(entry, { bypassPredecessorIds: [predecessor.requestId] }); });
         actions.append(first);
       }
-      if (unsafe) {
+      if (unsafe || quoteGone) {
         const use = el('button', { class: 'btn-quiet', type: 'button', text: 'Use text in composer' });
         use.addEventListener('click', () => {
           const apply = () => {

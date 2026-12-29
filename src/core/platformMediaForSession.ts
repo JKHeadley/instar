@@ -30,6 +30,7 @@ import { PENDING_DELIVERY_TTL_MS } from './AppMediaReplicator.js';
 import { platformMediaMessageId, type AppEvent } from './AppConversationStore.js';
 import { canonicalConversationKey } from './appConversationText.js';
 import { displayName, type AppAttachment } from './appMediaTypes.js';
+import { quotedMessageLine, type QuotedMessage } from './quotedReply.js';
 import {
   escapeTypedPathTags, mediaIdOf, STORED_ELSEWHERE_LINE, stripFallbackSentences, takeLeadingLegacyTag,
   type InboundMediaLocal, type InboundMediaRef,
@@ -469,8 +470,11 @@ export function buildTelegramSessionText(
  * CMT-2681: put the agent's own earlier message (already bounded by the Telegram adapter) in front of
  * the session text, so the session answers the message the person replied to. Session text only:
  * the message content used for confirmations, commands and the stop check never carries it.
+ * A channel that knows the answered message itself hands it over as a `QuotedMessage`, whoever wrote it.
  */
-export function withRepliedAgentMessage(sessionText: string, replyToText: unknown): string {
+export function withRepliedAgentMessage(sessionText: string, replyToText: unknown, quoted?: QuotedMessage | null): string {
+  // A path tag inside an old message stays plain text: only the server's own file lines name a path.
+  if (quoted) return `${escapeTypedPathTags(quotedMessageLine(quoted))}\n${sessionText}`;
   return typeof replyToText === 'string' && replyToText
     ? `[replying to your earlier message: "${replyToText}"]\n${sessionText}`
     : sessionText;
