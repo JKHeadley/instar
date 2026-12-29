@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { MessagingToneGate } from '../../src/core/MessagingToneGate.js';
+import { resolveFrameworkTranscriptPath } from '../../src/core/FrameworkSessionStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { InstarConfig, IntelligenceProvider } from '../../src/core/types.js';
@@ -17,7 +18,7 @@ import { TopicOperatorStore } from '../../src/users/TopicOperatorStore.js';
 import { FakeEmbedder } from '../helpers/fakeEmbedder.js';
 
 describe('the look for an earlier answer is alive in AgentServer', () => {
-  let server: AgentServer; let home: string; let memory: TopicMemory; const sent: string[] = [];
+  let server: AgentServer; let home: string; let memory: TopicMemory; const sent: string[] = []; const running: unknown[] = [];
   beforeAll(async () => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'answered-alive-')); const stateDir = path.join(home, '.instar');
     fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true }); fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
@@ -36,7 +37,7 @@ describe('the look for an earlier answer is alive in AgentServer', () => {
     server = new AgentServer({
       conversationEmbedder: new FakeEmbedder(),
       config, state: new StateManager(stateDir), intelligence, topicMemory: memory, messagingToneGate: new MessagingToneGate(intelligence),
-      sessionManager: { listRunningSessions: () => [], getSession: () => null, clearInjectionTracker: () => {}, on: () => {} } as never,
+      sessionManager: { listRunningSessions: () => running, getSession: () => null, clearInjectionTracker: () => {}, on: () => {} } as never,
       telegram: { sendToTopic: async (topicId: number, text: string) => { sent.push(text); return { messageId: 900 + sent.length, topicId }; } } as never,
     });
     await server.start();
@@ -57,5 +58,18 @@ describe('the look for an earlier answer is alive in AgentServer', () => {
     expect(held.status).toBe(422); expect(held.body).toMatchObject({ notSent: true, rule: 'B28_ANSWERED_BEFORE' }); expect(held.body.issue).toContain('message 502');
     expect(sent).toEqual([]);
     expect((await reply('The garden lights are repaired.')).status).toBe(200); expect(sent).toEqual(['The garden lights are repaired.']);
+  });
+  it('hands an address back that the session was never given, and sends it once a tool result has named it', async () => {
+    const text = 'The seed list is at https://seeds.example.org/spring-list now.';
+    const id = '11111111-2222-4333-8444-555555555555'; vi.stubEnv('HOME', home);
+    const record = resolveFrameworkTranscriptPath({ framework: 'claude-code', sessionId: id, projectDir: home, homeDir: home });
+    fs.mkdirSync(path.dirname(record), { recursive: true }); fs.writeFileSync(record, `${JSON.stringify({ type: 'assistant', message: { content: text } })}\n`);
+    running.push({ id: 's1', tmuxSession: 'garden', telegramTopicId: 42, claudeSessionId: id, startedAt: new Date().toISOString() });
+    try {
+      const before = sent.length; const held = await reply(text);
+      expect(held.status).toBe(422); expect(held.body).toMatchObject({ notSent: true, rule: 'B31_UNSEEN_LINK' }); expect(sent).toHaveLength(before);
+      fs.appendFileSync(record, `${JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: text }] } })}\n`);
+      expect((await reply(text)).status).toBe(200); expect(sent).toHaveLength(before + 1);
+    } finally { running.length = 0; vi.unstubAllEnvs(); }
   });
 });
