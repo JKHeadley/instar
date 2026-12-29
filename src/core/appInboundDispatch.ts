@@ -21,6 +21,7 @@ import type { SessionChannelRegistry } from '../messaging/shared/SessionChannelR
 import type { AppConversationStore, BrowsedMessage } from './AppConversationStore.js';
 import { cleanConversationTitle } from './appConversationText.js';
 import { historyLine } from './appMediaTypes.js';
+import { FROM_WORK_CARD, ANSWER_PEOPLE, ANSWER_THERE } from '../messaging/shared/answerPeople.js';
 
 export interface AppDispatchInput {
   conversationKey: string;
@@ -204,7 +205,7 @@ export function createAppFollowUpInjector(deps: { sessions: Pick<AppDispatchSess
 }
 
 /** The session context: recent history and the relay instructions, written to a private file. */
-function writeContext(deps: AppInboundDispatchDeps, input: Pick<AppDispatchInput, 'conversationKey' | 'alias' | 'ownerName' | 'notes'> & { messageId: string | null }): { ctxPath: string; contextData: string; fileFor: (name: string) => string } {
+function writeContext(deps: AppInboundDispatchDeps, input: Pick<AppDispatchInput, 'conversationKey' | 'alias' | 'ownerName' | 'notes' | 'origin'> & { messageId: string | null }): { ctxPath: string; contextData: string; fileFor: (name: string) => string } {
     // Context: recent history from the conversation store (never a platform API).
     const history = deps.store.browseMessages(input.conversationKey, null, HISTORY).messages
       // A session serves every reader of its conversation, so it leaves out what any of them may not see.
@@ -232,7 +233,7 @@ function writeContext(deps: AppInboundDispatchDeps, input: Pick<AppDispatchInput
       if (history.some((m) => m.attachments)) lines.push('To open an earlier file, run: .instar/scripts/app-media-path <attachment id>');
       lines.push('');
     }
-    lines.push('CRITICAL: You MUST relay your response back to the app after responding.');
+    lines.push(`CRITICAL: ${input.origin === 'system' ? `${FROM_WORK_CARD} ` : ''}${ANSWER_PEOPLE} You MUST send it to the app yourself.`);
     lines.push('Use the relay script (write ONLY your reply text):');
     lines.push('');
     lines.push("cat <<'EOF' | .instar/scripts/app-reply.sh");
@@ -270,7 +271,7 @@ export function createAppInboundDispatch(deps: AppInboundDispatchDeps): AppInbou
     const channelKey = String(input.alias);
     const tag = appInjectionTag(input.alias, input.title, input.ownerName, input.originVerdict, input.originClient ?? 'phone', system);
     const { ctxPath, contextData, fileFor } = writeContext(deps, input);
-    const full = `${tag} ${input.text} (IMPORTANT: Read ${ctxPath} for conversation history and app relay instructions — you MUST relay your response back.)`;
+    const full = `${tag} ${input.text} (IMPORTANT: Read ${ctxPath} for conversation history and app relay instructions. ${system ? FROM_WORK_CARD : ANSWER_THERE})`;
     let bootstrap = full;
     if (full.length > 500) {
       const msgPath = fileFor(`msg-${input.alias}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}.txt`);

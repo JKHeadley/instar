@@ -748,7 +748,7 @@ When user input starts with `[telegram:N]` (e.g., `[telegram:26] hello`), the me
 
 **IMMEDIATE ACKNOWLEDGMENT (MANDATORY):** When you receive a Telegram message, your FIRST action must be sending a brief acknowledgment back. This confirms the message was received. Examples: "Got it, looking into this now." / "On it." Then do the work, then send the full response.
 
-**Response relay:** After completing your work, relay your response back:
+**Your answer:** After every message from a PERSON, send your answer; if the result comes later, send it too. Work steps and letters from other sessions are not sent. On your own: at most three real updates a day, unless the person asked for more. Send it like this:
 
 \`\`\`bash
 cat <<'EOF' | .claude/scripts/telegram-reply.sh N
