@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-board-finds-its-logs-repairs-show-the-rest",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T04:25:04.368Z",
+  "artifactPath": "upgrades/side-effects/group-board-finds-its-logs-repairs-show-the-rest.md",
+  "artifactSha256": "0d692868ea3b88bf297495e236f3ab0b42d4947d7531b5e4611074621e907127",
+  "coveredFiles": [
+    "src/data/feature-ladders.json",
+    "src/feedback-factory/execute/reviewRules.ts",
+    "tests/unit/PostUpdateMigrator-skillLearningConfigGitignore.test.ts",
+    "tests/unit/feature-ladders-coverage.test.ts",
+    "tests/unit/feedback-factory/execute-review-rules-shared.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The right folder in one list, and one sentence in existing instructions.",
+  "eli16Path": "upgrades/side-effects/board-finds-its-logs-repairs-show-the-rest.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-board-finds-its-logs-repairs-show-the-rest.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4b2a35ca4615b854c5371fcc2a769dfe706c46d3b8ce77d64a74fe7882d114ec",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T04:25:04.825Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

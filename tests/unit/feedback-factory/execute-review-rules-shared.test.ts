@@ -52,6 +52,14 @@ describe('shared independent-review rules', () => {
     expect(p.indexOf('Your change will be refused')).toBeLessThan(p.indexOf('Result file:'));
   });
 
+  it('a fix that stops something shows what does that work afterwards: the worker hears it and the reviewer asks for it', () => {
+    // A fix once took away a key press nobody had meant, and nobody asked what would free the session without it.
+    expect(worker(false)).toContain('Before you stop, remove or skip something the program does, look at what depends on it, also by accident.');
+    expect(buildExecutorReviewPrompt({ ...reviewBase, kind: 'fix' })).toMatch(/6\. \*\*Breakage\*\* .*shows what does that work afterwards or that nothing needs it/);
+    // A design draft stops nothing yet.
+    expect(reviewRuleLines('spec').join('\n')).not.toContain('does that work afterwards');
+  });
+
   it('a spec worker prompt gets the spec rule variant, never the fix one', () => {
     const p = worker(true);
     for (const ruleLine of reviewRuleLines('spec')) expect(p).toContain(ruleLine);
@@ -66,11 +74,11 @@ describe('shared independent-review rules', () => {
     expect(fix).toContain(`Refuse (SERIOUS ISSUES) when any of these holds:\n${reviewRuleLines('fix').join('\n')}\n\nMINOR ISSUES`);
     expect(spec).toContain(`Refuse (SERIOUS ISSUES) when any of these holds:\n${reviewRuleLines('spec').join('\n')}\n\nMINOR ISSUES`);
     // Captured from the reviewed 9276eeb77 package before merging the shared-rule extraction.
-    // This preserves the full reviewer prompt, including the six existing safety rules.
+    // This preserves the full reviewer prompt. The fix sum was taken again when the Breakage rule got its second half.
     expect(sha(fix)).toBe(FIX_PROMPT_SHA256);
     expect(sha(spec)).toBe(SPEC_PROMPT_SHA256);
   });
 });
 
-const FIX_PROMPT_SHA256 = '08f185b6f62699d29918a8c9d729ae6d8dc9ed4068bba8ac0a1e38faf8e049cb';
+const FIX_PROMPT_SHA256 = '9ed214f250f559e667b1b78e2f09ff7456ae04fd52d02c02d4b2c4b569ec31ad';
 const SPEC_PROMPT_SHA256 = '3fa5c5826c0478e4e8835deeb3dedbd7030894aa974960ab8465b323afc003d0';
