@@ -250,3 +250,81 @@ export function renderReoffer(kind: string, row: CatalogRow, opts: { linkBase: s
   ];
   return lines.join('\n');
 }
+
+/** Machine-local observations. Nothing here is a problem event, reservation or delivery. */
+type FeatureChange = NonNullable<CatalogRow['materialChanges']>[number]['kind'];
+type Change = FeatureChange | 'setup-available' | 'last-peer-lost' | 'second-provider-removed';
+type ReviewReason = 'matching-cost' | 'matching-privacy' | 'changed-need' | 'lost-alternative'
+  | 'mismatch' | 'unavailable' | 'explicit-shutdown' | 'reason-unspecified';
+export interface OfferWatch {
+  startedAt?: string;
+  displaced?: number;
+  gapAt?: string;
+  baseline: Record<string, { declinedAt: string; available: boolean; releaseThrough?: number; alternative: boolean | null }>;
+  reviews: Array<{ service: string; declinedAt: string; change: Change; reason: ReviewReason; changedAt: string; observedAt: string; wouldOffer: boolean }>;
+}
+
+export function parseOfferWatch(raw: string): OfferWatch | null {
+  try {
+    const data = JSON.parse(raw) as OfferWatch;
+    const date = (value: unknown) => typeof value === 'string' && Number.isFinite(ms(value));
+    const valid = data && date(data.startedAt) && Number.isSafeInteger(data.displaced) && data.displaced! >= 0
+      && (data.gapAt === undefined || date(data.gapAt))
+      && data.baseline && typeof data.baseline === 'object' && !Array.isArray(data.baseline)
+      && Object.values(data.baseline).every(b => date(b.declinedAt) && typeof b.available === 'boolean'
+        && (b.alternative === null || typeof b.alternative === 'boolean') && Number.isFinite(b.releaseThrough))
+      && Array.isArray(data.reviews) && data.reviews.every(r => date(r.declinedAt) && date(r.observedAt)
+        && date(r.changedAt) && typeof r.service === 'string' && typeof r.wouldOffer === 'boolean'
+        && ['lower-cost', 'less-data', 'new-capability', 'simpler-setup', 'setup-available', 'last-peer-lost', 'second-provider-removed'].includes(r.change)
+        && ['matching-cost', 'matching-privacy', 'changed-need', 'lost-alternative', 'mismatch', 'unavailable', 'explicit-shutdown', 'reason-unspecified'].includes(r.reason));
+    return valid ? data : null;
+  } catch { return null; } // @silent-fallback-ok — the caller preserves the damaged file before starting again
+}
+
+/** Only compare observed facts. An unknown reading cannot establish that a fallback disappeared. */
+export function reviewDeclines(previous: OfferWatch, catalog: readonly CatalogRow[], choice: ReofferFacts['choice'],
+  alternative: (service: string) => boolean | null, now: number): OfferWatch {
+  const baseline: OfferWatch['baseline'] = {};
+  const reviews = previous.reviews.slice();
+  const observedAt = new Date(now).toISOString();
+  for (const row of catalog) {
+    const no = choice(row.id);
+    if (no.choice !== 'no' || !no.at || !Number.isFinite(ms(no.at)) || ms(no.at) > now) continue;
+    const declinedAt = no.at;
+    const available = isServiceAvailable(row);
+    const old = previous.baseline[row.id];
+    const before = old?.declinedAt === declinedAt ? old : undefined;
+    const current = alternative(row.id);
+    const releaseThrough = before?.releaseThrough ?? ms(declinedAt);
+    const snapshot = { declinedAt, available, alternative: current ?? before?.alternative ?? null, releaseThrough };
+    baseline[row.id] = snapshot;
+    const record = (change: Change, changedAt: string) => {
+      if (reviews.some(r => r.service === row.id && r.declinedAt === declinedAt && r.change === change && r.changedAt === changedAt)) return;
+      // A price or privacy refusal needs a change to that specific term. Never infer consent.
+      const lost = change === 'last-peer-lost' || change === 'second-provider-removed';
+      const reason: ReviewReason = no.shutdown === 'authorized' ? 'explicit-shutdown'
+        : !available ? 'unavailable'
+        : !no.reason || no.reason === 'none' || no.reason === 'other' ? 'reason-unspecified'
+        : no.reason === 'cost' && change === 'lower-cost' ? 'matching-cost'
+        : no.reason === 'privacy' && change === 'less-data' ? 'matching-privacy'
+        : no.reason === 'have-another' && lost ? 'lost-alternative'
+        : no.reason === 'not-needed' && (lost || change === 'new-capability') ? 'changed-need'
+        : 'mismatch';
+      const wouldOffer = ['matching-cost', 'matching-privacy', 'changed-need', 'lost-alternative'].includes(reason);
+      reviews.push({ service: row.id, declinedAt, change, changedAt, observedAt, reason, wouldOffer });
+    };
+    for (const change of row.materialChanges ?? []) {
+      if (ms(change.at) > releaseThrough && ms(change.at) <= now) {
+        record(change.kind, change.at);
+        snapshot.releaseThrough = Math.max(snapshot.releaseThrough, ms(change.at));
+      }
+    }
+    if (before && !before.available && available) record('setup-available', observedAt);
+    if (before?.alternative && current === false) {
+      if (row.id === 'github-state-backup') record('last-peer-lost', observedAt);
+      if (row.id === 'second-ai-door') record('second-provider-removed', observedAt);
+    }
+  }
+  return { startedAt: previous.startedAt ?? observedAt, displaced: (previous.displaced ?? 0) + Math.max(0, reviews.length - 500),
+    gapAt: previous.gapAt, baseline, reviews: reviews.slice(-500) };
+}

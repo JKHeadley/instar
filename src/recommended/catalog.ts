@@ -31,6 +31,8 @@ export interface CatalogRow {
   drillTest?: string;
   /** The id of a live-proven setup recipe. A service with none is unavailable, so a yes can't be taken for it. */
   setupRecipe: string | null;
+  /** Only a material product change, dated at release. Copy edits never count. */
+  materialChanges?: readonly { at: string; kind: 'lower-cost' | 'less-data' | 'new-capability' | 'simpler-setup' }[];
   /** A way for the person to reach the agent (an address or a channel). Switching one off waits until another route works. */
   wayIn?: boolean;
 }
