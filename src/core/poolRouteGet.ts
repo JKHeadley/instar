@@ -51,6 +51,16 @@ const LIST_CURSOR = new RegExp(`^(?:${INSTANT})?[|](?:app:${APP_CONVERSATION_KEY
 const MESSAGE_CURSOR = new RegExp(`^${INSTANT},[a-zA-Z0-9_.:-]{1,80}$`);
 
 const ROUTES: readonly RouteRule[] = [
+  // A local page only. No recursive scope or acknowledgement travels on the signed read.
+  { path: /^\/notifications\/quiet$/, shapes: [{
+    required: { limit: /^(?:[1-9]|[1-9]\d|1\d\d|200)$/ },
+    optional: {
+      unread: /^(?:true|false)$/,
+      category: /^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$/,
+      topicId: /^-?[1-9]\d{0,15}$/,
+      before: new RegExp(`^${INSTANT}(?:[|][a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})?$`),
+    },
+  }] },
   { path: /^\/jobs$/, shapes: NONE },
   // The job list a machine keeps of each other machine for a takeover: names, times, on/off and limits, less than /jobs.
   // Its signature covers every field, so a redaction inside it makes the asker refuse it; it never goes in altered.
@@ -233,6 +243,12 @@ export function classifyPoolRouteGet(target: unknown): PoolRouteGetClass {
   if (target.length > 2048 || target.includes('#') || target.includes('\\')) return 'managed-refused';
   const query = q === -1 ? new Map<string, string>() : parseQuery(target.slice(q + 1));
   if (!query) return 'managed-refused';
+  if (pathPart === '/notifications/quiet') {
+    const topic = query.get('topicId');
+    if (topic !== undefined && !Number.isSafeInteger(Number(topic))) return 'managed-refused';
+    const before = query.get('before')?.split('|')[0];
+    if (before && (!Number.isFinite(Date.parse(before)) || new Date(before).toISOString() !== before)) return 'managed-refused';
+  }
   return rule.shapes.some((s) => fitsShape(query, s)) ? 'allowed' : 'managed-refused';
 }
 

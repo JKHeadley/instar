@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-cleaner-pace-and-paired-notices",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T08:46:26.432Z",
+  "artifactPath": "upgrades/side-effects/group-cleaner-pace-and-paired-notices.md",
+  "artifactSha256": "5b101c1e2ceb857ae7ee59af00ef6f468a13f4abaab7689f70cb82924842f7b3",
+  "coveredFiles": [
+    "dashboard/console/notifications.js",
+    "src/core/credentialSweepRunner.ts",
+    "src/core/poolRouteGet.ts",
+    "src/messaging/QuietNotificationStore.ts",
+    "src/server/notificationPoolRead.ts",
+    "tests/e2e/notification-preferences-alive.test.ts",
+    "tests/integration/pool-route-get-signed.test.ts",
+    "tests/unit/console-notifications-partial.test.ts",
+    "tests/unit/pool-route-get.test.ts",
+    "tests/unit/sec164-sweeper.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One window for an amount, and one way of asking.",
+  "eli16Path": "upgrades/side-effects/cleaner-pace-and-paired-notices.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-cleaner-pace-and-paired-notices.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "63eb9da6fcfdd43420b20edb723171568ecce772d9ac2b157ad8a82e19384e63",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-29T08:46:27.200Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
