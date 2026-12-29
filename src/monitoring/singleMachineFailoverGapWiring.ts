@@ -1,25 +1,16 @@
 /**
- * singleMachineFailoverGapWiring — the boot-wiring factory that builds the pure
- * SingleMachineFailoverGapDetector's injected deps from the real server managers.
+ * singleMachineFailoverGapWiring — builds the SingleMachineFailoverGapDetector from the real server managers.
  *
- * Kept in a SEPARATE module from the detector core (increment 1) so that branch
- * stays cleanly rebasable — the detector module has zero imports of real managers,
- * and this file is the only place the neutral `FailoverGapAttention` shape is
- * adapted into the real attention-queue input.
- *
- * The adaptation (the load-bearing mapping the wiring test pins):
+ * Kept apart from the detector so that module stays free of real managers. The one mapping the wiring test pins:
  *   FailoverGapAttention { title, body, priority:'high', dedupKey, source }
- *     → AttentionItemInput { id: dedupKey, title, summary: body,
- *                            category: 'monitoring', priority: 'HIGH',
- *                            sourceContext: source }
+ *     → { id: dedupKey, title, summary: body, category: 'monitoring', priority: 'HIGH', sourceContext: source }
  */
+import { readPeer, type TakeoverAdvert, type TakeoverPeer } from '../core/takeoverReadiness.js';
 import {
   SingleMachineFailoverGapDetector,
-  type SingleMachineFailoverGapDetectorDeps,
-  type FailoverGapAttention,
+  type FailoverGapItemState,
 } from './SingleMachineFailoverGapDetector.js';
 
-/** The attention-item input the real TelegramAdapter.createAttentionItem consumes. */
 export interface FailoverGapAttentionItemInput {
   id: string;
   title: string;
@@ -27,64 +18,68 @@ export interface FailoverGapAttentionItemInput {
   category: string;
   priority: 'URGENT' | 'HIGH' | 'NORMAL' | 'LOW';
   sourceContext?: string;
+  /** Sent also under quiet-by-default, unless the owner chose quiet. */
+  outage: true;
 }
 
-/** A minimal read over the machine-pool capacities (mirrors MachinePoolRegistry.getCapacities()). */
-export interface MachineCapacityView {
-  machineId: string;
-  online?: boolean;
+/** The part of the attention queue the detector needs. Null: this agent has none to write to. */
+export interface FailoverGapAttentionQueue {
+  get: (id: string) => { status: string; closedBy?: string } | undefined;
+  /** Stored and not sent yet. */
+  unsent: (id: string) => boolean;
+  /** Opens the item, or opens the same one again. Fire-and-forget. */
+  open: (item: FailoverGapAttentionItemInput) => void;
+  close: (id: string) => void;
 }
 
-/** Real-manager deps the factory maps into the detector's injected callbacks. */
 export interface SingleMachineFailoverGapWiringDeps {
-  /** Dark gate (the resolved config's `enabled`). */
   enabled: () => boolean;
-  /** Dry-run mode (the resolved config's `dryRun`). */
   dryRun: () => boolean;
-  /** Live capacities read (self + peers). Absent registry → treat as empty. */
-  getCapacities: () => MachineCapacityView[];
-  /** This machine's id (excluded from the online-peer count). */
+  leads: () => boolean;
+  /** Every machine of the pool, this one included. */
+  getCapacities: () => TakeoverPeer[];
   selfMachineId: () => string | null;
-  /** True when multiMachine is configured/enabled on this agent at all. */
-  multiMachineEnabled: () => boolean;
-  /** Count of active autonomous runs right now (the work that needs a failover target). */
-  getActiveAutonomousRunCount: () => number;
-  /** Adapter into the real attention queue (createAttentionItem — fire-and-forget). */
-  createAttentionItem: (item: FailoverGapAttentionItemInput) => void;
-  /** Optional structured audit sink (forwarded verbatim to the detector). */
+  /** What this machine says about itself. */
+  ownReadiness: () => TakeoverAdvert;
+  attention: () => FailoverGapAttentionQueue | null;
   audit?: (event: string, detail: Record<string, unknown>) => void;
 }
 
-/**
- * Build the injected deps from real managers and return the constructed detector.
- * The online-peer count is derived from live capacities (online AND not-self); the
- * gap mode (peer-offline vs not-configured) rides `multiMachineEnabled`.
- */
+function stateOf(queue: FailoverGapAttentionQueue | null, id: string): FailoverGapItemState {
+  if (!queue) return 'dismissed';
+  const row = queue.get(id);
+  if (!row) return 'none';
+  if (row.status !== 'DONE' && row.status !== 'WONT_DO') return 'open';
+  return row.closedBy === undefined || row.closedBy === 'operator' ? 'dismissed' : 'cleared';
+}
+
 export function makeSingleMachineFailoverGapDetector(
   deps: SingleMachineFailoverGapWiringDeps,
+  now: () => number = Date.now,
 ): SingleMachineFailoverGapDetector {
-  const injected: SingleMachineFailoverGapDetectorDeps = {
+  return new SingleMachineFailoverGapDetector({
     enabled: deps.enabled,
     dryRun: deps.dryRun,
-    getMeshMembership: () => {
+    leads: deps.leads,
+    selfName: () => deps.getCapacities().find((c) => c.machineId === deps.selfMachineId())?.nickname?.trim() || 'this computer',
+    selfLacks: () => deps.ownReadiness().lacks,
+    readOthers: () => {
       const self = deps.selfMachineId();
-      const onlinePeerCount = deps
-        .getCapacities()
-        .filter((c) => c.online === true && c.machineId !== self).length;
-      return { multiMachineEnabled: deps.multiMachineEnabled(), onlinePeerCount };
+      const { lacks } = deps.ownReadiness();
+      return deps.getCapacities().filter((c) => c.machineId !== self).map((c) => readPeer(c, now(), lacks));
     },
-    getActiveAutonomousRunCount: deps.getActiveAutonomousRunCount,
-    raiseAttention: (item: FailoverGapAttention) => {
-      deps.createAttentionItem({
-        id: item.dedupKey,
-        title: item.title,
-        summary: item.body,
-        category: 'monitoring',
-        priority: 'HIGH',
-        sourceContext: item.source,
-      });
-    },
+    itemState: (id) => stateOf(deps.attention(), id),
+    unsent: (id) => deps.attention()?.unsent(id) === true,
+    raiseAttention: (item) => deps.attention()?.open({
+      id: item.dedupKey,
+      title: item.title,
+      summary: item.body,
+      category: 'monitoring',
+      priority: 'HIGH',
+      sourceContext: item.source,
+      outage: true,
+    }),
+    closeAttention: (id) => deps.attention()?.close(id),
     audit: deps.audit,
-  };
-  return new SingleMachineFailoverGapDetector(injected);
+  }, now);
 }

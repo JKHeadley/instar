@@ -384,6 +384,11 @@ export class MultiMachineCoordinator extends EventEmitter {
   /** A condition that keeps this machine from taking the lease. It never gives one up. */
   setLeaseHold(hold: () => boolean): void { this.leaseHold = hold; }
 
+  /** Could this machine take the lead right now, as far as it depends on itself? */
+  get mayTakeLead(): boolean {
+    return !this.isLeaseObserveOnly && !this.leaseHold?.() && (this.leaseCoordinator?.mayClaim?.() ?? true);
+  }
+
   /** When a peer's lease was last seen, on this machine's clock, or null. */
   leaseObservedAt(machineId: string): number | null {
     return this.leaseCoordinator?.peerLeaseObservations().get(machineId)?.observedAtMs ?? null;
@@ -1826,6 +1831,7 @@ export class MultiMachineCoordinator extends EventEmitter {
         // preferred goes down/unhealthy, shouldDeferToPreferred() flips false and we
         // acquire normally next tick (no coverage stranding, no flap — a deferential
         // machine creates no contention to leapfrog, so no agreement-gossip needed).
+        this.leaseCoordinator.noteLeadAlive?.();
         this.reconcileRoleToLease('lease-tick-defer-preferred');
       } else {
         // A machine that cannot honour team access must not start serving (team-roles-and-access, "Step 2b").
