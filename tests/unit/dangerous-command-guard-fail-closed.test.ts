@@ -800,6 +800,69 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     expect(run(g, { arg: 'gh pr merge 12 -R o/r', env: { ...G, GH_SLEEP: String(HUNG_LOOKUP_S) }, asShipped: true }).rc).toBe(2);
     expect(Date.now() - t0).toBeLessThan(ENGINE_LIMIT_MS + SCHEDULING_MARGIN_MS);
   });
+  it.each([
+    '--body VioletKey', '--x=VioletKey', '--body=VioletKey', '$VioletKey',
+    'https://violet:VioletKey@example.invalid/secret', '--body "VioletKey --rebase private words"',
+    '<<END\nVioletKey --rebase\nEND', '\nVioletKey --rebase', 'VioletKey '.repeat(700),
+  ])('masks refused merge arguments in an older log (case %#)', (tail) => {
+    const home = fs.mkdtempSync(path.join(tmp, 'form-'));
+    const log = path.join(home, '.instar', 'logs', 'dangerous-command-refusals.jsonl');
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    const legacy = { rule: 'merge:option', command: '' };
+    fs.writeFileSync(log, JSON.stringify(legacy) + '\n');
+    const prefix = 'gh pr merge 73182 -R orchid/garden --admin ';
+    expect(run(g, { arg: prefix + tail, env: { CLAUDE_PROJECT_DIR: home } }).rc).toBe(2);
+    const rows = fs.readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    expect(rows.shift()).toEqual(legacy);
+    expect(rows).toHaveLength(1);
+    for (const row of rows) {
+      expect(row.command).toBe('');
+      expect(row.form).toMatch(/^gh-pr-merge admin(?: heredoc)?(?: several-commands)?$/);
+      expect(row.form.length).toBeLessThanOrEqual(160);
+      expect(JSON.stringify(row)).not.toMatch(/violet|private words|--rebase|orchid|garden|73182|example[.]invalid|--x/i);
+    }
+  });
+  it('labels the whole input from a fixed vocabulary without running the examples', () => {
+    // Exercise the actual writer directly. Some examples are harmless and should never trigger a refusal.
+    const home = fs.mkdtempSync(path.join(tmp, 'forms-'));
+    const script = fs.readFileSync(guards[g], 'utf8');
+    const writer = script.split("<<'INSTAR_GUARD_LOG_PY' || true\n")[1]?.split('\nINSTAR_GUARD_LOG_PY')[0];
+    expect(writer).toBeTruthy();
+    const inputs = [
+      ['cd garden && gh pr merge 45 --auto', 'gh-pr-merge auto several-commands'],
+      ['cd garden; printf "gh pr merge 45"', 'gh-pr-merge several-commands'],
+      ['P=45 gh pr view "$P" --json mergedAt | cat', 'gh-pr-view merge-field pipe'],
+      ["P=45; cat <<'END'\nfor p in $(gh pr list); do gh pr merge $p; done\nEND",
+        'gh-pr-merge gh-pr-list substitution heredoc loop several-commands'],
+      ['cd garden', 'none'],
+      ['x'.repeat(3000) + ' gh api /repos/o/r/pulls/3/merge mergePullRequest enablePullRequestAutoMerge',
+        'gh-api merge-endpoint merge-mutation'],
+      ['git merge-tree A B; git merge-base A B; git merge A; git merge A', 'git-merge merge-reading several-commands'],
+      ['gh run view gh issue edit gh release create gh repo list gh workflow view',
+        'gh-run-view gh-issue-edit gh-release-create gh-repo-list gh-workflow-view'],
+      ['é'.repeat(32768) + ' gh pr merge 45', 'none'],
+    ];
+    for (const [input] of inputs) {
+      const result = spawnSync('python3', ['-c', writer!, 'merge:option', home], { input, timeout: UNTIMED_LIMIT_MS });
+      expect(result.status).toBe(0);
+    }
+    const log = path.join(home, 'logs', 'dangerous-command-refusals.jsonl');
+    const rows = fs.readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    expect(rows.map(r => r.command)).toEqual(inputs.map(() => ''));
+    expect(rows.map(r => r.form)).toEqual(inputs.map(([, labels]) => labels));
+    const crowded = 'merge create view checks list diff comment edit close ready review'.split(' ')
+      .flatMap(action => ['gh pr ' + action, 'gh run ' + action]).join(' ');
+    const broken = writer!.replace('form = merge_form(original)', 'raise ValueError()');
+    for (const source of [writer!, broken]) {
+      expect(spawnSync('python3', ['-c', source, 'merge:option', home],
+        { input: crowded, timeout: UNTIMED_LIMIT_MS }).status).toBe(0);
+    }
+    const [full, failure] = fs.readFileSync(log, 'utf8').trim().split('\n').slice(-2).map(line => JSON.parse(line));
+    expect(full.form.length).toBeLessThanOrEqual(160);
+    expect(full.form).toMatch(/^gh-pr-merge (?:gh-(?:pr|run)-[a-z]+ ?)+$/);
+    expect(failure.command).toBe('');
+    expect(failure.form).toBeUndefined();
+  });
   it('each merge-gate decision leaves one metadata line, without the command text', () => {
     const home = fs.mkdtempSync(path.join(tmp, 'logged-'));
     fs.mkdirSync(path.join(home, '.instar', 'logs'), { recursive: true });
