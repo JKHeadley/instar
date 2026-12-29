@@ -816,6 +816,47 @@ export class MessageStore implements IMessageStore {
     return this.readEnded('dead-letter', messageId);
   }
 
+  /**
+   * Write the sender-notice marks on a letter where it lies. A letter that was given up lies in dead-letter, where
+   * get() does not look; the ids of those whose notice still waits stand in one small list, so that a start of the
+   * server finds them without reading that folder.
+   */
+  async markNotice(messageId: string, patch: Pick<DeliveryState, 'noticePending' | 'noticeSentAt'>): Promise<void> {
+    const kept = await this.get(messageId);
+    if (kept) return this.updateDelivery(messageId, { ...kept.delivery, ...patch });
+    const ended = this.readEnded('dead-letter', messageId);
+    if (!ended) return;
+    const others = this.waitingNoticeIds().filter(id => id !== messageId);
+    // The list names a letter before the letter carries its mark and lets it go after: a stop in between loses none.
+    if (patch.noticePending) this.writeWhole(this.waitingNoticesFile(), [...others, messageId]);
+    this.writeWhole(path.join(this.basePath, 'dead-letter', `${messageId}.json`), { ...ended, delivery: { ...ended.delivery, ...patch } });
+    if (!patch.noticePending) this.writeWhole(this.waitingNoticesFile(), others);
+  }
+
+  /** The letters given up whose sender has not been told yet. Listed without a mark: a stop came between the two, so it waits. */
+  givenUpWithWaitingNotice(): MessageEnvelope[] {
+    return this.waitingNoticeIds().map(id => this.readEnded('dead-letter', id))
+      .filter((letter): letter is MessageEnvelope => !!letter && letter.delivery.noticePending !== false && !letter.delivery.noticeSentAt)
+      .map(letter => ({ ...letter, delivery: { ...letter.delivery, noticePending: true } }));
+  }
+
+  private waitingNoticesFile(): string {
+    return path.join(this.basePath, 'index', 'waiting-notices.json');
+  }
+
+  private waitingNoticeIds(): string[] {
+    try {
+      const ids: unknown = JSON.parse(fs.readFileSync(this.waitingNoticesFile(), 'utf-8'));
+      return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+    } catch { return []; } // @silent-fallback-ok — no list yet, or a damaged one: nobody waits; the letters stay as they are
+  }
+
+  private writeWhole(file: string, content: unknown): void {
+    const tmp = `${file}.tmp.${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(content, null, 2));
+    fs.renameSync(tmp, file);
+  }
+
   private readEnded(dir: 'archive' | 'dead-letter', messageId: string): MessageEnvelope | null {
     if (!isSafeFileId(messageId)) return null; // SEC-127
     const file = path.join(this.basePath, dir, `${messageId}.json`);
