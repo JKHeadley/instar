@@ -364,6 +364,7 @@ function restingCodexCheck(
 }
 
 export function buildActiveWorkSilenceDeps(opts: {
+  stallNotice?: ActiveWorkSilenceSentinelDeps['stallNotice'];
   tracker: OutputActivityTracker;
   sessions: SentinelSessionSurface;
   escalate: EscalateFn;
@@ -410,6 +411,7 @@ export function buildActiveWorkSilenceDeps(opts: {
       }
       await opts.escalate(sessionName, text);
     },
+    stallNotice: opts.stallNotice,
     recoverFn: opts.recoverFn,
     captureFrame: opts.captureFrame,
     // A1 uses the STRICT "generating now" check (live spinner / esc-to-interrupt

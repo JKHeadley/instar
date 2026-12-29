@@ -16,31 +16,11 @@ const base: DuePost = {
 };
 
 describe('renderPost', () => {
-  it('reports automatic cleanup without asking the owner to repeat it', () => {
-    const text = renderPost(base, NOW);
-    expect(text).toContain('Mac Studio: 82 GiB free of 926 GiB (9%), down 14 GiB in the last day.');
-    expect(text).toContain("I'm on it and keep clearing what is safe.");
-    expect(text).not.toMatch(/at this rate|danger line/i); // forecasts stay in the record
-    expect(text).toContain('I cleared 9.0 GiB just now: npm cache 9.0 GiB.');
-    expect(text).not.toContain('clear disk on');
-    expect(text).toContain('Finished worktrees: 1 (0.4 GiB) the worktree cleaner can remove; it is off or only in preview on Mac Studio.\n');
-    expect(text).not.toMatch(/Biggest folders|\.instar|worktrees-deps/);
-  });
-  it('says from half a GiB what can be cleared when automatic cleanup is off or in preview, and asks for nothing', () => {
-    const post = { ...base, pruneEnabled: false, cleared: [], cacheReclaimableBytes: 0.5 * GiB };
-    const text = renderPost(post, NOW);
-    expect(text).toContain('0.5 GiB of npm cache and Xcode build files can be cleared; automatic cleanup on Mac Studio is off or only in preview. Ask me here if you want to know more.');
-    expect(text).not.toMatch(/reply|clear disk on|if you ask/i);
-    const below = renderPost({ ...post, cacheReclaimableBytes: 0.5 * GiB - 1 }, NOW);
-    expect(below).not.toContain('can be cleared');
-    expect(below).not.toContain('from this conversation');
-    expect(below).toContain('Nothing here is safe for me to clear automatically.');
-  });
-  it('says that cleaning is not enough, never that it is paused', () => {
-    const text = renderPost({ ...base, cleanupNotHelping: true }, NOW);
-    expect(text).toContain('Automatic cleanup is not freeing enough; space has to come from elsewhere.');
-    expect(text).not.toContain('paused');
-    expect(renderPost(base, NOW)).not.toContain('not freeing enough');
+  it('keeps cleanup details out of the decimal GB warning even when clearing is off', () => {
+    const start = 'Mac Studio is getting low on space: 88 GB of 994 GB are free (9%). ';
+    expect(renderPost({ ...base, critical: true })).toBe(start + "I'm already clearing what is safe to remove.");
+    expect(renderPost({ ...base, cleanupNotHelping: true })).toBe(start + "Clearing alone isn't enough. I'm keeping at it, and I'll tell you when it has enough space again.");
+    expect(renderPost({ ...base, pruneEnabled: false, cleanupNotHelping: true })).toBe(start + "Automatic clearing is off there, so I'm watching it and will tell you if it gets full or has enough space again.");
   });
   it('drops machine-supplied names it cannot trust', () => {
     expect(cleanName('a/b-c_d.e')).toBe('a/b-c_d.e');
@@ -48,36 +28,41 @@ describe('renderPost', () => {
     expect(cleanName('../../etc')).toBeNull();
     expect(cleanName('x'.repeat(61))).toBeNull();
   });
-  it('names only a cleanup that went silent, and nothing when all is well', () => {
-    const whole = (cleanups: unknown) => ({ ...base, wholeDisk: { at: NOW, partial: false, usedBytes: 800 * GiB, measuredBytes: 700 * GiB, notOpenedBytes: 100 * GiB, owners: [], cleanups } } as unknown as DuePost);
-    const text = renderPost(whole([
-      { agent: 'example-a', cleaner: 'caches', state: 'stopped', at: 1 }, { agent: 'example-b', state: 'alive', at: NOW },
-      { agent: 'example-c', state: 'off' }, { agent: 'example-d', state: 'never-seen' }, { agent: 'evil\nline', state: 'stopped' },
-    ]), NOW);
-    expect(text).toContain('No automatic cleanup for over two days: caches of agent example-a.');
-    expect(text).not.toMatch(/example-[bcd]|evil/);
-    for (const quiet of [[{ agent: 'example-b', state: 'alive' }, { agent: 'example-c', state: 'off' }], [], undefined, 'broken']) {
-      expect(renderPost(whole(quiet), NOW)).not.toContain('No automatic cleanup');
-    }
+  it('does not announce a shortage for a manual check on a healthy disk', () => {
+    expect(renderPost({ ...base, kind: 'manual', free: 180 * GiB, cleared: [] })).toBe('Mac Studio has 193 GB free of 994 GB.');
+  });
+  it('a clearing somebody asked for says what it freed', () => {
+    const cleared = [{ category: 'npm-cache', bytes: 8e9 }, { category: 'derived-data', bytes: 1e9 }] as DuePost['cleared'];
+    expect(renderPost({ ...base, kind: 'manual', free: 180 * GiB, cleared })).toBe('Mac Studio has 193 GB free of 994 GB. The last clearing freed 9.0 GB.');
   });
   it('a recovery is one short line', () => {
-    expect(renderPost({ ...base, kind: 'recovery', free: 200 * GiB }, NOW)).toBe('Mac Studio: enough space again for a day, 200 GiB free of 926 GiB (22%).');
+    expect(renderPost({ ...base, kind: 'recovery', free: 180 * GiB })).toBe('Mac Studio has enough space again: 193 GB of 994 GB are free.');
   });
-  it('says that uploads are refused only while that is true, whatever an older machine marks as critical', () => {
-    const roomy = renderPost({ ...base, critical: true, daysToFloor: 0.4, free: 120 * GiB, total: 460 * GiB }, NOW);
-    expect(roomy).toContain('120 GiB free of 460 GiB (26%)');
-    expect(roomy).not.toMatch(/refused|5%/);
-    expect(renderPost({ ...base, critical: true, free: 40 * GiB }, NOW)).toContain('That is below the 5% where uploads are refused.');
-  });
-  it('says since when, and claims no cleaning where it is off', () => {
-    expect(renderPost({ ...base, lowSince: NOW - 5 * 3_600_000 }, NOW)).toContain('This began 5 h ago.');
-    expect(renderPost({ ...base, lowSince: NOW - 72 * 3_600_000 }, NOW)).toContain('This began 3 days ago.');
-    expect(renderPost(base, NOW)).not.toContain('This began');
-    expect(renderPost({ ...base, pruneEnabled: false }, NOW)).not.toContain("I'm on it");
+  it('reports blocked uploads from measured space even without a critical flag', () => {
+    expect(renderPost({ ...base, free: 38 * GiB })).toBe("Mac Studio is almost full: 41 GB of 994 GB are free (4%). New files can't be uploaded there until there is more room. I'm clearing what is safe to remove.");
   });
 });
 
 describe('makeDiskStewardSender', () => {
+  it('links to the reporting computer and still sends while its dashboard is unavailable', async () => {
+    const sent: string[] = [];
+    let up = false;
+    const send = makeDiskStewardSender({
+      resolveTopicId: async () => 7, log: () => {},
+      sendToTopic: async (_id, text) => { sent.push(text); },
+      operatorLinkOrigin: () => up ? { kind: 'public', origin: 'https://console.example.org' } : { kind: 'pending' },
+    });
+    const post = { ...base, machineId: 'peer&one' };
+    expect(await send(post)).toBe('posted');
+    expect(sent).toEqual([renderPost(post)]);
+    up = true;
+    for (const p of [post, { ...post, critical: true, free: GiB }, { ...post, kind: 'recovery' as const }]) {
+      expect(await send(p)).toBe('posted');
+      expect(sent.at(-1)).toBe(renderPost(p) + '\nhttps://console.example.org/dashboard/console/#/capacity/machines?m=peer%26one');
+    }
+    expect(sent).toHaveLength(4);
+  });
+
   it('uses the disk-steward category for a warn, and the significant floor envelope when critical', async () => {
     const seen: Array<Record<string, unknown> | undefined> = [];
     const send = makeDiskStewardSender({ resolveTopicId: async () => 140571, sendToTopic: async () => { seen.push(notificationContext.getStore() as never); return {}; }, log: () => {} });

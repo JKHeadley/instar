@@ -2,8 +2,6 @@
 import { describe, it, expect } from 'vitest';
 import type fs from 'node:fs';
 import { measureWholeDisk, agentsFromRegistry, groupOwners, ownerOf, MAC_NOT_OPENED } from '../../src/monitoring/diskSteward/wholeDisk.js';
-import { renderPost } from '../../src/monitoring/DiskStewardPoster.js';
-import type { DuePost } from '../../src/monitoring/DiskSteward.js';
 
 const GiB = 1024 ** 3;
 const HOME = '/Users/me';
@@ -91,18 +89,12 @@ describe('the last cleanup of every agent', () => {
   });
 
   it('a living cache cleaner does not hide a dead cleaner of work copies; one that is off is not named', async () => {
-    const post = (cleanups: unknown) => renderPost({
-      postId: 'p1', machineId: 'm_example', machineName: 'Example Mac', kind: 'alert', level: 'ok', critical: false, episodeStart: NOW, stage: 0,
-      createdAt: NOW, free: 300 * GiB, total: 926 * GiB, change24h: null, daysToFloor: null, cleared: [], cacheReclaimableBytes: 0,
-      reaperArmed: null, pruneEnabled: true, cleanupNotHelping: false, failures: 0, nextAttemptAt: NOW,
-      wholeDisk: { at: NOW, partial: false, usedBytes: 600 * GiB, measuredBytes: 600 * GiB, notOpenedBytes: 0, owners: [], cleanups },
-    } as unknown as DuePost, NOW);
     const marks = {
       [mark(ECHO, 'last-cleanup-caches')]: { at: NOW },
       [mark(ECHO, 'last-cleanup-work-copies')]: { at: NOW - 3 * DAY },
     };
-    expect(post(await cleanupsOf(marks))).toContain('No automatic cleanup for over two days: work copies of agent echo.');
-    expect(post(await cleanupsOf({ ...marks, [mark(ECHO, 'cleanup-off-work-copies')]: { at: NOW - 3 * DAY } }))).not.toContain('No automatic cleanup');
+    expect(await statesOf('work-copies', marks)).toMatchObject({ echo: 'stopped' });
+    expect(await statesOf('work-copies', { ...marks, [mark(ECHO, 'cleanup-off-work-copies')]: { at: NOW - 3 * DAY } })).toMatchObject({ echo: 'off' });
   });
 });
 
@@ -174,41 +166,6 @@ describe('owners and the registry', () => {
     expect(g[0].owner).toBe('~/P');
     expect(g[0].bytes).toBe(10);
     expect(g[0].paths.map((p) => p.name)).toEqual(['~/P/x4', '~/P/x3', '~/P/x2']);
-  });
-});
-
-describe('the whole-disk line in a post', () => {
-  const NOW = 1_800_000_000_000;
-  const post: DuePost = {
-    postId: 'p', machineId: 'm_laptop', machineName: 'Laptop', kind: 'alert', level: 'warn', critical: false,
-    episodeStart: NOW, stage: 0, createdAt: NOW, free: 97 * GiB, total: 926 * GiB, change24h: null, daysToFloor: null,
-    cleared: [], cacheReclaimableBytes: 0, reaperArmed: null, pruneEnabled: true, cleanupNotHelping: false, failures: 0, nextAttemptAt: NOW,
-    wholeDisk: {
-      at: NOW - 5 * 3_600_000, partial: false, usedBytes: 746 * GiB, measuredBytes: 446 * GiB, notOpenedBytes: 300 * GiB,
-      owners: [
-        { owner: 'sagemind', agent: true, bytes: 79 * GiB, paths: [] },
-        { owner: '~/Projects', agent: false, bytes: 62 * GiB, paths: [] },
-        { owner: '~/dawn-backups', agent: false, bytes: 39 * GiB, paths: [] },
-        { owner: 'evil\nname', agent: true, bytes: 30 * GiB, paths: [] },
-      ],
-    },
-  };
-  it('says who uses the space and how much was not opened', () => {
-    const text = renderPost(post, NOW);
-    expect(text).toContain('Whole disk, 746 GiB used: agent sagemind 79 GiB, other folders in the home folder 101 GiB; 300 GiB is in folders I don\'t open (personal files, app data, the system) (measured 5 h ago).');
-    expect(text).not.toContain('evil');
-  });
-  it('says that some folders were not counted to the end instead of calling them unopened', () => {
-    const text = renderPost({ ...post, wholeDisk: { ...post.wholeDisk!, partial: true, unfinished: ['~/.instar/agents/echo', 'bad\nname'] } }, NOW);
-    expect(text).toContain("or didn't finish counting");
-    expect(text).not.toContain('.instar');
-    expect(text).toContain('partial: at least these');
-    expect(text).not.toContain('bad');
-  });
-  it('a malformed peer measurement renders nothing instead of throwing', () => {
-    const bad = { ...post, wholeDisk: { usedBytes: 5, owners: 'x' } as unknown as DuePost['wholeDisk'] };
-    expect(() => renderPost(bad, NOW)).not.toThrow();
-    expect(renderPost(bad, NOW)).not.toContain('Whole disk');
   });
 });
 
