@@ -38,7 +38,11 @@ export interface GraphOwnerChangeDeps {
  headerVersion(headerId:string):{version:number;forgotten:boolean}|null;
  captureOwnerIntent?(req:Request,surface:'dashboard'|'mobile',key:string):GraphQueuedOwnerAdmission|null;
  resolveQueuedOwner?(intent:GraphLocalOwnerIntent):Promise<GraphQueuedOwnerResolution>;
+ /** The owner's saved move or its cancel, for the Chief of Staff tree, which every list reads also while the graph waits. */
+ ownerPlaced?:OwnerPlaced;
 }
+/** `key` is the id of the very change the owner made; `change` is null when he took it back or it was refused. Never throws; false when the tree still says otherwise. */
+export type OwnerPlaced=(key:string,change:GraphOwnerChange|null,madeAt:string)=>Promise<boolean>;
 const equal=(a:string[],b:string[])=>canonicalHash([...a].sort())===canonicalHash([...b].sort());
 const failure=(status:number,code:string,extra:Record<string,unknown>={}):GraphChangeReply=>({status,body:{code,...extra}});
 /**
@@ -56,7 +60,8 @@ export function ownerObservedHeads(heads:string[],observed:string[],events:Graph
 
 export class ConversationGraphOwnerChanges {
  constructor(private readonly options:GraphOwnerChangeDeps){
-  if(options.resolveQueuedOwner)options.runtime.setQueuedOwnerIntentPromoter((intent,token)=>this.promoteLocal(intent,token));
+  if(options.resolveQueuedOwner)options.runtime.setQueuedOwnerIntentPromoter((intent,token)=>this.promoteLocal(intent,token),
+   async key=>{if(await options.ownerPlaced?.(key,null,'')===false)throw new Error('graph-queued-refusal-not-shown');});
  }
  private async promoteLocal(intent:GraphLocalOwnerIntent,token:symbol):Promise<GraphCommitOutcome|{refused:GraphQueuedRefusal}>{
   const resolve=async()=>{
@@ -264,11 +269,16 @@ export class ConversationGraphOwnerChanges {
     }
     current=this.options.resolveViewer(req,surface);
     if(!current||current.principalKey!==viewer.principalKey||current.grantVersion!==viewer.grantVersion)return failure(403,'hierarchy-owner-only');
+    const may=current;if((queued.state==='recorded-local'||queued.state==='promoted')&&queued.visibleTo(ref=>may.mayView(ref)))await this.options.ownerPlaced?.(key,change,queued.recordedAt);
     return this.queuedReply(queued,current);
    }catch(error){const code=(error as Error).message;return code==='graph-queued-current-owner-required'?failure(403,'hierarchy-owner-only')
     :code==='graph-queued-idempotency-conflict'?failure(409,'idempotency-conflict'):failure(503,'conversation-graph-unavailable');}
   }
-  try{return await this.options.runtime.withSourceMutation(token=>this.executeAdmitted(surface,requestId,change,viewer,()=>this.options.resolveViewer(req,surface),token));}catch(error){
+  try{
+   const madeAt=new Date().toISOString(),reply=await this.options.runtime.withSourceMutation(token=>this.executeAdmitted(surface,requestId,change,viewer,()=>this.options.resolveViewer(req,surface),token));
+   if(reply.status<300)await this.options.ownerPlaced?.(this.key(viewer.principalKey,requestId),change,madeAt);
+   return reply;
+  }catch(error){
    const code=(error as {code?:string}).code;
    return code==='idempotency-conflict'?failure(409,code):failure(503,'conversation-graph-unavailable');
   }
@@ -454,6 +464,8 @@ export class ConversationGraphOwnerChanges {
    const isCurrent=()=>{const current=this.options.resolveViewer(req,surface);return !!current&&current.principalKey===owner.principalKey&&current.grantVersion===owner.grantVersion;};
    try{
     const canceled=await this.options.runtime.cancelLocalOwnerIntent(operationKey.slice('queued:'.length),owner.principalKey,isCurrent);
+    // Canceled for good, but still shown: he hears that it did not work, and the same tap again finishes it.
+    if(canceled.state==='canceled-local'&&await this.options.ownerPlaced?.(canceled.idempotencyKey,null,canceled.recordedAt)===false)return failure(503,'conversation-graph-unavailable');
     if(!isCurrent())return failure(403,'hierarchy-owner-only');
     return this.queuedReply(canceled,owner);
    }catch(error){return (error as Error).message==='graph-queued-already-admitted'?failure(409,'cancel-unavailable'):failure(503,'conversation-graph-unavailable');}

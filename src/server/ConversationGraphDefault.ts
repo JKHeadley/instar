@@ -258,6 +258,13 @@ if(!publication&&this.publishedMarker())throw new Error('graph-bootstrap-establi
   this.options.secrets.syncDurably();syncOwnedGraphIdentityDurably(identity,identities);
   this.enrolledSpoolValue??=createEnrolledGraphOwnerIntentSpool({stateDir:this.options.stateDir,agentId:this.agentId,identity,identities,localErasure:this.enrolledFence});return this.enrolledSpoolValue;
  }
+ /** This machine's own queue of owner changes for a check inside the server, also before any owner visit: it sets up nothing and serves nothing. */
+ async waitingOwnerQueue():Promise<Pick<ConversationGraphQueuedIntentSpool,'pendingPage'>>{
+  if(this.closed)throw new Error('graph-default-closed');if(this.enrolledSpoolValue)return this.enrolledSpoolValue;
+  const identity=this.native?.identity??new MachineIdentityManager(this.options.stateDir);if(!identity.hasIdentity())throw new Error('graph-default-enrollment-unavailable');
+  this.enrolledFence??=new ConversationGraphLocalErasureFence(this.options.stateDir);await this.enrolledFence.refresh();
+  return createEnrolledGraphOwnerIntentSpool({stateDir:this.options.stateDir,agentId:this.agentId,identity,identities:this.native?.identities??new IdentityStore({stateDir:this.options.stateDir}),localErasure:this.enrolledFence});
+ }
  private async nativeForOwner(owner:GraphDefaultOwnerAdmission){if(this.native)return;this.assertOwner(owner);const identity=new MachineIdentityManager(this.options.stateDir);if(this.control()&&!identity.hasIdentity())throw new Error('graph-default-identity-recovery-required');if(identity.hasIdentity()&&ownedGraphInstalledRoster(identity,new IdentityStore({stateDir:this.options.stateDir})).length!==1)throw new Error('graph-default-native-fleet-unavailable');
   this.standalone=await openConversationGraphStandalone({stateDir:this.options.stateDir,instanceLock:this.options.instanceLock,enrollment:async()=>{this.assertOwner(owner);return this.membership(identity.loadIdentity().machineId,ownedGraphInstalledRoster(identity,new IdentityStore({stateDir:this.options.stateDir})));}});
   this.native={...this.standalone,stateDir:this.options.stateDir,scopeVerifier:this.options.scopeVerifier,telegramChatId:this.options.telegramChatId};this.standalone.start();}

@@ -2721,6 +2721,8 @@ export interface MachineCapacity {
      *  conversation graph. A build capability, advertised whatever the import switch says; the importer runs only
      *  when every other graph member advertises it (older builds refuse such receipts). */
     conversationGraphImportAuthority?: boolean;
+    /** This build reads chat placements in the Chief of Staff tree (ChatPlacements.ts); a build capability, always advertised. */
+    chatPlacements?: boolean;
     /** member-browser-any-computer §5: this build reads the computer-* team-log rows (advertised whatever the switches say). Sticky on peers while unreachable. */
     teamLogComputerRows?: boolean;
     /** member-browser-any-computer §3.6: this machine's own document address (its named tunnel origin), display only. */
