@@ -755,8 +755,11 @@ describe('local-verify lifecycle (production wiring)', () => {
     expect(on.laneShards()).toEqual({ integration: 1, e2e: 2 });
     const lane = svc as unknown as { outsideProgram?(): string | null; readRoutineMainDispatch(): { secondLaneOutsideMac?: string } | null };
     expect(lane.outsideProgram?.()).toBeNull();
-    values['monitoring.localVerify.routineMainDispatch'] = { enabled: true, preferredPeerMachineId: 'm5', reserveOrdinaryForPreferredPeer: true, secondLaneOutside: '/tools/outside.mjs', secondLaneOutsideMac: '/tools/mac.mjs' };
-    expect(lane.outsideProgram?.()).toBe('/tools/outside.mjs');
+    const program = path.join(stateDir, 'outside.mjs');
+    values['monitoring.localVerify.routineMainDispatch'] = { enabled: true, preferredPeerMachineId: 'm5', reserveOrdinaryForPreferredPeer: true, secondLaneOutside: program, secondLaneOutsideMac: '/tools/mac.mjs' };
+    expect(lane.outsideProgram?.()).toBeNull(); // no server: the program is not there
+    fs.writeFileSync(program, '');
+    expect(lane.outsideProgram?.()).toBe(program);
     expect(lane.readRoutineMainDispatch()?.secondLaneOutsideMac).toBe('/tools/mac.mjs');
     delete values['monitoring.localVerify.routineMainDispatch'];
     expect(lane.outsideProgram?.()).toBeNull();

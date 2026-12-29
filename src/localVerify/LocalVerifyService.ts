@@ -689,6 +689,8 @@ export interface QueueEntry {
   mainFailureFiles?: string[];
   /** The files come from a red run at GitHub: checked on the newest main also before that is proven, and no clear answer starts no full run. */
   hostRed?: true;
+  /** The files failed once on this older head of main and are asked about first on the newest one (askFailedFilesFirst). */
+  confirms?: string;
   /** Time spent paused for a pending update; subtracted from the starved clock. */
   pausedMs?: number;
   /** When `baseSha` was last read from the base branch (request, in-place update or pre-start refresh). */
@@ -992,6 +994,10 @@ export function decideMergeHandoff(
 
 /** After silence outside nothing is sent there for so long. */
 const OUTSIDE_PAUSE_MS = 60 * 60_000;
+/** With more failed files than this a failure of main is hardly a chance one: the whole repeat, at once. */
+const FAILED_FIRST_FILES = 5;
+/** When the file was put at its place; null: it is not there. */
+const placedAt = (file: string): number | null => fs.lstatSync(file, { throwIfNoEntry: false })?.mtimeMs ?? null;
 
 export type VerifyRetryAction = 're-run' | 'requeue' | 'stop';
 
@@ -4493,8 +4499,40 @@ export class LocalVerifyService {
     }
   }
 
+  /**
+   * Main's complete check failed once on `head`, and main has moved on since: the failed files run first, alone, on the
+   * newest main. Green there ends the doubt. Anything else, and every failure that is not fully named by files, is
+   * repeated whole on `head` as before. False: nothing was queued.
+   */
+  private askFailedFilesFirst(head: string): boolean {
+    const newest = this.mainObs.head;
+    const f = this.mainFailure;
+    if (!newest || newest === head || this.releaseAlias.get(newest) === head || f?.headSha !== head || !f.files.length || f.files.length > FAILED_FIRST_FILES
+      || !f.reasons.every((r) => r.startsWith('file-failed:') || f.files.some((file) => r.startsWith(`lane-failed:${file.split('/')[1]}:`)))) return false;
+    this.queue.unshift({
+      id: crypto.randomBytes(6).toString('hex'), pr: MAIN_VERIFY_PR, headSha: newest, baseSha: newest, baseRefName: 'main',
+      firstQueuedAt: this.now(), attempts: 0, errorRetries: 0, starvedRaised: false, priority: MAIN_VERIFY_LIMITS.priority, kind: 'main',
+      mainFailureFiles: [...f.files], confirms: head, explicitRerun: true,
+    });
+    this.audit({ event: 'main-failed-files-first', failedHead: head, headSha: newest, files: f.files });
+    this.pump();
+    return true;
+  }
+
   private finishMainFocus(entry: QueueEntry, outcome: 'passed' | 'failed' | 'inconclusive'): void {
     const headSha = entry.headSha;
+    if (entry.confirms) {
+      const head = entry.confirms;
+      const ended = outcome === 'passed' && this.health.doubtEnded(head);
+      this.audit({ event: 'main-failed-files-result', failedHead: head, headSha, files: entry.mainFailureFiles, outcome, ended });
+      if (ended) {
+        this.recoveryLift = null;
+        this.lineHealthyAgain();
+        this.leaveQueuedMainCheckToClock();
+        void this.rerunFailures(head).finally(() => this.pump());
+      } else if (this.mainConfirmationHead() === head) this.enqueueMain(head, 'rerun', true, undefined, 'failed-files-' + outcome);
+      return;
+    }
     this.audit({ event: 'main-focus-result', headSha, files: entry.mainFailureFiles, outcome });
     if (this.hostRed?.files.length && this.hostRed.files.every((f) => entry.mainFailureFiles?.includes(f))) void this.answerHostRed(outcome);
     if (outcome === 'passed' || (entry.hostRed && outcome === 'inconclusive')) return;
@@ -4532,7 +4570,7 @@ export class LocalVerifyService {
       focus = undefined;
     }
     const i = this.queue.findIndex((e) => e.kind === 'main' && !e.remote
-      && (confirming ? e.headSha === pin : e.headSha !== pin));
+      && !e.confirms && (confirming ? e.headSha === pin : e.headSha !== pin));
     const d = decideMainEnqueue({
       sha, why,
       inFlightMain: f?.entry.kind === 'main' && !f.entry.mainFailureFiles ? { headSha: f.entry.headSha, cancelled: f.cancelled } : remote ? { headSha: remote.headSha, cancelled: false } : null,
@@ -7641,18 +7679,33 @@ export class LocalVerifyService {
   private readonly outsideRuns: Array<{ pr: number; headSha: string; red: boolean; false?: true }> = [];
   /** Until when nothing is sent outside: after silence out there, or too many false reds. In memory; a restart asks again. */
   private outsidePausedUntil = 0;
+  /** Silence out there: how often in a row, and of which placing of the program. A program put there anew has a new server and ends that pause. */
+  private outsideSilence: { times: number; placed: number | null } | null = null;
   /** The change was given outside once: its next run is the first lane's. By change and head. */
   private readonly triedOutside = new Map<number, string>();
-  /** The program that starts the outside part, while the setting is on and no pause runs. This machine is the second lane then. */
+  /**
+   * The program that starts the outside part, while the setting is on, the program is there and no pause runs. This machine
+   * is the second lane then. Whoever rents a server puts the program there when it is ready and takes it away before
+   * its end: without a server every change goes to the first lane at once, and nothing is paused.
+   */
   private outsideProgram(): string | null {
-    return this.now() >= this.outsidePausedUntil ? this.readRoutineMainDispatch()?.secondLaneOutside ?? null : null;
+    const program = this.readRoutineMainDispatch()?.secondLaneOutside;
+    const placed = program ? placedAt(program) : null;
+    if (placed === null) return null;
+    return this.now() >= this.outsidePausedUntil || (this.outsideSilence && this.outsideSilence.placed !== placed) ? program! : null;
   }
   private outsideWaiting(): number { return this.readRoutineMainDispatch()?.secondLaneOutsideWaiting ?? 2; }
 
-  /** What came of a run outside. Silence pauses the lane for an hour; more than two false reds in the last ten for a day. */
+  /** What came of a run outside. Silence pauses the lane for an hour, a second one in a row for a day; so do more than two false reds in the last ten. */
   private noteOutside(entry: { pr: number; headSha: string }, reason: string | null): void {
-    if (reason === 'outside-incomplete') this.pauseOutside(OUTSIDE_PAUSE_MS, reason);
-    else if (reason === null || reason === 'outside-red') {
+    if (reason === 'outside-incomplete') {
+      const program = this.readRoutineMainDispatch()?.secondLaneOutside;
+      const placed = program ? placedAt(program) : null;
+      const times = this.outsideSilence?.placed === placed ? this.outsideSilence.times + 1 : 1;
+      this.pauseOutside((times > 1 ? 24 : 1) * OUTSIDE_PAUSE_MS, reason);
+      this.outsideSilence = { times, placed };
+    } else if (reason === null || reason === 'outside-red') {
+      this.outsideSilence = null;
       this.outsideRuns.push({ pr: entry.pr, headSha: entry.headSha, red: reason !== null });
       if (this.outsideRuns.length > 10) this.outsideRuns.shift();
     }
@@ -7664,6 +7717,7 @@ export class LocalVerifyService {
     if (this.outsideRuns.filter((r) => r.false).length > 2) { this.outsideRuns.length = 0; this.pauseOutside(24 * OUTSIDE_PAUSE_MS, 'false-reds'); }
   }
   private pauseOutside(ms: number, reason: string): void {
+    this.outsideSilence = null;
     this.outsidePausedUntil = this.now() + ms;
     this.audit({ event: 'outside-paused', reason, untilMs: this.outsidePausedUntil });
   }
@@ -7682,7 +7736,7 @@ export class LocalVerifyService {
       const now = this.now();
       const waiting = this.queue.filter((e) => e.kind !== 'main' && !e.remote && !e.stack && !(e.notBefore && e.notBefore > now)
         && !this.operatorHeld(e.pr) && !this.markHolds(e));
-      if (outside && !this.outsideProgram()) reason = 'outside-paused';
+      if (outside && !this.outsideProgram()) reason = this.now() < this.outsidePausedUntil ? 'outside-paused' : 'no-outside-program';
       else if (this.pairs.active) reason = 'pair-credit-loaded';
       else if (!this.mergeLineOn()) reason = 'merge-line-off';
       else if (!this.mainIsHealthy()) reason = 'main-not-healthy';
@@ -10273,7 +10327,7 @@ export class LocalVerifyService {
     }
     if (entry.headSha !== fresh) {
       this.audit({ event: 'main-replaced', oldHead: entry.headSha, newHead: fresh, why: 'protected-read-at-start' });
-      if (!entry.hostRed) delete entry.mainFailureFiles;
+      if (!entry.hostRed && !entry.confirms) delete entry.mainFailureFiles;
       entry.headSha = fresh;
       entry.baseSha = fresh;
       entry.errorRetries = 0;
@@ -10621,7 +10675,7 @@ export class LocalVerifyService {
       && this.parallelChangeAllowed(e, 'local')
       // Even during the health write, dispatch read or retry backoff, only the
       // failed head may run. Peer routing already requires healthy main.
-      && (e.kind !== 'main' || (!mainOnPeer && (!pin || e.headSha === pin)))
+      && (e.kind !== 'main' || (!mainOnPeer && (!pin || e.headSha === pin || e.confirms === pin)))
       && !this.awaitsParentCredit(e));
     // Queue controls, the start check: a change the operator holds never starts (its entry is
     // normally already out of the queue; this covers one that could not be moved yet).
@@ -13376,9 +13430,10 @@ export class LocalVerifyService {
     // A due baseline turns a run of a few files into the full check, but not a question about GitHub's red files while
     // the clock brings that check: each such red would otherwise cost a full check of main by day.
     if (entry.mainFailureFiles && (entry.kind !== 'main' || entry.peerAttempt
-      || (this.mainBaselineRequired() && !(entry.hostRed && this.clockBringsMainBaseline()))
-      || !this.health.isHealthy() || (!entry.hostRed && this.health.snapshot().lastGreenHead !== entry.headSha))) {
+      || (this.mainBaselineRequired() && !((entry.hostRed || entry.confirms) && this.clockBringsMainBaseline()))
+      || (entry.confirms ? this.mainConfirmationHead() !== entry.confirms : !this.health.isHealthy()) || (!entry.hostRed && !entry.confirms && this.health.snapshot().lastGreenHead !== entry.headSha))) {
       delete entry.mainFailureFiles;
+      delete entry.confirms;
       this.voidMainCreditReceiptForMustRun(entry.headSha);
     }
     // Its bulk is tested outside when the second lane is this machine by that setting, or while the preferred peer rests
@@ -14281,7 +14336,7 @@ export class LocalVerifyService {
   /* @self-action-controller: local-verify-capacity-requeue */
   /** The automatic re-run emit: back to the front of the queue (an error re-run or a capacity requeue). */
   private retry(entry: QueueEntry): void {
-    if (entry.mainFailureFiles) {
+    if (entry.mainFailureFiles && !entry.confirms) {
       const pending = this.queue.find(e => e.kind === 'main' && !e.remote);
       if (pending) {
         // A newer head supersedes this diagnostic. A full run always has priority.
@@ -14680,21 +14735,7 @@ export class LocalVerifyService {
       // An inconclusive ancestry check cannot clear the watermark. Keep a
       // bounded retry available instead of stranding the newer main behind it.
       if (action === 'stale' && head === this.mainConfirmationHead() && !this.stopped) this.retryMainError(entry);
-      if (this.health.isHealthy()) {
-        this.clearMainFailure();
-        if (this.strandedGreens.size > 0) {
-          for (const [pr, stranded] of this.strandedGreens) {
-            const retryKey = `${pr}:${stranded.headSha}`;
-            if (!this.strandedStatusKeys.has(retryKey) && !this.transientHandoffReady.has(retryKey)) continue;
-            this.strandedRetry.push(stranded);
-            this.strandedGreens.delete(pr);
-            this.strandedStatusKeys.delete(retryKey);
-            this.transientHandoffReady.delete(retryKey);
-          }
-          this.writeStrandedKeys();
-          this.reofferStranded();
-        }
-      }
+      if (this.health.isHealthy()) this.lineHealthyAgain();
       if (action === 'cleared') {
         // Close the main-red row so the next red opens a visibly new item (it stayed open from 20 Nov to 9 Dec).
         try { this.seams.clearSignal?.('local-verify:main-red', `main is green on ${head.slice(0, 12)}`); } catch { /* @silent-fallback-ok: the attention lifecycle still expires the row */ }
@@ -14732,7 +14773,7 @@ export class LocalVerifyService {
           && head === this.mainConfirmationHead() && !this.stopped) {
           this.spare = { failure: failed, epoch: failedLease.epoch, admitted };
         }
-        this.enqueueMain(head, 'rerun');
+        if (!this.askFailedFilesFirst(head)) this.enqueueMain(head, 'rerun');
       }
       else if (action === 'cleared') { this.recoveryLift = null; this.leaveQueuedMainCheckToClock(); if (redBefore) await this.rerunFailures(redBefore); }
       // The parent's health is written and its retry judged (a rerun it needs is queued must-run just above and still
@@ -16792,6 +16833,22 @@ export class LocalVerifyService {
     this.holdSignalled = null;
     this.audit({ event: 'signal-cleared', key: MAIN_RED_HOLD_SIGNAL_KEY, resolution });
     try { this.seams.clearSignal?.(MAIN_RED_HOLD_SIGNAL_KEY, resolution); } catch { /* @silent-fallback-ok: a clear-sink failure never changes the queue; the attention lifecycle still expires the row */ }
+  }
+
+  /** Main is healthy: its last failure is forgotten, and greens that could not be handed over meanwhile are offered again. */
+  private lineHealthyAgain(): void {
+    this.clearMainFailure();
+    if (this.strandedGreens.size === 0) return;
+    for (const [pr, stranded] of this.strandedGreens) {
+      const retryKey = `${pr}:${stranded.headSha}`;
+      if (!this.strandedStatusKeys.has(retryKey) && !this.transientHandoffReady.has(retryKey)) continue;
+      this.strandedRetry.push(stranded);
+      this.strandedGreens.delete(pr);
+      this.strandedStatusKeys.delete(retryKey);
+      this.transientHandoffReady.delete(retryKey);
+    }
+    this.writeStrandedKeys();
+    this.reofferStranded();
   }
 
   private clearMainFailure(): void {
