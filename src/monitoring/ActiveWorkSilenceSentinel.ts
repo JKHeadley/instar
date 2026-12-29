@@ -84,6 +84,7 @@ export interface ActiveWorkSilenceSentinelDeps {
   /** Route a user-facing message; server.ts owns topic routing (→ the stalled
    *  session's OWN topic when auto-recover is on). */
   notifyFn: (sessionName: string, text: string) => Promise<void>;
+  stallNotice?: (sessionName: string, text: string) => string;
   /** Auto-recovery primitive: fresh-respawn a confirmed-stuck session
    *  (conversation preserved via resume/bootstrap). Returns whether it succeeded.
    *  Optional — when absent (or autoRecover off) the sentinel falls back to the
@@ -522,7 +523,7 @@ export class ActiveWorkSilenceSentinel extends EventEmitter {
       return;
     }
     state.status = 'escalated';
-    void this.notify(sessionName, stallText);
+    void this.notify(sessionName, this.deps.stallNotice?.(sessionName, stallText) ?? stallText);
     this.emit('escalated', sessionName);
   }
 
