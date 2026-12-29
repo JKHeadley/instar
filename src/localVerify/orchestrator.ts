@@ -1367,6 +1367,9 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
         if (train || shortRunFiles || flow || input.kind === 'main') throw new Requeue('outside-needs-a-mac');
         const lines = budget(Math.max(...LANES.map(l => d.lanes[l.name])));
         const until = seams.now() + lines.ms;
+        // Which files left a case out there before. Only a matter of time: without the list they run here in a second round.
+        const leftOutPath = path.join(p.verifyRoot, 'left-out-outside.txt');
+        const leftOut = new Set((seams.fs.readFile(leftOutPath) ?? '').split('\n').filter(Boolean));
         let result: Awaited<ReturnType<typeof runOutside>>;
         try {
           const tree = (await gitOk(['rev-parse', mergeCommit + '^{tree}'], 'outside')).trim();
@@ -1388,6 +1391,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
             runHome: group => runLane(LANES.find(l => l.name === group.lane)!, group),
             askOutside: files => ask(outside, 'outside', files),
             ...(outsideMac ? { askMac: files => ask(outsideMac, 'mac', files) } : {}),
+            leftOut,
           });
         } catch (e) {
           seams.log({ event: 'outside-incomplete', reason: e instanceof Error ? e.message.slice(0, 200) : 'unknown' });
@@ -1396,6 +1400,9 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
         if (result) {
           laneRuns.push(...result.lanes);
           outsideNote = result.note;
+          if (result.again.length) try {
+            seams.fs.writeFile(leftOutPath, [...leftOut, ...result.again].filter(f => inventory.files.some(i => i.path === f)).join('\n'));
+          } catch { /* @silent-fallback-ok: the next run asks for these files in a second round, as this one did */ }
           for (const run of laneRuns) await secondTry(run, until);
         }
         const red = laneRuns.flatMap(run => [...run.report!.files].filter(([, c]) => c.failed > 0).map(([file]) => file));
