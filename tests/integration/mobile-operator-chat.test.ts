@@ -20,6 +20,18 @@ import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { MobileChatRequestStore } from '../../src/core/MobileChatRequests.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { InjectionSequencer } from '../../src/core/InjectionSequencer.js';
+import { SessionManager } from '../../src/core/SessionManager.js';
+import { wireTelegramRouting } from '../../src/commands/server.js';
+
+// A real start would render identity files into the checkout the tests run in.
+vi.mock('../../src/core/IdentityRenderer.js', async (original) => ({
+  ...await original<typeof import('../../src/core/IdentityRenderer.js')>(), ensureFrameworkIdentityFile: () => null,
+}));
+const inbound = vi.hoisted(() => ({ dir: '' }));
+vi.mock('../../src/messaging/shared/telegramInboundFiles.js', async (original) => ({
+  ...await original<typeof import('../../src/messaging/shared/telegramInboundFiles.js')>(), getTelegramInboundDir: () => inbound.dir,
+}));
 
 const HOST = 'echo.example.dev';
 const TOPIC = 4242;
@@ -35,7 +47,7 @@ afterAll(() => {
 
 interface Spies { routed: Array<{ content: string; metadata: Record<string, unknown>; userId: string }>; logged: Array<Record<string, unknown>>; mirrors: Array<{ text: string; opts: Record<string, unknown> }>; killed: string[]; bound: unknown[] }
 
-function setup(opts: { waitMs?: number; anotherChatHolder?: () => boolean; leaseFreshness?: () => unknown; peerUrl?: string; history?: Array<Record<string, unknown>>; chatEnabled?: boolean; lease?: { held: boolean }; mirrorFails?: boolean; deliverDelayMs?: number; deliverThrows?: boolean; noRouting?: boolean; sentinel?: 'kill'; owner?: 'configured' | 'verified-only' | 'none' } = {}) {
+function setup(opts: { waitMs?: number; anotherChatHolder?: () => boolean; leaseFreshness?: () => unknown; peerUrl?: string; history?: Array<Record<string, unknown>>; chatEnabled?: boolean; lease?: { held: boolean }; mirrorFails?: boolean; deliverDelayMs?: number; deliverThrows?: boolean; noRouting?: boolean; answerMs?: number; sentinel?: 'kill'; owner?: 'configured' | 'verified-only' | 'none' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mchat-'));
   dirs.push(dir);
   const spies: Spies = { routed: [], logged: [], mirrors: [], killed: [], bound: [] };
@@ -79,7 +91,7 @@ function setup(opts: { waitMs?: number; anotherChatHolder?: () => boolean; lease
     (ctx as unknown as Record<string, unknown>).sessionManager = null;
   }
   const lease = opts.lease ?? { held: true };
-  const deps: MobilePairingDeps = { config: config as never, stateDir: dir, holdsLease: () => lease.held, anotherChatHolder: opts.anotherChatHolder, leaseFreshness: opts.leaseFreshness };
+  const deps: MobilePairingDeps = { config: config as never, stateDir: dir, holdsLease: () => lease.held, anotherChatHolder: opts.anotherChatHolder, leaseFreshness: opts.leaseFreshness, chatAnswerMs: opts.answerMs };
   const svc = new MobilePairingService(deps);
   if (opts.waitMs !== undefined) svc.useChatRequests(new MobileChatRequestStore(dir, Date.now, opts.waitMs));
   services.push(svc);
@@ -103,6 +115,33 @@ function chat(c: ReturnType<typeof setup>, body: Record<string, unknown>, topic 
   const sig = c.dev.sign(canonicalString(c.deviceId, HOST, 'POST', p, time, raw));
   return request(c.app).post(p).set('Content-Type', 'application/json')
     .set('X-Instar-Device', c.deviceId).set('X-Instar-Device-Time', time).set('X-Instar-Device-Sig', sig).send(raw.toString());
+}
+/** The conversation's real hand-over behind the route; only the session itself is a stand-in. */
+function realHandOver(c: ReturnType<typeof setup>, session: Record<string, unknown>) {
+  inbound.dir = c.dir;
+  const notices: string[] = [];
+  let alive = session.alive === true;
+  const tg = Object.assign(c.ctx.telegram as unknown as Record<string, unknown>, {
+    handleCommand: async (text: string) => text === '/status', getTopicName: () => 'Garden', resolveTopicName: async () => 'Garden',
+    getSessionForTopic: () => (alive ? 'sess-a' : null), getLifelineTopicId: () => null, isPolling: false,
+    registerTopicSession: vi.fn(), trackMessageInjection: () => {},
+    sendToTopic: async (_t: number, text: string, o: Record<string, unknown> = {}) => { if (o.operatorMirror) c.spies.mirrors.push({ text, opts: o }); else notices.push(text); return { messageId: 1 }; },
+  });
+  const spawn = vi.fn(session.spawn as () => Promise<string>);
+  // The real line behind a pane: `session.pane` is what typing and submitting does when a message's turn comes.
+  const line = new InjectionSequencer();
+  const paste = vi.fn((...a: unknown[]) => {
+    if (session.paste === false) return false;
+    const { onSubmitted } = a.at(-1) as { onSubmitted?: () => void };
+    const type = session.pane as ((text: string) => Promise<void>) | undefined;
+    return line.run('sess-a', () => ({ value: true, tail: (type ? type(String(a[2])) : Promise.resolve()).then(() => onSubmitted?.()) }), () => {}).mode !== 'refused';
+  });
+  wireTelegramRouting(tg as never, {
+    isSessionAlive: () => alive, requiresCodexGenerationRespawn: () => false, clearSessionFrameworkCache: () => {}, registerMemoryInboundFile: () => {},
+    injectTelegramMessage: paste, queuedNotTyped: new Map(), heldTickets: new WeakMap(), injectionSequencer: () => line,
+    followAcceptedMessage: SessionManager.prototype.followAcceptedMessage, consumeRefusedBeforeTyping: () => session.nothingTyped === true, spawnInteractiveSession: spawn,
+  } as never);
+  return { notices, spawn, paste, tg, started: () => { alive = true; } };
 }
 const rid = (t = Date.now()) => `${t}-${crypto.randomUUID()}`;
 
@@ -342,6 +381,111 @@ describe('mobile operator chat', () => {
     const b = await chat(c, { text: 'maybe', requestId: id });
     expect(b.body.error).toBe('outcome-unknown');
     expect(c.spies.logged).toHaveLength(1); // the core ran once
+  });
+
+  it('a paste that typed nothing is told to the app as not delivered, once, and nothing is mirrored', async () => {
+    const c = setup();
+    const { paste, notices } = realHandOver(c, { alive: true, paste: false, nothingTyped: true });
+    const id = rid();
+    const a = await chat(c, { text: 'water the roses', requestId: id });
+    expect(a.status, JSON.stringify(a.body)).toBe(409);
+    expect(a.body).toMatchObject({ error: 'not-delivered', deliveryState: 'refused' });
+    expect(a.body.detail).toContain('did not reach the agent');
+    expect((await chat(c, { text: 'water the roses', requestId: id })).body).toEqual(a.body);
+    expect(paste).toHaveBeenCalledOnce();
+    expect(c.spies.mirrors).toHaveLength(0);
+    expect(notices).toHaveLength(1); // the notice in the conversation stays as it was
+  });
+
+  it('a session that cannot start is told to the app as not delivered', async () => {
+    const c = setup();
+    const { spawn } = realHandOver(c, { spawn: async () => { throw new Error('Session limit (3) reached'); } });
+    const a = await chat(c, { text: 'water the roses', requestId: rid() });
+    expect(a.status, JSON.stringify(a.body)).toBe(409);
+    expect(a.body.error).toBe('not-delivered');
+    expect(spawn).toHaveBeenCalledOnce();
+  });
+
+  it('a paste or a first message that may have landed stays unclear and is never typed again', async () => {
+    const c = setup();
+    const { paste } = realHandOver(c, { alive: true, paste: false });
+    const id = rid();
+    expect((await chat(c, { text: 'maybe', requestId: id })).body.error).toBe('outcome-unknown');
+    expect((await chat(c, { text: 'maybe', requestId: id })).body.error).toBe('outcome-unknown');
+    expect(paste).toHaveBeenCalledOnce();
+    const first = setup();
+    realHandOver(first, { spawn: async (...a: unknown[]) => {
+      (a[2] as { onFirstMessage(p: Promise<void>): void }).onFirstMessage(Promise.reject(Object.assign(new Error('unsettled'), { code: 'initial-message-unsettled' })));
+      return 'sess-new';
+    } });
+    expect((await chat(first, { text: 'maybe', requestId: rid() })).body.error).toBe('outcome-unknown');
+  });
+
+  it('a message in line behind another reads its own end: submitted, or unclear when the session was replaced', async () => {
+    const c = setup({ answerMs: 40 });
+    const ends: Array<(ok: boolean) => void> = [];
+    const { paste, started } = realHandOver(c, { alive: true, pane: () => new Promise<void>((done, fail) => { ends.push((ok) => (ok ? done() : fail(new Error('replaced')))); }) });
+    started();
+    const ids = [rid(), rid(), rid()];
+    const said = ['first', 'second', 'third'];
+    // The first one is still being submitted; the two behind it are accepted, but nothing of them was typed yet.
+    for (const [i, text] of said.entries()) expect((await chat(c, { text, requestId: ids[i] })).status, text).toBe(202);
+    const now = async (i: number) => { const r = await chat(c, { text: said[i], requestId: ids[i] }); return r.body.error ?? r.body.outcome ?? r.body.state; };
+    ends[0]!(true);
+    await vi.waitFor(async () => expect([await now(0), await now(1)]).toEqual(['delivered', 'in-progress']));
+    ends[1]!(true);
+    await vi.waitFor(async () => expect([await now(1), await now(2)]).toEqual(['delivered', 'in-progress']));
+    ends[2]!(false);
+    await vi.waitFor(async () => expect(await now(2)).toBe('outcome-unknown'));
+    expect(paste).toHaveBeenCalledTimes(3); // never typed again
+  });
+
+  it('kept for later without the app\'s own store is unclear, never delivered', async () => {
+    const c = setup();
+    c.ctx.telegram!.onTopicMessage = async () => 'queued';
+    const id = rid();
+    expect((await chat(c, { text: 'water the roses', requestId: id })).body.error).toBe('outcome-unknown');
+    expect((await chat(c, { text: 'water the roses', requestId: id })).body.error).toBe('outcome-unknown');
+  });
+
+  it('a copy to Telegram that hangs does not hide a delivery that is known', async () => {
+    const c = setup({ answerMs: 40 });
+    realHandOver(c, { alive: true });
+    let sent!: () => void;
+    c.ctx.telegram!.sendToTopic = (() => new Promise((r) => { sent = () => r({ messageId: 1 }); })) as never;
+    const a = await Promise.race([chat(c, { text: 'water the roses', requestId: rid() }), new Promise<null>((r) => { setTimeout(() => r(null), 2_000); })]); // fixed-wait-ok: an upper bound for the red case, never waited out when it passes
+    sent();
+    expect([a?.status, a?.body.outcome]).toEqual([200, 'delivered']);
+  });
+
+  it('a delivered message and a command that was carried out read delivered, as before', async () => {
+    const c = setup();
+    const { paste } = realHandOver(c, { alive: true });
+    expect((await chat(c, { text: 'water the roses', requestId: rid() })).body).toMatchObject({ ok: true, outcome: 'delivered', mirrored: true });
+    expect((await chat(c, { text: '/status', requestId: rid() })).body).toMatchObject({ ok: true, outcome: 'delivered' });
+    expect(paste).toHaveBeenCalledOnce();
+  });
+
+  it('a slow start answers in time, leaves the conversation free, and the same request then reads the result', async () => {
+    const c = setup({ answerMs: 40, sentinel: 'kill' });
+    let typed!: () => void;
+    const { spawn, tg, paste, started } = realHandOver(c, { spawn: async (...a: unknown[]) => {
+      (a[2] as { onFirstMessage(p: Promise<void>): void }).onFirstMessage(new Promise((r) => { typed = r; }));
+      return 'sess-new';
+    } });
+    const id = rid();
+    expect((await chat(c, { text: 'water the roses', requestId: id })).status).toBe(202);
+    // The start itself is over: the session is known, so the next message goes to it and is not turned away.
+    expect(tg.registerTopicSession).toHaveBeenCalledOnce();
+    started();
+    tg.getSessionForTopic = () => 'sess-new';
+    expect((await chat(c, { text: 'and the lawn', requestId: rid() })).body.outcome).toBe('delivered');
+    expect(paste).toHaveBeenCalledOnce();
+    // A stop does not wait behind it.
+    expect((await chat(c, { text: 'stop everything', requestId: rid() })).body.outcome).toBe('sentinel-kill');
+    typed();
+    await vi.waitFor(async () => expect((await chat(c, { text: 'water the roses', requestId: id })).body).toMatchObject({ ok: true, outcome: 'delivered' }));
+    expect(spawn).toHaveBeenCalledOnce();
   });
 
   it('a core failure after the history row is outcome-unknown, never released for a resend', async () => {

@@ -17,6 +17,7 @@ The app can show your agents and their conversations, but you can't answer from 
 A chat screen in the app. You pick a conversation, read it, and type a reply. Your reply goes through the very same pipeline as a Telegram message, so "stop everything" typed in the app really stops everything, and the agent answers as usual. A copy of your message also appears in the Telegram topic ("📱 Justin (from the app): …") so both places show the whole conversation.
 
 - **Ask for update**: one tap opens the right conversation with "Can you give me a quick update on this?" ready. It never sends by itself.
+- **An honest answer**: the app hears whether your message arrived, waits in line, or did not reach the agent. When nobody can tell for sure, it says that too, and nothing is sent a second time by itself.
 
 ## The safeguards
 

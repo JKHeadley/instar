@@ -59,7 +59,7 @@ A step-inventory test lists every step of the core and asserts, for each trust k
 | Operator auto-bind (route and `onTopicMessage`) | runs | **skipped in both places** (`onTopicMessage` checks `metadata.viaMobileDevice`) |
 | Serve-progress stamp | runs | **skipped** (it means "processed a fetched Telegram update") |
 | Standing-authorization evidence | counted | **not counted**: the resolver ignores rows with `viaMobileDevice` |
-| `onTopicMessage` | not awaited | awaited and caught; a rejection is recorded as `outcome-unknown` (the history row and observers may already have run) |
+| `onTopicMessage` | not awaited | awaited and caught; its outcome is the app's answer: `409 not-delivered` when nothing was typed, `202 waiting` when the message is kept for later or the session is still starting, otherwise delivered; a rejection is recorded as `outcome-unknown` (the history row and observers may already have run) |
 
 The owner's authority otherwise applies as in Telegram (the phone was confirmed through the owner's private chat): slash commands work. One limit: topic-profile confirmations ("yes" to a proposed model or framework change) require the topic to already have a bound operator; because app messages never create a binding, such a confirmation from the app in a never-bound topic is refused, and the app shows the agent's refusal reply. Out of scope, as in the device-keys spec: a process running as the agent's OS user.
 

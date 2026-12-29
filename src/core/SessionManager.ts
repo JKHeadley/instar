@@ -1081,6 +1081,9 @@ export function deadPaneProcessGone(
  *  A closed-set whole-value check on a configured model id, not a reading of anyone's text. */
 const AGY_TIER_WORDS: ReadonlySet<string> = new Set(['fast', 'balanced', 'capable', 'haiku', 'sonnet', 'opus']);
 
+/** A first message that was typed, or begun, without proof that it was taken: it may have arrived. */
+export const INITIAL_MESSAGE_UNSETTLED = 'initial-message-unsettled';
+
 export class SessionManager extends EventEmitter {
   private pendingHeadlessSpawns = 0;
   private pendingScheduledSpawns = 0;
@@ -1737,6 +1740,10 @@ export class SessionManager extends EventEmitter {
    * dozen lines. Memory-only; never written anywhere except the redacted row.
    */
   private readonly startupTails = new Map<string, { tail: string; at: number }>();
+  /** The `onSubmitted` its sender gave, by the one passed on for it. */
+  private readonly senderCallbacks = new WeakMap<() => void, () => void>();
+  /** The ticket of a message an open menu holds back, by the `onSubmitted` its sender gave (followAcceptedMessage). */
+  private readonly heldTickets = new WeakMap<() => void, HeldTicket>();
   /**
    * First time each rerouted (completionMode 'pattern') session's live tail
    * showed Claude Code's "Login expired · Please run /login" frame. A session
@@ -11114,6 +11121,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
      * session cannot receive a user turn before its continuation context. */
     awaitInitialInjection?: boolean; answerTap?: boolean;
     onBootstrapHandoff?: () => void;
+    /** Follows the first message without holding the start back: settles when it was typed, or rejects. */
+    onFirstMessage?: (settled: Promise<void>) => void;
     /** Memory privacy: a place with no topic or channel argument (WhatsApp, iMessage, app). */
     memoryPlaceKey?: string;
     /** Memory privacy: set by callers that are not a conversation (dashboard, agent-to-agent). */
@@ -11190,6 +11199,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
         const conversationId = options?.bootstrapConversationIds?.[0];
         if (options?.awaitInitialInjection) {
           await this.injectBootstrap(tmuxSession, initialMessage, conversationId, { wait: true, onHandedOff: options.onBootstrapHandoff });
+        } else if (options?.onFirstMessage) {
+          options.onFirstMessage(this.injectBootstrap(tmuxSession, initialMessage, conversationId, { wait: true, onHandedOff: options.onBootstrapHandoff }));
         } else {
           this.injectMessage(tmuxSession, initialMessage, {
             firstParty: { source: 'session-bootstrap' },
@@ -12038,6 +12049,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
           : injectOptions);
       if (options?.awaitInitialInjection) {
         await injection;
+      } else if (options?.onFirstMessage) {
+        const sessionId = session.id;
+        options.onFirstMessage(injection.catch((err) => {
+          console.error(`[SessionManager] Error during ready-and-inject for "${tmuxSession}": ${err}`);
+          this.forgetRefusedFirstMessage(tmuxSession, sessionId);
+          throw err;
+        }));
       } else injection.catch((err) => {
         console.error(`[SessionManager] Error during ready-and-inject for "${tmuxSession}": ${err}`);
       });
@@ -12049,13 +12067,18 @@ rm()  { "${shimRunner}" rm  "$@"; }
       this.recordShadowOutcome(shadowOutcome, 'unresolved');
       // A refused tap can be tried again. Boot recovery must not also send it.
       // The fresh retry or another launch may already own this session name.
-      if (tapBootstrapId && this.pendingInjects.list().records.some(record =>
-        record.tmuxSession === tmuxSession && record.telegramSessionId === tapBootstrapId
-        && !record.tombstone && !record.doNotReplay)) {
-        this.pendingInjects.clear(tmuxSession);
-      }
+      if (tapBootstrapId) this.forgetRefusedFirstMessage(tmuxSession, tapBootstrapId);
       if (!interactiveTmuxCreated) this.releaseAdmissionFor(tmuxSession);
       throw err;
+    }
+  }
+
+  /** The sender was told that its first message did not arrive, so boot recovery must not send it as well. */
+  private forgetRefusedFirstMessage(tmuxSession: string, sessionId: string): void {
+    if (this.pendingInjects.list().records.some(record =>
+      record.tmuxSession === tmuxSession && record.telegramSessionId === sessionId
+      && !record.tombstone && !record.doNotReplay)) {
+      this.pendingInjects.clear(tmuxSession);
     }
   }
 
@@ -12085,7 +12108,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // the writes already in this pane's queue, including this bootstrap's submit.
     if (!options.wait) return;
     if (!handedOff) await this.injectionSequencer().waitForCurrentWrites(tmuxSession);
-    if (!handedOff) throw new Error(`Initial message injection did not settle for "${tmuxSession}"`);
+    if (!handedOff) throw Object.assign(new Error(`Initial message injection did not settle for "${tmuxSession}"`), { code: INITIAL_MESSAGE_UNSETTLED });
   }
 
   /**
@@ -12108,7 +12131,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     initialMessage: string,
     readyTimeout: number,
     options?: {
-      telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; bootstrapConversationIds?: number[]; awaitInitialInjection?: boolean; answerTap?: boolean;
+      telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; bootstrapConversationIds?: number[]; awaitInitialInjection?: boolean; answerTap?: boolean; onFirstMessage?: (settled: Promise<void>) => void;
       onBootstrapHandoff?: () => void;
       // Carried into the single fresh-spawn retry so it relaunches the same session shape (spec §3.2).
       framework?: IntelligenceFramework; cwd?: string; defaultModel?: string; thinkingMode?: import('./topicProfileValidation.js').ThinkingMode; effort?: import('./topicProfileValidation.js').EffortLevel; configHome?: string; subscriptionAccountId?: string;
@@ -12138,7 +12161,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       this.recordResumedCodexId(tmuxSession, options?.resumeSessionId);
       await this.injectBootstrap(tmuxSession, initialMessage,
         options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
-        { wait: options?.awaitInitialInjection === true, promptGate: true, onHandedOff: () => { this.pendingInjects.clear(tmuxSession); options?.onBootstrapHandoff?.(); } });
+        { wait: options?.awaitInitialInjection === true || !!options?.onFirstMessage, promptGate: true, onHandedOff: () => { this.pendingInjects.clear(tmuxSession); options?.onBootstrapHandoff?.(); } });
       console.log(`[SessionManager] Injected initial message into "${tmuxSession}" (${initialMessage.length} chars${stabilizationMs ? ', after stabilization delay' : ''})`);
       return;
     }
@@ -12285,7 +12308,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       this.recordResumedCodexId(tmuxSession, options?.resumeSessionId);
       await this.injectBootstrap(tmuxSession, initialMessage,
         options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
-        { wait: options?.awaitInitialInjection === true, promptGate: true, onHandedOff: () => { this.pendingInjects.clear(tmuxSession); options?.onBootstrapHandoff?.(); } });
+        { wait: options?.awaitInitialInjection === true || !!options?.onFirstMessage, promptGate: true, onHandedOff: () => { this.pendingInjects.clear(tmuxSession); options?.onBootstrapHandoff?.(); } });
       return;
     }
 
@@ -13047,6 +13070,28 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return true;
   }
 
+  /**
+   * What became of a message `injectTelegramMessage` just accepted. "Accepted" can mean queued: behind another submit
+   * to the pane, behind an open menu, or in the delivery ledger. Call it in the same tick as the accepting call, with
+   * the `onSubmitted` given there. `unknown`: it was not seen to be submitted, so it may or may not have arrived.
+   */
+  async followAcceptedMessage(tmuxSession: string, onSubmitted: () => void, submitted: () => boolean): Promise<'submitted' | 'unknown'> {
+    if (submitted()) return 'submitted';
+    // Read now, in the accepting tick, this entry is this message's own. Later it can be that of a newer message.
+    let row = this.queuedNotTyped.get(tmuxSession);
+    if (!row) {
+      await this.injectionSequencer().waitForCurrentWrites(tmuxSession);
+      if (submitted()) return 'submitted';
+      const held = this.heldTickets.get(onSubmitted); // a menu opened before its turn came
+      if (!held) return 'unknown';
+      row = { conversationId: '', deliveryId: '', held };
+    }
+    const settled = await this.watchQueuedRow(row);
+    if (!row.held) return settled === 'submitted' ? 'submitted' : 'unknown'; // the drain types a ledger row, without the callback
+    if (row.held.state === 'typed' && !submitted()) await this.injectionSequencer().waitForCurrentWrites(tmuxSession);
+    return submitted() ? 'submitted' : 'unknown';
+  }
+
   injectTelegramMessage(
     tmuxSession: string,
     topicId: number,
@@ -13158,6 +13203,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       this.emitTelegramDelivered(tmuxSession, topicId, messageId, telegramUserId);
       opts?.onSubmitted?.();
     };
+    if (opts?.onSubmitted) this.senderCallbacks?.set(onSubmitted, opts.onSubmitted);
     // Project Momentum S10 (§4.1): an inbound message carries its message id and sender into the send log (a caller's
     // own source scope, such as a reserved nudge, is kept).
     const inboundTag = typeof messageId === 'number' && messageId > 0 ? { source: 'unreserved' as const, kind: 'inbound', messageId: String(messageId), ...(typeof telegramUserId === 'number' ? { fromUserId: telegramUserId } : {}) } : null;
@@ -13672,6 +13718,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
       conversationId: opts.conversationId, telegramInbound: opts.telegramInbound, source: currentLiteralSendSource() ?? undefined, heldAt: Date.now(),
     }, { onHandedOff: opts.onHandedOff, onSubmitted: opts.onSubmitted });
     if (!ticket) return 'refused';
+    const sender = opts.onSubmitted && this.senderCallbacks?.get(opts.onSubmitted);
+    if (sender) this.heldTickets.set(sender, ticket);
     this.queuedNotTyped?.set(tmuxSession, { conversationId: '', deliveryId: '', held: ticket });
     return 'held';
   }

@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-the-app-hears-when-a-message-did-not-arrive",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T21:25:08.791Z",
+  "artifactPath": "upgrades/side-effects/group-the-app-hears-when-a-message-did-not-arrive.md",
+  "artifactSha256": "fa4da5008c56d3cb675a69a59c38f5fae4aa12a71b60a74c10c4ae8573661227",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/AppConversationService.ts",
+    "src/core/MobileChatRequests.ts",
+    "src/core/SessionManager.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/answerButtons.ts",
+    "src/server/mobilePairingRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/mobile-chat-serving-audit-alive.test.ts",
+    "tests/integration/mobile-native-signed-records.test.ts",
+    "tests/integration/mobile-operator-chat.test.ts",
+    "tests/unit/app-pool-bringback-queue.test.ts",
+    "tests/unit/messages-wait-for-menus.test.ts",
+    "tests/unit/session-manager-pending-inject-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It decides what a person hears about an own message, so the session that builds the app read the server code.",
+  "eli16Path": "upgrades/side-effects/the-app-hears-when-a-message-did-not-arrive.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-app-hears-when-a-message-did-not-arrive.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ba1fa2a30fed6b80952af1bfeaf76c48e1fa3389abb5a531068440d0c6558c59",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T21:25:09.625Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

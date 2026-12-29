@@ -201,6 +201,48 @@ describe('SessionManager pending-inject wiring (finding 8d300555)', () => {
     expect(pendingFiles()).toHaveLength(0);
   });
 
+  it('a followed first message does not hold the start back, and a refused one is not sent again on server boot', async () => {
+    let ready!: (v: boolean) => void;
+    vi.spyOn(manager as unknown as { waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean> }, 'waitForClaudeReadyWithRetry')
+      .mockImplementation(() => new Promise((r) => { ready = r; }));
+    const inject = vi.spyOn(manager, 'injectMessage').mockReturnValue(false);
+    let settled!: Promise<void>;
+    await manager.spawnInteractiveSession('feed the cat', 'app-first', {
+      telegramTopicId: 2271, answerTap: true, onFirstMessage: (p) => { settled = p; },
+    });
+    expect(settled, 'the start hands its first message over').toBeDefined();
+    const refused = expect(settled).rejects.toThrow('Initial message injection refused');
+    expect(inject).not.toHaveBeenCalled(); // the start is over, the message still waits for the prompt
+    expect(pendingFiles()).toHaveLength(1);
+    ready(true);
+    await refused;
+    expect(pendingFiles()).toHaveLength(0);
+    expect((await manager.recoverPendingInjects()).redelivered).toEqual([]);
+    expect(inject).toHaveBeenCalledOnce();
+  });
+
+  it('an accepted message that waits behind another is followed to its real end', async () => {
+    mockTmuxSessions.add('desk');
+    const m = manager as unknown as { paneStillCurrent(): boolean; injectionSequencer(): { run(k: string, s: () => unknown, e: () => void): unknown } };
+    const line = m.injectionSequencer();
+    const type = vi.spyOn(manager as unknown as { performTmuxInjectionEffect(...a: unknown[]): Promise<void> }, 'performTmuxInjectionEffect').mockResolvedValue(undefined);
+    const current = vi.spyOn(m, 'paneStillCurrent');
+    for (const [same, end] of [[true, 'submitted'], [false, 'unknown']] as const) {
+      current.mockReturnValue(same);
+      type.mockClear();
+      let free!: () => void;
+      line.run('desk', () => ({ value: true, tail: new Promise<void>((r) => { free = r; }) }), () => {});
+      let submitted = false;
+      const onSubmitted = (): void => { submitted = true; };
+      expect(manager.injectTelegramMessage('desk', 2271, 'feed the cat', undefined, undefined, undefined, undefined, { onSubmitted })).toBe(true);
+      const followed = manager.followAcceptedMessage('desk', onSubmitted, () => submitted);
+      expect(type).not.toHaveBeenCalled(); // accepted, and nothing typed yet
+      free();
+      expect(await followed).toBe(end);
+      expect(type).toHaveBeenCalledTimes(same ? 1 : 0);
+    }
+  });
+
   it('retains bootstrap custody when the injection authority refuses', async () => {
     vi.spyOn(manager as unknown as { waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean> }, 'waitForClaudeReadyWithRetry')
       .mockResolvedValue(true);

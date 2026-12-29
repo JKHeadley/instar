@@ -172,6 +172,14 @@ export class MobileChatRequestStore {
     return null;
   }
 
+  /** The send into a Telegram conversation that still reads `waiting`, by the number the inbound queue knows it by. */
+  findWaitingByInbound(inboundId: string): ChatRecord | null {
+    for (const r of this.records.values()) {
+      if (r.extra?.inboundId === inboundId && r.result?.body.outcome === 'waiting') return { ...r };
+    }
+    return null;
+  }
+
   /** The words recorded on the send that carried this message, for the app's history. Null when none. */
   detailForMessage(messageId: string): string | null {
     for (const r of this.records.values()) {

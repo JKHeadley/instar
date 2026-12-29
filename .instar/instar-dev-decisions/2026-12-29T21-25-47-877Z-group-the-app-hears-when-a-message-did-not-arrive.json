@@ -1,0 +1,159 @@
+{
+  "ts": "2026-12-29T21:25:47.877Z",
+  "slug": "group-the-app-hears-when-a-message-did-not-arrive",
+  "headCommit": "822a0f78b12f42fd7eb5e158a8defd2ac2df1134",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 8,
+  "loc": 422,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/AppConversationService.ts",
+      "src/core/MobileChatRequests.ts",
+      "src/core/SessionManager.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/answerButtons.ts",
+      "src/server/mobilePairingRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 293,
+    "deletedLines": 129
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ba1fa2a30fed6b80952af1bfeaf76c48e1fa3389abb5a531068440d0c6558c59",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It decides what a person hears about an own message, so the session that builds the app read the server code.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T21-25-08-791Z-group-the-app-hears-when-a-message-did-not-arrive-c621ed21.json",
+      "hash": "36bdb58363b076c63d5d121f8a49bb9f2886a7bb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-the-app-hears-when-a-message-did-not-arrive.md",
+      "hash": "e223025c7dade0165d338abe78486063c2f67aba",
+      "stagedHash": "e223025c7dade0165d338abe78486063c2f67aba"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 146
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 137
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 140
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 131
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 133
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 150
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 110
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1911
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 76,
+        "deleted": 40,
+        "baseBlob": "4e1af71fe81ce4acac808d63eb88a1584b14a925",
+        "stagedBlob": "be21ed58769ccd0c4f01489347d5995508b69fd6"
+      },
+      {
+        "path": "src/core/AppConversationService.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "deabbf23626679df0cf0e6a438541ea1c5f83f4b",
+        "stagedBlob": "45c244bf289fc441c5cd76fb00de7dc8daa626f2"
+      },
+      {
+        "path": "src/core/MobileChatRequests.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "650b0d3446984b94cf340fb5e66081c6bfbd9c98",
+        "stagedBlob": "09ec9ee59af6e68b04c48d21cdf45f3274817647"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 57,
+        "deleted": 9,
+        "baseBlob": "f3042ed2bc9385b2ee82c8860f2ee386f53d340a",
+        "stagedBlob": "a1c1f7f03757e86f0a90506a7bd6735f60006cb4"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4bde525782e2b4d3a0dc66b40be89128d9afccf7",
+        "stagedBlob": "db5874f774b9f33fa48b73b11fa7474533f536b4"
+      },
+      {
+        "path": "src/messaging/answerButtons.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "8eda17feb7584d7ff8f8f736b210945604259f0c",
+        "stagedBlob": "c74bf99f91afdd7b5dda82958a407ba7d590d41a"
+      },
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 130,
+        "deleted": 74,
+        "baseBlob": "3a0362c60da44c76bfbf79223bc529216bba22c0",
+        "stagedBlob": "a3ee4cc1b08383d0fe02819e3c3959ee8722fc9f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "5e0cb80293d7dd7a0d706e2f4ac9c738a6c3d5ab",
+        "stagedBlob": "0353c68abb6b5c63d47207da090a34a038ecbe72"
+      }
+    ]
+  }
+}
