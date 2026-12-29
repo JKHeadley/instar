@@ -1484,7 +1484,7 @@ ${jobTransferGuide(port).registry.trimEnd()}
 | Did a machine identity rotate / why is a peer unauthorized? | Read \`GET /identity-recovery\` and \`GET /identity-changes\` (→ Lookup details) |
 | Which machine was topic N on / where are a run's artifacts? | Read \`GET /coherence/journal?topic=N\` (→ Lookup details) |
 | Why did a conversation go quiet? / why didn't a message get an answer? | Read \`GET /never-silent/incidents?open=1\` (→ Lookup details) |
-| How full is each machine's disk? / why was an upload refused? | \`GET /disk-steward?scope=pool\` — each machine's free space, forecast and last cleanup, read live (→ Lookup details) |
+| How full is each machine's disk? / why was an upload refused? | \`GET /disk-steward?scope=pool\` — each machine's free space, forecast and last cleanup, read live. See Disk Steward for the three notices a shortage can trigger. |
 | My configuration? | \`.instar/config.json\` |
 | My identity/principles? | \`.instar/AGENT.md\` |
 ${SEMANTIC_LEARNINGS_REGISTRY_ROW}

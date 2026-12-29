@@ -534,7 +534,7 @@ import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.
 import { PrDescriptionHandover } from '../core/trustJourney/prDescriptionHandover.js';
 import { resolveBoundCaller } from '../core/trustJourney/prDescriptionCallerBinding.js';
 import { timedTick } from '../core/eventLoopSpans.js';
-import { projectConversationLink, telegramTopicLink } from '../core/messageLinks.js';
+import { projectConversationLink, telegramTopicLink, withNoticeConversation } from '../core/messageLinks.js';
 
 /** Helper-death alert: the tail of the helper's last message (see the helper-failed wiring). */
 export const HELPER_DEATH_SNIPPET_CHARS = 160 + BOUNDED_INPUT_MIN_CHARS;
@@ -5076,6 +5076,7 @@ async function ensureSlackUpdatesChannel(
  * whose body is at TypeScript's control-flow size limit.
  */
 async function wireDiskSteward(h: {
+  operatorLinkOrigin: ReturnType<typeof createOperatorLinkOriginResolver>;
   config: InstarConfig;
   state: StateManager;
   coordinator: { managers: { identityManager: import('../core/MachineIdentity.js').MachineIdentityManager } };
@@ -5131,6 +5132,7 @@ async function wireDiskSteward(h: {
       // The poster wraps every send in its own notification envelope (DiskStewardPoster.ts);
       // this only hands it the adapter's send.
       sendToTopic: telegram ? telegram.sendToTopic.bind(telegram) : undefined,
+      operatorLinkOrigin: h.operatorLinkOrigin,
       ownerQuietedDisk: () => telegram?.selectivity?.ownerQuieted('disk-steward') === true,
     });
     diskSteward.start(_dsInterval);
@@ -17044,8 +17046,15 @@ export async function startServer(options: StartOptions): Promise<void> {
     // current public tunnel origin resolved at send time (no embedded secret).
     const { wireConversationsPointers } = await import('../messaging/shared/conversationGraphChat.js');
     wireConversationsPointers([telegram, slackAdapter], () => tunnel?.url ?? null);
-    // Operator-facing links (notices, reminders) must open on a phone: with a tunnel configured but
-    // not up yet, link-bearing notices wait for the public URL instead of sending localhost.
+    // A Telegram notice can open its own conversation even while the dashboard is offline.
+    const noticeChats = () => ({
+      chatId: telegram?.getChatId(),
+      issuesChatId: (telegramConfig?.config as { issuesChatId?: string } | undefined)?.issuesChatId,
+    });
+    const sessionNotice = (name: string, text: string) => withNoticeConversation(text, () => ({
+      ...noticeChats(), topicId: telegram?.getTopicForSession(name),
+    }));
+    // Notices that require a dashboard link wait for the public URL. Disk warnings never wait.
     const operatorLinkOrigin = createOperatorLinkOriginResolver({
       port: config.port, tunnelConfigured: () => !!tunnel, tunnelUrl: () => tunnel?.url,
     });
@@ -18188,7 +18197,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         const socketSentinel = new SocketDisconnectSentinel(
           buildSocketDisconnectDeps({
             sessions: { ...sessionSurface, captureOutputAsync: (s: string, lines?: number) => sessionManager.captureOutputAsync(s, lines) },
-            escalate: (name, text) => notifier.escalate('socket-disconnect', name, text),
+            escalate: (name, text) => notifier.escalate('socket-disconnect', name, sessionNotice(name, text)),
           }),
           socketCfg,
         );
@@ -18217,6 +18226,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           buildActiveWorkSilenceDeps({
             tracker, sessions: sessionSurface,
             escalate: (name, text) => notifier.escalate('active-silence', name, text),
+            stallNotice: sessionNotice,
             // Operator ask (2026-06-09): silence/recovery notices land in the
             // STALLED session's OWN topic, not the consolidated lifeline feed.
             getTopicForSession: (name) => telegram?.getTopicForSession(name),
@@ -21902,7 +21912,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           if (!nsTelegram) return { undelivered: 'no-adapter' };
           let r: { recorded?: boolean; messageId?: number };
           try {
-            r = await sendNeverSilentTelegramNotice(nsTelegram, topicId, text, inboundMessageId, button ? [button] : undefined) as { recorded?: boolean; messageId?: number };
+            const notice = withNoticeConversation(text, () => ({ ...noticeChats(), topicId, messageId: inboundMessageId }));
+            r = await sendNeverSilentTelegramNotice(nsTelegram, topicId, notice, inboundMessageId, button ? [button] : undefined) as { recorded?: boolean; messageId?: number };
           } catch (err) {
             // never-silent-notice-delivery §2.2: name a per-chat answer here; anything else stays a thrown error.
             const cls = classifyTopicSendError(err instanceof Error ? err.message : String(err));
@@ -28361,7 +28372,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     }
 
     // ── DiskSteward (docs/specs/disk-steward.md) — wired in wireDiskSteward below ──
-    const _diskStewardRoutes = await wireDiskSteward({ config, state, coordinator, telegram, liveConfig, guardRegistry });
+    const _diskStewardRoutes = await wireDiskSteward({ config, state, coordinator, telegram, liveConfig, guardRegistry, operatorLinkOrigin });
     // ── Held in-service copy (docs/specs/held-in-service-copy.md) — wired in its own module ──
     const _heldCopy = (await import('../core/heldInServiceCopyWiring.js')).wireHeldInServiceCopy({
       stateDir: config.stateDir,

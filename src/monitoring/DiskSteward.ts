@@ -113,7 +113,7 @@ interface PersistedState {
   due: DuePost | null;
   lastPost: { at: number; postId: string; level: Level; critical: boolean; free?: number } | null;
   /** What a person was told about the shortage that is not over yet (§3.5); null = nothing. */
-  told?: { step: 1 | 2 | 3; since: number; betterSince?: number | null } | null;
+  told?: { step: 1 | 2 | 3; since: number } | null;
   /** Since when the disk is fine again, while the end is still to be told. */
   okSince?: number | null;
   sizes?: { at: number; partial: boolean; folders: Array<{ name: string; bytes: number }> };
@@ -319,14 +319,12 @@ export class DiskSteward {
       this.markCleanup(now, th.warnBelow > m.free);
 
       const nowStep = shortageStep(m.free, m.total, this.deps.thresholds());
-      // A day without a break better than what was told: if it gets as bad again, that is told again (§3.5).
-      const told = this.state.told;
-      if (told && nowStep >= told.step) told.betterSince = null;
-      else if (told && now - (told.betterSince ??= now) >= DAY) this.state.told = { ...told, step: nowStep, betterSince: null };
+      // Keep the highest notice until recovery. The middle level still escalates cleanup,
+      // but it has the same notice as the first level, including for state from older versions.
+      const toldStep = this.state.told ? Math.max(2, this.state.told.step) : 0;
       const waiting = this.state.due;
       if (episodeActive && waiting) {
-        const toldStep = this.state.told?.step ?? 0;
-        if (nowStep > shortageStep(waiting.free, waiting.total, this.deps.thresholds()) && nowStep > toldStep) {
+        if (nowStep === 3 && !waiting.critical && nowStep > toldStep) {
           this.state.due = this.basePost(now, 'alert'); // a notice still waiting to be sent never holds back a worse one
         } else if (waiting.kind === 'alert' && nowStep <= toldStep) {
           this.state.due = null; // the disk got better before it was sent: nothing new is left to tell
@@ -348,7 +346,7 @@ export class DiskSteward {
         const unposted = !rising && !this.state.episodePosted && !!this.state.healedAt && now - this.state.healedAt >= this.deps.pruneMinIntervalMs();
         // Worse than what a person was told. Nothing told yet (a restart during the first cleaning) counts too;
         // after a healing or a notice dropped unsent the ordinary times hold until it is serious or full.
-        const worse = nowStep > (this.state.told?.step ?? (this.state.episodePosted ? 2 : this.state.healedAt ? 1 : 0));
+        const worse = nowStep > (toldStep || (this.state.episodePosted ? 2 : this.state.healedAt ? 1 : 0));
         if ((rising || repeat || unposted || worse) && gapAllows(this.state.cadence, now, urgentRise || (worse && nowStep === 3))) {
           if (firstCritical) this.state.criticalFirstDone = true;
           this.pendingCycle = this.cycle({ firstCritical, prevLevel }).catch((e) => this.deps.log({ event: 'cycle-failed', detail: e instanceof Error ? e.message : String(e) }));
@@ -541,7 +539,7 @@ export class DiskSteward {
           lastPostFree: this.state.cadence.lastPostFree, free: post.free, total: post.total, reclaimable: post.cacheReclaimableBytes,
         });
       }
-      if (this.state.told && shortageStep(post.free, post.total, this.deps.thresholds()) <= this.state.told.step) {
+      if (this.state.told && (!post.critical || this.state.told.step === 3)) {
         // Already told (§3.5): the cleaning ran and the round is recorded, nobody is notified.
         // The cadence goes on as after a post, so the cleaning keeps its times.
         const before = this.state.cadence.lastPostFree;

@@ -444,25 +444,25 @@ describe('DiskSteward', () => {
     for (let i = 0; i < hours * 4; i++) { h.advance(15 * MIN); await h.tickAll(s); }
   }
 
-  it('one shortage is told at its start, once when serious, once when full, and at its end', async () => {
+  it('one shortage is told at its start, once when full, and at its end', async () => {
     const h = harness({ prune: true });
     const s = h.make();
     await s.tick();
     h.setFree(120); await rounds(h, s, 72);
     expect(h.sent.map((p) => p.kind)).toEqual(['alert']);
     h.setFree(80); await rounds(h, s, 72);
-    expect(h.sent).toHaveLength(2);
+    expect(h.sent).toHaveLength(1);
     h.setFree(40); await rounds(h, s, 72);
-    expect(h.sent.map((p) => p.critical)).toEqual([false, false, true]);
+    expect(h.sent.map((p) => p.critical)).toEqual([false, true]);
     const cleanups = h.runs.length;
     expect(cleanups).toBeGreaterThan(6); // the cleaning went on through the quiet rounds
     expect(h.logs.filter((e) => e.event === 'repeat-recorded').length).toBeGreaterThan(3);
     h.setFree(200); await rounds(h, s, 23);
-    expect(h.sent).toHaveLength(3); // not yet a day
+    expect(h.sent).toHaveLength(2); // not yet a day
     await rounds(h, s, 72);
-    expect(h.sent.map((p) => p.kind)).toEqual(['alert', 'alert', 'alert', 'recovery']);
+    expect(h.sent.map((p) => p.kind)).toEqual(['alert', 'alert', 'recovery']);
     h.setFree(120); await rounds(h, s, 1);
-    expect(h.sent).toHaveLength(5); // a new shortage after a told end is told
+    expect(h.sent).toHaveLength(4); // a new shortage after a told end is told
   });
 
   it('up and down around the line for days is one shortage', async () => {
@@ -473,7 +473,7 @@ describe('DiskSteward', () => {
     expect(h.sent).toHaveLength(1);
   });
 
-  it('full again after days of more room is told again, a change every 12 h is not', async () => {
+  it('a second drop below the upload limit stays quiet until the shortage ends', async () => {
     const h = harness();
     const s = h.make();
     await s.tick();
@@ -481,9 +481,9 @@ describe('DiskSteward', () => {
     h.setFree(115); await rounds(h, s, 96); // still below the warning line: the shortage goes on
     expect(h.sent).toHaveLength(1);
     h.setFree(20); await rounds(h, s, 24);
-    expect(h.sent.map((p) => p.critical)).toEqual([true, true]);
+    expect(h.sent.map((p) => p.critical)).toEqual([true]);
     for (let d = 0; d < 8; d++) { h.setFree(115); await rounds(h, s, 12); h.setFree(20); await rounds(h, s, 12); }
-    expect(h.sent).toHaveLength(2);
+    expect(h.sent).toHaveLength(1);
   });
 
   it('a forecast alone cleans but is never told as serious or full', async () => {

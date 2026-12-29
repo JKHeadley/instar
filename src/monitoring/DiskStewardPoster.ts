@@ -8,6 +8,7 @@
  */
 import { notificationStamper, withNotificationEnvelope } from '../messaging/notificationStampers.js';
 import { diskFloorEnvelope, QuietRecordedError } from '../messaging/NotificationSelectivityGate.js';
+import { consolePageUrl, type OperatorLinkOrigin } from '../server/dashboardPaths.js';
 import { shortageStep } from './diskSteward/levels.js';
 import type { DuePost, SendOutcome } from './DiskSteward.js';
 
@@ -40,12 +41,14 @@ function ago(ms: number): string {
   return h < 1 ? 'just now' : h === 1 ? '1 h ago' : `${h} h ago`;
 }
 
+const diskCare = (post: DuePost) => post.kind === 'recovery' || !post.pruneEnabled ? "I'm keeping an eye on the space." : "I'm on it and keep clearing what is safe.";
+
 export function renderPost(post: DuePost, now: number = Date.now()): string {
   const name = cleanMachineName(post.machineName) ?? post.machineId.slice(0, 12);
   const pct = post.total > 0 ? Math.round((post.free / post.total) * 100) : 0;
   const lines: string[] = [];
   if (post.kind === 'recovery') {
-    lines.push(`${name}: enough space again for a day, ${gib(post.free)} free of ${gib(post.total)} (${pct}%).`);
+    lines.push(`${name}: enough space again for a day, ${gib(post.free)} free of ${gib(post.total)} (${pct}%). ${diskCare(post)}`);
     return lines.join('\n');
   }
   let head = `${name}: ${gib(post.free)} free of ${gib(post.total)} (${pct}%)`;
@@ -55,7 +58,7 @@ export function renderPost(post: DuePost, now: number = Date.now()): string {
   if (post.total > 0 && shortageStep(post.free, post.total) === 3) head += ' That is below the 5% where uploads are refused.';
   const lowHours = typeof post.lowSince === 'number' ? Math.floor((now - post.lowSince) / 3_600_000) : 0;
   if (lowHours >= 1) head += ` This began ${lowHours < 48 ? `${lowHours} h` : `${Math.floor(lowHours / 24)} days`} ago.`;
-  if (post.pruneEnabled) head += " I'm on it and keep clearing what is safe.";
+  head += ' ' + diskCare(post);
   lines.push(head);
 
   if (post.cleared.length) {
@@ -111,6 +114,7 @@ export function renderPost(post: DuePost, now: number = Date.now()): string {
 }
 
 export interface PosterDeps {
+  operatorLinkOrigin?: () => OperatorLinkOrigin;
   resolveTopicId: () => Promise<number | null>;
   sendToTopic: (topicId: number, text: string) => Promise<unknown>;
   log: (e: Record<string, unknown>) => void;
@@ -127,7 +131,15 @@ export function makeDiskStewardSender(deps: PosterDeps): (post: DuePost) => Prom
     if (topicId === null) { deps.log({ event: 'post-no-topic', postId: post.postId }); return 'failed'; }
     let quieted = false;
     try { quieted = deps.ownerQuieted?.() === true; } catch { quieted = false; } // @silent-fallback-ok — unknown choice: the post goes out without the line
-    const text = quieted ? `${renderPost(post)}\n${OWNER_QUIET_LINE}` : renderPost(post);
+    const body = renderPost(post);
+    let text = quieted ? `${body}\n${OWNER_QUIET_LINE}` : body;
+    try {
+      const address = deps.operatorLinkOrigin?.();
+      if (address?.kind === 'public' && post.machineId) {
+        const id = post.machineId === 'local' ? 'self' : post.machineId;
+        text += '\n' + consolePageUrl(address.origin, '#/capacity/machines?m=' + encodeURIComponent(id));
+      }
+    } catch { /* @silent-fallback-ok — a missing machine link must never hold a disk warning */ }
     try {
       if (post.critical && post.kind !== 'recovery') {
         await withNotificationEnvelope(diskFloorEnvelope(post.machineId, post.episodeStart, post.stage), async () => deps.sendToTopic(topicId, text));

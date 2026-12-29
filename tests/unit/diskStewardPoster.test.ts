@@ -61,7 +61,7 @@ describe('renderPost', () => {
     }
   });
   it('a recovery is one short line', () => {
-    expect(renderPost({ ...base, kind: 'recovery', free: 200 * GiB }, NOW)).toBe('Mac Studio: enough space again for a day, 200 GiB free of 926 GiB (22%).');
+    expect(renderPost({ ...base, kind: 'recovery', free: 200 * GiB }, NOW)).toBe("Mac Studio: enough space again for a day, 200 GiB free of 926 GiB (22%). I'm keeping an eye on the space.");
   });
   it('says that uploads are refused only while that is true, whatever an older machine marks as critical', () => {
     const roomy = renderPost({ ...base, critical: true, daysToFloor: 0.4, free: 120 * GiB, total: 460 * GiB }, NOW);
@@ -78,6 +78,25 @@ describe('renderPost', () => {
 });
 
 describe('makeDiskStewardSender', () => {
+  it('links to the reporting computer and still sends while its dashboard is unavailable', async () => {
+    const sent: string[] = [];
+    let up = false;
+    const send = makeDiskStewardSender({
+      resolveTopicId: async () => 7, log: () => {},
+      sendToTopic: async (_id, text) => { sent.push(text); },
+      operatorLinkOrigin: () => up ? { kind: 'public', origin: 'https://console.example.org' } : { kind: 'pending' },
+    });
+    const post = { ...base, machineId: 'peer&one' };
+    expect(await send(post)).toBe('posted');
+    expect(sent).toEqual([renderPost(post)]);
+    up = true;
+    for (const p of [post, { ...post, critical: true, free: GiB }, { ...post, kind: 'recovery' as const }]) {
+      expect(await send(p)).toBe('posted');
+      expect(sent.at(-1)).toBe(renderPost(p) + '\nhttps://console.example.org/dashboard/console/#/capacity/machines?m=peer%26one');
+    }
+    expect(sent).toHaveLength(4);
+  });
+
   it('uses the disk-steward category for a warn, and the significant floor envelope when critical', async () => {
     const seen: Array<Record<string, unknown> | undefined> = [];
     const send = makeDiskStewardSender({ resolveTopicId: async () => 140571, sendToTopic: async () => { seen.push(notificationContext.getStore() as never); return {}; }, log: () => {} });

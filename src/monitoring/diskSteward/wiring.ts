@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DiskSteward, type DuePost, type PeerHandle, type SendOutcome, type DiskStewardStatus } from '../DiskSteward.js';
 import { PruneRunner } from './pruneRunner.js';
-import { makeDiskStewardSender } from '../DiskStewardPoster.js';
+import { makeDiskStewardSender, type PosterDeps } from '../DiskStewardPoster.js';
 import { DEFAULT_THRESHOLDS, type DiskStewardThresholdConfig } from './levels.js';
 import { DegradationReporter } from '../DegradationReporter.js';
 import { featureEvidence } from '../FeatureEvidenceLog.js';
@@ -52,6 +52,7 @@ export interface DiskStewardWiringInput {
   sendToTopic?: (topicId: number, text: string) => Promise<unknown>;
   /** The owner explicitly quieted disk notices in notification selectivity (the post then says so). */
   ownerQuietedDisk?: () => boolean;
+  operatorLinkOrigin?: PosterDeps['operatorLinkOrigin'];
 }
 
 function num(v: unknown, d: number): number { return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : d; }
@@ -95,7 +96,7 @@ export function createDiskSteward(input: DiskStewardWiringInput): { steward: Dis
   };
 
   const send: (post: DuePost) => Promise<SendOutcome> = input.sendToTopic
-    ? makeDiskStewardSender({ resolveTopicId, sendToTopic: input.sendToTopic, log: audit, ownerQuieted: input.ownerQuietedDisk })
+    ? makeDiskStewardSender({ resolveTopicId, sendToTopic: input.sendToTopic, log: audit, ownerQuieted: input.ownerQuietedDisk, operatorLinkOrigin: input.operatorLinkOrigin })
     : async () => 'posted'; // no Telegram: the route and the degradation report are the surfaces (§3.5)
 
   const headers = (): Record<string, string> => ({ 'Content-Type': 'application/json', ...(input.authToken ? { Authorization: `Bearer ${input.authToken}` } : {}) });
