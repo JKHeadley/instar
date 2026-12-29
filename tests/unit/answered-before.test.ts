@@ -123,6 +123,18 @@ describe('the small judgement', () => {
 });
 
 describe('hints the sender has answered', () => {
+  it('distinguishes a standing decision from an earlier answer without inventing a date', () => {
+    const earlier = { topicId: 42, answer: { text: 'Use the blue box.', messageId: 71, at: '' }, words: 'Use the blue box.', difference: '' };
+    const standing = { ...earlier, standing: true as const };
+    const hint = answeredBeforeHint(standing);
+    expect(hint.issue).toContain('standing word (message 71)');
+    expect(hint.suggestion).toContain('Never write that he approved this.');
+    const hints = new AnsweredHints();
+    hints.settle(42, standing);
+    expect(hints.settled(42, earlier)).toBe(false);
+    expect(hints.settled(42, standing)).toBe(true);
+  });
+
   it('stay settled for an hour, for that answer in that conversation only', () => {
     let now = 1_000; const hints = new AnsweredHints(() => now);
     const hit = (messageId: number): AnsweredBeforeHit => ({ topicId: 11, answer: { text: 'Yes.', messageId, at: '2031-05-11T08:00:00.000Z' }, words: 'Yes.', difference: '' });

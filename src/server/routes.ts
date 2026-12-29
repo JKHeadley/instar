@@ -1001,7 +1001,7 @@ import { RelayRefusedError } from '../core/TelegramRelay.js';
 import { isOperationReference } from '../messaging/telegram-origin/OriginPolicyVerdict.js';
 import { AdvisoryAnswerClosedError } from '../messaging/telegram-origin/types.js';
 import { scrubForStore } from '../core/durableSecretScrub.js';
-import { ANSWERED_BEFORE_RULE, ANSWERED_BEFORE_WAIT_MS, AnsweredHints, answeredBeforeHint, type AnsweredBeforeHit, findAnsweredCandidates, judgeAnsweredBefore, withinWait } from '../core/answeredBefore.js';
+import { ANSWERED_BEFORE_RULE, ANSWERED_BEFORE_WAIT_MS, AnsweredHints, answeredBeforeHint, type AnsweredBeforeHit, findAnsweredCandidates, judgeAnsweredBefore, judgeStandingDecision, askingSentences, withinWait } from '../core/answeredBefore.js';
 import { credentialGuardMessage, detectOutboundCredential, OwnCredentialMatcher } from '../messaging/outbound-credential-guard.js';
 import { InboundCredentialNotice, type MaskedInbound } from './inboundCredentialNotice.js';
 import { isTeamSender, maskInbound, teamMemberNotice } from '../messaging/inboundCredentialMask.js';
@@ -5153,16 +5153,54 @@ export function createRoutes(ctx: RouteContext): Router {
   /** The last hint each conversation was handed, until its sender answers it. */
   const heldForAnswer = new Map<number, AnsweredBeforeHit>();
   /** The owner's earlier answer to a request close to what this reply asks; null for every other case, a fault and a hint the sender has already answered included. */
-  const ownerAnsweredBefore = async (text: string, topicId: number | undefined): Promise<AnsweredBeforeHit | null> => {
+  const privateOwnerConversation = async (topicId: number, ownerUid: string, channel: string, conversation?: string): Promise<boolean> => {
+    try {
+      const place = channel === 'telegram' ? { telegramTopicId: topicId }
+        : !conversation ? null : channel === 'slack' ? { slackChannelId: conversation } : { memoryPlaceKey: conversation };
+      if (!place || String(callbackApprover()) !== ownerUid) return false;
+      const scope = ctx.sessionManager.memoryAudienceKind?.(place);
+      if (scope !== 'owner') return false;
+      const { mayShowOwnSentences } = await import('../core/ownSentences.js');
+      return mayShowOwnSentences(scope, ctx.sessionManager.memoryPrivacyStatus?.());
+    } catch {
+      return false; // @silent-fallback-ok: unknown readers cannot receive a private standing decision
+    }
+  };
+  const ownerAnsweredBefore = async (
+    text: string, topicId: number | undefined, channel: string, conversation: string | undefined,
+    recordStanding: (hit: AnsweredBeforeHit) => void,
+  ): Promise<AnsweredBeforeHit | null> => {
     try {
       if (topicId === undefined || !ctx.topicMemory || !ctx.conversationMeaning || !ctx.intelligence || !ctx.topicOperatorStore) return null;
       const ownerUid = ctx.topicOperatorStore.asVerifiedOperator(topicId)?.uid;
       if (!ownerUid) return null;
       const topicIds = Object.entries(ctx.topicOperatorStore.all()).filter(([, o]) => o?.uid === ownerUid).map(([id]) => Number(id)).filter(Number.isFinite);
+      if (!askingSentences(text).length) return null;
+      // Both lookups start together and share the one deadline after the review.
+      const memory = ctx.topicMemory;
+      const intelligence = ctx.intelligence;
+      const standingAnswer = privateOwnerConversation(topicId, String(ownerUid), channel, conversation).then(async allowed => {
+        if (!allowed) return;
+        const hit = await judgeStandingDecision(intelligence, text, ctx.config.stateDir, topicId);
+        if (!hit || answeredHints.settled(topicId, hit)) return;
+        try {
+          for (const id of topicIds) {
+            const row = memory.getMessageByNumber(id, hit.answer.messageId);
+            if (row?.fromUser && row.forwarded === false && String(row.telegramUserId) === String(ownerUid)) {
+              if (Number.isFinite(Date.parse(row.timestamp))) hit.answer.at = row.timestamp;
+              break;
+            }
+          }
+        } catch {
+          // @silent-fallback-ok: the verified message number is enough when the date is unavailable
+        }
+        recordStanding(hit);
+      });
       const candidates = await findAnsweredCandidates(ctx.topicMemory, ctx.conversationMeaning, { text, topicIds, ownerUid: String(ownerUid), now: Date.now() });
-      if (candidates.length === 0) return null;
-      const hit = await judgeAnsweredBefore(ctx.intelligence, text, candidates);
-      return hit && !answeredHints.settled(topicId, hit) ? hit : null;
+      const hit = candidates.length ? await judgeAnsweredBefore(ctx.intelligence, text, candidates) : null;
+      if (hit) return answeredHints.settled(topicId, hit) ? null : hit;
+      await standingAnswer;
+      return null;
     } catch {
       return null; // @silent-fallback-ok: the look is only a hint; the message goes out as before
     }
@@ -6567,9 +6605,10 @@ export function createRoutes(ctx: RouteContext): Router {
       if (answeredHint) { answeredHints.settle(options.topicId!, answeredHint); heldForAnswer.delete(options.topicId!); }
       // Has the owner settled what this message asks before? Looked up beside the review, so it costs
       // little time. Only a live reply in his own conversation, whose sender can react to a hint.
+      const standing: { hit?: AnsweredBeforeHit } = {};
       const earlierAnswer = (channel === 'telegram' || channel === 'slack' || channel === 'app') && kindForSignals === 'reply'
         && options.liveArtefactSignals === true && options.noReactionPossible !== true && recipientClass === 'operator'
-        && !answersHint ? ownerAnsweredBefore(text, options.topicId) : null;
+        && !answersHint ? ownerAnsweredBefore(text, options.topicId, channel, options.attributionConversation, hit => { standing.hit = hit; }) : null;
       const reviewStartedAt = Date.now();
       const runGateReview = (reviewReach: AgentReach | undefined, budgetMs: number) => reviewWithinBudget(
         ctx.messagingToneGate!.review(text, {
@@ -6782,16 +6821,16 @@ export function createRoutes(ctx: RouteContext): Router {
 
       // The sender has answered the hint: his sentence about what is different now is kept with the decision.
       if (result.pass && answersHint) {
-        logToneGateDecision({ text, channel, topicId: options.topicId, signals, result: { ...result, rule: ANSWERED_BEFORE_RULE, advisory: true, advisoryOverridden: true, overrideReasonHead: scrubForStore(hintReason).text.slice(0, 120) } as typeof result });
+        logToneGateDecision({ text, channel, topicId: options.topicId, signals, reason: answeredHint?.standing ? 'standing-word' : undefined, result: { ...result, rule: ANSWERED_BEFORE_RULE, advisory: true, advisoryOverridden: true, overrideReasonHead: answeredHint?.standing ? undefined : scrubForStore(hintReason).text.slice(0, 120) } as typeof result });
       }
       // The look started beside the review. A message the review lets through waits for it a few
       // seconds more at most, then it goes out. A hint, never a wall.
       if (result.pass && earlierAnswer) {
-        const hit = await withinWait(earlierAnswer, ANSWERED_BEFORE_WAIT_MS);
+        const hit = await withinWait(earlierAnswer, ANSWERED_BEFORE_WAIT_MS) ?? standing.hit;
         if (hit) {
           const hint = answeredBeforeHint(hit);
           const held = { pass: false, rule: ANSWERED_BEFORE_RULE, ...hint, latencyMs: Date.now() - reviewStartedAt, advisory: true } as typeof result;
-          logToneGateDecision({ text, channel, topicId: options.topicId, signals, result: held });
+          logToneGateDecision({ text, channel, topicId: options.topicId, signals, result: held, reason: hit.standing ? 'standing-word' : undefined });
           heldForAnswer.set(options.topicId!, hit);
           const error = options.toneAdvisoryAck === ANSWERED_BEFORE_RULE ? 'tone-gate-advisory-reason-required' : 'tone-gate-advisory';
           return {

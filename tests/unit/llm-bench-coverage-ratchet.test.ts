@@ -36,6 +36,7 @@ const PENDING_BASELINE = [
   // bench battery is authored in the research tree, which does not live in this repo.
   'WorkBoardSpecApprovalJudge',
   'AnsweredBeforeJudge', // has the owner already answered what a reply asks; a hint only, graded by its own two-sided tests until a bench battery lands
+  'StandingDecisionJudge', // Private replay and parser fixtures until a dedicated benchmark is available.
   'OwnerPermissionAnswerJudge', // does a typed answer clearly approve the list it answers; unsure = no; graded by its own two-sided tests until a bench battery lands
   'DesignWorkClassifier', // frontier-design-review-standard §2 spawn classifier (2026-11-17); graded by its agreement with a design-model reading of sampled briefs at each rung
   // context-budget-layered-summaries §6.5 (Phase 1 S8, 2026-11-10): chunk/C2 summaries over an archived span;
