@@ -1,0 +1,157 @@
+{
+  "ts": "2026-12-29T02:44:36.053Z",
+  "slug": "group-backup-brings-documents-and-conversations-back",
+  "headCommit": "75e6a2c164b905a2044fd4e6eb5f00d6e766c6b7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 718,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/backup.ts",
+      "src/core/BackupManager.ts",
+      "src/core/BackupSecondCopy.ts",
+      "src/core/backupSnapshotJob.ts",
+      "src/core/conversationsBackup.ts",
+      "src/documents/backup.ts",
+      "src/documents/service.ts",
+      "src/documents/store.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 603,
+    "deletedLines": 115
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "af760b5f370ca48c8531a123c9a25042de5a21ce4f78448c0e3e43b980203d89",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two ways back for private texts, each read for security by a session that did not write it. No new address and no setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T02-44-04-082Z-group-backup-brings-documents-and-conversations-back-249505b1.json",
+      "hash": "0237ba32d6415a8ff41b6aa13e47b45077032a43",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-backup-brings-documents-and-conversations-back.md",
+      "hash": "dd81e54f076f0b848a81ec1599f5a8b42bf4a81e",
+      "stagedHash": "dd81e54f076f0b848a81ec1599f5a8b42bf4a81e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 33
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/backup.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "6cfb4bbf9eb163e63d72c7cb32db1d5cd2d129f3",
+        "stagedBlob": "ff0a1ca8a990e279f59e527b29298206832cdc91"
+      },
+      {
+        "path": "src/core/BackupManager.ts",
+        "added": 29,
+        "deleted": 9,
+        "baseBlob": "5df0f67dcb91d1d95dfdecce37e2e8ddb21ab65e",
+        "stagedBlob": "79d7cd867fd787addc5fcad0e8765643b31598cb"
+      },
+      {
+        "path": "src/core/BackupSecondCopy.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "f7ee8f2ab5f6319f0ca0c3ac3020671d27ae825a",
+        "stagedBlob": "206efcc175192ea4fd3828a9496eb0ad2006b555"
+      },
+      {
+        "path": "src/core/backupSnapshotJob.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "08c29bbc78e38bd5e3274911f3d521ae69d4dc6f",
+        "stagedBlob": "a4f0ee58c27c41707f22c8130043ee93e7668cfb"
+      },
+      {
+        "path": "src/core/conversationsBackup.ts",
+        "added": 101,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d5a74bfa0ba9d8cd05c8acdd1452df3839a255c6"
+      },
+      {
+        "path": "src/documents/backup.ts",
+        "added": 354,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "86ea583556403ab3eedf2f480922b38267a92603"
+      },
+      {
+        "path": "src/documents/service.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "4924e852203746728e7570c8d415a86db7074dde",
+        "stagedBlob": "3a69e07c332cf6e7ca2d5e5f0a95490a0126f641"
+      },
+      {
+        "path": "src/documents/store.ts",
+        "added": 80,
+        "deleted": 94,
+        "baseBlob": "6047a88eb0cf8118aad86d5d10de81d2e24e3c4e",
+        "stagedBlob": "2ac95ff1154840e399bf1be7c7d13cd90760cdf0"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 22,
+        "deleted": 7,
+        "baseBlob": "cb67872add9f077ab4eedf625e98c88c208589ac",
+        "stagedBlob": "df64b8eb1ba4b115d67d71fc1d1a40f7e32f38c0"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "fa24520fd9c4082606ea578ae935f3f1682ce336",
+        "stagedBlob": "10f6df69305bea08491f92ede87cf3c811c1c755"
+      }
+    ]
+  }
+}

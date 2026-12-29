@@ -19,6 +19,7 @@ import path from 'node:path';
 import { BackupManager } from './BackupManager.js';
 import { runBackupSnapshotJob, runInBackupWorker, type BackupSnapshotJobInput } from './backupSnapshotJob.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
+import { addDocumentsTo, beforeBackup } from '../documents/backup.js';
 import { decryptFromSync, encryptForSync, type EncryptedSecretPayload } from './SecretStore.js';
 
 export const COPIES_KEPT = 3;
@@ -71,6 +72,7 @@ export function runSecondCopyJob(job: SecondCopyJob): PackFacts | Contents {
     const snapshot = runBackupSnapshotJob(job.snapshot);
     const dir = path.join(job.snapshot.stateDir, 'backups', snapshot.id);
     try {
+      const documents = addDocumentsTo(job.snapshot.stateDir, dir);
       const files = Object.fromEntries(filesBelow(dir).map((name) => [name, hashOf(path.join(dir, name))]));
       const contents: Contents = { files, notInCopy: ['config.json', ...job.secretNames] };
       fs.writeFileSync(path.join(dir, CONTENTS), JSON.stringify(contents), { mode: 0o600 });
@@ -78,7 +80,7 @@ export function runSecondCopyJob(job: SecondCopyJob): PackFacts | Contents {
       remove(job.file);
       fs.closeSync(fs.openSync(job.file, 'wx', 0o600));
       tar(...KEEP_NAMES, '-czf', job.file, '-C', path.dirname(dir), snapshot.id);
-      return { id: snapshot.id, bytes: fs.statSync(job.file).size, plainBytes: snapshot.totalBytes, sha256: hashOf(job.file) };
+      return { id: snapshot.id, bytes: fs.statSync(job.file).size, plainBytes: snapshot.totalBytes + documents, sha256: hashOf(job.file) };
     } finally { remove(dir); } // the pack is what travels; this computer's own snapshots stay as they were, also when packing fails
   }
   if (job.sha256 !== null && hashOf(job.file) !== job.sha256) throw new Error('the pack is not the one that was sent');
@@ -171,6 +173,7 @@ export class BackupSecondCopy {
         const secretNames = this.d.secretNames(); // before the staging: a store that refuses must not leave a staging folder
         // Unlimited here: the nightly snapshot must not push out one that somebody made.
         const config = { ...this.d.backup, maxSnapshots: Number.MAX_SAFE_INTEGER };
+        await beforeBackup(this.d.stateDir);
         const manager = new BackupManager(this.d.stateDir, config);
         const snapshot: BackupSnapshotJobInput = { stateDir: this.d.stateDir, config, trigger: 'nightly-copy', staged: manager.stageSqliteFiles() };
         const pack = await this.job({ copyJob: 'pack', snapshot, secretNames, file: this.outFile }, () => manager.removeStaging(snapshot.staged.dir)) as PackFacts;

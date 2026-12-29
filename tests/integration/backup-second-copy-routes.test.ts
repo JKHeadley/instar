@@ -97,6 +97,8 @@ describe('the nightly backup copy over the machine line and the routes', () => {
     expect(listed.status).toBe(200);
     expect(listed.body.secondCopy.held).toEqual([{ from: 'm_old', id, bytes: expect.any(Number) }]);
 
+    expect(listed.body.documents).toEqual({ at: null, failed: null, restoring: false, restored: null });
+
     const opened = await request(app).post(`/backups/copies/m_old/${id}/open`);
     expect(opened.body).toEqual({ id, notInCopy: ['config.json', 'madeUp.word'] });
     expect((await request(app).post(`/backups/${id}/restore`)).body).toMatchObject({ restored: id, restartNeeded: true });

@@ -1,4 +1,4 @@
-/** Instar Documents store: append, peer ingest, pending, purge, prune, export and merge-restore (§3.4, §5). */
+/** Instar Documents store: append, peer ingest, pending, purge, prune (§3.4, §5). The backup: documents-backup.test.ts. */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { generateSigningKeyPair, sign as edSign } from '../../src/core/MachineIdentity.js';
 import { signerKeyHashOf, type MachineKeyLookup, type MachineSigner } from '../../src/core/AppRecordSignatures.js';
-import { DocumentStore, docKeyOf, mergeRestore, updateExport, type StandingCheck } from '../../src/documents/store.js';
+import { DocumentStore, docKeyOf, type StandingCheck } from '../../src/documents/store.js';
 import { blobHash, newSalt } from '../../src/documents/blobs.js';
 import { rowKeyOf, type Actor, type DocRow } from '../../src/documents/rows.js';
 
@@ -147,23 +147,6 @@ describe('DocumentStore', () => {
     for (let i = 0; i < 5; i++) A.s.append(DOC, { eventKind: 'title', titleHash: H(String(i)) }, { actor: agent, access: {}, primaryRow: rowKeyOf(r1) });
     expect(A.s.rowsBeyond({}, 1).length).toBe(1);
     expect(A.s.rowsBeyond({ 'A/i1': 4 }, 1e9).map((r) => r.seq)).toEqual([5, 6]);
-  });
-
-  it('export and merge-restore only ever add, and never bring purged text back', () => {
-    const k = keys(); const A = store('A', k);
-    const salt = newSalt();
-    const r1 = A.s.append(DOC, created, { actor: agent, access: {}, primaryRow: null });
-    const h = A.s.putBlob(DOC, { salt, text: 'secret' })!;
-    expect(updateExport(A.s, A.dir).rows).toBe(1);
-    A.s.append(DOC, { eventKind: 'purge' }, { actor: owner, access: {}, primaryRow: rowKeyOf(r1) });
-    updateExport(A.s, A.dir);
-    // A fresh store on the same state dir after losing its rows restores from the export.
-    SafeFsExecutor.safeRmSync(path.join(A.dir, 'documents'), { recursive: true, force: true, operation: 'tests/unit/documents-store.test.ts:lose-rows' });
-    const fresh = new DocumentStore(A.dir, { signer: null, keyLookup: k.lookup, standing: () => 'ok' });
-    const res = mergeRestore(fresh, A.dir);
-    expect(res.rows).toBe(2);
-    expect(fresh.isPurged(DOC)).toBe(true);
-    expect(fresh.getBlob(DOC, h)).toBeNull();
   });
 });
 

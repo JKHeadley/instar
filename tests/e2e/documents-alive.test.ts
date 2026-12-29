@@ -22,18 +22,20 @@ import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { PrivateViewer } from '../../src/publishing/PrivateViewer.js';
 import { MemoryPrivacy } from '../../src/users/MemoryPrivacy.js';
+import { BackupManager } from '../../src/core/BackupManager.js';
 
 const AUTH = 'e2e-documents';
 const dirs: string[] = [];
 const servers: AgentServer[] = [];
 
-async function boot(extra: Record<string, unknown>, opts: { viewer?: PrivateViewer; telegram?: unknown; privacy?: boolean } = {}) {
+async function boot(extra: Record<string, unknown>, opts: { viewer?: PrivateViewer; telegram?: unknown; privacy?: boolean; before?: (stateDir: string) => void } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'documents-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
   for (const d of ['state/sessions', 'state/jobs', 'logs']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
   fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
   await new MachineIdentityManager(stateDir).generateIdentity({ name: 'e2e machine' });
+  opts.before?.(stateDir);
   const config = {
     projectName: 'documents-e2e', projectDir: dir, stateDir, port: 0, authToken: AUTH,
     requestTimeoutMs: 10000, version: '0.0.0',
@@ -51,7 +53,7 @@ async function boot(extra: Record<string, unknown>, opts: { viewer?: PrivateView
   if (!address || typeof address === 'string') throw new Error('document fixture has no TCP listener');
   // The test-only origin callback reads this same fixture config on request.
   config.port = address.port;
-  return { app: server.getApp(), stateDir, origin: `http://127.0.0.1:${address.port}`, memoryPrivacy };
+  return { server, app: server.getApp(), stateDir, origin: `http://127.0.0.1:${address.port}`, memoryPrivacy };
 }
 
 afterAll(async () => {
@@ -177,6 +179,26 @@ describe('Instar Documents — feature is alive', () => {
     const viewsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'documents-e2e-views-')); dirs.push(viewsDir);
     const { app } = await boot({}, { viewer: new PrivateViewer({ viewsDir }), telegram: { getLifelineTopicId: () => 7 } });
     expect((await request(app).post('/view').set(auth()).send({ title: 'Page', markdown: '# p' })).status).toBe(201);
+  });
+
+  it('a backup brings the documents to a new computer, readable, and says when they were copied', async () => {
+    const on = { developmentAgent: true, documents: { loopbackOrigin: true } };
+    const minute = (m: Awaited<ReturnType<typeof boot>>): Promise<void> => (m.server as unknown as { documentMinute(stateDir: string): Promise<void> }).documentMinute(m.stateDir);
+    const old = await boot(on);
+    const { body: { id } } = await request(old.app).post('/docs').set(auth()).send({ title: 'Plan', markdown: '# Plan\n\nWe ship in steps.\n', primary: 'telegram:7' });
+    await minute(old);
+    const snapshot = new BackupManager(old.stateDir).createSnapshot('manual').id;
+    expect((await request(old.app).get('/backups').set(auth())).body.documents).toMatchObject({ at: expect.any(String), failed: null, restoring: false });
+
+    // The new computer has only the backups, and an identity of its own.
+    const fresh = await boot(on, { before: (stateDir) => {
+      fs.cpSync(path.join(old.stateDir, 'backups'), path.join(stateDir, 'backups'), { recursive: true });
+      new BackupManager(stateDir).restoreSnapshot(snapshot);
+    } });
+    expect((await request(fresh.app).get('/backups').set(auth())).body.documents.restoring).toBe(true);
+    await minute(fresh);
+    expect((await request(fresh.app).get('/backups').set(auth())).body.documents).toMatchObject({ restoring: false, restored: { documents: 1, hidden: 0 } });
+    expect((await request(fresh.app).get(`/docs/${id}/data`).set(auth())).body).toMatchObject({ title: 'Plan', markdown: '# Plan\n\nWe ship in steps.\n' });
   });
 
   it('is dark on a fleet config: 503 documents-off', async () => {

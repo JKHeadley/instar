@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-backup-brings-documents-and-conversations-back",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-29T02:44:04.082Z",
+  "artifactPath": "upgrades/side-effects/group-backup-brings-documents-and-conversations-back.md",
+  "artifactSha256": "d5481ed4bdc659a5e582790b47299f7151cdaf848b18ccadcc4cc6e049307b95",
+  "coveredFiles": [
+    "src/commands/backup.ts",
+    "src/core/BackupManager.ts",
+    "src/core/BackupSecondCopy.ts",
+    "src/core/backupSnapshotJob.ts",
+    "src/core/conversationsBackup.ts",
+    "src/documents/backup.ts",
+    "src/documents/service.ts",
+    "src/documents/store.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/documents-alive.test.ts",
+    "tests/e2e/trust-profile-restore-alive.test.ts",
+    "tests/integration/backup-second-copy-routes.test.ts",
+    "tests/integration/conversation-search.test.ts",
+    "tests/unit/SqliteRegistry-wiring.test.ts",
+    "tests/unit/backup-second-copy.test.ts",
+    "tests/unit/context-layer-store.test.ts",
+    "tests/unit/conversations-backup.test.ts",
+    "tests/unit/documents-backup.test.ts",
+    "tests/unit/documents-store.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two ways back for private texts, each read for security by a session that did not write it. No new address and no setting.",
+  "eli16Path": "upgrades/side-effects/backup-brings-documents-and-conversations-back.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-backup-brings-documents-and-conversations-back.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "af760b5f370ca48c8531a123c9a25042de5a21ce4f78448c0e3e43b980203d89",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T02:44:05.455Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
