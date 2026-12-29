@@ -1139,12 +1139,17 @@ export class TelegramOriginRuntime {
   }
   /** Historical notice automation has no authority to resume a conversation. */
   private async withholdHistoricalDeliveryNotice(operation: OriginPreparedBotOperation): Promise<boolean> {
-    if (operation.record.producerKind !== 'server-automation' || operation.record.producerId !== 'reply-delivery-notice') return false;
+    // A never-silent notice that this machine sends has its own retries, which read what became of the last try: a second
+    // carrier here could bring the same line twice, or bring it after the answer. One sent through another machine is
+    // still carried here; its author sees it as under way and sends no second one.
+    const elsewhere = !!operation.record.executionOwnerMachineId && operation.record.executionOwnerMachineId !== this.options.identity.originMachineId;
+    const retriedByAuthor = operation.record.producerId === 'never-silent-notice' && !elsewhere;
+    if (operation.record.producerKind !== 'server-automation' || (operation.record.producerId !== 'reply-delivery-notice' && !retriedByAuthor)) return false;
     if (this.service.isFirstSendRunning(operation.record.operationId)) return true;
     // A foreign holder may have dispatched since our snapshot. Withhold it
     // intact until the existing expiry; local queued state cannot prove remote
     // non-delivery, and a read before suppression would still race the holder.
-    if (operation.record.executionOwnerMachineId && operation.record.executionOwnerMachineId !== this.options.identity.originMachineId) return true;
+    if (elsewhere) return true;
     try {
       if (await this.store.recordOperationState({ operationId: operation.record.operationId, state: 'suppressed', holdReason: 'historical-notice-retired' })) {
         this.service.forgetTerminalHold(operation.record.operationId);
