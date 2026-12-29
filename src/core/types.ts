@@ -1356,7 +1356,7 @@ export interface IntelligenceOptions {
    * word resolves to opus, the penalized pair). Other providers ignore this
    * field (they are already hardened by their own scratch/stdin/env allowlist).
    */
-  reviewerHardening?: { model: string; jsonSchema?: string; noTools?: boolean };
+  reviewerHardening?: { model: string; jsonSchema?: string; noTools?: boolean; subscriptionOnly?: boolean };
   /** Codex: run with its local tools disabled, for a call whose prompt holds outside text. */
   noLocalTools?: boolean;
   /** Audited decisions require one CLI model attempt per durable call row. */

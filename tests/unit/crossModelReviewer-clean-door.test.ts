@@ -13,8 +13,7 @@
  *     excludes-claude;
  *   - crossFamily is a REQUIRED registry field (every entry sets it explicitly);
  *   - per-family model-argument: claude passes the CONCRETE pin (never 'capable');
- *   - config gate default (dev-on / fleet-off / explicit wins) → fleet-absent is
- *     exactly [codex, gemini];
+ *   - reviewer choice defaults on and respects explicit preferences.
  *   - throw-safety: a constructor throw maps to degraded, never escapes.
  *
  * NO real claude spawns — detection uses injected inputs, invocation uses a
@@ -175,6 +174,7 @@ describe('claude reviewer invocation — hardened concrete-pin call (§1.4)', ()
     const opts = provider.calls[0].options!;
     expect(opts.reviewerHardening?.model).toBe('claude-opus-5-6');
     expect(opts.reviewerHardening?.model).not.toBe('capable');
+    expect(opts.reviewerHardening?.subscriptionOnly).toBe(true);
     // the tier-word `model` option must NOT be set to a tier for the claude call
     expect(opts.model).toBeUndefined();
   });
@@ -356,41 +356,18 @@ describe('crossFamily is a REQUIRED registry field (§5.1 migration guard)', () 
   });
 });
 
-describe('config gate — developmentAgent resolution / fleet-absent byte-identical (§1.5)', () => {
-  it('absent config ⇒ fleet-dark: active set is EXACTLY [codex, gemini, grok]', () => {
-    // grok-build joins the CONSIDERED set unconditionally (grok-build spec §8:
-    // "in the registry unconditionally (classification), ACTIVE only when
-    // detection passes"). Its dark-ship guarantee lives in DETECTION, which
-    // refuses with `grok-not-enabled` absent the explicit opt-in — the
-    // observable fleet difference is one honest `inactive` row, never a
-    // reviewer that runs. Claude remains the config-gated entry this suite
-    // tracks.
-    const active = resolveActiveReviewerFrameworks(undefined);
-    expect(active.map((f) => f.id)).toEqual(['codex-cli', 'gemini-cli', 'grok-build']);
-    expect(isAnthropicReviewerEnabled(undefined)).toBe(false);
-  });
-
-  it('explicit enabled:false force-darks even a dev agent', () => {
-    const cfg: ReviewerConfig = { developmentAgent: true, specConverge: { reviewers: { anthropic: { enabled: false } } } };
-    expect(isAnthropicReviewerEnabled(cfg)).toBe(false);
-    expect(resolveActiveReviewerFrameworks(cfg).map((f) => f.id)).toEqual(['codex-cli', 'gemini-cli', 'grok-build']);
-  });
-
-  it('developmentAgent:true (omitted enabled) ⇒ claude active', () => {
-    expect(isAnthropicReviewerEnabled(DEV)).toBe(true);
-    expect(resolveActiveReviewerFrameworks(DEV).map((f) => f.id)).toEqual(['codex-cli', 'gemini-cli', 'grok-build', 'claude-code']);
-  });
-
-  it('explicit enabled:true is the fleet-flip (on even without dev flag)', () => {
-    const cfg: ReviewerConfig = { specConverge: { reviewers: { anthropic: { enabled: true } } } };
-    expect(isAnthropicReviewerEnabled(cfg)).toBe(true);
-    expect(resolveActiveReviewerFrameworks(cfg).map((f) => f.id)).toContain('claude-code');
-  });
-
-  it('a fleet agent never sees the claude family in detection even if claude is installed', () => {
-    const inputs = { codexPathDetected: null, geminiPathDetected: null, claudePathDetected: '/bin/claude', claudeConfigHomePresent: true };
-    // no config → fleet-dark
-    expect(detectAllCrossModelReviewers(inputs, undefined).some((d) => d.framework === 'claude-code')).toBe(false);
+describe('Claude reviewer preferences', () => {
+  it('considers Claude by default and honors both choices in either agent mode', () => {
+    expect(isAnthropicReviewerEnabled(undefined)).toBe(true);
+    for (const developmentAgent of [false, true]) {
+      for (const enabled of [undefined, true, false]) {
+        const config = { developmentAgent, enabledFrameworks: ['claude-code', 'codex-cli'],
+          ...(enabled === undefined ? {} : { specConverge: { reviewers: { anthropic: { enabled } } } }) };
+        expect(isAnthropicReviewerEnabled(config)).toBe(enabled ?? true);
+        const active = resolveActiveReviewerFrameworks(config).map(f => f.id);
+        expect(active).toEqual(['codex-cli', 'gemini-cli', 'grok-build', ...(enabled === false ? [] : ['claude-code'])]);
+      }
+    }
   });
 });
 
