@@ -1820,6 +1820,8 @@ export class LocalVerifyService {
   private tmuxSocketsUnreadableAudited = false;
   private leaseView: { holdsLease(): boolean; leaseEpoch(): number | null; holderMachineId(): string | null } | null = null;
   private readonly peerHealth = new Map<string, PeerHealth>();
+  /** One extra read per running-to-missing transition. A failed probe leaves the ordinary clock alone. */
+  private readonly retryAfterMiss = new WeakMap<RemoteMarker, number>();
   private readonly remotePolledAt = new Map<string, number>();
   /** Coordinator: last SUCCESSFUL peer contact per attempt, seeded at accept. `remotePolledAt` records tries, not successes. */
   private readonly remoteLastOkAt = new Map<string, number>();
@@ -8980,14 +8982,15 @@ export class LocalVerifyService {
    * `running`, so a finished result does not wait for the next 30 s round. Pairs, stacked and trial attempts stay
    * with the round, and so does everything else it does, above all its GitHub reads. This never holds
    * `pollRunning`; an attempt with an open question is skipped. A miss here does not count towards the peer's
-   * breaker: the next question is then the round's, a minute later, and a miss there counts as before.
+   * breaker. The first miss gets one extra read. If that misses too, only the round polls again.
    */
   async fetchRunningResults(): Promise<void> { if (!this.stopped) await this.pollPeers(true); }
 
   private async pollPeers(runningOnly = false): Promise<void> {
     if (this.pollRunning || this.cfg.peerOnly) return;
     const reserved = this.queue.filter((e) => e.remote && (!runningOnly
-      || (this.resultPollMs(e.remote, this.now()) === PEER_LIMITS.runningPollMs && !e.stack && !e.remote.dispatched.stackPin
+      || ((this.resultPollMs(e.remote, this.now()) === PEER_LIMITS.runningPollMs || this.retryDue(e.remote, this.now()))
+        && !e.stack && !e.remote.dispatched.stackPin
         && !e.remote.trialReceiptExpected && !this.pairs.forAttempt(e.remote.attemptId))));
     if (runningOnly && reserved.length === 0) return;
     if (!runningOnly) { this.pollRunning = true; this.checkPeerBases(); }
@@ -9065,10 +9068,13 @@ export class LocalVerifyService {
         if (disputed && (!peer || !this.peerClient)) return;
         if (!peer || !this.peerClient) { this.abandonRemote(entry, 'peer-not-configured', { failure: false, cancel: false }); return; }
         if (this.inspectingBase.has(m)) return;
-        if (now - (this.remotePolledAt.get(m.attemptId) ?? 0) < this.resultPollMs(m, now)) return;
+        const interval = this.resultPollMs(m, now);
+        const extra = runningOnly && this.retryDue(m, now) && !this.operatorHeld(entry.pr);
+        if (!extra && now - (this.remotePolledAt.get(m.attemptId) ?? 0) < interval) return;
+        this.retryAfterMiss.delete(m);
         this.ordinaryPeerRead.add(m);
         try {
-          this.remotePolledAt.set(m.attemptId, now);
+          if (!extra) this.remotePolledAt.set(m.attemptId, now);
           const reply = await (m.slotId === undefined ? this.peerClient.result(peer, m.attemptId)
             : this.peerClient.result(peer, m.attemptId, m.slotId)).catch(() => null);
           const res = reply && reply.state !== 'unknown' && reply.slotId !== m.slotId ? null : reply;
@@ -9078,7 +9084,19 @@ export class LocalVerifyService {
           }
           if (!pair && this.retiringStack(entry)) { this.pendingPeerCheck.add(m); return; }
           if (m.endpointDigest !== undefined && !this.samePeer(m, peer)) return;
-          if (res && res.state !== 'unknown') {
+          const answeredAt = this.now();
+          if (!res || res.state === 'unknown') {
+            this.audit({ event: 'peer-result-miss', attemptId: m.attemptId, waitedMs: Math.max(0, answeredAt - now),
+              kind: res ? 'unknown' : reply ? 'slot-mismatch' : 'unreachable', extra });
+            if (extra) return; // No second miss, silence sample, breaker update or retirement.
+            // A held change keeps its normal result reads and the original retirement deadline.
+            if (interval === PEER_LIMITS.runningPollMs && !this.operatorHeld(entry.pr) && !pair && !entry.stack && !m.dispatched.stackPin
+              && !m.trialReceiptExpected && !waiting && answeredAt - m.sentAt <= remoteRunBoundMs(m)
+              && (this.peerHealth.get(m.machineId)?.openUntil ?? 0) <= answeredAt) {
+              this.retryAfterMiss.set(m, answeredAt);
+            }
+          } else {
+            if (extra) this.remotePolledAt.set(m.attemptId, now);
             this.remoteLastOkAt.set(m.attemptId, this.now());
             // Any real answer ends the silence run here, before the completion and waiting paths that
             // return early, so a finished result is never taken back as silent.
@@ -9212,7 +9230,7 @@ export class LocalVerifyService {
             return;
           }
           if (res.state === 'unknown') {
-            if (age > PEER_LIMITS.unknownGraceMs) this.abandonRemote(entry, 'unknown-attempt', { failure: true, cancel: true });
+            if (age > PEER_LIMITS.unknownGraceMs && !this.retryAfterMiss.has(m)) this.abandonRemote(entry, 'unknown-attempt', { failure: true, cancel: true });
             return;
           }
           if (res.state === 'running') {
@@ -9384,8 +9402,15 @@ export class LocalVerifyService {
     }
   }
 
+  private retryDue(m: RemoteMarker, now: number): boolean {
+    const missedAt = this.retryAfterMiss.get(m);
+    return missedAt !== undefined && now - missedAt >= PEER_LIMITS.runningPollMs
+      && now - (this.remotePolledAt.get(m.attemptId) ?? 0) < PEER_LIMITS.pollMs
+      && now - m.sentAt <= remoteRunBoundMs(m) && (this.peerHealth.get(m.machineId)?.openUntil ?? 0) <= now;
+  }
+
   /**
-   * How long to wait before asking for this result again. Short only while the LAST question was answered
+   * How long to wait before the next counted poll. Short only while the LAST question was answered
    * `running`: failed answers are counted (breaker, silence), and past the run bound one failed answer can
    * end the attempt, so in both cases the interval stays `pollMs`.
    */

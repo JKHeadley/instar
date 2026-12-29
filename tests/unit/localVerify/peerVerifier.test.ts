@@ -2103,14 +2103,95 @@ describe('coordinator — results', () => {
       expect(c.peer.runs().map((r) => r.pr)).toEqual([2, 3]);
     });
 
-    it('waits the full minute after a failed or unknown answer', async () => {
+    it('takes a finished result five seconds after a lost running reply, even for unknown past grace', async () => {
       for (const miss of [() => ({ state: 'unknown' as const }), () => null]) {
-        const { c, between } = await counting();
+        const { c, req, between } = await counting();
         c.peer.setResult(() => ({ state: 'running' }));
         await c.svc.tick();
+        c.advance(PEER_LIMITS.unknownGraceMs);
         c.peer.setResult(miss);
         expect(await between()).toBe(1);
-        for (let i = 0; i < 11; i++) expect(await between()).toBe(0);
+        c.peer.setResult(() => ({ state: 'done', record: peerRecord(req) }));
+        expect(await between(1_000)).toBe(0);
+        expect(await between(4_000)).toBe(1);
+        expect(c.svc.getRecord(2, sha('c'), 'main')).toMatchObject({ outcome: 'success', machineId: 'peer1' });
+        expect(await between()).toBe(0);
+      }
+    });
+
+    it('skips the extra read when an operator holds a running change before or after the miss', async () => {
+      for (const beforeMiss of [true, false]) {
+        const { c, between } = await counting();
+        c.svc.setQueueControlsEnabled(() => true);
+        c.peer.setResult(() => ({ state: 'running' }));
+        await c.svc.tick();
+        const hold = async () => {
+          expect(await c.svc.operatorHold({ pr: 2, by: 'test-operator', reason: 'wait for review' }))
+            .toMatchObject({ ok: true, held: true, running: true });
+        };
+        if (beforeMiss) await hold();
+        c.peer.setResult(() => null);
+        expect(await between()).toBe(1);
+        if (!beforeMiss) await hold();
+        expect(await between()).toBe(0);
+      }
+    });
+
+    it('logs both misses but counts only the first and keeps the minute anchored there', async () => {
+      const { c, req, between, asked } = await counting();
+      const state = c.svc as unknown as {
+        remoteMisses: Map<string, number>;
+        remoteSilence: Map<string, { since: number; lastAt: number }>;
+        peerHealth: Map<string, { consecutiveFailures: number }>;
+      };
+      c.peer.setResult(() => ({ state: 'running' }));
+      await c.svc.tick();
+      c.peer.setResult(() => null);
+      expect(await between()).toBe(1);
+      const first = c.now();
+      const failures = state.peerHealth.get('peer1')!.consecutiveFailures;
+      c.peer.setResult(() => { c.advance(25); return { state: 'unknown' }; });
+      expect(await between()).toBe(1);
+      expect(state.remoteMisses.get(req.attemptId)).toBe(1);
+      expect(state.remoteSilence.get(req.attemptId)).toEqual({ since: first, lastAt: first });
+      expect(state.peerHealth.get('peer1')!.consecutiveFailures).toBe(failures);
+      const log = fs.readFileSync(c.svc.auditPath, 'utf-8');
+      const misses = log.trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
+        .filter(row => row.event === 'peer-result-miss');
+      expect(misses).toMatchObject([
+        { attemptId: req.attemptId, kind: 'unreachable', waitedMs: 0, extra: false },
+        { attemptId: req.attemptId, kind: 'unknown', waitedMs: 25, extra: true },
+      ]);
+      expect(JSON.stringify(misses)).not.toContain('peer1');
+      expect(await between()).toBe(0);
+      const before = asked();
+      c.advance(first + PEER_LIMITS.pollMs - c.now() - 1);
+      await c.svc.tick();
+      expect(asked()).toBe(before);
+      c.advance(1);
+      await c.svc.tick();
+      expect(asked()).toBe(before + 1);
+    });
+
+    it('does not probe an attempt without a running answer, a stack, an open breaker or an expired run', async () => {
+      for (const mode of ['waiting', 'stack', 'breaker', 'expired']) {
+        const { c, between } = await counting();
+        c.peer.setResult(() => mode === 'waiting' ? null : { state: 'running' });
+        await c.svc.tick();
+        if (mode === 'waiting') {
+          expect(await between()).toBe(0);
+          continue;
+        }
+        if (mode === 'expired') c.advance(PEER_LIMITS.maxRunMs - 7_000);
+        c.peer.setResult(() => null);
+        expect(await between()).toBe(1);
+        const state = c.svc as unknown as {
+          queue: Array<{ pr: number; stack?: unknown }>;
+          peerHealth: Map<string, { openUntil: number | null }>;
+        };
+        if (mode === 'stack') state.queue.find(e => e.pr === 2)!.stack = {};
+        if (mode === 'breaker') state.peerHealth.get('peer1')!.openUntil = c.now() + 60_000;
+        expect(await between()).toBe(0);
       }
     });
 
@@ -2200,6 +2281,12 @@ describe('coordinator — results', () => {
     c.peer.setResult(() => ({ state: 'unknown' }));
     await c.svc.tick();
     c.advance(PEER_LIMITS.unknownGraceMs + PEER_LIMITS.pollMs);
+    await c.svc.tick();
+    expect(row()).toMatchObject({ peerState: 'unknown' });
+    c.advance(5_000);
+    await c.svc.fetchRunningResults();
+    expect(row()).toBeDefined(); // even past grace the extra miss cannot retire it
+    c.advance(PEER_LIMITS.pollMs - 5_000);
     await c.svc.tick();
     expect(row()).toBeUndefined();
     expect(answers().size).toBe(0);

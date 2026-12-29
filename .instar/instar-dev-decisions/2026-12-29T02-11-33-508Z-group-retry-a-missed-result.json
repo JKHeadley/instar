@@ -1,0 +1,113 @@
+{
+  "ts": "2026-12-29T02:11:33.508Z",
+  "slug": "group-retry-a-missed-result",
+  "headCommit": "b6b3e8f258c625cbebe643722c4f5cc23902cc95",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 41,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/peer.ts"
+    ],
+    "addedLines": 33,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8fdc54b852072c53bec41599d9b3b56ef8e2c5a0fb0873d69a04e1426e284b72",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/peerVerifier.test.ts",
+      "howCaught": "The clock tests bound the extra read to one per missed running reply. A second miss returns to the original minute and no new run starts."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This corrects when the coordinator reads an existing result. It neither dispatches work nor changes the review criteria.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T02-11-07-549Z-group-retry-a-missed-result-faa8a6e6.json",
+      "hash": "04bdaf9fd3a325f6157c9880ced2d83692e0d24c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-retry-a-missed-result.md",
+      "hash": "9d91c6f48e451db7548e0a42583e782ee239e714",
+      "stagedHash": "9d91c6f48e451db7548e0a42583e782ee239e714"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 119
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 90
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 273
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 398
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 148
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 398
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1498
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 32,
+        "deleted": 7,
+        "baseBlob": "2fb0da13e5f7de990cc3ddf4a6861fba6e43fa9b",
+        "stagedBlob": "e0edd57d4f91f0c0e0a825e93589eb5282f8a3a9"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "585ec28ced804806d7570fe91bb9967bfd1a2f96",
+        "stagedBlob": "fdcaf11ec31278a561bcbf8b554fb8a97a088d55"
+      }
+    ]
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-retry-a-missed-result",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-29T02:11:07.549Z",
+  "artifactPath": "upgrades/side-effects/group-retry-a-missed-result.md",
+  "artifactSha256": "2cfd3127156238f854393b53ea45c59fea7ef82447d9dbbef5ff78d2e8d047ea",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/peer.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This corrects when the coordinator reads an existing result. It neither dispatches work nor changes the review criteria.",
+  "eli16Path": "upgrades/side-effects/retry-a-missed-result.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-retry-a-missed-result.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8fdc54b852072c53bec41599d9b3b56ef8e2c5a0fb0873d69a04e1426e284b72",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T02:11:07.807Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/peerVerifier.test.ts",
+      "howCaught": "The clock tests bound the extra read to one per missed running reply. A second miss returns to the original minute and no new run starts."
+    }
+  }
+}
