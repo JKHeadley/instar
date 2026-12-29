@@ -1004,6 +1004,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Placement already decides where a session runs; this changes only the inputs and the ranking it reads, and the measured tier always outranks an unread account, so it never certifies capacity nobody read. Off = every picker runs today\'s code unchanged. The shadow log is bounded (30-day self-trim) and sync-excluded with the other logs. Dev agents first so two weekly resets of shadow evidence exist before the fleet rung.',
   },
   {
+    name: 'codexDeviceLimit',
+    configPath: 'subscriptionPool.codexDeviceLimit.enabled',
+    description: 'Codex device-limit tripwire (docs/specs/codex-device-limit-tripwire.md): when the Codex app-server itself refuses an account because this device holds too many, and two separate judgements agree, that account rests on this machine only.',
+    justification: 'It only reduces what the agent does: an account rests on one machine and its sessions move to another account, no sign-in is repaired and none is removed, and two clean reads release it. Two judgements some minutes apart and another account that reads clean on the same machine are required. This entry names a gate the server already resolves this way; it switches nothing.',
+  },
+  {
     name: 'ecosystemIdeas',
     configPath: 'ecosystemIdeas.enabled',
     description: 'Ecosystem idea pipeline: a weekly review of similar projects that checks each idea against our own source and goals and ranks it. Advice only; it builds nothing and contacts no one. Reads outside text only through frameworks that pass a must-fail file-read probe.',

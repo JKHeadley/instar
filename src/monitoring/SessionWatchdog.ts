@@ -151,6 +151,9 @@ export function buildWatchdogStuckDecisionContext(input: {
 // (mirrors NativeModuleHealer.ts).
 const require = createRequire(import.meta.url);
 
+/** What the record says when a session was really closed at the last level. Every other wording there means it was kept or already gone. */
+export const SESSION_CLOSED_ACTION = 'terminated via ReapAuthority';
+
 export enum EscalationLevel {
   Monitoring = 0,
   CtrlC = 1,
@@ -1696,7 +1699,7 @@ export class SessionWatchdog extends EventEmitter {
           finalStatus: 'killed',
         });
         if (result.terminated) {
-          this.recordIntervention(tmuxSession, EscalationLevel.KillSession, 'terminated via ReapAuthority', child, state);
+          this.recordIntervention(tmuxSession, EscalationLevel.KillSession, SESSION_CLOSED_ACTION, child, state);
         } else {
           // The authority refused (protected / lease / a KEEP). Stand down — the
           // guards own this decision; the §P5 backstop will surface a

@@ -321,15 +321,22 @@ export interface PeerPresencePullerDeps {
   ) => Promise<void>;
 }
 
+/** The round a pull belongs to, as far as the pull needs it. */
+export interface PullRound {
+  over: () => boolean;
+  waiting: Map<string, string>;
+}
+
 export class PeerPresencePuller {
   constructor(private readonly d: PeerPresencePullerDeps) {}
 
   /**
    * One presence pass: poll every reachable peer in parallel and record any that
    * answer into the pool registry. Resolves with the ids recorded this pass.
-   * Never rejects.
+   * Never rejects. With a `round`, it notes there what it waits for at each peer,
+   * and once the round is over a late answer changes nothing any more.
    */
-  async pullOnce(): Promise<{ recorded: string[] }> {
+  async pullOnce(round?: PullRound): Promise<{ recorded: string[] }> {
     const all = this.d.listPeers().filter((m) => m.machineId !== this.d.selfMachineId);
     // A peer with no resolvable URL is a failed attempt of shape `no-route`
     // (display evidence only — it was never recorded online before either).
@@ -341,13 +348,16 @@ export class PeerPresencePuller {
         let cap: PeerCapacity | null = null;
         let failure: unknown = null;
         const startedMs = mono();
+        round?.waiting.set(m.machineId, 'session-status');
         try {
           cap = await this.d.fetchPeerCapacity(m.machineId, m.url as string);
         } catch (err) {
           cap = null; // unreachable / rejected → not recorded; ages out of online
           failure = err ?? new Error('fetch failed');
         }
+        if (round?.over()) return null;
         if (!cap) {
+          round?.waiting.delete(m.machineId);
           this.noteFailure(m.machineId, classifyPullFailure(failure));
           return null;
         }
@@ -360,19 +370,26 @@ export class PeerPresencePuller {
         // REPLICATION-GATED journal-delta drive — only when the server wired the
         // delta deps (i.e. replication.enabled === true). Otherwise a complete
         // no-op (engine/transport stay dark). Never throws into the puller.
-        await this.driveJournalDelta(m.machineId, m.url as string, cap.journalAdvert);
+        round?.waiting.set(m.machineId, 'journal');
+        await this.driveJournalDelta(m.machineId, m.url as string, cap.journalAdvert, round);
+        if (round?.over()) return null;
         if (cap.commitmentsAdvert && this.d.driveCommitmentsSync) {
+          round?.waiting.set(m.machineId, 'commitments');
           try {
             await this.d.driveCommitmentsSync(m.machineId, m.url as string, cap.commitmentsAdvert);
           } catch { /* @silent-fallback-ok: the puller's contract is NEVER to throw — a failed commitments pull retries on the next presence pass (COMMITMENTS-COHERENCE-SPEC §3.2) */
           }
         }
+        if (round?.over()) return null;
         if (cap.preferencesAdvert && this.d.drivePreferencesSync) {
+          round?.waiting.set(m.machineId, 'preferences');
           try {
             await this.d.drivePreferencesSync(m.machineId, m.url as string, cap.preferencesAdvert);
           } catch { /* @silent-fallback-ok: the puller's contract is NEVER to throw — a failed preferences pull retries on the next presence pass (MULTI-MACHINE-SEAMLESSNESS-SPEC §WS2.1) */
           }
         }
+        if (round?.over()) return null;
+        round?.waiting.delete(m.machineId);
         try {
           this.d.onPeerRecorded?.(m.machineId);
         } catch { /* @silent-fallback-ok: the puller's contract is NEVER to throw — a pending-pull re-arm failure must not break the presence pass (WORKING-SET-HANDOFF-SPEC §3.4) */
@@ -430,6 +447,7 @@ export class PeerPresencePuller {
     machineId: string,
     url: string,
     peerAdvert?: Record<string, { incarnation: string; lastSeq: number }>,
+    round?: PullRound,
   ): Promise<void> {
     // Gate: all three deps must be present (server wires them only when
     // replication.enabled === true). Any absent → no-op (dark).
@@ -463,6 +481,7 @@ export class PeerPresencePuller {
         } catch { /* @silent-fallback-ok: an unreachable/rejected delta fetch is a transient, self-healing condition — the next presence pass re-requests; surfacing it here would break the puller's never-throw contract */
           delta = null;
         }
+        if (round?.over()) return;
         if (!delta) continue;
         try {
           applyDelta(machineId, [delta]);

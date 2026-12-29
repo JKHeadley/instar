@@ -177,14 +177,21 @@ describe('OverloadShedPlanner — source (D2)', () => {
     expect(rig.audit().find((r) => r.event === 'would-move')).toMatchObject({ reason, workState: 'idle', sourceActive: 10, sourceMax: 10, targetActive: 1, targetMax: 10, targetVerdict: 'ok' });
   });
 
-  it('admission closed but plenty of session slots free is not a source: a CPU spike moves nothing', () => {
-    const rig = plannerRig({ caps: [healthy(SELF, { loadVerdict: 'saturated', activeSessionCount: 8 }), healthy(PEER)] });
-    run(rig, 4 * MIN);
-    expect(rig.planner.overloadMoves()).toEqual([]);
+  it('plans a move after three minutes of closed admission even with few sessions', () => {
+    const rig = plannerRig({
+      caps: [healthy(SELF, { loadVerdict: 'saturated', activeSessionCount: 2, maxSessions: 20 }), healthy(PEER)],
+      cfg: { dryRun: true },
+    });
+    run(rig, 3 * MIN); // Last sample at 2:45, clock now at 3:00.
     expect(rig.audit().filter((r) => r.event === 'would-move')).toEqual([]);
+    rig.planner.tick();
+    expect(rig.audit().find((r) => r.event === 'would-move')).toMatchObject({
+      sessionKey: '101', target: PEER, reason: 'dry-run', sourceActive: 2, sourceMax: 20,
+    });
+    expect(rig.planner.overloadMoves()).toEqual([]);
   });
 
-  it('source ratio boundary: 0.85 of the session limit is a source', () => {
+  it('still proposes a move with seventeen of twenty slots occupied', () => {
     const rig = plannerRig({ caps: [healthy(SELF, { loadVerdict: 'saturated', activeSessionCount: 17, maxSessions: 20 }), healthy(PEER)] });
     run(rig, 4 * MIN);
     expect(rig.planner.overloadMoves()).toHaveLength(1);

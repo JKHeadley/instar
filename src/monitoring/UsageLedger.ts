@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Worker } from 'node:worker_threads';
-import { transcriptObservationId, type TranscriptBatch, type TranscriptCheckpoint, type TranscriptKind,
+import { listCodexRollouts, type CodexListing, type CodexListRequest, transcriptObservationId, type TranscriptBatch, type TranscriptCheckpoint, type TranscriptKind,
   type TranscriptRecord, type TranscriptRequest } from './UsageLedgerTranscript.js';
 import { registerSqliteHandle } from '../core/SqliteRegistry.js';
 import { NativeModuleHealer } from '../memory/NativeModuleHealer.js';
@@ -501,6 +501,8 @@ type ScanFile = { root: string; file: string; kind: TranscriptKind };
 const FILE_SLICES_PER_TICK = 64;
 const FILE_TIME_PER_TICK_MS = 250;
 const WORKER_READ_DEADLINE_MS = 15_000;
+/** The list is one long piece: a slow disk may need more than a read does, and a second walk would come on top. */
+const WORKER_LIST_DEADLINE_MS = 60_000;
 
 function openLedgerWorker(file: string, workerData?: UsageSnapshotInput): Worker {
   const compiled = new URL(`./${file}`, import.meta.url);
@@ -524,7 +526,15 @@ class TranscriptReader {
   private worker: Worker | undefined;
   private closed = false;
 
-  async read(request: TranscriptRequest): Promise<TranscriptBatch | null> {
+  read(request: TranscriptRequest): Promise<TranscriptBatch | null> {
+    return this.exchange<TranscriptBatch>(request, WORKER_READ_DEADLINE_MS);
+  }
+
+  list(request: CodexListRequest): Promise<CodexListing | null> {
+    return this.exchange<CodexListing>(request, WORKER_LIST_DEADLINE_MS);
+  }
+
+  private async exchange<T>(request: TranscriptRequest | CodexListRequest, deadlineMs: number): Promise<T | null> {
     if (this.closed) return null;
     const worker = this.worker ??= openLedgerWorker('UsageLedgerTranscript.worker.js');
     return new Promise((resolve, reject) => {
@@ -543,7 +553,7 @@ class TranscriptReader {
           reject(error);
         }
       };
-      const onMessage = (response: { batch?: TranscriptBatch | null; failed?: boolean; code?: string }): void => {
+      const onMessage = (response: { batch?: T | null; failed?: boolean; code?: string }): void => {
         complete();
         if (response.failed) reject(Object.assign(new Error('Transcript reading failed'), { code: response.code }));
         else resolve(response.batch ?? null);
@@ -554,7 +564,7 @@ class TranscriptReader {
       ));
       const deadline = setTimeout(() => invalidate(Object.assign(
         new Error('Usage ledger transcript read timed out'), { code: 'ETIMEDOUT' },
-      )), WORKER_READ_DEADLINE_MS);
+      )), deadlineMs);
       worker.once('message', onMessage);
       worker.once('error', onError);
       worker.once('exit', onExit);
@@ -1000,9 +1010,8 @@ export class UsageLedger {
    * stats (about 4,000 project folders and 50,000 files on a development
    * machine with a dozen config homes). Done synchronously once a minute, on a
    * contended disk it held the server's main thread for over a minute and the
-   * supervisor killed the server (2026-11-13 02:36 PST). Here every directory
-   * read and stat goes through fs.promises, so the loop keeps turning between
-   * them. File payload reads and parsing run in a worker. The main thread
+   * supervisor killed the server (2026-11-13 02:36 PST). The worker lists Codex files. Other directory
+   * reads and stats use fs.promises. File payload reads and parsing run in a worker. The main thread
    * applies small projected batches, with their checkpoints, in separate
    * transactions and yields between them.
    *
@@ -1034,12 +1043,12 @@ export class UsageLedger {
     const rows = this.db.prepare('SELECT path, inode, offset FROM checkpoints').all() as
       Array<{ path: string } & Pick<TranscriptCheckpoint, 'inode' | 'offset'>>;
     const checkpoints = new Map(rows.map(row => [row.path, row] as const));
-    // Roots one after another: the walk inside a root already overlaps its stats.
+    // List roots in sequence so the reader has only one request in flight.
     for (const r of claudeRoots) {
       queues.push(this.finishListing(r, 'claude', await this.filterChangedAsync(await this.listRootFilesAsync(r.root), r, checkpoints)));
     }
     for (const r of codexRoots) {
-      queues.push(this.finishListing(r, 'codex', await this.filterChangedAsync(await this.listCodexFilesAsync(r.root), r, checkpoints)));
+      queues.push(this.finishListing(r, 'codex', await this.filterChangedAsync(await this.listCodexFilesAsync(r.root, reader), r, checkpoints)));
     }
     if (this.closed) return report;
     // The listing took time: a one-shot that finished meanwhile needs its binding before its transcript is read.
@@ -1622,40 +1631,33 @@ export class UsageLedger {
 
   private listCodexFiles(root: string): string[] {
     const cov = this.codexRoots.get(root)!;
-    const base = path.join(root, 'sessions');
-    const cutoff = this.opts.now() - this.opts.maxFileAgeMs;
-    const out: string[] = [];
     this.startListing(cov);
-    let outOfWindow = 0;
-    const walk = (dir: string, depth: number): void => {
-      let entries: fs.Dirent[];
-      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { cov.listing = depth === 0 ? 'unavailable' : 'partial'; return; }
-      for (const e of entries) {
-        if (e.isSymbolicLink()) continue;
-        const p = path.join(dir, e.name);
-        if (e.isDirectory() && depth < 3) walk(p, depth + 1);
-        else if (e.isDirectory()) cov.filesTooDeep++;
-        else if (e.isFile() && e.name.startsWith('rollout-') && e.name.endsWith('.jsonl')) {
-          try { if (fs.statSync(p).mtimeMs < cutoff) { outOfWindow++; continue; } } catch { cov.listing = 'partial'; continue; }
-          out.push(p);
-        }
-      }
-    };
-    try {
-      if (!(fs.lstatSync(root)).isDirectory() || !(fs.lstatSync(base)).isDirectory()) { cov.listing = 'unavailable'; return out; }
-    } catch { cov.listing = 'unavailable'; return out; }
-    walk(base, 0);
-    cov.filesOutOfWindow = outOfWindow;
-    return out.sort();
+    return this.applyCodexListing(cov, listCodexRollouts({ root, cutoff: this.opts.now() - this.opts.maxFileAgeMs }));
+  }
+
+  private applyCodexListing(cov: CoverageRoot, result: CodexListing): string[] {
+    cov.listing = result.listing;
+    cov.filesTooDeep = result.filesTooDeep;
+    cov.filesOutOfWindow = result.filesOutOfWindow;
+    return result.files;
   }
 
   /** listCodexFiles() with every directory read and stat off the event loop. Same rules. */
-  private async listCodexFilesAsync(root: string): Promise<string[]> {
+  private async listCodexFilesAsync(root: string, reader: TranscriptReader): Promise<string[]> {
     const cov = this.codexRoots.get(root)!;
     const base = path.join(root, 'sessions');
     const cutoff = this.opts.now() - this.opts.maxFileAgeMs;
     const out: string[] = [];
     this.startListing(cov);
+    if (this.closed) return [];
+    try {
+      const result = await reader.list({ root, cutoff });
+      if (this.closed) return [];
+      if (result) return this.applyCodexListing(cov, result);
+    } catch {
+      // @silent-fallback-ok: retain the async walk when the worker cannot list this root.
+      if (this.closed) return [];
+    }
     let outOfWindow = 0;
     const walk = async (dir: string, depth: number): Promise<void> => {
       if (this.closed) return;
