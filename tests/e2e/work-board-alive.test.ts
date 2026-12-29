@@ -20,12 +20,15 @@ import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
+import { GitStateManager } from '../../src/core/GitStateManager.js';
+import { gitPush } from '../../src/commands/git.js';
 import { CoherenceJournal, type JournalKind } from '../../src/core/CoherenceJournal.js';
 import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
 import { ReplicatedRecordEmitter } from '../../src/core/ReplicatedRecordEmitter.js';
 import { ReplicatedPeerStreamReader } from '../../src/core/ReplicatedPeerStreamReader.js';
 import { HybridLogicalClock } from '../../src/core/HybridLogicalClock.js';
-import { WORK_CARD_KIND_REGISTRATION, WORK_CARD_RECORD_KIND, WORK_BOARD_STORE_KEY, type UnionEntry } from '../../src/core/WorkCardStore.js';
+import { WORK_CARD_KIND_REGISTRATION, WORK_CARD_RECORD_KIND, WORK_BOARD_STORE_KEY, sha256Hex, type UnionEntry } from '../../src/core/WorkCardStore.js';
 import { WorkBoardRuntime } from '../../src/core/WorkBoardRuntime.js';
 import { IntentReads } from '../../src/intentAlignment/IntentReads.js';
 import { workCardJournalFiles } from '../../src/core/BackupManager.js';
@@ -159,6 +162,81 @@ describe('Work Board E2E (feature is alive)', () => {
       expect((await tap('q1')).body.deduped).toBe(true);
       expect(rig.runtime.svc.view(cardId)!.card.taps).toHaveLength(1);
     } finally { await server.stop(); rig.runtime.stop(); rig.journal.close(); }
+  });
+
+  it('a copy goes to an address nobody can check only while the owner\'s yes stands, through the route and from the command line, also when the agent is stopped', async () => {
+    const { config, stateDir } = mkConfig(true);
+    const root = path.dirname(stateDir);
+    const gitIn = (...args: string[]) => SafeGitExecutor.run(args, { cwd: root, operation: 'tests/e2e/work-board-alive.test.ts' }).trim();
+    const shed = path.join(root, 'made-up', 'shed.git');
+    fs.mkdirSync(path.dirname(shed));
+    gitIn('init', '-q', '--bare', '-b', 'main', shed);
+    // A made-up ssh that runs Git's own receiving end in the test folder: nothing goes over a network.
+    fs.writeFileSync(path.join(root, 'ssh.sh'), `for last; do :; done; cd '${root}' && eval "$last"\n`);
+    vi.stubEnv('GIT_SSH_COMMAND', `sh '${path.join(root, 'ssh.sh')}'`);
+    vi.stubEnv('GIT_SSH_VARIANT', 'simple');
+    const remote = 'git@github.com:made-up/shed.git';
+    // What the made-up service answers a stranger: 404 tells nothing, 401 asks for a sign-in, 503 is no answer now.
+    let answers = 404;
+    const real = fetch;
+    vi.stubGlobal('fetch', async (...a: Parameters<typeof fetch>) => (String(a[0]).startsWith('https://github.com/made-up/') ? new Response('', { status: answers }) : real(...a)));
+    Object.assign(config, { git: { enabled: true, branch: 'main', remote } });
+    const copy = new GitStateManager(stateDir); copy.init();
+    const rig = mkRuntime(stateDir); rig.runtime.start();
+    const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), workBoard: () => rig.runtime, workBoardLate: { ledgerNote: null, ownerPersonKey: null, displayName: null } });
+    await server.start();
+    let running = true;
+    const app = server.getApp();
+    const port = (server as unknown as { server: { address(): { port: number } } }).server.address().port;
+    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ port, projectName: 'e2e', agentName: 'E2E', authToken: AUTH, git: { enabled: true, branch: 'main', remote } }));
+    let n = 0;
+    /** Something new to send, one try, and whether it arrived. */
+    const arrives = async (send: () => Promise<unknown>) => {
+      fs.writeFileSync(path.join(stateDir, 'MEMORY.md'), `${++n}\n`);
+      copy.commit(`save ${n}`);
+      await send();
+      const here = SafeGitExecutor.run(['rev-parse', 'HEAD'], { cwd: stateDir, operation: 'tests/e2e/work-board-alive.test.ts' }).trim();
+      return gitIn('--git-dir', shed, 'for-each-ref', '--format=%(objectname)').includes(here);
+    };
+    const route = () => request(app).post('/git/push').set(auth()).send({ force: true });
+    const said: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((...a) => { said.push(a.join(' ')); });
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('exit'); });
+    const command = () => gitPush({ dir: root, confirm: true }).catch((e: Error) => { if (e.message !== 'exit') throw e; });
+    const tap = async (body: Record<string, unknown>) => {
+      const c = rig.runtime.svc.view(cardId)!.card;
+      const r = await request(app).post(`/work-board/cards/${cardId}/tap`).set(auth()).send({ pin: PIN, materialHash: c.materialHash, titleHash: sha256Hex(c.title), ...body });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+    };
+    let cardId = '';
+    try {
+      expect(await arrives(route)).toBe(false);
+      expect((await route()).body.error).toContain('the owner decides');
+      expect(rig.runtime.svc.cardIds()).toHaveLength(1);
+      cardId = rig.runtime.svc.cardIds()[0];
+      expect(await arrives(command)).toBe(false);
+      await tap({ action: 'approve' });
+      expect(rig.runtime.svc.view(cardId)!.status).toBe('done');
+      expect(rig.briefs).toHaveLength(0); // a yes starts no session
+      expect(await arrives(route)).toBe(true);
+      expect(await arrives(command)).toBe(true);
+      expect((await request(app).post('/git/push').set(auth()).send({ force: true, to: 'git@garden-barn:shed.git' })).status).toBe(409);
+      await tap({ action: 'reopen', claimId: rig.runtime.svc.view(cardId)!.card.currentClaim!.id });
+      for (answers of [401, 503, 404]) {
+        expect(await arrives(route)).toBe(false);
+        expect(await arrives(command)).toBe(false);
+      }
+      await tap({ action: 'approve' });
+      expect(await arrives(route)).toBe(true);
+      await tap({ action: 'hold' });
+      await server.stop(); running = false;
+      expect(await arrives(command)).toBe(false);
+      expect(said.at(-1)).toContain('their answer cannot be read right now');
+    } finally {
+      log.mockRestore(); exit.mockRestore(); vi.unstubAllEnvs(); vi.unstubAllGlobals();
+      if (running) await server.stop();
+      rig.runtime.stop(); rig.journal.close();
+    }
   });
 
   it('signed in once with the PIN, or from the owner\'s phone, everyday cards need no PIN; the proof opens nothing else and ends with the PIN, the phone and the clock', async () => {

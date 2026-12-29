@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_GITIGNORE, GitStateManager } from '../../src/core/GitStateManager.js';
+import { gitAddressReaders } from '../../src/core/gitAddressReaders.js';
 import { ensureGitignore } from '../../src/core/MachineIdentity.js';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -350,16 +351,166 @@ describe('the state copy and its own ignore rules', () => {
     expect(git(other, 'rev-parse', 'main')).toBe(second);
   });
 
-  it('where nobody can tell who reads the address the copy goes on as before, and that is said, by hand and by itself', async () => {
+  it('where nobody can tell who reads the address, a copy goes on only where our own note says that the last one went, and that is said, by hand and by itself', async () => {
     madeUpSsh();
-    const manager = new GitStateManager(dir, { remote: 'git@garden-shed:other.git', autoPush: true, commitDebounceSeconds: 0 }, async () => 'unknown');
+    const shed = 'git@garden-shed:other.git'; const barn = 'git@garden-barn:other.git';
+    let readers: 'signed-in' | 'unknown' = 'unknown';
+    const manager = new GitStateManager(dir, { remote: shed, autoPush: true, commitDebounceSeconds: 0 }, async () => readers);
     manager.init();
-    expect(await manager.push()).toEqual({ firstPush: true, notice: expect.stringContaining('could not be verified who can read') });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(async () => manager.push()).rejects.toThrow(/no record that its last copy went there/);
+    nothingSent();
+    manager.setRemote(barn);
+    readers = 'signed-in';
+    await manager.push();
+    readers = 'unknown';
+    manager.setRemote(shed); // the same history stands there, but the last copy went elsewhere
+    await expect(async () => manager.push()).rejects.toThrow(/no record that its last copy went there/);
+
+    readers = 'signed-in';
+    await manager.push();
+    readers = 'unknown';
     put('MEMORY.md');
+    manager.commit('more');
+    expect(await manager.push()).toEqual({ firstPush: false, notice: expect.stringContaining('could not be verified who can read') });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    put('MEMORY.md', 'again\n');
     manager.autoCommit('memory', 'made up');
     await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not be verified who can read')));
     warn.mockRestore();
-    expect(saved(other)).toContain('MEMORY.md');
+    expect(git(other, 'show', 'main:MEMORY.md')).toBe('again');
+
+    manager.setRemote(barn);
+    await expect(async () => manager.push()).rejects.toThrow(/no record that its last copy went there/);
+    // Somebody else's history stands at the address from before.
+    manager.setRemote(shed);
+    git(dir, 'push', '-q', '--force', other, `${git(dir, 'commit-tree', '-m', 'somebody else', git(dir, 'rev-parse', 'HEAD^{tree}'))}:refs/heads/main`);
+    await expect(async () => manager.push()).rejects.toThrow(/no record that its last copy went there/);
+  });
+
+  describe('an address that asked for a sign-in when the last copy went there', () => {
+    type Who = 'signed-in' | 'anyone' | 'moved' | 'unreachable' | 'unknown';
+    const shed = 'git@garden-shed:other.git'; const barn = 'git@garden-barn:other.git';
+    let n = 0;
+    /** Something new to send, one push by a program that has just started, and whether it arrived. */
+    const push = async (who: Who | typeof gitAddressReaders, ownerSays?: Parameters<GitStateManager['push']>[0], remote = shed) => {
+      const manager = new GitStateManager(dir, { remote }, typeof who === 'string' ? async () => who : who);
+      if (!manager.isInitialized()) manager.init();
+      put('MEMORY.md', `${++n}\n`);
+      manager.commit(`save ${n}`);
+      const said = await manager.push(ownerSays).then((r) => r.notice ?? 'sent', String);
+      let there = '';
+      try { there = git(other, 'show', 'main:MEMORY.md'); } catch { /* nothing arrived yet */ }
+      return { arrived: there === String(n), said };
+    };
+    const never = () => { throw new Error('nobody is to be asked'); };
+    beforeEach(() => madeUpSsh());
+
+    it('gets the next copy also while no answer comes, and that is said; the owner is not asked', async () => {
+      expect((await push('signed-in', never)).arrived).toBe(true);
+      for (let i = 0; i < 2; i++) expect(await push('unreachable', never)).toEqual({ arrived: true, said: expect.stringContaining('could not be verified this time') });
+    });
+
+    it('a timeout is a missing answer, a certificate that does not fit is not', async () => {
+      const service = 'git@github.com:./other.git';
+      const fails = (err: unknown) => (remote: string) => gitAddressReaders(remote, (async () => { throw err; }) as unknown as typeof fetch);
+      await push('signed-in', never, service);
+      expect(await push(fails(new DOMException('made up', 'TimeoutError')), never, service)).toEqual({ arrived: true, said: expect.stringContaining('could not be verified this time') });
+      expect((await push(fails(Object.assign(new TypeError('fetch failed'), { cause: { code: 'CERT_HAS_EXPIRED' } })), () => 'ask', service)).arrived).toBe(false);
+    });
+
+    it.each([
+      ['it was open to everybody in between', async () => { expect((await push('anyone')).arrived).toBe(false); }],
+      ['it had moved in between', async () => { expect((await push('moved')).arrived).toBe(false); }],
+      ['another address was named in between', async () => { const m = new GitStateManager(dir, { remote: shed }); m.setRemote(barn); m.setRemote(shed); }],
+      ['it was asked with no clear answer in between', async () => { await push('unknown', () => 'failed'); }],
+    ])('the owner is asked after all when %s', async (_name, between) => {
+      await push('signed-in');
+      await between();
+      const asked: boolean[] = [];
+      expect((await push('unreachable', (_remote, onlyTakenBack) => { asked.push(onlyTakenBack); return 'ask'; })).arrived).toBe(false);
+      expect(asked).toEqual([false]);
+    });
+
+    it('seen open to everybody, it gets nothing later either where no owner can be asked', async () => {
+      await push('signed-in');
+      await push('anyone');
+      for (const who of ['unreachable', 'unknown'] as const) expect((await push(who)).arrived).toBe(false);
+      expect((await push('signed-in')).arrived).toBe(true);
+    });
+
+    it('once the owner was asked, their word counts there too, and a missing answer is no way around it', async () => {
+      expect((await push('unknown', () => 'ask')).arrived).toBe(false);
+      const { askOwnerAboutPlace } = await import('../../src/core/backupPlaceQuestion.js');
+      const board = { view: () => undefined, createCard: () => ({ ok: true }) } as never;
+      await push('unknown', (remote) => askOwnerAboutPlace(remote, { stateDir: dir, machineId: 'm_a', computer: null, svc: board, owner: 'sam' }));
+      expect((await push('signed-in', (_remote, onlyTakenBack) => (onlyTakenBack ? 'yes' : 'ask'))).arrived).toBe(true);
+      for (const says of ['ask', 'failed', 'no-board'] as const) {
+        expect((await push('signed-in', () => says)).arrived).toBe(false);
+        expect((await push('unreachable', () => says)).arrived).toBe(false);
+      }
+    });
+  });
+
+  describe('an installation from before the note, where no owner can be asked', () => {
+    const shed = 'git@garden-shed:other.git'; const barn = 'git@garden-barn:other.git';
+    const at = (remote: string) => new GitStateManager(dir, { remote }, async () => 'unknown');
+    const more = (text: string) => { put('MEMORY.md', text); at(shed).commit('more'); };
+    beforeEach(() => {
+      madeUpSsh();
+      // Begun and sent with the commands of that time.
+      put('.gitignore', DEFAULT_GITIGNORE);
+      git(dir, 'init', '-b', 'main');
+      git(dir, 'add', '-A');
+      git(dir, 'commit', '-m', 'earlier');
+      git(dir, 'remote', 'add', 'origin', shed);
+      git(dir, 'push', '-u', 'origin', 'main');
+    });
+
+    it('goes on after the update; from then on another address gets nothing', async () => {
+      for (const text of ['one\n', 'two\n']) {
+        more(text);
+        expect((await at(shed).push()).notice).toContain('could not be verified who can read');
+        expect(git(other, 'show', 'main:MEMORY.md')).toBe(text.trim());
+      }
+      await expect(async () => at(barn).push()).rejects.toThrow(/no record that its last copy went there/);
+    });
+
+    it.each([
+      ['by command', () => at(shed).setRemote(barn)],
+      ['in the settings', () => {}],
+      ['in the settings, with a pull after it', () => at(barn).pull()],
+    ])('another address gets nothing when it changed before the first copy after the update: %s', async (_name, change) => {
+      const first = git(other, 'rev-parse', 'main');
+      more('one\n');
+      change();
+      await expect(async () => at(barn).push()).rejects.toThrow(/no record that its last copy went there/);
+      expect(git(other, 'rev-parse', 'main')).toBe(first);
+    });
+
+    it('naming the same address again changes nothing', async () => {
+      more('one\n');
+      at(shed).setRemote(shed);
+      expect((await at(shed).push()).notice).toContain('could not be verified who can read');
+    });
+  });
+
+  it.each([
+    ['a user name and a password', 'https://sam:made-up-word@127.0.0.1:1/copy.git', 'https://127.0.0.1:1/copy.git'],
+    ['a part after ?', 'git@garden-shed:copy.git?key=made-up-word', 'an address that cannot be shown here'],
+    ['a part after #', 'git@garden-shed:copy.git#made-up-word', 'an address that cannot be shown here'],
+  ])('%s of the address stands in no state, no error and no record', async (_name, remote, shown) => {
+    const log = path.join(dir, 'audit');
+    vi.stubEnv('INSTAR_AUDIT_LOG_DIR', log); vi.stubEnv('INSTAR_AUDIT_LOG_DISABLED', '');
+    const manager = new GitStateManager(dir, { remote }, async () => 'signed-in');
+    manager.init();
+    expect(manager.status().remote).toBe(shown);
+    fs.writeFileSync(path.join(dir, '.git', 'config.lock'), ''); // Git cannot set the address, so nothing goes out and the failed command names it
+    const said = await manager.push().catch(String) + String((() => { try { manager.pull(); } catch (e) { return e; } })());
+    const bad = String((() => { try { manager.setRemote('ftp://sam:made-up-word@example.invalid/copy.git'); } catch (e) { return e; } })());
+    expect(said).toContain(`origin ${shown}`);
+    expect(bad).toContain('Invalid remote URL');
+    const record = fs.readdirSync(log).map((f) => fs.readFileSync(path.join(log, f), 'utf-8')).join('');
+    expect(record).toContain('copy.git');
+    expect(said + bad + record).not.toMatch(/made-up-word/);
   });
 });

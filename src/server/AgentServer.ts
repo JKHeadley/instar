@@ -8813,6 +8813,7 @@ export class AgentServer {
           history: (topicId, limit) => telegram.getTopicHistory(topicId, limit) as unknown as TelegramRowLike[],
           version: (topicId) => telegram.getTopicContentVersion(topicId),
           exists: (topicId) => telegramTopicKnown(telegram, topicId),
+          newest: typeof telegram.latestTopicEntries === 'function' ? (topicId) => telegram.latestTopicEntries([topicId]).get(topicId) as TelegramRowLike | null | undefined : undefined,
         } : null,
         slack: slackBridge ? slackUnreadSource(() => slackBridge) : null,
         ownerIdentity: () => mp.ownerIdentity(),
@@ -8873,6 +8874,7 @@ export class AgentServer {
         historyAcquisition,
         catchUp: () => options.inboxCatchUp?.available() === true,
         unread: this.conversationUnread,
+        projectRowsBeside: () => options.liveConfig?.get?.<unknown>('mobilePairing.native.projectRows.enabled', true) !== false,
         // Conversation-list pins: server.ts builds it replicated; a server built without it keeps pins on this machine only.
         listPins: options.conversationListPins !== undefined ? options.conversationListPins : (this.appConversations ? new ConversationListPinStore({ stateDir: options.config.stateDir }) : null),
         slackConversations: slackBridge ? () => (slackOwnerUserId(options.config) ? slackListRows(slackBridge) : null) : undefined,

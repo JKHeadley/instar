@@ -7184,6 +7184,8 @@ export class TelegramAdapter implements MessagingAdapter {
    */
   startSendOnlyMaintenance(): void {
     this.startAttentionLifecycleTimers();
+    // As in start(): the newest message of each topic is known before the first conversation list asks.
+    setImmediate(() => { void this.buildLatestEntryIndex(); });
   }
 
   /** True while the attention lifecycle boot + hourly timers are armed. */

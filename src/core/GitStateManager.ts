@@ -1,5 +1,6 @@
 import { ORIGIN_LOCAL_GITIGNORE } from '../messaging/telegram-origin/OriginLocalPaths.js';
 import { gitAddressReaders } from './gitAddressReaders.js';
+import { noteAddress, noteBeginning, noteNoSignIn, noteSent, placeQuestionApplies, sentHereLast, sentSignedInLast, shownAddress, type OwnerSays } from './backupPlaceQuestion.js';
 import { isSettingsFile, KEY_MATERIAL_GITIGNORE_STATE, KEY_MATERIAL_PATHS, PRIVATE_IMPORT_DIRECTORIES, SETTINGS_FILE_GLOBS, SETTINGS_GITIGNORE_STATE } from './keyMaterialPaths.js';
 /**
  * Git State Manager — optional git tracking of agent state files.
@@ -15,7 +16,7 @@ import { isSettingsFile, KEY_MATERIAL_GITIGNORE_STATE, KEY_MATERIAL_PATHS, PRIVA
  *   - relationships/ is git-ignored by default (GDPR Article 6)
  */
 
-import { SafeGitExecutor } from './SafeGitExecutor.js';
+import { SafeGitExecutor, withoutSignIn } from './SafeGitExecutor.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { GitStateConfig, GitLogEntry, GitStatus } from './types.js';
@@ -171,6 +172,7 @@ export class GitStateManager {
     if (!ignoreStat) fs.writeFileSync(gitignorePath, DEFAULT_GITIGNORE, { flag: 'wx' });
     else if (!sharedIgnore) this.addOwnIgnoreRules(gitignorePath);
 
+    noteBeginning(this.stateDir);
     this.git('init', '-b', this.config.branch);
     // Preserve the owner's symlink or shared file. These rules belong only to the new local repository.
     if (sharedIgnore) this.addOwnIgnoreRules(path.join(this.stateDir, '.git', 'info', 'exclude'));
@@ -292,28 +294,81 @@ export class GitStateManager {
     }
   }
 
-  /** Before every push: an address that everybody can read gets nothing. Where nobody can tell, the push goes on and says so. */
-  private async refuseOpenAddress(remote: string): Promise<string | undefined> {
+  /**
+   * Before every push: an address that everybody can read gets nothing. One that asks for a sign-in gets the copy, unless the
+   * owner took their yes back. Where nobody can tell, the owner's yes decides; when only this answer is missing, and the last
+   * copy went there behind a sign-in, it goes on and says so.
+   * Where no owner here could ever be asked, a copy goes on, and says so, if our own note says that the last one went
+   * to this same address and it still stands there. An installation from before that note goes on once as it
+   * did, if Git would send there already: the note begins then.
+   */
+  private async refuseOpenAddress(remote: string, commit: string, ownerSays: OwnerSays): Promise<{ signedIn: boolean; notice?: string }> {
+    noteAddress(this.stateDir, remote);
     const who = await this.readers(remote);
+    if (who !== 'signed-in' && who !== 'unreachable') noteNoSignIn(this.stateDir, who);
     if (who === 'anyone') throw new Error('Nothing was sent: everybody can read this address without signing in, and the copy holds memory and conversations. Make the repository private, then push again. The copy on this computer is saved.');
     if (who === 'moved') throw new Error('Nothing was sent: the server did not confirm this repository address. The copy on this computer is saved. Check the address, then push again.');
-    return who === 'unknown' ? 'It could not be verified who can read this address. The copy holds memory and conversations: please check that only the right people can read it.' : undefined;
+    const unread = 'Nothing was sent: the owner decides about this address on the Work page, and their answer cannot be read right now. Start the agent and check that the Work Board is on, then push again. The copy on this computer is saved.';
+    if (who === 'signed-in') {
+      const answer = placeQuestionApplies(this.stateDir) ? ownerSays(remote, true) : 'yes';
+      if (answer === 'yes') return { signedIn: true };
+      throw new Error(answer === 'ask' ? 'Nothing was sent: the owner stopped the copy to this address, on its card on the Work page. After the owner allows it there again, push again. The copy on this computer is saved.' : unread);
+    }
+    if (who === 'unreachable' && sentSignedInLast(this.stateDir, remote)) return { signedIn: false, notice: 'It could not be verified this time who can read this address. When a copy last went there after a check, it asked for a sign-in.' };
+    if (!shownAddress(remote)) throw new Error('Nothing was sent: it could not be checked who can read this address, and it cannot be shown to the owner as it stands. Name it in plain letters, with at most 200 characters and without a part after ? or #, then push again. The copy on this computer is saved.');
+    const answer = ownerSays(remote, false);
+    if (answer === 'yes') return { signedIn: false };
+    if (answer === 'ask') throw new Error('Nothing was sent: it could not be checked who can read this address, so the owner decides. The question stands as a card on the Work page and holds no yes now. After the owner approves it, push again. The copy on this computer is saved.');
+    if (answer === 'failed' || placeQuestionApplies(this.stateDir)) throw new Error(unread);
+    const sentHere = sentHereLast(this.stateDir, remote) ?? (this.pushAddress() === remote ? null : false);
+    if (sentHere === false || (sentHere && !this.alreadyThere(remote, commit))) throw new Error('Nothing was sent: it could not be checked who can read this address, and this computer has no record that its last copy went there. The owner has to be asked first: start the agent with its Work Board switched on, then push again. The copy on this computer is saved.');
+    return { signedIn: false, notice: 'It could not be verified who can read this address. The copy holds memory and conversations: please check that only the right people can read it.' };
+  }
+
+  private noteArrived(remote: string, signedIn: boolean): void {
+    try { noteSent(this.stateDir, remote, signedIn); }
+    catch { console.warn('[GitStateManager] It could not be noted where the copy went. If nobody can check the address, the next push has to ask the owner.'); }
+  }
+
+  /** The address holds an earlier state of this same copy: its branch names a commit from our own history. */
+  private alreadyThere(remote: string, commit: string): boolean {
+    try {
+      // Asked over the same way as the push goes; it writes only FETCH_HEAD.
+      this.git('-c', 'http.followRedirects=false', 'fetch', '-q', '--no-tags', remote, `refs/heads/${this.config.branch}`);
+      return this.git('rev-list', commit).split('\n').includes(this.git('rev-parse', 'FETCH_HEAD').trim());
+    } catch {
+      return false; // @silent-fallback-ok: without proof it counts as a new address, which gets nothing
+    }
+  }
+
+  /** Where Git would send the copy now; null when it knows no such address. */
+  private pushAddress(): string | null {
+    if (!this.isInitialized() || !this.git('remote').split('\n').includes('origin')) return null;
+    return this.git('remote', 'get-url', '--push', '--all', 'origin').trim();
+  }
+
+  /** Before Git gets another address: an installation from before the note begins it here, so the new address does not count as the old one. */
+  private noteOtherAddress(remote: string): void {
+    if (this.pushAddress() !== remote) noteBeginning(this.stateDir);
+    noteAddress(this.stateDir, remote);
   }
 
   /** `remote` becomes the push address, and Git itself says that it is the only one. If not, everything is as it was. */
   private useOnly(remote: string): void {
+    this.noteOtherAddress(remote);
     const had = this.git('remote').split('\n').includes('origin');
     const before = had ? this.git('config', '--get', 'remote.origin.url').trim() : '';
     this.git('remote', ...(had ? ['set-url', 'origin', remote] : ['add', 'origin', remote]));
-    if (this.git('remote', 'get-url', '--push', '--all', 'origin').trim() === remote) return;
+    if (this.pushAddress() === remote) return;
     this.git('remote', ...(had ? ['set-url', 'origin', before] : ['remove', 'origin']));
     throw new Error('Nothing was sent: Git is set to send this copy to another address than the one that was named. The copy on this computer is saved. Name the address again or remove the other one.');
   }
 
   /**
    * Push to remote. Re-validates remote URL, and asks who can read it, before every push.
+   * `ownerSays` reads the owner's answer where nobody can check; only the running server has it.
    */
-  async push(): Promise<{ firstPush: boolean; notice?: string }> {
+  async push(ownerSays: OwnerSays = () => 'no-board'): Promise<{ firstPush: boolean; notice?: string }> {
     if (!this.isInitialized()) {
       throw new Error('Git tracking is not initialized.');
     }
@@ -326,7 +381,7 @@ export class GitStateManager {
     // Re-validate remote at execution time (defense against config poisoning)
     if (!GitStateManager.validateRemoteUrl(remote)) {
       throw new Error(
-        `Invalid remote URL: only https://, git@, and ssh:// schemes are allowed. Got: ${remote}`
+        'Invalid remote URL: only https://, git@, and ssh:// schemes are allowed.'
       );
     }
 
@@ -336,13 +391,14 @@ export class GitStateManager {
     this.checkOutgoingHistory(commit);
     const isFirstPush = this.config.lastPushedRemote !== remote;
 
-    const notice = await this.refuseOpenAddress(remote);
+    const { notice, signedIn } = await this.refuseOpenAddress(remote, commit, ownerSays);
     // From here to the push nothing waits, so nothing can change in between.
     this.useOnly(remote);
     // No redirect: the address that was asked is the one that gets it.
     this.git('-c', 'http.followRedirects=false', 'push', 'origin', `${commit}:refs/heads/${branch}`);
     // Track that we've pushed to this remote
     this.config.lastPushedRemote = remote;
+    this.noteArrived(remote, signedIn);
 
     try {
       // What `push -u` writes for a branch; it cannot do it for a commit.
@@ -372,10 +428,11 @@ export class GitStateManager {
     // Re-validate remote at execution time
     if (!GitStateManager.validateRemoteUrl(remote)) {
       throw new Error(
-        `Invalid remote URL: only https://, git@, and ssh:// schemes are allowed. Got: ${remote}`
+        'Invalid remote URL: only https://, git@, and ssh:// schemes are allowed.'
       );
     }
 
+    this.noteOtherAddress(remote);
     // Ensure remote is configured in git
     try {
       this.git('remote', 'get-url', 'origin');
@@ -424,7 +481,7 @@ export class GitStateManager {
         untracked: 0,
         ahead: 0,
         behind: 0,
-        remote: this.config.remote,
+        remote: this.shownRemote(),
       };
     }
 
@@ -481,7 +538,7 @@ export class GitStateManager {
       untracked,
       ahead,
       behind,
-      remote: this.config.remote,
+      remote: this.shownRemote(),
     };
   }
 
@@ -491,9 +548,10 @@ export class GitStateManager {
   setRemote(url: string): void {
     if (!GitStateManager.validateRemoteUrl(url)) {
       throw new Error(
-        `Invalid remote URL: only https://, git@, and ssh:// schemes are allowed. Got: ${url}`
+        'Invalid remote URL: only https://, git@, and ssh:// schemes are allowed.'
       );
     }
+    this.noteOtherAddress(url);
     this.config.remote = url;
 
     // If git is initialized, also update the git remote
@@ -507,6 +565,12 @@ export class GitStateManager {
     }
   }
 
+  /** For people and logs: the address without a sign-in. */
+  private shownRemote(): string | undefined {
+    const { remote } = this.config;
+    return remote && (shownAddress(remote) ?? 'an address that cannot be shown here');
+  }
+
   /**
    * Get the current configuration.
    */
@@ -518,11 +582,18 @@ export class GitStateManager {
    * Execute a git command in the state directory.
    */
   private git(...args: string[]): string {
-    return SafeGitExecutor.run(args, {
-      cwd: this.stateDir,
-      encoding: 'utf-8',
-      stdio: ['pipe', 'pipe', 'pipe'],
-      operation: 'src/core/GitStateManager.ts:git',
-    });
+    try {
+      return SafeGitExecutor.run(args, {
+        cwd: this.stateDir,
+        encoding: 'utf-8',
+        stdio: ['pipe', 'pipe', 'pipe'],
+        operation: 'src/core/GitStateManager.ts:git',
+      });
+    } catch (err) {
+      // The message names the whole command, and with it an address that may hold a sign-in.
+      const { remote } = this.config;
+      const text = err instanceof Error ? err.message : String(err);
+      throw new Error(withoutSignIn(remote ? text.replaceAll(remote, this.shownRemote()!) : text));
+    }
   }
 }

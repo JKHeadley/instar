@@ -27,6 +27,7 @@
  */
 
 import type { Router, Request, Response } from 'express';
+import { finishPlaceQuestion } from '../core/backupPlaceQuestion.js';
 import type { WorkBoardService, WorkPrincipal, WorkBoardSettings, CardView, PeerReadiness } from '../core/WorkBoardService.js';
 import { validateSettingsPatch, transcriptLineFor, lineIdFor } from '../core/WorkBoardService.js';
 import { cardJson, boardJson, type Viewer, type BehindInfo } from '../core/workBoardViews.js';
@@ -729,6 +730,7 @@ export async function performOwnerTap(deps: Pick<WorkBoardRouteDeps, 'displayNam
   }
   const r = svc.tap(p, cardId, body);
   if (!r.ok) return { status: r.status, body: { error: r.error, ...(r.detail ?? {}) } };
+  if (body.action === 'approve') finishPlaceQuestion(svc, cardId);
   if (r.recordId) {
     const rec = svc.recordsOf(cardId).find((x) => x.id === r.recordId);
     const v = svc.view(cardId);

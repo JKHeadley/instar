@@ -494,6 +494,99 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
     });
   });
 
+  it('brings every project chat with the first page of an app of the owner, beside the pins, and never to a browser', async () => {
+    const days = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+    const peer = express(), newer = days(10);
+    peer.get('/mobile/conversations', (_req, res) => { // it knows a newer date of 702
+      res.json({ conversations: [{ id: 702, platform: 'telegram', title: 'Ridge', lastActivity: newer, lastPreview: null }], nextCursor: null, listCoverageComplete: true, ownerProjectionVersion: 1 });
+    });
+    const server = await listen(peer);
+    try {
+      let key = '';
+      let asOther = (_req: { instarDevicePerson?: object }): void => undefined;
+      let on = false;
+      const rowFields = (_reader: unknown, row: { id: unknown }) => { const has = row.id === 702 || row.id === key; return { hasUnread: has, unreadCount: has ? 3 : 0, readUpTo: null }; };
+      const rowMark = (_reader: unknown, id: number) => ({ hasUnread: id === 702, readUpTo: null });
+      const e = await setup({
+        peerUrls: [urlOf(server)], beforeRoutes: (req, _res, next) => { asOther(req as { instarDevicePerson?: object }); next(); }, // here the signature is checked already
+        topics: ([[700, -0.1], [701, 1], [705, 2], [702, 20], [703, 30], [704, 40]] as const).map(([topicId, n]) => ({ topicId, topicName: 'Trail', lastActivity: days(n) })),
+        work: {
+          unread: { enabled: () => true, resolveReader: () => ({ key: 'owner' }), touchBaseline: () => undefined, readUpTo: () => null, rowFields, rowMark } as never,
+          listPins: { pinnedFor: () => [{ ref: 'telegram:704', atMs: 1 }] } as never, projectRowsBeside: () => on,
+          creationHierarchySource: () => ({ version: 'first', complete: true, parents: new Map([['telegram:702', 'telegram:701'], ['telegram:704', 'telegram:701']]),
+            confirmedProjects: new Set(['telegram:701', `app:${key}`]), cardEvidence: [], resolveRef: (raw) => raw }),
+        },
+      });
+      key = (await signed(e, 'POST', '/mobile/conversations', { title: 'Harbour', requestId: rid() })).body.conversationKey;
+      const read = async (more = '') => (await signed(e, 'GET', `/mobile/conversations?scope=pool&limit=${more || '1'}`)).body;
+      const ids = (rows: Array<{ id: unknown }>) => rows.map((r) => r.id);
+      const without = await read();
+      expect([ids(without.conversations), ids(without.pinnedRows)]).toEqual([[700], [704]]);
+      on = true;
+      const first = await read();
+      expect({ ...first, pinnedRows: first.pinnedRows.slice(0, 1) }).toEqual(without); // the page, its cursor, the unread total and what is pinned
+      expect(ids(first.pinnedRows)).toEqual([704, key, 701, 702]);
+      const [, harbour, , ridge] = first.pinnedRows;
+      expect(ridge).toMatchObject({ projectConversationKey: 'telegram:701', hasUnread: true });
+      expect(ridge.unreadCount).toBeUndefined();
+      expect(harbour.hasUnread).toBe(true);
+      expect(harbour.unreadCount).toBeUndefined(); // the number on the icon is added up from the app chats
+      const later = await read(`50&cursor=${encodeURIComponent(first.nextCursor)}`);
+      expect(later.pinnedRows).toBeUndefined();
+      const again = later.conversations.find((r: { id: unknown }) => r.id === 702);
+      expect([again.projectConversationKey, again.lastActivity]).toEqual(['telegram:701', newer]);
+      expect(ridge.lastActivity).toBe(newer);
+      const get = e.pairing.devices.get.bind(e.pairing.devices);
+      let spy: { mockRestore(): void } | undefined;
+      asOther = () => { spy ??= vi.spyOn(e.pairing.devices, 'get').mockImplementation((id) => ({ ...get(id)!, client: 'browser' })); };
+      expect(ids((await read()).pinnedRows)).toEqual([704]);
+      spy?.mockRestore();
+      for (const role of ['msp', 'team']) {
+        asOther = (req) => { req.instarDevicePerson = { ...req.instarDevicePerson, role, userId: 'visitor' }; };
+        expect(ids((await read()).pinnedRows ?? []).filter((id) => id !== 704)).toEqual([]);
+      }
+      asOther = () => undefined;
+      expect(ids((await read()).pinnedRows)).toEqual([704, key, 701, 702]);
+      e.svc.store.hiddenConversationKeys = () => new Set([key]);
+      expect(ids((await read()).pinnedRows)).toEqual([704, 701, 702]);
+    } finally { server.close(); }
+  });
+
+  it('brings at most 300 of them, the newest first, and fewer when they are long', async () => {
+    const at = (n: number) => new Date(Date.UTC(2030, 0, 1) - n * 60_000).toISOString();
+    const topics = Array.from({ length: 330 }, (_, i) => ({ topicId: 1000 + i, topicName: 'Trail', lastActivity: at(i) }));
+    const e = await setup({ topics, work: {
+      creationHierarchySource: () => ({ version: 'first', complete: true, parents: new Map(), confirmedProjects: new Set(topics.map((t) => `telegram:${t.topicId}`)), cardEvidence: [], resolveRef: (raw) => raw }) } });
+    const beside = async () => ((await signed(e, 'GET', '/mobile/conversations?limit=10')).body.pinnedRows ?? []) as Array<{ id: number }>;
+    expect((await beside()).map((r) => r.id)).toEqual(topics.slice(10, 310).map((t) => t.topicId));
+    for (const t of topics) t.topicName = 'A long title. '.repeat(20);
+    const long = await beside();
+    expect(long.length).toBeGreaterThan(100);
+    expect(long.length).toBeLessThan(300);
+    const size = Buffer.byteLength(JSON.stringify(long)); // every row is equally long here
+    expect(size).toBeLessThanOrEqual(120_000);
+    expect(size + Buffer.byteLength(JSON.stringify(long[0])) + 1).toBeGreaterThan(120_000);
+  });
+
+  it('right after a start 206 of them say whether something is unread and none is counted; one not known yet comes with the next read', async () => {
+    const topics = Array.from({ length: 217 }, (_, i) => ({ topicId: 1000 + i, topicName: 'Trail', lastActivity: new Date(Date.UTC(2030, 0, 1) - i * 60_000).toISOString() }));
+    const counted: number[] = [];
+    let known = false;
+    const e = await setup({ topics, work: {
+      unread: { enabled: () => true, resolveReader: () => ({ key: 'owner' }), touchBaseline: () => undefined, readUpTo: () => null,
+        rowFields: (_reader: unknown, row: { id: number }) => { counted.push(row.id); return { hasUnread: true, unreadCount: 2, readUpTo: null }; },
+        rowMark: (_reader: unknown, id: number) => id === 1100 && !known ? 'later' : { hasUnread: id % 2 === 0, readUpTo: null } } as never,
+      creationHierarchySource: () => ({ version: 'first', complete: true, parents: new Map(), confirmedProjects: new Set(topics.map((t) => `telegram:${t.topicId}`)), cardEvidence: [], resolveRef: (raw) => raw }) } });
+    const beside = async () => (await signed(e, 'GET', '/mobile/conversations?limit=10')).body.pinnedRows as Array<{ id: number; hasUnread?: boolean; unreadCount?: number }>;
+    const first = await beside();
+    expect(first).toHaveLength(206);
+    expect(first.some((r) => r.id === 1100)).toBe(false);
+    expect(first.every((r) => r.hasUnread === (r.id % 2 === 0) && r.unreadCount === undefined)).toBe(true);
+    expect(counted.filter((id) => id > 1010)).toEqual([]); // the page, and the one look whether anything follows it
+    known = true;
+    expect((await beside()).find((r) => r.id === 1100)).toMatchObject({ hasUnread: true });
+  });
+
   it('lists a chat once, at the newest date any machine gave, on every page', async () => {
     const peer = express();
     const at = (n: number) => new Date(Date.UTC(2030, 0, n)).toISOString();

@@ -11,10 +11,19 @@ describe('who can read a Git address', () => {
     const at = 'https://example.invalid/made-up/copy.git';
     expect(await gitAddressReaders(at, server(200, GIT))).toBe('anyone');
     expect(await gitAddressReaders(at, server(401))).toBe('signed-in');
-    // A page that says 200 to everything, a missing address, a limit and a broken server tell nothing.
     expect(await gitAddressReaders(at, server(301))).toBe('moved');
-    for (const answer of [server(200), server(404), server(403), server(429), server(500)]) expect(await gitAddressReaders(at, answer)).toBe('unknown');
-    expect(await gitAddressReaders(at, (async () => { throw new Error('no network'); }) as unknown as typeof fetch)).toBe('unknown');
+    // A page that says 200 to everything and a missing address tell nothing.
+    for (const answer of [server(200), server(404), server(403)]) expect(await gitAddressReaders(at, answer)).toBe('unknown');
+  });
+
+  it('a limit, a broken server and no connection are an answer that is only missing now', async () => {
+    const at = 'https://example.invalid/made-up/copy.git';
+    for (const answer of [server(429), server(500), server(503)]) expect(await gitAddressReaders(at, answer)).toBe('unreachable');
+    const fails = (err: unknown) => (async () => { throw err; }) as unknown as typeof fetch;
+    const broken = (code: string) => fails(Object.assign(new TypeError('fetch failed'), { cause: { code } }));
+    for (const answer of [fails(new DOMException('made up', 'TimeoutError')), broken('ENETUNREACH'), broken('ENOTFOUND'), broken('UND_ERR_CONNECT_TIMEOUT')]) expect(await gitAddressReaders(at, answer)).toBe('unreachable');
+    // A certificate that does not fit, and whatever nobody thought of, are no missing answer.
+    for (const answer of [broken('CERT_HAS_EXPIRED'), broken('UNABLE_TO_VERIFY_LEAF_SIGNATURE'), fails(new Error('made up'))]) expect(await gitAddressReaders(at, answer)).toBe('unknown');
   });
 
   it('asks exactly what Git asks for at a web address, sends no name or key along, and takes no web answer for another ssh server', async () => {

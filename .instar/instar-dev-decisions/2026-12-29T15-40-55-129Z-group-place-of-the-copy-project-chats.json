@@ -1,0 +1,184 @@
+{
+  "ts": "2026-12-29T15:40:55.129Z",
+  "slug": "group-place-of-the-copy-project-chats",
+  "headCommit": "5e0f4c8b41017b96734dd79a4ef99190e86da040",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/SafeGitExecutor.ts matches SafeGitExecutor (destructive-git funnel)",
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 13,
+  "loc": 513,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/git.ts",
+      "src/core/ConversationUnreadService.ts",
+      "src/core/GitStateManager.ts",
+      "src/core/SafeGitExecutor.ts",
+      "src/core/backupPlaceQuestion.ts",
+      "src/core/gitAddressReaders.ts",
+      "src/data/awareness/project-chats-first-page.md",
+      "src/data/state-coherence-registry.json",
+      "src/messaging/TelegramAdapter.ts",
+      "src/server/AgentServer.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/routes.ts",
+      "src/server/workBoardRoutes.ts"
+    ],
+    "addedLines": 478,
+    "deletedLines": 35
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e666e501db470f4c87e53eed295ae9f4f352cd71a451b16991521cfb78e39ce2",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One question with one tap for one address, and more rows in a field the apps already read.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T15-40-30-451Z-group-place-of-the-copy-project-chats-ae9ababf.json",
+      "hash": "21d702edce28af9f9ab7213e2982132d5027dc3a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-place-of-the-copy-project-chats.md",
+      "hash": "58a959a56af7ddf15adae2d2c54e085f04c149cf",
+      "stagedHash": "58a959a56af7ddf15adae2d2c54e085f04c149cf"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 140
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/git.ts",
+        "added": 27,
+        "deleted": 5,
+        "baseBlob": "1e5f925a2c42163bb07bfebe767baefcfbecbe11",
+        "stagedBlob": "983e060d73622442e9cff6a45e53526a5558a7c5"
+      },
+      {
+        "path": "src/core/ConversationUnreadService.ts",
+        "added": 27,
+        "deleted": 3,
+        "baseBlob": "0720ef98922afe9abce94c4a42142ee3b8dfcc94",
+        "stagedBlob": "3182f40d0fbee0679ce28973074821ce159fd21c"
+      },
+      {
+        "path": "src/core/GitStateManager.ts",
+        "added": 89,
+        "deleted": 18,
+        "baseBlob": "8d0c6dc5aefd6bf06a4b731f864d26df9cc875aa",
+        "stagedBlob": "4d8ef518a43f9896589859be2133fc2df055280f"
+      },
+      {
+        "path": "src/core/SafeGitExecutor.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "ee435eb409f71ea6a1d45941429303e51e8c5808",
+        "stagedBlob": "49029060b044b8c27505835b78b0415275b0119a"
+      },
+      {
+        "path": "src/core/backupPlaceQuestion.ts",
+        "added": 227,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4fb9d147ffcbbdff5fc45584023fff69a75fcf30"
+      },
+      {
+        "path": "src/core/gitAddressReaders.ts",
+        "added": 13,
+        "deleted": 5,
+        "baseBlob": "bbf492046d308ff38a4f57e689b61a9a50876c5a",
+        "stagedBlob": "c310d4e5ec07fb58c4490479ab5d43ccf1c13ec6"
+      },
+      {
+        "path": "src/data/awareness/project-chats-first-page.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a07233d1a3a6a32badcf24e945065cdec6b86bab"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "56e5e5bdf4a361e4a5665ff9a8413a1b9a5b0e19",
+        "stagedBlob": "fa9fd0b1a077da3d0621e97f39f8a3c52e8bc917"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "241a126724523b542385bc3cb4a5fb9c5384512f",
+        "stagedBlob": "0b3102ed0019172a9f5a8e774609bc662eb06156"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "0712dabcb2c65a38a06938a688d67d6b85bfa61e",
+        "stagedBlob": "e54bd520a76263ef028394c2d92307963792e331"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 49,
+        "deleted": 1,
+        "baseBlob": "e42c370635ae55b5f15dd30884e8e0dce0f420b2",
+        "stagedBlob": "b0aa4c9065125c067c42b10a9a4854dd85982937"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "198b97274d8b81e06b69279d5aaad5d75d40aef8",
+        "stagedBlob": "2323b24ffdb1e9d4f76abe4a4e3b6790b4400e23"
+      },
+      {
+        "path": "src/server/workBoardRoutes.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "d1f23e8a2a68f0be01845d01516fb41cf344a0cc",
+        "stagedBlob": "8cedb866622b9cdc8f3a66f98df2b18c1104e602"
+      }
+    ]
+  }
+}

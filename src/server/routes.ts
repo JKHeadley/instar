@@ -170,6 +170,7 @@ import { createOwnerNeedsSourceProvider } from './ownerNeedsSources.js';
 import { mountNeedsRoutes, needsViewer, NeedsCanary, NEEDS_CONTRACT_V2, NEEDS_READ_TIMEOUT_MS, NEEDS_CANARY_INTERVAL_MS, NEEDS_CANARY_FIRST_DELAY_MS, NEEDS_CANARY_READ_TIMEOUT_MS } from './needsRoutes.js';
 import { workBoardEnabled, requestCardId as requestCardIdFor } from '../core/WorkCardStore.js';
 import { resolveWorkBoardSettings, agentArchivePeersFrom } from '../core/WorkBoardService.js';
+import { askOwnerAboutPlace, ownerTookPlaceBack, shownAddress } from '../core/backupPlaceQuestion.js';
 import { mountMobileSessionControlsRoutes, runSessionAction, type RouteAnswer } from './mobileSessionControlsRoutes.js';
 import { mountMobileAttentionChoiceRoutes } from './mobileAttentionChoiceRoutes.js';
 import { redactDeep, redactForDevice } from './mobileSessionTerminalRoutes.js';
@@ -9862,16 +9863,26 @@ export function createRoutes(ctx: RouteContext): Router {
       const manager = new GitStateManager(ctx.config.stateDir, gitConfig);
       const config = manager.getConfig();
 
+      // `to`: the address the command line means. This server reads its own settings only when it starts.
+      if (req.body?.to !== undefined && req.body.to !== config.remote) {
+        res.status(409).json({ error: 'Nothing was sent: the running agent still has another address for the copy. Restart the agent, then push again.' });
+        return;
+      }
+
       // First-push confirmation gate
       if (config.lastPushedRemote !== config.remote && !req.body?.force) {
         res.status(428).json({
-          warning: `First push to ${config.remote}. This will send all committed agent state to the remote.`,
+          warning: `First push to ${(config.remote && shownAddress(config.remote)) || 'this address'}. This will send all committed agent state to the remote.`,
           requiresConfirmation: true,
         });
         return;
       }
 
-      const result = await manager.push();
+      const result = await manager.push((remote, onlyTakenBack) => !workBoardRouteDeps.enabled() ? 'no-board' : (onlyTakenBack ? ownerTookPlaceBack : askOwnerAboutPlace)(remote, {
+        stateDir: ctx.config.stateDir, machineId: ctx.meshSelfId ?? 'this-computer', computer: (ctx.meshSelfId && ctx.machinePoolRegistry?.getCapacity(ctx.meshSelfId)?.nickname) || null,
+        svc: ctx.workBoard?.()?.svc ?? null, owner: workBoardOwnerKey() ?? 'owner',
+        ensureConversation: (cardId) => ctx.workBoard?.()?.ensureConversation(cardId),
+      }));
       res.json({ pushed: true, ...result });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Push failed' });

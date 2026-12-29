@@ -44,6 +44,8 @@ export interface UnreadTelegramSource {
   version: (topicId: number) => number;
   /** Is this topic one this machine lists? */
   exists: (topicId: number) => boolean;
+  /** The newest message from memory, without a log read. Null: the topic has none. Undefined: not known yet. */
+  newest?: (topicId: number) => TelegramRowLike | null | undefined;
 }
 
 /** One Slack row the count reads (the bridge's history row plus the sender's Slack user id). */
@@ -148,6 +150,9 @@ type Sender =
   | { kind: 'agent' }
   | { kind: 'operator'; viaApp: boolean; role?: string; person?: ConversationOwner | null; telegramUserId?: number | null; slackUserId?: string | null };
 interface RawRow extends MessagePosition { sender: Sender }
+const telegramSender = (r: TelegramRowLike): Sender => r.fromUser
+  ? { kind: 'operator', viaApp: r.via === 'mobile-device', role: r.senderRole, person: r.senderPerson ?? null, telegramUserId: r.telegramUserId ?? null }
+  : { kind: 'agent' };
 interface SourceRows { rows: RawRow[]; complete: boolean; rev: string }
 
 export class ConversationUnreadService {
@@ -224,6 +229,27 @@ export class ConversationUnreadService {
     const c = this.countFor(reader, ref);
     if (!c) return { hasUnread: true, readUpTo: stored };
     return { hasUnread: c.count > 0 || c.more, unreadCount: c.count, ...(c.more ? { unreadMore: true as const } : {}), readUpTo: c.effective ?? stored };
+  }
+
+  /**
+   * Only whether a Telegram row has something unread, for a row given beside the page: the newest message decides, so
+   * nothing is counted and no log is read. An own newest message means read, as in `countUnread`.
+   * 'later': that message is not known yet, just after a start. Null: it has no usable id or time, only a count can tell.
+   */
+  rowMark(reader: Reader, topicId: number): UnreadFields | null | 'later' {
+    const ref = canonicalConversationRef(`telegram:${topicId}`);
+    if (!ref || !this.mayRead(reader, ref)) return null;
+    const stored = this.store.storedPosition(reader.key, ref);
+    if (!stored) return { hasUnread: false, readUpTo: null };
+    const newest = this.deps.telegram?.newest;
+    if (!newest) return null;
+    const r = newest(topicId);
+    if (r === undefined) return 'later';
+    if (r === null) return { hasUnread: false, readUpTo: stored };
+    const atMs = atMsOf(r.timestamp), id = telegramRowId(r);
+    if (atMs === null || !id) return null;
+    if (comparePositions({ atMs, id }, stored) <= 0) return { hasUnread: false, readUpTo: stored };
+    return this.isOwn(reader, telegramSender(r)) ? { hasUnread: false, readUpTo: { atMs, id } } : { hasUnread: true, readUpTo: stored };
   }
 
   /** The reader's effective position in a conversation, for the history divider (§3.5). */
@@ -330,9 +356,7 @@ export class ConversationUnreadService {
         const atMs = atMsOf(r.timestamp);
         const id = telegramRowId(r);
         if (atMs === null || !id) continue;
-        rows.push({ atMs, id, sender: r.fromUser
-          ? { kind: 'operator', viaApp: r.via === 'mobile-device', role: r.senderRole, person: r.senderPerson ?? null, telegramUserId: r.telegramUserId ?? null }
-          : { kind: 'agent' } });
+        rows.push({ atMs, id, sender: telegramSender(r) });
       }
       rows.reverse();
       return { rows, complete, rev: String(tg.version(topicId)) };
