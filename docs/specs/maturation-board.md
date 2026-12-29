@@ -77,6 +77,11 @@ when the same owner source on the same machine offers two different ids that bot
 id (e.g. guard keys `x` and `x.enabled` both present), or one owner id aliases to two review ids: the
 row then carries the `ambiguous-join` flag, the competing owner entries are listed rather than picked,
 and the count is reported in `excluded.ambiguousJoins`.
+A record under an older name joins the reviewed row when one of that row's own records writes the
+older name down (its id or an alias), and so does the work that is linked under that older name. An
+older name written down for two reviewed rows joins neither, and an equal title never joins two
+records. So the page lists each reviewed feature once, and
+`counts.features` is `counts.reviewed` plus the rows that are not reviewed.
 Plain task initiatives (R3 "stalling") are not features and are only counted. An initiative whose
 `rollout` holds only digest bookkeeping is excluded and counted.
 
@@ -173,6 +178,8 @@ Mechanical facts beside it (arithmetic, not judgement):
   `graduated|killed|superseded`. `overdueDays` is set only for an open deadline in the past and is shown as "past date" — red for commitment and dark-flag deadlines (recorded by deterministic owners), amber and labelled "past the review's date" for a review `expectedBy`. No
   deadline written down ⇒ the row shows "no date set", counted in the header ("41 of 183 have a
   date"), never a guessed date.
+- **First planned date**: `schedule` keeps the first `expectedBy` of a feature's current step and counts
+  only the reviews that moved it later. A feature that reached another step starts again.
 - **unchangedReviews**: the trailing run of identical verdicts across valid reviews whose row was freshly read (`evidenceReadToday` true, or a markdown row not marked "(carried)"); a carried row breaks the run and the cell reads "carried, not re-checked".
 - **flags**: `carried-evidence` when `evidenceReadToday` is false or the markdown row was marked
   "(carried)"; `no-evidence` when the verdict is `ready|on-track|live` and the evidence cell is empty.

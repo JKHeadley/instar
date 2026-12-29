@@ -57,3 +57,11 @@ under 5%) · up from 14% · fix due Nov 4". Tapping it shows five short lines: w
 to be true for it to move up, where it stands now compared with its goal and with the last review,
 the plan, and the due date. The raw evidence is still there, folded away. A feature with a written
 plan but no task yet now says so, instead of "nobody on it".
+
+## Revision: each feature once (28 Dec)
+
+Some features changed their name on the way. Their older records then stood on the page as a second
+feature that nobody had reviewed, so the page counted more features than the review. Now an older
+record stands inside the row of the feature it belongs to. That happens only when the older name is
+written down for that feature, never because two titles look alike. The page also keeps the first
+date a step was planned for, and says how many times it was moved later.
