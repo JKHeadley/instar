@@ -159,6 +159,54 @@ describe('SessionManager idle-zombie veto-backoff (Fix A)', () => {
   });
 
   // ── (2) cleared kill still kills (authority unchanged) ───────────────────────
+  function seedTable(m: SessionManager) {
+    const cache = (m as unknown as { psTableSyncCache: Map<string, { atMs: number; out: string }> }).psTableSyncCache;
+    cache.set('pid,ppid,time,command', { atMs: Date.now(), out: '1 0 00:00 init' });
+    return cache;
+  }
+
+  it('waits for a cold process table during cooldown and never probes on a missing sample', async () => {
+    const { manager: m, state: st } = makeManager(tmpDir, { enabled: true, cooldownMs: 30 * MIN, escalateAfterEpisodes: 6 });
+    manager = m; state = st;
+    const active = vi.fn(() => true);
+    const finalCheck = vi.fn(() => true);
+    m.setReapGuard(guardWith({ hasActiveProcesses: active }), finalCheck);
+    const session = await spawn(m, 'garden');
+    const cache = seedTable(m);
+    await tickIdleZombie(m, session, 300 * MIN, 1000000);
+    expect(active).toHaveBeenCalled();
+    active.mockClear();
+    cache.clear();
+    let release!: () => void;
+    const cold = new Promise<void>(resolve => { release = resolve; });
+    const warm = vi.spyOn(m, 'warmProcessTable').mockReturnValue(cold);
+    const tick = tickIdleZombie(m, session, 300 * MIN, 1005000);
+    release();
+    await tick;
+    expect(warm).toHaveBeenCalledTimes(1);
+    expect(active).not.toHaveBeenCalled();
+    expect(finalCheck).not.toHaveBeenCalled();
+    expect(st.getSession(session.id)?.status).toBe('running');
+  });
+
+  it('reserves fresh process checks for actual attempts outside the cooldown', async () => {
+    const { manager: m, state: st } = makeManager(tmpDir, { enabled: true, cooldownMs: 30 * MIN, escalateAfterEpisodes: 6 });
+    manager = m; state = st;
+    seedTable(m);
+    const fresh = vi.fn(() => true);
+    m.setReapGuard(guardWith({ hasActiveProcesses: () => true }), fresh);
+    for (const name of ['garden', 'orchard', 'field']) {
+      const s = await spawn(m, name);
+      for (const offset of [0, 5000, 10000]) await tickIdleZombie(m, s, 300 * MIN, 1000000 + offset);
+    }
+    expect(fresh).not.toHaveBeenCalled();
+    m.setReapGuard(guardWith(), fresh);
+    const last = await spawn(m, 'tree');
+    await tickIdleZombie(m, last, 300 * MIN, 1200000);
+    expect(fresh).toHaveBeenCalledTimes(1);
+    expect(st.getSession(last.id)?.status).toBe('running');
+  });
+
   it('a session with NO keep-reason is killed on the first attempt (no cooldown)', async () => {
     const { manager: m, state: st } = makeManager(tmpDir, { enabled: true, cooldownMs: 30 * MIN, escalateAfterEpisodes: 6 });
     manager = m; state = st;

@@ -1147,4 +1147,57 @@ describe('IntentReview — a request closes by a proof that somebody opened', ()
     await night();
     expect(isOpen(get(id))).toBe(true);
   });
+
+  /** Files each entry in turn: the request stays open under every one of them. */
+  const staysOpen = async (id: string, entries: object[]): Promise<void> => {
+    for (const over of entries) {
+      file([entry(id, over)]);
+      await night();
+      expect(isOpen(get(id)), JSON.stringify(over)).toBe(true);
+      expect(get(id).evidence.some((e) => e.readId === 'checked-proof')).toBe(false);
+    }
+  };
+
+  it('a request that a later message of the person replaced is over, counted on its own, and never done', async () => {
+    await ask(2, 'Paint the harbour wall');
+    const id = await ask(3, 'Show the tide on the tile');
+    await ask(4, 'Show the tide on the watch, not on the tile');
+    const foreign = store.fold(false).receipts.find((r) => r.nativeId === '4')!;
+    store.put({ ...foreign, sourceKey: `${foreign.sourceKey}0`, nativeId: '40', requester: 'guest-p', asks: [] } as never);
+    const by = (proof: string, over: object = {}) => ({ verdict: 'replaced', rows: [{ proof }], ...over });
+    await staysOpen(id, [by('2'), by('3'), by('40'), by('99'), by('#4'), by('telegram:7/4'), by(''), { verdict: 'replaced', rows: [] }, by('4', { reader: 'echo-tiles' })]);
+    judged = [];
+    file([entry(id, by('telegram:42/4'))]);
+    await night();
+    expect(get(id)).toMatchObject({ state: 'over', confirmedAt: null, rankReason: "replaced by the person's later message telegram:42/4, checked by echo-harbour on 2026-12-02" });
+    expect(isOpen(get(id))).toBe(false);
+    // The person sees it on that day, not as finished.
+    expect(summaries.at(-1)).toMatch(/off the list since today\nIs one of these wrong\?.*\n- .*replaced by your later message telegram:42\/4, checked by echo-harbour/);
+    expect(summaries.at(-1)).not.toContain('Closed today by a proof');
+    expect(review.counts(store.fold(false))).toMatchObject({ over: 1, done: 0, standingRules: 0, withdrawn: 0 });
+    for (let i = 0; i < 4; i++) await night();
+    expect(get(id).state).toBe('over');
+    expect(summaries.at(-1)).not.toContain('off the list since today');
+    // A word of theirs after that message opens it, although the entry still stands.
+    now += 60_000;
+    const last = store.fold(false).receipts.find((r) => r.nativeId === '3')!;
+    store.put({ ...last, sourceKey: `${last.sourceKey}9`, nativeId: '39', at: new Date(now).toISOString(), asks: [{ ...last.asks[0], kind: 'challenges-done', requestId: undefined, targetId: id }] } as never);
+    expect(isOpen(get(id))).toBe(true);
+    await night();
+    expect(isOpen(get(id))).toBe(true);
+  });
+
+  it('a request whose moment has passed is over only with the reason, looked at after the last word', async () => {
+    // A screen that landed for it and that nobody has used yet keeps it open as work, not when its moment has passed.
+    const id = await askAndMerge('Light the harbour tonight');
+    compareStatus = 'ahead'; changedFiles = ['dashboard/console/harbour.js'];
+    const gone = (row: object, over: object = {}) => ({ verdict: 'moment-passed', rows: [{ why: 'that night is over', at: new Date(now + 23 * 60 * 60_000).toISOString(), ...row }], ...over });
+    await staysOpen(id, [gone({ why: undefined }), gone({ why: 'old' }), gone({ at: '2026-01-01T00:00:00.000Z' }), gone({ at: '2027-12-02T18:00:00.000Z' }), gone({}, { rows: [] }), gone({}, { worker: 'echo-harbour' })]);
+    file([entry(id, gone({}))]);
+    await night();
+    expect(get(id)).toMatchObject({ state: 'over', rankReason: 'not finished, its moment has passed: that night is over; checked by echo-harbour on 2026-12-02' });
+    file([]);
+    await night();
+    expect(isOpen(get(id))).toBe(true);
+  });
 });

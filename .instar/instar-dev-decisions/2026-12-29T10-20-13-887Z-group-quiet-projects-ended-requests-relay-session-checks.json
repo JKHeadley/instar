@@ -1,0 +1,232 @@
+{
+  "ts": "2026-12-29T10:20:13.887Z",
+  "slug": "group-quiet-projects-ended-requests-relay-session-checks",
+  "headCommit": "d80cb9f140e13c3eb889020b64218a30de5f2997",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/data/awareness/relay-notice-letter.md matches relay / delivery path",
+    "safety-invariant proximity: src/monitoring/SessionReaper.ts matches session reaper"
+  ],
+  "belowFloor": true,
+  "files": 19,
+  "loc": 408,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/projects-model.js",
+      "src/commands/server.ts",
+      "src/core/AutoUpdater.ts",
+      "src/core/SessionManager.ts",
+      "src/core/UpdateGate.ts",
+      "src/core/types.ts",
+      "src/data/awareness/relay-notice-letter.md",
+      "src/data/awareness/work-projects.md",
+      "src/intentAlignment/IntentIntake.ts",
+      "src/intentAlignment/IntentLedger.ts",
+      "src/intentAlignment/IntentReads.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/intentAlignment/types.ts",
+      "src/monitoring/A2ARedeliverySentinel.ts",
+      "src/monitoring/SessionReaper.ts",
+      "src/monitoring/StaleSessionBackstop.ts",
+      "src/server/routes.ts",
+      "src/server/workProjectsRoutes.ts",
+      "src/threadline/peerDark.ts"
+    ],
+    "addedLines": 353,
+    "deletedLines": 55
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "418e07ca4ba8769b79a6b3003a0d1ef2c2d040931cd4991d34c2081740e943fd",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A few more words on a page, two more endings in an existing review, one letter between sessions, and a check that no longer blocks.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T10-19-43-221Z-group-quiet-projects-ended-requests-relay-session-checks-945d8ffe.json",
+      "hash": "df4c432b9c4df106ed389ebdf50399aea4c17be0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-quiet-projects-ended-requests-relay-session-checks.md",
+      "hash": "82905e074854bf7a1b331d170da2c765c9421497",
+      "stagedHash": "82905e074854bf7a1b331d170da2c765c9421497"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 204
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 843
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1088
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/projects-model.js",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "b09a481acf253772f57001c0b3e10096c5103ca4",
+        "stagedBlob": "e44c35532e11cc33537db9aa9671f335f88d75c5"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 26,
+        "deleted": 5,
+        "baseBlob": "d0cc429ff551414ad47044ceb66c3cc1fb1b5b6b",
+        "stagedBlob": "6e8bdb4fe48405321b298877e459712e7acbbba5"
+      },
+      {
+        "path": "src/core/AutoUpdater.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "b2d421f02b9ee5fbbcc0be47d74755ea3bb07404",
+        "stagedBlob": "328dde37ab6adaaff7288512974e1bd36443ca63"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 47,
+        "deleted": 12,
+        "baseBlob": "c518b3910b7935fb6a6f2908f28db11302de5f44",
+        "stagedBlob": "0351e450f6f197261707fad9e11ac368eafc60a9"
+      },
+      {
+        "path": "src/core/UpdateGate.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "a0b2052ac4428303e9641f9cb266e793559915a5",
+        "stagedBlob": "6f0e86d25d8820026f29e17d9505e1d823e7e7bb"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "622d050cd7a087def1985b9e59a19f756a738b47",
+        "stagedBlob": "0478d81917b5068230ebb93f316221805355a8b4"
+      },
+      {
+        "path": "src/data/awareness/relay-notice-letter.md",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8643f9fbe727086a6399e3fe2fba2a1db9a9ce86"
+      },
+      {
+        "path": "src/data/awareness/work-projects.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1d79ac8bef5a1fb8ba667d1f1827c6d922890c29",
+        "stagedBlob": "b4e115fc7d2f5785612cc9558e56e83c28ea17da"
+      },
+      {
+        "path": "src/intentAlignment/IntentIntake.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "14576d553558a64aaa7cfc85a5d8664934b9bb78",
+        "stagedBlob": "5617d33803ac1e96c3ffdb17703483b4ae8b5fd9"
+      },
+      {
+        "path": "src/intentAlignment/IntentLedger.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "bdf6d4262e61e1b7301af0513555ad0f59b90cd4",
+        "stagedBlob": "aa9f7a2bc471ee47da81dae0bef7dcb399745870"
+      },
+      {
+        "path": "src/intentAlignment/IntentReads.ts",
+        "added": 17,
+        "deleted": 6,
+        "baseBlob": "7921a4647190db8dc2ca08d5519fe05c21270069",
+        "stagedBlob": "29970b5fbf610943c95447899059b6aa5e2332c6"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 29,
+        "deleted": 10,
+        "baseBlob": "6ff450ce10caa458eae3d7f05f3b22104b7d5000",
+        "stagedBlob": "e5bf15cce80d52cf43fb82d877bb47384a9e73e5"
+      },
+      {
+        "path": "src/intentAlignment/types.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ad3d1f21b32c7895314bec425bff1d5ccf86f564",
+        "stagedBlob": "1e52e94bc8be1112578b65c2ae4537b25ff8a868"
+      },
+      {
+        "path": "src/monitoring/A2ARedeliverySentinel.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "ec81bed22a21ace149f0830d4c0cdd78f9679d96",
+        "stagedBlob": "b66797ff04c71e4b43538e8fdc9162d4d3c511b7"
+      },
+      {
+        "path": "src/monitoring/SessionReaper.ts",
+        "added": 12,
+        "deleted": 6,
+        "baseBlob": "cfdc819c620596d58769fb55dcfe22101fbe4192",
+        "stagedBlob": "454c844478f498697896c3f5f0ee7a7d145020eb"
+      },
+      {
+        "path": "src/monitoring/StaleSessionBackstop.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "c53c2a41381e507eaa65c2b3477b8475a69ea242",
+        "stagedBlob": "2fbdc29a6baae5d75e34db77a631c1a7e1c9322f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "a467d53b55b0c1ddea9dcca6e8f9b4b08533877b",
+        "stagedBlob": "505bc6d1869b9362ba7096b75c58767b081e84e0"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 91,
+        "deleted": 6,
+        "baseBlob": "ed3ed7f499270f7b0b74caf6f41c89bc61ce3a0b",
+        "stagedBlob": "62580144ffaed511bad92ca9d1d2ce9f4b2ebc86"
+      },
+      {
+        "path": "src/threadline/peerDark.ts",
+        "added": 86,
+        "deleted": 0,
+        "baseBlob": "29b25360d677b6757556fc89e28c574c3a4a46b5",
+        "stagedBlob": "c4e1549e19c05163a32b24ba5be87f5f87f4a9a7"
+      }
+    ]
+  }
+}

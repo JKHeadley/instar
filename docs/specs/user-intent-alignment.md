@@ -12,7 +12,7 @@ review-convergence: "2026-12-03T05:16:03.633Z"
 review-iterations: 8
 review-completed-at: "2026-12-03T05:16:03.633Z"
 review-report: "docs/specs/reports/user-intent-alignment-convergence.md"
-related-work-review-sha256: 9ecb525b2a5342c16bb2595eda459a1947eb8cc794c220d64e06b8039b8fe14e
+related-work-review-sha256: 14f321e9a32de6f024555fa7dca38a1371ca76ac4aeec1f91a449fff8fd9451c
 cross-model-review: "codex-cli:gpt-6.2-astra"
 single-run-completable: true
 frontloaded-decisions: 6
@@ -56,7 +56,7 @@ Each request has a permanent id from creation; a merged request's id stays resol
 - **requester** and **role** (from the sender verdict, never text); **sources**: each message that makes up, repeats, checks in on, confirms or withdraws it, with source key (provider, account, conversation, native id), time, role and keyed text hash;
 - **promises** (§4): reply reference, date, stated due time, and any matching commitment;
 - **link**: project, card and commitment ids, each confirmed by a server read, or `none`; **owner session** (§8);
-- **state**, **evidence**, **checked-at**: `open`, `in-progress`, `landed-not-live`, `stalled`, `done`, `withdrawn`, `standing-rule` or `unknown`;
+- **state**, **evidence**, **checked-at**: `open`, `in-progress`, `landed-not-live`, `stalled`, `done`, `withdrawn`, `standing-rule`, `over` or `unknown`;
 - **last outcome change**: the last time an outcome read (§6) changed.
 
 **Store.** A new replicated kind, `intent-request-record`, on the HLC replicated-store foundation (tombstones, rollback unmerge), forced on with the feature, never behind a `multiMachine.stateSync.*` flag, never pruned (`rotateKeep: 0`) and backed up; it holds request sources, promises, states and tombstones. Receipts that make no request or promise go to a rotating coverage kind. **Words are sealed:** extracted quotes are encrypted under a per-source key that the accepting machine creates and pushes, sealed to each live peer, with the receipt over the mesh (a new small verb; a machine missing one fetches it from any peer); keys stay outside the journal and backups, and deletion is a replicated revoke every machine applies, after which the key is never served. A quote no reachable machine can unseal reads "words unavailable" and is re-read from an untombstoned source if one exists; the request is kept.
@@ -96,6 +96,7 @@ On the lease holder. **Light pass**, every 4 hours and when a due time passes or
 **States.** A frontier judge, given reads as delimited data, sets the state citing read ids; the server checks citations.
 - **Landed-not-live:** merged but not released, not switched on, missing from the installed build, or the named surface unchanged. The Needs-you case.
 - **Done:** an outcome read shows it live and, if he named a surface, his named items resolved there; or a `confirmed-done` source newer than his latest challenge and any promise of further work; a claim never undoes his confirmation. Movement never makes it done; an item he named still visible means not done. The title of a document or the number of entries on a page never makes it done by itself: such a request closes when a reader has opened the proof of every part (checked proofs).
+- **Over:** not finished and no longer owed. Only by an entry of the checked proofs from a reader who did not do the work, and only in two cases: `replaced`, with the number of a later message of the same person that took its place, and `moment-passed`, with the reason why the thing itself can no longer be done or used. Age, silence or a similar title is never a reason. The summary shows it on the day it ends, under its own heading. It has its own number and is never counted as done; a later word of the person, or taking the entry out, opens it again. A version that does not know this state refuses the record and keeps the last one it knew, normally an open one.
 - **Gone:** absent only if an earlier cited read of that surface showed it and every source answered (`couldNotCheck` empty).
 - **Stalled:** no outcome change since the oldest unmet promise, repeat or check-in, past the expected time: his own stated timing if any; else one the judge sets from priority words and project cadence, at most 72 hours, and 72 when the judge fails. His "still not right" stalls it at once, ahead of `landed-not-live` (code applies this order, so routing is immediate), and holds until a read of what he challenged changes after it, or his later `confirmed-done`; a failed read never clears it; activity never resets it.
 - **Unknown** only when no measured read decides: any measured miss of a merged change is `landed-not-live`; unmerged work stays `open`, `in-progress` or `stalled`. An unmeasurable outcome still stalls on a passed stated time, a broken promise or check-ins past the expected time, and the routed message says the outcome could not be read.

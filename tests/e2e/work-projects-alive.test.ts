@@ -122,7 +122,18 @@ describe('Projects on the Work door — production wiring', () => {
       initiativeTracker.create({ id, title, description: '', phases: [{ id: 'a', name: 'A' }], kind: 'project', telegramTopicId, links });
     await topicProject('garden', 'Garden', '101');
     await topicProject('pots', 'Pots', '102', [{ type: 'topic', label: 'Garden', ref: 'now-part-of:garden' }]);
-    const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker });
+    await topicProject('beds', 'Raised Beds', '103', [{ type: 'topic', label: 'Garden', ref: 'work-goes-on-in:garden' }]);
+    sessionManager.memoryAudienceKind = () => 'open';
+    const base = { goal: 'Plant flowers', lastCheckAt: new Date().toISOString(), parked: false, doneDefinition: [], doneItems: {} };
+    const chiefOfStaffLoop = {
+      projectsOverview: () => [
+        { ...base, conversationKey: 'telegram:101', title: 'Garden', lastVerdict: 'moving' },
+        { ...base, conversationKey: 'telegram:103', title: 'Raised Beds', lastVerdict: 'unknown', lastEvidenceChangeAt: '2001-01-01T00:00:00Z' },
+      ],
+      closedProjectTimes: () => new Map(), verifiedClosings: () => [],
+      checksHere: () => false, requestGapMs: () => 0, restartedOn: () => ({}),
+    } as unknown as ChiefOfStaffLoop;
+    const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker, chiefOfStaffLoop });
     servers.push(server);
     const app = server.getApp();
 
@@ -142,7 +153,8 @@ describe('Projects on the Work door — production wiring', () => {
     for (const s of r.body.sources) expect(['ok', 'off', 'failed']).toContain(s.state);
     expect(r.body.complete).toBe(r.body.couldNotCheck.length === 0);
     for (const s of r.body.sources.filter((x: { state: string }) => x.state === 'failed')) expect(r.body.couldNotCheck).toContain(s.label);
-    expect(r.body.projects).toMatchObject([{ key: 'telegram:101', earlier: [{ key: 'telegram:102', title: 'Pots' }] }]);
+    expect(r.body.projects).toMatchObject([{ key: 'telegram:101', earlier: [{ key: 'telegram:102', title: 'Pots' }] },
+      { key: 'telegram:103', state: 'quiet', workElsewhere: { project: 'Garden' } }]);
     // Every project row carries its state words and, for "Not known yet", the tracker's reason (null otherwise).
     for (const p of r.body.projects) { expect(typeof p.stateWords).toBe('string'); expect(p).toHaveProperty('why'); }
 
@@ -164,5 +176,7 @@ describe('Projects on the Work door — production wiring', () => {
     const model = await request(app).get('/dashboard/console/projects-model.js');
     expect(model.status).toBe(200);
     expect(model.text).toContain('whyLine');
+    expect(model.text).toContain('Work goes on in');
+    expect(model.text).toContain('Last review');
   }, 60_000);
 });

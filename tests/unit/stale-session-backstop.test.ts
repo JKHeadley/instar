@@ -12,7 +12,7 @@ function mkSession(id: string): Session {
 const M = 30; // unverifiableEscalateMinutes
 const N = 15; // indeterminateEscalateCount
 
-function harness(opts?: { snapshots?: Map<string, ProgressSnapshot>; convMin?: number }) {
+function harness(opts?: { snapshots?: Map<string, ProgressSnapshot>; convMin?: number; available?: () => boolean }) {
   let clock = 1_000_000;
   const sessions: Session[] = [];
   const raised: Array<{ id: string; title: string; summary?: string; lane?: string; healthKey?: string; priority?: string }> = [];
@@ -25,6 +25,7 @@ function harness(opts?: { snapshots?: Map<string, ProgressSnapshot>; convMin?: n
     {
       listRunningSessions: () => sessions,
       probeLiveness: () => batch,
+      observeProcesses: read => opts?.available?.() === false ? undefined : read(),
       snapshot: (s) => snaps.get(s.id) ?? {
         transcriptResolved: false, transcriptSize: 0, transcriptTailHash: null,
         mainProcessActive: false, idleStateToken: 'x',
@@ -72,6 +73,25 @@ const jobSnap = (cpuSeconds: number, mainProcessActive = true): ProgressSnapshot
 });
 
 describe('StaleSessionBackstop (§P5)', () => {
+  it('keeps the original stall deadline across a missing process sample', async () => {
+    let available = true;
+    let probes = 0;
+    const h = harness({ available: () => { probes++; return available; } });
+    h.addSession('s1');
+    h.allAlive();
+    h.setSnap('s1', idleSnap());
+    await h.backstop.tick();
+    h.advanceMin(15);
+    available = false;
+    await h.backstop.tick();
+    expect(h.raised).toHaveLength(0);
+    available = true;
+    h.advanceMin(M - 15 + 1);
+    await h.backstop.tick();
+    expect(h.raised).toHaveLength(1);
+    expect(probes).toBe(3);
+  });
+
   it('raises ONE attention item (never kills) after M minutes of no forward progress', async () => {
     const h = harness();
     h.addSession('s1');

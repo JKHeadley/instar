@@ -229,6 +229,48 @@ describe('SessionManager async hot-path helper twins (§A)', () => {
   const IDLE_TREE = 'PID PPID COMMAND\n1000 1 -bash\n';
   const psCalls = () => syncCalls.filter((c) => c.cmd === 'ps');
 
+  it('joins a slow ps even after the refresh interval has elapsed', async () => {
+    let now = 10000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      asyncHandlers = { ps: () => ({ ok: ACTIVE_TREE }) };
+      const first = manager.warmProcessTable();
+      now += 2300;
+      await Promise.all([first, manager.warmProcessTable()]);
+      expect(manager.psSnapshotForks).toBe(1);
+    } finally { clock.mockRestore(); }
+  });
+
+  it('skips failed and expired observations without a blocking ps', async () => {
+    let now = 10000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }) };
+      const read = vi.fn(() => manager.hasActiveProcesses('s'));
+      asyncHandlers = { ps: () => ({ reject: timeoutErr() }) };
+      await manager.warmProcessTable();
+      expect(manager.observeProcesses).toBeTypeOf('function');
+      expect(manager.observeProcesses(read)).toBeUndefined();
+      now += 2000;
+      asyncHandlers.ps = () => ({ ok: ACTIVE_TREE });
+      await manager.warmProcessTable();
+      expect(manager.observeProcesses(read)).toBe(true);
+      now += 2000;
+      expect(manager.observeProcesses(read)).toBeUndefined();
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(psCalls()).toHaveLength(0);
+    } finally { clock.mockRestore(); }
+  });
+
+  it('a direct action sees a child exit after the observation', async () => {
+    asyncHandlers = { ps: () => ({ ok: ACTIVE_TREE }) };
+    syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: IDLE_TREE }) };
+    await manager.warmProcessTable();
+    expect(manager.hasActiveProcesses('s')).toBe(true);
+    expect(manager.hasActiveProcesses('s', true)).toBe(false);
+    expect(psCalls()).toHaveLength(1);
+  });
+
   it('both sync probes across 5 sessions start exactly ONE ps', () => {
     syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: ACTIVE_TREE }) };
     for (const name of ['a', 'b', 'c', 'd', 'e']) {

@@ -316,7 +316,7 @@ export class IntentIntake {
     }
     // What extends a request that is already closed is a request of its own: hung on the closed one, nobody would
     // own it. The closed one stays named on it. A message judged again keeps the request it was put with while open.
-    const closed = new Set(candidates.filter((c) => c.state === 'done' || c.state === 'withdrawn').map((c) => c.id));
+    const closed = new Set(candidates.filter((c) => c.state === 'done' || c.state === 'withdrawn' || c.state === 'over').map((c) => c.id));
     const heldBefore = new Set(rc.asks.filter((a) => a.kind === 'more-of').map((a) => a.targetId));
     const own = checked.asks.map((a: JudgedAsk): JudgedAsk => (
       a.kind === 'more-of' && a.targetId && closed.has(a.targetId) && !heldBefore.has(a.targetId) ? { ...a, kind: 'new-request' } : a));

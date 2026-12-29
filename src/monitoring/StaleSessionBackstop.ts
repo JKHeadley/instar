@@ -73,6 +73,7 @@ export interface StaleBackstopDeps {
   probeLiveness: (tmuxSessions: string[]) => Promise<LivenessBatch> | LivenessBatch;
   /** Awaited before each snapshot: reads the process table without blocking for its probes. Must not throw. */
   warmProcessTable?: () => Promise<void>;
+  observeProcesses?: <T>(read: () => T) => T | undefined;
   snapshot: (session: Session) => ProgressSnapshot;
   raiseAttention: AttentionPoster;
   attention?: Pick<TelegramAdapter, 'getAttentionItems' | 'clearAttentionCondition'>;
@@ -258,7 +259,9 @@ export class StaleSessionBackstop {
       // server for over a second every two minutes. Let waiting work run before each one.
       await new Promise<void>((resolve) => setImmediate(resolve));
       await this.deps.warmProcessTable?.();
-      const cur = this.deps.snapshot(session);
+      const read = () => this.deps.snapshot(session);
+      const cur = this.deps.observeProcesses ? this.deps.observeProcesses(read) : read();
+      if (!cur) continue; // Missing evidence is not a new progress baseline.
       const prev = o.lastSnapshot;
       o.lastSnapshot = cur;
       if (!prev) {
