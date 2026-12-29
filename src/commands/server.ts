@@ -23321,8 +23321,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       },
       markNotice: async (messageId, patch) => {
         try {
-          const env = await messageStore.get(messageId);
-          if (env) await messageStore.updateDelivery(messageId, { ...env.delivery, ...patch });
+          await messageStore.markNotice(messageId, patch);
         } catch { /* @silent-fallback-ok: the marker is advisory; the failure itself is on the envelope */ }
       },
       log: (line) => console.log(line),
@@ -23554,6 +23553,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     void messageStore.queryUnfinishedInbox(config.projectName)
       .then((envs) => senderNotifier.recover(envs.filter((e) => e.delivery.noticePending && !e.delivery.noticeSentAt)))
       .catch(() => { /* @silent-fallback-ok: pending notices are advisory; failures stay on their envelopes */ });
+    void senderNotifier.recover(messageStore.givenUpWithWaitingNotice());
 
     // Durable-Output Hygiene Standard §2 (Layer B) — the config-gated scrubber
     // that redacts credential SPANS from LLM-derived summary fields BEFORE they
