@@ -6641,6 +6641,9 @@ export interface ThreadlineConfig {
   peerDarkNotice?: {
     enabled?: boolean; dryRun?: boolean; queuedDarkAfterMs?: number; cooldownMs?: number;
     perPeer?: Record<string, { queuedDarkAfterMs?: number }>;
+    /** The session that gets a letter when this machine's own relay is out of reach, and one when it is back.
+     *  Unset: none. Needs `enabled`, not `dryRun: false`. Never the owner. Read live. */
+    relayLetterSession?: string;
   };
   /**
    * Relay unknown-sender trust (docs/specs/a2a-relay-unknown-sender-trust.md).

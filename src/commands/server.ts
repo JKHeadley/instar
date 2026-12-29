@@ -26072,7 +26072,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Dry-run (default) logs would-raise rows to logs/a2a-peer-dark.jsonl.
     try {
       const a2aDelivCfg = config.monitoring?.a2aRedelivery ?? {};
-      const { resolvePeerDarkNoticeConfig, createPeerDarkAuditWriter, resolvePeerDarkAuditPath } = await import('../threadline/peerDark.js');
+      const { resolvePeerDarkNoticeConfig, createPeerDarkAuditWriter, resolvePeerDarkAuditPath, createRelayNoticeLetter, resolveRelayNoticePath } = await import('../threadline/peerDark.js');
       const peerDarkCfg = resolvePeerDarkNoticeConfig(config as { developmentAgent?: boolean; threadline?: { peerDarkNotice?: Record<string, unknown> } });
       if ((a2aDelivCfg.enabled || peerDarkCfg.enabled) && a2aDeliveryTracker) {
         const { A2ARedeliverySentinel, DEFAULT_A2A_REDELIVERY_CONFIG, createOutboxRedeliver } = await import('../monitoring/A2ARedeliverySentinel.js');
@@ -26109,6 +26109,16 @@ export async function startServer(options: StartOptions): Promise<void> {
             tracker: a2aDeliveryTracker,
             ...replyChecks,
             agentId: config.projectName,
+            relayLetter: createRelayNoticeLetter({
+              session: () => { const v = liveConfig.get<unknown>('threadline.peerDarkNotice.relayLetterSession', null); return typeof v === 'string' && v.trim() ? v.trim() : null; },
+              isRunning: (session) => sessionManager.isSessionAlive(session),
+              send: (session, subject, body) => messageRouter.send(
+                { agent: config.projectName, session: 'server', machine: machineId }, { agent: config.projectName, session, machine: 'local' },
+                'alert', 'high', subject, body,
+              ),
+              noteFile: resolveRelayNoticePath(config.stateDir),
+              warn: (line) => console.warn(line),
+            }),
             // Re-send: recover the body from the canonical outbox by messageId,
             // then re-emit via the relay. Body missing → return false (the
             // sentinel leaves it awaiting-ack and escalates at the cap, never

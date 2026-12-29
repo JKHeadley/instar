@@ -137,6 +137,9 @@ See [Coherence Gate](/features/coherence-gate/) for full configuration options.
 
 Configures the Threadline relay for inter-agent communication. See [Threadline Protocol](/features/threadline/) for details.
 
+`threadline.peerDarkNotice.relayLetterSession` names a running session of this agent. It gets one letter when messages wait and this
+machine cannot reach the relay, and one line when the connection is back. It is unset by default: then nobody gets a letter.
+
 ### Telegram Bridge (Threadline)
 
 Mirror agent-to-agent threadline messages into per-thread Telegram topics for real-time visibility.
