@@ -9869,8 +9869,8 @@ export function createRoutes(ctx: RouteContext): Router {
         return;
       }
 
-      const result = manager.push();
-      res.json({ pushed: true, firstPush: result.firstPush });
+      const result = await manager.push();
+      res.json({ pushed: true, ...result });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Push failed' });
     }

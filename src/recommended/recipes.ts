@@ -586,7 +586,7 @@ ${RULES('bitwarden', port)}`,
     secretName: 'github_backup_token',
     brief: ({ port }) => `The person said yes to GitHub private backup. Set it up on this machine.
 
-What it gives them: a copy of this agent's memory, settings and identity files (never its secrets: the state folder's ignore list keeps config.json and the secrets folder out) in a PRIVATE repository on GitHub, so they survive losing this machine. The repository is created and pushed by this server, never by you. The ONE value you handle is a GitHub token, and only on the path Secret Drop -> a shell variable -> the key route. You never run git against the agent's state folder yourself.
+What it gives them: a copy of this agent's memory, settings, identity files, conversations and chat attachments (the files made for keys and passwords stay out: the state folder's ignore list keeps config.json and the secrets folder out) in a PRIVATE repository on GitHub, so they survive losing this machine. The repository is created and pushed by this server, never by you. The ONE value you handle is a GitHub token, and only on the path Secret Drop -> a shell variable -> the key route. You never run git against the agent's state folder yourself.
 
 What's known, as of 2026-11-07:
 - Whose account: the person's own GitHub account, or an account of the agent's own if it already has one (a GitHub token in the agent's vault means it does; ask before using it). Both are good; say so and let them choose.

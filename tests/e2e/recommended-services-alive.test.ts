@@ -3,7 +3,7 @@
  * ledger it is given, the route answers 200 not 503, a no reaches the ledger through the real PIN
  * check, and it survives a restart. With no ledger the route answers 503.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,9 +11,11 @@ import path from 'node:path';
 import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
+import { GitStateManager } from '../../src/core/GitStateManager.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import { createMockSessionManager, waitFor } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
 import { markNewAgent } from '../../src/recommended/offerPrerequisites.js';
 import { RecommendedServicesLedger } from '../../src/recommended/RecommendedServicesLedger.js';
 import { reportVoiceUnreadable } from '../../src/core/VoiceTranscription.js';
@@ -165,6 +167,28 @@ describe('recommended services: production wiring', () => {
     expect([200, 409]).toContain(page.status);
     if (page.status === 409) expect(page.body.error).toBe('no-owner');
     else { expect(page.body.copies).toBeUndefined(); expect(page.body.copiesCount).toBeUndefined(); }
+  });
+
+  it('the offer of the online copy names the conversations, and a push says when nobody can tell who reads the address', async () => {
+    const { server } = boot(true, { git: { enabled: true, branch: 'main', remote: 'git@garden-shed:other.git' } });
+    const app = server.getApp();
+    const as = (r: request.Test) => r.set('Authorization', `Bearer ${AUTH}`);
+    const list = await as(request(app).get('/recommended-services'));
+    expect(list.body.services.find((row: { service: string }) => row.service === 'github-state-backup').dataLeaves).toContain('conversations and chat attachments');
+    const root = dirs[dirs.length - 1];
+    new GitStateManager(path.join(root, '.instar')).init();
+    // A made-up ssh that runs Git's own receiving end in the test folder: nothing goes over a network.
+    SafeGitExecutor.run(['init', '-q', '--bare', '-b', 'main', path.join(root, 'other.git')], { cwd: root, operation: 'tests/e2e/recommended-services-alive.test.ts' });
+    fs.writeFileSync(path.join(root, 'ssh.sh'), `for last; do :; done; cd '${root}' && eval "$last"\n`);
+    vi.stubEnv('GIT_SSH_COMMAND', `sh '${path.join(root, 'ssh.sh')}'`);
+    vi.stubEnv('GIT_SSH_VARIANT', 'simple');
+    const push = (body: object) => as(request(app).post('/git/push').send(body));
+    try {
+      expect((await push({})).status).toBe(428);
+      expect((await push({ force: true })).body).toEqual({ pushed: true, firstPush: true, notice: expect.stringContaining('could not be verified who can read') });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('the voice transcription recipe is available on a fleet agent through the real wiring, and its key route stops at the missing yes', async () => {

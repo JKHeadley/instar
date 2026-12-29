@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-copy-readers-weekly-question",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T12:51:10.126Z",
+  "artifactPath": "upgrades/side-effects/group-copy-readers-weekly-question.md",
+  "artifactSha256": "519ac65ed3d26581296d5d4412a62f8b23ccb19384f62efca6673b0144293736",
+  "coveredFiles": [
+    "src/commands/git.ts",
+    "src/commands/server.ts",
+    "src/core/AutoUpdater.ts",
+    "src/core/GitStateManager.ts",
+    "src/core/gitAddressReaders.ts",
+    "src/recommended/catalog.ts",
+    "src/recommended/recipes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/recommended-services-alive.test.ts",
+    "tests/unit/AutoUpdater-autoapply-cancel.test.ts",
+    "tests/unit/git-address-readers.test.ts",
+    "tests/unit/git-state-manager.test.ts",
+    "tests/unit/git-state-own-rules.test.ts",
+    "tests/unit/graceful-updates-phase2.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One question to a Git server before a push, and three remembered values before a question to the owner.",
+  "eli16Path": "upgrades/side-effects/copy-readers-weekly-question.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-copy-readers-weekly-question.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8b3cbc7856679f98b1fe41135fa6f91b335cd27c082b6bcedb1f9b0f16751bb1",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T12:51:10.829Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

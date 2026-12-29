@@ -99,12 +99,13 @@ export async function gitPush(opts: GitOptions): Promise<void> {
   }
 
   try {
-    const result = manager.push();
+    const result = await manager.push();
     if (result.firstPush) {
       console.log(pc.green(`First push to ${config.remote} successful.`));
     } else {
       console.log(pc.green('Pushed to remote.'));
     }
+    if (result.notice) console.log(pc.yellow(result.notice));
   } catch (err) {
     console.log(pc.red(`Push failed: ${err instanceof Error ? err.message : err}`));
     process.exit(1);

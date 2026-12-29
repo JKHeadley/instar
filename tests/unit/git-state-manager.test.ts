@@ -333,24 +333,24 @@ describe('GitStateManager', () => {
   });
 
   describe('push', () => {
-    it('throws when not initialized', () => {
+    it('throws when not initialized', async () => {
       const manager = new GitStateManager(stateDir);
-      expect(() => manager.push()).toThrow('not initialized');
+      await expect(async () => manager.push()).rejects.toThrow('not initialized');
     });
 
-    it('throws when no remote configured', () => {
+    it('throws when no remote configured', async () => {
       const manager = new GitStateManager(stateDir);
       manager.init();
-      expect(() => manager.push()).toThrow('No remote configured');
+      await expect(async () => manager.push()).rejects.toThrow('No remote configured');
     });
 
-    it('throws on invalid remote URL (config poisoning defense)', () => {
+    it('throws on invalid remote URL (config poisoning defense)', async () => {
       const manager = new GitStateManager(stateDir, {
         remote: 'file:///tmp/evil-repo',
       });
       manager.init();
 
-      expect(() => manager.push()).toThrow('Invalid remote URL');
+      await expect(async () => manager.push()).rejects.toThrow('Invalid remote URL');
     });
   });
 
