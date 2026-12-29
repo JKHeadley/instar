@@ -245,6 +245,20 @@ describe('CommitmentReplicaStore — receive side (§3.2)', () => {
     expect(b.allReplicas()[0].records[0].id).toBe('CMT-001');
   });
 
+  it('leaves out the copy of a withdrawn machine, keeps its file, and leaves out nobody else', () => {
+    const store = new CommitmentReplicaStore({ stateDir: tmpDir });
+    for (const m of ['m_gone', 'm_off', 'm_unlisted']) store.applyPage(m, { incarnation: 'inc-1', replicationSeq: 5, records: [{ ...servedRow(), originMachineId: m }], nextSinceSeq: 5, done: true });
+    const registry = path.join(tmpDir, 'machines', 'registry.json');
+    const owners = () => store.allReplicas().map((r) => r.ownerMachineId).sort();
+    expect(owners()).toEqual(['m_gone', 'm_off', 'm_unlisted']); // no machine list: as before
+    fs.mkdirSync(path.dirname(registry), { recursive: true });
+    fs.writeFileSync(registry, JSON.stringify({ version: 1, machines: { m_gone: { status: 'revoked', revokedAt: '2026-01-02T00:00:00.000Z' }, m_off: { status: 'active', lastSeen: '2026-01-02T00:00:00.000Z' } } }));
+    expect(owners()).toEqual(['m_off', 'm_unlisted']);
+    expect(fs.existsSync(path.join(tmpDir, 'state', 'commitment-replicas', 'm_gone.json'))).toBe(true);
+    fs.writeFileSync(registry, '{ broken');
+    expect(owners()).toEqual(['m_gone', 'm_off', 'm_unlisted']); // an unreadable list leaves out nobody
+  });
+
   it('an idle peer confirmed current by its advert reads as fresh, not hours stale (operator 2026-10-31)', () => {
     let t = Date.parse('2026-10-31T12:00:00Z');
     const store = new CommitmentReplicaStore({ stateDir: tmpDir, now: () => new Date(t) });
