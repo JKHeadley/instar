@@ -18,7 +18,7 @@ import { CODEX_CLI_FRAMEWORK } from '../../core/frameworkFacts.js';
 import { resolveFrameworkTranscriptPath } from '../../core/FrameworkSessionStore.js';
 import { captureTick, TICK_MESSAGE_PREFIX, type CaptureLoopDeps, type CaptureTurnEntry, type CaptureOutcome } from '../../core/TopicIntentCapture.js';
 import { getFeatureMetricsRecorder } from '../../core/CircuitBreakingIntelligenceProvider.js';
-import { LAYER_UPDATE_COMPONENT } from './layerCadence.js';
+import { LAYER_UPDATE_COMPONENT, TopicLayerBudget } from './layerCadence.js';
 import { workNoteIsLater } from '../../core/TopicAwareness.js';
 import type { TopicIntentStore } from '../../core/TopicIntent.js';
 import type { ContextLayers } from './contextLayersBoot.js';
@@ -250,10 +250,10 @@ export function wireLayerCapture(o: {
       ticker = new CaptureTicker({
         sessions: tickSessions,
         midTurn: async (t) => (await o.sessions.checkSessionWorkState(t, { residentHelpersIdle: true })) !== 'idle',
-        budget: o.layers.budget,
+        // Its own allowance: chunk and long-view builds can use up the shared one within an hour.
+        budget: new TopicLayerBudget(),
         baseMs: opts.baseMs,
         liveSecrets: opts.liveSecrets,
-        ownWords: (topicId) => !o.store.read(topicId).awareness,
         ...(opts.lockWindows ? { lockWindows: opts.lockWindows } : {}),
         ingest: async (s, digest) => {
           const r = await captureTick(deps, s.topicId, digest.text);

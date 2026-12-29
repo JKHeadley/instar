@@ -8,14 +8,15 @@
  * then, and the pass yields between sessions. A session that is not due costs
  * one async stat.
  *
- * A tick runs only when the transcript grew, the session is not mid-turn, the
+ * A tick runs only when the transcript grew, the session is not mid-turn (or
+ * its last tick is overdue: a busy agent may never be seen idle), the
  * per-session minimum interval has passed (growing with recent updates from
  * ANY trigger, user turns included), and the layer budget admits it. A tick
  * that is shed or fails does not consume the growth: the next due pass
  * retries it. Every outcome is counted for the status/card.
  */
 import fs from 'node:fs';
-import { tickDue, buildTickDigest, readTranscriptTailAsync, estimateTokens, type TickState, type TopicLayerBudget, type TickDigest } from './layerCadence.js';
+import { tickDue, DEFAULT_TICK_BASE_MS, TICK_OVERDUE_INTERVALS, buildTickDigest, readTranscriptTailAsync, estimateTokens, type TickState, type TopicLayerBudget, type TickDigest } from './layerCadence.js';
 
 export interface TickSession {
   topicId: number;
@@ -35,8 +36,6 @@ export interface LayerTickerDeps {
   ingest: (s: TickSession, digest: TickDigest) => Promise<TickIngestOutcome>;
   /** The agent's live secret values, for the digest's live-value pass. */
   liveSecrets?: () => readonly string[];
-  /** Whether the digest carries the agent's own last sentences too (a conversation without awareness). */
-  ownWords?: (topicId: number) => boolean;
   now?: () => number;
   baseMs?: number;
   /**
@@ -144,10 +143,6 @@ export class LayerTicker {
     }
   }
 
-  private ownWords(topicId: number): boolean {
-    try { return this.d.ownWords?.(topicId) === true; } catch { return false; /* @silent-fallback-ok — the digest carries the tool results alone, as before */ }
-  }
-
   private async one(s: TickSession): Promise<void> {
     const now = this.now();
     let size: number;
@@ -166,8 +161,9 @@ export class LayerTicker {
       else this.st.skipped.interval++;
       return;
     }
-    let midTurn = true;
-    try { midTurn = await this.d.midTurn(s.tmuxSession); } catch { midTurn = true; /* @silent-fallback-ok — unknown activity is treated as mid-turn: skip */ }
+    const overdue = now - st.lastTickAt >= (this.d.baseMs ?? DEFAULT_TICK_BASE_MS) * TICK_OVERDUE_INTERVALS;
+    let midTurn = !overdue;
+    if (midTurn) try { midTurn = await this.d.midTurn(s.tmuxSession); } catch { midTurn = true; /* @silent-fallback-ok — unknown activity is treated as mid-turn: skip */ }
     if (midTurn) { this.st.skipped.midTurn++; return; }
     const tail = await readTranscriptTailAsync(s.transcriptPath);
     if (!tail) { this.st.skipped.unreadable++; return; }
@@ -175,7 +171,7 @@ export class LayerTicker {
     try { secrets = this.d.liveSecrets?.() ?? []; } catch { secrets = []; /* @silent-fallback-ok — the shape scrub still runs */ }
     let windows: ReadonlyArray<{ fromEntry?: string; toEntry?: string; closedAt?: number }> = [];
     try { windows = this.d.lockWindows?.(s.topicId) ?? []; } catch { windows = []; /* @silent-fallback-ok — an unreadable window log means no recorded window; the fold hold kept the turn off the channel anyway */ }
-    const digest = buildTickDigest(windows.length ? dropLockWindows(tail.lines, windows) : tail.lines, { liveSecrets: secrets, ownWords: this.ownWords(s.topicId) });
+    const digest = buildTickDigest(windows.length ? dropLockWindows(tail.lines, windows) : tail.lines, { liveSecrets: secrets, ownWords: true });
     if (!digest) { this.st.skipped.noDigest++; st.lastSize = tail.size; st.lastTickAt = now; return; }
     // Deferred, not dropped: the size is not advanced, so the next due pass retries.
     const reserve = estimateTokens(digest.text) + 2_500;

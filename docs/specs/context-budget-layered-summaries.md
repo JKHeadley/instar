@@ -605,13 +605,16 @@ the packet says so.
 
 Horizons update on user turns and milestones, and on **bounded transcript-growth
 ticks** so a tool-heavy session with no messages still keeps H1 current. A tick
-feeds the extractor at most the last K tool names (default 12) and the first
+feeds the extractor at most the agent's own last three texts (scrubbed, cut to
+500 characters each), the last K tool names (default 12) and the first
 and last 500 characters of each result (≤ 4K tokens total, scrubbed with
 `scrubForStore` before the call, with "N results sampled" disclosed in the H1
 it produces, and tick-derived H1 text tagged `origin: tool`), runs no more often
 than a per-session minimum interval (default 10 minutes, growing with the
-number of recent updates), skips while the session is mid-turn, and is counted
-on the dashboard card. The referent-stub writer (6, row U) runs inside the
+number of recent updates), skips while the session is mid-turn unless its last
+tick is three base intervals old (a busy agent may never be seen idle), draws on
+its own daily token allowance (chunk and long-view builds cannot use it up), and
+is counted on the dashboard card. The referent-stub writer (6, row U) runs inside the
 extractor's existing per-message call, never as a second call, and shares its
 brakes. The operator's own messages are outside the daily token budget and are
 not shed under quota pressure, so the agent's messages can never use up their
@@ -1637,7 +1640,7 @@ user-content folds.
 | Backstop window (9.5) | invariant (cap, named) | `basis: external-constraint; evidence: Claude Code compacts at ≤ 1M regardless; range 100K–1M`; default 400K is a config default with a dark-window review | deterministic |
 | Protected last-N operator turns (8) | invariant (floor) | `basis: irreversible-consequence; evidence: a folded user turn cannot be re-asked`; N = 20 | deterministic |
 | U digest trigger (8.1) | judgment-candidate | floor: never below the last N; trigger min(100K operator tokens, one third of the rung's measured delivery limit); measured, deferred <!-- tracked: CMT-1536 --> | Echo at rung review |
-| Cadence tick (6.4) | judgment-candidate | floor: ≤ 4K tokens input, scrubbed, disclosed; minimum interval growing with recent updates; skip mid-turn | deterministic brakes above the extractor |
+| Cadence tick (6.4) | judgment-candidate | floor: ≤ 4K tokens input, scrubbed, disclosed; minimum interval growing with recent updates; skip mid-turn unless overdue; own allowance | deterministic brakes above the extractor |
 | Ask rate (7.2) | judgment-candidate | floor: per-topic backoff after veto; hourly cap; coalesce with next natural turn | deterministic brakes |
 | H3 rebuild input (6.5) | judgment-candidate | floor: open and current-phase chunks are never dropped for budget; default 24K is a cost default under `LayerUpdate`; C2-only ranges disclosed in-band | `LayerUpdate` budget |
 | Chunk / probe-generation sampler input (6.5, 10) | judgment-candidate | floor: every handoff-named or ledger-named item in the span is always included; default 30K is a cost default; sampling disclosed on the chunk | `FoldProbe` / `LayerUpdate` budget |
