@@ -1,0 +1,53 @@
+{
+  "version": 2,
+  "slug": "group-device-actions-promises-and-a-slow-login",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T23:38:15.018Z",
+  "artifactPath": "upgrades/side-effects/group-device-actions-promises-and-a-slow-login.md",
+  "artifactSha256": "8c91ddad54c3e64ccd0eac94dbf8cbb054f3cb959178d68016118a3ca2ebfd74",
+  "coveredFiles": [
+    "dashboard/console/allowed-model.js",
+    "dashboard/console/allowed.js",
+    "dashboard/console/chats.js",
+    "dashboard/console/promises.js",
+    "dashboard/glance.js",
+    "dashboard/index.html",
+    "src/core/CodexCliIntelligenceProvider.ts",
+    "src/core/MessagingToneGate.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/codexAccountSpeed.ts",
+    "src/core/intelligenceProviderFactory.ts",
+    "src/core/internalCodexAccount.ts",
+    "src/core/types.ts",
+    "src/scaffold/templates.ts",
+    "src/server/routes.ts",
+    "tests/integration/commitments-deliver-same-origin.test.ts",
+    "tests/integration/internal-codex-account-room.test.ts",
+    "tests/integration/trust-governed-effects-routes.test.ts",
+    "tests/unit/app-first-approval-discovery.test.ts",
+    "tests/unit/console-promises.test.ts",
+    "tests/unit/core/codex-usage-limit-failover.test.ts",
+    "tests/unit/internal-codex-pace-and-served.test.ts",
+    "tests/unit/tone-gate-strong-check.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Clearer words before a decision that stays with the person, a named computer for a delivery, and a choice between logins that may already be used; nothing gains authority.",
+  "eli16Path": "upgrades/side-effects/device-actions-promises-and-a-slow-login.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-device-actions-promises-and-a-slow-login.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "56ef58d0b42076c997428c18dffea99c3ada0909b393db87e73901a5c320574d",
+    "excludedPaths": [],
+    "withheldPathCount": 13,
+    "checkedAt": "2026-12-29T23:38:17.039Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

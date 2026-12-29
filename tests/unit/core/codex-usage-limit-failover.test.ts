@@ -162,6 +162,51 @@ describe('Codex usage-limit failover (CMT-2876)', () => {
     expect(isInternalCodexAccountHeld('a')).toBe(false);
   });
 
+  it('says that its time ran out only when a deadline ended the call', async () => {
+    const timeUp = new DOMException('time is up', 'TimeoutError');
+    const cases: Array<[string, boolean, unknown, Record<string, unknown>]> = [
+      ['its own limit', true, undefined, { killed: true, signal: 'SIGTERM', code: null }],
+      ['too much output', false, undefined, { killed: true, code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }],
+      ['another error', false, undefined, { killed: false, code: 1 }],
+      ['the deadline of the caller', true, timeUp, {}],
+      ['a cancelled call', false, 'no longer needed', {}],
+    ];
+    for (const [name, expected, reason, failure] of cases) {
+      const controller = new AbortController();
+      execFileSpy.mockImplementation((_p, _a, _o, cb) => {
+        setImmediate(() => {
+          if (reason) controller.abort(reason);
+          cb(Object.assign(new Error('codex exec failed'), failure), '', '');
+        });
+        return { stdin: { end: () => {} }, kill: () => true };
+      });
+      const seen: CodexCallSample[] = [];
+      const { provider } = wiredProvider(['a', 'b'], seen, []);
+      await expect(provider.evaluate('judge', { signal: controller.signal })).rejects.toThrow();
+      expect([name, seen.length, seen[0]!.timedOut === true]).toEqual([name, 1, expected]);
+    }
+  });
+
+  it('the retry takes the light model when the pause began while the first call ran', async () => {
+    const seen: CodexCallSample[] = [];
+    const { provider } = wiredProvider(['a', 'b', 'c'], seen, []);
+    const told: Array<{ model: string; accountId?: string; fastPaused?: true }> = [];
+    execFileSpy.mockImplementation((_p, _a, opts, cb) => {
+      const home = (opts as { env?: Record<string, string> }).env?.CODEX_HOME;
+      setImmediate(() => {
+        if (home !== '/slots/a') { cb(null, 'light answer', ''); return; }
+        const out = { latencyMs: 30_000, ok: false, timedOut: true };
+        for (const accountId of ['b', 'c']) recordInternalCodexCall({ accountId, shortCheckModel: told[0]!.model, ...out });
+        cb(new Error('codex exec failed'), '', USAGE_LIMIT_STDERR);
+      });
+      return { stdin: { end: () => {} } };
+    });
+    await expect(provider.evaluate('judge', { model: 'balanced', onModel: (m) => told.push(m) })).resolves.toBe('light answer');
+    expect(told[1]).toMatchObject({ accountId: 'b', fastPaused: true });
+    expect(told[1]!.model).not.toBe(told[0]!.model);
+    expect(seen[1]!.shortCheckModel).toBe(told[1]!.model);
+  });
+
   it('retries at most once: B also walled ⇒ the call fails after two attempts, as the neutral wall', async () => {
     answerBy(new Set(['/slots/a', '/slots/b']));
     const { provider, opts } = wiredProvider(['a', 'b', 'c'], [], []);

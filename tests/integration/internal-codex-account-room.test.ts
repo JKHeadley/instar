@@ -15,7 +15,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { SubscriptionPool, pickInternalCallAccount } from '../../src/core/SubscriptionPool.js';
 import { buildIntelligenceProvider } from '../../src/core/intelligenceProviderFactory.js';
+import type { CodexCallSample } from '../../src/core/CodexCliIntelligenceProvider.js';
+import type { IntelligenceOptions } from '../../src/core/types.js';
 import {
+  recordInternalCodexCall,
   resolveInternalCodexAccount,
   setInternalCodexAccountSource,
 } from '../../src/core/internalCodexAccount.js';
@@ -110,6 +113,41 @@ describe('internal Codex calls run on the account with the most room (real pool,
     } finally {
       pool.update('amrch', { lastQuota: { sevenDay: { utilizationPct: 90, resetsAt: FUTURE } } });
     }
+  });
+
+  it('a check that ran out of time moves the next one, and two logins bring the light model', async () => {
+    const seen: CodexCallSample[] = [];
+    const models: Array<{ model: string; fastPaused?: true }> = [];
+    const bin = path.join(dir, 'codex-args');
+    fs.writeFileSync(bin, `#!/bin/sh\nprintf '%s' "$CODEX_HOME" > '${record}'\nprintf '%s ' "$@" > '${record}.args'\ncat >/dev/null\necho ok\n`);
+    fs.chmodSync(bin, 0o755);
+    const p = buildIntelligenceProvider({ framework: 'codex-cli', binaryPath: bin, resolveExecJson: () => false,
+      resolveAccount: resolveInternalCodexAccount, onCallObserved: (s) => { seen.push(s); recordInternalCodexCall(s); } })!;
+    const ask = (extra: IntelligenceOptions = {}) => p.evaluate('is this fine?', { model: 'balanced', onModel: (m) => models.push(m), ...extra });
+    const home = () => path.basename(fs.readFileSync(record, 'utf8'));
+    setInternalCodexAccountSource((isHeld) => pickInternalCallAccount(pool.list().filter((a) => !isHeld(a.id)), 'codex-cli'));
+    await ask();
+    expect(home()).toBe('.codex-justin');
+    const model = seen[0].shortCheckModel!;
+    expect(model).toBe(models[0].model);
+    await ask({ timeoutMs: 120_000 });
+    expect(seen[1].shortCheckModel).toBeUndefined();
+
+    recordInternalCodexCall({ accountId: 'justin', latencyMs: 30_000, ok: false, timedOut: true, shortCheckModel: model });
+    await ask();
+    expect(home()).toBe('.codex-amrch');
+    await ask({ timeoutMs: 120_000 });
+    expect(home()).toBe('.codex-justin');
+
+    recordInternalCodexCall({ accountId: 'amrch', latencyMs: 30_000, ok: false, timedOut: true, shortCheckModel: model });
+    await ask();
+    const light = models.at(-1)!;
+    expect(light.fastPaused).toBe(true);
+    expect(light.model).not.toBe(model);
+    expect(fs.readFileSync(`${record}.args`, 'utf8')).toContain(light.model);
+    await ask({ strictModelPin: true, model: model as IntelligenceOptions['model'] });
+    expect(models.at(-1)).toMatchObject({ model });
+    expect(models.at(-1)!.fastPaused).toBeUndefined();
   });
 
   it('switched off (no source) ⇒ the ambient login, exactly as before', async () => {

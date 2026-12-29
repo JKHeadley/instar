@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { buildPromisesPage, storyOf, backstoryOf, updateQuestionOf, nextStepOf, actionsFor, until, nextDue } from '../../dashboard/console/promises-model.js';
 import { buildPromised } from '../../dashboard/console/home-model.js';
-import { topicLink, renderPromises } from '../../dashboard/console/promises.js';
+import { topicLink, renderPromises, takePromiseQuestion } from '../../dashboard/console/promises.js';
 import { promiseActionLinks } from '../../dashboard/console/promise-actions.js';
 
 const NOW = Date.parse('2026-10-25T23:30:00Z');
@@ -187,6 +187,52 @@ describe('promises page in a DOM', () => {
   // drift with the day the suite runs. Only Date is faked — timers stay real.
   beforeEach(() => vi.useFakeTimers({ toFake: ['Date'], now: NOW }));
   afterEach(() => { vi.useRealTimers(); dom?.window.close(); });
+  it('offers an editable question only to the intended empty chat without sending', async () => {
+    dom = new JSDOM('<main></main>', { url: 'http://localhost/#/work/promises' });
+    const doc = dom.window.document;
+    Object.assign(globalThis, { window: dom.window, document: doc, location: dom.window.location,
+      history: dom.window.history, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
+    const post = vi.fn();
+    const main = doc.querySelector('main')!;
+    const record = c({ sourceConversationKey: 'telegram:42', userRequest: 'Review the sketch' });
+    await renderPromises(main, { getCommitments: async () => mesh([record]), get: async () => ok({ machines: [] }), post });
+    const input = doc.createElement('textarea');
+    Object.defineProperties(input, { scrollHeight: { value: 90 }, clientHeight: { value: 60 }, offsetHeight: { value: 62 } });
+    doc.body.append(input);
+    const view = { textInput: input, files: [] as string[], live: true, ref: { kind: 'telegram', id: '42' }, refreshQuestion: vi.fn() };
+    const open = () => {
+      dom.window.location.hash = '#/work/promises';
+      main.querySelector<HTMLButtonElement>('#sec-carrying button.row')!.click();
+      const button = doc.querySelector<HTMLButtonElement>('.promise-draft');
+      expect(button).toBeTruthy();
+      button!.click();
+      expect(dom.window.location.hash).toBe('#/work/chats?c=telegram%3A42');
+      const insert = takePromiseQuestion()!;
+      expect(takePromiseQuestion()).toBeNull();
+      return insert;
+    };
+    for (const value of ['my reply', ' ', '']) {
+      input.value = value;
+      open()(view, []);
+      expect(input.value).toBe(value || updateQuestionOf(record, NOW));
+      expect(input.style.height).toBe(value ? '' : '92px');
+    }
+    input.value = '';
+    open()({ ...view, files: ['drawing'] }, []);
+    open()(view, [{ ref: 'telegram:42' }]);
+    input.readOnly = true;
+    open()(view, []);
+    input.readOnly = false;
+    const late = open();
+    dom.window.location.hash = '#/work/chats?c=telegram%3A43';
+    late(view, []);
+    dom.window.location.hash = '#/work/chats?c=telegram%3A42';
+    late(view, []);
+    expect(input.value).toBe('');
+    expect(view.refreshQuestion).toHaveBeenCalledTimes(1);
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it('does not ask the operator to complete an internal follow-up', async () => {
     dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: 'http://localhost:4040/dashboard/console/#/work/promises' });
     Object.assign(globalThis, { window: dom.window, document: dom.window.document, location: dom.window.location,

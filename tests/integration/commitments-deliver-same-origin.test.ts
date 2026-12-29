@@ -6,6 +6,8 @@
  * fix the route answered 409 "ambiguous across machines" even with ?origin=,
  * so a finished promise could not be closed at all.
  */
+import { JSDOM } from 'jsdom';
+import { commitmentRecordNode } from '../../dashboard/glance.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -43,6 +45,7 @@ describe('commitments deliver — same-origin copies collapse to the origin (HTT
       stateDir: dir,
       commitmentTracker: tracker,
       meshSelfId: SELF,
+      listPoolMachines: () => [{ machineId: SELF, nickname: 'Workshop' }, { machineId: PEER, nickname: 'Loft' }],
       commitmentReplicaStore: {
         allReplicas: () => [{ ownerMachineId: replicaOwner, receivedAt: new Date().toISOString(), records: replicaRecords }],
       },
@@ -85,6 +88,65 @@ describe('commitments deliver — same-origin copies collapse to the origin (HTT
     const res = await request(app([{ ...own }])).post(`/commitments/${id}/deliver?origin=${PEER}`).send({ deliveryMessageId: 12 });
     expect(res.status).toBe(200);
     expect(forwarded[0].payload.args).toEqual({ deliveryMessageId: '12' });
+  });
+
+  it('binds the legacy delivery button to the selected computer', async () => {
+    seedRestoredCopy();
+    const server = app([]);
+    tracker.record({ userRequest: 'Review the map', type: 'one-time-action', source: 'manual' } as Parameters<CommitmentTracker['record']>[0]);
+    const listing = await request(server).get('/commitments?status=active&includeOrigin=1');
+    const doc = new JSDOM().window.document;
+    const calls: string[][] = [];
+    const button = (originMachineId?: string, viewSource = 'own') => commitmentRecordNode(doc,
+      { id: 'same', originMachineId, viewSource },
+      { localMachineId: listing.body.localMachineId, machineNames: listing.body.machineNames, onDeliver: (...args: string[]) => calls.push(args) }).querySelector('button')!;
+    const peer = button(PEER);
+    expect(peer.textContent).toBe('Mark delivered on Loft');
+    expect(button().textContent).toBe('Mark delivered on Workshop');
+    expect(button('m_unknown').disabled).toBe(true);
+    peer.click();
+    button().click();
+    expect(button(undefined, 'replica').disabled).toBe(true);
+    expect(calls).toEqual([['same', PEER], ['same', SELF]]);
+  });
+
+  it('refuses an unavailable origin without closing the local namesake', async () => {
+    const server = app([]);
+    const local = tracker.record({ userRequest: 'Check the drawing', type: 'one-time-action', source: 'manual' } as Parameters<CommitmentTracker['record']>[0]);
+    const res = await request(server).post(`/commitments/${local.id}/deliver?origin=${PEER}`).send({ evidence: 'Drawing checked.' });
+    expect(res.status).toBe(409);
+    expect(tracker.get(local.id)?.status).toBe('pending');
+    expect(forwarded).toHaveLength(0);
+  });
+
+  function standalone() {
+    tracker = new CommitmentTracker({ stateDir: dir, liveConfig: new LiveConfig(dir) });
+    return express().use(express.json()).use(createRoutes({
+      config: { authToken: 'test', stateDir: dir, port: 0 }, stateDir: dir, commitmentTracker: tracker,
+    } as any));
+  }
+
+  it('refuses a restored peer row on a computer without a mesh identity', async () => {
+    const id = seedRestoredCopy();
+    const server = standalone();
+    for (const origin of [PEER, 'local']) {
+      const res = await request(server).post(`/commitments/${id}/deliver?origin=${origin}`).send({ evidence: 'Sketch checked.' });
+      expect(res.status).toBe(409);
+      expect(tracker.get(id)?.status).toBe('pending');
+    }
+  });
+
+  it('requires one nonempty explicit origin and accepts a genuine local legacy row', async () => {
+    const server = standalone();
+    const row = tracker.record({ userRequest: 'Check the sketch', type: 'one-time-action', source: 'manual' } as Parameters<CommitmentTracker['record']>[0]);
+    expect(row.originMachineId).toBeUndefined();
+    const deliver = (query: string) => request(server).post(`/commitments/${row.id}/deliver?${query}`).send({ evidence: 'Sketch checked.' });
+    for (const query of ['origin=', 'origin=%20', 'origin=local&origin=local']) {
+      expect((await deliver(query)).status).toBe(400);
+      expect(tracker.get(row.id)?.status).toBe('pending');
+    }
+    expect((await deliver('origin=local')).status).toBe(200);
+    expect(tracker.get(row.id)?.status).toBe('delivered');
   });
 
   it('a different-origin collision with a bare id still answers 409', async () => {

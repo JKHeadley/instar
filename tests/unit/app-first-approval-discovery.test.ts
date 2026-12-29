@@ -79,6 +79,27 @@ describe('Allowed approval section', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it('shows the exact device call only when expanded and never approves it', async () => {
+    dom = new JSDOM('<main></main>', { url: 'http://localhost/#/settings/allowed' });
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document, location: dom.window.location,
+      HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(cb, 0) });
+    const post = vi.fn();
+    const get = async (path: string) => path === '/trust/requests'
+      ? answer([open({ expiresAt: '2099-01-01', adapter: 'device', changeKind: 'one-action',
+        summary: ['Send the sketch.'], exactRequest: 'send <img>' })]) : { ok: false, reason: 'not configured' };
+    const main = dom.window.document.querySelector('main')!;
+    await renderAllowed(main, { get, post });
+    const card = main.querySelector('[data-approval-request]')!;
+    expect(card.querySelector('.need-title')?.textContent).toBe('Send the sketch.');
+    const details = card.querySelector('details')!;
+    expect(details.open).toBe(false);
+    details.querySelector('summary')!.click();
+    expect(details.open).toBe(true);
+    expect(details.querySelector('pre')?.textContent).toBe('send <img>');
+    expect(details.querySelector('img')).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it('renders the whole change as text and offers guidance without granting approval', async () => {
     dom = new JSDOM('<body><main></main></body>', { url: 'http://localhost/dashboard/console/#/settings/allowed' });
     Object.assign(globalThis, { window: dom.window, document: dom.window.document, location: dom.window.location,

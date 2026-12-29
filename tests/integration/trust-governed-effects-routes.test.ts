@@ -750,6 +750,28 @@ describe('governed effects over HTTP', () => {
     expect((await evaluate('mcp__codex_apps__github_merge_pull_request', { ...input, pr_number: 1 })).body.action).toBe('ask');
   });
 
+  it('keeps the verified device action plain and the exact input separate', async () => {
+    await accept();
+    await evaluate('mcp__threadline__threadline_send', { agentId: 'Scout', message: 'draft for review' });
+    const saved = runtime.store.allRequests()[0];
+    // Use the same signed content on both surfaces without changing the approval store.
+    vi.spyOn(runtime.store, 'allRequests').mockReturnValue([{ ...saved, adapter: 'device' }]);
+    const response = await request(app).get('/trust/requests').set('Authorization', `Bearer ${AUTH}`).expect(200);
+    const [row] = buildTrustRequests({ ok: true, data: response.body }).rows;
+    expect(row.summary).toEqual(['Send a message to an agent named "Scout".']);
+    expect(row.exactRequest).toContain('draft for review');
+    expect(response.body.requests[0].code).toBeUndefined();
+  });
+
+  it('keeps an older device summary available only as detail', () => {
+    const summary = ['Full call', 'Only once'];
+    const [row] = buildTrustRequests({ ok: true, data: { requests: [{
+      status: 'open', requestId: 'sample', adapter: 'device', changeKind: 'one-action', summary, expiresAt: new Date(Date.now() + 60000).toISOString(),
+    }] } }).rows;
+    expect(row.summary.join(' ')).not.toContain('Full call');
+    expect(row.exactRequest).toBe(summary.join('\n'));
+  });
+
   it('matches two private cards for the same peer to their own exact dashboard requests', async () => {
     const tool = 'mcp__threadline__threadline_send';
     const send = (message: string) => evaluate(tool, { agentId: 'Scout', message });
