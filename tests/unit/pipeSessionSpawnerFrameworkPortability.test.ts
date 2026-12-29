@@ -7,13 +7,14 @@
  * that keep Codex agents working in pipe-mode after the refactor.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { classifyIntent, summarizeThreadHistory, PipeSessionSpawner } from '../../src/threadline/PipeSessionSpawner.js';
 import type { IntelligenceProvider, IntelligenceOptions } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 class StubIntelligence implements IntelligenceProvider {
   public calls: { prompt: string; options?: IntelligenceOptions }[] = [];
@@ -102,6 +103,7 @@ describe('PipeSessionSpawner — framework-aware spawn config', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/pipeSessionSpawnerFrameworkPortability.test.ts' });
   });
 
@@ -123,6 +125,21 @@ describe('PipeSessionSpawner — framework-aware spawn config', () => {
     });
     expect(result.eligible).toBe(true);
   });
+
+  it('a pipe reply starts without the paid keys that stand in the server environment', async () => {
+    // A stand-in tmux runs the one command that new-session gets and knows no session afterwards; the
+    // stand-in engine writes the NAMES of the keys it was given.
+    const paid = ['XAI_API_KEY', 'GROK_DEPLOYMENT_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY'];
+    const seen = path.join(tmpDir, 'seen.txt');
+    writeStandInScript(path.join(tmpDir, 'tmux'), '#!/bin/sh\n[ "$1" = new-session ] || exit 1\nshift 11\nsh -c "$1" 2>/dev/null\necho started\n');
+    const engine = writeStandInScript(path.join(tmpDir, 'engine'), `#!/bin/sh\nenv | grep -E '^(HOME|${paid.join('|')})=.' | cut -d= -f1 > '${seen}'\n`);
+    vi.stubEnv('PATH', `${tmpDir}:${process.env.PATH}`);
+    for (const key of paid) vi.stubEnv(key, 'invented-paid-key');
+    const spawner = new PipeSessionSpawner({ stateDir: tmpDir, tmpDir, framework: 'pi-cli', binaryPath: engine });
+    const result = await spawner.spawn({ threadId: 'thread-t1', messageText: 'hi', fromFingerprint: 'abc', fromName: 'peer', trustLevel: 'trusted', iqsBand: 80 });
+    expect(result.reason).toBe('tmux session failed to create');
+    expect(fs.readFileSync(seen, 'utf8').trim()).toBe('HOME');
+  }, 20_000);
 
   it('defaults framework to claude-code when constructor field omitted', () => {
     const spawner = new PipeSessionSpawner({ stateDir: tmpDir });

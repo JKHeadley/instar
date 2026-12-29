@@ -51,6 +51,7 @@ import path from 'node:path';
 import pc from 'picocolors';
 import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import { loadConfig, ensureStateDir, detectTmuxPath, getInstarVersion, readClaudeChildAuthEnabled, readConfiguredAnthropicKey } from '../core/Config.js';
+import { paidSessionKeyTmuxArgs } from '../core/credentialEnvNames.js';
 import { claudeAuthShellPrefix, configureClaudeChildAuth, removeClaudeAuthEnvFile, writeClaudeAuthEnvFile } from '../core/claudeChildAuth.js';
 import { registerAgent, unregisterAgent, startHeartbeat } from '../core/AgentRegistry.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
@@ -3209,8 +3210,7 @@ export class TelegramLifeline {
       // (SessionManager.ts), so 4-of-4 passed while 4-of-5 was the truth. The
       // test's own comment claimed the method "needs no knowledge of which
       // sites exist" — the hardcoded filename WAS that knowledge.
-      '-e', 'XAI_API_KEY=',
-      '-e', 'GROK_DEPLOYMENT_KEY=',
+      ...paidSessionKeyTmuxArgs(),
       '-e', 'DATABASE_URL_PROD=',
       '-e', 'DATABASE_URL_DEV=',
       '-e', 'DATABASE_URL_TEST=',

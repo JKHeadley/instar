@@ -1,11 +1,22 @@
 ---
 title: Account Follow-Me
-description: Seamless, ToS-safe cross-machine account and quota sharing.
+description: Use your own subscription accounts on each of your machines, each with its own sign-in.
 ---
 
-Run one agent across several machines and have your subscription account work on every one of them — **log in once, and each machine re-mints its own login the ToS-safe way**. No Claude OAuth token is ever copied between machines (Anthropic's terms forbid relocating a Claude login out of its own store); instead each machine holds its own grant, exactly like logging the same account into a second laptop yourself.
+Run one agent across several machines and have your subscription account work on every one of them — **each machine gets its own sign-in through the provider's own page**. No Claude OAuth token is ever copied between machines (Anthropic says developers may not collect, store or intermediate Claude login credentials); instead each machine holds its own grant, exactly like logging the same account into a second laptop yourself.
 
 This is **WS5.2 Account Follow-Me**. It ships dark on the fleet (live on a development agent for dogfooding) behind `multiMachine.accountFollowMe`. The security design lives in `docs/specs/ws52-account-follow-me-security.md`.
+
+## What the providers' terms say about several accounts
+
+You can sign in to the unmodified Claude Code application with your own paid Claude subscription. If you plan to add a second account with the same provider, read the following points first. This guide explains our reading of the terms. It does not provide legal advice or guarantee that a provider accepts a particular setup.
+
+- **Claude Code limits assume ordinary use by one person.** Anthropic describes its advertised limits for individual paid plans this way. Its consumer terms restrict automated access to use through an Anthropic API key or with explicit permission.
+- **Going around limits is not allowed.** OpenAI's terms forbid circumventing rate limits or restrictions. Using several accounts to keep working after one is full may count as that.
+- **An account belongs to one person.** Both providers forbid sharing a login or making the account available to someone else. Add only accounts that are yours.
+- **A provider can suspend or close an account.** If Anthropic believes you broke its terms, it can end your access without notice. Its terms say you lose the right to a subscription refund if it ends access for a violation.
+
+Read the original policies in the [Claude Code legal page](https://code.claude.com/docs/en/legal-and-compliance), the [Anthropic consumer terms](https://www.anthropic.com/legal/consumer-terms) and the [OpenAI terms of use](https://openai.com/policies/terms-of-use/).
 
 ## What replicates (and what never does)
 

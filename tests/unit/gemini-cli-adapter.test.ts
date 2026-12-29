@@ -12,6 +12,7 @@
  */
 
 import { describe, it, expect, afterEach } from 'vitest';
+import { PAID_SESSION_KEYS } from '../../src/core/credentialEnvNames.js';
 import {
   buildGeminiOneShotArgv,
   buildGeminiChildEnv,
@@ -75,18 +76,17 @@ describe('gemini-cli adapter — env allowlist + billing-var hard-delete (gemini
     for (const k of GEMINI_BILLING_ENV_VARS) parent[k] = 'SENTINEL-LEAK-VALUE';
   }
 
-  it('UNCONDITIONALLY deletes all 5 Google/Gemini billing vars from the child env', () => {
+  it('UNCONDITIONALLY deletes every billing var from the child env', () => {
     const parent: NodeJS.ProcessEnv = { HOME: '/h', PATH: '/usr/bin' };
     injectBillingVars(parent);
     const child = buildGeminiChildEnv(parent);
     for (const k of GEMINI_BILLING_ENV_VARS) {
       expect(child[k]).toBeUndefined();
     }
-    // Sanity: the exact 5 names are the ones the spec enumerates.
+    // The paid keys of the shared list (this file cannot import it) and Google's own three.
     expect([...GEMINI_BILLING_ENV_VARS].sort()).toEqual(
       [
-        'GEMINI_API_KEY',
-        'GOOGLE_API_KEY',
+        ...PAID_SESSION_KEYS,
         'GOOGLE_APPLICATION_CREDENTIALS',
         'GOOGLE_CLOUD_PROJECT',
         'GOOGLE_GENAI_USE_VERTEXAI',

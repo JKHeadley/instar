@@ -15,6 +15,7 @@
  */
 
 import { claudeAuthShellPrefix, removeClaudeAuthEnvFile, writeClaudeAuthEnvFile } from '../core/claudeChildAuth.js';
+import { PAID_SESSION_KEYS } from '../core/credentialEnvNames.js';
 import crypto from 'node:crypto';
 import { execSync, spawn as childSpawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -485,7 +486,7 @@ export class PipeSessionSpawner {
       // `framework` here may legitimately be `grok-build`, and `execSync`
       // below passes no `env:` option, so the parent environment flows
       // through: without this line a metered grok key reaches the child.
-      'unset ANTHROPIC_API_KEY OPENAI_API_KEY XAI_API_KEY GROK_DEPLOYMENT_KEY DATABASE_URL;',
+      `unset ANTHROPIC_API_KEY OPENAI_API_KEY ${PAID_SESSION_KEYS.join(' ')} DATABASE_URL;`,
       // ROUND-20: the launch builder's OWN env overrides, which this site
       // computed and then discarded. `buildHeadlessLaunch` returns
       // `envOverrides` carrying the composed billing invariant for the chosen

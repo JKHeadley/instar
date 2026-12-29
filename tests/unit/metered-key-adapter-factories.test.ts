@@ -30,6 +30,9 @@ const OVERRIDE = 'sk-ant-api03-SYNTHETIC-OVERRIDE';
 const EXPLICIT = 'sk-ant-api03-SYNTHETIC-EXPLICIT';
 const OAUTH = 'sk-ant-oat01-SYNTHETIC-OAUTH';
 
+/** Paid keys of other providers: neither adapter has a setting for them, so no session gets one. */
+const OTHER_PAID_KEYS = ['XAI_API_KEY', 'GROK_DEPLOYMENT_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY'];
+
 /** The values each `-e NAME=value` flag in a tmux argv gives NAME. */
 function envFlags(argv: string[], name: string): string[] {
   const out: string[] = [];
@@ -51,6 +54,7 @@ beforeEach(() => {
   vi.mocked(execFileSync).mockClear();
   execOptions.length = 0;
   process.env.ANTHROPIC_API_KEY = AMBIENT;
+  for (const key of OTHER_PAID_KEYS) process.env[key] = 'invented-other-paid-key';
   delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
 });
 afterEach(() => { process.env = saved; });
@@ -86,6 +90,11 @@ describe('anthropic-headless factory: agentic session argv', () => {
     expect(envFlags(argv, 'ANTHROPIC_API_KEY')).toEqual(['']);
     expect(envFlags(argv, 'CLAUDE_CODE_OAUTH_TOKEN')).toEqual([]);
     expect(argv.join(' ')).not.toContain(AMBIENT);
+  });
+
+  it('sets the paid keys of other providers empty, also when the caller hands one over', async () => {
+    const argv = await start({ credential: EXPLICIT }, Object.fromEntries(OTHER_PAID_KEYS.map((key) => [key, OVERRIDE])));
+    for (const key of OTHER_PAID_KEYS) expect(envFlags(argv, key), key).toEqual(['']);
   });
 
   it('sets the key only when config names it explicitly, and a caller override still cannot replace it', async () => {
@@ -158,6 +167,11 @@ describe('anthropic-interactive-pool factory: pool session argv', () => {
     expect(envFlags(argv, 'ANTHROPIC_API_KEY')).toEqual(['']);
     expect(envFlags(argv, 'CLAUDE_CODE_OAUTH_TOKEN')).toEqual([]);
     expect(argv.join(' ')).not.toContain(AMBIENT);
+  });
+
+  it('sets the paid keys of other providers empty', async () => {
+    const argv = await spawn({ credential: EXPLICIT });
+    for (const key of OTHER_PAID_KEYS) expect(envFlags(argv, key), key).toEqual(['']);
   });
 
   it('sets the key only when config names it explicitly', async () => {

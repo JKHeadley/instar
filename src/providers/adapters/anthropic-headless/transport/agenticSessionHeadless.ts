@@ -10,6 +10,7 @@
  */
 
 import { METERED_ANTHROPIC_KEY } from '../../../../core/meteredAnthropicKey.js';
+import { PAID_SESSION_KEYS, paidSessionKeyTmuxArgs } from '../../../../core/credentialEnvNames.js';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import type {
@@ -67,8 +68,9 @@ class AnthropicHeadlessAgenticSession implements AgenticSessionHeadless {
 
     if (options.env) {
       for (const [k, v] of Object.entries(options.env)) {
-        // Reserved: the paid key is set from config above or blanked; a caller's env never re-adds it.
-        if (k === METERED_ANTHROPIC_KEY) continue;
+        // Reserved: the paid key is set from config above or blanked; a caller's env never re-adds it,
+        // nor another provider's paid key (blanked below).
+        if (k === METERED_ANTHROPIC_KEY || (PAID_SESSION_KEYS as readonly string[]).includes(k)) continue;
         sessionEnv.push([k, v]);
       }
     }
@@ -84,6 +86,7 @@ class AnthropicHeadlessAgenticSession implements AgenticSessionHeadless {
     for (const [k, v] of sessionEnv) {
       tmuxArgs.push('-e', `${k}=${v}`);
     }
+    tmuxArgs.push(...paidSessionKeyTmuxArgs());
     tmuxArgs.push(this.config.claudePath, ...claudeArgs);
 
     try {

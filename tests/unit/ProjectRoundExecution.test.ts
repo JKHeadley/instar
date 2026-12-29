@@ -279,11 +279,16 @@ describe('ProjectRoundExecution.runRound', () => {
     vi.stubEnv('CLAUDE_API_KEY', 'fixture-claude-api-key');
     vi.stubEnv('ANTHROPIC_CUSTOM_HEADERS', 'fixture-custom-headers');
     vi.stubEnv('CLAUDE_CODE_USE_BEDROCK', '1');
+    const paid = ['XAI_API_KEY', 'GROK_DEPLOYMENT_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY'];
+    for (const key of paid) vi.stubEnv(key, 'fixture-paid-key');
     if (configured) configureClaudeChildAuth(() => 'sk-ant-oat-fixture', () => 'https://configured.example');
 
     const { env } = await manager.prepareProjectRoundLaunch({
       framework: 'claude-code', binaryPath: '/usr/bin/false', model: 'sonnet',
     }, targetRepo);
+    // The round gets none of them; the server that starts it keeps its own.
+    expect(paid.map((key) => env[key])).toEqual(paid.map(() => ''));
+    expect(paid.map((key) => process.env[key])).toEqual(paid.map(() => 'fixture-paid-key'));
     if (pinned) {
       expect(env.CLAUDE_CONFIG_DIR).toBe(configHome);
       expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe(own ?? undefined);

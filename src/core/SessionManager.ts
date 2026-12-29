@@ -21,7 +21,7 @@ import { alwaysAvailableTokenInUse } from './alwaysAvailableToken.js';
 import { isSafeSessionRef } from './claudeResumeTranscript.js';
 import { conversationRefOf, type TeamConfinement } from '../users/TeamConfinement.js';
 import { memoryFixText, type MemoryPrivacyRecovery } from '../users/MemoryPrivacyRecovery.js';
-import { isCredentialEnvName, CLAUDE_CONFINED_PERMISSION_ARGS } from './credentialEnvNames.js';
+import { isCredentialEnvName, CLAUDE_CONFINED_PERMISSION_ARGS, paidSessionKeyBlanks, paidSessionKeyTmuxArgs } from './credentialEnvNames.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { applyMemorySessionLaunch, buildMemorySessionSettings, memorySessionInboundRoots, moveInboundFilesIntoScope, prepareSessionCurlHome } from './memorySessionPolicy.js';
 import { audienceKey, type MemoryPrivacy, type SessionPlaceInput } from '../users/MemoryPrivacy.js';
@@ -6102,7 +6102,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       INSTAR_SERVER_URL: this.config.port ? `http://localhost:${this.config.port}` : process.env.INSTAR_SERVER_URL,
       INSTAR_AUTH_TOKEN: this.config.authToken ?? process.env.INSTAR_AUTH_TOKEN,
       DATABASE_URL: '', DIRECT_DATABASE_URL: '', DATABASE_URL_PROD: '',
-      DATABASE_URL_DEV: '', DATABASE_URL_TEST: '', XAI_API_KEY: '', GROK_DEPLOYMENT_KEY: '',
+      DATABASE_URL_DEV: '', DATABASE_URL_TEST: '', ...paidSessionKeyBlanks(),
     };
     if (claudeAccount) {
       // A pinned round uses the selected login store. Environment credentials can override it.
@@ -7302,14 +7302,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // or data operations against the wrong database. (Learned from Portal incident 2026-02-22)
         '-e', 'DATABASE_URL=',
         '-e', 'DIRECT_DATABASE_URL=',
-        // Round-18 (security): the round-17 scrub landed on the LEAST-exposed
-        // of the spawn sites — the 10-minute scoped triage pane — while the
-        // long-lived interactive panes, where the agent runs arbitrary Bash and
-        // can invoke grok directly, inherited the metered key from the tmux
-        // server env. Found by grepping the codebase's OWN scrub convention:
-        // DATABASE_URL_PROD= appears at every spawn site, XAI_API_KEY= at one.
-        '-e', 'XAI_API_KEY=',
-        '-e', 'GROK_DEPLOYMENT_KEY=',
+        ...paidSessionKeyTmuxArgs(),
         '-e', 'DATABASE_URL_PROD=',
         '-e', 'DATABASE_URL_DEV=',
         '-e', 'DATABASE_URL_TEST=',
@@ -7833,14 +7826,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // Same DB-credential isolation as every other spawn (Portal 2026-02-22).
         '-e', 'DATABASE_URL=',
         '-e', 'DIRECT_DATABASE_URL=',
-        // Round-18 (security): the round-17 scrub landed on the LEAST-exposed
-        // of the spawn sites — the 10-minute scoped triage pane — while the
-        // long-lived interactive panes, where the agent runs arbitrary Bash and
-        // can invoke grok directly, inherited the metered key from the tmux
-        // server env. Found by grepping the codebase's OWN scrub convention:
-        // DATABASE_URL_PROD= appears at every spawn site, XAI_API_KEY= at one.
-        '-e', 'XAI_API_KEY=',
-        '-e', 'GROK_DEPLOYMENT_KEY=',
+        ...paidSessionKeyTmuxArgs(),
         '-e', 'DATABASE_URL_PROD=',
         '-e', 'DATABASE_URL_DEV=',
         '-e', 'DATABASE_URL_TEST=',
@@ -11818,14 +11804,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // database URLs from the parent shell. (Learned from Portal incident 2026-02-22)
         '-e', 'DATABASE_URL=',
         '-e', 'DIRECT_DATABASE_URL=',
-        // Round-18 (security): the round-17 scrub landed on the LEAST-exposed
-        // of the spawn sites — the 10-minute scoped triage pane — while the
-        // long-lived interactive panes, where the agent runs arbitrary Bash and
-        // can invoke grok directly, inherited the metered key from the tmux
-        // server env. Found by grepping the codebase's OWN scrub convention:
-        // DATABASE_URL_PROD= appears at every spawn site, XAI_API_KEY= at one.
-        '-e', 'XAI_API_KEY=',
-        '-e', 'GROK_DEPLOYMENT_KEY=',
+        ...paidSessionKeyTmuxArgs(),
         '-e', 'DATABASE_URL_PROD=',
         '-e', 'DATABASE_URL_DEV=',
         '-e', 'DATABASE_URL_TEST=',
@@ -12711,10 +12690,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
         '-e', 'ANTHROPIC_API_KEY=',
         // Round-17 (lessons-aware): this pane runs Claude Code argv, so a
         // metered key for ANY provider resident here defeats the same
-        // invariant ANTHROPIC_API_KEY= was added for. XAI_API_KEY in
-        // particular is grok's documented fallback billing path.
-        '-e', 'XAI_API_KEY=',
-        '-e', 'GROK_DEPLOYMENT_KEY=',
+        // invariant ANTHROPIC_API_KEY= was added for.
+        ...paidSessionKeyTmuxArgs(),
         '-e', 'DATABASE_URL=',
         '-e', 'DIRECT_DATABASE_URL=',
         '-e', 'DATABASE_URL_PROD=',

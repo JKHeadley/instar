@@ -104,7 +104,7 @@ const GEMINI_ENV_ALLOWLIST = [
 ] as const;
 
 /**
- * The Google/Gemini billing-capable vars that are UNCONDITIONALLY deleted
+ * The billing-capable vars (Google/Gemini and the other paid session keys) that are UNCONDITIONALLY deleted
  * from the child env, regardless of allowlist contents. Any of these present
  * would silently route Gemini onto a billed API path instead of the
  * cached-OAuth/subscription path. A false-negative (silent billing) is
@@ -114,6 +114,9 @@ const GEMINI_ENV_ALLOWLIST = [
 export const GEMINI_BILLING_ENV_VARS = [
   'GEMINI_API_KEY',
   'GOOGLE_API_KEY',
+  'XAI_API_KEY',
+  'GROK_DEPLOYMENT_KEY',
+  'OPENROUTER_API_KEY',
   'GOOGLE_APPLICATION_CREDENTIALS',
   'GOOGLE_GENAI_USE_VERTEXAI',
   'GOOGLE_CLOUD_PROJECT',

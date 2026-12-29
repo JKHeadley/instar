@@ -102,6 +102,26 @@ d('codex-arm self-destruct — real tmux reproduction (parent dies, session stil
     tmux(['kill-session', '-t', `=${other}`]);
   }, 30_000);
 
+  it('a paid key in the environment of a tmux server that already runs does not reach the new session', async () => {
+    // Invented values in this private server only; the child writes the NAMES it was given.
+    const paid = ['XAI_API_KEY', 'GROK_DEPLOYMENT_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY'];
+    for (const key of paid) tmux(['set-environment', '-g', key, 'invented-paid-key']);
+    const probe = (file: string) => `env | grep -E '^(HOME|${paid.join('|')})=.' | cut -d= -f1 | sort > '${file}.part'; mv '${file}.part' '${file}'`;
+    const plain = path.join(dir, 'plain.txt');
+    const armed = path.join(dir, 'armed.txt');
+    tmux(['new-session', '-d', '-s', 'paid-plain', '-c', dir, probe(plain)]);
+    const wrapper = path.join(dir, 'tmux');
+    fs.writeFileSync(wrapper, `#!/bin/sh\nexec '${TMUX}' -S '${socket}' "$@"\n`);
+    fs.chmodSync(wrapper, 0o755);
+    const argv = armSessionCreateArgv(wrapper, `instar-codex-arm-${Date.now().toString(36)}`, { projectDir: dir, codexHome: dir, ttlMs: 4_000 })!;
+    argv.splice(argv.indexOf(';'), 0, probe(armed));
+    tmux(argv);
+    await waitFor(() => fs.existsSync(plain) && fs.existsSync(armed), 20_000);
+    expect(fs.readFileSync(plain, 'utf8').trim().split('\n')).toEqual(['HOME', ...paid].sort());
+    expect(fs.readFileSync(armed, 'utf8').trim()).toBe('HOME');
+    for (const key of paid) tmux(['set-environment', '-gu', key]);
+  }, 30_000);
+
   it('the exact target form does not kill a longer-named sibling', () => {
     const base = `instar-codex-arm-${Date.now().toString(36)}`;
     const sibling = `${base}zz`;
