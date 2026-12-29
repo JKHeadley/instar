@@ -39,6 +39,10 @@ import type { IntelligenceProvider } from '../../src/core/types.js';
 const PIN = '565656';
 const CONDITION = 'the incident-shape feature is verifiably shipped';
 
+interface ReviewReader {
+  reviewForStart(topic: string, lookup: (id: string) => Promise<{ phase: string } | undefined>): Promise<{ text: string; accepted(): void }>;
+}
+
 let stateDir: string;
 let repo: string;
 let server: Server;
@@ -207,6 +211,43 @@ describe('E2E: the incident shape is structurally impossible', () => {
   });
 });
 
+describe('E2E: run review after restart', () => {
+  it('keeps a queued letter private and carries the first twenty files once if delivery fails after archiving', async () => {
+    const reg = await post('/autonomous/register', {
+      topicId: '29901', condition: 'the report is readable', workDir: repo, startedAt: new Date().toISOString(),
+    });
+    const store = new AutonomousRunStore(stateDir);
+    const id = String(reg.body.runId);
+    store.update('29901', id, rec => {
+      rec.lastUnbuilt = Array.from({ length: 132 }, (_, i) => ({
+        path: 'file-' + i + '.md', deleted: false, cls: 'buildable', firstSeenAt: rec.startedAt,
+      }));
+    });
+    const ended = store.markTerminal('29901', id, 'ended', 'duration-expiry')!;
+    const writer = store as unknown as { reviewEnd?: (rec: typeof ended, goal: string, send: () => Promise<unknown>) => Promise<void> };
+    expect(writer.reviewEnd).toBeTypeOf('function');
+    await writer.reviewEnd!(ended, 'Prepare the report', async () => ({ phase: 'received', messageId: 'example' }));
+    store.dailySweep(Date.parse(ended.endAt) + 48 * 3600000);
+    const start = (phase: string, topic = '29901') => (new AutonomousRunStore(stateDir) as unknown as ReviewReader)
+      .reviewForStart(topic, async () => ({ phase }));
+    const context = await start('received');
+    expect(context.text).toContain('Prepare the report');
+    expect(context.text).toContain('Never resume');
+    expect(context.text).not.toContain('file-0.md');
+    context.accepted();
+    expect((await start('received')).text).toBe('');
+    expect((await start('failed', '29902')).text).toBe('');
+    const next = await start('failed');
+    // Startup died before the first text was handed off. The next attempt still has it.
+    expect((await start('failed')).text).toBe(next.text);
+    expect(next.text).toContain('Prepare the report');
+    expect(next.text).toContain('file-19.md');
+    expect(next.text).not.toContain('file-20.md');
+    next.accepted();
+    expect((await start('failed')).text).toBe('');
+  });
+});
+
 describe('E2E: breaker exit is labeled in the log and non-wedging (R26/R39)', () => {
   it('K=2 unchanged holds → ONE labeled log line with the P13 classification, nothing to the person, then the exit', async () => {
     const reg = await post('/autonomous/register', {
@@ -230,7 +271,13 @@ describe('E2E: breaker exit is labeled in the log and non-wedging (R26/R39)', ()
     const h2 = await claim(); // hold 2 = K → trip → gate disengages → judge MET
     expect(h2.body.met).toBe(true);
     const ended = await post('/autonomous/29900/run-end', { reason: 'met', runId });
-    expect(ended.body.openWorkNotice).toContain('one piece is still open'); // the one message; the hook says it
+    expect(ended.body.openWorkNotice).toBeUndefined();
+    const next = () => (new AutonomousRunStore(stateDir) as unknown as ReviewReader).reviewForStart('29900', async () => undefined);
+    const firstReview = await next();
+    expect(firstReview.text).toContain('lastUnbuilt');
+    firstReview.accepted();
+    expect((await next()).text).toBe('');
+    expect(firstReview.text).toContain('breaker lifecycle test condition');
 
     const logged = log.mock.calls.flat().join('\n');
     log.mockRestore();
