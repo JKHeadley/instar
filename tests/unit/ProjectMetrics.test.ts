@@ -35,16 +35,33 @@ describe('one number', () => {
     expect(says([r(99)], null, up)).toBe('green at-target');
     expect(says([r(98.9)], null, up)).toBe('red missed-goal');
   });
-  it('the first days: neither good nor bad, unless clearly worse than the start', () => {
+  it('the first days: neither good nor bad, and worse than the start only from the third day', () => {
     expect(says([r(3000)])).toBe('amber too-early');
     expect(says([r(3000, 1), r(2000)])).toBe('amber too-early');
     expect(says([r(3000, 1), r(3100)])).toBe('amber too-early'); // noise
-    expect(says([r(3000, 1), r(3300)])).toBe('red worse-than-start');
+    expect(says([r(3000, 1), r(3300, 0.2), r(3300, 0.1), r(3300)])).toBe('amber too-early'); // two days, four readings
+    expect(says([r(3000, 2), r(3300, 1), r(3300)])).toBe('red worse-than-start');
+    // Read once a week it has no trend for two weeks, and is still called worse from its third day.
+    expect(says([r(3000, 14), r(3300, 7), r(3300)])).toBe('red worse-than-start');
+  });
+  it('starts at the first seven days of a longer record when the definition names them', () => {
+    const from = (value: number) => ({ ...speed, startFrom: { value, from: '2026-01-01', to: '2026-01-07', source: 'the gate book' } });
+    const days = [r(1000, 2), r(1100, 1), r(1100)];
+    expect([says(days), says(days, null, from(6000)), says(days, null, from(900))]).toEqual(['red worse-than-start', 'amber no-date', 'red worse-than-start']);
+    expect(says([r(1000, 2), r(1600, 1), r(2400)], null, from(6000))).toBe('amber too-early');
+    expect(judgeMetric(from(6000), days, NOW, null)).toMatchObject({ start: 6000, startedAt: null });
+    expect(judgeMetric(speed, days, NOW, null)).toMatchObject({ start: 1000, startedAt: days[0].at });
+    expect(judgeMetric(from(6000), [], NOW, null)).toMatchObject({ start: null, colour: 'grey' });
+    const said = (startFrom: any) => checkDefinitions([{ ...speed, startFrom }, missing]).length;
+    const ok = from(6000).startFrom;
+    expect([ok, { ...ok, to: '2026-01-14' }, { ...ok, to: '2026-01-06' }, { ...ok, to: '2026-01-13' }, { ...ok, from: '2026-1-1' }, { ...ok, value: Number.NaN }, { ...ok, source: ' ' }, null].map(said)).toEqual([0, 0, 1, 1, 1, 1, 1, 1]);
   });
   it('with a trend: standing still, turning back, too slow, no date, on course', () => {
     expect(says([r(3000, 3), r(3000, 2), r(3000, 1), r(3000)])).toBe('red no-better-than-start');
     // The start lies before the two weeks the trend looks at; within them it only gets worse.
-    expect(says([r(3000, 20), r(900, 5), r(1300, 2), r(1900, 1), r(2500)])).toBe('red moving-away');
+    expect(says([r(3000, 20), r(900, 6), r(900, 5), r(1100, 4), r(1300, 2), r(1900, 1), r(2500)])).toBe('red moving-away');
+    // The same way back in fewer than seven days: too early, never "getting closer".
+    expect(says([r(3000, 20), r(900, 5), r(1300, 2), r(1900, 1), r(2500)])).toBe('amber too-early');
     const falling = [r(3000, 3), r(2700, 2), r(2400, 1), r(2100)]; // 300 a day: six more days
     expect(says(falling, NOW + 6.1 * DAY)).toBe('green on-course');
     expect(says(falling, NOW + 5.9 * DAY)).toBe('amber too-slow');
