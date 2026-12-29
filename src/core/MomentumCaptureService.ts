@@ -248,8 +248,8 @@ export class MomentumCaptureService {
    * §4.3: a judge verdict released a node. Re-assess now and, if the project is stalled with no open episode, open one
    * from its last turn end, so the release wakes it through the normal path instead of waiting for another turn.
    */
-  async released(conversationKey: string): Promise<boolean> {
-    return (await this.assess(conversationKey, null, { openOnStall: true })) === 'ok';
+  async released(conversationKey: string, candidates: string[] = []): Promise<boolean> {
+    return (await this.assess(conversationKey, null, { openOnStall: true, candidates })) === 'ok';
   }
 
   /**
@@ -280,7 +280,7 @@ export class MomentumCaptureService {
     }).sort();
   }
 
-  private async assess(key: string, turn: AssessTurn | null, opts: { openOnStall?: boolean; quietForMs?: number } = {}): Promise<'ok' | 'retry' | 'failed'> {
+  private async assess(key: string, turn: AssessTurn | null, opts: { openOnStall?: boolean; quietForMs?: number; candidates?: string[] } = {}): Promise<'ok' | 'retry' | 'failed'> {
     const read = this.d.readUnion();
     if (!read.complete) {
       momentumDegradationReporter.report({ feature: 'ProjectMomentum.capture.journal', primary: 'Read the full Momentum journal', fallback: 'Could not check', reason: read.reason ?? 'incomplete journal', impact: 'No progress verdict or wake is produced from partial evidence.' });
@@ -410,9 +410,17 @@ export class MomentumCaptureService {
       // A draining binding finishes its drain once its reservation settled (§4.3).
       if (mode === 'draining' && this.d.s10!.ledger.finishDrainIfSettled(key)) this.d.s10!.publishReservation(key);
     }
+    const candidates = new Set(opts.candidates);
+    if (typeof latest?.releasedNode === 'string') candidates.add(latest.releasedNode);
+    const releasedNode = !turn && a.verdict === 'stalled'
+      ? view.nodes.find(n => candidates.has(n.nodeId) && a.stalledNodes.includes(n.nodeId) && readyContinuationStep(n) &&
+          n.check.type !== 'owner-confirms')?.nodeId
+      : undefined;
     const fresh = this.d.write({
       type: 'momentum-freshness', conversationKey: key, keyParts: ['freshness'],
       body: {
+        // A released wait is news until the next turn. A routine reassessment is not.
+        ...(releasedNode ? { releasedNode } : {}),
         conversationKey: key, at: now, lastTurnEndAt, verdict: a.verdict, stalledNodes: a.stalledNodes, nextAssessmentAt, fingerprints, turnFingerprints, reassessStep: step,
         ...(driftLabel ? { driftLabel } : {}),
         ...(resourceRefs.length ? { resourceRefs } : {}),
@@ -600,6 +608,8 @@ export interface WakeDeps {
   isOwnerPaused: (conversationKey: string) => boolean;
   /** True when the Chief of Staff has parked this project (its own brake). */
   isParked: (conversationKey: string) => boolean;
+  /** Only after a fresh assessment. A stale assessment must be allowed to refresh. */
+  retryHeld?: (conversationKey: string) => boolean;
   /** Refresh a project's freshness (the capture service's reassessment), so a wake isn't refused as lagging. */
   reassess?: (conversationKey: string) => Promise<boolean>;
   /** The Chief of Staff's next-action time for this project (ms), or null: a deferral is held until then. */
@@ -653,8 +663,9 @@ export function latestWake(entries: ReadonlyArray<MomentumUnionEntry>, key: stri
   return best ? (best.value as unknown as WakeIntent & { refusedAt?: number }) : null;
 }
 
-export function wakeBrief(ep: StopEpisode, wakeId: string, next?: { title: string; result: string }): string {
+export function wakeBrief(ep: StopEpisode, wakeId: string, next?: { title: string; result: string }, released = false): string {
   return [
+    released ? '[Project Momentum] The wait ended for the following step.' :
     `[Project Momentum] Your project has runnable steps with no progress since your last turn: ${ep.stalledNodes.join(', ') || 'see your tree'}.`,
     ...(next ? [`Recorded next step: ${next.title}. Expected result: ${next.result}.`] : []),
     'If you are blocked, record the wait (POST /work/projects/<key>/momentum/waits) with its evidence. Otherwise, continue the next step.',
@@ -668,14 +679,17 @@ export function momentumRetryObservation(entries: ReadonlyArray<MomentumUnionEnt
   const fresh = latestFreshness(entries, key);
   if (!fresh || typeof fresh.at !== 'number') return undefined;
   const ids = new Set(Array.isArray(fresh.stalledNodes) ? fresh.stalledNodes : []);
-  const step = fresh.verdict === 'stalled' && foldProjectMomentum(key, entries, now).nodes.find(n =>
-    ids.has(n.nodeId) && readyContinuationStep(n));
+  const ready = fresh.verdict === 'stalled'
+    ? foldProjectMomentum(key, entries, now).nodes.filter(n => ids.has(n.nodeId) && readyContinuationStep(n)) : [];
+  const released = ready.find(n => n.nodeId === fresh.releasedNode && n.check.type !== 'owner-confirms');
+  const step = released ?? ready[0];
   const current = now >= fresh.at && now - fresh.at <= FRESH_FOR_WAKE_MS;
   return {
     at: fresh.at,
+    ...(released && current ? { released: true } : {}),
     state: fresh.verdict === 'stalled' && !step ? 'waiting' as const :
       step && current ? 'stalled' as const : 'other' as const,
-    reason: step ? 'Momentum found no verified change on the runnable step “' + step.title.slice(0, 180) + '”.' : '',
+    reason: released ? 'The wait ended for ' + released.title.slice(0, 180) + '.' : step ? 'Momentum found no verified change on the runnable step “' + step.title.slice(0, 180) + '”.' : '',
   };
 }
 
@@ -702,14 +716,17 @@ export class MomentumWakeService {
     if (currentEpisode?.episodeKey !== ep.episodeKey || currentEpisode.lastEventId !== ep.lastEventId ||
         !currentFresh || JSON.stringify(currentFresh) !== JSON.stringify(fresh) ||
         typeof currentFresh.at !== 'number' || this.now() - currentFresh.at > FRESH_FOR_WAKE_MS) return false;
+    const news = next && currentFresh.releasedNode === next.nodeId;
     if (!this.d.linkedProgressAttempt) return false;
     const scope = this.d.linkedProgressAttempt(key, intentKey);
     if (!scope || scope.key !== currentFresh.fingerprintScope) return false;
     const stalled = currentFresh.verdict === 'stalled' || currentFresh.verdict === 'drifting';
     if (!next) return stalled;
     const eligibleVerdict = stalled || currentFresh.verdict === 'progress' || currentFresh.verdict === 'couldnt-check';
-    if (!eligibleVerdict || currentFresh.eventId !== currentEpisode.lastEventId ||
-        currentFresh.lastTurnEndAt !== currentEpisode.lastTurnEndMs || !currentEpisode.stalledNodes.includes(next.nodeId)) return false;
+    if (!eligibleVerdict) return false;
+    if (!news && (currentFresh.eventId !== currentEpisode.lastEventId ||
+        currentFresh.lastTurnEndAt !== currentEpisode.lastTurnEndMs || !currentEpisode.stalledNodes.includes(next.nodeId))) return false;
+    if (news && (!stalled || !Array.isArray(currentFresh.stalledNodes) || !currentFresh.stalledNodes.includes(next.nodeId))) return false;
     // A first turn has no progress baseline. The current binding and ready step admit the wake at ordinary pacing.
     const latest = foldProjectMomentum(key, current.entries, this.now()).nodes.find((node) => node.nodeId === next.nodeId);
     return !!latest && readyContinuationStep(latest) &&
@@ -781,6 +798,11 @@ export class MomentumWakeService {
       } while (this.dirty.has(key) && runs < 3);
     } finally { this.keyBusy.delete(key); }
     return c;
+  }
+
+  private retryHeld(key: string): boolean {
+    try { return this.d.retryHeld?.(key) === true; }
+    catch { return true; } // @silent-fallback-ok: an unreadable decision cannot authorize a repeat
   }
 
   private s10Active(): boolean {
@@ -911,6 +933,7 @@ export class MomentumWakeService {
       this.dirty.add(key);
       return;
     }
+    if (this.retryHeld(key)) return;
     // §5 holds computed at capture on the owning machine. No proxy working hold right after the turn end: the episode's
     // triggering turn end is the freshest record for the session (a newer one would have opened a new episode).
     if (epx.backgroundHold && now < epx.backgroundHold.untilMs) { this.holdSeen.set(ep.episodeKey, 'background-hold'); return; }
@@ -923,8 +946,10 @@ export class MomentumWakeService {
     let allowedBy: 'none' | 'chain' | 'floor' | 'backoff' | null = null;
     try { allowedBy = this.d.s10?.allowedBy?.(key) ?? null; } catch { allowedBy = null; } // @silent-fallback-ok: no pacing reason is recorded as none
     const holdReason = this.holdSeen.get(ep.episodeKey) ?? (prior?.state === 'declined' ? (allowedBy === 'floor' ? 'repeat-wake-floor' : allowedBy === 'chain' ? 'chain' : 'restart-backoff') : allowedBy === 'chain' ? 'chain' : 'none');
-    const next = foldProjectMomentum(key, entries, now).nodes.find((node) =>
-      ep.stalledNodes.includes(node.nodeId) && readyContinuationStep(node));
+    const nodes = foldProjectMomentum(key, entries, now).nodes;
+    const news = nodes.find(n => n.nodeId === fresh.releasedNode && readyContinuationStep(n) && n.check.type !== 'owner-confirms');
+    const next = news ?? nodes.find((node) =>
+      ep.stalledNodes.includes(node.nodeId) && readyContinuationStep(node) && node.check.type !== 'owner-confirms');
     if (!next) {
       s10Evidence('no-runnable-step', key);
       return;
@@ -937,14 +962,14 @@ export class MomentumWakeService {
     const w = { ...mintWake(ep, attempt, now, this.d.intervalMs), holdReason } as WakeIntent;
     if (!this.record(key, w as WakeIntent & Record<string, unknown>)) return; // the intent must be durable before the wake goes out
     let out: ClaimOutcome;
-    try { out = await this.d.claim({ conversationKey: key, action: 'restart-inject', payload: { text: wakeBrief(ep, w.id, next), momentumWakeId: w.id, momentumEpisodeKey: ep.episodeKey }, beforeEffect }); } catch (err) {
+    try { out = await this.d.claim({ conversationKey: key, action: 'restart-inject', payload: { text: wakeBrief(ep, w.id, next, !!news), momentumWakeId: w.id, momentumEpisodeKey: ep.episodeKey }, beforeEffect }); } catch (err) {
       const at = this.now();
       if (this.record(key, { ...w, state: 'minted', reason: `claim-unconfirmed:${(err as Error)?.message ?? 'x'}`.slice(0, 120), sentAt: at, checkBackAt: at + this.d.intervalMs } as WakeIntent & Record<string, unknown>)) this.evidence(key, w as WakeIntent & Record<string, unknown>, 'wake-unconfirmed');
       return;
     }
     const v = claimVerdict(out);
     const at = this.now();
-    const deferred = !v.sent && /next-action-not-allowed/.test(v.reason ?? '');
+    const deferred = !v.sent && /next-action-not-allowed|retry-held/.test(v.reason ?? '');
     if (this.record(key, { ...w, state: v.sent ? 'sent' : deferred ? 'declined' : 'refused', reason: v.reason, sentAt: at, checkBackAt: at + this.d.intervalMs, ...(v.sent ? {} : { refusedAt: at }) })) {
       this.evidence(key, w as WakeIntent & Record<string, unknown>, v.sent ? 'wake-sent' : deferred ? 'wake-declined' : 'wake-refused');
     }
@@ -1048,6 +1073,7 @@ export class MomentumWakeService {
       if (this.d.reassess) { try { await this.d.reassess(key); } catch { /* @silent-fallback-ok: the next tick tries again */ } }
       return;
     }
+    if (this.retryHeld(key)) return;
     // A session the owning machine reports as mid-turn is not woken yet: the wake waits for its turn to end, so it
     // never spends a Chief of Staff restart attempt (and its backoff) on an inject the receiver would drop.
     // (Not again after a wake that already waited its hour on a session reading as working, while no turn has ended
@@ -1061,7 +1087,10 @@ export class MomentumWakeService {
       // working for good; the receiver still drops it if a turn really is running.
       if (working === true && now - Math.max(ep.idleStartMs, lastTurnEnd) < WORKING_HOLD_MAX_MS) return;
     }
-    const beforeEffect = (intentKey?: string) => this.wakeEvidenceCurrent(key, ep, fresh, intentKey);
+    const news = typeof fresh.releasedNode === 'string'
+      ? foldProjectMomentum(key, read.entries, now).nodes.find(n => n.nodeId === fresh.releasedNode && readyContinuationStep(n) && n.check.type !== 'owner-confirms')
+      : undefined;
+    const beforeEffect = (intentKey?: string) => this.wakeEvidenceCurrent(key, ep, fresh, intentKey, news);
     let eligible = false;
     try { eligible = beforeEffect(); } catch { eligible = false; } // @silent-fallback-ok: unreadable wake evidence refuses
     if (!eligible) {
@@ -1071,7 +1100,7 @@ export class MomentumWakeService {
     const w = mintWake(ep, attempt, now, this.d.intervalMs);
     if (!this.record(key, w as WakeIntent & Record<string, unknown>)) return; // the intent must be durable before the wake goes out
     let out: ClaimOutcome;
-    try { out = await this.d.claim({ conversationKey: key, action: 'restart-inject', payload: { text: wakeBrief(ep, w.id) }, beforeEffect }); } catch (err) {
+    try { out = await this.d.claim({ conversationKey: key, action: 'restart-inject', payload: { text: wakeBrief(ep, w.id, news, !!news) }, beforeEffect }); } catch (err) {
       // The claim threw (a lost reply): the wake may have gone out. It stays minted, is never resent, and its
       // check-back settles it like a sent wake (a turn end after it means it landed).
       const at = this.now();
@@ -1080,11 +1109,27 @@ export class MomentumWakeService {
     }
     const v = claimVerdict(out);
     const at = this.now();
-    const deferred = !v.sent && /next-action-not-allowed/.test(v.reason ?? '');
+    const deferred = !v.sent && /next-action-not-allowed|retry-held/.test(v.reason ?? '');
     if (this.record(key, { ...w, state: v.sent ? 'sent' : deferred ? 'declined' : 'refused', reason: v.reason, sentAt: at, checkBackAt: at + this.d.intervalMs, ...(v.sent ? {} : { refusedAt: at }) })) {
       this.evidence(key, w as WakeIntent & Record<string, unknown>, v.sent ? 'wake-sent' : deferred ? 'wake-declined' : 'wake-refused');
     }
     if (v.sent) c.sent++; else c.refused++;
   }
 
+}
+
+/**
+ * Recheck this project's latest assessment against its current tree. A
+ * measurement can guide concrete work now. Only a recorded wait holds a
+ * runnable step back. A date alone does not tell us when work can start.
+ */
+export function actionableStall(entries: ReadonlyArray<MomentumUnionEntry>, key: string, after: number, now: number): boolean {
+  const fresh = latestFreshness(entries, key);
+  if (!fresh || fresh.verdict !== 'stalled' || typeof fresh.at !== 'number' ||
+      !(fresh.at > after && fresh.at <= now && now - fresh.at <= FRESH_FOR_WAKE_MS)) return false;
+  const at = fresh.at;
+  const ids = new Set(Array.isArray(fresh.stalledNodes) ? fresh.stalledNodes : []);
+  return foldProjectMomentum(key, entries, now).nodes.some(n =>
+    ids.has(n.nodeId) && n.revisionHlc.physical <= at && readyContinuationStep(n) &&
+    n.check.type !== 'owner-confirms');
 }

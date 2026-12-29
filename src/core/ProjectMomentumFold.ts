@@ -146,6 +146,8 @@ function revisionsJudged(entries: ReadonlyArray<MomentumUnionEntry>, conversatio
 /** Dependency waits (judged cross-project edges) per project; edges past this are reported and hold nothing. */
 export const MAX_DEPENDENCY_WAITS = 8;
 
+export function dependencyWaitId(id: string, d: string): string { return `dep.${shortHash(`${id}\u0000${d}`)}`; }
+
 const shortHash = (s: string) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 12);
 const evidenceSet = (w: { evidence: ReadonlyArray<{ type: string; ref: string }> }) => new Set(w.evidence.map((x) => `${x.type}:${x.ref}`));
 
@@ -281,7 +283,7 @@ export function foldProjectMomentum(conversationKey: string, entries: ReadonlyAr
         // The revision uses a coarse status class, so the other project's planned/active toggles don't re-ask.
         const otherStatus = !other ? 'missing' : other.status === 'dropped' ? 'dropped' : other.status === 'done' ? 'done-provisional' : 'open';
         ext.push({ ref: d, kind: 'cross-project', met: false, holds: true, status: otherStatus });
-        const waitId = `dep.${shortHash(`${id}\u0000${d}`)}`;
+        const waitId = dependencyWaitId(id, d);
         depWaits.push({
           conversationKey, waitId, synthetic: 'dependency',
           objective: other

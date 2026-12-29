@@ -383,6 +383,95 @@ describe('MomentumWakeService', () => {
     return s;
   }
 
+  it('refreshes a stale assessment before consulting the repeat hold', async () => {
+    for (const mode of ['s7', 's10'] as const) {
+      const s = await stalled();
+      let checks = 0;
+      const w = wake(s, {
+        retryHeld: () => { checks++; return true; },
+        s10: { gateOpen: () => true, mode: () => mode },
+      });
+      w.setNow(T0 + 20 * MIN);
+      await w.svc.tick();
+      expect(latestFreshness(s.entries, KEY)?.at).toBe(T0 + 20 * MIN);
+      expect(w.claims).toEqual([]);
+      const ready = wake(s, {
+        retryHeld: () => { checks++; return false; },
+        s10: { gateOpen: () => true, mode: () => mode },
+      });
+      ready.setNow(T0 + 20 * MIN);
+      expect(await ready.svc.tick()).toMatchObject({ sent: 1 });
+      expect(checks).toBeGreaterThan(0);
+    }
+  });
+
+  it('delivers a released wait without the stall reminder delay', async () => {
+    const s = await stalled();
+    const { svc } = capture(s);
+    expect(await svc.released(KEY, ['n1'])).toBe(true);
+    expect(momentumRetryObservation(s.entries, KEY, T0)).toMatchObject({ released: true });
+    const w = wake(s);
+    expect(await w.svc.tick()).toMatchObject({ sent: 1 });
+    expect(w.claims[0]).toContain('The wait ended');
+    expect(w.claims[0]).not.toContain('no progress');
+  });
+
+  it('does not treat a released step as news when only the owner can confirm it', async () => {
+    for (const mode of ['s7', 's10'] as const) {
+      const s = store([node({ check: { type: 'owner-confirms', spec: 'the gate is painted' } })]);
+      const { svc, q } = capture(s);
+      q.append(turnEnd(T0));
+      await svc.drain();
+      await svc.released(KEY, ['n1']);
+      expect(momentumRetryObservation(s.entries, KEY, T0)?.released).toBeUndefined();
+      const w = wake(s, { s10: { gateOpen: () => true, mode: () => mode } });
+      await w.svc.tick();
+      expect(w.claims.filter(c => c.includes('The wait ended'))).toEqual([]);
+      if (mode === 's10') expect(w.claims).toEqual([]);
+    }
+  });
+
+  it('names the workable step when an owner step is released with it', async () => {
+    const s = store([
+      node({ nodeId: 'a-owner', title: 'Owner look', check: { type: 'owner-confirms', spec: 'the gate is painted' } }),
+      node({ nodeId: 'b-work', title: 'Water the pots' }),
+    ]);
+    const { svc, q } = capture(s);
+    q.append(turnEnd(T0));
+    await svc.drain();
+    await svc.released(KEY, ['a-owner', 'b-work']);
+    expect(momentumRetryObservation(s.entries, KEY, T0)).toMatchObject({ released: true });
+    const w = wake(s);
+    expect(await w.svc.tick()).toMatchObject({ sent: 1 });
+    expect(w.claims[0]).toContain('The wait ended');
+    expect(w.claims[0]).toContain('Water the pots');
+  });
+
+  it('only selects the released step when another wait no longer holds it', async () => {
+    for (const held of [true, false]) {
+      const s = store([node({ title: 'Other step' }), node({ nodeId: 'n2', title: 'Newly ready' })]);
+      const { svc, q } = capture(s);
+      q.append(turnEnd(T0));
+      await svc.drain();
+      if (held) s.entries.push(rec('momentum-wait', { conversationKey: KEY, waitId: 'w', objective: 'o',
+        accountableParty: 'outside-party', reason: 'external', holds: ['n2'], evidence: [{ type: 'pr', ref: '1' }],
+        reviewDeadline: '2026-12-01T00:00:00Z' }));
+      await svc.released(KEY, ['n2']);
+      const observation = momentumRetryObservation(s.entries, KEY, T0);
+      expect(!!observation?.released).toBe(!held);
+      const w = wake(s, { s10: { gateOpen: () => true, mode: () => 's10' } });
+      await w.svc.tick();
+      expect(w.claims).toHaveLength(1);
+      if (held) {
+        expect(w.claims[0]).toContain('Other step');
+        expect(w.claims[0]).not.toContain('Newly ready');
+      } else {
+        expect(w.claims[0]).toContain('Newly ready');
+        expect(w.claims[0]).not.toContain('Other step');
+      }
+    }
+  });
+
   it('one wake per open episode, through the attempt path, with the intent durable first', async () => {
     const s = await stalled();
     const w = wake(s);
@@ -791,6 +880,22 @@ describe('S12b N2: the resource references follow the S12b gate, carry-forward i
     await svc.reassess(KEY);
     expect([...s.written].reverse().find((w) => w.type === 'momentum-freshness')!.body).not.toHaveProperty('resourceRefs');
   });
+});
+
+it('requires a fresh actionable stall after the wake even when a measurement is due later', async () => {
+  const mod = await import('../../src/core/MomentumCaptureService.js');
+  expect('actionableStall' in mod).toBe(true);
+  const { actionableStall } = mod;
+  const future = new Date(T0 + 24 * 60 * MIN).toISOString();
+  const rows = [node({ target: future, check: { type: 'metric-reached', spec: 'sample#1234567890abcdef' } }),
+    rec('momentum-freshness', { at: T0, conversationKey: KEY, verdict: 'stalled', stalledNodes: ['n1', 'n2'] }, 'server')];
+  expect(actionableStall(rows, KEY, T0 - MIN, T0)).toBe(true);
+  rows[0] = node({ target: future, check: { type: 'owner-confirms', spec: 'review' } });
+  expect(actionableStall(rows, KEY, T0 - MIN, T0)).toBe(false);
+  rows.push(node({ nodeId: 'n2', target: future, parentId: 'n1' }));
+  expect(actionableStall(rows, KEY, T0 - MIN, T0)).toBe(true);
+  expect(actionableStall(rows, KEY, T0, T0)).toBe(false);
+  expect(actionableStall(rows, KEY, T0 - MIN, T0 + 20 * MIN)).toBe(false);
 });
 
 it('checks the live stalled step again when a named wait arrives after assessment', () => {

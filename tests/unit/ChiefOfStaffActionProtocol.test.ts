@@ -64,7 +64,7 @@ interface World {
   moving: Set<string>;
   stopped: Set<string>;
   operatorLeaseLive: boolean;
-  gate: Record<string, { nextActionAllowedAt: string | null; newestCheckAgeMs: number | null; paused?: boolean }>;
+  gate: Record<string, { retryHeld?: boolean; nextActionAllowedAt: string | null; newestCheckAgeMs: number | null; paused?: boolean }>;
   started: Array<{ machine: string; key: string; kind: 'run' | 'inject' }>;
   routed: Array<{ to: string; cmd: unknown }>;
   stopped_runs: string[];
@@ -224,6 +224,21 @@ describe('ChiefOfStaffActionProtocol — local happy paths', () => {
     expect(r.outcome).toBe('started'); expect(w.started).toHaveLength(1);
     expect(states(w)).toEqual(['restart-run:started']);
   });
+  it('holds only restarts when repeat evidence changes before verification or inside the lock', async () => {
+    for (const action of ['restart-run', 'restart-inject', 'redirect'] as const) {
+      for (const late of [false, true]) {
+        const w = world(), a = machine(w, 'm_a');
+        if (!late) w.gate[CK].retryHeld = true;
+        const deps = (a as unknown as { d: CosProtocolDeps }).d;
+        deps.withConversationLock = async (_, fn) => { w.gate[CK].retryHeld = true; return fn(); };
+        const result = await a.claim({ conversationKey: CK, action, payload: { text: 'Correct the unfinished work' } });
+        if (action === 'redirect') expect(result.outcome).toBe('started');
+        else expect(result).toMatchObject({ outcome: 'rejected', reason: 'retry-held' });
+        expect(w.started).toHaveLength(action === 'redirect' ? 1 : 0);
+      }
+    }
+  });
+
   it('redirect: injects into the live session and records started with an inject id', async () => {
     const w = world(); const A = machine(w, 'm_a');
     const r = await A.claim({ conversationKey: CK, action: 'redirect', payload: { text: 'back to the goal' } });
