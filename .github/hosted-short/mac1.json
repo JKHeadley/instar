@@ -1,0 +1,1 @@
+{"rows": [{"label": "personfirst12Gm", "head": "f15e3158e9d54051005ee01906cd612a75320b25", "base": "d80cb9f140e13c3eb889020b64218a30de5f2997", "files": ["tests/e2e/codex-session-lifecycle-reliability.test.ts", "tests/integration/tracked-physical-effect-crash-boundaries.test.ts", "tests/unit/session-manager-pending-inject-wiring.test.ts"]}]}
