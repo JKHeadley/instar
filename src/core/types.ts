@@ -5329,6 +5329,8 @@ export interface InstarConfig {
      * restatement. Advisory nudge. Unset = live on development agents, dark on the fleet.
      */
     waitingAskLinks?: { enabled?: boolean };
+    /** Try a subscription-only balanced review first. Unset follows development-agent status. */
+    strongCheck?: { enabled?: boolean };
     /** sibling-machine-reach (CMT-2073): the outbound check sees what the agent's OTHER machines hold. Unset = live on development agents, dark on the fleet. */
     siblingReach?: { enabled?: boolean };
   };

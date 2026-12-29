@@ -6538,6 +6538,7 @@ export function createRoutes(ctx: RouteContext): Router {
       const reviewStartedAt = Date.now();
       const runGateReview = (reviewReach: AgentReach | undefined, budgetMs: number) => reviewWithinBudget(
         ctx.messagingToneGate!.review(text, {
+          deadlineAt: Date.now() + budgetMs,
           channel,
           ...(channel === 'telegram' && options.topicId !== undefined ? { topicId: options.topicId } : {}),
           recentMessages,

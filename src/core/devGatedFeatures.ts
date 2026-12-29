@@ -179,6 +179,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
       'Takes LESS action, not more — it removes blocking authority rather than adding it, and is self-limiting: the advisory disposition is withdrawn back to a block whenever the override could not be recorded. No external action, no spend, and the rollback is a config flag.',
   },
   {
+    name: 'toneGateStrongCheck',
+    configPath: 'toneGate.strongCheck.enabled',
+    description: 'Check outgoing messages with the balanced model first, keeping time for the usual fast check.',
+    justification: 'Compare incorrect holds and missed faults during two days of grading. The existing deadline and lane apply. Set the flag to false to use the fast model immediately.',
+  },
+  {
     name: 'toneGateWaitingAskLinks',
     configPath: 'toneGate.waitingAskLinks.enabled',
     description:

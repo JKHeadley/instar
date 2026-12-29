@@ -122,6 +122,7 @@ printf '%s\\n%s\\n' '{"ok":true}' '200'
 describe('Tone-gate advisory migration E2E lifecycle (feature is alive)', () => {
   let tmpDir: string;
   let stateDir: string;
+  const tiers: string[] = [];
   let server: AgentServer;
   let app: express.Express;
   let config: InstarConfig;
@@ -154,8 +155,12 @@ describe('Tone-gate advisory migration E2E lifecycle (feature is alive)', () => 
       state: new StateManager(stateDir),
       telegram: createStubTelegram() as any,
       messagingToneGate: new MessagingToneGate({
-        evaluate: async () => JSON.stringify({ pass: true, rule: '', issue: '', suggestion: '' }),
-      } as never, { advisoryMigration: true }),
+        singleSubscription: true,
+        evaluate: async (_, options) => {
+          tiers.push(options!.model!);
+          return JSON.stringify({ pass: true, rule: '', issue: '', suggestion: '' });
+        },
+      }, () => resolveToneGateOperatorConfig(config)),
     });
     await server.start();
     app = server.getApp();
@@ -179,6 +184,21 @@ describe('Tone-gate advisory migration E2E lifecycle (feature is alive)', () => 
     expect(resolveToneGateOperatorConfig(config).replayInput).toEqual({ enabled: true });
     expect(resolveToneGateOperatorConfig({ ...config, toneGate: { replayInput: { enabled: false } } }).replayInput)
       .toEqual({ enabled: false });
+  });
+
+  it('uses the stronger model at boot and rolls back on the same running server', async () => {
+    const before = config.toneGate;
+    tiers.length = 0;
+    try {
+      for (const enabled of [undefined, false]) {
+        config.toneGate = enabled === undefined ? {} : { strongCheck: { enabled } };
+        const result = await request(app).post('/telegram/reply/9061')
+          .set({ Authorization: `Bearer ${AUTH}` })
+          .send({ text: enabled === false ? 'The roses opened today.' : 'The tulips opened today.' });
+        expect(result.status).toBe(200);
+      }
+      expect(tiers).toEqual(['balanced', 'fast']);
+    } finally { config.toneGate = before; }
   });
 
   it('an explicit false rolls the migration back on the same live config (no deploy)', () => {
