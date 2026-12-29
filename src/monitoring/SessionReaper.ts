@@ -724,7 +724,11 @@ export class SessionReaper extends EventEmitter {
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => { void this.tick(); }, this.cfg.tickIntervalSec * 1000);
+    this.timer = setInterval(() => {
+      this.tick().catch((err) => {
+        console.warn(`[SessionReaper] tick failed, the next one runs as usual: ${err instanceof Error ? err.message : String(err)}`);
+      });
+    }, this.cfg.tickIntervalSec * 1000);
     if (typeof this.timer.unref === 'function') this.timer.unref();
   }
 
