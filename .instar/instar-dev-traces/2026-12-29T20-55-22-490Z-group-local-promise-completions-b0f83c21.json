@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "slug": "group-local-promise-completions",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T20:55:22.490Z",
+  "artifactPath": "upgrades/side-effects/group-local-promise-completions.md",
+  "artifactSha256": "24f88fdeba57b49e04280810077f1b7fe44c032868fe989d6a6751fc7d1e921c",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/config/ConfigDefaults.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/types.ts",
+    "src/data/feature-ladders.json",
+    "src/monitoring/BlockerLifecycleLedger.ts",
+    "src/monitoring/guardManifest.ts",
+    "src/scaffold/templates.ts",
+    "src/server/AgentServer.ts",
+    "tests/e2e/blocker-throughput-count-alive.test.ts",
+    "tests/integration/blocker-throughput-reconciliation.test.ts",
+    "tests/unit/BlockerLifecycleLedger.test.ts",
+    "tests/unit/BlockerLifecycleService-throughput.test.ts",
+    "tests/unit/ConfigDefaults.test.ts",
+    "tests/unit/PostUpdateMigrator-commitmentsGuidancePayload.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The existing local record already receives completion events. Updating only a newer completion in the same row handles replay without a second table or worker.",
+  "eli16Path": "upgrades/side-effects/local-promise-completions.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-local-promise-completions.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6ad81fd9dfa8137cc5e0562a2627171f918b01b474ccaa93b5fbcf4445b53e1b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T20:55:23.517Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

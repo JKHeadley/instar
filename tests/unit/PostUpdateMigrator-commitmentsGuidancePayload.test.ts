@@ -53,6 +53,16 @@ describe('PostUpdateMigrator — commitments guidance payload migration', () => 
     });
   }
 
+  it('explains the latest delivery rule once on fresh and upgraded agents', () => {
+    const rule = 'the count moves to the latest delivery time';
+    fs.writeFileSync(claudeMdPath, "# The Agent Carries the Loop\nDelivered commitments feed the existing blocker-lifecycle ledger's `deliverable-completion` count.");
+    for (let pass = 0; pass < 2; pass++) {
+      runClaudeMdMigration(newMigrator());
+      expect(fs.readFileSync(claudeMdPath, 'utf-8').split(rule)).toHaveLength(2);
+    }
+    expect(generateClaudeMd('test', 'TestAgent', 4042, false)).toContain(rule);
+  });
+
   it('rewrites the stale follow-up payload in an already-installed Commitments section and is idempotent', () => {
     fs.writeFileSync(claudeMdPath, `# CLAUDE.md
 

@@ -7086,13 +7086,9 @@ export interface MonitoringConfig {
   bootHealthBeacon?: {
     enabled?: boolean;
   };
-  /**
-   * Raw blocker lifecycle timing ledger. Observe-only and dev-gated: omission
-   * enables it on a development agent while keeping fleet agents dark.
-   */
+  /** Local blocker timing and completion counts. Enabled unless explicitly disabled. */
   blockerLifecycleLedger?: {
     enabled?: boolean;
-    dryRun?: boolean;
   };
   /**
    * DARK-FLAGGED (DEV_GATED_FEATURES idleThrottleSettleGate; CMT-1785 follow-up):

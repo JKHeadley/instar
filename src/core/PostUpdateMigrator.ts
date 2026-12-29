@@ -13731,6 +13731,14 @@ setTimeout(() => process.exit(0), 2000);
       patched = true;
       result.upgraded.push('CLAUDE.md: added deliverable completion throughput awareness');
     }
+    const ledgerGuide = `The local ledger counts each delivered commitment once by default. If I reopen and deliver it again, the count moves to the latest delivery time. Set \`monitoring.blockerLifecycleLedger.enabled\` to false and restart to turn recording off.`;
+    for (const lead of ["Delivered commitments feed the same measure-only ledger's", "Delivered commitments feed the existing blocker-lifecycle ledger's"]) {
+      if (content.includes(lead) && !content.includes(ledgerGuide)) {
+        content = content.replace(lead, ledgerGuide + ' ' + lead);
+        patched = true;
+        result.upgraded.push('CLAUDE.md updated the local completion counting rule');
+      }
+    }
 
     // Self-Unblock Before Escalating (docs/specs/self-unblock-before-escalating.md,
     // CMT-1519) — Agent Awareness Standard + Migration Parity item 3. The reflex

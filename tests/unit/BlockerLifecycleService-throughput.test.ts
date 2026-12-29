@@ -30,6 +30,16 @@ describe('BlockerLifecycleService deliverable throughput', () => {
     return { tracker, ledger, service };
   }
 
+  it('reports a degraded guard without stopping delivery when the ledger cannot open', () => {
+    const { tracker } = fixture(Date.now());
+    const unavailable = new BlockerLifecycleService(tracker, new BlockerLifecycleLedger({ dbPath: dirs[0] }), 'machine-b');
+    services.push(unavailable);
+    const c = tracker.record({ userRequest: 'finish a draft', agentResponse: 'drafting',
+      type: 'one-time-action', verificationMethod: 'manual' });
+    expect(tracker.deliver(c.id)).not.toBeNull();
+    expect(unavailable.guardStatus()).toMatchObject({ enabled: true, loadBearing: false, status: 'degraded' });
+  });
+
   it('counts the existing delivered event once and exposes a live non-zero summary', async () => {
     const now = Date.UTC(2026, 6, 21, 12);
     vi.useFakeTimers();

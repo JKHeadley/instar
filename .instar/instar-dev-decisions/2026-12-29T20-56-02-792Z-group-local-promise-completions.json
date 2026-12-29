@@ -1,0 +1,176 @@
+{
+  "ts": "2026-12-29T20:56:02.792Z",
+  "slug": "group-local-promise-completions",
+  "headCommit": "7103de212dcbd3cb892198d02b5e27916897865d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 10,
+  "loc": 51,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json",
+      "src/monitoring/BlockerLifecycleLedger.ts",
+      "src/monitoring/guardManifest.ts",
+      "src/scaffold/templates.ts",
+      "src/server/AgentServer.ts"
+    ],
+    "addedLines": 21,
+    "deletedLines": 30
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6ad81fd9dfa8137cc5e0562a2627171f918b01b474ccaa93b5fbcf4445b53e1b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The existing local record already receives completion events. Updating only a newer completion in the same row handles replay without a second table or worker.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T20-55-22-490Z-group-local-promise-completions-b0f83c21.json",
+      "hash": "46d7dfafe54c39281695cf9a7d918c204baf883d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-local-promise-completions.md",
+      "hash": "b5873f976c8c0a7e24878cda281ab84559f97340",
+      "stagedHash": "b5873f976c8c0a7e24878cda281ab84559f97340"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 165
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 187
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 181
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 187
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 97
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 165
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 110
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 291
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 4,
+        "baseBlob": "a2fd8e13311e3edfe84d9b1555d351d0da37ce42",
+        "stagedBlob": "fa49d69ef711e0292e4cfcefe4f90a5172c8c8c2"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 2,
+        "deleted": 5,
+        "baseBlob": "35c980f099409525d8773bff3d17aff0e0dc7e26",
+        "stagedBlob": "e77a10aadab2211e98789465edad47b0bc217f24"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "a660347d8fe30613ef00f74fb691c53da78ce9c5",
+        "stagedBlob": "9111f7a172592a6d71779b912101daf844512302"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 5,
+        "baseBlob": "1b70e2f60f83666b9d7b0346b627c03901a80838",
+        "stagedBlob": "7efa9677cc057d7a4ba458b7f4fe879918eb7170"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 1,
+        "deleted": 5,
+        "baseBlob": "e20f4dcee8dd9169dfdd87164e68d032d77d143f",
+        "stagedBlob": "e951cadf23b7a15966ba2f5c7845b543ff1b78d1"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "bda9a6a9170a0530bde7f64dbe888af1ea826066",
+        "stagedBlob": "12ff39cadfe15ac1ed130cf0a112acf1aafa0795"
+      },
+      {
+        "path": "src/monitoring/BlockerLifecycleLedger.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "86057b6359d80a23582b3ca7cf31d3305fd94853",
+        "stagedBlob": "f49e989f81e4cca3028d6ac5052974fed3ee239b"
+      },
+      {
+        "path": "src/monitoring/guardManifest.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "fbcfaed2c60304d8779857a2d86b93e4b9c58ba8",
+        "stagedBlob": "c5d0b71eb1f08ce332f6216d1689b10e7763f78f"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8eb58e1c7a637410fd67b0bd914d9e8fe503f80c",
+        "stagedBlob": "68d3569611b8051642691eb4feaa4449503757a2"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 3,
+        "deleted": 6,
+        "baseBlob": "e54bd520a76263ef028394c2d92307963792e331",
+        "stagedBlob": "ba900db3fb9aea40ddbb537e29affe0230053dd9"
+      }
+    ]
+  }
+}
