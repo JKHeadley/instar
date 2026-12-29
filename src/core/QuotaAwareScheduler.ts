@@ -402,13 +402,15 @@ export type RefreshFn = (opts: {
  * answering (or at its ready prompt) after a settle window. Wraps
  * `checkResumedSession` (resumedSessionCheck.ts) in production.
  */
-export type ResumeCheckFn = (sessionName: string) => Promise<{ ok: true; evidence: string } | { ok: false; detail: string }>;
+export type ResumeCheckFn = (sessionName: string) => Promise<{ ok: true; evidence: string } | { ok: false; detail: string; reading?: string }>;
 
 /** The move happened, but the conversation could not be carried to the new account. */
 export const SWAPPED_WITHOUT_CONVERSATION = 'swapped-without-conversation';
 /** swap-verify-resume: the honest outcomes when a resumed session did not come up. */
 export const RESUME_FAILED_RESTORED_OLD_ACCOUNT = 'resume-failed-restored-old-account';
 export const RESUME_FAILED_STARTED_FRESH = 'resume-failed-started-fresh';
+/** The first resume did not come up, a second one on the same account did: moved, conversation kept. */
+export const RESUME_SECOND_TRY_KEPT = 'resume-second-try-kept';
 export const RESUME_FAILED_NOT_RESTORED = 'resume-failed-not-restored';
 /** A live session took over the name or conversation before the restore; it was left alone. */
 export const RESUME_FAILED_SUPERSEDED = 'resume-failed-superseded';
@@ -841,13 +843,15 @@ export class QuotaAwareScheduler {
       const verdict = await this.runResumeCheck(newName);
       if (!verdict.ok) {
         this.cfg.logger?.warn(
-          `[QuotaAwareScheduler] ${sessionName}: resumed on ${actualId} but the session did not come up (${verdict.detail}) — restoring it`,
+          `[QuotaAwareScheduler] ${sessionName}: resumed on ${actualId} but the session did not come up (${verdict.detail}${verdict.reading ? `; read again at once: ${verdict.reading}` : ''}) — restoring it`,
         );
         const restored = await this.restoreAfterFailedResume({
           sessionName: newName, exhaustedAccountId, failedAccountId: actualId, framework, detail: verdict.detail, nowMs,
+          conversationThere: typeof refreshOutcome === 'object' && refreshOutcome.conversationCarried === true,
         });
         if (!isProactive && !isManual && !isRepair) {
-          this.cfg.antiThrash?.onReactiveFailed?.({ session: sessionName, from: exhaustedAccountId, to: actualId, errorClass: restored.reason, nowMs });
+          if (restored.swapped) this.cfg.antiThrash?.onReactiveExecuted?.({ session: sessionName, from: exhaustedAccountId, to: restored.toAccountId ?? actualId, nowMs });
+          else this.cfg.antiThrash?.onReactiveFailed?.({ session: sessionName, from: exhaustedAccountId, to: actualId, errorClass: restored.reason, nowMs });
         }
         return restored;
       }
@@ -869,7 +873,7 @@ export class QuotaAwareScheduler {
     };
   }
 
-  private async runResumeCheck(sessionName: string): Promise<{ ok: true; evidence: string } | { ok: false; detail: string }> {
+  private async runResumeCheck(sessionName: string): Promise<{ ok: true; evidence: string } | { ok: false; detail: string; reading?: string }> {
     try {
       return await this.cfg.checkResumed!(sessionName);
     } catch (err) {
@@ -879,11 +883,13 @@ export class QuotaAwareScheduler {
   }
 
   /**
-   * swap-verify-resume: the resumed session did not come up. Restart it ONCE:
-   * on the old account with `--resume` when that account is still eligible
-   * (locally usable, no owner re-login, below the soft threshold), else fresh
-   * (no `--resume`) on the best eligible account. The restart is checked the
-   * same way; the result is never `swapped: true`.
+   * swap-verify-resume: the resumed session did not come up. Restart it on the
+   * old account with `--resume` when that account is still eligible (locally
+   * usable, no owner re-login, below the soft threshold). Else, when the
+   * conversation lies in the account that just failed, resume it there ONE more
+   * time; only when that fails too, start fresh (no `--resume`) on the best
+   * eligible account. Every restart is checked the same way. Only a kept second
+   * try is `swapped: true`: the session then runs where the move wanted it.
    */
   private async restoreAfterFailedResume(a: {
     sessionName: string;
@@ -892,6 +898,8 @@ export class QuotaAwareScheduler {
     framework: SubscriptionFramework;
     detail: string;
     nowMs: number;
+    /** The conversation file was seen in the failed account. */
+    conversationThere: boolean;
   }): Promise<SwapResult> {
     const nowMs = a.nowMs;
     const accounts = this.cfg.listAccounts();
@@ -901,6 +909,20 @@ export class QuotaAwareScheduler {
     // it is not a new placement, so the exclusion gate applies only to a fresh target.
     const { placementExcluded: _gate, ...sourceOpts } = opts;
     const oldEligible = !!source && !requiresOwnerRelogin(source) && selectAccount([source], sourceOpts) !== null;
+    const superseded = (detail: string): SwapResult => {
+      this.cfg.logger?.warn(`[QuotaAwareScheduler] ${a.sessionName}: resume failed (${detail}); a live session already took over, left running, nothing restarted`);
+      return { swapped: false, toAccountId: null, reason: RESUME_FAILED_SUPERSEDED, resumeCheck: `${detail}; restore: superseded` };
+    };
+    const failed = !oldEligible && a.conversationThere ? accounts.find((x) => x.id === a.failedAccountId) : undefined;
+    if (failed && !requiresOwnerRelogin(failed)) {
+      const again = await this.resumeSecondTry(a.sessionName, failed);
+      if ('evidence' in again) {
+        this.cfg.logger?.log(`[QuotaAwareScheduler] ${a.sessionName}: resumed on ${again.accountId} at the second try, conversation kept (first: ${a.detail})`);
+        return { swapped: true, toAccountId: again.accountId, reason: RESUME_SECOND_TRY_KEPT, resumeCheck: `${a.detail}; second try: ${again.evidence}` };
+      }
+      if (again.why === 'superseded') return superseded(a.detail);
+      a = { ...a, sessionName: again.sessionName, detail: `${a.detail}; second try: ${again.why}` };
+    }
     const target = oldEligible ? source! : selectAccount(accounts, opts, a.exhaustedAccountId);
     const notRestored = (why: string): SwapResult => {
       this.cfg.logger?.warn(`[QuotaAwareScheduler] ${a.sessionName}: resume failed and the session was NOT restarted (${why})`);
@@ -924,10 +946,7 @@ export class QuotaAwareScheduler {
       return notRestored(`restart-threw: ${err instanceof Error ? err.message : String(err)}`);
     }
     const ok = typeof out === 'boolean' ? out : out.ok;
-    if (!ok && typeof out === 'object' && out.code === 'superseded') {
-      this.cfg.logger?.warn(`[QuotaAwareScheduler] ${a.sessionName}: resume failed (${a.detail}); a live session already took over, left running, nothing restarted`);
-      return { swapped: false, toAccountId: null, reason: RESUME_FAILED_SUPERSEDED, resumeCheck: `${a.detail}; restore: superseded` };
-    }
+    if (!ok && typeof out === 'object' && out.code === 'superseded') return superseded(a.detail);
     if (!ok) return notRestored(typeof out === 'object' && out.code ? out.code : 'restart-failed');
     const name = (typeof out === 'object' && out.newSessionName) || a.sessionName;
     const usedId = (typeof out === 'object' && out.accountId) || target.id;
@@ -936,5 +955,25 @@ export class QuotaAwareScheduler {
     const reason = fresh ? RESUME_FAILED_STARTED_FRESH : RESUME_FAILED_RESTORED_OLD_ACCOUNT;
     this.cfg.logger?.log(`[QuotaAwareScheduler] ${a.sessionName}: resume failed (${a.detail}); ${fresh ? `started fresh on ${usedId}` : `restored on ${usedId}`}`);
     return { swapped: false, toAccountId: usedId, reason, resumeCheck: `${a.detail}; restore: ${check.evidence}` };
+  }
+
+  /** Resume the conversation once more on the account whose first resume did not come up. Called once per move. */
+  private async resumeSecondTry(sessionName: string, account: SubscriptionAccount): Promise<
+    { accountId: string; evidence: string } | { sessionName: string; why: string }
+  > {
+    try {
+      const out = await this.cfg.refreshFn({
+        sessionName, reason: `resume-second-try: ${account.id}`, configHome: account.configHome, accountId: account.id,
+        callerClass: 'recovery', restore: true,
+      });
+      const said: Exclude<typeof out, boolean> = typeof out === 'boolean' ? { ok: out } : out;
+      if (!said.ok) return { sessionName, why: said.code ?? 'restart-failed' };
+      const name = said.newSessionName || sessionName;
+      const check = await this.runResumeCheck(name);
+      return check.ok ? { accountId: said.accountId || account.id, evidence: check.evidence } : { sessionName: name, why: check.detail };
+    } catch (err) {
+      // @silent-fallback-ok: a second try that could not start is named in the result, and the fresh start follows as before
+      return { sessionName, why: `restart-threw: ${err instanceof Error ? err.message : String(err)}` };
+    }
   }
 }

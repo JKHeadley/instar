@@ -13,6 +13,7 @@ import {
   RESUME_FAILED_RESTORED_OLD_ACCOUNT,
   RESUME_FAILED_STARTED_FRESH,
   RESUME_FAILED_SUPERSEDED,
+  RESUME_SECOND_TRY_KEPT,
   type ResumeCheckFn,
 } from '../../src/core/QuotaAwareScheduler.js';
 import { checkResumedSession } from '../../src/core/resumedSessionCheck.js';
@@ -44,7 +45,7 @@ type RefreshCall = { sessionName: string; accountId: string; configHome: string;
 function sched(opts: {
   accounts: SubscriptionAccount[];
   checks: Array<{ ok: true; evidence: string } | { ok: false; detail: string }>;
-  refresh?: (o: RefreshCall) => Promise<boolean | { ok: boolean; code?: string; newSessionName?: string }>;
+  refresh?: (o: RefreshCall) => Promise<boolean | { ok: boolean; code?: string; newSessionName?: string; conversationCarried?: boolean }>;
   onReactiveFailed?: (a: unknown) => void;
   onReactiveExecuted?: (a: unknown) => void;
 }) {
@@ -121,6 +122,46 @@ describe('swap-verify-resume — QuotaAwareScheduler', () => {
     expect(calls[1]).toMatchObject({ accountId: 'b', restore: true, fresh: true });
     expect(executed).not.toHaveBeenCalled();
     expect(failed).toHaveBeenCalledWith(expect.objectContaining({ session: 'sess-1', from: 'a', to: 'b', errorClass: RESUME_FAILED_STARTED_FRESH }));
+  });
+
+  // The account left is full and the conversation file was seen in the new one.
+  const there = { accounts: [acct('a', 96), acct('b', 20)], refresh: async () => ({ ok: true, conversationCarried: true }) };
+  const move = { sessionName: 'sess-1', exhaustedAccountId: 'a', nowMs: NOW };
+
+  it('old account full, conversation in the new one → a second resume there keeps it, no fresh start', async () => {
+    const failed = vi.fn();
+    const executed = vi.fn();
+    const { s, calls } = sched({
+      ...there, checks: [{ ok: false, detail: 'exited' }, { ok: true, evidence: 'ready-prompt' }],
+      onReactiveFailed: failed, onReactiveExecuted: executed,
+    });
+    expect(await s.onQuotaPressure(move)).toEqual({
+      swapped: true, toAccountId: 'b', reason: RESUME_SECOND_TRY_KEPT, resumeCheck: 'exited; second try: ready-prompt',
+    });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toMatchObject({ accountId: 'b', configHome: '/h/.claude-b', restore: true, callerClass: 'recovery' });
+    expect(calls[1].fresh).toBeUndefined();
+    expect(executed).toHaveBeenCalledTimes(1);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('the second resume fails too → one fresh start, then no more', async () => {
+    const { s, calls } = sched({
+      ...there, checks: [{ ok: false, detail: 'exited' }, { ok: false, detail: 'never-ready' }, { ok: false, detail: 'exited' }],
+    });
+    const r = await s.onQuotaPressure(move);
+    expect(r).toMatchObject({ swapped: false, reason: RESUME_FAILED_NOT_RESTORED });
+    expect(r.resumeCheck).toContain('exited; second try: never-ready');
+    expect(calls.map((c) => c.fresh === true)).toEqual([false, false, true]);
+  });
+
+  it('a live session takes over before the second resume → nothing else is started', async () => {
+    const { s, calls } = sched({
+      ...there, checks: [{ ok: false, detail: 'exited' }],
+      refresh: async (o) => (o.restore ? { ok: false, code: 'superseded' } : { ok: true, conversationCarried: true }),
+    });
+    expect((await s.onQuotaPressure(move)).reason).toBe(RESUME_FAILED_SUPERSEDED);
+    expect(calls).toHaveLength(2);
   });
 
   it('restore itself fails → resume-failed-not-restored, never success', async () => {
@@ -216,7 +257,33 @@ describe('swap-verify-resume — checkResumedSession', () => {
       { ...c, settleMs: 45_000, maxWaitMs: 90_000, pollMs: 3_000 },
     );
     expect(v).toEqual({ ok: false, detail: 'exited' });
+    expect(c.now()).toBe(22_000); // first seen ended at 21 s, and still at the two looks after it
   });
+
+  it('not alive three times within about a second → exited, with the words of the last look', async () => {
+    const c = clock();
+    const looks: number[] = [];
+    const v = await checkResumedSession(
+      { alive: async () => { looks.push(c.now()); return false; }, pane: () => null, ended: async () => `pane ended with status 1 at ${c.now()}` }, c,
+    );
+    expect(v).toEqual({ ok: false, detail: 'exited', reading: 'pane ended with status 1 at 1000' });
+    expect(looks).toEqual([0, 500, 1000]);
+    const { s, calls } = sched({ accounts: [acct('a', 96), acct('b', 20)], checks: [v, { ok: true, evidence: 'ready-prompt' }], refresh: async () => ({ ok: true, conversationCarried: true }) });
+    expect((await s.onQuotaPressure({ sessionName: 'sess-1', exhaustedAccountId: 'a', nowMs: NOW })).reason).toBe(RESUME_SECOND_TRY_KEPT);
+    expect(calls).toHaveLength(2);
+  });
+
+  it.each([[[false, true]], [[false, false, true]], [[false, 'indeterminate']]] as Array<[Array<boolean | 'indeterminate'>]>)(
+    'only slow to appear (%j, then alive and ready) → ok, not called ended', async (first) => {
+      const looks = [...first];
+      const ended = vi.fn(async () => 'pane open');
+      const v = await checkResumedSession({ alive: async () => looks.shift() ?? true, pane: () => READY, ended }, clock());
+      expect(v).toEqual({ ok: true, evidence: 'ready-prompt' });
+      expect(ended).not.toHaveBeenCalled();
+      const { s, calls } = sched({ accounts: [acct('a', 96), acct('b', 20)], checks: [v], refresh: async () => ({ ok: true, conversationCarried: true }) });
+      expect((await s.onQuotaPressure({ sessionName: 'sess-1', exhaustedAccountId: 'a', nowMs: NOW })).reason).toBe('swapped-and-resumed');
+      expect(calls).toHaveLength(1); // no second start beside the first
+    });
 
   it('alive but never ready within the bound → never-ready (bounded)', async () => {
     const c = clock();
@@ -254,7 +321,7 @@ describe('swap-verify-resume — SessionRefresh.restoreAfterFailedResume', () =>
       respawner,
       ...(opts.unbound ? { unboundRespawner: unboundRespawner as never } : {}),
     });
-    return { refresh, respawner, unboundRespawner, topicResumeMap, sessionManager };
+    return { refresh, respawner, unboundRespawner, topicResumeMap, sessionManager, records: opts.records };
   }
 
   it('restarts a dead topic session (no running record) fresh: resume entry dropped, respawned on the given account', async () => {
@@ -270,6 +337,19 @@ describe('swap-verify-resume — SessionRefresh.restoreAfterFailedResume', () =>
     const d = deps({ topicId: 42, records: [{ id: 's1', tmuxSession: 'echo-x', status: 'running', startedAt: '2026-12-11T08:00:00Z' }] });
     await d.refresh.restoreAfterFailedResume({ sessionName: 'echo-x', configHome: '/h/b', accountId: 'b', fresh: true });
     expect(d.sessionManager.killSession).toHaveBeenCalledWith('s1');
+  });
+
+  it('a second resume that hangs is its own session, not a successor: the fresh start after it stops it', async () => {
+    const d = deps({ topicId: 42, alive: () => true, records: [{ id: 's0', tmuxSession: 'echo-x', status: 'failed', claudeSessionId: 'c-1', startedAt: '2026-12-11T07:00:00Z' }] });
+    d.respawner.mockImplementation(async (name: string) => {
+      d.records.splice(0, d.records.length, { id: `s${d.respawner.mock.calls.length}`, tmuxSession: name, status: 'running', claudeSessionId: 'c-1', startedAt: '2026-12-11T08:00:00Z' });
+      return name;
+    });
+    const again = { sessionName: 'echo-x', configHome: '/h/b', accountId: 'b' };
+    expect((await d.refresh.restoreAfterFailedResume(again)).ok).toBe(true);
+    expect((await d.refresh.restoreAfterFailedResume({ ...again, fresh: true })).ok).toBe(true);
+    expect(d.sessionManager.killSession).toHaveBeenCalledWith('s1');
+    expect(d.respawner).toHaveBeenCalledTimes(2);
   });
 
   it('a live successor under the same name → superseded: nothing stopped, nothing respawned', async () => {
@@ -301,12 +381,12 @@ describe('swap-verify-resume — SessionRefresh.restoreAfterFailedResume', () =>
 });
 
 describe('the move route outlasts the resume check (review HARM: generic 30 s cut-off 408d every Claude move)', () => {
-  it('POST /subscription-pool/swap gets a timeout covering two checks plus respawn', async () => {
+  it('POST /subscription-pool/swap gets a timeout covering three checks plus respawn', async () => {
     const { buildRequestTimeoutOverrides, resolveRequestTimeout, SUBSCRIPTION_SWAP_ROUTE_MS } = await import('../../src/server/middleware.js');
     const { RESUME_CHECK_MAX_WAIT_MS } = await import('../../src/core/resumedSessionCheck.js');
     const o = buildRequestTimeoutOverrides();
     expect(o['/subscription-pool/swap']).toBe(SUBSCRIPTION_SWAP_ROUTE_MS);
-    expect(SUBSCRIPTION_SWAP_ROUTE_MS).toBeGreaterThan(2 * RESUME_CHECK_MAX_WAIT_MS);
+    expect(SUBSCRIPTION_SWAP_ROUTE_MS).toBeGreaterThan(3 * RESUME_CHECK_MAX_WAIT_MS);
     expect(resolveRequestTimeout('/subscription-pool/swap', 30_000, o, 'POST')).toBe(SUBSCRIPTION_SWAP_ROUTE_MS);
   });
   it('a sibling route keeps the default', async () => {

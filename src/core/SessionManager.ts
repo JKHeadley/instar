@@ -8204,6 +8204,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return this.isSessionAliveAsync(tmuxSession);
   }
 
+  /** One look of its own at a session another check called ended, in words for a log line. Decides nothing. */
+  async describeSessionEnd(tmuxSession: string): Promise<string> {
+    const look = await this.tmuxExecAsync(['display-message', '-t', `=${tmuxSession}:`, '-p', '#{pane_dead}||#{pane_dead_status}||#{pane_dead_signal}||#{pane_current_command}']);
+    if (look.state === 'indeterminate') return 'tmux did not answer';
+    const [dead, status, signal, command] = look.state === 'success' ? look.stdout.trim().split('||') : [];
+    if (dead === '1') return signal ? `pane ended by signal ${signal}` : `pane ended with status ${status || 'unknown'}`;
+    return dead === '0' ? `pane open, running ${command || 'an unnamed program'}` : 'session absent';
+  }
+
   /** The tri-state check whatever `asyncHotPath` says, for a caller that ends sessions on `false`. */
   isSessionAliveTriState(tmuxSession: string): Promise<boolean | 'indeterminate'> {
     return this.isSessionAliveAsync(tmuxSession, true);
@@ -12031,10 +12040,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
         ? () => this.assertTelegramBootstrapAudience(session, tmuxSession, memoryPlaceInput.telegramTopicId!, memoryPlaceInput)
         : undefined;
       const injectOptions = assertBootstrapAudience ? { ...options, assertBootstrapAudience } : options;
+      // Only the resume of an account move (its caller names the login): its text is our own. An ordinary start's
+      // text is a person's message and must still reach the session, whichever start that is.
+      const startedFor = options?.configHome && options.resumeSessionId ? { startedFor: session.id } : {};
       const injection = this.handleReadyAndInject(tmuxSession, name, effectiveInitialMessage, readyTimeout,
         framework === CODEX_CLI_FRAMEWORK && pinnedAccount && options?.resumeSessionId
-          ? { ...injectOptions, strictCodexResume: true }
-          : injectOptions);
+          ? { ...injectOptions, strictCodexResume: true, ...startedFor }
+          : { ...injectOptions, ...startedFor });
       if (options?.awaitInitialInjection) {
         await injection;
       } else injection.catch((err) => {
@@ -12114,14 +12126,24 @@ rm()  { "${shimRunner}" rm  "$@"; }
       avoidAccountId?: string;
       /** An automatic account move must not discard its saved conversation. */
       strictCodexResume?: boolean;
+      /** The record this resume of an account move belongs to: a later start under the same name has its own wait and text. */
+      startedFor?: string;
       assertBootstrapAudience?: () => void;
     },
   ): Promise<void> {
+    const replaced = (): boolean => {
+      const holders = options?.startedFor ? this.state.listSessions({ status: 'running' }).filter(s => s.tmuxSession === tmuxSession) : [];
+      if (holders.length === 0 || holders.some(s => s.id === options?.startedFor)) return false;
+      console.log(`[SessionManager] "${tmuxSession}" was started again meanwhile; the wait of the earlier start ends without typing or stopping anything.`);
+      return true;
+    };
     const ready = await this.waitForClaudeReadyWithRetry(tmuxSession, readyTimeout);
+    if (replaced()) return;
     options?.assertBootstrapAudience?.();
     if (ready) {
       const stabilizationMs = options?.resumeSessionId ? 5000 : 1000;
       await new Promise(r => setTimeout(r, stabilizationMs));
+      if (replaced()) return;
       // The pane can change during the settle wait (a dialog can open after the prompt
       // first painted). Require the prompt again, read from one capture, before queueing;
       // the write itself checks once more (promptGate).
