@@ -12,7 +12,7 @@ import { machineNames } from './home-model.js';
 // parameter: each needs an action in the page. Only the media types in chats-model.js VIEWABLE_TYPES
 // become a viewable blob:; everything else is a download.
 
-import { exactId, reactionState, forwardDestinations, replyPreview } from './chat-message-actions.js';
+import { exactId, reactionState, forwardDestinations, markedPart, replyPreview } from './chat-message-actions.js';
 import { el, setKids, sheet, closeSheet, askPin, cardProofHeaders, forgetOperatorSession, operatorSession } from './ui.js';
 import { frontCouldNotReach } from './net-state.js';
 import { savedChats, savedPage, savedThread, savedWords, savedPosition, restorePosition } from './saved-chats.js';
@@ -73,6 +73,7 @@ const lateIn = r => (r.ok && Number(r.data?.pool?.readAgainMs)) || 0;
 const LATE_READS = 10;
 const bearer = () => { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; } };
 const now = () => Date.now();
+const QUOTE_SHOWN_MS = 5 * 60_000; // a quote nobody could confirm again for this long is no longer shown
 
 // Project apps (docs/specs/project-apps.md §3.5): the projects read behind the conversation's app
 // strip, kept for 30 s and shared by every conversation opened meanwhile. A failed read is no strip.
@@ -102,6 +103,9 @@ export function renderChats(main, ctx = {}) {
   page.start();
   return page;
 }
+
+/** The words an answer is about: the marked part, or the whole message. */
+const quotedText = ({ text, range }) => range ? text.slice(range.start, range.start + range.length) : text;
 
 class ChatsPage {
   constructor(main, ctx) {
@@ -1393,6 +1397,7 @@ class ChatsPage {
     v.sourceNotice = el('div', { class: 'card-line chat-source-target', role: 'status', hidden: !sourceTarget }, v.sourceText, v.sourceMore);
     v.nodes = new Map();
     v.replyPreviews = new Map();
+    v.replyAsked = new Map(); // answer -> when its quote was last asked for; until then it is loading
     v.pinBar = this.pinBar(v);
     v.appStrip = el('div', { class: 'chat-appstrip', hidden: true });
     v.cardSlot = el('div', { hidden: true });
@@ -1810,28 +1815,38 @@ class ChatsPage {
 
   async refreshReplyPreviews(v) {
     if (!v.live || v.ref.kind !== 'app' || v.replyPreviewBusy) return;
-    const ids = v.list.filter(b => b.reply && exactId(b.eventId)).slice(-50).map(b => b.eventId);
-    if (!ids.length || (v.replyPreviewAt && now() - v.replyPreviewAt < 30_000)) return;
+    const replies = v.list.filter(b => b.reply && exactId(b.eventId)).map(b => b.eventId);
+    let expired = false;
+    for (const [id, at] of v.replyAsked) if (now() - at > QUOTE_SHOWN_MS) { v.replyAsked.delete(id); expired = v.replyPreviews.delete(id) || expired; }
+    if (expired) this.paintBubbles(v);
+    // At most 50 at a time: first what was never asked, then what was asked longest ago, so every quote on the page has its turn.
+    const unasked = replies.filter(id => !v.replyAsked.has(id));
+    const ids = unasked.length ? unasked.slice(-50) : replies.sort((a, b) => v.replyAsked.get(a) - v.replyAsked.get(b)).slice(0, 50);
+    if (!ids.length || (!unasked.length && v.replyPreviewAt && now() - v.replyPreviewAt < 30_000)) return;
     v.replyPreviewBusy = true;
     v.replyPreviewAt = now();
-    v.replyPreviews.clear();
-    this.paintBubbles(v);
     const query = new URLSearchParams(ids.map(id => ['eventId', id]));
     const record = this.device.record;
     const current = () => v.live && record && this.sameActionDevice(record, this.device.record);
+    const shown = new Map();
     try {
       this.spent();
       const response = await this.call('GET', this.sendPath(v.ref) + '/reply-previews?' + query, {}, current);
-      if (!current() || !response.ok || response.data?.conversationKey !== v.ref.id || !Array.isArray(response.data.messages)) return;
+      if (!current()) return;
+      if (!response.ok || response.data?.conversationKey !== v.ref.id || !Array.isArray(response.data.messages)) return;
       const requested = new Set(ids);
       for (const row of response.data.messages) {
         if (!requested.has(row?.eventId)) continue;
         const preview = replyPreview(row.reply);
-        if (preview?.state === 'available') v.replyPreviews.set(row.eventId, preview);
+        if (preview?.state === 'available') shown.set(row.eventId, preview);
       }
-      this.paintBubbles(v);
-    } finally {
+    } catch { /* @silent-fallback-ok — a lost read shows the quotes it asked for as unavailable; the next turn asks again */ } finally {
       v.replyPreviewBusy = false;
+      // What was shown stays until the read is over, so quotes do not flicker. Whatever it did not name goes, also after a failed one.
+      if (current()) {
+        for (const id of ids) { v.replyAsked.set(id, now()); if (shown.has(id)) v.replyPreviews.set(id, shown.get(id)); else v.replyPreviews.delete(id); }
+        this.paintBubbles(v);
+      }
     }
   }
 
@@ -1862,7 +1877,7 @@ class ChatsPage {
         }
         prev = line;
       }
-      const sig = JSON.stringify([b.text, b.delivery && b.delivery.label, b.mark && b.mark.label, b.originLine, b.attachments.length, b.who, b.reply, v.replyPreviews.get(b.eventId), b.reaction, b.forwarded, this.isPinned(v, b), this.actionsFor(v, b)]);
+      const sig = JSON.stringify([b.text, b.delivery && b.delivery.label, b.mark && b.mark.label, b.originLine, b.attachments.length, b.who, b.reply, v.replyPreviews.get(b.eventId), v.replyAsked.has(b.eventId), b.heldReply?.requestId, b.reaction, b.forwarded, this.isPinned(v, b), this.actionsFor(v, b)]);
       let n = v.nodes.get(b.id);
       if (!n || n.dataset.sig !== sig) {
         const fresh = this.bubbleNode(v, b);
@@ -1895,7 +1910,7 @@ class ChatsPage {
     const pinId = this.canPin(v) ? pinIdOf(v.ref.kind, b) : null;
     if (this.isPinned(v, b)) meta.push(el('span', { class: 'chat-pinned-mark', text: 'Pinned' }));
     const actions = this.actionsFor(v, b);
-    const preview = b.reply && v.replyPreviews.get(b.eventId);
+    const preview = b.reply && (b.localQuote ? (b.reply.preview ? b.reply : null) : v.replyPreviews.get(b.eventId));
     if (actions?.emoji.length && b.reaction?.emoji) meta.push(el('span', { text: b.reaction.emoji, 'aria-label': `Your reaction: ${b.reaction.emoji}` }));
     if (pinId || actions?.reply || actions?.emoji.length || this.forwardChoices(v, b, actions).length) {
       const more = el('button', { class: 'btn-quiet chat-msg-menu', type: 'button', text: '⋯', 'aria-label': 'Message options' });
@@ -1906,11 +1921,22 @@ class ChatsPage {
       b.who ? el('div', { class: 'chat-who', text: b.who }) : null,
       b.forwarded ? el('p', { class: 'chat-muted', text: 'Forwarded message' }) : null,
       preview ? el('blockquote', { class: 'chat-reply-preview', text: [preview.senderName, preview.preview].filter(Boolean).join(' · ') })
-        : b.reply ? el('p', { class: 'chat-muted', text: 'Original message unavailable' }) : null,
+        : b.reply ? el('p', { class: 'chat-muted', text: b.localQuote ? 'Reply to an earlier message' : b.reply.state === 'available' && !v.replyAsked.has(b.eventId) ? 'Loading the quoted message…' : 'Original message unavailable' }) : null,
+      preview?.unproven ? el('p', { class: 'chat-muted', text: 'This quote couldn’t be confirmed.' }) : null,
       b.text ? messageTextNode(b.text) : null,
       b.attachments.length ? el('div', { class: 'chat-files' }, b.attachments.map((a) => this.attachmentNode(v, a))) : null,
       b.originLine ? el('div', { class: 'chat-origin-line', text: b.originLine }) : null,
-      el('div', { class: 'chat-meta' }, meta));
+      el('div', { class: 'chat-meta' }, meta), b.heldReply ? this.editWithoutQuote(b.heldReply) : null);
+  }
+  /** The way on when an answer was refused: its text, back in the field of this conversation. */
+  editWithoutQuote(entry) {
+    const edit = el('button', { class: 'btn-quiet', type: 'button', text: 'Edit without the quote' });
+    edit.addEventListener('click', () => this.useSavedText(entry, () => {
+      // The files of a saved message lie only in its saved copy, so that copy stays.
+      if (entry.files?.length) { this.view.statusLine.textContent = 'The files of this message are still under Saved messages.'; return; }
+      void this.outbox.remove(entry).catch(() => { if (this.live && this.view?.live) this.view.statusLine.textContent = 'The saved copy could not be removed. It is still under Saved messages.'; });
+    }));
+    return edit;
   }
 
   // ── pinned messages (docs/specs/conversation-pinned-messages.md) ──
@@ -1991,6 +2017,20 @@ class ChatsPage {
     return row?.actionsReadAt && now() - row.actionsReadAt < 45_000 ? row.messageActions : null;
   }
 
+  /** The message in a field where words can be marked; nothing marked answers the whole message. */
+  partSheet(v, bubble) {
+    const field = el('textarea', { class: 'chat-part-text', readonly: true, 'aria-label': 'Message' });
+    field.value = bubble.text;
+    const go = el('button', { class: 'btn-primary', type: 'button', text: 'Reply to whole message' });
+    const marked = () => markedPart(bubble.text, field.selectionStart, field.selectionEnd);
+    const show = () => { go.textContent = marked() ? 'Reply to marked words' : 'Reply to whole message'; };
+    for (const name of ['select', 'keyup', 'pointerup', 'touchend']) field.addEventListener(name, show);
+    go.addEventListener('click', () => { const part = marked(); closeSheet(); v.selectReply?.(bubble, part); });
+    sheet({ title: 'Reply to a part' }, el('p', { text: 'Mark the words you mean.' }), field, go);
+    field.setSelectionRange(0, 0);
+    show();
+  }
+
   messageMenu(v, messageId, bubble) {
     const actions = this.actionsFor(v, bubble);
     const options = [];
@@ -1998,6 +2038,12 @@ class ChatsPage {
       const reply = el('button', { class: 'btn-primary', type: 'button', text: 'Reply' });
       reply.addEventListener('click', () => { closeSheet(); v.selectReply?.(bubble); });
       options.push(reply);
+      // A text field shows a carriage return as nothing: the places would not fit the message.
+      if (actions.replyPart && bubble.text.trim().length > 1 && !bubble.text.includes('\r')) {
+        const part = el('button', { class: 'btn-quiet', type: 'button', text: 'Reply to a part' });
+        part.addEventListener('click', () => this.partSheet(v, bubble));
+        options.push(part);
+      }
     }
     if (actions?.emoji.length) {
       const react = el('button', { class: 'btn-quiet', type: 'button', text: 'React' });
@@ -2427,11 +2473,14 @@ class ChatsPage {
     const quoteText = el('span', {});
     const clearQuote = el('button', { class: 'btn-quiet', type: 'button', text: 'Remove quote' });
     quote.append(quoteText, clearQuote);
-    v.selectReply = (bubble) => {
-      v.replyTo = bubble;
+    v.selectReply = (bubble, range = null) => {
+      // A refused answer that waits for a retry is over once its quote is taken away: the text can go as a new message.
+      if (waiting?.held && !bubble) { waiting = null; retry = false; }
+      v.replyTo = bubble && range ? { ...bubble, range } : bubble;
       quote.hidden = !bubble;
-      quoteText.textContent = bubble ? `Replying to: ${bubble.text.slice(0, 180) || 'Message'}` : '';
+      quoteText.textContent = bubble ? `Replying to: ${quotedText(v.replyTo).slice(0, 180) || 'Message'}` : '';
       if (bubble) text.focus();
+      refresh();
     };
     clearQuote.addEventListener('click', () => v.selectReply(null));
     v.textInput = text;
@@ -2457,7 +2506,7 @@ class ChatsPage {
     };
     v.refreshQuestion = () => {
       if (!waiting) { refresh(); return; }
-      const { id, plan, original, files } = waiting;
+      const { id, plan, original, files, quoted } = waiting;
       const accepted = this.pendingSnapshot?.accepted;
       if (id && accepted?.entry.requestId === id && accepted.entry.ref === refString(v.ref)) waiting.data = accepted.data;
       const saved = this.pendingSnapshot?.entries.find(e => e.requestId === id);
@@ -2473,7 +2522,7 @@ class ChatsPage {
         waiting = null;
         retry = false;
         const unchanged = original === text.value && files.length === v.files.length && files.every((file, i) => v.files[i] === file);
-        if (unchanged) { text.value = ''; v.files = []; addFiles([]); }
+        if (unchanged) { text.value = ''; v.files = []; addFiles([]); if (v.replyTo === quoted) v.selectReply(null); }
         if (handled) { refresh(); return; }
         v.statusLine.textContent = 'Reply delivered.';
         if (unchanged && this.live && v.live && this.view === v && this.listView === 'inbox' &&
@@ -2533,12 +2582,7 @@ class ChatsPage {
       const body = originalText.trim();
       const files = v.files.slice();
       if (!body && !files.length) return;
-      // Quoted sends are not carried by the durable outbox yet (decision A, PR 3881): the Reply
-      // action stays dormant behind its capability, and a quote that is somehow selected keeps the draft.
-      if (v.replyTo) {
-        v.statusLine.textContent = 'Quoted reply is unavailable. You can keep your draft or remove the quote.';
-        return;
-      }
+      const quoted = v.replyTo || null;
       v.admitting = true; refresh();
       try {
         if (body && detectCredentialShape(body).detected) {
@@ -2546,15 +2590,16 @@ class ChatsPage {
           if (choice === 'drop') { location.hash = '#/people/secrets'; return; }
           if (choice !== 'send') return;
         }
-        const saved = await this.send(v, body, files, progress, box);
+        const saved = await this.send(v, body, files, quoted);
         if (!saved) return;
         if (plan) {
-          waiting = { plan, original: originalText, files, id: saved.entry?.requestId, data: saved.direct,
+          waiting = { plan, original: originalText, files, quoted, id: saved.entry?.requestId, data: saved.direct,
             note: 'Waiting for delivery. Your draft is here.' };
           v.refreshQuestion();
           return;
         }
         retry = false;
+        if (v.replyTo === quoted) v.selectReply(null);
         // A newer draft or attachment selection belongs to the person still typing.
         if (text.value === originalText) text.value = '';
         const queued = new Map();
@@ -2620,7 +2665,7 @@ class ChatsPage {
     try { return await this.outboxStart; }
     finally { this.outboxStart = null; }
   }
-  async send(v, text, files, progress, box) {
+  async send(v, text, files, quoted = null) {
     const record = this.device.record;
     let outbox;
     try { outbox = await this.ensureOutbox(); }
@@ -2636,7 +2681,7 @@ class ChatsPage {
     }
     const result = await outbox.submit({ record, status: this.status, ref: refString(v.ref), text, files,
       requestTime: this.device.clock.now(), slackHolder: v.ref.kind === 'slack' ? this.slackMachine(v.ref) : null,
-      mediaRef: mediaRefFor(v.ref, v.slackKey), isCurrent: () => this.live && v.live && outbox.active && signInFenceMatches(this.authFence) });
+      mediaRef: mediaRefFor(v.ref, v.slackKey), replyTo: quoted?.eventId || null, replyPart: quoted?.range || null, isCurrent: () => this.live && v.live && outbox.active && signInFenceMatches(this.authFence) });
     if (result.entry) {
       this.syncPending();
       this.scrollToEnd(v);
@@ -2670,9 +2715,11 @@ class ChatsPage {
       const deviceId = e.actor?.deviceId;
       const exact = v.ref.kind === 'app' && typeof deviceId === 'string' && deviceId && typeof e.requestId === 'string' && e.requestId
         ? appMessageIdFor(deviceId, e.requestId) : null;
-      list = mergeBubbles(list, [{ id: `local:${e.requestId}`, messageId: null, appCopyMessageId: exact, side: 'right', who: null, text: e.text,
+      const original = e.replyTo && v.list.find((b) => b.eventId === e.replyTo.eventId);
+      list = mergeBubbles(list, [{ id: `local:${e.requestId}`, ...(e.replyTo ? { reply: { state: 'available', eventId: e.replyTo.eventId, preview: quotedText({ text: original?.text || '', range: e.replyTo.range }).slice(0, 180), senderName: original?.who || '' }, localQuote: true } : {}), messageId: null, appCopyMessageId: exact, side: 'right', who: null, text: e.text,
+        heldReply: e.replyTo && e.phase === 'held' && e.holdCode === 'refused' ? e : null,
         at: new Date(e.firstSentAt).toISOString(), attachments: (e.files || []).map((f) => ({ sha256: '', filename: f.filename, size: f.size, blobType: 'application/octet-stream', display: 'file' })),
-        // warning-exempt: the bubble has no control of its own; a held send is acted on with the Resume and Use text buttons in this page's saved-messages panel
+        // warning-exempt: a refused answer has its own button here (editWithoutQuote); every other held send is acted on with the Resume and Use text buttons in this page's saved-messages panel
         delivery: { label: e.phase === 'held' ? e.reason || 'Saved here — needs review' : 'Saved here — waiting for acceptance', tone: e.phase === 'held' ? 'attn' : 'plain' },
         mark: null, outboxPending: true, final: false }]);
     }
@@ -2697,6 +2744,7 @@ class ChatsPage {
       const ref = parseConversationRef(entry.ref);
       const open = el('a', { class: 'btn-quiet', href: hashFor(ref), text: 'Check conversation' });
       const actions = el('div', { class: 'chat-list-actions' }, open);
+      const quoteGone = Boolean(entry.replyTo) && entry.holdCode === 'refused'; // the text can still go without the quote
       const unsafe = ['stop', 'legacy', 'identity', 'expired', 'conflict', 'unknown', 'storage'].includes(entry.holdCode);
       if (!unsafe) {
         const resume = el('button', { class: 'btn-quiet', type: 'button', text: 'Resume original request' });
@@ -2709,27 +2757,9 @@ class ChatsPage {
         first.addEventListener('click', () => { void this.outbox.resume(entry, { bypassPredecessorIds: [predecessor.requestId] }); });
         actions.append(first);
       }
-      if (unsafe) {
+      if (unsafe || quoteGone) {
         const use = el('button', { class: 'btn-quiet', type: 'button', text: 'Use text in composer' });
-        use.addEventListener('click', () => {
-          const apply = () => {
-            if (!this.live) return;
-            if (this.view?.live && refString(this.view.ref) === entry.ref) { this.view.textInput.value = entry.text; this.view.textInput.dispatchEvent(new window.Event('input')); this.view.textInput.focus(); }
-            else { this.restorePendingText = { ref: entry.ref, text: entry.text }; location.hash = hashFor(ref); }
-          };
-          const view = this.view;
-          const same = view?.live && refString(view.ref) === entry.ref;
-          const draft = view?.textInput?.value || '';
-          if ((draft.trim() && (!same || draft !== entry.text)) || (!same && view?.files?.length)) {
-            const keep = el('button', { class: 'btn-primary', type: 'button', text: 'Keep current draft' });
-            const replace = el('button', { class: 'btn-quiet', type: 'button', text: 'Use saved text' });
-            keep.addEventListener('click', closeSheet);
-            replace.addEventListener('click', () => { closeSheet(); apply(); });
-            sheet({ title: 'Replace your current draft?' }, el('p', { text: same
-              ? 'The saved text will replace your current unsent text. Your selected files stay in place.'
-              : 'Opening the saved text will leave this conversation and discard its unsent draft and selected files.' }), keep, replace);
-          } else apply();
-        });
+        use.addEventListener('click', () => this.useSavedText(entry));
         actions.append(use);
       }
       if (entry.files?.length) {
@@ -2760,6 +2790,34 @@ class ChatsPage {
     const more = rows.length > visible ? el('button', { class: 'btn-quiet', type: 'button', text: 'Show more saved messages' }) : null;
     if (more) more.addEventListener('click', () => { this.pendingVisible = visible + 25; this.paintPendingSends(); });
     setKids(this.pendingEl, heading, limit, ...cards, more, metrics);
+  }
+  /** Puts the text of a saved message into the field of its conversation, without its quote; asks before it replaces a draft. */
+  useSavedText(entry, placed = () => {}) {
+    const apply = () => {
+      if (!this.live) return;
+      const v = this.view;
+      if (v?.live && refString(v.ref) === entry.ref) {
+        v.selectReply(null); // no quote may take the saved words along
+        v.textInput.value = entry.text;
+        v.textInput.dispatchEvent(new window.Event('input'));
+        v.textInput.focus();
+        placed();
+      } else { this.restorePendingText = { ref: entry.ref, text: entry.text }; location.hash = hashFor(parseConversationRef(entry.ref)); }
+    };
+    const view = this.view;
+    const same = view?.live && refString(view.ref) === entry.ref;
+    const draft = view?.textInput?.value || '';
+    // Another chosen quote is a draft too, even while the field is empty.
+    const quoted = Boolean(view?.replyTo) && (!same || view.replyTo.eventId !== entry.replyTo?.eventId || JSON.stringify(view.replyTo.range) !== JSON.stringify(entry.replyTo?.range));
+    if ((draft.trim() && (!same || draft !== entry.text)) || quoted || (!same && view?.files?.length)) {
+      const keep = el('button', { class: 'btn-primary', type: 'button', text: 'Keep current draft' });
+      const replace = el('button', { class: 'btn-quiet', type: 'button', text: 'Use saved text' });
+      keep.addEventListener('click', closeSheet);
+      replace.addEventListener('click', () => { closeSheet(); apply(); });
+      sheet({ title: 'Replace your current draft?' }, el('p', { text: same
+        ? `The saved text will replace ${quoted ? 'the quote you chose and your unsent text' : 'your current unsent text'}. Your selected files stay in place.`
+        : 'Opening the saved text will leave this conversation and discard its unsent draft and selected files.' }), keep, replace);
+    } else apply();
   }
   async savePendingFiles(entry) {
     const status = el('p', { class: 'card-line', role: 'status', text: 'Preparing your saved files…' });
