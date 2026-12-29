@@ -269,8 +269,11 @@ describe('PostUpdateMigrator — migrateAutonomousStopHookTopicKeyed re-deploys 
   });
 
   it('updates the shipped stop hook while preserving executable mode and is idempotent', () => {
-    const shippedPath = path.resolve(__dirname, '../../.claude/skills/autonomous/hooks/autonomous-stop-hook.sh');
-    const shipped = fs.readFileSync(shippedPath, 'utf8');
+    // Preserve the exact historical two-line migration even after the bundled wording changes.
+    const shipped = [
+      String.raw`    notify_terminal_stop "⏰ My autonomous run on \"$(goal_snippet)\" reached its time limit and stopped."`,
+      String.raw`    notify_terminal_stop "⏰ My autonomous run on \"$(goal_snippet)\" just reached its time limit and stopped."`,
+    ].join('\n');
     const old = shipped.replace(
       /reached its time limit and stopped\./g,
       "hit its time limit and stopped. Ask me and I'll pick up where I left off.",

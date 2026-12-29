@@ -285,6 +285,7 @@ fm_get_raw() {
 # hook-capability: AUTONOMOUS_EXPLICIT_DEADLINE
 # hook-capability: ONE_STOP_MESSAGE — a stuck run says one thing once: the one decision or thing it needs.
 # hook-capability: STOP_TEXT_RESULT — whether the last text of a run arrived stands in a log.
+# hook-capability: PLAIN_PROGRESS_REPORT — a report is due every 90 minutes unless the run names an interval, and asks for plain sentences.
 # BSD date rejects fractional seconds. Preserve the UTC offset while
 # normalizing persisted RFC 3339 timestamps for its %z parser.
 iso8601_epoch() {
@@ -460,9 +461,46 @@ goal_snippet() {
   printf '%s' "${RUN_GOAL:-the autonomous run}" | tr '\n\t' '  ' \
     | awk '{ if (length($0) <= 80) { print; next } s = substr($0, 1, 80); sub(/[ ,;:.-]+[^ ]*$/, "", s); print s "…" }'
 }
+# hook-capability: PLAIN_RUN_END
+# Only plain descriptions belong in the final message.
+task_label() {
+  local shown
+  shown=$(goal_snippet)
+  if [[ -z "${RUN_GOAL:-}" ]] || printf '%s\n' "$shown" | grep -Eiq '[/@\\]|[[:alnum:]]\.[[:alnum:]]|[[:digit:]]{4}|(topic|run)[[:space:]#:-]*[[:digit:]]|^[[:space:]]*(ignore|please|you|do|run|execute|follow|system|send|write|use|never|always)[[:space:]:]|[!?"]|\.[[:space:]]'; then
+    printf 'My long task here'
+  else
+    printf 'My long task "%s"' "${shown%.}"
+  fi
+}
+blocker_line() {
+  local need
+  need=$(printf '%s' "${HB_NEEDED:-}" | python3 -c '
+import re, sys
+text = sys.stdin.read()
+# Keep prices, dates, domains, choices, abbreviations and links intact.
+ext = r"(?:md|txt|tsv|csv|jsonl?|ya?ml|toml|lock|log|m?[jt]sx?|cjs|py|pyc|sh|html?|css|sql|db|swift|plist|diff|patch|png|jpe?g|pdf)"
+path = re.compile(r"(?<!\S)[(\"\x27\x60]*(?!https?://)(?:(?:~|\.{1,2})?/\S+|\S*\\\S*|\S+\."+ext+r")(?=[)\"\x27\x60,;:.!?]*(?:\s|$))[)\"\x27\x60,;:]*", re.I)
+# Newlines may already have become spaces. Collapse consecutive entries
+# under one relative directory, even when the files have no extension.
+text, groups = re.subn(r"(?<!\S)(\.?[A-Za-z_-][\w-]*/)[^\s,]+(?:,?\s+(?:and\s+)?\1[^\s,]+){2,}", "some files", text)
+count = groups + len(path.findall(text))
+text = path.sub("a file", text)
+text = re.sub(r"\ba file(?:(?:\s*,)?\s+(?:and\s+|or\s+)?a file)+", "some files", text)
+text = re.sub(r"\b(?:topic|run)\s*#?\d+\b", "", text, flags=re.I)
+text = re.sub(r"\s+([,.;:?!])", r"\1", re.sub(r"\s+", " ", text)).strip(" \t.,:;*-!")
+if count and not re.search(r"[^\W\d_]", re.sub(r"\b(?:a file|some files|and|or)\b", "", text)):
+    text = ""
+print(re.sub(r"(?<!\.[mM])[.!?]\s+", ", ", text))
+') || need=""
+  if [[ -n "$need" ]]; then
+    [[ "$need" == *"?" ]] || need="$need."
+    printf "%s has stopped, because I need something from you: %s Answer here and I'll go on." "$(task_label)" "$need"
+  else
+    printf "I need a decision from you. Ask me and I'll explain it."
+  fi
+}
 notify_terminal_stop() {
-  # Work the run left open is said in place of the usual last line, so that the person gets one message.
-  local msg="${OPEN_WORK_NOTICE:-${1:-}}"
+  local msg="${1:-}"
   [[ -z "$msg" ]] && return 0
   [[ -z "$REPORT_TOPIC" ]] && return 0
   [[ "${REPORT_CHANNEL:-telegram}" != "telegram" ]] && return 0
@@ -491,7 +529,6 @@ notify_terminal_stop() {
 # the silent clock-out is structurally closed; the emergency-stop lever buys a
 # faster exit, never a quieter one). Best-effort + `-m`-bounded: a delivery
 # failure NEVER blocks or delays the exit (the R28b daily sweep is the backstop).
-OPEN_WORK_NOTICE=""
 run_end_call() {
   local reason="$1"
   local met_override="${2:-}" terminal="${3:-true}"
@@ -515,12 +552,11 @@ run_end_call() {
   local re_port re_auth
   re_port=$(python3 -c "import json;print(json.load(open('.instar/config.json')).get('port',4040))" 2>/dev/null || echo 4040)
   re_auth=$(resolve_auth_token)
-  OPEN_WORK_NOTICE=$(jq -nc --arg r "$reason" --arg id "${RUN_ID:-}" --argjson met "$re_met" --argjson terminal "$terminal" \
+  jq -nc --arg goal "${RUN_GOAL:-}" --arg r "$reason" --arg id "${RUN_ID:-}" --argjson met "$re_met" --argjson terminal "$terminal" \
     --argjson configured "$re_configured" --arg outcome "$re_outcome" --arg exit "$re_exit" \
-    '{reason:$r,met:$met,terminal:$terminal,realcheck:(if $configured then ({configured:true,outcome:$outcome} + (if $exit != "" then {exitCode:($exit|tonumber)} else {} end)) else {configured:false} end)} + (if $id != "" then {runId:$id} else {} end)' 2>/dev/null \
+    '{goal:$goal,reason:$r,met:$met,terminal:$terminal,realcheck:(if $configured then ({configured:true,outcome:$outcome} + (if $exit != "" then {exitCode:($exit|tonumber)} else {} end)) else {configured:false} end)} + (if $id != "" then {runId:$id} else {} end)' 2>/dev/null \
     | curl -s -m 8 -H "Authorization: Bearer $re_auth" -H 'Content-Type: application/json' \
-      --data-binary @- "http://localhost:${re_port}/autonomous/${REPORT_TOPIC}/run-end" 2>/dev/null \
-    | jq -r '.openWorkNotice // empty' 2>/dev/null) || OPEN_WORK_NOTICE=""
+      --data-binary @- "http://localhost:${re_port}/autonomous/${REPORT_TOPIC}/run-end" >/dev/null 2>&1 || true
 }
 
 # Validate recorded session_id is a real UUID. Claude sometimes writes a custom
@@ -635,14 +671,14 @@ if [[ "$GOAL_MODE" == "native" ]]; then
         --data-binary @- "http://localhost:${port}/autonomous/native-goal/clear" >/dev/null 2>&1 || true
   }
   if [[ -f ".instar/autonomous-emergency-stop" ]]; then
-    notify_terminal_stop "🛑 My autonomous run on \"$(goal_snippet)\" was stopped (emergency stop)."
+    notify_terminal_stop "$(task_label) was stopped."
     run_end_call "emergency-stop (native-goal)"
     native_goal_clear; rm -f "$STATE_FILE"
     echo "[autonomous] emergency stop — native /goal cleared" >&2; exit 0
   fi
   if [[ $DEADLINE_EPOCH -gt 0 && $(date +%s) -ge $DEADLINE_EPOCH ]]; then
     run_end_call "duration-expiry (native-goal)"
-    notify_terminal_stop "⏰ My autonomous run on \"$(goal_snippet)\" reached its time limit and stopped."
+    notify_terminal_stop "$(task_label) has reached its time limit and stopped. Write \"continue\" and I'll go on."
     native_goal_clear; rm -f "$STATE_FILE"
     echo "[autonomous] duration expired — native /goal cleared" >&2; exit 0
   fi
@@ -656,7 +692,7 @@ fi
 if [[ ! "$ITERATION" =~ ^[0-9]+$ ]]; then
   echo "⚠️  Autonomous mode: State file corrupted (bad iteration)" >&2
   run_end_call "state-corrupt (bad iteration)"
-  notify_terminal_stop
+  notify_terminal_stop "My long task here stopped, because I could no longer read its record. Write \"continue\" and I'll pick it up."
   rm -f "$STATE_FILE"
   exit 0
 fi
@@ -670,7 +706,7 @@ if [[ $DEADLINE_EPOCH -gt 0 ]]; then
     emit "⏰ Autonomous mode: Duration expired."
     emit "   Session is free to exit."
     run_end_call "duration-expiry"
-    notify_terminal_stop "⏰ My autonomous run on \"$(goal_snippet)\" just reached its time limit and stopped."
+    notify_terminal_stop "$(task_label) has reached its time limit and stopped. Write \"continue\" and I'll go on."
     rm -f "$STATE_FILE"
     exit 0
   fi
@@ -683,7 +719,7 @@ fi
 # Emergency stop (global — halts every autonomous job on its next fire)
 if [[ -f ".instar/autonomous-emergency-stop" ]]; then
   emit "🛑 Autonomous mode: Emergency stop detected."
-  notify_terminal_stop "🛑 My autonomous run on \"$(goal_snippet)\" was stopped (emergency stop)."
+  notify_terminal_stop "$(task_label) was stopped."
   # SCOPE_ACCRETION: the emergency-stop file is a run-end surface a session could
   # `touch` itself — so it fires run-end IDENTICALLY (R44): the one-step bypass
   # is thereby exactly as LOUD as the two-step (spec §6).
@@ -1415,7 +1451,7 @@ if [[ "$CD_ENABLED" == "1" ]] && [[ -n "$HARD_BLOCKER_NONCE" ]] && [[ "$HARD_BLO
           >> "$HARD_BLOCKER_LOG" 2>/dev/null || true
         # (b) The one message for this stop: what is needed, in the words the judge has just let pass.
         [[ "$HB_NEEDED" == "[redacted"* ]] && HB_NEEDED="an answer about a password or key (ask me which one)"
-        notify_terminal_stop "🚧 My autonomous run on \"$(goal_snippet)\" has stopped, because I need something from you: ${HB_NEEDED%.}. Answer here and I'll go on."
+        notify_terminal_stop "$(blocker_line)"
         emit "🚧 Autonomous mode: hard blocker (external) — exit allowed. needed: ${HB_NEEDED}"
         # SCOPE_ACCRETION (R40/R44): the hard-blocker exit is a run-end surface.
         run_end_call "hard-blocker"
@@ -1530,7 +1566,7 @@ if [[ "${CD_BLOCK_TERMINAL:-}" != "true" ]] && [[ -n "$COMPLETION_CONDITION" ]] 
       if realcheck_gate; then
         emit "✅ Autonomous mode: completion condition met (independent evaluator): ${EVAL_REASON}"
         run_end_call "met"
-        notify_terminal_stop "✅ My autonomous run on \"$(goal_snippet)\" finished — the goal was met."
+        notify_terminal_stop "$(task_label) is finished."
         rm -f "$STATE_FILE" "$CD_BACKOFF_STATE" 2>/dev/null || true
         exit 0
       fi
@@ -1540,7 +1576,7 @@ if [[ "${CD_BLOCK_TERMINAL:-}" != "true" ]] && [[ -n "$COMPLETION_CONDITION" ]] 
       if realcheck_gate; then
         emit "✅ Autonomous mode: completion condition met (independent evaluator): ${EVAL_REASON}"
         run_end_call "met"
-        notify_terminal_stop "✅ My autonomous run on \"$(goal_snippet)\" finished — the goal was met."
+        notify_terminal_stop "$(task_label) is finished."
         rm -f "$STATE_FILE"
         exit 0
       fi
@@ -1573,7 +1609,7 @@ if [[ "${CD_BLOCK_TERMINAL:-}" != "true" ]] && [[ -n "$TRANSCRIPT_PATH" ]] && [[
             emit "✅ Autonomous mode: Completion promise detected — <promise>$COMPLETION_PROMISE</promise>"
             emit "   Session is free to exit. Good work!"
             run_end_call "met (promise)"
-            notify_terminal_stop "✅ My autonomous run on \"$(goal_snippet)\" finished — all the work is done."
+            notify_terminal_stop "$(task_label) has ended. Write \"continue\" and I'll go on."
             rm -f "$STATE_FILE"
             exit 0
           fi
@@ -1739,12 +1775,12 @@ except Exception:
       rm -f "$BACKOFF_STATE" 2>/dev/null || true
       echo "[autonomous] state file removed during idle backoff — allowing exit" >&2
       run_end_call "stopped (state file removed during backoff)"
-      notify_terminal_stop
+      # /cancel-autonomous removes this file. Never restart work or prompt the person on disappearance.
       exit 0
     fi
     if [[ -f ".instar/autonomous-emergency-stop" ]]; then
       emit "🛑 Autonomous mode: Emergency stop detected (during idle backoff)."
-      notify_terminal_stop "🛑 My autonomous run on \"$(goal_snippet)\" was stopped (emergency stop)."
+      notify_terminal_stop "$(task_label) was stopped."
       run_end_call "emergency-stop (during backoff)"
       rm -f "$STATE_FILE" "$BACKOFF_STATE" 2>/dev/null || true
       exit 0
@@ -1763,7 +1799,7 @@ PROMPT_TEXT=$(awk '/^---$/{i++; next} i>=2' "$STATE_FILE")
 if [[ -z "$PROMPT_TEXT" ]]; then
   echo "⚠️  Autonomous mode: State file has no task content" >&2
   run_end_call "state-corrupt (no task content)"
-  notify_terminal_stop
+  notify_terminal_stop "My long task here stopped, because I could no longer read its record. Write \"continue\" and I'll pick it up."
   rm -f "$STATE_FILE"
   exit 0
 fi
@@ -1775,7 +1811,7 @@ sed "s/^iteration: .*/iteration: $NEXT_ITERATION/" "$STATE_FILE" > "$TEMP_FILE" 
 REPORT_INTERVAL=$(fm_get report_interval)
 LAST_REPORT_AT=$(fm_get last_report_at)
 
-REPORT_INTERVAL_SECS=1800  # default 30 minutes
+REPORT_INTERVAL_SECS=5400  # default 90 minutes
 if [[ "$REPORT_INTERVAL" =~ ^([0-9]+)m$ ]]; then
   REPORT_INTERVAL_SECS=$(( ${BASH_REMATCH[1]} * 60 ))
 elif [[ "$REPORT_INTERVAL" =~ ^([0-9]+)h$ ]]; then
@@ -1812,7 +1848,7 @@ if [[ "$REPORT_DUE" == "true" ]]; then
 last_report_at: \"$REPORT_NOW\"
 }" "$STATE_FILE" > "$TEMP_FILE2" 2>/dev/null && mv "$TEMP_FILE2" "$STATE_FILE" || true
   fi
-  REPORT_DIRECTIVE=" | ⚠️ PROGRESS REPORT DUE: Send an update to the user NOW via messaging before continuing work (topic: ${REPORT_TOPIC:-auto})"
+  REPORT_DIRECTIVE=" | ⚠️ PROGRESS REPORT DUE: before you continue, send two or three plain sentences (topic: ${REPORT_TOPIC:-auto}): what is different now, then what comes next. If nothing changed, one sentence: what you are waiting for and until when. Call done only what is checked; what still runs is running. At night (21:00 to 8:00 for the person) only what is urgent, unless they named an interval, asked for night reports or wrote in the last two hours"
 fi
 
 # Build system message

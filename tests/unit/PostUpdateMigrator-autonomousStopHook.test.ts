@@ -20,6 +20,7 @@ import {
   PostUpdateMigrator,
 } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { AUTONOMOUS_REPORT_SCRIPT_TEXT, AUTONOMOUS_REPORT_TEXT } from '../../src/core/autonomousReportText.js';
 
 type MigrationResult = { upgraded: string[]; skipped: string[]; errors: string[] };
 
@@ -380,5 +381,37 @@ describe('PostUpdateMigrator — autonomous stop hook topic-keying', () => {
       path.join(process.cwd(), 'src', 'core', 'PostUpdateMigrator.ts'), 'utf8',
     );
     expect(src).toContain('this.migrateAutonomousStopHookTopicKeyed(result);');
+  });
+
+  it('an installed skill gets the new words on reporting in all three files, once, and keeps what somebody added', () => {
+    const root = process.cwd();
+    const back = (rel: string, changes: ReadonlyArray<{ prior: string; next: string }>) =>
+      changes.reduce((text, c) => { expect(text.split(c.next)).toHaveLength(2); return text.replace(c.next, () => c.prior); }, fs.readFileSync(path.join(root, rel), 'utf8'));
+    const own = '\n# My own line stays.\n';
+    const skill = deploySkill(projectDir, back(SKILL_REL, AUTONOMOUS_REPORT_TEXT.changes) + own);
+    const setup = deploySetup(projectDir, back(SETUP_REL, AUTONOMOUS_REPORT_SCRIPT_TEXT) + own);
+    const update = () => {
+      const result = runMigration(newMigrator(projectDir));
+      (newMigrator(projectDir) as unknown as { migrateApprovalWhereRequired(r: MigrationResult): void }).migrateApprovalWhereRequired(result);
+      expect(result.errors).toEqual([]);
+      return result.upgraded.filter(line => /skills\/autonomous\/(?:SKILL|scripts)/.test(line));
+    };
+    expect(update()).toHaveLength(2);
+    expect(fs.readFileSync(skill, 'utf8')).toBe(fs.readFileSync(path.join(root, SKILL_REL), 'utf8') + own);
+    expect(fs.readFileSync(setup, 'utf8')).toBe(fs.readFileSync(path.join(root, SETUP_REL), 'utf8') + own);
+    expect(update()).toEqual([]);
+
+    // The hook is replaced only where it is the shipped file, byte for byte.
+    const hook = fs.readFileSync(path.join(root, HOOK_REL), 'utf8');
+    const shipped = hook.replace(/^# hook-capability: PLAIN_PROGRESS_REPORT.*\n/m, '')
+      .replace('REPORT_INTERVAL_SECS=5400  # default 90 minutes', 'REPORT_INTERVAL_SECS=1800  # default 30 minutes')
+      .replace(/PROGRESS REPORT DUE: .*"$/m, () => 'PROGRESS REPORT DUE: Send an update to the user NOW via messaging before continuing work (topic: ${REPORT_TOPIC:-auto})"');
+    for (const [before, after] of [[shipped, hook], [shipped + own, shipped + own]]) {
+      const file = path.join(projectDir, HOOK_REL);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, before);
+      runMigration(newMigrator(projectDir));
+      expect(fs.readFileSync(file, 'utf8')).toBe(after);
+    }
   });
 });

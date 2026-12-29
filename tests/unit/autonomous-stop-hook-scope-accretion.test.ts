@@ -231,7 +231,7 @@ describe('run-end reporting on EVERY exit surface (R40/R44 — no silent exit)',
     expect(runendRows().at(-1)!.reason).toContain('state-corrupt');
   });
 
-  it('says the work a run left open once, in place of its own last line, and its own line when nothing is open', () => {
+  it('ignores old server counts and gives only the actual ending', () => {
     const told = path.join(tmp, 'told.txt');
     const bin = path.join(tmp, 'bin');
     fs.mkdirSync(path.join(tmp, '.instar', 'scripts'), { recursive: true });
@@ -247,10 +247,10 @@ describe('run-end reporting on EVERY exit surface (R40/R44 — no silent exit)',
     };
     const over: StateOpts = { durationSeconds: 60, startedAt: '2026-01-01T00:00:00Z' };
     const open = '{"ok":true,"openWorkNotice":"Two made-up pieces are still open."}';
-    expect(end(open, over)).toBe('Two made-up pieces are still open.\n');
-    expect(end(open, { tasks: '- [x] all done' }, { INSTAR_HOOK_EVAL_OVERRIDE: 'met' })).toBe('Two made-up pieces are still open.\n');
-    expect(end('{"ok":true}', over)).toMatch(/^⏰ My autonomous run on .* just reached its time limit and stopped\.\n$/);
-    expect(end('not an answer', over)).toMatch(/^⏰ /);
+    expect(end(open, over)).toMatch(/^My long task .* has reached its time limit and stopped\. Write "continue" and I'll go on\.\n$/);
+    expect(end(open, { tasks: '- [x] all done' }, { INSTAR_HOOK_EVAL_OVERRIDE: 'met' })).toMatch(/^My long task .* is finished\.\n$/);
+    expect(end('{"ok":true}', over)).toMatch(/^My long task .* has reached its time limit and stopped\./);
+    expect(end('not an answer', over)).toMatch(/^My long task /);
   });
 
   it('the ordinary keep-working iteration does NOT fire run-end', () => {

@@ -19,6 +19,7 @@ import { ANTIGRAVITY_CLI_FRAMEWORK, CLAUDE_CODE_FRAMEWORK, type AntigravityCliFr
 
 import { migrateConversationSearchGuidance } from '../scaffold/conversationSearchGuidance.js';
 import { APPROVAL_WHERE_REQUIRED_SKILL_TEXT, applySkillSentenceChanges } from './approvalWhereRequiredSkillText.js';
+import { AUTONOMOUS_REPORT_SCRIPT_TEXT, AUTONOMOUS_REPORT_TEXT } from './autonomousReportText.js';
 import { OrgPolicyGateHooks } from './OrgPolicyGateHooks.js';
 import { HOOK_SESSION_TOKEN_JS, HOOK_TOKEN_REFRESH_JS } from './hookTokenRefresh.js';
 import { beginRecoveryAutostartUpdate } from '../recovery/RecoveryAutostartUpdate.js';
@@ -4860,8 +4861,8 @@ export class PostUpdateMigrator {
         },
       ],
     };
-    for (const entry of [...APPROVAL_WHERE_REQUIRED_SKILL_TEXT, sync, memory, audit]) {
-      const label = entry === audit ? 'audit' : entry.skill === 'memory-hygiene' ? 'memory' : entry.skill === 'git-sync' ? 'sync' : 'approval';
+    for (const entry of [...APPROVAL_WHERE_REQUIRED_SKILL_TEXT, sync, memory, audit, AUTONOMOUS_REPORT_TEXT]) {
+      const label = entry === audit ? 'audit' : entry === AUTONOMOUS_REPORT_TEXT ? 'report' : entry.skill === 'memory-hygiene' ? 'memory' : entry.skill === 'git-sync' ? 'sync' : 'approval';
       const change = label === 'approval' ? 'approval only where required' : 'installed wording';
       const canonical = path.join(root, '.instar', 'skills', entry.skill, 'SKILL.md');
       const renderings = [
@@ -9427,6 +9428,16 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       'skills/autonomous/hooks/autonomous-stop-hook.sh (whether the last text of a run arrived stands in a log)',
       ['24423c2901f0a06cb4b240141cc2cb7a9ac599bddd9809840166898e9f04869b'],
     );
+    upgradeStockStopHook(
+      'PLAIN_RUN_END',
+      'skills/autonomous/hooks/autonomous-stop-hook.sh (short endings for long tasks)',
+      ['64e152e0867dac4ced5808c6e016fea5af7667c6e0087b423ebad1d81bc13b80'],
+    );
+    upgradeStockStopHook(
+      'PLAIN_PROGRESS_REPORT',
+      'skills/autonomous/hooks/autonomous-stop-hook.sh (a report every 90 minutes, in plain sentences)',
+      ['64e152e0867dac4ced5808c6e016fea5af7667c6e0087b423ebad1d81bc13b80', '667618452bf143db0186650e1273968dba21a056022d04a3574989cb2a9faca5'],
+    );
     // setup-autonomous.sh marker bumped through `W32_PREPARING_LIVENESS`: the bundled
     // setup now ALSO auto-delegates to native /goal for CODEX agents (the prior native /goal
     // wiring was gated on `claude --version >= 2.1.139`, which is empty for a codex agent, so
@@ -9476,6 +9487,22 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       'W32_PREPARING_LIVENESS',
       'skills/autonomous/scripts/setup-autonomous.sh (vault-aware auth + loud registration refusal)',
     );
+    // Only the shipped lines on when to report; a script somebody changed keeps the rest of its words.
+    for (const root of ['.claude', '.agents', '.instar']) {
+      const relPath = `${root}/skills/autonomous/scripts/setup-autonomous.sh`;
+      const file = path.join(this.config.projectDir, relPath);
+      try {
+        const raw = readUtf8OrNull(file);
+        if (raw === null) continue;
+        const r = applySkillSentenceChanges(raw, AUTONOMOUS_REPORT_SCRIPT_TEXT);
+        if (!r.changed) continue;
+        fs.writeFileSync(file, r.text);
+        result.upgraded.push(`${relPath}: when a run reports to a person (${r.changed} line(s))`);
+      } catch (err) {
+        // @silent-fallback-ok — the update's own report names the file and the reason.
+        result.errors.push(`${relPath}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
     // SKILL.md fixes (cumulative — the upgrade re-deploys the whole bundled SKILL.md, so a
     // single marker bump carries every fix to date):
     //   (1) Step 2a registration-path fix: the prior bundled SKILL.md registered the stop hook

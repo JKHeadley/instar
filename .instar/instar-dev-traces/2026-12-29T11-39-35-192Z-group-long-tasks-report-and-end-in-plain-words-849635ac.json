@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "slug": "group-long-tasks-report-and-end-in-plain-words",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T11:39:35.192Z",
+  "artifactPath": "upgrades/side-effects/group-long-tasks-report-and-end-in-plain-words.md",
+  "artifactSha256": "55b06292872687d73efde8874fe0fbf94a96ef33abb046ff51a2d0fe5a73215e",
+  "coveredFiles": [
+    ".claude/skills/autonomous/SKILL.md",
+    ".claude/skills/autonomous/hooks/autonomous-stop-hook.sh",
+    ".claude/skills/autonomous/scripts/setup-autonomous.sh",
+    "src/commands/server.ts",
+    "src/core/AutonomousRunStore.ts",
+    "src/core/AutonomousSessions.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/SessionManager.ts",
+    "src/core/autonomousReportText.ts",
+    "src/messaging/userNotices.ts",
+    "src/server/routes.ts",
+    "tests/e2e/scope-accretion-lifecycle.test.ts",
+    "tests/integration/scope-accretion-routes.test.ts",
+    "tests/unit/PostUpdateMigrator-autonomousHookPath.test.ts",
+    "tests/unit/PostUpdateMigrator-autonomousStopHook.test.ts",
+    "tests/unit/autonomous-skill-checkbox-task-list.test.ts",
+    "tests/unit/autonomous-stop-hook-notify.test.ts",
+    "tests/unit/autonomous-stop-hook-scope-accretion.test.ts",
+    "tests/unit/autonomous-stop-hook-topic-keyed.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One shorter message, and one reminder that exists with other words and a longer interval.",
+  "eli16Path": "upgrades/side-effects/long-tasks-report-and-end-in-plain-words.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-long-tasks-report-and-end-in-plain-words.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "94aa7222bbe8f8f5b87453ea2637c008fab03f3ff49f9dc31253e7859832ad87",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T11:39:36.219Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

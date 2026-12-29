@@ -1,0 +1,144 @@
+{
+  "ts": "2026-12-29T11:39:59.463Z",
+  "slug": "group-long-tasks-report-and-end-in-plain-words",
+  "headCommit": "0535a7946d7c93f9be5913ce3d69372fd63d0c0d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 8,
+  "loc": 232,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/AutonomousRunStore.ts",
+      "src/core/AutonomousSessions.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionManager.ts",
+      "src/core/autonomousReportText.ts",
+      "src/messaging/userNotices.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 205,
+    "deletedLines": 27
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "94aa7222bbe8f8f5b87453ea2637c008fab03f3ff49f9dc31253e7859832ad87",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One shorter message, and one reminder that exists with other words and a longer interval.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T11-39-35-192Z-group-long-tasks-report-and-end-in-plain-words-849635ac.json",
+      "hash": "557d2b1d8fc97f509a62c93906892819c995bb4c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-long-tasks-report-and-end-in-plain-words.md",
+      "hash": "6bc23650a6f7128802f05c0b524aae70483e6293",
+      "stagedHash": "6bc23650a6f7128802f05c0b524aae70483e6293"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 61
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 20,
+        "deleted": 1,
+        "baseBlob": "1b7c5b08e4f6d791c8ad9d6b7df2bba1788b5e11",
+        "stagedBlob": "a1ae7ce7012a7efe7137458d3e479d55415c4a91"
+      },
+      {
+        "path": "src/core/AutonomousRunStore.ts",
+        "added": 99,
+        "deleted": 2,
+        "baseBlob": "77424402de2b2c5ad2f3dab9c180f1c819593531",
+        "stagedBlob": "0807af86795e5a96fa334f6b5a4cc132a9fb05c6"
+      },
+      {
+        "path": "src/core/AutonomousSessions.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "0380288a1ec2827fa02b239cbdac2102333ac8fc",
+        "stagedBlob": "2d4b0b726acb900b21dea5def789d8cad1ef44dd"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 29,
+        "deleted": 2,
+        "baseBlob": "6b97baea19880fb0fcf836ec7bc8f34578d0ef73",
+        "stagedBlob": "f55b1f6858ba14fd9366df794fd3f16fea87acfb"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "31679b0cacd6627bdd7ae57fe8b3f97db018f5fc",
+        "stagedBlob": "557e55b712b2c814993640f681c6e5140236ea2b"
+      },
+      {
+        "path": "src/core/autonomousReportText.ts",
+        "added": 27,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9131727582fe2ba81b0bb0cb4c353058812dfc2f"
+      },
+      {
+        "path": "src/messaging/userNotices.ts",
+        "added": 0,
+        "deleted": 9,
+        "baseBlob": "4cedd668191f80f47092e566c66db905f8e8403a",
+        "stagedBlob": "cac3e6c0d2a417dd896fc6c2c615c7031bb58def"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 21,
+        "deleted": 10,
+        "baseBlob": "1a3eb01f005d65d30b3aa0e51059aa529c47f08a",
+        "stagedBlob": "a766fefd2a75db8f87e2082a7d17ac3551b0a26c"
+      }
+    ]
+  }
+}
