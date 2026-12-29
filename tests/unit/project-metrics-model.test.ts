@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error — a dashboard module without types
-import { alerts, amountText, beside, breakText, casesText, colourOf, confirmedText, emptyText, facts, firstText, goalText, groups, headline, inOrder, measuredValue, projectIn, purposeOf, runText, sentence, takenText, trend, underText, verdictWords } from '../../dashboard/console/project-metrics-model.js';
+import { alerts, amountText, beside, breakText, casesText, colourOf, confirmedText, emptyText, facts, firstText, goalText, groups, headline, inOrder, measuredValue, missingText, projectIn, purposeOf, runText, sentence, soonText, takenText, trend, underText, verdictWords } from '../../dashboard/console/project-metrics-model.js';
 
 const NOW = Date.UTC(2026, 11, 28, 20); const DAY = 86_400_000;
 const m = (o: any = {}) => ({ id: 'a', name: 'Gate opening', role: 'result', kind: 'climb', unit: 'ms', better: 'down', target: 300, due: NOW + DAY, days: [], steps: [], ...o, verdict: { colour: 'amber', why: 'too-early', value: 2400, measuredAt: NOW, progress: 0, estimate: null, ...o.verdict } });
@@ -82,6 +82,17 @@ describe('what the metrics page says', () => {
     const none = { value: null, why: 'never-measured', colour: 'grey' };
     expect([firstText(m({ firstOn: '2027-01-02', verdict: none })), firstText(m({ verdict: none })), firstText(m({ firstOn: '2027-01-02' })), firstText(m({ firstOn: 'soon', verdict: none })), firstText(m({ firstOn: '2027-02-29', verdict: none })), ...['2027-02-28-old', '2027-2-1', 20270201].map((firstOn) => firstText(m({ firstOn, verdict: none })))]).toEqual(['First number on Jan 2', null, null, null, null, null, null, null]);
     expect(headline({ state: 'ok', colour: 'grey', decidedBy: 'a', metrics: [m({ verdict: none })] })).toEqual({ words: 'Not measured yet', colour: 'grey', lead: null });
+  });
+  it('names the day of the deciding result while another number leads the page', () => {
+    expect(soonText).toBeTypeOf('function');
+    const none = { value: null, why: 'never-measured', colour: 'grey' };
+    const page = (first: any, state = 'ok') => soonText({ state, colour: 'grey', decidedBy: 'a', metrics: [m({ id: 'a', role: 'result', ...first }), m({ id: 'b', role: 'result', firstOn: '2027-01-09' })] });
+    expect([page({ firstOn: '2027-01-02', verdict: none }), page({ verdict: none }), page({ firstOn: '2027-01-02' }), page({ firstOn: '2027-01-02', verdict: none }, 'pending')]).toEqual(['First number on Jan 2', null, null, null]);
+  });
+  it('says behind the tap why a number is missing, with the words of its project', () => {
+    expect(missingText).toBeTypeOf('function');
+    const none = { value: null, colour: 'grey' }; const note = 'The garden has no gauge yet.';
+    expect([missingText(m({ measurable: false, note, verdict: none })), missingText(m({ measurable: true, verdict: none })), missingText(m({ measurable: true, cases: 9, minCases: 10, note, verdict: { ...none, why: 'too-few-cases' } }))]).toEqual(['No program measures this yet. The garden has no gauge yet.', 'Never measured so far.', 'Too few cases for a number yet: 9 of 10. The garden has no gauge yet.']);
   });
   it('says of a project without a list of numbers only what is known', () => {
     expect(['not-measured-yet', 'definition-refused', 'not-answering'].map((state) => emptyText({ state, metrics: [] }))).toEqual(['This project has not named its numbers yet.', 'This project has no measured number yet.', 'The machine that measures this doesn’t answer.']);

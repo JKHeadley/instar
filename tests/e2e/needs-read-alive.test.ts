@@ -11,6 +11,8 @@ import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
 import request from 'supertest';
+import express from 'express';
+import { mountNeedsRoutes } from '../../src/server/needsRoutes.js';
 import type { OwnerNeedsWithdrawal } from '../../src/core/OwnerNeedsWithdrawal.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
@@ -319,6 +321,34 @@ describe('Needs-you on an ordinary agent — production wiring, no setting writt
       .set('X-Instar-AgentId', 'needs-e2e').set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
     expect(later.body.items.some((item: { title: string }) => item.title === 'Repair')).toBe(false);
     expect(later.body.couldNotCheck).toContain('the accounts on a machine with no name on file');
+
+    // Remount with no in-process cache, pointing at the real server's state.
+    const afterRestart = async () => {
+      const fresh = express();
+      fresh.locals.stateDir = config.stateDir;
+      mountNeedsRoutes(fresh, {
+        read: async p => answers[p] ?? { status: 503, body: {} },
+        bearerOk: () => true, boardFor: () => ({ status: 503, body: {} }),
+        agentName: () => 'needs-e2e', machineId: () => 'self', ownerCardCandidate: () => null,
+      });
+      const response = await request(fresh).get('/needs').set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
+      return response.body.items.some((item: { title: string }) => item.title === 'Repair');
+    };
+    const file = path.join(config.stateDir, 'state', 'needs-automatic-repairs.json');
+    const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    expect(await afterRestart()).toBe(false);
+    expect(before).toBeTruthy();
+    expect(JSON.parse(before)).toEqual({ m1: expect.any(Number) });
+    expect(fs.readFileSync(file, 'utf8')).toBe(before);
+    const pool = '/subscription-pool?scope=pool';
+    answers[pool] = { status: 200, body: { enabled: true, accounts: [] } };
+    expect(await afterRestart()).toBe(true);
+    answers[pool] = { status: 500, body: {} };
+    expect(await afterRestart()).toBe(true);
+    for (const saved of ['broken', JSON.stringify({ m1: Date.now() - 31 * 60_000 }), JSON.stringify({ m1: Date.now() + 60_000 })]) {
+      fs.writeFileSync(file, saved);
+      expect(await afterRestart()).toBe(true);
+    }
   });
 
   it('filters by default and still shows a question, an approval and a sign-in; an unreadable source is named', async () => {

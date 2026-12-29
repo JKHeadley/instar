@@ -24,6 +24,7 @@
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
+import { atomicWriteFileSync } from '../core/hostSemaphoreCore.js';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Request, Response, Router } from 'express';
@@ -429,9 +430,25 @@ const AGENT_WORK_FLAG_SOURCES = new Set(['workBoard', 'repos', 'context', 'healt
 // A card the board marks with-person is never agent work, whatever else the row says (needs-you-with-person-never-hidden).
 const flaggedAgentWork = (source: string, row: Rec): boolean => AGENT_WORK_FLAG_SOURCES.has(source) && row.ownerAction === false && !isWithPersonBoardRow(row);
 // Only machine ids and times survive an owner read. A replay gets a private snapshot.
-type RepairMemory = { started: number; applied: number; removed: number; automatic: Map<string, number> };
+type RepairMemory = { started: number; applied: number; removed: number; automatic: Map<string, number>; file?: string; dirty?: boolean };
 const repairMemory = (): RepairMemory => ({ started: 0, applied: 0, removed: 0, automatic: new Map() });
 const REPAIR_GRACE_MS = 30 * 60_000;
+
+// Express supplies the agent directory on the first owner request. Replays and
+// standalone composers keep their private, memory-only maps.
+function restoreRepairs(memory: RepairMemory, stateDir: string, now: number): void {
+  if (memory.file || !stateDir) return;
+  memory.file = path.join(stateDir, 'state', 'needs-automatic-repairs.json');
+  try {
+    const saved = JSON.parse(fs.readFileSync(memory.file, 'utf8'));
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
+    for (const [id, at] of Object.entries(saved)) {
+      if (id.trim() && typeof at === 'number' && Number.isSafeInteger(at) && at <= now && now - at <= REPAIR_GRACE_MS) {
+        memory.automatic.set(id, at);
+      } else memory.dirty = true;
+    }
+  } catch { /* @silent-fallback-ok: missing or unreadable evidence cannot hide a sign-in. */ }
+}
 
 function repairAnswers(memory: RepairMemory, seq: number, startedAt: number, now: number,
   notices: Rec[], accounts: Rec[], reads: Record<string, Rec>, self: string | null) {
@@ -477,13 +494,25 @@ function repairAnswers(memory: RepairMemory, seq: number, startedAt: number, now
     // An already named machine can confirm its own policy even if attention is temporarily unreadable.
     const at = contrary ? undefined : gap ? prior : confirmed ? startedAt : undefined;
     if (at === undefined || now < at || now - at > REPAIR_GRACE_MS) {
-      if (current && memory.automatic.delete(id)) memory.removed = seq;
+      if (current && memory.automatic.delete(id)) {
+        memory.removed = seq;
+        memory.dirty = true;
+      }
       continue;
     }
-    if (current) memory.automatic.set(id, at);
+    if (current && prior !== at) {
+      memory.automatic.set(id, at);
+      memory.dirty = true;
+    }
     if (current || prior !== undefined) ages.set(id, gap ? Math.floor((now - at) / 60_000) : -1);
   }
   if (current) memory.applied = seq;
+  if (current && memory.file && memory.dirty) {
+    try {
+      atomicWriteFileSync(memory.file, JSON.stringify(Object.fromEntries(memory.automatic)), { operation: 'needs.saveAutomaticRepairs' });
+      memory.dirty = false;
+    } catch { /* @silent-fallback-ok: keep the in-process decision and retry on the next owner read. */ }
+  }
   return { missing, incomplete, ages };
 }
 
@@ -1269,6 +1298,7 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
       const canaryRow: NeedItem | null = synthetic && strict ? { ...synthetic, legacy: true, parser: NEEDS_LEGACY_PARSER } : synthetic;
       const origin: NeedsReadOrigin = req.path.toLowerCase().startsWith('/mobile/') ? 'mobile-needs' : 'needs';
       const inbox = role === 'owner' && !canaryRow && (req.query.inbox === 'active' || req.query.inbox === 'later');
+      if (role === 'owner') restoreRepairs(repairs, req.app.locals.stateDir, now());
       let full = role === 'owner'
         ? strict
           ? snapshot(await composer.owner(req, 'v2', origin))
@@ -1334,6 +1364,7 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
       res.status(400).json({ error: 'invalid-reminder' }); return;
     }
     try {
+      restoreRepairs(repairs, req.app.locals.stateDir, now());
       const strict = deps.ownerCardCandidate && req.get('X-Instar-Needs-Contract') === NEEDS_CONTRACT_V2;
       const current = strict ? await composer.owner(req, 'v2', 'needs') : (await ownerFresh('needs')).answer;
       if (current.items.filter(item => reminderRef(item) === ref).length !== 1) {

@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-29T23:16:38.706Z",
+  "slug": "group-first-number-day-update-answers-and-sign-in",
+  "headCommit": "7103de212dcbd3cb892198d02b5e27916897865d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 71,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/project-metrics-model.js",
+      "dashboard/console/project-metrics.js",
+      "src/server/needsRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 59,
+    "deletedLines": 12
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0ef3625ad0c84751dbcc138ee7893fe89124311307e03da6a739a287a93cb44d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Clearer words from facts the server already has, and one small record of a time; nothing gains authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T23-15-50-898Z-group-first-number-day-update-answers-and-sign-in-34d823da.json",
+      "hash": "2a451abed67a0f7d9416d2fd6e9addabe9c35b6a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-first-number-day-update-answers-and-sign-in.md",
+      "hash": "d9c1434e1238d6d44c413de0f40d481e57c237cf",
+      "stagedHash": "d9c1434e1238d6d44c413de0f40d481e57c237cf"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 163
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 612
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 781
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/project-metrics-model.js",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "017abe8f896e834ce904bf19e4775fb04240f744",
+        "stagedBlob": "fad38af2ce2e89844e814a547c42275b8d06912f"
+      },
+      {
+        "path": "dashboard/console/project-metrics.js",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "b1372e5fa03f736aae16abce7b7baa7281f921e3",
+        "stagedBlob": "1260af4792b2c574f9432978e1ec8fcc800be212"
+      },
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 34,
+        "deleted": 3,
+        "baseBlob": "963128db4f6a00ee9994dea200155535b5b379bd",
+        "stagedBlob": "b8288da901fc6a2b1e07a07cabf4d0a611743cda"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 13,
+        "deleted": 5,
+        "baseBlob": "962366a14c5197a1f08d482dad69145fcc96f02a",
+        "stagedBlob": "6db780870a1675b960d27f2a07e063ef50cf6026"
+      }
+    ]
+  }
+}
