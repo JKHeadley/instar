@@ -39,14 +39,24 @@ export type NoticeUndeliveredReason = 'no-adapter' | 'held-quiet' | 'no-message-
 const NOTICE_UNDELIVERED_REASONS: ReadonlySet<string> = new Set<NoticeUndeliveredReason>(['no-adapter', 'held-quiet', 'no-message-id', 'target-gone', 'topic-closed', 'chat-not-found']);
 export interface NoticeUndelivered { undelivered: NoticeUndeliveredReason }
 
+/** What became of an earlier try, as its send record says. `not-sent` is the only answer that allows a new one. */
+export type NoticeSendOutcome = { state: 'delivered'; id: string } | { state: 'pending' | 'unknown' | 'not-sent' };
+
 /** Result of a second-route push (docs/specs/never-silent-notice-delivery.md §2.3). */
 export interface OwnerPushResult { outcome: 'accepted' | 'queued' | 'fanned' | 'unconfirmed' | 'unrouted'; reason?: string }
 
 // ── Delivery constants (never-silent-notice-delivery §2.2, §2.3, §9) ──────────
-/** Quick attempts at 0 s, 30 s and 150 s after the first. */
-export const QUICK_RETRY_GAPS_MS = [30_000, 120_000];
+/** Quick attempts at 0 s, 30 s and 90 s after the first. */
+export const QUICK_RETRY_GAPS_MS = [30_000, 60_000];
 /** `no-adapter` gets one retry after this wait (an adapter can come back after a reconnect). */
 export const NO_ADAPTER_WAIT_MS = 60_000;
+/** A person who has waited this long hears one line, whether or not the session could be looked at. */
+export const WAITING_LINE_AFTER_MS = 5 * 60_000;
+/** A notice that did not get out is tried about every minute for an hour, then at the late spacing. */
+export const NOTICE_RETRY_GAP_MS = 60_000;
+export const NOTICE_RETRY_FOR_MS = 60 * 60_000;
+/** A try whose outcome stays open this long counts as unknown: not sent again, told on the phone. */
+export const OUTCOME_OPEN_FOR_MS = 10 * 60_000;
 export const LATE_SPACING_START_MS = 10 * 60_000;
 export const LATE_SPACING_MAX_MS = 6 * 60 * 60_000;
 export const LATE_ATTEMPTS_PER_PLATFORM_PER_SWEEP = 5;
@@ -125,7 +135,9 @@ export interface NeverSilentDeps {
    * bounded reason, or null when the sender cannot say. The watcher logs the reason on the
    * notice-undelivered row so an unknown outcome is never invisible (CMT-2078).
    */
-  sendNotice: (platform: ConversationPlatform, key: string, text: string, button?: { text: string; data: string }) => Promise<string | null | NoticeUndelivered>;
+  sendNotice: (platform: ConversationPlatform, key: string, text: string, button?: { text: string; data: string }, sendId?: string) => Promise<string | null | NoticeUndelivered>;
+  /** What became of the try with this number. Null = this platform keeps no record of a send. */
+  noticeOutcome?: (platform: ConversationPlatform, key: string, sendId: string) => Promise<NoticeSendOutcome | null>;
   repairStarted: (accountId: string | null) => boolean;
   accountHealthy: (accountId: string) => boolean;
   /**
@@ -163,12 +175,18 @@ export const WORKING_NOTICE_AFTER_MS = 10 * 60_000;
 /** A working session that is missing this long has stopped. A shorter gap is a restart or a move. */
 export const STOPPED_AFTER_MS = 60_000;
 
+const NOT_LOOKED_YET = 'not-looked-yet';
+
 export class NeverSilentWatcher {
   private readonly inflight = new Set<string>();
   /** Since when a conversation's session has been missing (in memory: a restart only waits one minute more). */
   private readonly missingSince = new Map<string, number>();
   /** One recovery at a time per conversation: the sweep and a tap queue behind each other. */
   private readonly locks = new Map<string, Promise<unknown>>();
+  /** Notices with a try under way (the sweep and the five-minute check never try the same one side by side). */
+  private readonly trying = new Set<string>();
+  /** Tries whose send outlived the wait for it: what it came to, once it ends. */
+  private readonly late = new Map<string, NoticeSendOutcome>();
   private withLock<T>(k: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.locks.get(k) ?? Promise.resolve();
     const next = prev.catch(() => undefined).then(fn);
@@ -238,6 +256,38 @@ export class NeverSilentWatcher {
     }
     try { await this.restoreMoved(); } catch (err) { this.log({ event: 'restore-failed', error: String(err) }); }
     try { await this.dispatchPushBatch(); } catch (err) { this.log({ event: 'push-dispatch-failed', error: String(err) }); }
+  }
+
+  /**
+   * The five-minute check. It has its own timer and asks no judge and no login check, so nothing that hangs for one
+   * conversation keeps a waiting person without a line. It also carries a notice that did not get out.
+   */
+  async waitingPass(): Promise<void> {
+    if (!this.d.config().enabled) return;
+    this.lateTriesThisSweep.clear();
+    await Promise.all(this.d.store.incidentsWithPending()
+      .map((i) => this.retryIncident(i.id).catch((err) => this.log({ event: 'retry-failed', incident: i.id, error: String(err) }))));
+    await Promise.all(this.d.store.overdueConversations(this.now()).map((g) => this.tellWaiting(g.platform, g.conversationKey)
+      .catch((err) => this.log({ event: 'handle-failed', platform: g.platform, key: g.conversationKey, error: String(err) }))));
+  }
+
+  private async tellWaiting(platform: ConversationPlatform, key: string): Promise<void> {
+    const t = this.now(), open = this.d.store.openFor(platform, key);
+    if (!open.some((o) => t - o.acceptedAt >= WAITING_LINE_AFTER_MS)) return;
+    // Whatever the person already saw since the oldest open message counts: one line, not two.
+    if (open.some((o) => o.coveredBy.length || o.standbySeenAt)) return;
+    // A refused answer has its own, later line; an answer that is only held is on its way.
+    if (open.some((o) => o.replyRejectedAt !== undefined)) return;
+    if (this.d.store.openSendHolds().some((h) => h.platform === platform && h.conversationKey === key && t - h.heldAt < WAITING_LINE_AFTER_MS)) return;
+    // Another machine leads the conversation, or runs it while its message waits here: that machine speaks.
+    if (this.safe(() => this.d.handedOff?.(platform, key) ?? false, false)) return;
+    const session = this.safe(() => this.d.resolveSession(platform, key), null);
+    if (!session && this.safe(() => this.d.awaitingMachine?.(platform, key) ?? null, null)) return;
+    const incident = this.d.store.ensureIncident(platform, key, {
+      sessionName: session?.tmuxSession ?? null, framework: session?.framework ?? null, accountId: session?.accountId ?? null,
+    });
+    if (incident.pending?.waiting || incident.pending?.status) return;
+    await this.firstSend(platform, key, incident, 'waiting', `waiting|${NOT_LOOKED_YET}`, { silenceClass: 'undetermined', waitingReason: NOT_LOOKED_YET });
   }
 
   private async handleConversation(platform: ConversationPlatform, key: string, cfg: NeverSilentConfig): Promise<void> {
@@ -617,7 +667,7 @@ export class NeverSilentWatcher {
     // The brake also covers first attempts: a backlog during an outage goes straight to the push (§2.2).
     if (this.brakeSet(platform)) {
       const p = this.newPending(noticeKey, kind, revision, render, r.covered, 'platform-degraded');
-      p.conversation.attempts = 0; p.conversation.state = 'parked'; p.conversation.parkedByBrake = true;
+      delete p.conversation.sendId; p.conversation.attempts = 0; p.conversation.state = 'parked'; p.conversation.parkedByBrake = true;
       this.setPending(incident.id, kind, p);
       this.log({ event: 'notice-parked', incident: incident.id, kind, reason: 'platform-degraded' });
       this.becomePushBound(incident.id, kind);
@@ -626,7 +676,7 @@ export class NeverSilentWatcher {
     // Intent before dispatch (§2.1): the record exists before the first send goes out.
     const p = this.newPending(noticeKey, kind, revision, render, r.covered, 'in-flight');
     this.setPending(incident.id, kind, p);
-    const sent = await this.deliverNotice(platform, key, r.text, r.button);
+    const sent = await this.deliverNotice(platform, key, r.text, r.button, p);
     if (!('reason' in sent)) {
       this.noteSendResult(platform, key, null);
       this.markDelivered(incident, kind, revision, r.covered, sent.id);
@@ -645,7 +695,7 @@ export class NeverSilentWatcher {
     const t = this.now();
     return {
       noticeKey, kind, revision, render, obligations: covered.map((o) => o.id),
-      conversation: { state: 'retrying', attempts: 1, firstAttemptAt: t, nextAttemptAt: t, lastAttemptAt: t, lastReason: reason },
+      conversation: { state: 'retrying', attempts: 1, sendId: `${noticeKey}:1`, firstAttemptAt: t, nextAttemptAt: t, lastAttemptAt: t, lastReason: reason },
       phone: { state: 'none' },
     };
   }
@@ -675,7 +725,8 @@ export class NeverSilentWatcher {
       this.reported.add('held-quiet');
       this.safe(() => this.d.reportDegradation?.('NeverSilent.heldQuiet', 'a never-silent notice was held as quiet; the never-silent floor was missed'), undefined);
     }
-    if (reason === 'target-gone') {
+    // A try that may have arrived is not repeated here either: the phone is told instead.
+    if (reason === 'target-gone' || reason === 'outcome-unknown') {
       // A deleted topic is never tried again; the push below is a courtesy (§2.2). Its messages are covered
       // for this kind here, so the regular sweep does not start the same notice again.
       c.state = 'gone';
@@ -684,7 +735,10 @@ export class NeverSilentWatcher {
       this.becomePushBound(incidentId, kind);
       return;
     }
+    // Tried about every minute for the first hour; an answer that will not change on a retry is not.
+    const everyMinute = !NON_RETRYABLE.has(reason) && reason !== 'no-adapter' && this.now() - c.firstAttemptAt < NOTICE_RETRY_FOR_MS;
     if (c.state === 'parked') {
+      if (everyMinute) { c.nextAttemptAt = this.now() + NOTICE_RETRY_GAP_MS; this.d.store.commit(); return; }
       c.lateSpacingMs = Math.min((c.lateSpacingMs ?? LATE_SPACING_START_MS) * 2, LATE_SPACING_MAX_MS);
       c.nextAttemptAt = this.now() + c.lateSpacingMs;
       this.d.store.commit();
@@ -698,7 +752,7 @@ export class NeverSilentWatcher {
     }
     c.state = 'parked';
     c.lateSpacingMs = LATE_SPACING_START_MS;
-    c.nextAttemptAt = this.now() + LATE_SPACING_START_MS;
+    c.nextAttemptAt = this.now() + (everyMinute ? NOTICE_RETRY_GAP_MS : LATE_SPACING_START_MS);
     this.d.store.commit();
     this.log({ event: 'notice-parked', incident: incidentId, kind, reason });
     this.becomePushBound(incidentId, kind);
@@ -731,16 +785,45 @@ export class NeverSilentWatcher {
       if (this.inflight.has(k)) continue;
       this.inflight.add(k);
       try { await this.withLock(k, () => this.retryIncident(inc.id)); }
-      catch (err) { this.log({ event: 'retry-failed', incident: inc.id, error: String(err) }); }
+      catch (err) { this.log({ event: 'retry-failed', incident: inc.id, error: String(err) }); } // @silent-fallback-ok — logged here, and the incident stays open for the next sweep
       finally { this.inflight.delete(k); }
     }
+  }
+
+  /**
+   * One more try, after the outcome of the last one was read: delivered = done, still under way = wait, unknown = the
+   * person may have it, so it is never sent again. Only a try that provably did not go out is followed by a new one.
+   */
+  private async nextTry(platform: ConversationPlatform, key: string, incidentId: string, kind: 'waiting' | 'status', p: PendingNotice): Promise<({ id: string } | { reason: string }) & { covered: Obligation[] } | null> {
+    const c = p.conversation;
+    const covered = (): Obligation[] => this.d.store.openFor(platform, key).filter((o) => p.obligations.includes(o.id));
+    this.trying.add(p.noticeKey);
+    try {
+      if (c.sendId) {
+        const last = this.late.get(c.sendId) ?? await this.safeAsync(async () => await this.d.noticeOutcome?.(platform, key, c.sendId!) ?? null, { state: 'pending' as const });
+        if (last?.state === 'delivered') { this.late.delete(c.sendId); return { id: last.id, covered: covered() }; }
+        if (last?.state === 'pending' && this.now() - c.lastAttemptAt < OUTCOME_OPEN_FOR_MS) {
+          c.nextAttemptAt = this.now() + NOTICE_RETRY_GAP_MS; this.d.store.commit(); return null;
+        }
+        if (last && last.state !== 'not-sent') return { reason: 'outcome-unknown', covered: [] };
+      }
+      // The answer or a standby line may have arrived while the outcome was read.
+      const inc = this.d.store.getIncident(incidentId), r = inc && !inc.closedAt && inc.pending?.[kind] === p ? this.renderPending(inc, p, this.d.store.openFor(platform, key)) : null;
+      if (!r) return null;
+      c.attempts += 1; c.lastAttemptAt = this.now(); c.parkedByBrake = false;
+      if (c.sendId) this.late.delete(c.sendId);
+      c.sendId = `${p.noticeKey}:${c.attempts}`;
+      p.obligations = r.covered.map((o) => o.id);
+      this.d.store.commit(); // intent before dispatch (§2.1)
+      return { ...await this.deliverNotice(platform, key, r.text, r.button, p), covered: r.covered };
+    } finally { this.trying.delete(p.noticeKey); }
   }
 
   private async retryIncident(incidentId: string): Promise<void> {
     for (const kind of ['status', 'waiting'] as const) {
       const inc = this.d.store.getIncident(incidentId);
       const p = inc?.pending?.[kind];
-      if (!inc || inc.closedAt || !p) continue;
+      if (!inc || inc.closedAt || !p || this.trying.has(p.noticeKey)) continue;
       const { platform, conversationKey: key } = inc;
       // A finished record (deleted topic, or handed off) stays on the incident until its messages close, so the
       // regular sweep finds it and never starts the same notice again; it is not tried again.
@@ -813,13 +896,12 @@ export class NeverSilentWatcher {
         continue;
       }
       if (!due) continue;
-      c.attempts += 1; c.lastAttemptAt = t; c.parkedByBrake = false;
-      this.d.store.commit(); // intent before dispatch (§2.1)
-      const sent = await this.deliverNotice(platform, key, r.text, r.button);
+      const sent = await this.nextTry(platform, key, inc.id, kind, p);
+      if (!sent) continue;
       if (!('reason' in sent)) {
         this.noteSendResult(platform, key, null);
         const latest = this.d.store.getIncident(inc.id) ?? inc;
-        this.markDelivered(latest, kind, p.revision, r.covered, sent.id);
+        this.markDelivered(latest, kind, p.revision, sent.covered, sent.id);
         const lp = latest.pending?.[kind] ?? p;
         if (!lp.outcome) this.writeOutcome(inc.id, kind, p.noticeKey, 'fired', 'notice-sent', { kind, attempts: c.attempts, late: c.state === 'parked' });
         else { this.d.store.delivery().counters.lateDelivered++; this.d.store.commit(); }
@@ -1074,14 +1156,22 @@ export class NeverSilentWatcher {
     try { return fn(); } catch { return fallback; /* @silent-fallback-ok — a failed lookup takes the conservative value; telling still happens */ }
   }
   /** Send one notice and name why it did not go out, as a bounded label (CMT-2078). Never throws. */
-  private async deliverNotice(platform: ConversationPlatform, key: string, text: string, button?: { text: string; data: string }): Promise<{ id: string } | { reason: string }> {
+  private async deliverNotice(platform: ConversationPlatform, key: string, text: string, button?: { text: string; data: string }, p?: PendingNotice): Promise<{ id: string } | { reason: string }> {
+    const sendId = p?.conversation.sendId, held = !p || this.trying.has(p.noticeKey);
+    if (p) this.trying.add(p.noticeKey);
     try {
       // A 15-second deadline (§2.2); a send that throws keeps its own error name below.
       const timeout = Symbol('timeout');
       const r = await new Promise<Awaited<ReturnType<NeverSilentDeps['sendNotice']>> | typeof timeout>((resolve, reject) => {
-        const timer = setTimeout(() => resolve(timeout), NOTICE_SEND_DEADLINE_MS);
+        const timer = setTimeout(() => { if (sendId) this.late.set(sendId, { state: 'pending' }); resolve(timeout); }, NOTICE_SEND_DEADLINE_MS);
         (timer as { unref?: () => void }).unref?.();
-        this.d.sendNotice(platform, key, text, button).then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
+        const send = this.d.sendNotice(platform, key, text, button, sendId);
+        send.then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
+        // Past the deadline the send itself goes on: until it ends, its outcome is open.
+        if (sendId) void send.then((v) => {
+          if (!this.late.delete(sendId)) return;
+          if (typeof v === 'string' && v) this.late.set(sendId, { state: 'delivered', id: v });
+        }, () => { this.late.delete(sendId); });
       });
       if (r === timeout) return { reason: 'threw:TimeoutError' };
       if (typeof r === 'string' && r) return { id: r };
@@ -1091,7 +1181,7 @@ export class NeverSilentWatcher {
       // @silent-fallback-ok — the failure is logged by the caller as notice-undelivered with this reason
       const name = err instanceof Error && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(err.name) ? err.name : 'Error';
       return { reason: `threw:${name}` };
-    }
+    } finally { if (p && !held) this.trying.delete(p.noticeKey); }
   }
   private async safeAsync<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
     try { return await fn(); } catch { return fallback; /* @silent-fallback-ok — a failed action is recorded as refused; telling still happens */ }
