@@ -20,7 +20,6 @@ import crypto from 'node:crypto';
 import { validateRentalAggregate } from './rentalEvidence.js';
 import { mayTestOutside, PLACE_LINES } from './landingApart.js';
 import { OUTSIDE_MAX_MS, runOutside, type OutsideNote } from './outsideRun.js';
-import { keptCodeEnv } from './keptCode.js';
 import { runRental, type RentalRunInput, type RentalReceipt, type RentalTransport } from './rentalRunner.js';
 import type { SplitAssignment, SplitReport } from './splitEvidence.js';
 import { validOrdered } from './trainDispatch.js';
@@ -343,7 +342,7 @@ export interface VerifyRunInput {
    * the existing prelude and is unchanged.
    * Absent ⇒ `LOCAL_VERIFY_LIMITS.integrationShards` / `e2eShards` / `unitWorkersParallel`.
    */
-  laneShards?: { integration?: number; e2e?: number; unitWorkers?: number; unitParts?: number; keepCode?: true; oneRetry?: true };
+  laneShards?: { integration?: number; e2e?: number; unitWorkers?: number; unitParts?: number; oneRetry?: true };
   extraHarnessGlobs?: readonly string[];
   /**
    * PR verifies only (spec local-verify-likely-failing-first.md): this machine's setting is `on`
@@ -1045,7 +1044,6 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
       }
     }
     installed = true;
-    Object.assign(runEnv, keptCodeEnv(input.laneShards?.keepCode === true, p.runDir, path.join(path.dirname(p.runsDir), 'kept-code')));
 
     // ── 3. Build, then the lint command list, then the lanes ──
     const pkgText = seams.fs.readFile(path.join(p.runDir, 'package.json'));

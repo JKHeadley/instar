@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-kept-compiled-packages-go",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T11:41:10.976Z",
+  "artifactPath": "upgrades/side-effects/group-kept-compiled-packages-go.md",
+  "artifactSha256": "a689a493f9770aa5b2f975466652fb6bef9b8d887411be3f8a80989298380e66",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/keptCode.ts",
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/localVerify/keptCode.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two files lose a branch that was off; the cases about what a run does stay as they are.",
+  "eli16Path": "upgrades/side-effects/kept-compiled-packages-go.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-kept-compiled-packages-go.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "56cc49af56ef8e9545e7110a39830faad1593133ad8a931755d77c1b56419863",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T11:41:11.215Z"
+  },
+  "classClosure": {
+    "defectClass": "instrument-semantic-darkness",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/orchestrator.test.ts",
+      "howCaught": "The cases of the run compare its steps and its environment; a run that still used a store would show it there."
+    }
+  }
+}
