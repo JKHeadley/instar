@@ -2116,11 +2116,11 @@ export class LocalVerifyService {
     try { return this.peerWorksThroughRestartSetting ? this.peerWorksThroughRestartSetting() === true : false; } catch { return false; } // @silent-fallback-ok: an unreadable setting reads as off (today's behaviour)
   }
 
-  private laneShards(): { integration?: number; e2e?: number; unitWorkers?: number; unitParts?: number; keepCode?: true; oneRetry?: true } | null {
+  private laneShards(): { integration?: number; e2e?: number; unitWorkers?: number; unitParts?: number; oneRetry?: true } | null {
     let v: unknown;
     try { v = this.laneShardsSetting ? this.laneShardsSetting() : null; } catch { return null; } // @silent-fallback-ok: an unreadable setting means the policy defaults
     if (!v || typeof v !== 'object') return null;
-    const out: { integration?: number; e2e?: number; unitWorkers?: number; unitParts?: number; keepCode?: true; oneRetry?: true } = {};
+    const out: { integration?: number; e2e?: number; unitWorkers?: number; unitParts?: number; oneRetry?: true } = {};
     for (const k of ['integration', 'e2e'] as const) {
       const n = (v as Record<string, unknown>)[k];
       if (typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= MAX_LANE_SHARDS[k]) out[k] = n;
@@ -2132,7 +2132,6 @@ export class LocalVerifyService {
     // Parallel unit rest processes remain at one unless this machine explicitly opts into more parts.
     const p = (v as Record<string, unknown>).unitParts;
     if (typeof p === 'number' && Number.isInteger(p) && p >= 1 && p <= MAX_UNIT_PARTS) out.unitParts = p;
-    if ((v as Record<string, unknown>).keepCode === true) out.keepCode = true;
     if (oneRetryOn((v as Record<string, unknown>).oneRetryUntil, Date.now())) out.oneRetry = true;
     return Object.keys(out).length ? out : null;
   }
