@@ -100,6 +100,7 @@ import { ensureThreadlineReplyRelay } from '../core/ThreadlineReplyRelayInstalle
 import { verifyBundledStageBReleaseEvidence } from '../core/StageBActivationGate.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK, CLAUDE_CODE_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import { ANSWER_PEOPLE_LIKE_THIS } from '../messaging/shared/answerPeople.js';
 import { listSkillsByNameOnce } from '../core/skillListNames.js';
 import { writeConfigJsonOwnerOnly } from '../config/LiveConfig.js';
 
@@ -4430,7 +4431,7 @@ You have a built-in evolution system with four subsystems that track your growth
 
 When user input starts with \`[whatsapp:JID]\` (e.g., \`[whatsapp:12345678901@s.whatsapp.net] hello\`), the message came from a user via WhatsApp.
 
-**Response relay:** After completing your work, relay your response back:
+**Your answer:** ${ANSWER_PEOPLE_LIKE_THIS}
 
 \`\`\`bash
 cat <<'EOF' | .instar/scripts/whatsapp-reply.sh JID
@@ -4451,7 +4452,7 @@ When user input starts with \`[telegram:N]\` (e.g., \`[telegram:26] hello\`), th
 
 **IMMEDIATE ACKNOWLEDGMENT (MANDATORY):** When you receive a Telegram message, your FIRST action — before reading files, searching code, or doing any work — must be sending a brief acknowledgment back. This confirms the message was received and you haven't stalled. Examples: "Got it, looking into this now." / "On it — checking the scheduler." / "Received, working on the sync." Then do the work, then send the full response.
 
-**Response relay:** After completing your work, relay your response back:
+**Your answer:** ${ANSWER_PEOPLE_LIKE_THIS}
 
 \`\`\`bash
 cat <<'EOF' | .claude/scripts/telegram-reply.sh N

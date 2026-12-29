@@ -131,7 +131,7 @@ duration_seconds: 28800
 started_at: "{ISO timestamp}"
 end_at: "{ISO timestamp + duration}"
 report_topic: "TOPIC_ID"
-report_interval: "30m"
+report_interval: "90m"
 last_report_at: ""
 level_up: true
 completion_condition: "<measurable, artifact-grounded end-state synthesized from the task list>"
@@ -246,7 +246,7 @@ The stop hook will catch every attempt to exit and feed your task list back. Eac
 3. Implement it fully (not stub, not wire — IMPLEMENT)
 4. Verify it works (compile, test where practical)
 5. Move to next task
-6. Send progress reports at the configured interval
+6. Tell the person how it goes when it is due (see Progress Reporting)
 
 ### Scope Accretion — work YOU create joins YOUR completion bar (Layer A duty)
 
@@ -423,26 +423,18 @@ that instead if the per-topic file is absent.)
 
 ## Progress Reporting
 
-Send reports to the user's messaging platform at the configured interval.
+Write as you would to a colleague: two or three plain sentences. First what is different now, then what comes next. If nothing changed, one sentence: what you are waiting for and until when. No iteration count, no task list, no ticks. Only what is checked counts as done; what still runs, you call running.
+
+**When:**
+- **A run a person started or asked for** (also when you cannot tell who started it): every 90 minutes by day, 8:00 to 21:00 in the person's time zone, and never more than three hours without a word. At night only what is urgent, unless they named an interval, asked for night reports or wrote in the last two hours. For a run a person started, these times count, not the general three updates a day.
+- **A run you started by yourself:** at most three real updates a day. Set `report_interval: "5h"`.
+- **An interval the person names** counts for that run, as they said it. Set it as `report_interval`.
+- **At once, always:** the result, a blocker only the person can lift, and why the run stopped.
 
 **How to send:**
 ```bash
 cat <<'EOF' | .claude/scripts/telegram-reply.sh TOPIC_ID
-AUTONOMOUS PROGRESS (iteration N, Xh elapsed / Yh total)
-
-Completed:
-- [task 1] ✅
-- [task 2] ✅
-
-Working on:
-- [current task]
-
-Remaining:
-- [task 3]
-- [task 4]
-
-Issues: none
-Found (triaged): none
+The export now works for people with two addresses. Next I'm testing the import, which takes about an hour.
 EOF
 ```
 

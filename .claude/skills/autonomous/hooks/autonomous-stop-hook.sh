@@ -285,6 +285,7 @@ fm_get_raw() {
 # hook-capability: AUTONOMOUS_EXPLICIT_DEADLINE
 # hook-capability: ONE_STOP_MESSAGE — a stuck run says one thing once: the one decision or thing it needs.
 # hook-capability: STOP_TEXT_RESULT — whether the last text of a run arrived stands in a log.
+# hook-capability: PLAIN_PROGRESS_REPORT — a report is due every 90 minutes unless the run names an interval, and asks for plain sentences.
 # BSD date rejects fractional seconds. Preserve the UTC offset while
 # normalizing persisted RFC 3339 timestamps for its %z parser.
 iso8601_epoch() {
@@ -1775,7 +1776,7 @@ sed "s/^iteration: .*/iteration: $NEXT_ITERATION/" "$STATE_FILE" > "$TEMP_FILE" 
 REPORT_INTERVAL=$(fm_get report_interval)
 LAST_REPORT_AT=$(fm_get last_report_at)
 
-REPORT_INTERVAL_SECS=1800  # default 30 minutes
+REPORT_INTERVAL_SECS=5400  # default 90 minutes
 if [[ "$REPORT_INTERVAL" =~ ^([0-9]+)m$ ]]; then
   REPORT_INTERVAL_SECS=$(( ${BASH_REMATCH[1]} * 60 ))
 elif [[ "$REPORT_INTERVAL" =~ ^([0-9]+)h$ ]]; then
@@ -1812,7 +1813,7 @@ if [[ "$REPORT_DUE" == "true" ]]; then
 last_report_at: \"$REPORT_NOW\"
 }" "$STATE_FILE" > "$TEMP_FILE2" 2>/dev/null && mv "$TEMP_FILE2" "$STATE_FILE" || true
   fi
-  REPORT_DIRECTIVE=" | ⚠️ PROGRESS REPORT DUE: Send an update to the user NOW via messaging before continuing work (topic: ${REPORT_TOPIC:-auto})"
+  REPORT_DIRECTIVE=" | ⚠️ PROGRESS REPORT DUE: before you continue, send two or three plain sentences (topic: ${REPORT_TOPIC:-auto}): what is different now, then what comes next. If nothing changed, one sentence: what you are waiting for and until when. Call done only what is checked; what still runs is running. At night (21:00 to 8:00 for the person) only what is urgent, unless they named an interval, asked for night reports or wrote in the last two hours"
 fi
 
 # Build system message
