@@ -422,9 +422,16 @@ export function repairNotice(top, items) {
     query.set('account', target[1]);
     query.set('machine', target[2]);
   }
+  // Two accounts under one title are two sign-ins, not two copies of one. A notice that names no account keeps the count of copies.
+  const accounts = new Set(items.map(i => /^subscription-relogin:([^:]+):.+$/.exec(i.conditionKey || '')?.[1]));
+  const machines = [...new Set(items.map(i => i.machineNickname).filter(Boolean))].join(', ');
+  const detail = sentence(top.description || top.body || top.summary);
+  const tool = /^(Claude|Codex)(?: Code)? sign-in repair$/.exec(top.title || '')?.[1];
+  const plain = tool && detail.startsWith('Automated sign-in paused and needs you.');
   return {
-    main: sentence(top.title || top.summary || 'Sign-in repair'),
-    detail: sentence(top.description || top.body || top.summary),
+    main: plain ? `Sign in to ${tool}?` : sentence(top.title || top.summary || 'Sign-in repair'),
+    ...(accounts.size > 1 && !accounts.has(undefined) ? { sub: [`${accounts.size} accounts`, machines].filter(Boolean).join(' · ') } : {}),
+    detail: plain ? 'If Accounts shows Sign in, you can finish from your phone. You can also leave it signed out.' : detail,
     action: { kind: 'href', href: `#/capacity/accounts?${query}` },
   };
 }

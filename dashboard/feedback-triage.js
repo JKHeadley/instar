@@ -210,7 +210,8 @@ export function renderTriageSection(doc, target, data, handlers = {}) {
       exBtns.appendChild(b);
     };
     if (data.execute?.needsApproverAcceptance === true) {
-      offer('Let it run anyway…', 'accept-approver-dependence', { action: 'accept-approver-dependence' });
+      ex.appendChild(el(doc, 'div', 'spend-arm-note', 'You approve that the fix worker runs although this agent could use the GitHub account that approves fixes. Every fix still needs an approval from that account. You see the full wording before you confirm.'));
+      offer('Approve', 'accept-approver-dependence', { action: 'accept-approver-dependence' });
     }
     for (const attempt of heldSecretAttempts(data.execute).slice(0, 5)) {
       ex.appendChild(el(doc, 'div', 'spend-arm-note', `Held: a fix touched files that look like they hold a secret (${(attempt.secretFiles || []).slice(0, 5).join(', ')}).`));

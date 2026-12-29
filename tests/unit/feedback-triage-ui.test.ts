@@ -100,6 +100,10 @@ describe('executor card', () => {
     });
     expect(target.querySelector('b')).toBeNull();
     expect(target.textContent).toContain('tests/fixtures/<b>x</b>.ts');
+    const approve = target.querySelector('[data-ft-action="plan-accept-approver-dependence"]');
+    expect(approve.textContent).toBe('Approve');
+    expect(approve.closest('.spend-arm-plan').textContent).toContain('You approve that the fix worker runs although this agent could use the GitHub account that approves fixes. Every fix still needs an approval from that account. You see the full wording before you confirm.');
+    expect(target.querySelector('[data-ft-action="plan-publish-secret-shape"]').textContent).toBe('Review and publish…');
     doc.getElementById('ftPin').value = '4242';
     target.querySelector('[data-ft-action="plan-accept-approver-dependence"]').click();
     await new Promise((r) => setTimeout(r, 0));
@@ -118,6 +122,7 @@ describe('executor card', () => {
     });
     expect(target.textContent).toContain('paused while its approval settings are checked');
     expect(target.querySelector('[data-ft-action="plan-accept-approver-dependence"]')).toBeNull();
+    expect(target.textContent).not.toContain('You approve that');
   });
   it('no executor buttons when nothing needs the operator', () => {
     const target = doc.getElementById('t');

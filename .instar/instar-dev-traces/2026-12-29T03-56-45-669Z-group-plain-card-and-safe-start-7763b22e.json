@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-plain-card-and-safe-start",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T03:56:45.669Z",
+  "artifactPath": "upgrades/side-effects/group-plain-card-and-safe-start.md",
+  "artifactSha256": "c13eeae1ea111fd90c4a307c16cea8657abe3c9d3eaf948886a0e2393aa7d80e",
+  "coveredFiles": [
+    "dashboard/console/development-model.js",
+    "dashboard/console/needs-model.js",
+    "dashboard/feedback-triage.js",
+    "src/server/AgentServer.ts",
+    "tests/e2e/work-board-alive.test.ts",
+    "tests/integration/needs-owner-admission-replay-fidelity.test.ts",
+    "tests/unit/console-development.test.ts",
+    "tests/unit/console-home-model.test.ts",
+    "tests/unit/feedback-triage-ui.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "New words in one card and one approval, and one caught failure.",
+  "eli16Path": "upgrades/side-effects/plain-card-and-safe-start.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-plain-card-and-safe-start.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "86d5d9cf61005150ae9d8824324856d25c351ca30f0035282c6d1ddac4fb5ad8",
+    "excludedPaths": [],
+    "withheldPathCount": 13,
+    "checkedAt": "2026-12-29T03:56:46.991Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

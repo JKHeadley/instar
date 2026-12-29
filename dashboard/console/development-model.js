@@ -500,7 +500,7 @@ export function operatorTodos({ readiness, triageProposal, execute, queue, consu
     proposal: promotion,
   });
   const x = sourceState(execute) === 'ok' ? execute.data : null;
-  if (x?.needsApproverAcceptance === true) todos.push({ kind: 'plan', action: 'accept-approver-dependence', sentence: 'The fix worker needs your one-time OK to run.', detail: 'This agent could approve its own fixes on GitHub, so it waits for you. Every fix still needs your GitHub approval to merge.', button: 'Let it run anyway…' });
+  if (x?.needsApproverAcceptance === true) todos.push({ kind: 'plan', action: 'accept-approver-dependence', sentence: 'The fix worker needs your one-time OK to run.', detail: 'You approve that the fix worker runs although this agent could use the GitHub account that approves fixes. Every fix still needs an approval from that account. You see the full wording before you confirm.', button: 'Approve' });
   const held = ((x && x.attempts) || []).filter((a) => a.state === 'held' && a.reason === 'needs-review-secret-shape');
   for (const a of held) todos.push({ kind: 'plan', action: 'publish-secret-shape', attemptId: a.attemptId, sentence: `${held.length === 1 ? 'A fix needs' : `${held.length} fixes need`} your look before publishing.`, detail: `It touched files that look like they hold a secret (${(a.secretFiles || []).slice(0, 5).join(', ') || 'names withheld'}), so it is on hold.`, button: 'Review and publish…' });
   const prs = sourceState(queue) === 'ok' ? fixesAwaitingReview(queue.data) : [];

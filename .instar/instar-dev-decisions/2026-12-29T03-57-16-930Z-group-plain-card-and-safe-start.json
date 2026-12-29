@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-29T03:57:16.930Z",
+  "slug": "group-plain-card-and-safe-start",
+  "headCommit": "0535a7946d7c93f9be5913ce3d69372fd63d0c0d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 29,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/development-model.js",
+      "dashboard/console/needs-model.js",
+      "dashboard/feedback-triage.js",
+      "src/server/AgentServer.ts"
+    ],
+    "addedLines": 22,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "86d5d9cf61005150ae9d8824324856d25c351ca30f0035282c6d1ddac4fb5ad8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "New words in one card and one approval, and one caught failure.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T03-56-45-669Z-group-plain-card-and-safe-start-7763b22e.json",
+      "hash": "a189a8334d04c6134602e43d6a1bb6d419f250f7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-plain-card-and-safe-start.md",
+      "hash": "b9ee2c223d9712ac493cd4cad3465fd856710f61",
+      "stagedHash": "b9ee2c223d9712ac493cd4cad3465fd856710f61"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 73
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 929
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1098
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/development-model.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "87a1cba91e5e6022198de7c860ba433cedb66882",
+        "stagedBlob": "d61837924048f31ef2ea56a92c9cc7de547042f8"
+      },
+      {
+        "path": "dashboard/console/needs-model.js",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "869895015dfae9236182713c6866c5b7e86db951",
+        "stagedBlob": "22524e7dcdc0087721c534e2a2e28746c6eb2e53"
+      },
+      {
+        "path": "dashboard/feedback-triage.js",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "dcce9ce4ea819ffc7de6a92b89a412ba6293816e",
+        "stagedBlob": "c7b0b946ab9f2a3ef6e62e2c775345eaa3046054"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 10,
+        "deleted": 3,
+        "baseBlob": "3dc76ced169e6947250fcc873be2d487f319ded5",
+        "stagedBlob": "73ed7eeede9f3683a3545b2e646f5122a9cc9102"
+      }
+    ]
+  }
+}
