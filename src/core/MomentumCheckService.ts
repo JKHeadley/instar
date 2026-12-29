@@ -8,7 +8,7 @@
  * - `pr-merged` and `ci-green` are read-only; only the lease holder runs them, reading the same
  *   authenticated GitHub seams the wait checks use. The tested artifact is the PR head or the run.
  * - `metric-reached` is read-only too: the newest reading of the project's own number (ProjectMetricMilestone).
- * - `doc-published` has no reader yet; it is couldn't-check. `owner-confirms` goes through the
+ * - `doc-published` verifies only publication in this project. `owner-confirms` goes through the
  *   existing owner-confirm path and is never run here.
  * Results are written as `check-result` records (writer `origin-runner` for commands, `server` for
  * read-only checks). The judge (S4) turns them into done rulings.
@@ -30,6 +30,7 @@ export interface CheckServiceDeps {
   readPr: ((ref: string) => Promise<SourceReading>) | null;
   readCiRun: ((ref: string) => Promise<SourceReading>) | null;
   /** The project's own numbers; absent while the metrics service isn't there. */
+  readDocument?: (key: string, spec: string) => SourceReading;
   readMetric?: MetricCheckReader | null;
   writeServerResult: (conversationKey: string, body: Record<string, unknown>) => { outcome: string };
   now?: () => number;
@@ -159,6 +160,7 @@ export class MomentumCheckService {
           this.lastReadOnly.set(`${rk}\u0000${n.acceptanceHash}`, now);
           this.requested.delete(rk);
           const reader = n.check.type === 'pr-merged' ? this.d.readPr : n.check.type === 'ci-green' ? this.d.readCiRun
+            : n.check.type === 'doc-published' && this.d.readDocument ? async (spec: string) => this.d.readDocument!(key, spec)
             : n.check.type === 'metric-reached' && this.d.readMetric ? async (spec: string) => this.d.readMetric!.read({ conversationKey: key, nodeId: n.nodeId, spec }) : null;
           const base = { nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, recordedAt: new Date(now).toISOString() };
           const couldNot = (reason: string) => {
@@ -174,9 +176,9 @@ export class MomentumCheckService {
           let r: SourceReading;
           try { r = await reader(n.check.spec); } catch { r = { ok: false, reason: 'reader-error' }; }
           if (!r.ok) { couldNot(r.reason); skipped++; continue; }
-          const passed = n.check.type === 'pr-merged' ? r.state === 'merged' : n.check.type === 'metric-reached' ? r.state === 'reached' : r.state === 'completed:success';
+          const passed = n.check.type === 'pr-merged' ? r.state === 'merged' : n.check.type === 'metric-reached' ? r.state === 'reached' : n.check.type === 'doc-published' ? r.state === 'published' : r.state === 'completed:success';
           // Only a terminal reading is a result: an open PR, a running CI run or a number still on its way isn't a failure yet.
-          const terminal = n.check.type === 'pr-merged' ? r.state === 'merged' || r.state === 'closed' : n.check.type === 'metric-reached' ? passed : r.state.startsWith('completed:');
+          const terminal = n.check.type === 'pr-merged' ? r.state === 'merged' || r.state === 'closed' : n.check.type === 'metric-reached' || n.check.type === 'doc-published' ? passed : r.state.startsWith('completed:');
           if (!terminal) { skipped++; continue; }
           this.d.writeServerResult(key, { ...base, passed, outcome: passed ? 'passed' : 'failed', artifactHash: r.fingerprint, state: r.state });
           ran++;

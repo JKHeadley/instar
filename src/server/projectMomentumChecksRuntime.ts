@@ -34,6 +34,7 @@ export interface ChecksRuntimeDeps {
   ownerOf: (sessionKey: string) => string | null;
   runningSessions: () => Array<{ tmuxSession: string; telegramTopicId?: number; cwd?: string; framework?: string; startedAt: string }>;
   projectDir: string;
+  readDocument?: (key: string, spec: string) => SourceReading;
   readPr: ((ref: string) => Promise<SourceReading>) | null;
   readCiRun: ((ref: string) => Promise<SourceReading>) | null;
   writeResult: (conversationKey: string, writerRole: 'server' | 'origin-runner', body: Record<string, unknown>) => { outcome: string };
@@ -170,6 +171,7 @@ export async function buildChecksRuntime(d: ChecksRuntimeDeps): Promise<{ runner
     holdsLease: d.holdsLease,
     readUnion: d.union,
     runner,
+    readDocument: d.readDocument,
     readPr: d.readPr,
     readCiRun: d.readCiRun,
     readMetric: metricCheckReader,

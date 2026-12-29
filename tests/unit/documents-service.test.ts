@@ -215,3 +215,20 @@ it('checks at most fifty new targets per save and continues past existing links 
     expect(svc.read(id, bearer).state.links.size).toBe(size);
   }
 });
+
+it('proves only complete readable versions in the exact project', () => {
+  let known = true;
+  const { svc } = setup({ audience: () => known ? 'owner-only' : 'unknown' });
+  const { id, versionId } = svc.create(bearer, { title: 'Private', markdown: 'One', primary: OWN });
+  expect(svc.publishedVersion(OWN, id, 1)).toBe(versionId);
+  expect(svc.publishedVersion(OWN, id, 2)).toBeNull();
+  expect(svc.publishedVersion(SHARED, id, 1)).toBeNull();
+  expect(svc.publishedVersion(OWN, '22222222-3333-4444-8555-666666666666', 1)).toBeNull();
+  const v = svc.revise(id, bearer, { markdown: 'Two' });
+  expect(svc.publishedVersion(OWN, id, 1)).toBe(v.versionId);
+  expect(svc.publishedVersion(OWN, id, 2)).toBe(v.versionId);
+  const newer = svc.revise(id, bearer, { markdown: 'Three' });
+  expect(svc.publishedVersion(OWN, id, 2)).toBe(newer.versionId);
+  known = false;
+  expect(svc.publishedVersion(OWN, id, 1)).toBeNull();
+});
