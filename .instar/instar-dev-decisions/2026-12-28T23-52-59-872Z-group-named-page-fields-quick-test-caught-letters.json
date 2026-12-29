@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-28T23:52:59.872Z",
+  "slug": "group-named-page-fields-quick-test-caught-letters",
+  "headCommit": "80c90e9185abd25da0e553d63463032ddaf8addb",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 152,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/MessageRouter.ts",
+      "src/messaging/MessageStore.ts",
+      "src/messaging/types.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 125,
+    "deletedLines": 27
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f2e383c2049480f4baf26b60b86cd88e5bf34163b3cf654bd8811b71c656117a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One list of names for answers that exist, one test, and one question to a list the store already keeps.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T23-52-33-035Z-group-named-page-fields-quick-test-caught-letters-f522b0b9.json",
+      "hash": "c1c22d5a9c2b525050456cfef0726e84d8854f50",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-named-page-fields-quick-test-caught-letters.md",
+      "hash": "21db387d46477b0863a884417870941387476c7f",
+      "stagedHash": "21db387d46477b0863a884417870941387476c7f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 58
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 41,
+        "deleted": 11,
+        "baseBlob": "7163b9e8f1aa4214734e9863026444eefd9a0dc8",
+        "stagedBlob": "328eb73cb457887bc1d93c6641fb49b13bc2430e"
+      },
+      {
+        "path": "src/messaging/MessageStore.ts",
+        "added": 34,
+        "deleted": 1,
+        "baseBlob": "727ec17a808128e8dcef19acfcc8c4369a6d0245",
+        "stagedBlob": "13abebbfeee21872668dbf56df336cd7ec5dd5ab"
+      },
+      {
+        "path": "src/messaging/types.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "001eabc0cb1942c1f699e31812c3f53c7fad68e8",
+        "stagedBlob": "5ab170f1d83efb20b3066564a97e07e52d34ab99"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 47,
+        "deleted": 15,
+        "baseBlob": "f2cebc2183cd224ff3f05bd28a1ed34cf9d41e31",
+        "stagedBlob": "f3660c7df38b60054cd04fa807601e367307181a"
+      }
+    ]
+  }
+}

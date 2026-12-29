@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-named-page-fields-quick-test-caught-letters",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-28T23:52:33.035Z",
+  "artifactPath": "upgrades/side-effects/group-named-page-fields-quick-test-caught-letters.md",
+  "artifactSha256": "92eefaeacba0341935b5f1428330755c471b69cd16a247655743df8417721911",
+  "coveredFiles": [
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/MessageStore.ts",
+    "src/messaging/types.ts",
+    "src/server/routes.ts",
+    "tests/e2e/publishing-response-fields.test.ts",
+    "tests/e2e/threadline/pairing-handshake-production-path.test.ts",
+    "tests/integration/message-starts-closed-conversation.test.ts",
+    "tests/integration/publishing-routes.test.ts",
+    "tests/unit/TelegraphService.test.ts",
+    "tests/unit/message-store-start-pass.test.ts",
+    "tests/unit/messages-cross-machine-relay.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One list of names for answers that exist, one test, and one question to a list the store already keeps.",
+  "eli16Path": "upgrades/side-effects/named-page-fields-quick-test-caught-letters.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-named-page-fields-quick-test-caught-letters.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f2e383c2049480f4baf26b60b86cd88e5bf34163b3cf654bd8811b71c656117a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T23:52:33.719Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

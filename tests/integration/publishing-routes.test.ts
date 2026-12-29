@@ -9,6 +9,7 @@ import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vites
 import fs from 'node:fs';
 import path from 'node:path';
 import request from 'supertest';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { TelegraphService } from '../../src/publishing/TelegraphService.js';
 import { createTempProject, createMockSessionManager } from '../helpers/setup.js';
@@ -202,6 +203,54 @@ describe('Publishing routes integration', () => {
         .expect(400);
 
       expect(res.body.error).toContain('title');
+    });
+  });
+
+  describe('publishing response fields', () => {
+    const page = {
+      path: 'Example', url: 'https://example.invalid/Example', title: 'Example',
+      description: 'A short example', views: 0, can_edit: false,
+    };
+    const extra = { accessToken: 'invented-page-value', access_token: 'invented-provider-value', futureField: 'internal' };
+
+    it('returns only the published page fields and public warning on creation', async () => {
+      vi.spyOn(publisher, 'publishPage').mockResolvedValue({ ...page, ...extra });
+      const res = await request(app).post('/publish')
+        .send({ title: page.title, markdown: 'Example', confirmed: true }).expect(201);
+      expect(res.body).toEqual({ ...page, warning: 'This page is PUBLIC. Anyone with the URL can view it.' });
+    });
+
+    it('returns only the published page fields on edit', async () => {
+      vi.spyOn(publisher, 'editPage').mockResolvedValue({ ...page, ...extra });
+      const res = await request(app).put('/publish/Example')
+        .send({ title: page.title, markdown: 'Example' }).expect(200);
+      expect(res.body).toEqual(page);
+    });
+
+    it('lists the stored page metadata without forwarding new record fields', async () => {
+      const metadata = {
+        path: page.path, url: page.url, title: page.title, publishedAt: '2025-01-01T00:00:00Z',
+        updatedAt: '2025-02-01T00:00:00Z', markdownHash: 'example',
+      };
+      vi.spyOn(publisher, 'listPages').mockReturnValue([{ ...metadata, ...extra }]);
+      const res = await request(app).get('/published').expect(200);
+      expect(res.body).toEqual({ pages: [metadata] });
+    });
+
+    it('keeps provider details out of publishing errors and diagnostic reports', async () => {
+      const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
+      const error = new Error('provider details: ' + extra.accessToken);
+      vi.spyOn(publisher, 'editPage').mockRejectedValue(error);
+      vi.spyOn(publisher, 'publishPage').mockRejectedValue(error);
+      vi.spyOn(publisher, 'listPages').mockImplementation(() => { throw error; });
+      const body = { title: 'Example', markdown: 'Example' };
+      const edit = await request(app).put('/publish/Example').send(body).expect(500);
+      const publish = await request(app).post('/publish').send({ ...body, confirmed: true }).expect(500);
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ feature: 'routes.editPage' }));
+      expect(JSON.stringify([edit.body, publish.body, report.mock.calls])).not.toContain(extra.accessToken);
+      const list = await request(app).get('/published').expect(500);
+      expect(list.body.error).toBeTruthy();
+      expect(JSON.stringify([list.body, report.mock.calls])).not.toContain(extra.accessToken);
     });
   });
 

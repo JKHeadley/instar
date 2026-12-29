@@ -775,7 +775,7 @@ import type { AutoUpdater } from '../core/AutoUpdater.js';
 import { effectiveAutoApply } from '../core/effectiveAutoApply.js';
 import type { AutoDispatcher } from '../core/AutoDispatcher.js';
 import type { QuotaTracker } from '../monitoring/QuotaTracker.js';
-import type { TelegraphService } from '../publishing/TelegraphService.js';
+import type { TelegraphPage, TelegraphService } from '../publishing/TelegraphService.js';
 import { ViewsReplacedByDocumentsError, type PrivateViewer } from '../publishing/PrivateViewer.js';
 
 /** The words a refused page creation answers with (instar-document-viewer §3.9b). */
@@ -34199,6 +34199,33 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   // ── Publishing (Telegraph) ──────────────────────────────────────
 
+  function publishedResult(page: TelegraphPage) {
+    return {
+      path: page.path,
+      url: page.url,
+      title: page.title,
+      description: page.description,
+      views: page.views,
+      can_edit: page.can_edit,
+    };
+  }
+
+  function publishingFailure(res: ExpressResponse, reporter: DegradationReporter, action: 'publishPage' | 'editPage' | 'listPages') {
+    const message = {
+      publishPage: 'Could not publish the page.',
+      editPage: 'Could not edit the page.',
+      listPages: 'Could not list the published pages.',
+    }[action];
+    reporter.report({
+      feature: `routes.${action}`,
+      primary: action,
+      fallback: 'Return 500 error',
+      reason: message,
+      impact: 'The publishing request failed.',
+    });
+    res.status(500).json({ error: message });
+  }
+
   router.post('/publish', async (req, res) => {
     if (!ctx.publisher) {
       res.status(503).json({ error: 'Publishing not configured' });
@@ -34234,11 +34261,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     try {
       const page = await ctx.publisher.publishPage(title, markdown);
       res.status(201).json({
-        ...page,
+        ...publishedResult(page),
         warning: 'This page is PUBLIC. Anyone with the URL can view it.',
       });
-    } catch (err) {
-      res.status(500).json({ error: operatorError(err, res.app?.locals?.stateDir) });
+    } catch {
+      publishingFailure(res, DegradationReporter.getInstance(), 'publishPage');
     }
   });
 
@@ -34248,7 +34275,19 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
 
-    res.json({ pages: ctx.publisher.listPages() });
+    try {
+      const pages = ctx.publisher.listPages().map(page => ({
+        path: page.path,
+        url: page.url,
+        title: page.title,
+        publishedAt: page.publishedAt,
+        updatedAt: page.updatedAt,
+        markdownHash: page.markdownHash,
+      }));
+      res.json({ pages });
+    } catch {
+      publishingFailure(res, DegradationReporter.getInstance(), 'listPages');
+    }
   });
 
   router.put('/publish/:path', async (req, res) => {
@@ -34280,16 +34319,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
     try {
       const page = await ctx.publisher.editPage(pagePath, title, markdown);
-      res.json(page);
-    } catch (err) {
-      DegradationReporter.getInstance().report({
-        feature: 'routes.editPage',
-        primary: 'Edit page via API',
-        fallback: 'Return 500 error',
-        reason: `Why: ${err instanceof Error ? err.message : String(err)}`,
-        impact: 'Page edit failed — user sees error but no system alert for pattern detection',
-      });
-      res.status(500).json({ error: operatorError(err, res.app?.locals?.stateDir) });
+      res.json(publishedResult(page));
+    } catch {
+      publishingFailure(res, DegradationReporter.getInstance(), 'editPage');
     }
   });
 
