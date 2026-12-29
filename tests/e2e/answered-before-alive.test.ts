@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { MessagingToneGate } from '../../src/core/MessagingToneGate.js';
+import { resolveFrameworkTranscriptPath } from '../../src/core/FrameworkSessionStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { InstarConfig, IntelligenceProvider } from '../../src/core/types.js';
@@ -44,6 +45,20 @@ describe('the look for an earlier answer is alive in AgentServer', () => {
   afterAll(async () => { await server?.stop(); memory?.close(); if (home) SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'answered-alive-fixture' }); });
 
   const reply = (text: string) => request(server.getApp()).post('/telegram/reply/42').set('Authorization', 'Bearer fixture-answered').send({ text });
+  it('hands an address back that the session was never given, and sends it once a tool result has named it', async () => {
+    const text = 'The seed list is at https://seeds.example.org/spring-list now.';
+    const id = '11111111-2222-4333-8444-555555555555'; vi.stubEnv('HOME', home);
+    const record = resolveFrameworkTranscriptPath({ framework: 'claude-code', sessionId: id, projectDir: home, homeDir: home });
+    fs.mkdirSync(path.dirname(record), { recursive: true }); fs.writeFileSync(record, `${JSON.stringify({ type: 'assistant', message: { content: text } })}\n`);
+    const { sessionManager } = server as unknown as { sessionManager: { listRunningSessions: () => unknown[] } };
+    const running = vi.spyOn(sessionManager, 'listRunningSessions').mockReturnValue([{ id: 's1', tmuxSession: 'garden', telegramTopicId: 42, claudeSessionId: id, startedAt: new Date().toISOString() }]);
+    try {
+      const before = sent.length; const held = await reply(text);
+      expect(held.status).toBe(422); expect(held.body).toMatchObject({ notSent: true, rule: 'B31_UNSEEN_LINK' }); expect(sent).toHaveLength(before);
+      fs.appendFileSync(record, `${JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: text }] } })}\n`);
+      expect((await reply(text)).status).toBe(200); expect(sent).toHaveLength(before + 1);
+    } finally { sent.length = 0; running.mockRestore(); vi.unstubAllEnvs(); }
+  });
   it('hands the repeated question back with the number of his answer, and sends a report', async () => {
     expect(server.conversationEmbeddings).not.toBeNull();
     const warn = vi.spyOn(console, 'warn'); const asked = 'Should the garden lights switch off at midnight, or stay on?';
