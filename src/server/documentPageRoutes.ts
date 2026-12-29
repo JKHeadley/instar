@@ -554,6 +554,8 @@ export function createDocumentPageRoutes(deps: DocPageDeps): Router {
         versions: d.state.versionOrder.map((v) => d.state.versions.get(v)!).filter((v) => !v.pruned).map((v) => ({ id: v.versionId, label: v.label })),
         concurrentEdits: d.heads.length > 1,
         blocks, comments,
+        // The text is not here, for example still on its way from another computer: the page never calls that empty.
+        ...(d.markdown === null && !d.version?.pruned ? { textMissing: true } : {}),
         me: { key: me, canComment: svc.can(id, c, 'comment'), canSend: !removed && svc.can(id, c, 'send'), isOwner: c.principal.kind === 'owner-device', canAskPhone: c.principal.kind === 'owner-device' && c.principal.approvedVia !== 'dashboard-pin' },
         // Document decisions (document-decisions §3.3): what the panel shows. Decisions are made on the phone.
         decision: (() => { const dd = svc.decision(id, c); return dd.ask || dd.current ? { ...decisionAnswer(dd), ownerName: deps.ownerName?.() ?? null, writesBlockedBy: deps.decisionWritesBlockedBy?.() ?? null } : null; })(),

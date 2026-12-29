@@ -23,10 +23,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { MachineKeyLookup } from '../core/AppRecordSignatures.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
-import type { Blob } from './blobs.js';
+import { checkBlob, type Blob } from './blobs.js';
 import { rowHash, verifyRowSignature } from './chain.js';
 import { checkRowOrigin, type DeviceKeyLookup, type ListLookup } from './originCheck.js';
-import { rowKeyOf, validateRow, type ConversationRef, type DocRow, type RowKey } from './rows.js';
+import { blobHashesOf, rowKeyOf, validateRow, type ConversationRef, type DocRow, type RowKey } from './rows.js';
 import { docKeyOf, readJson, readJsonl, safeReaddir, type DocumentStore, type RefusedPlace } from './store.js';
 import type { Audience } from './teamAdapter.js';
 
@@ -289,24 +289,24 @@ export async function restoreDocuments(stateDir: string, side: ServerSide): Prom
     const rows = readJsonl<DocRow>(path.join(dir, 'rows', file)).filter((row) => validateRow(row).ok);
     const docId = rows[0]?.docId;
     if (!docId || file !== `${docKeyOf(docId)}.jsonl` || rows.some((row) => row.docId !== docId)) continue;
-    // The texts first, so that no row is ever shown without its text.
-    const versions = versionsOf(rows);
-    for (const name of store.isPurged(docId) ? [] : safeReaddir(path.join(dir, 'blobs', docKeyOf(docId)))) {
-      const hash = name.slice(0, -5);
-      const used = versions.get(hash);
-      if (!BLOB_FILE.test(name) || store.getBlob(docId, hash) || used?.every((v) => store.isPruned(docId, v))) continue;
-      const blob = readJson<Blob>(path.join(dir, 'blobs', docKeyOf(docId), name));
-      if (blob) store.putBlob(docId, blob);
-      await breathe();
-    }
+    // The texts of a row come in the same step as its check or the row itself. While the server does other work, a
+    // refused row of another computer takes back a text that no row here names yet.
+    const bringTexts = (row: DocRow): void => {
+      for (const hash of store.lacksText(row) ? blobHashesOf(row) : []) {
+        const blob = readJson<Blob>(path.join(dir, 'blobs', docKeyOf(docId), `${hash}.json`));
+        if (blob && checkBlob(blob, hash).ok) store.putBlob(docId, blob);
+      }
+    };
     const may = readable(facts, side, docId);
     const bring = async (some: DocRow[], open: boolean): Promise<boolean> => {
       const shown = new Set<RowKey>();
-      for (const row of some) { if (open && may(row)) shown.add(rowKeyOf(row)); await breathe(); }
+      for (const row of open ? some : []) { bringTexts(row); if (may(row)) shown.add(rowKeyOf(row)); await breathe(); }
       store.markRestored(some, shown);
       let all = open;
       for (const row of some) {
+        bringTexts(row);
         const came = store.restoreRow(row);
+        if (came === 'refused') store.releaseText(row);
         result[came]++;
         if (came !== 'shown' && facts.rows[rowKeyOf(row)] !== undefined) all = false;
         await breathe();

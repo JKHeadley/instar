@@ -3,13 +3,16 @@
  *
  * A peer asks with what it holds (`have`: stream → highest seq); the answer is the rows beyond it,
  * paged by bytes (at most `FORMAT.pageBytes`, always at least one row) together with every blob those
- * rows name. Rows are ingested before blobs, so a purge or prune row is applied before any blob of
- * that document arrives; the responder never serves purged or pruned text, and `purged`/`pruned` are
- * listed for diagnostics. Every row is re-verified by the receiver's
+ * rows name. A row's blobs are written before the row itself: a held row is never asked for again, so a power loss
+ * in between must not leave a row without its text. The store refuses text of a purged document or a pruned version,
+ * and a purge or prune row deletes what is there; the responder never serves such text either, and `purged`/`pruned`
+ * are listed for diagnostics. Every row is re-verified by the receiver's
  * own ingest; nothing a peer sends is trusted as-is. Failures are counted per peer, never swallowed.
  */
 import { checkBlob, type Blob } from './blobs.js';
-import { FORMAT, type DocRow } from './rows.js';
+import { FORMAT, blobHashesOf, rowKeyOf, streamOf, validateRow, type DocRow } from './rows.js';
+
+export { blobHashesOf };
 import type { DocumentStore } from './store.js';
 
 export interface SyncPage {
@@ -59,61 +62,74 @@ export function buildSyncPage(store: DocumentStore, have: Record<string, number>
   return { purged, pruned, rows, blobs, vector: store.have() };
 }
 
-/** The blob hashes a row names (its text lives in blobs). */
-export function blobHashesOf(r: DocRow): string[] {
-  switch (r.eventKind) {
-    case 'created': return [r.titleHash, r.docSaltHash];
-    case 'version': return [r.noteHash, r.addressesHash].filter((x): x is string => !!x);
-    case 'version-chunk': return [r.payloadHash];
-    case 'comment': return [r.anchor.anchorHash, r.bodyHash];
-    case 'comment-edit': return [r.bodyHash];
-    case 'comment-reanchor': return [r.anchor.anchorHash];
-    case 'reply': return [r.bodyHash];
-    case 'addressed': return [r.commentKeysHash];
-    case 'send': return [r.coveredHash];
-    case 'link': return r.reasonHash ? [r.reasonHash] : [];
-    case 'title': return [r.titleHash];
-    case 'decision-ask': return [r.questionHash];
-    case 'decision': return [r.questionHash, ...(r.noteHash ? [r.noteHash] : [])];
-    default: return [];
+export interface ApplyResult { applied: number; pending: number; ignored: number; blobs: number }
+
+/** The longest stretch of a page that keeps the server from everything else. */
+const STRETCH_MS = 20;
+
+/** Call it between two pieces of work: after a long enough stretch the server gets its turn. */
+export function turns(): () => Promise<void> {
+  let since = performance.now();
+  return async () => {
+    if (performance.now() - since < STRETCH_MS) return;
+    await new Promise<void>((done) => { setImmediate(done); });
+    since = performance.now();
+  };
+}
+
+/** The store's re-check of waiting rows, with turns for the server. */
+export async function recheckInTurns(store: DocumentStore, turn = turns()): Promise<number> {
+  const steps = store.recheckSteps();
+  for (;;) {
+    const s = steps.next();
+    if (s.done) return s.value;
+    await turn();
   }
 }
 
-export interface ApplyResult { applied: number; pending: number; ignored: number; blobs: number }
-
-/** Apply a page from a peer: purges first, then rows through ingest, then blobs, then re-check. */
-export function applySyncPage(store: DocumentStore, input: unknown): ApplyResult {
+/**
+ * Apply a page from a peer, row by row, each with its blobs; then what still waited, then the remaining blobs. Every
+ * write waits for the disk, so between two rows the server gets its turn: a first page holds many documents.
+ */
+export async function applySyncPage(store: DocumentStore, input: unknown): Promise<ApplyResult> {
   const out: ApplyResult = { applied: 0, pending: 0, ignored: 0, blobs: 0 };
   if (!input || typeof input !== 'object') return out;
   const page = input as Partial<SyncPage>;
   const rows = Array.isArray(page.rows) ? (page.rows as DocRow[]) : [];
+  const blobs = new Map<string, SyncPage['blobs'][number]>();
+  for (const b of Array.isArray(page.blobs) ? page.blobs : []) {
+    if (b && typeof b === 'object' && typeof b.docId === 'string' && typeof b.hash === 'string') blobs.set(`${b.docId}|${b.hash}`, b);
+  }
+  const turn = turns();
+  /** Checked and stored; false when it is not a blob of this name or the store refuses it. */
+  const put = ({ docId, hash, blob }: SyncPage['blobs'][number], row?: DocRow): boolean => {
+    if (!checkBlob(blob, hash).ok) return false;
+    const version = chunkVersion(store, docId, hash, row);
+    return store.putBlob(docId, blob, version ? { forVersion: version } : {}) !== null;
+  };
   // Rows in seq order per stream, so chains apply in one pass where possible.
   rows.sort((a, b) => (a.origin === b.origin ? a.seq - b.seq : a.origin < b.origin ? -1 : 1));
   for (const r of rows) {
+    const mine = validateRow(r).ok ? blobHashesOf(r).filter((hash) => { const b = blobs.get(`${r.docId}|${hash}`); return !!b && put(b, r); }) : [];
     const res = store.ingest(r);
     if (res === 'applied') out.applied++;
     else if (res === 'pending') out.pending++;
     else if (typeof res === 'object') out.ignored++;
+    if (mine.length) store.releaseText(r); // only blobs some held or waiting row names stay
+    for (const hash of mine) if (store.namesText(r.docId, hash)) { out.blobs++; blobs.delete(`${r.docId}|${hash}`); }
+    await turn();
   }
-  out.applied += store.recheckPending();
-  const blobs = Array.isArray(page.blobs) ? page.blobs : [];
-  for (const b of blobs) {
-    if (!b || typeof b !== 'object' || typeof b.docId !== 'string' || typeof b.hash !== 'string') continue;
-    if (!checkBlob(b.blob, b.hash).ok) continue;
-    if (!rowNamesBlob(store, b.docId, b.hash)) continue; // only blobs some held row names
-    const version = chunkVersion(store, b.docId, b.hash);
-    if (store.putBlob(b.docId, b.blob, version ? { forVersion: version } : {})) out.blobs++;
+  out.applied += await recheckInTurns(store, turn);
+  for (const b of blobs.values()) {
+    if (store.namesText(b.docId, b.hash) && put(b)) out.blobs++;
+    await turn();
   }
   return out;
 }
 
-function rowNamesBlob(store: DocumentStore, docId: string, hash: string): boolean {
-  return store.allRowsOf(docId).some((r) => blobHashesOf(r).includes(hash));
-}
-
-function chunkVersion(store: DocumentStore, docId: string, hash: string): string | null {
+function chunkVersion(store: DocumentStore, docId: string, hash: string, arriving?: DocRow): string | null {
   // A blob shared by a pruned and a kept version is kept: name a kept version if there is one.
-  const versions = store.allRowsOf(docId).filter((r) => r.eventKind === 'version-chunk' && r.payloadHash === hash).map((r) => (r as { versionId: string }).versionId);
+  const versions = [...store.allRowsOf(docId), ...(arriving ? [arriving] : [])].flatMap((r) => (r.eventKind === 'version-chunk' && r.payloadHash === hash ? [r.versionId] : []));
   if (versions.length === 0) return null;
   return versions.find((v) => !store.isPruned(docId, v)) ?? versions[0];
 }
@@ -127,8 +143,13 @@ export interface DocumentPeer {
 export class DocumentPuller {
   private failures = new Map<string, { count: number; lastError: string; at: string }>();
   private running = false;
+  /** Rows whose text is not here, and how many rows the store had taken in when they were looked for. */
+  private without: DocRow[] = [];
+  private lookedAt = -1;
+  /** When a peer that answered without a row's text is asked for it again: after 10 minutes, then after twice as long, at most a day. */
+  private readonly again = new Map<string, { at: number; wait: number }>();
 
-  constructor(private readonly store: () => DocumentStore | null, private readonly peers: () => DocumentPeer[], private readonly maxPages = 20) {}
+  constructor(private readonly store: () => DocumentStore | null, private readonly peers: () => DocumentPeer[], private readonly maxPages = 20, private readonly now: () => number = Date.now) {}
 
   health(): Record<string, { count: number; lastError: string; at: string }> { return Object.fromEntries(this.failures); }
 
@@ -143,11 +164,12 @@ export class DocumentPuller {
           for (let page = 0; page < this.maxPages; page++) {
             const before = JSON.stringify(store.have());
             const res = await peer.fetchPage(store.have());
-            const applied = applySyncPage(store, res);
+            const applied = await applySyncPage(store, res);
             const theirs = (res as { vector?: Record<string, number> } | null)?.vector ?? {};
             const behind = Object.entries(theirs).some(([s, n]) => (store.have()[s] ?? 0) < n);
             if (!behind || JSON.stringify(store.have()) === before || applied.applied === 0) break;
           }
+          await this.fetchMissingText(store, peer);
           this.failures.delete(peer.machineId);
         } catch (err) {
           const prev = this.failures.get(peer.machineId);
@@ -156,6 +178,38 @@ export class DocumentPuller {
       }
     } finally {
       this.running = false;
+    }
+  }
+
+  /**
+   * What a store holds of a stream (`have`) is only its place in it: a row counts as complete with its text. A machine that stopped between a row and its text, or got the row from a
+   * peer that lacks the text itself, would never ask for that row again. So each such row is asked for once more. The
+   * row itself is kept: holding it back would hold back every later document of its origin.
+   */
+  private async fetchMissingText(store: DocumentStore, peer: DocumentPeer): Promise<void> {
+    const turn = turns();
+    if (this.lookedAt !== store.taken) {
+      this.lookedAt = store.taken;
+      this.without = [];
+      for (const d of store.docIds()) for (const r of store.allRowsOf(d)) { if (store.lacksText(r)) this.without.push(r); await turn(); }
+    }
+    const key = (r: DocRow) => `${peer.machineId}|${rowKeyOf(r)}`;
+    for (let page = 0; page < this.maxPages; page++) {
+      const still: DocRow[] = [];
+      for (const r of this.without) { if (store.lacksText(r)) still.push(r); await turn(); }
+      this.without = still;
+      const first = still.filter((r) => (this.again.get(key(r))?.at ?? 0) <= this.now()).sort((a, b) => a.seq - b.seq)[0];
+      if (!first) return;
+      const res = await peer.fetchPage({ ...store.have(), [streamOf(first)]: first.seq - 1 });
+      const applied = await applySyncPage(store, res);
+      const sent = new Set(((res as Partial<SyncPage> | null)?.rows ?? []).map((r) => rowKeyOf(r)));
+      // The peer's other new rows may fill a page before this row: then it is asked again at once.
+      for (const r of still) {
+        if (!sent.has(rowKeyOf(r)) && !(r === first && applied.applied === 0)) continue;
+        if (!store.lacksText(r)) { this.again.delete(key(r)); continue; }
+        const wait = Math.min((this.again.get(key(r))?.wait ?? 5 * 60_000) * 2, 24 * 60 * 60_000);
+        this.again.set(key(r), { at: this.now() + wait, wait });
+      }
     }
   }
 }

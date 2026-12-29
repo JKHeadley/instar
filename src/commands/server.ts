@@ -19271,14 +19271,20 @@ export async function startServer(options: StartOptions): Promise<void> {
     }) ?? detectClaudePath();
     const { buildSetupTokenReader } = await import('../core/accountSetupToken.js');
     const { SecretStore: SetupTokenVault } = await import('../core/SecretStore.js');
+    const setupTokenReader = buildSetupTokenReader({
+      run: { claudePath: poolClaudeBinary, cwd: path.join(config.stateDir, 'state', 'setup-token-level') },
+      pairs: () => liveConfig.get<unknown>('subscriptionPool.setupTokens', config.subscriptionPool?.setupTokens),
+      readSecret: (name) => new SetupTokenVault({ stateDir: config.stateDir, forceFileKey: config.secrets?.forceFileKey }).get(name),
+      log: (m) => console.log(m),
+    });
+    sessionManager.setAccountTokenSource((accountId) => setupTokenReader.forSession(accountId));
     const quotaPoller = new QuotaPoller({
       pool: subscriptionPool,
-      setupTokenReader: buildSetupTokenReader({
-        run: { claudePath: poolClaudeBinary, cwd: path.join(config.stateDir, 'state', 'setup-token-level') },
-        pairs: () => liveConfig.get<unknown>('subscriptionPool.setupTokens', config.subscriptionPool?.setupTokens),
-        readSecret: (name) => new SetupTokenVault({ stateDir: config.stateDir, forceFileKey: config.secrets?.forceFileKey }).get(name),
-        log: (m) => console.log(m),
-      }),
+      setupTokenReader,
+      ownTokenAccountOf: (session) => {
+        const rec = state.findSessionByTmux(session);
+        return rec?.credentialSource === 'account-token' ? rec.subscriptionAccountId ?? null : null;
+      },
       // Zero-spend live codex quota (app-server account/rateLimits/read). ON by
       // default; `subscriptionPool.codexLiveQuota: false` forces rollout-only.
       codexLiveUsageReader: buildCodexLiveUsageReader(config.subscriptionPool),
@@ -26852,6 +26858,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const launched = sessionManager.sessionLaunchKey(tmuxSession);
           return launched ? claudeKeyFingerprint(launched) : null;
         },
+        onAccountSignIn: (tmuxSession) => sessionManager.onAccountSignIn(tmuxSession),
         recoveryPrompt: async (sessionName) => {
           const convo = await keyConversationLines(sessionName);
           if (!convo) return null;

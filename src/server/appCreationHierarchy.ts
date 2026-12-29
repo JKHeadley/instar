@@ -49,18 +49,32 @@ export interface CreationHierarchyScope {
   /** Current existence and authorization, not historical permission. */
   mayRead: (ref: string) => boolean;
 }
-/** Follow current readable ancestry to the nearest confirmed project. */
-export function confirmedProjectFor(ref: string, scope: CreationHierarchyScope, parent?: string | null): string | undefined {
+/** The project records the Work page lists, and where a record says that its work goes on under another project. */
+export interface RecordedProjects {
+  keys: ReadonlySet<string>;
+  partOf: ReadonlyMap<string, string>;
+}
+/**
+ * The project a list row stands under, for display only: it grants no access and no memory. It follows the current
+ * ancestry, asking for each step above the row whether the reader may see it; the row itself was allowed before it was
+ * listed, and may be known to another computer only. The nearest project counts, confirmed or recorded: the apps give
+ * each one its own section, so a project inside another keeps its chats. A recorded project whose work goes on under
+ * another one is shown there.
+ */
+export function listProjectFor(ref: string, scope: CreationHierarchyScope, recorded: RecordedProjects | null, parent?: string | null): string | undefined {
   const source = scope.source;
   if (!source?.complete) return undefined;
   const seen = new Set<string>();
+  let found: string | undefined;
   let current: string | null | undefined = ref;
-  while (current && !seen.has(current) && scope.mayRead(current)) {
+  while (current && !seen.has(current) && (current === ref || scope.mayRead(current))) {
     if (source.confirmedProjects.has(current)) return current;
+    if (recorded?.keys.has(current)) { found = current; break; }
     seen.add(current);
     current = current === ref && parent !== undefined ? parent : source.parents.get(current);
   }
-  return undefined;
+  const home = found && recorded?.partOf.get(found);
+  return home && (recorded?.keys.has(home) || source.confirmedProjects.has(home)) && scope.mayRead(home) ? home : found;
 }
 
 interface Entry {

@@ -80,12 +80,16 @@ import { atMsOf, comparePositions, isMessagePosition, isReaderKey, CATCH_UP_PAGE
 import { isConversationListPinsEnabled, MAX_LIST_PINS_PER_READER, type ConversationListPinStore, type PinnedRef } from '../core/ConversationListPins.js';
 import type { ResolvedPerson } from '../core/MobilePeople.js';
 import { mediaOffBody } from './mobileMediaOff.js';
-import { AppCreationHierarchyProjection, confirmedProjectFor, type AppHierarchyFields, type CreationHierarchySource, type CreationHierarchyScope } from './appCreationHierarchy.js';
+import { AppCreationHierarchyProjection, listProjectFor, type AppHierarchyFields, type CreationHierarchySource, type CreationHierarchyScope, type RecordedProjects } from './appCreationHierarchy.js';
 import { normalizeCreationParentRef, type AppCreationContext } from '../core/AppCreationContext.js';
 import {
   checkSignedFiles, claimMediaUploads, mediaRecordTooLarge, preflightMediaAttachments, publishMediaMessage, signedFileHashParts,
   type SignedAttachment,
 } from './mobileMediaSend.js';
+
+/** What the agent placed a chat as, for the folded last section of the list. */
+const FOLDED_KINDS = ['helper', 'handoff', 'test', 'old'] as const;
+type FoldedKind = (typeof FOLDED_KINDS)[number];
 
 /**
  * One row of the unified conversation list. The list order is total and the same on every
@@ -109,7 +113,11 @@ export interface ConversationListRow {
   readUpTo?: { atMs: number; id: string } | null;
   /** Chief of Staff tree (docs/specs/chief-of-staff-topic.md §1.4): the parent conversation key; owner-role callers only. Older apps ignore it. */
   parentConversationKey?: string | null;
+  /** The project this row stands under, for display only: no access follows from it. */
   projectConversationKey?: string;
+  /** The agent placed this chat as an old helper, handoff or test chat (owner only). Only together with
+   *  `agentWorkOnly`: the proof that no person wrote in it, which a chat with a project never carries. */
+  importKind?: FoldedKind;
   creationSource?: AppHierarchyFields['creationSource'];
   hierarchyState?: AppHierarchyFields['hierarchyState'];
   /** Owner only. For App this proves authorship only, never placement or delegation. */
@@ -380,7 +388,9 @@ export interface MobileConversationRouteDeps {
    * Chief of Staff (docs/specs/chief-of-staff-topic.md §1.4): the pinned conversation key and the tree. Absent
    * where the feature is off. Served only to owner-role callers (a team or MSP phone sees neither field).
    */
-  chiefOfStaff?: () => { pinnedKey: string | null; parents: Map<string, string | null> } | null;
+  chiefOfStaff?: () => { pinnedKey: string | null; parents: Map<string, string | null>; importKinds?: ReadonlyMap<string, unknown> } | null;
+  /** The projects of the Work page's records, read once per list; null when they cannot be read. */
+  recordedProjects?: () => RecordedProjects | null;
   /** Complete cached placement/card/registry view; absence is unknown, never an empty tree. */
   creationHierarchySource?: () => CreationHierarchySource | null | undefined;
   /** Optional extra permission-source version; default derives the actual current admitted device/person. */
@@ -833,7 +843,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const ownerRead = ownerMetadata(req) && (principalOf(req).kind !== 'token'
       || req.query.reader === undefined || req.query.reader === 'owner');
     const history = req.query.scope === 'pool' && ownerRead ? deps.telegramHumanHistory : undefined;
-    const mapped = history || (!cursor && ownerMetadata(req) && deps.attentionTopics) ? new Set<number>() : undefined;
+    const mapped = history || (!cursor && ownerRead && deps.attentionTopics) ? new Set<number>() : undefined;
     const local = localListPage(limit, cursor, mapped);
     // Use only mapped, readable ids from this machine. Evidence is for local audit only.
     const attentionOut = () => {
@@ -898,18 +908,23 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     };
     // A peer's preview cannot be judged here, so a team phone lists what this machine holds.
     // Chief of Staff §1.4: owner-role callers get `parentConversationKey` on every row and, on the first page
-    // (no cursor), a separate `pinned` row; everyone else gets neither. A Bearer read is the operator's own.
-    const cosView = (person === null || person.role === 'owner') ? (deps.chiefOfStaff?.() ?? null) : null;
+    // (no cursor), a separate `pinned` row; everyone else gets neither. A Bearer read is the operator's own, unless it
+    // names another reader.
+    const cosView = ownerRead ? (deps.chiefOfStaff?.() ?? null) : null;
     const rowKey = (r: ConversationListRow): string => (r.platform === 'app' ? `app:${String(r.id)}` : `${r.platform}:${String(r.id)}`);
-    const scope = ownerMetadata(req) ? creationScope(req) : null;
+    const scope = ownerRead ? creationScope(req) : null;
     if (scope && creationProjection && local.rows.some(row => row.platform === 'app')) {
       await creationProjection.waitForFirstList(scope);
     }
     // Only the agent's own non-pool read may report a human line to another machine.
     // A forwarded reader for someone else must never receive this evidence.
     const peerRead = ownerRead && principalOf(req).kind === 'token' && req.query.scope === undefined;
+    const foldedKind = (row: ConversationListRow): { importKind?: FoldedKind } => {
+      const kind = FOLDED_KINDS.find((k) => k === cosView?.importKinds?.get(rowKey(row)));
+      return kind ? { importKind: kind } : {};
+    };
     const withWork = async (rows: ConversationListRow[], appComplete: boolean, pages: PeerListPage[] = []) => {
-      if (!scope || !ownerRead) return rows;
+      if (!scope) return rows;
       const here = new Map(local.rows.map(r => [rowKey(r), r.lastActivity]));
       let telegramWork: ReturnType<NonNullable<MobileConversationRouteDeps['telegramAgentWork']>> = null;
       try {
@@ -932,13 +947,16 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
           if (r.projectConversationKey || r.ownerPerson || !r.lastActivity || !Number.isFinite(Date.parse(r.lastActivity))
             || here.get(key) !== r.lastActivity) return r;
           if (r.platform === 'app' && !(await svc?.store.onlyAgentMessages?.(String(r.id)))) return r;
-          return { ...r, agentWorkOnly: true as const };
+          return { ...r, ...foldedKind(r), agentWorkOnly: true as const };
         } catch {
           // @silent-fallback-ok: missing work evidence never hides a conversation.
           return r;
         }
       }));
     };
+    let recorded: RecordedProjects | null = null;
+    try { recorded = scope ? deps.recordedProjects?.() ?? null : null; } catch { /* @silent-fallback-ok: unreadable project records leave the confirmed projects, as before. */ }
+    const mayShowParent = (key: string): boolean => (key.startsWith('app:') ? !svc?.store.isHiddenConversation?.(key.slice(4)) : true) && deviceMayUse(deps.pairing, req, key);
     const withTree = (rows: ConversationListRow[]): ConversationListRow[] => rows.map((r) => {
       const { projectConversationKey: _project, ...base } = r;
       let row: ConversationListRow = base;
@@ -946,9 +964,11 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
         const { parentConversationKey: _parent, creationSource: _source, hierarchyState: _state, ...ordinary } = base;
         row = scope && creationProjection ? { ...ordinary, ...creationProjection.fields(String(base.id), scope) } : ordinary;
       } else if (cosView?.parents.has(rowKey(base))) {
-        row = { ...base, parentConversationKey: cosView.parents.get(rowKey(base)) ?? null };
+        const parent = cosView.parents.get(rowKey(base)) ?? null;
+        // A parent this reader may not see is left out, never named.
+        if (parent === null || mayShowParent(parent)) row = { ...base, parentConversationKey: parent };
       }
-      const project = scope && confirmedProjectFor(rowKey(row), scope,
+      const project = scope && listProjectFor(rowKey(row), scope, recorded,
         row.platform === 'app' ? row.parentConversationKey : undefined);
       return project ? { ...row, projectConversationKey: project } : row;
     });

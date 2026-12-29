@@ -17,6 +17,7 @@ import { checkRowOrigin, type DeviceKeyLookup } from '../../src/documents/origin
 import type { Actor, DocRow, RowBody } from '../../src/documents/rows.js';
 import { DocumentService } from '../../src/documents/service.js';
 import { DocumentStore, docKeyOf } from '../../src/documents/store.js';
+import { applySyncPage } from '../../src/documents/sync.js';
 import type { Audience } from '../../src/documents/teamAdapter.js';
 
 const OP = { recursive: true, force: true, operation: 'tests/unit/documents-backup.test.ts' };
@@ -100,6 +101,32 @@ beforeEach(() => { base = fs.mkdtempSync(path.join(os.tmpdir(), 'documents-backu
 afterEach(() => { setDocumentsServer(null); SafeFsExecutor.safeRmSync(base, OP); });
 
 describe('documents in a backup', () => {
+  it('a row refused in the middle of a restore takes no text away that the backup still brings', async () => {
+    const old = home('old', true);
+    const plan = create(old, 'Plan');
+    const other = create(old, 'Other');
+    const id = await backup(old);
+    const fresh = home('fresh', true);
+    fs.cpSync(path.join(old.dir, 'backups'), path.join(fresh.dir, 'backups'), { recursive: true });
+    new BackupManager(fresh.dir).restoreSnapshot(id);
+
+    // Another computer sends two rows with a wrong signature: one names the text of the plan, one a text of its own.
+    const chunk = (docId: string) => old.store.rowsOf(docId).find((r) => r.eventKind === 'version-chunk') as Extract<DocRow, { eventKind: 'version-chunk' }>;
+    const [same, own] = [chunk(plan), chunk(other)].map((r) => r.payloadHash);
+    const page = () => ({ rows: [same, own].map((payloadHash, i) => ({ ...chunk(plan), seq: 90 + i, payloadHash })),
+      blobs: [{ docId: plan, hash: same, blob: old.store.getBlob(plan, same) }, { docId: plan, hash: own, blob: old.store.getBlob(other, own) }] });
+    const mark = fresh.store.markRestored.bind(fresh.store);
+    const pages: Array<ReturnType<typeof applySyncPage>> = [];
+    vi.spyOn(fresh.store, 'markRestored').mockImplementation((rows, shown) => { mark(rows, shown); if (rows.some((r) => r.docId === plan)) pages.push(applySyncPage(fresh.store, page())); });
+    await restoreDocuments(fresh.dir, fresh.side);
+    expect((await Promise.all(pages)).map((p) => p.ignored)).toContain(2);
+
+    for (const h of [fresh, home('fresh', true)]) {
+      expect(text(h, plan)).toContain('Invented text of Plan.');
+      expect(h.store.getBlob(plan, own)).toBeNull();
+    }
+  });
+
   it('a new computer reads what only the owner could read, and trusts nobody new', async () => {
     const old = home('old', true);
     const plan = create(old, 'Plan');

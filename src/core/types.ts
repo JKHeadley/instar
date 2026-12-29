@@ -286,6 +286,9 @@ export interface Session {
    * - 'env'   — an env-token launch (`CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY`
    *   set from a non-empty `config.anthropicApiKey`); the session ignores the store
    *   and is INVISIBLE to re-pointing (the §0.b applicability precondition).
+   * - 'account-token' — the own long-lived token of the account in `subscriptionAccountId`
+   *   (accountSetupToken.ts). It belongs to that account wherever its stored login lies, so it needs no
+   *   steering and does not refuse re-pointing for the others.
    *
    * SINGLE SOURCE OF TRUTH: derived at the spawn site from the IDENTICAL expression
    * that selects the session's Anthropic env block —
@@ -295,7 +298,7 @@ export interface Session {
    * (the only lanes that build an Anthropic env block). Undefined on legacy records
    * and non-claude-code sessions; the env-token gate's fleet scan treats undefined
    * as 'store' (the safe, non-refusing direction). */
-  credentialSource?: 'store' | 'env';
+  credentialSource?: 'store' | 'env' | 'account-token';
   /**
    * Hard lifetime ceiling in minutes for a rerouted-interactive session
    * (june15-headless-spawn-reroute, PR2 finding O1 belt-and-suspenders). An
@@ -5574,8 +5577,9 @@ export interface InstarConfig {
      * Accounts whose level is also read with their own long-lived token (`claude setup-token`): the
      * account id and the name of the entry in this machine's vault. Names only, never a token. Stands
      * here and not in the pool entry, so it stays on this machine. Absent = no such reading.
+     * `startsSessions: true`: new sessions of the account also start with it, not with the stored sign-in.
      */
-    setupTokens?: Array<{ accountId: string; vaultName: string; createdOn?: string }>;
+    setupTokens?: Array<{ accountId: string; vaultName: string; createdOn?: string; startsSessions?: boolean }>;
     /**
      * Quota pacing, step 1 (docs/specs/quota-pacing-forecast.md): a durable history of every
      * quota reading and a read-only forecast (GET /quota-pacing). `enabled` is OMITTED from the

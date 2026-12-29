@@ -1,0 +1,217 @@
+{
+  "ts": "2026-12-29T10:22:16.686Z",
+  "slug": "group-chats-projects-own-token-first-fetch",
+  "headCommit": "d80cb9f140e13c3eb889020b64218a30de5f2997",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/CredentialEnvTokenGate.ts matches token handling",
+    "safety-invariant proximity: src/core/accountSetupToken.ts matches token handling",
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 17,
+  "loc": 623,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/docs/doc-page.js",
+      "src/commands/server.ts",
+      "src/core/ClaudeKeyHealth.ts",
+      "src/core/CredentialEnvTokenGate.ts",
+      "src/core/QuotaPoller.ts",
+      "src/core/SessionManager.ts",
+      "src/core/accountSetupToken.ts",
+      "src/core/types.ts",
+      "src/documents/backup.ts",
+      "src/documents/rows.ts",
+      "src/documents/store.ts",
+      "src/documents/sync.ts",
+      "src/server/AgentServer.ts",
+      "src/server/appCreationHierarchy.ts",
+      "src/server/documentPageRoutes.ts",
+      "src/server/machineRoutes.ts",
+      "src/server/mobileConversationRoutes.ts"
+    ],
+    "addedLines": 459,
+    "deletedLines": 164
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2bb312786a03d60c5e755e0833cc425b3755eaae75d2cee368d04dcd2b6ed2e4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "More rows of a list name their project, one optional word in the setup, and pauses in an existing exchange.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T10-21-50-392Z-group-chats-projects-own-token-first-fetch-18f7cf8f.json",
+      "hash": "bd51015ea4bff8ab6fcccb2384f1c232785072e5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-chats-projects-own-token-first-fetch.md",
+      "hash": "fb348dcc3795a072a3a7cc87a879b51735c577a7",
+      "stagedHash": "fb348dcc3795a072a3a7cc87a879b51735c577a7"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 158
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 536
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 688
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/docs/doc-page.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "58aad5b73c3db064b3296744ae6edda2666d239b",
+        "stagedBlob": "7bab7a8115ec67e5b8a6d6e68d868f81458d0587"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 13,
+        "deleted": 6,
+        "baseBlob": "d0cc429ff551414ad47044ceb66c3cc1fb1b5b6b",
+        "stagedBlob": "14f370e696606662d3d47ed4b131f3bf8d1cb4be"
+      },
+      {
+        "path": "src/core/ClaudeKeyHealth.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "e950480264c1c8e787cd48b3b0b5d0706a75fe3d",
+        "stagedBlob": "6fa45e449fe900171b7b5e8fbf1319f24def7c47"
+      },
+      {
+        "path": "src/core/CredentialEnvTokenGate.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "c32fc2d85f20e32cae2687104f80840cdf944c35",
+        "stagedBlob": "eeb8953fb94af5287686e9bcdaadfa2d58177254"
+      },
+      {
+        "path": "src/core/QuotaPoller.ts",
+        "added": 79,
+        "deleted": 23,
+        "baseBlob": "95e2b02ffec0b0a5b4917f2790230afd18125a39",
+        "stagedBlob": "f92686d81b12636bd42eafa0a82575979ed02a84"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 58,
+        "deleted": 38,
+        "baseBlob": "c518b3910b7935fb6a6f2908f28db11302de5f44",
+        "stagedBlob": "ca5f012a3382cbafb2ce29101017d290a9490f88"
+      },
+      {
+        "path": "src/core/accountSetupToken.ts",
+        "added": 31,
+        "deleted": 4,
+        "baseBlob": "369167aba956a90eadf34b875a89d3eecfde0e9e",
+        "stagedBlob": "40879d0952163c443a6389f7ba1fb12e4f010151"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "622d050cd7a087def1985b9e59a19f756a738b47",
+        "stagedBlob": "458485c0751c1d3913a5969e9ef506668da676a9"
+      },
+      {
+        "path": "src/documents/backup.ts",
+        "added": 13,
+        "deleted": 13,
+        "baseBlob": "86ea583556403ab3eedf2f480922b38267a92603",
+        "stagedBlob": "30f048358d40af16b6bb331166a4989809080963"
+      },
+      {
+        "path": "src/documents/rows.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "ea1dfa8b2ec718679b54f26e8f37836d3a3dffd1",
+        "stagedBlob": "edac4a351b6d293b9e1458830231f371b99e0d80"
+      },
+      {
+        "path": "src/documents/store.ts",
+        "added": 63,
+        "deleted": 10,
+        "baseBlob": "2ac95ff1154840e399bf1be7c7d13cd90760cdf0",
+        "stagedBlob": "d4c72a8887c940debcb27505638169d23af1b0fd"
+      },
+      {
+        "path": "src/documents/sync.ts",
+        "added": 95,
+        "deleted": 41,
+        "baseBlob": "9d2dbced3f222e07635290dd1f70f77d92052d15",
+        "stagedBlob": "b3be871a7953fad9e7bd372fcf8591acff050606"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 18,
+        "deleted": 5,
+        "baseBlob": "09e15353868cbd25888990a6a2279b959eb7b37b",
+        "stagedBlob": "92cd4d97b47456107e3d14979264ee59ad7bbfb0"
+      },
+      {
+        "path": "src/server/appCreationHierarchy.ts",
+        "added": 18,
+        "deleted": 4,
+        "baseBlob": "2a14534eb82e02625fa6753be33b7296aede35e6",
+        "stagedBlob": "3cab2db7531d2d0dd7b35bdad7a1d6e04373f710"
+      },
+      {
+        "path": "src/server/documentPageRoutes.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "4ccf47f89aa65aea5106a26e54fc03122edfbd32",
+        "stagedBlob": "9cff87972bcc168aa7e85e6a6bbeaa4436218e78"
+      },
+      {
+        "path": "src/server/machineRoutes.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "855874abf9098197246eb57484b7124aae35bd5c",
+        "stagedBlob": "477887b0b9342f74f45bcc021d82ec4afc1ae05c"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 30,
+        "deleted": 10,
+        "baseBlob": "98c856466913f8987a69c3a9797f624e7a5de9d1",
+        "stagedBlob": "f66cb7b456c78a0efa127927f7221ee8387e19ca"
+      }
+    ]
+  }
+}

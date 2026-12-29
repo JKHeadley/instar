@@ -727,7 +727,7 @@ function renderBlocks(article, page) {
   const blocks = page.blocks || [];
   const ranges = M.highlightRanges(page);
   const numbers = M.itemNumbers(blocks);
-  if (!blocks.length) { article.appendChild(el('p', { cls: 'empty', text: 'This document is empty.' })); return; }
+  if (!blocks.length) { article.appendChild(el('p', { cls: 'empty', text: page.textMissing ? 'The text of this document isn’t available on your agent’s computer yet. Please open it again later.' : 'This document is empty.' })); return; }
   let table = null; // the table the previous row went into: { body, quote }
   blocks.forEach((b, i) => {
     if (b.kind === 'row' && Array.isArray(b.align)) { table = renderRow(article, b, ranges, table); return; }

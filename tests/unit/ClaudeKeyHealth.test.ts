@@ -208,6 +208,16 @@ describe('deciding a key is dead', () => {
     expect(h.status()).toBeNull();
   });
 
+  it('a session on the sign-in of its own account: a dead configured key is not its trouble, the next handler decides', async () => {
+    const own = rig({ onAccountSignIn: (s) => s === 'own' });
+    const h = own.make();
+    own.r.stuck = ['own', 'other'];
+    await kill(h, own.r);
+    expect(await h.handle({ session: 'own', protected: false })).toBe(false);
+    expect(await h.handle({ session: 'other', protected: false })).toBe(true);
+    expect(own.r.people.map(([s]) => s)).toEqual(['other']);
+  });
+
   it('never writes the key to its state file', async () => {
     const h = t.make();
     await kill(h, t.r);
