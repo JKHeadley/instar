@@ -217,6 +217,7 @@ describe('local-verify lifecycle (production wiring)', () => {
       author: { login: 'EchoOfDawn' }, isCrossRepository: false, headRefName: 'echo/proof' }) as never;
     seams.baseHead = async () => base;
     seams.isPrOpen = async () => true;
+    seams.listOpenPrs = async () => new Set([9]);
     const finishedMs = Date.now();
     const record: LocalVerifyRecord = {
       repo: 'JKHeadley/instar', pr: 9, headSha: head, baseSha: base, baseRefName: 'main', mergeTree: 'd'.repeat(40),
