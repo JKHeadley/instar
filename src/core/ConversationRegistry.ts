@@ -251,6 +251,11 @@ const OFFLOOP_BYTES_TRIGGER = 2 * 1024 * 1024;
 const PENDING_MINT_MAX = 1000; // §3.6 pinned
 const BREAKER_MAX_TRACKED_CHANNELS = 512; // bounded budget-state map (§3.3, R3-minor)
 
+/** The local number an app conversation gets on every machine: it comes from the conversation's own id (a clash there moves it down by one). */
+export function appAliasStart(conversationKey: string): number {
+  return -(2 ** 33 + (Number.parseInt(conversationKey.replace(/-/g, '').slice(0, 10), 16) % 2 ** 40));
+}
+
 export class ConversationRegistry {
   private readonly d: ConversationRegistryDeps;
   private readonly snapshotPath: string;
@@ -1357,8 +1362,7 @@ export class ConversationRegistry {
       );
       return { ok: false, error: 'conversation-recording-disabled' };
     }
-    const hash = Number.parseInt(conversationKey.replace(/-/g, '').slice(0, 10), 16);
-    let id = -(2 ** 33 + (hash % 2 ** 40));
+    let id = appAliasStart(conversationKey);
     for (let probes = 0; this.appById.has(id) || this.byId.has(id); probes++) {
       if (probes > MAX_PROBE_DISTANCE) return { ok: false, error: 'mint-failure' };
       id -= 1;

@@ -170,7 +170,7 @@ import { MarkedPairingInviteFlow } from '../threadline/PairingPendingAcceptMarke
 import { resolveAntiThrashKnobs, readingValidity } from '../core/SwapAntiThrash.js';
 import { shouldReleaseOnComplete, createClaimOwnershipOnSpawn, ownershipNonce } from '../core/ownershipFollowsLiveWork.js';
 import { PrHandLease } from '../core/PrHandLease.js';
-import { ConversationRegistry } from '../core/ConversationRegistry.js';
+import { ConversationRegistry, appAliasStart } from '../core/ConversationRegistry.js';
 import { repairSlackReplyRelayIfStale, slackReplyRelayReadiness } from '../core/SlackReplyRelayInstaller.js';
 import { SlackRefusedHold, setActiveSlackRefusedHold } from '../core/SlackRefusedHold.js';
 import { activeUsageLimitWatch, setActiveUsageLimitWatch, UsageLimitWatch } from '../core/UsageLimitWatch.js';
@@ -36437,15 +36437,17 @@ export async function startServer(options: StartOptions): Promise<void> {
                   const row = rows.find((x) => x.key === rk);
                   return { owner: typeof row?.owner === 'string' ? row.owner : owner, status: typeof row?.status === 'string' ? row.status : 'unknown', epoch: typeof row?.epoch === 'number' ? row.epoch : 0 };
                 },
-                autonomousRun: async (owner, key) => {
-                  const alias = _conversationRegistryRef?.appAliasFor(key) ?? null;
-                  if (alias === null) return null;
+                autonomousRun: async (owner, key, timeoutMs) => {
+                  const own = _conversationRegistryRef?.appAliasFor(key) ?? null;
+                  if (own === null && owner === meshSelfId) return null;
+                  const alias = own ?? appAliasStart(key); // a conversation this machine never held: the number its owner gave it
                   if (owner === meshSelfId) {
                     const job = listAutonomousJobs(config.stateDir).find((j) => j.topic === String(alias) && j.active && !j.paused);
                     return job ? { goal: job.goal, remainingMinutes: null, runKey: job.startedAt } : null;
                   }
                   const probe = getAutonomousRunProbe();
-                  return probe ? probe(owner, String(alias)) : null;
+                  if (!probe) throw new Error('no way to ask the owner');
+                  return probe(owner, String(alias), timeoutMs);
                 },
                 setMoveInFlight: (rk, on) => { if (on) appMovesInFlight.add(rk); else appMovesInFlight.delete(rk); },
                 leftBehindHere: (key) => _appConversationService?.leftBehind(key) ?? { files: 0, notes: 0 },

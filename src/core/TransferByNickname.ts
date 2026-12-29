@@ -38,8 +38,9 @@ export interface TransferByNicknameState {
    * consent gates (before offline/mid-reply) — moving a topic out from under
    * an in-flight autonomous run suspends real work, so it always requires
    * explicit confirmation. Optional for backward compatibility.
+   * `unknown`: the machine that holds the topic gave no answer. The person is asked too, but told that, not of a run.
    */
-  autonomousRunActive?: (sessionKey: string) => { goal: string | null; remainingMinutes: number | null } | null;
+  autonomousRunActive?: (sessionKey: string) => { goal: string | null; remainingMinutes: number | null; unknown?: true } | null;
 }
 
 export type TransferPlanAction = 'transfer' | 'noop' | 'confirm-required' | 'reject';
@@ -110,7 +111,12 @@ export function planTransferByNickname(command: NicknameCommand, state: Transfer
   // what a confirm consents to.
   const consents: Array<{ detail: string; prompt: string }> = [];
   const run = state.autonomousRunActive?.(sessionKey) ?? null;
-  if (run) {
+  if (run?.unknown) {
+    consents.push({
+      detail: 'run-state-unknown',
+      prompt: "The computer that holds this conversation is not answering just now, so I can't see whether longer work is still running there. If it is, the move would interrupt it.",
+    });
+  } else if (run) {
     const remaining = run.remainingMinutes != null ? `, ~${run.remainingMinutes} minutes remaining` : '';
     consents.push({
       detail: 'autonomous-run-in-flight',

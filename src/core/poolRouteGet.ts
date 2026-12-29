@@ -118,6 +118,8 @@ const ROUTES: readonly RouteRule[] = [
   // Also read by the check that keeps two machines from muzzling each other's copy of one conversation.
   // Nothing acts on another machine's row: its release is local and needs the owner's PIN.
   { path: /^\/standdown$/, shapes: NONE },
+  // Longer work on the machine that holds a conversation, asked before the conversation is moved away.
+  { path: /^\/autonomous\/sessions$/, shapes: NONE },
   { path: /^\/completion-claim\/audit$/, shapes: [{ required: { limit: INT, projection: /^pool$/ } }] },
   // Why a session was ended, or was kept.
   { path: /^\/sessions\/reaper$/, shapes: NONE },

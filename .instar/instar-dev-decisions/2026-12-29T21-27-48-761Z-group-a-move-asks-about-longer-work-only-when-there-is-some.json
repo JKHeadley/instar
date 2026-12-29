@@ -1,0 +1,157 @@
+{
+  "ts": "2026-12-29T21:27:48.761Z",
+  "slug": "group-a-move-asks-about-longer-work-only-when-there-is-some",
+  "headCommit": "7103de212dcbd3cb892198d02b5e27916897865d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 116,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ConversationRegistry.ts",
+      "src/core/TransferByNickname.ts",
+      "src/core/appConversationMove.ts",
+      "src/core/ownerRun.ts",
+      "src/core/poolRouteGet.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 74,
+    "deletedLines": 42
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "79f6039c6bcd804b5b08e45443f9afbab7b14fd50fae009b66429be9bac7aa1c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It decides whether a person is asked before work is cut off. The points to read with care are the ways an incomplete answer could pass as proof that no work is running.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T21-27-08-780Z-group-a-move-asks-about-longer-work-only-when-there-is-some-05e42ff1.json",
+      "hash": "180db80ed559f4908221881e86bfec7e73887f26",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-move-asks-about-longer-work-only-when-there-is-some.md",
+      "hash": "5ed903f7af3999fff5396092ffcee58929f56fd1",
+      "stagedHash": "5ed903f7af3999fff5396092ffcee58929f56fd1"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 100
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 90
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 138
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 35
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 227
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 261
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 241
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 68
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 768
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 5,
+        "baseBlob": "a2fd8e13311e3edfe84d9b1555d351d0da37ce42",
+        "stagedBlob": "163e66fd6936ded3d3c58f50fb1d7efcdbb5b619"
+      },
+      {
+        "path": "src/core/ConversationRegistry.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "9df2b238b9e1a0f828a8eb5def561f5e3dc94495",
+        "stagedBlob": "cdbbe5f913cf7dddf863dab188d7346f94e0272b"
+      },
+      {
+        "path": "src/core/TransferByNickname.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "2560a8877c783c3252876eae9df5ae07f77a3d76",
+        "stagedBlob": "f518d8573849537ce4ce8ce6fba177ef5af8385c"
+      },
+      {
+        "path": "src/core/appConversationMove.ts",
+        "added": 8,
+        "deleted": 9,
+        "baseBlob": "194b7c31b5c918a727c58c63ba22918a603cf35d",
+        "stagedBlob": "1e14cfebf46de3554cbeb57865edcdb7f351b26e"
+      },
+      {
+        "path": "src/core/ownerRun.ts",
+        "added": 21,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b691bdf78f6de00a9e4c8b74d8f5296511cb038a"
+      },
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "811440f6654cbc00ee323216cf0ba023fabdf791",
+        "stagedBlob": "489c28717df111c17132264079f715f06b3e1c35"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 14,
+        "deleted": 10,
+        "baseBlob": "e54bd520a76263ef028394c2d92307963792e331",
+        "stagedBlob": "da4e0e9c6984bd2bd7c664258f4d880d9f4aed49"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 8,
+        "deleted": 14,
+        "baseBlob": "962366a14c5197a1f08d482dad69145fcc96f02a",
+        "stagedBlob": "ebbd6e110746cf91306937cce929857828a9006a"
+      }
+    ]
+  }
+}

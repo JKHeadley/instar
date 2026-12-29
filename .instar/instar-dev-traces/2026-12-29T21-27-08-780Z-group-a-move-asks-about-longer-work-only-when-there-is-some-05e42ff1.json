@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-a-move-asks-about-longer-work-only-when-there-is-some",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T21:27:08.780Z",
+  "artifactPath": "upgrades/side-effects/group-a-move-asks-about-longer-work-only-when-there-is-some.md",
+  "artifactSha256": "9c493e787843828d47047f5566fc3943a5e1ce564e9fbc841afb7140b4771df1",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ConversationRegistry.ts",
+    "src/core/TransferByNickname.ts",
+    "src/core/appConversationMove.ts",
+    "src/core/ownerRun.ts",
+    "src/core/poolRouteGet.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/pool-placement-transfer-alive.test.ts",
+    "tests/integration/pool-placement-transfer-routes.test.ts",
+    "tests/unit/TransferByNickname.test.ts",
+    "tests/unit/app-conversation-identity.test.ts",
+    "tests/unit/app-conversations-pool.test.ts",
+    "tests/unit/pool-route-get.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It decides whether a person is asked before work is cut off. The points to read with care are the ways an incomplete answer could pass as proof that no work is running.",
+  "eli16Path": "upgrades/side-effects/a-move-asks-about-longer-work-only-when-there-is-some.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-move-asks-about-longer-work-only-when-there-is-some.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "79f6039c6bcd804b5b08e45443f9afbab7b14fd50fae009b66429be9bac7aa1c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T21:27:09.645Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
