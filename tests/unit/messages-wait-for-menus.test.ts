@@ -117,6 +117,39 @@ describe('a message waits while a menu is open', () => {
     expect(keys()).toContain('second');
   });
 
+  /** Sends as the app's way does: the answer follows this one message. */
+  const follow = (text: string): { end?: string } => {
+    let submitted = false; const out: { end?: string } = {};
+    const onSubmitted = (): void => { submitted = true; };
+    expect(manager.injectTelegramMessage('desk', 7, text, undefined, undefined, undefined, undefined, { onSubmitted })).toBe(true);
+    void manager.followAcceptedMessage('desk', onSubmitted, () => submitted).then((end) => { out.end = end; });
+    return out;
+  };
+
+  it('a message that fails is not credited with a newer one that waits in the ledger and arrives', async () => {
+    expect(manager.sendInput('desk', 'first\nin two lines')).toBe(true);
+    const a = follow('feed the cat');
+    const inner = manager as unknown as { queuedNotTyped: Map<string, unknown>; paneStillCurrent(): boolean };
+    inner.queuedNotTyped.set('desk', { conversationId: '7', deliveryId: 'newer' });
+    vi.spyOn(manager, 'inboundDeliveryTransportState').mockReturnValue('consumed');
+    vi.spyOn(inner, 'paneStillCurrent').mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(2_000); // long before the newer one is looked at
+    expect(a.end).toBe('unknown');
+  });
+
+  it('two messages a menu holds back each follow their own ticket', async () => {
+    expect(manager.sendInput('desk', 'first\nin two lines')).toBe(true);
+    const a = follow('feed the cat');
+    const b = follow('close the gate');
+    pane = MENU;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect([a.end, b.end]).toEqual([undefined, undefined]);
+    pane = BOX;
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect([a.end, b.end]).toEqual(['submitted', 'submitted']);
+    expect(keys().filter((k) => k.includes('feed the cat'))).toHaveLength(1);
+  });
+
   it('what cannot wait is refused, so its sender keeps it', async () => {
     pane = MENU;
     vi.spyOn(manager, 'isSessionAlive').mockReturnValue(true);

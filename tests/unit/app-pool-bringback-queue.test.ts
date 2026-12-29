@@ -222,7 +222,7 @@ describe('an agent without Telegram delivers a queued app message, end to end th
 describe('the server wires both', () => {
   const src = fs.readFileSync(path.join(__dirname, '../../src/commands/server.ts'), 'utf8');
   it('routes the queue through dispatchQueuedInbound with the app tail', () => {
-    expect(src).toContain('dispatchInbound: (msg, handover) => dispatchQueuedInbound(msg, handover, { app: _appDrainDeliver, local: _drainLocalDeliver })');
+    expect(src).toContain('await dispatchQueuedInbound(msg, handover, { app: _appDrainDeliver, local: _drainLocalDeliver })');
   });
   it('decides "answering" with ownerAnswering, not the liveness state alone', () => {
     expect(src).toContain('ownerOnline: (m: string) => ownerAnswering(appCaps().find((x) => x.machineId === m), machinePoolRegistry?.directAttempts(m) ?? [])');

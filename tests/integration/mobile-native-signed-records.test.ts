@@ -64,12 +64,14 @@ async function setup() {
   });
   // Telegram stand-in: topic history rows the inbound core writes, read back by the history route.
   const tgRows: Array<Record<string, unknown>> = [];
+  const mirror: { before?: () => void | Promise<void> } = {};
+  const queued = new Set<string>(); // texts the conversation keeps for later
   const ingestRefusals: number[] = []; // push a status to make the next inbound-core call an early refusal
   const telegram = {
     getOwnerUserId: () => 4242,
     getAllTopicMappings: () => [{ topicId: TOPIC, topicName: 'Lifeline' }],
     getTopicHistory: (id: number, limit: number) => tgRows.filter((r) => r.topicId === id).slice(-limit),
-    sendToTopic: async () => undefined,
+    sendToTopic: async () => { await mirror.before?.(); },
   };
   const ctx = {
     config, startTime: new Date(), scheduler: null, meshSelfId: 'm1',
@@ -90,7 +92,7 @@ async function setup() {
       const refuse = ingestRefusals.shift();
       if (refuse) { res.status(refuse).json({ ok: false, reason: 'server-boot-incomplete' }); return; }
       tgRows.push({ messageId: req.body.messageId, topicId: req.body.topicId, text: req.body.text, fromUser: true, timestamp: req.body.timestamp, sessionName: null, via: 'mobile-device', deviceId: trust.deviceId, eventId: trust.eventId });
-      res.status(200).json({ ok: true });
+      res.status(200).json({ ok: true, ...(queued.has(String(req.body.text)) ? { outcome: 'queued' } : {}) });
     },
   };
 
@@ -99,7 +101,7 @@ async function setup() {
   const c = pairing.devices.createPending({ deviceName: 'iPhone', label: null, publicKey: dev.publicKey, host: HOST });
   if (!c.ok) throw new Error('setup');
   const code = pairing.confirm.issue(c.device.id, Date.now() + 60_000);
-  const e = { app, dir, svc, dev, deviceId: c.device.id, dispatched, tgRows, ingestRefusals, pairing, keyLedger };
+  const e = { app, dir, svc, dev, deviceId: c.device.id, dispatched, tgRows, queued, mirror, ingestRefusals, pairing, keyLedger };
   const confirmed = await signed(e, 'POST', '/mobile/device/confirm', { code });
   expect(confirmed.body.status).toBe('active');
   return e;
@@ -149,6 +151,39 @@ describe('signed records — native conversations', () => {
     // The stored record carries this machine's receipt.
     const stored = e.svc.store.getEvent(key, sent.body.eventId as string) as { receipt?: { machineId: string } };
     expect(stored.receipt?.machineId).toBe(loadMachineSigner(e.dir)!.machineId());
+  });
+
+  it('a message kept for later reads waiting until the queue is done with it, and is sent once', async () => {
+    const e = await setup();
+    const texts = ['feed the cat', 'close the gate', 'lock the shed'];
+    for (const t of texts) e.queued.add(t);
+    const ids = texts.map(() => rid());
+    const sent = [];
+    for (const [i, text] of texts.entries()) sent.push(await signed(e, 'POST', `/mobile/chat/${TOPIC}`, { text, requestId: ids[i] }));
+    expect(sent.map((r) => [r.status, r.body.outcome, r.body.deliveryState])).toEqual(texts.map(() => [202, 'waiting', 'pending']));
+    expect(sent[0]!.body.detail).toContain('will arrive');
+    const number = (i: number) => `tg-${String(e.tgRows[i]!.messageId)}`;
+    e.svc.settleQueuedChat(number(0), 'delivered');
+    e.svc.settleQueuedChat(number(1), 'refused', 'It could not be delivered.');
+    e.svc.settleQueuedChat(number(2), 'unknown');
+    e.svc.settleQueuedChat(number(0), 'unknown'); // settled once
+    e.svc.settleQueuedChat('tg-1', 'delivered'); // a Telegram message is nobody's app request
+    const again = [];
+    for (const [i, text] of texts.entries()) again.push(await signed(e, 'POST', `/mobile/chat/${TOPIC}`, { text, requestId: ids[i] }));
+    expect(again.map((r) => [r.status, r.body.error ?? r.body.outcome])).toEqual([[200, 'delivered'], [409, 'not-delivered'], [409, 'outcome-unknown']]);
+    const states = sent.map((r) => (e.svc.store.getEvent(`telegram:${TOPIC}`, r.body.eventId as string) as { messageId: string }).messageId).map((id) => e.svc.store.deliveryState(id));
+    expect(states).toEqual(['delivered', 'refused', 'unknown']);
+    expect(e.tgRows).toHaveLength(3);
+  });
+
+  it('a queue that ends while the copy to Telegram is on its way gives the first caller that end', async () => {
+    const e = await setup();
+    e.queued.add('feed the cat');
+    e.mirror.before = () => e.svc.settleQueuedChat(`tg-${String(e.tgRows[0]!.messageId)}`, 'refused', 'It could not be delivered.');
+    const requestId = rid();
+    const first = await signed(e, 'POST', `/mobile/chat/${TOPIC}`, { text: 'feed the cat', requestId });
+    expect([first.status, first.body.error]).toEqual([409, 'not-delivered']);
+    expect((await signed(e, 'POST', `/mobile/chat/${TOPIC}`, { text: 'feed the cat', requestId })).body).toEqual(first.body);
   });
 
   it('a tampered stored text reads "failed"', async () => {

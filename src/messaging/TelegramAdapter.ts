@@ -867,7 +867,7 @@ export class TelegramAdapter implements MessagingAdapter {
   private pendingPromises: Map<number, PendingPromise> = new Map(); // key = topicId
 
   // Topic message callback — fires on every incoming topic message
-  public onTopicMessage: ((message: Message, tap?: boolean) => void | Promise<void | AnswerTapOutcome>) | null = null;
+  public onTopicMessage: ((message: Message, tap?: boolean | 'app') => void | Promise<void | AnswerTapOutcome>) | null = null;
 
   // Inbound media copy (docs/specs/mobile-native-chat-media.md §4.9): wired by the server only
   // when native app media is on. Called after a successful download with the local file; the
