@@ -187,6 +187,12 @@ export class TelegramOriginService {
     if (!registered) throw new TelegramOriginHoldError('unregistered-producer');
     return this.#scope.run({ producer: structuredClone({ ...registered, ...(model ? { model } : {}) }), operations: [] }, fn);
   }
+  /** One send of a program under a number it chose beforehand (`automationOperationId` names its record), so its
+   * outcome can be read later, also after a restart. */
+  runAsNumberedAutomation<T>(producerId: string, topicId: number, logicalSendId: string, fn: () => T): T {
+    return this.runAsAutomation(producerId, () => this.#scope.run({ ...this.#scope.getStore()!,
+      logicalSendKey: this.automationLogicalKey(producerId, topicId, logicalSendId), logicalOrdinal: 0 }, fn));
+  }
   /** native-conversation-base §3a item 2 — re-enter the scope of a reply this
    * machine wrote, from its stored record, so a replacement made in a recovery
    * pass stays `producerKind: 'session'` with the original session binding
