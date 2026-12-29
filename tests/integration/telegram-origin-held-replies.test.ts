@@ -44,7 +44,9 @@ async function harness() {
   const lines: string[] = [];
   const items: string[] = [];
   runtime.options.injectSessionLine = (_binding, text) => { lines.push(text); return true; };
-  runtime.options.raiseHandBackItem = row => { items.push(row.operationId); };
+  const late: string[] = [], told: boolean[] = [];
+  runtime.options.raiseHandBackItem = (row, knows) => { items.push(row.operationId); told.push(knows); };
+  runtime.options.raiseHeldLate = row => { late.push(row.operationId); };
   const svc = runtime.service;
   const seed = svc.runAsAutomation('telegram-server', () => svc.prepareBot({ method: 'sendMessage', accountId: 'bot-1', params: { chat_id: '-100123', message_thread_id: 42, text: 'seed' } }));
   const session = { ...seed.record, producerKind: 'session', producerId: 'session', sessionId: 'session-1', sessionIncarnation: 'incarnation-1',
@@ -69,7 +71,7 @@ async function harness() {
     messaging: [{ type: 'telegram', enabled: true, config: { token: botToken, chatId: '-100123', lifelineTopicId: 7848 } }] },
     telegramOrigin: runtime, verifyDashboardOperatorSession: (proof: string) => proof === 'operator-test', sessionManager: { clearInjectionTracker: () => undefined },
   } as never));
-  return { runtime, svc, session, lines, items, network, heldForward, expire, app, setLive: (value: boolean) => { live = value; } };
+  return { runtime, svc, session, lines, items, late, told, network, heldForward, expire, app, setLive: (value: boolean) => { live = value; } };
 }
 
 describe('the forward-expiry carrier (§3a item 8)', () => {
@@ -83,6 +85,7 @@ describe('the forward-expiry carrier (§3a item 8)', () => {
     expect((await h.runtime.store.listHeldOperations({ holdReason: HOLD_REASON_LEASE_NOT_HELD })).map(r => r.operationId)).toEqual([op.record.operationId]);
     await h.runtime.refreshHeldForward({ force: true });
     expect(h.items).toHaveLength(1); // the hub item is raised once
+    expect(h.told).toEqual([false]); // no session could be told
     h.setLive(true);
     await h.runtime.refreshHeldForward({ force: true });
     expect(h.lines).toEqual([expect.stringMatching(new RegExp(`^Your reply \`${op.record.operationId}\`, written 2 minutes ago, was not delivered \\(it passed its delivery deadline\\) and will not be retried\\. Its text is at`))]);
@@ -112,6 +115,28 @@ describe('the forward-expiry carrier (§3a item 8)', () => {
   });
 });
 
+describe('the entry for a reply that waits for the machine that sends', () => {
+  it('comes once, half an hour after the reply was written, and not before', async () => {
+    const h = await harness();
+    await h.heldForward({}, 29 * MIN);
+    const old = await h.heldForward({}, 31 * MIN);
+    await h.runtime.refreshHeldForward({ force: true });
+    await h.runtime.refreshHeldForward({ force: true });
+    expect(h.late).toEqual([old.record.operationId]);
+    expect(h.items).toEqual([]);
+  });
+  it('a newer reply that arrived there makes any entry needless; the session is still told', async () => {
+    const h = await harness(); h.setLive(true);
+    await h.heldForward({}, 40 * MIN); const ended = await h.heldForward({}, 39 * MIN);
+    await h.expire(ended);
+    vi.spyOn(h.runtime.store, 'newerReplyArrived').mockResolvedValue(true); // the lookup itself: late-capacity.test.ts
+    await h.runtime.refreshHeldForward({ force: true });
+    expect(h.late).toEqual([]);
+    expect(h.items).toEqual([]);
+    expect(h.lines).toEqual([expect.stringContaining(ended.record.operationId)]);
+  });
+});
+
 describe('the owner verdict (§3a item 7)', () => {
   it('one definite line with the owner\'s cause in the same pass, one hub item, and the expiry pass adds nothing', async () => {
     const h = await harness(); h.setLive(true);
@@ -122,6 +147,7 @@ describe('the owner verdict (§3a item 7)', () => {
     await h.runtime.handOwnerVerdict(row, { failure: 'never-left' });
     expect(h.lines).toEqual([expect.stringContaining('was not delivered (it could not be sent before its attempts ran out) and will not be retried')]);
     expect(h.items).toEqual([op.record.operationId]);
+    expect(h.told).toEqual([true]);
     // Ended, not held: out of the health summary and the due ladder.
     await h.runtime.refreshHeldForward({ force: true });
     expect(h.runtime.heldForwardHealth().count).toBe(0);
